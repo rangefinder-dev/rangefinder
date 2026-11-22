@@ -7,6 +7,7 @@
     { "path": "packages/adapter-jira" },
     { "path": "packages/adapter-agent-command" },
     { "path": "packages/plan" },
+    { "path": "packages/review" },
     { "path": "packages/testing" },
     { "path": "packages/compose" },
     { "path": "packages/server" },
