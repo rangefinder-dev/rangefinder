@@ -1,0 +1,250 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { InMemoryTracker } from '@rangefinder-dev/adapter-memory';
+import { ConfigError, compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
+import {
+  MeResponseSchema,
+  SliceDetailResponseSchema,
+  SlicesResponseSchema,
+  STAGES,
+} from '@rangefinder-dev/core';
+import { expect, test, vi } from 'vitest';
+import { createApp } from './app.js';
+
+const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const demoDeps = (): Deps => compose(loadConfig(DEMO));
+const quiet = { logError: () => {} };
+
+test('healthz', async () => {
+  const res = await createApp(demoDeps()).request('/healthz');
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ status: 'ok', version: '0.0.0-dev' });
+});
+
+test('healthz reports the version it was built as, so a deploy can be confirmed', async () => {
+  const res = await createApp(demoDeps(), { version: '1.2.3+abc1234' }).request('/healthz');
+  expect(await res.json()).toEqual({ status: 'ok', version: '1.2.3+abc1234' });
+});
+
+test('me returns the local user and modules', async () => {
+  const body = MeResponseSchema.parse(await (await createApp(demoDeps()).request('/api/me')).json());
+  expect(body.user.name).toBe('Demo User');
+  expect(body.modules).toEqual({ plan: false, review: false, boardSummary: false });
+});
+
+test('slices excludes released and carries progress and feature', async () => {
+  const body = SlicesResponseSchema.parse(await (await createApp(demoDeps()).request('/api/slices')).json());
+  const claim = body.slices.find((s) => s.key === 'CLAIM-1');
+  expect(claim?.progress).toEqual({ total: 4, teamDone: 1 });
+  expect(claim?.feature?.title).toBe('Make a claim');
+  expect(body.slices.every((s) => s.stage !== 'released')).toBe(true);
+  expect(body.slices.find((s) => s.key === 'OPS-7')?.feature).toBeNull();
+});
+
+test('slices are ordered nearest-to-done first, then by key', async () => {
+  const body = SlicesResponseSchema.parse(await (await createApp(demoDeps()).request('/api/slices')).json());
+  expect(body.slices.map((s) => s.key)).toEqual(['CLAIM-1', 'CLAIM-2', 'QUOTE-2', 'OPS-7']);
+  const indexes = body.slices.map((s) => STAGES.indexOf(s.stage));
+  expect(indexes).toEqual([...indexes].sort((a, b) => b - a));
+});
+
+test('owningTeam in config filters the list', async () => {
+  const deps = demoDeps();
+  const app = createApp({ ...deps, config: { ...deps.config, owningTeam: 'sales' } });
+  const body = SlicesResponseSchema.parse(await (await app.request('/api/slices')).json());
+  expect(body.slices.map((s) => s.key)).toEqual(['QUOTE-2']);
+});
+
+test('one slice returns its feature and tasks', async () => {
+  const res = await createApp(demoDeps()).request('/api/slices/CLAIM-1');
+  expect(res.status).toBe(200);
+  const body = SliceDetailResponseSchema.parse(await res.json());
+  expect(body.tasks).toHaveLength(4);
+  expect(body.feature?.key).toBe('CLAIM');
+  expect(body.slice.examples).toHaveLength(2);
+});
+
+test('a slice with no feature and no examples is returned as it is', async () => {
+  const body = SliceDetailResponseSchema.parse(
+    await (await createApp(demoDeps()).request('/api/slices/OPS-7')).json(),
+  );
+  expect(body.feature).toBeNull();
+  expect(body.slice.examples).toEqual([]);
+  expect(body.tasks).toEqual([]);
+});
+
+test('unknown slice is 404 with slice_not_found', async () => {
+  const res = await createApp(demoDeps()).request('/api/slices/NOPE-1');
+  expect(res.status).toBe(404);
+  expect(await res.json()).toEqual({ error: 'slice_not_found', key: 'NOPE-1' });
+});
+
+test('an unknown /api path is a JSON 404, never the web page', async () => {
+  const res = await createApp(demoDeps()).request('/api/nope');
+  expect(res.status).toBe(404);
+  expect(await res.json()).toEqual({ error: 'not_found' });
+});
+
+test('tracker failure is 502 tracker_unavailable', async () => {
+  const deps = demoDeps();
+  const app = createApp(deps, quiet);
+  for (const path of ['/api/slices', '/api/slices/CLAIM-1']) {
+    (deps.tracker as InMemoryTracker).failNextCall();
+    const res = await app.request(path);
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'tracker_unavailable' });
+  }
+});
+
+test('a tracker outage is logged, so an operator can see why', async () => {
+  const logError = vi.fn();
+  const deps = demoDeps();
+  (deps.tracker as InMemoryTracker).failNextCall();
+  await createApp(deps, { logError }).request('/api/slices');
+  expect(logError).toHaveBeenCalledOnce();
+});
+
+test('a static directory without index.html is refused when the app is created', () => {
+  expect(() => createApp(demoDeps(), { staticDir: '/tmp/rangefinder-does-not-exist' })).toThrow(ConfigError);
+  expect(() => createApp(demoDeps(), { staticDir: '/tmp/rangefinder-does-not-exist' })).toThrow(
+    /index\.html/,
+  );
+});
+
+test('with local identity outside demo mode, only loopback Host names are served', async () => {
+  const deps = demoDeps();
+  const app = createApp({ ...deps, config: { ...deps.config, demo: false } });
+  const withHost = (host: string, path = '/api/me') => app.request(path, { headers: { host } });
+  for (const host of ['127.0.0.1:4400', 'localhost:4400', 'localhost', '[::1]:4400']) {
+    expect((await withHost(host)).status).toBe(200);
+  }
+  for (const host of [
+    'evil.example',
+    'evil.example:4400',
+    '127.0.0.1.evil.example',
+    'localhost.evil.example:4400',
+  ]) {
+    const res = await withHost(host);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'forbidden_host' });
+  }
+  expect((await withHost('evil.example', '/healthz')).status).toBe(403);
+});
+
+test('in demo mode any Host name is served, since the demo may sit behind a container port', async () => {
+  const res = await createApp(demoDeps()).request('/api/me', { headers: { host: 'demo.internal:4400' } });
+  expect(res.status).toBe(200);
+});
+
+test('null identity is 401 on /api but healthz still answers', async () => {
+  const app = createApp({ ...demoDeps(), identity: { identify: async () => null } });
+  const res = await app.request('/api/slices');
+  expect(res.status).toBe(401);
+  expect(await res.json()).toEqual({ error: 'unauthenticated' });
+  expect((await app.request('/healthz')).status).toBe(200);
+});
+
+test('identity receives lower-cased headers', async () => {
+  const identify = vi.fn(async () => null);
+  await createApp({ ...demoDeps(), identity: { identify } }).request('/api/me', {
+    headers: { 'X-Test-Header': 'v' },
+  });
+  expect(identify.mock.calls[0]?.[0]?.headers['x-test-header']).toBe('v');
+});
+
+test('an unexpected error is 500 without details, and is logged', async () => {
+  const logError = vi.fn();
+  const deps = demoDeps();
+  const tracker = {
+    ...deps.tracker,
+    listSlices: async () => {
+      throw new Error('secret detail');
+    },
+  };
+  const res = await createApp({ ...deps, tracker }, { logError }).request('/api/slices');
+  expect(res.status).toBe(500);
+  const text = await res.text();
+  expect(JSON.parse(text)).toEqual({ error: 'internal' });
+  expect(text).not.toContain('secret');
+  expect(logError).toHaveBeenCalledOnce();
+});
+
+test('responses are never cached by intermediaries', async () => {
+  const res = await createApp(demoDeps()).request('/api/slices');
+  expect(res.headers.get('cache-control')).toBe('no-store');
+});
+
+test('with a static directory, pages fall back to index.html and files are served', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-web-'));
+  mkdirSync(join(dir, 'assets'));
+  writeFileSync(join(dir, 'index.html'), '<div id="root"></div>');
+  writeFileSync(join(dir, 'assets', 'app.js'), 'console.log(1)');
+  const app = createApp(demoDeps(), { staticDir: dir });
+  expect(await (await app.request('/')).text()).toContain('<div id="root">');
+  expect(await (await app.request('/slices/CLAIM-1')).text()).toContain('<div id="root">');
+  expect(await (await app.request('/assets/app.js')).text()).toContain('console.log(1)');
+  expect((await app.request('/api/nope')).status).toBe(404);
+});
+
+test('without a static directory, the root path says so plainly', async () => {
+  const res = await createApp(demoDeps()).request('/');
+  expect(res.status).toBe(404);
+});
+
+test('every response carries defensive headers', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-web-'));
+  writeFileSync(join(dir, 'index.html'), '<div id="root"></div>');
+  const app = createApp(demoDeps(), { staticDir: dir });
+  for (const path of ['/', '/api/slices', '/healthz']) {
+    const res = await app.request(path);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(res.headers.get('content-security-policy')).toContain("default-src 'self'");
+    expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+  }
+});
+
+test('a missing asset or file is a 404, not the app page', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-web-'));
+  mkdirSync(join(dir, 'assets'));
+  writeFileSync(join(dir, 'index.html'), '<div id="root"></div>');
+  writeFileSync(join(dir, 'assets', 'app.js'), 'console.log(1)');
+  const app = createApp(demoDeps(), { staticDir: dir });
+  expect((await app.request('/assets/old-build.js')).status).toBe(404);
+  expect((await app.request('/favicon.ico')).status).toBe(404);
+  // A slice key may contain a dot; that is still a page.
+  expect(await (await app.request('/slices/REL-1.2')).text()).toContain('<div id="root">');
+});
+
+test('the app page is revalidated and hashed assets are cached for good', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-web-'));
+  mkdirSync(join(dir, 'assets'));
+  writeFileSync(join(dir, 'index.html'), '<div id="root"></div>');
+  writeFileSync(join(dir, 'assets', 'app.js'), 'console.log(1)');
+  const app = createApp(demoDeps(), { staticDir: dir });
+  expect((await app.request('/')).headers.get('cache-control')).toBe('no-cache');
+  expect((await app.request('/slices/CLAIM-1')).headers.get('cache-control')).toBe('no-cache');
+  expect((await app.request('/assets/app.js')).headers.get('cache-control')).toBe(
+    'public, max-age=31536000, immutable',
+  );
+});
+
+test("no transport-security header is sent: TLS is the deployment's decision", async () => {
+  expect(
+    (await createApp(demoDeps()).request('/api/me')).headers.get('strict-transport-security'),
+  ).toBeNull();
+});
+
+test("with a team configured, another team's slice is not found by key either", async () => {
+  const deps = demoDeps();
+  const app = createApp({ ...deps, config: { ...deps.config, owningTeam: 'sales' } });
+  const other = await app.request('/api/slices/CLAIM-1');
+  expect(other.status).toBe(404);
+  expect(await other.json()).toEqual({ error: 'slice_not_found', key: 'CLAIM-1' });
+  expect((await app.request('/api/slices/QUOTE-2')).status).toBe(200);
+  // A released slice of the same team is still readable by key.
+  expect((await app.request('/api/slices/QUOTE-1')).status).toBe(200);
+});

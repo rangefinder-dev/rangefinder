@@ -1,0 +1,8 @@
+{
+  "server": { "host": "127.0.0.1", "port": 4400 },
+  "modules": { "plan": false, "review": false, "boardSummary": false },
+  "tracker": { "kind": "memory" },
+  "identity": { "kind": "local", "user": { "id": "demo", "name": "Demo User", "email": "demo@example.com" } },
+  "owningTeam": null,
+  "demo": true
+}

@@ -1,0 +1,8 @@
+# Local demo against sample data. No client system is contacted.
+services:
+  rangefinder:
+    build: .
+    image: rangefinder:dev
+    ports:
+      # Published on loopback only: the demo signs everyone in as the same user.
+      - "127.0.0.1:4400:4400"

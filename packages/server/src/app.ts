@@ -1,0 +1,149 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { ConfigError, type Deps } from '@rangefinder-dev/compose';
+import type {
+  ErrorResponse,
+  MeResponse,
+  SliceDetailResponse,
+  SlicesResponse,
+  User,
+} from '@rangefinder-dev/core';
+import { PortUnavailableError } from '@rangefinder-dev/ports';
+import { Hono } from 'hono';
+import { secureHeaders } from 'hono/secure-headers';
+import { listSliceSummaries } from './slices.js';
+
+export interface AppOptions {
+  /** Directory holding the built web app. When absent, only the API is served. */
+  staticDir?: string;
+  logError?: (error: unknown) => void;
+  /** Shown by /healthz so a deployment can be confirmed. */
+  version?: string;
+}
+
+export const DEV_VERSION = '0.0.0-dev';
+
+type Env = { Variables: { user: User }; Bindings: { incoming?: { socket?: { remoteAddress?: string } } } };
+
+export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
+  const { tracker, identity, config } = deps;
+  const logError = options.logError ?? ((error: unknown) => console.error(error));
+  const app = new Hono<Env>();
+
+  app.onError((error, c) => {
+    // The response says nothing about why; the log is where an operator finds out.
+    logError(error);
+    if (error instanceof PortUnavailableError) {
+      return c.json<ErrorResponse>({ error: `${error.port}_unavailable` }, 502);
+    }
+    return c.json<ErrorResponse>({ error: 'internal' }, 500);
+  });
+
+  // The app loads nothing from anywhere but itself, and may not be framed.
+  app.use(
+    '*',
+    secureHeaders({
+      contentSecurityPolicy: {
+        defaultSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+      xFrameOptions: 'DENY',
+      referrerPolicy: 'no-referrer',
+      // Whether and how TLS is used is the deployment's decision, not this app's.
+      strictTransportSecurity: false,
+    }),
+  );
+
+  // With local identity everyone is the same user, so a web page that points its own host name at
+  // 127.0.0.1 (DNS rebinding) could read the API as that user. Only answer to loopback names.
+  if (config.identity.kind === 'local' && !config.demo) {
+    app.use('*', async (c, next) => {
+      if (!isLoopbackHost(c.req.header('host') ?? new URL(c.req.url).host)) {
+        return c.json<ErrorResponse>({ error: 'forbidden_host' }, 403);
+      }
+      await next();
+    });
+  }
+
+  app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
+
+  app.use('/api/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store');
+    const headers: Record<string, string | undefined> = {};
+    c.req.raw.headers.forEach((value, name) => {
+      headers[name.toLowerCase()] = value;
+    });
+    const user = await identity.identify({
+      headers,
+      remoteAddress: c.env?.incoming?.socket?.remoteAddress ?? '',
+    });
+    if (!user) return c.json<ErrorResponse>({ error: 'unauthenticated' }, 401);
+    c.set('user', user);
+    await next();
+  });
+
+  app.get('/api/me', (c) => c.json<MeResponse>({ user: c.get('user'), modules: config.modules }));
+
+  app.get('/api/slices', async (c) => {
+    return c.json<SlicesResponse>({ slices: await listSliceSummaries(deps) });
+  });
+
+  app.get('/api/slices/:key', async (c) => {
+    const key = c.req.param('key');
+    const slice = await tracker.getSlice(key);
+    // With a team configured, another team's slice does not exist as far as this instance is concerned.
+    if (!slice || (config.owningTeam && slice.owningTeam !== config.owningTeam)) {
+      return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
+    }
+    const [tasks, feature] = await Promise.all([
+      tracker.listTasks(slice.key),
+      slice.featureKey ? tracker.getFeature(slice.featureKey) : null,
+    ]);
+    return c.json<SliceDetailResponse>({ slice, feature, tasks });
+  });
+
+  app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));
+
+  const staticDir = options.staticDir;
+  if (staticDir) {
+    const indexHtml = readIndexHtml(staticDir);
+    app.use('*', async (c, next) => {
+      await next();
+      if (c.req.path.startsWith('/api/') || c.req.path === '/healthz' || !c.res.ok) return;
+      // Built assets carry a content hash in their name, so they never change. Pages are revalidated.
+      const hashed = c.req.path.startsWith('/assets/');
+      c.header('Cache-Control', hashed ? 'public, max-age=31536000, immutable' : 'no-cache');
+    });
+    app.use('*', serveStatic({ root: staticDir }));
+    // Client-side routes: anything that is not a file is the app itself. A missing asset is a 404,
+    // so a page left open across a deploy fails clearly instead of loading HTML as a script.
+    app.get('*', (c) => {
+      const path = c.req.path;
+      if (path.startsWith('/assets/') || (/\.[a-z0-9]{2,5}$/i.test(path) && !path.startsWith('/slices/'))) {
+        return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+      }
+      return c.html(indexHtml);
+    });
+  }
+
+  return app;
+}
+
+function readIndexHtml(staticDir: string): string {
+  try {
+    return readFileSync(join(staticDir, 'index.html'), 'utf8');
+  } catch {
+    throw new ConfigError(`The web app directory ${staticDir} has no readable index.html`);
+  }
+}
+
+const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+function isLoopbackHost(hostHeader: string): boolean {
+  const name = hostHeader.toLowerCase().replace(/:\d+$/, '');
+  return LOOPBACK_NAMES.has(name);
+}

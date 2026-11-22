@@ -1,0 +1,126 @@
+import { parseArgs } from 'node:util';
+import { ConfigError, compose, loadConfig } from '@rangefinder-dev/compose';
+import type { SlicesResponse } from '@rangefinder-dev/core';
+import { PortUnavailableError } from '@rangefinder-dev/ports';
+import { DEV_VERSION, listSliceSummaries, StartupError, startServer } from '@rangefinder-dev/server';
+
+export interface Io {
+  out(line: string): void;
+  err(line: string): void;
+  env: Record<string, string | undefined>;
+}
+
+const USAGE = `Usage: rangefinder <command> [options]
+
+Commands:
+  slices          List the slices in flight
+  serve           Start the web app and API
+
+Options:
+  --config <path> Config file (default: $RANGEFINDER_CONFIG). "serve" requires one;
+                  "slices" falls back to the demo in config/demo.json
+  --json          With "slices": print JSON
+  --help          Show this help
+  --version       Show the version`;
+
+const EXIT = { ok: 0, config: 1, usage: 2, unavailable: 3, startup: 4 } as const;
+const DEMO_CONFIG = 'config/demo.json';
+
+/** Runs one command. Returns the exit code; "serve" resolves once the server is listening. */
+export async function run(argv: string[], io: Io): Promise<number> {
+  let parsed: ReturnType<typeof parse>;
+  try {
+    parsed = parse(argv);
+  } catch (error) {
+    io.err(error instanceof Error ? error.message : String(error));
+    io.err(USAGE);
+    return EXIT.usage;
+  }
+  const { values, positionals } = parsed;
+  if (values.help) {
+    io.out(USAGE);
+    return EXIT.ok;
+  }
+  if (values.version) {
+    io.out(io.env.RANGEFINDER_VERSION ?? DEV_VERSION);
+    return EXIT.ok;
+  }
+  const [command, ...extra] = positionals;
+  if (!command || extra.length > 0 || (command !== 'slices' && command !== 'serve')) {
+    if (command) io.err(`Unknown command: ${[command, ...extra].join(' ')}`);
+    io.err(USAGE);
+    return EXIT.usage;
+  }
+
+  try {
+    const given = values.config ?? io.env.RANGEFINDER_CONFIG;
+    if (command === 'serve') {
+      // Never start a server on a guessed config: the demo config switches safety checks off.
+      if (!given) throw new ConfigError('No config given: use --config or RANGEFINDER_CONFIG.');
+      const staticDir = io.env.RANGEFINDER_STATIC_DIR;
+      const server = await startWithStatic(loadConfig(given), staticDir, io.env.RANGEFINDER_VERSION);
+      io.out(`Rangefinder is listening on ${server.url}`);
+      return EXIT.ok;
+    }
+    if (!given) io.err(`No config given; showing the demo data from ${DEMO_CONFIG}.`);
+    const slices = await listSliceSummaries(compose(loadConfig(given ?? DEMO_CONFIG)));
+    if (values.json) {
+      io.out(JSON.stringify({ slices } satisfies SlicesResponse, null, 2));
+    } else if (slices.length === 0) {
+      io.out('No slices in flight');
+    } else {
+      const keyWidth = Math.max(0, ...slices.map((s) => s.key.length));
+      const stageWidth = Math.max(0, ...slices.map((s) => s.stage.length));
+      for (const s of slices) {
+        const progress = `${s.progress.teamDone}/${s.progress.total}`;
+        io.out(`${s.key.padEnd(keyWidth)}  ${s.stage.padEnd(stageWidth)}  ${progress.padEnd(5)}  ${s.title}`);
+      }
+    }
+    return EXIT.ok;
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      io.err(error.message);
+      return EXIT.config;
+    }
+    if (error instanceof StartupError) {
+      io.err(error.message);
+      return EXIT.startup;
+    }
+    if (error instanceof PortUnavailableError) {
+      io.err(`The ${error.port} could not be reached.`);
+      return EXIT.unavailable;
+    }
+    throw error;
+  }
+}
+
+async function startWithStatic(
+  config: ReturnType<typeof loadConfig>,
+  staticDir: string | undefined,
+  version: string | undefined,
+) {
+  try {
+    return await startServer(config, {
+      ...(staticDir ? { staticDir } : {}),
+      ...(version ? { version } : {}),
+    });
+  } catch (error) {
+    if (staticDir && error instanceof ConfigError && error.message.includes(staticDir)) {
+      throw new ConfigError(`${error.message} (RANGEFINDER_STATIC_DIR).`);
+    }
+    throw error;
+  }
+}
+
+function parse(argv: string[]) {
+  return parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      config: { type: 'string' },
+      json: { type: 'boolean', default: false },
+      help: { type: 'boolean', default: false },
+      version: { type: 'boolean', default: false },
+    },
+  });
+}

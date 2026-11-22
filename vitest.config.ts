@@ -1,0 +1,36 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vitest/config';
+
+const pkg = (name: string) => fileURLToPath(new URL(`./packages/${name}/src/index.ts`, import.meta.url));
+
+const webConfig = fileURLToPath(new URL('./packages/web/vitest.config.ts', import.meta.url));
+
+// More specific entries first: '@rangefinder-dev/core/model' must not fall through to the plain core alias.
+export const alias = {
+  '@rangefinder-dev/core/model': fileURLToPath(new URL('./packages/core/src/model.ts', import.meta.url)),
+  '@rangefinder-dev/core': pkg('core'),
+  '@rangefinder-dev/ports': pkg('ports'),
+  '@rangefinder-dev/testing': pkg('testing'),
+  '@rangefinder-dev/adapter-memory': pkg('adapter-memory'),
+  '@rangefinder-dev/compose': pkg('compose'),
+  '@rangefinder-dev/server': pkg('server'),
+  '@rangefinder-dev/cli': pkg('cli'),
+};
+
+export default defineConfig({
+  test: {
+    projects: [
+      {
+        resolve: { alias },
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: ['packages/*/src/**/*.test.ts'],
+          exclude: ['packages/web/**'],
+        },
+      },
+      ...(existsSync(webConfig) ? ['packages/web/vitest.config.ts'] : []),
+    ],
+  },
+});

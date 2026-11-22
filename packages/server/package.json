@@ -1,0 +1,22 @@
+{
+  "name": "@rangefinder-dev/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@rangefinder-dev/core": "workspace:*",
+    "@rangefinder-dev/ports": "workspace:*",
+    "@rangefinder-dev/compose": "workspace:*",
+    "hono": "^4.13.19",
+    "@hono/node-server": "^2.1.11"
+  },
+  "devDependencies": {
+    "@rangefinder-dev/adapter-memory": "workspace:*"
+  }
+}

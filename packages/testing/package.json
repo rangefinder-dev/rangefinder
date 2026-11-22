@@ -1,0 +1,20 @@
+{
+  "name": "@rangefinder-dev/testing",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@rangefinder-dev/core": "workspace:*",
+    "@rangefinder-dev/ports": "workspace:*",
+    "@rangefinder-dev/adapter-memory": "workspace:*"
+  },
+  "peerDependencies": {
+    "vitest": "^5.1.1"
+  }
+}
