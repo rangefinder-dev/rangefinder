@@ -2,18 +2,16 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import type { Deps } from '@rangefinder-dev/compose';
-import {
-  type ErrorResponse,
-  type MeResponse,
-  type SliceDetailResponse,
-  type SliceSummary,
-  type SlicesResponse,
-  sliceProgress,
-  stageIndex,
-  type User,
+import type {
+  ErrorResponse,
+  MeResponse,
+  SliceDetailResponse,
+  SlicesResponse,
+  User,
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { Hono } from 'hono';
+import { listSliceSummaries } from './slices.js';
 
 export interface AppOptions {
   /** Directory holding the built web app. When absent, only the API is served. */
@@ -56,19 +54,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/me', (c) => c.json<MeResponse>({ user: c.get('user'), modules: config.modules }));
 
   app.get('/api/slices', async (c) => {
-    const slices = await tracker.listSlices(config.owningTeam ? { owningTeam: config.owningTeam } : {});
-    const summaries: SliceSummary[] = await Promise.all(
-      slices.map(async (slice) => {
-        const [tasks, feature] = await Promise.all([
-          tracker.listTasks(slice.key),
-          slice.featureKey ? tracker.getFeature(slice.featureKey) : null,
-        ]);
-        return { ...slice, progress: sliceProgress(tasks), feature };
-      }),
-    );
-    // Nearest to done first: a board is read from the right.
-    summaries.sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || a.key.localeCompare(b.key));
-    return c.json<SlicesResponse>({ slices: summaries });
+    return c.json<SlicesResponse>({ slices: await listSliceSummaries(deps) });
   });
 
   app.get('/api/slices/:key', async (c) => {

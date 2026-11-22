@@ -14,5 +14,8 @@
     "@rangefinder-dev/ports": "workspace:*",
     "@rangefinder-dev/compose": "workspace:*",
     "@rangefinder-dev/server": "workspace:*"
+  },
+  "bin": {
+    "rangefinder": "dist/bin.js"
   }
 }

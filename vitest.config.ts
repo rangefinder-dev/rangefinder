@@ -12,6 +12,7 @@ export const alias = {
   '@rangefinder-dev/testing': pkg('testing'),
   '@rangefinder-dev/compose': pkg('compose'),
   '@rangefinder-dev/server': pkg('server'),
+  '@rangefinder-dev/cli': pkg('cli'),
 };
 
 export default defineConfig({
