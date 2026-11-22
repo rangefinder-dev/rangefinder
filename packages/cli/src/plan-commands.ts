@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import type { Deps } from '@rangefinder-dev/compose';
-import { brief, type Plan, PlanSchema } from '@rangefinder-dev/core';
+import { ConfigError, type Deps } from '@rangefinder-dev/compose';
+import { brief, checkPlanRules, type Plan, PlanSchema, planHash, type User } from '@rangefinder-dev/core';
 import {
   buildContextPack,
   checkPlan,
@@ -10,6 +10,8 @@ import {
   type PlanCheckReport,
   readGuidance,
 } from '@rangefinder-dev/plan';
+import { MAX_NOTE_CHARS } from '@rangefinder-dev/ports';
+import { ZodError } from 'zod';
 
 /** Something wrong with what the person gave us: a slice that is not there, a file that is not a plan. */
 export class InputError extends Error {
@@ -51,6 +53,8 @@ export interface PlanCheckOptions {
   guidanceDirs: string[];
   useModel: boolean;
   json: boolean;
+  /** Leave the report as a note on the slice's ticket. Without it nothing is written. */
+  record?: boolean | undefined;
 }
 
 /** Checks a plan file against its slice and reports. It advises; it changes nothing. */
@@ -74,7 +78,157 @@ export async function planCheckCommand(
   const notes = guidance.problems.map((p) => `Note: ${p}`);
   if (ignored.length > 0)
     notes.push(`Note: ignored fields the plan format does not have: ${ignored.join(', ')}`);
-  return { out: options.json ? [JSON.stringify(report, null, 2)] : formatReport(report, plan), err: notes };
+  const text = formatReport(report, plan);
+  if (options.record) {
+    const writer = writerOrFail(deps);
+    const by = `Recorded by ${brief(personAtKeyboard(deps)?.name ?? 'an automated run', 80)} on ${today(deps)}.`;
+    const result = await writer.upsertNote(slice.key, {
+      marker: CHECK_MARKER,
+      text: clip([...text, '', by].join('\n')),
+    });
+    if (!result) throw new InputError(`Slice ${brief(sliceKey, 60)} could not be written to.`);
+    notes.push(
+      result.created ? 'Recorded on the slice.' : 'Recorded on the slice, replacing the earlier report.',
+    );
+  }
+  return { out: options.json ? [JSON.stringify(report, null, 2)] : text, err: notes };
+}
+
+const CHECK_MARKER = 'plan-check';
+const APPROVAL_MARKER = 'plan-approval';
+
+function writerOrFail(deps: Deps) {
+  if (!deps.trackerWriter) {
+    throw new ConfigError(
+      'Writing to the tracker is switched off: set tracker.writes.enabled to true in the config to allow it.',
+    );
+  }
+  return deps.trackerWriter;
+}
+
+/** The person running the command, when the config names one. A pipeline has nobody. */
+function personAtKeyboard(deps: Deps): User | null {
+  return deps.config.identity.kind === 'local' ? deps.config.identity.user : null;
+}
+
+const today = (deps: Deps): string => deps.clock.now().toISOString().slice(0, 10);
+/** A note has a size limit; a report that long is cut and says so, never refused. */
+const clip = (text: string): string =>
+  text.length <= MAX_NOTE_CHARS
+    ? text
+    : `${text.slice(0, MAX_NOTE_CHARS - 40)}\n(cut: the report was too long)`;
+
+export interface PlanTasksOptions {
+  file: string;
+  /** Create the tasks. Without it the command only shows what it would create. */
+  apply: boolean;
+}
+
+/**
+ * Creates the tasks of a plan under its slice. Running it with `apply` is the driver approving the
+ * plan, so it is recorded on the slice: who, when, and exactly which plan. It sets no status and
+ * assigns nobody, and a task already created for the plan is left alone.
+ */
+export async function planTasksCommand(
+  deps: Deps,
+  sliceKey: string,
+  options: PlanTasksOptions,
+): Promise<Lines> {
+  const { plan, ignored } = await readPlan(options.file);
+  const slice = await sliceOrFail(deps, sliceKey);
+  const notes =
+    ignored.length > 0 ? [`Note: ignored fields the plan format does not have: ${ignored.join(', ')}`] : [];
+
+  // Two findings mean the plan is not a plan for these examples at all. Everything else is advice
+  // the driver may overrule; these are not.
+  const blocking = checkPlanRules(slice, plan).findings.filter(
+    (f) => f.code === 'wrong_slice' || f.code === 'stale_plan',
+  );
+  if (blocking.length > 0) {
+    throw new InputError(
+      `No tasks were created: ${blocking
+        .map((f) => brief(f.message, 300))
+        .slice(0, 3)
+        .join(' ')}`,
+    );
+  }
+
+  const hash = planHash(plan);
+  const listed = plan.tasks.map((t) => `  ${brief(t.id, 40)} ${brief(t.title, 80)} (${brief(t.repo, 80)})`);
+  if (!options.apply) {
+    return {
+      out: [
+        `Plan ${hash.slice(0, 12)} for ${slice.key} has ${plan.tasks.length} task${plan.tasks.length === 1 ? '' : 's'}:`,
+        ...listed,
+        '',
+        'Nothing was created. Run again with --apply to create them; doing so records that you approved this plan.',
+      ],
+      err: notes,
+    };
+  }
+
+  const writer = writerOrFail(deps);
+  const person = personAtKeyboard(deps);
+  if (!person) {
+    throw new ConfigError(
+      'Approving a plan is a person\'s act: run this with a config whose identity is "local" and names you.',
+    );
+  }
+  let result: Awaited<ReturnType<typeof writer.createTasks>>;
+  try {
+    result = await writer.createTasks(
+      slice.key,
+      plan.tasks.map((t) => ({
+        ref: t.id,
+        title: t.title,
+        description: clip(
+          [
+            t.changes,
+            '',
+            `Serves: ${t.examples.join(', ') || 'no example'}`,
+            `Merges dark: ${t.mergesDark ? 'yes' : 'no'}`,
+            `From plan ${hash.slice(0, 12)}, task ${t.id}.`,
+          ].join('\n'),
+        ),
+        repo: t.repo,
+      })),
+    );
+  } catch (error) {
+    if (error instanceof ZodError) {
+      const issue = error.issues[0];
+      throw new InputError(
+        `The plan's tasks cannot be created as they are: ${brief(issue?.path.join('.') ?? '', 80)}: ${brief(issue?.message ?? '', 200)}`,
+      );
+    }
+    throw error;
+  }
+  if (!result) throw new InputError(`Slice ${brief(sliceKey, 60)} could not be written to.`);
+
+  const approval = await writer.upsertNote(slice.key, {
+    marker: APPROVAL_MARKER,
+    text: clip(
+      [
+        `Plan ${hash} approved by ${brief(person.name, 80)} on ${today(deps)}.`,
+        'If the plan changes, this approval no longer covers it.',
+        '',
+        'Tasks:',
+        ...[...result.created, ...result.existing].map((t) => `  ${t.key} (${t.ref})`),
+      ].join('\n'),
+    ),
+  });
+  if (!approval)
+    notes.push('Note: the tasks were created, but the approval could not be recorded on the slice.');
+
+  return {
+    out: [
+      `Created ${result.created.length} task${result.created.length === 1 ? '' : 's'} under ${slice.key}${result.created.length > 0 ? `: ${result.created.map((t) => t.key).join(', ')}` : ''}.`,
+      ...(result.existing.length > 0
+        ? [`Already there, left alone: ${result.existing.map((t) => t.key).join(', ')}.`]
+        : []),
+      `Recorded that ${brief(person.name, 80)} approved plan ${hash.slice(0, 12)}.`,
+    ],
+    err: notes,
+  };
 }
 
 /** The start of a regular file. A pipe, a device or a directory is refused instead of being waited on. */

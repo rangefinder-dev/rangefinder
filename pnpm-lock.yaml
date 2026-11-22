@@ -137,6 +137,9 @@ importers:
       '@rangefinder-dev/server':
         specifier: workspace:*
         version: link:../server
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@rangefinder-dev/adapter-memory':
         specifier: workspace:*

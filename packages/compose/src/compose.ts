@@ -1,21 +1,32 @@
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
 import { GitHubSourceControl } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
-import { JiraTracker } from '@rangefinder-dev/adapter-jira';
+import { JiraTracker, JiraTrackerWriter } from '@rangefinder-dev/adapter-jira';
 import {
   InMemorySourceControl,
   InMemoryTracker,
+  InMemoryTrackerWriter,
   sampleData,
   sampleSourceControl,
 } from '@rangefinder-dev/adapter-memory';
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
-import type { AgentRuntime, Clock, Identity, Notifier, SourceControl, Tracker } from '@rangefinder-dev/ports';
+import type {
+  AgentRuntime,
+  Clock,
+  Identity,
+  Notifier,
+  SourceControl,
+  Tracker,
+  TrackerWriter,
+} from '@rangefinder-dev/ports';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 
 export interface Deps {
   config: RangefinderConfig;
   tracker: Tracker;
+  /** Null unless writing to the tracker is switched on. Without it there is no code path that writes. */
+  trackerWriter: TrackerWriter | null;
   identity: Identity;
   clock: Clock;
   /** Null when no agent is configured: checks then run their rules only. */
@@ -33,9 +44,11 @@ export type Env = Record<string, string | undefined>;
  * Secrets come from the environment, by the names the config gives; they are never in the config itself.
  */
 export function compose(config: RangefinderConfig, env: Env = process.env): Deps {
+  const { tracker, trackerWriter } = makeTracker(config, env);
   return {
     config,
-    tracker: makeTracker(config, env),
+    tracker,
+    trackerWriter,
     agent: config.agent.kind === 'command' ? new CommandAgent(config.agent, env) : null,
     sourceControl: makeSourceControl(config, env),
     notifier: makeNotifier(config, env),
@@ -44,16 +57,26 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
   };
 }
 
-function makeTracker(config: RangefinderConfig, env: Env): Tracker {
+function makeTracker(
+  config: RangefinderConfig,
+  env: Env,
+): { tracker: Tracker; trackerWriter: TrackerWriter | null } {
   const tracker = config.tracker;
   switch (tracker.kind) {
-    case 'memory':
-      return new InMemoryTracker(sampleData());
-    case 'jira':
-      return new JiraTracker(tracker, {
+    case 'memory': {
+      const memory = new InMemoryTracker(sampleData());
+      return { tracker: memory, trackerWriter: new InMemoryTrackerWriter(memory) };
+    }
+    case 'jira': {
+      const credentials = {
         email: secret(env, tracker.auth.emailEnv, 'tracker.auth.emailEnv'),
         token: secret(env, tracker.auth.tokenEnv, 'tracker.auth.tokenEnv'),
-      });
+      };
+      return {
+        tracker: new JiraTracker(tracker, credentials),
+        trackerWriter: tracker.writes.enabled ? new JiraTrackerWriter(tracker, credentials) : null,
+      };
+    }
   }
 }
 

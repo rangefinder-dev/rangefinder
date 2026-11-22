@@ -2,7 +2,7 @@
 
 This guide follows one slice from the board to a reviewed pull request, then covers the daily ritual. It assumes someone has already set Rangefinder up; if that is you, start with [Set it up](#set-it-up).
 
-Rangefinder points things out. It never moves a ticket, approves, blocks or merges. Where it writes at all, it leaves a comment, and only when you ask it to.
+Rangefinder points things out. It never moves a ticket, approves, blocks or merges. Where it writes at all, it leaves a comment or creates the tasks of a plan you approved, and only when you ask it to.
 
 ## The words
 
@@ -24,6 +24,7 @@ Rangefinder points things out. It never moves a ticket, approves, blocks or merg
 | Post the morning summary to chat            |                            | `rangefinder board --send`                |
 | Get what to hand your agent for a plan      |                            | `rangefinder context <slice>`             |
 | Check the plan that came back               |                            | `rangefinder plan check <slice> --file F` |
+| Create the plan's tasks, recording your approval | | `rangefinder plan tasks <slice> --file F --apply` |
 | Review a pull request                       |                            | `rangefinder review owner/name#123`       |
 | Leave that review on the pull request       |                            | add `--publish`                           |
 
@@ -71,7 +72,16 @@ The report lists what to challenge, most serious first, and who must review each
 
 If an agent is configured it is also asked whether there is a plainly simpler approach, and whether the plan writes something the repo already has. Its answer is advice, clearly marked as coming from a model.
 
-Then you decide. Send the plan back to your agent, or accept it. Details: [plan-check.md](plan-check.md).
+Then you decide. Send the plan back to your agent, or accept it.
+
+If your team has switched on writing to the tracker, two more steps put this where everyone looks:
+
+```bash
+rangefinder plan check CLAIM-1 --file reply.md --record     # the report becomes a note on the slice
+rangefinder plan tasks CLAIM-1 --file reply.md --apply      # creates the plan's tasks; records that you approved it
+```
+
+Without `--apply`, `plan tasks` only shows what it would create. Details: [plan-check.md](plan-check.md).
 
 ### 4. Build
 

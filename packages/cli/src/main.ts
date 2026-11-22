@@ -10,7 +10,7 @@ import {
   StartupError,
   startServer,
 } from '@rangefinder-dev/server';
-import { contextCommand, InputError, planCheckCommand } from './plan-commands.js';
+import { contextCommand, InputError, planCheckCommand, planTasksCommand } from './plan-commands.js';
 import { reviewCommand } from './review-command.js';
 
 export interface Io {
@@ -25,6 +25,7 @@ Commands:
   slices                       List the slices in flight
   context <slice>              Print what to give your agent to get a plan for the slice
   plan check <slice> --file F  Check a plan against the slice. Advises; changes nothing
+  plan tasks <slice> --file F  Show the tasks a plan would create; --apply creates them and records your approval
   review <owner/name#N>        Review a pull request. Advises; --publish leaves comments, nothing more
   board                        Print the walk-the-board summary; --send posts it to the team's chat
   serve                        Start the web app and API
@@ -36,6 +37,8 @@ Options:
   --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
   --slice <key>      With "review": the slice the change belongs to, when it cannot be found
   --publish          With "review": leave the summary and inline findings on the pull request
+  --record           With "plan check": leave the report as a note on the slice's ticket
+  --apply            With "plan tasks": create the tasks
   --no-model         With "plan check" and "review": run the rules only
   --send             With "board": post the summary through the configured notifier
   --json             With "slices", "board", "plan check" and "review": print JSON
@@ -91,16 +94,20 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     if (command === 'plan') {
       const [sub, sliceKey, ...extra] = rest;
-      if (sub !== 'check')
-        return usage(sub ? `Unknown plan command: ${sub}` : 'plan needs a sub-command: check.');
-      if (!sliceKey || extra.length > 0) return usage('plan check needs exactly one slice key.');
-      if (!values.file) return usage('plan check needs --file <path>.');
+      if (sub !== 'check' && sub !== 'tasks')
+        return usage(sub ? `Unknown plan command: ${sub}` : 'plan needs a sub-command: check or tasks.');
+      if (!sliceKey || extra.length > 0) return usage(`plan ${sub} needs exactly one slice key.`);
+      if (!values.file) return usage(`plan ${sub} needs --file <path>.`);
+      if (sub === 'tasks') {
+        return emit(await planTasksCommand(demoDeps(), sliceKey, { file: values.file, apply: values.apply }));
+      }
       return emit(
         await planCheckCommand(demoDeps(), sliceKey, {
           file: values.file,
           guidanceDirs,
           useModel: !values['no-model'],
           json: values.json,
+          record: values.record,
         }),
       );
     }
@@ -235,6 +242,8 @@ function parse(argv: string[]) {
       'no-model': { type: 'boolean', default: false },
       send: { type: 'boolean', default: false },
       publish: { type: 'boolean', default: false },
+      record: { type: 'boolean', default: false },
+      apply: { type: 'boolean', default: false },
       slice: { type: 'string' },
       help: { type: 'boolean', default: false },
       version: { type: 'boolean', default: false },

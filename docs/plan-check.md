@@ -1,6 +1,6 @@
 # The plan check
 
-Before an agent builds a slice, it writes a plan. A person challenges and approves the plan. Rangefinder helps with the challenge: it checks the plan against the slice and says what it found. It advises only. It never approves, blocks or changes anything, and in this version it writes nothing to the tracker.
+Before an agent builds a slice, it writes a plan. A person challenges and approves the plan. Rangefinder helps with the challenge: it checks the plan against the slice and says what it found. It advises only. It never approves, blocks or moves anything. It writes to the tracker only when you ask it to, and then only a note on the slice and the plan's tasks.
 
 ## The flow
 
@@ -89,3 +89,27 @@ The command line runs wherever the agent is installed: the driver's machine, or 
 
 - Recording the plan, the check and the approval on the slice's ticket, and creating tasks from the approved plan. That is the next part, and the first time Rangefinder writes to the tracker.
 - The same check in the web app.
+
+## Recording it on the slice
+
+Writing to the tracker is off unless the config says otherwise (`tracker.writes.enabled`, see [jira.md](jira.md)). With it on:
+
+```bash
+# Leave the report as a note on the slice's ticket. Run again and the note is replaced, not repeated.
+rangefinder plan check CLAIM-1 --file reply.md --record
+
+# See which tasks the plan would create. Creates nothing.
+rangefinder plan tasks CLAIM-1 --file reply.md
+
+# Create them. This is you approving the plan, and it is recorded as such.
+rangefinder plan tasks CLAIM-1 --file reply.md --apply
+```
+
+`--apply` creates one task under the slice for each task in the plan, labelled with its repo, and leaves a second note: who approved, when, and the full hash of the plan. If the plan changes, its hash changes, and the note no longer describes it.
+
+- It is safe to run twice. A task already created for the plan is left alone and reported as already there.
+- It sets no status, assigns nobody and edits no description.
+- It refuses, and creates nothing, when the plan is for another slice or was written against examples that have since been reworded. Every other finding is advice you may overrule.
+- Approval is a person's act. `--apply` needs a config whose identity is `local` and names you, so it cannot be run by a pipeline.
+
+Not built yet: the plan and its check side by side in the web app.
