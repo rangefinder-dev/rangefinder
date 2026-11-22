@@ -1,0 +1,41 @@
+export * from './classify.js';
+export * from './diff.js';
+export { FENCE_RULE } from './fence.js';
+export {
+  type ExampleNote,
+  ExampleNoteSchema,
+  type Finding,
+  FindingSchema,
+  MAX_FINDINGS,
+  MAX_NITS,
+  type ParseContext,
+  type ParsedAnswer,
+  parseReviewAnswer,
+  rankFindings,
+} from './findings.js';
+export * from './lenses/index.js';
+export {
+  buildReviewPrompt,
+  formatLineNumberedDiff,
+  type GuidanceFile,
+  type ReviewPromptInput,
+} from './prompt.js';
+export {
+  type InlineComment,
+  neutralise,
+  parseReviewMarker,
+  type ReviewMarker,
+  ReviewMarkerSchema,
+  renderInlineComments,
+  renderSummaryComment,
+} from './render.js';
+export {
+  type ModelPass,
+  type PullRequest,
+  type ReviewInput,
+  type ReviewResult,
+  reviewDiff,
+} from './review.js';
+export * from './risk.js';
+export * from './select.js';
+export * from './test-matrix.js';
