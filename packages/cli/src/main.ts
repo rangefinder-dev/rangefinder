@@ -11,6 +11,7 @@ import {
   startServer,
 } from '@rangefinder-dev/server';
 import { contextCommand, InputError, planCheckCommand } from './plan-commands.js';
+import { reviewCommand } from './review-command.js';
 
 export interface Io {
   out(line: string): void;
@@ -24,6 +25,7 @@ Commands:
   slices                       List the slices in flight
   context <slice>              Print what to give your agent to get a plan for the slice
   plan check <slice> --file F  Check a plan against the slice. Advises; changes nothing
+  review <owner/name#N>        Review a pull request. Advises; --publish leaves comments, nothing more
   board                        Print the walk-the-board summary; --send posts it to the team's chat
   serve                        Start the web app and API
 
@@ -31,10 +33,12 @@ Options:
   --config <path>    Config file (default: $RANGEFINDER_CONFIG). "serve" requires one;
                      the others fall back to the demo in config/demo.json
   --guidance <dir>   A checked-out repo whose .rangefinder/ guidance to include. Repeatable
-  --file <path>      With "plan check": the plan, or the agent's reply containing it
-  --no-model         With "plan check": run the rules only
+  --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
+  --slice <key>      With "review": the slice the change belongs to, when it cannot be found
+  --publish          With "review": leave the summary and inline findings on the pull request
+  --no-model         With "plan check" and "review": run the rules only
   --send             With "board": post the summary through the configured notifier
-  --json             With "slices", "board" and "plan check": print JSON
+  --json             With "slices", "board", "plan check" and "review": print JSON
   --help             Show this help
   --version          Show the version`;
 
@@ -96,6 +100,20 @@ export async function run(argv: string[], io: Io): Promise<number> {
           file: values.file,
           guidanceDirs,
           useModel: !values['no-model'],
+          json: values.json,
+        }),
+      );
+    }
+    if (command === 'review') {
+      const [target, ...extra] = rest;
+      if (!target || extra.length > 0)
+        return usage('review needs exactly one pull request, as owner/name#123.');
+      return emit(
+        await reviewCommand(demoDeps(), target, {
+          slice: values.slice,
+          file: values.file,
+          useModel: !values['no-model'],
+          publish: values.publish,
           json: values.json,
         }),
       );
@@ -216,6 +234,8 @@ function parse(argv: string[]) {
       guidance: { type: 'string', multiple: true },
       'no-model': { type: 'boolean', default: false },
       send: { type: 'boolean', default: false },
+      publish: { type: 'boolean', default: false },
+      slice: { type: 'string' },
       help: { type: 'boolean', default: false },
       version: { type: 'boolean', default: false },
     },

@@ -131,6 +131,9 @@ importers:
       '@rangefinder-dev/ports':
         specifier: workspace:*
         version: link:../ports
+      '@rangefinder-dev/review':
+        specifier: workspace:*
+        version: link:../review
       '@rangefinder-dev/server':
         specifier: workspace:*
         version: link:../server

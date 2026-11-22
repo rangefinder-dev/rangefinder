@@ -103,7 +103,7 @@ async function readRegularFile(path: string): Promise<string> {
  * Fields the format does not have are dropped and named, since agents like to add a note or an estimate;
  * anything else wrong is refused.
  */
-async function readPlan(path: string): Promise<{ plan: Plan; ignored: string[] }> {
+export async function readPlan(path: string): Promise<{ plan: Plan; ignored: string[] }> {
   const text = await readRegularFile(path);
   const looksLikePlan = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && 'sliceKey' in value && 'tasks' in value;
