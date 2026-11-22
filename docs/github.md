@@ -31,6 +31,15 @@ sourceControl:
 
 Also available: `apiVersion`, `timeoutMs`, `maxFileBytes`, `maxChangedFiles`.
 
+## Check it
+
+```bash
+export RANGEFINDER_GITHUB_TOKEN=...      # the name your config gives
+node packages/cli/dist/bin.js check --config /path/to/your-config.yaml
+```
+
+The "Source control" section says which account the token acts as and, for each repository listed, whether it can be read. It costs one read per repository and leaves no comment. See "Checking your setup" in [guide.md](guide.md#checking-your-setup).
+
 ## What it is used for
 
 - **A slice's pull requests.** The slice page lists pull requests whose title, branch name or description mentions the slice or one of its tasks, in the repos those tasks name. A task names its repo with a tracker label such as `repo:your-org/claims-service`.

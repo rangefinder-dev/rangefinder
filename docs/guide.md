@@ -141,12 +141,34 @@ It names work, never people. Details and settings: [board.md](board.md).
 | "Model pass: skipped" or "failed"                    | No agent is configured, or it did not answer. The rules still ran; the report stands on its own.                  |
 | The command exits with a number                      | 1 config, 2 usage, 3 an outside system could not be reached, 4 could not start, 5 something you gave it was wrong |
 
+## Checking your setup
+
+One command says whether each thing you connected is working:
+
+```bash
+export RANGEFINDER_JIRA_EMAIL=...        # the names your config gives
+export RANGEFINDER_JIRA_TOKEN=...
+export RANGEFINDER_GITHUB_TOKEN=...
+node packages/cli/dist/bin.js check --config /path/to/your-config.yaml
+```
+
+It prints a section each for the config, the tracker, source control, the agent, the notifier and identity. Each is `ok`, `problem` or `not configured`, and each problem comes with what to do about it.
+
+- **Config:** the file it loaded, which modules are on, and settings that hide something (a module switched off, a plan module with tracker writes off).
+- **Tracker:** how many slices and features it read, everything the tracker had to hide or cut, and whether the account can read comments.
+- **Source control:** which account the token acts as, and for each repository in `sourceControl.repos` (the first 20) whether it can be read and how many open pull requests were seen.
+- **Agent, notifier, identity:** what is configured. The agent is not run and nothing is posted: the notifier says "not tested: checking would post a message".
+
+It only reads. It writes nothing to the tracker, leaves no comment, and never prints a token, an email address or a webhook address; the names of environment variables are shown so you know which one to fix. One integration failing does not stop the others being tried.
+
+The exit code is 0 when no section is a problem and 1 otherwise. `--json` prints the same as one object.
+
 ## Set it up
 
 1. **Try it** with sample data: `docker compose up --build`, then open http://127.0.0.1:4400.
 2. **Write a config file** outside this repository. Start from `config/example.jira.yaml`. Every setting is in [configuration.md](configuration.md).
 3. **Connect the tracker:** [jira.md](jira.md). Run `rangefinder slices` until the list looks like your board.
-4. **Connect source control:** [github.md](github.md).
+4. **Connect source control:** [github.md](github.md). Run `rangefinder check` to see that each connection works.
 5. **Choose the modules** your team wants. Each works without the others:
    - walk the board: [board.md](board.md)
    - plan check: [plan-check.md](plan-check.md)

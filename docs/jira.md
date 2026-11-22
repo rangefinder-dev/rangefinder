@@ -38,7 +38,9 @@ export RANGEFINDER_JIRA_TOKEN=...
 node packages/cli/dist/bin.js slices --config /path/to/your-config.yaml
 ```
 
-This lists the slices in flight. What Rangefinder had to hide or cut is printed as a warning, and shown in the web app as "This view is incomplete":
+To see in one go whether Jira and everything else you connected is working, run `check` in place of `slices`: see "Checking your setup" in [guide.md](guide.md#checking-your-setup).
+
+`slices` lists the slices in flight. What Rangefinder had to hide or cut is printed as a warning, and shown in the web app as "This view is incomplete":
 
 - **A status that is not in `statusMap`.** Slices and tasks in it are hidden and counted, never guessed into a stage. Add the status to the map.
 - **More slices than `maxSlices`,** or more than 5,000 tasks for the slices shown. The list is cut and says so.

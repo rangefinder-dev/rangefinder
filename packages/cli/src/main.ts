@@ -1,5 +1,12 @@
 import { parseArgs } from 'node:util';
-import { BadTeamError, ConfigError, chooseTeam, compose, loadConfig } from '@rangefinder-dev/compose';
+import {
+  BadTeamError,
+  ConfigError,
+  chooseTeam,
+  compose,
+  loadConfig,
+  type RangefinderConfig,
+} from '@rangefinder-dev/compose';
 import type { SlicesResponse } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import {
@@ -10,6 +17,14 @@ import {
   StartupError,
   startServer,
 } from '@rangefinder-dev/server';
+import {
+  type CheckParts,
+  type CheckReport,
+  checkSetup,
+  configFailure,
+  formatCheck,
+  withoutSecrets,
+} from './check.js';
 import { contextCommand, InputError, planCheckCommand, planTasksCommand } from './plan-commands.js';
 import { reviewCommand } from './review-command.js';
 
@@ -23,6 +38,7 @@ const USAGE = `Usage: rangefinder <command> [options]
 
 Commands:
   slices                       List the slices in flight
+  check                        Try each configured integration, reading only, and say what works
   context <slice>              Print what to give your agent to get a plan for the slice
   plan check <slice> --file F  Check a plan against the slice. Advises; changes nothing
   plan tasks <slice> --file F  Show the tasks a plan would create; --apply creates them and records your approval
@@ -43,7 +59,7 @@ Options:
   --apply            With "plan tasks": create the tasks
   --no-model         With "plan check" and "review": run the rules only
   --send             With "board": post the summary through the configured notifier
-  --json             With "slices", "board", "plan check" and "review": print JSON
+  --json             With "slices", "check", "board", "plan check" and "review": print JSON
   --help             Show this help
   --version          Show the version`;
 
@@ -127,6 +143,26 @@ export async function run(argv: string[], io: Io): Promise<number> {
         }),
       );
     }
+    if (command === 'check') {
+      if (rest.length > 0) return usage('check takes no arguments.');
+      if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
+      const path = given ?? DEMO_CONFIG;
+      let report: CheckReport;
+      try {
+        const config = loadConfig(path);
+        report = withoutSecrets(
+          await checkSetup(checkParts(config, path, io.env)),
+          secretsOf(config, io.env),
+        );
+      } catch (error) {
+        if (!(error instanceof ConfigError)) throw error;
+        // A config that will not load is itself the answer to "is my setup working?".
+        report = configFailure(error.message);
+      }
+      if (values.json) io.out(JSON.stringify(report, null, 2));
+      else for (const line of formatCheck(report)) io.out(line);
+      return report.ok ? EXIT.ok : EXIT.config;
+    }
     if (command === 'board') {
       if (rest.length > 0) return usage('board takes no arguments.');
       const deps = demoDeps();
@@ -192,6 +228,43 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     throw error;
   }
+}
+
+/**
+ * Each integration built on its own, with the others left out, so that a secret missing for one
+ * does not stop the rest from being tried.
+ */
+function checkParts(config: RangefinderConfig, configPath: string, env: Io['env']): CheckParts {
+  const bare: RangefinderConfig = {
+    ...config,
+    tracker: { kind: 'none' },
+    sourceControl: { kind: 'none' },
+    notifier: { kind: 'none' },
+    agent: { kind: 'none' },
+  };
+  return {
+    config,
+    configPath,
+    tracker: () => compose({ ...bare, tracker: config.tracker }, env),
+    sourceControl: () => compose({ ...bare, sourceControl: config.sourceControl }, env).sourceControl,
+    notifier: () => compose({ ...bare, notifier: config.notifier }, env).notifier,
+    agent: () => compose({ ...bare, agent: config.agent }, env).agent,
+  };
+}
+
+/** The values the config names by variable, in every form they are sent in: none may be printed. */
+function secretsOf(config: RangefinderConfig, env: Io['env']): string[] {
+  const names: string[] = [];
+  if (config.tracker.kind === 'jira') names.push(config.tracker.auth.emailEnv, config.tracker.auth.tokenEnv);
+  if (config.sourceControl.kind === 'github') names.push(config.sourceControl.tokenEnv);
+  if (config.notifier.kind !== 'none') names.push(config.notifier.urlEnv);
+  const values = names.flatMap((name) => (env[name] ? [env[name]] : []));
+  if (config.tracker.kind === 'jira') {
+    const email = env[config.tracker.auth.emailEnv];
+    const token = env[config.tracker.auth.tokenEnv];
+    if (email && token) values.push(Buffer.from(`${email}:${token}`).toString('base64'));
+  }
+  return values;
 }
 
 async function startWithStatic(
