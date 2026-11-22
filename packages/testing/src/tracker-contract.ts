@@ -11,7 +11,8 @@ const byKey = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true
  *
  * Expectations are worked out from the seed, so an adapter can be given a seed in the shape
  * its system allows (one project, real issue keys). The seed must hold: a released slice,
- * two teams, a slice with a feature and several tasks, and a slice with no feature.
+ * two teams, a slice with a feature and several tasks, a slice with no feature, a slice in flight
+ * with a blocker and a task with a blocker. Blockers in the seed are still open, and name a ticket.
  */
 export function trackerContract(
   name: string,
@@ -27,12 +28,17 @@ export function trackerContract(
     const feature = seed.features.find((f) => f.key === busy?.featureKey);
     const team = inFlight.find((s) => s.owningTeam)?.owningTeam ?? '';
     const tasksOf = (key: string) => seed.tasks.filter((t) => t.sliceKey === key);
+    const blockedSlice = inFlight.find((s) => s.blockers.length > 0);
+    const blockedTask = seed.tasks.find((t) => t.blockers.length > 0);
     const unknownSlice = `${busy?.key.replace(/\d+$/, '')}99999`;
 
     test('the seed is rich enough to exercise the contract', () => {
       expect(released && busy && feature && team).toBeTruthy();
       expect(new Set(inFlight.map((s) => s.owningTeam)).size).toBeGreaterThan(1);
       expect(inFlight.some((s) => s.featureKey === null)).toBe(true);
+      expect(blockedSlice && blockedTask).toBeTruthy();
+      expect(inFlight.some((s) => s.blockers.length === 0)).toBe(true);
+      expect(seed.tasks.some((t) => t.blockers.length === 0)).toBe(true);
     });
 
     test('listSlices returns every seeded slice except released ones', async () => {
@@ -88,6 +94,32 @@ export function trackerContract(
       expect(tasks.map((t) => t.key).sort(byKey)).toEqual(expected.sort(byKey));
       expect(expected.length).toBeGreaterThan(tasksOf(busy?.key ?? '').length);
       expect((await tracker.listTasksFor([])).tasks).toEqual([]);
+    });
+
+    test('a blocked slice says what is in the way, when listed and when fetched', async () => {
+      const tracker = await make(seed);
+      const listed = (await tracker.listSlices({})).slices;
+      expect(listed.find((s) => s.key === blockedSlice?.key)?.blockers).toEqual(blockedSlice?.blockers);
+      expect((await tracker.getSlice(blockedSlice?.key ?? ''))?.blockers).toEqual(blockedSlice?.blockers);
+    });
+
+    test('a blocked task says what is in the way; its slice is not blocked because of it', async () => {
+      const tracker = await make(seed);
+      const { tasks } = await tracker.listTasks(blockedTask?.sliceKey ?? '');
+      expect(tasks.find((t) => t.key === blockedTask?.key)?.blockers).toEqual(blockedTask?.blockers);
+      const parent = seed.slices.find((s) => s.key === blockedTask?.sliceKey);
+      expect((await tracker.getSlice(parent?.key ?? ''))?.blockers).toEqual(parent?.blockers);
+    });
+
+    test('work with nothing in its way has an empty list of blockers, never a missing one', async () => {
+      const tracker = await make(seed);
+      const clear = new Set(inFlight.filter((s) => s.blockers.length === 0).map((s) => s.key));
+      for (const slice of (await tracker.listSlices({})).slices) {
+        if (clear.has(slice.key)) expect(slice.blockers).toEqual([]);
+      }
+      const all = await tracker.listTasksFor(seed.slices.map((s) => s.key));
+      const clearTasks = new Set(seed.tasks.filter((t) => t.blockers.length === 0).map((t) => t.key));
+      for (const task of all.tasks) if (clearTasks.has(task.key)) expect(task.blockers).toEqual([]);
     });
 
     test('everything returned matches the core schemas', async () => {

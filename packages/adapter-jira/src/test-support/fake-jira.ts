@@ -20,6 +20,37 @@ export const STAGE_TO_STATUS: Record<Stage, string> = {
 
 export const TEAM_FIELD = 'customfield_10001';
 
+/** Jira's "Flagged" field has a different id on every site; this one is made up. */
+export const FLAG_FIELD = 'customfield_10021';
+
+/**
+ * One entry of an issue's `issuelinks`, as it appears on the issue that is blocked. Like the adapter
+ * that reads it, this shape is written from memory of Jira Cloud and is NOT verified against a real site.
+ */
+export function blockedByLink(
+  key: string,
+  summary: string,
+  statusCategory: 'new' | 'indeterminate' | 'done' = 'indeterminate',
+  inward = 'is blocked by',
+): Record<string, unknown> {
+  return {
+    id: `link-${key}`,
+    type: { id: '10000', name: 'Blocks', inward, outward: 'blocks' },
+    inwardIssue: {
+      id: `id-${key}`,
+      key,
+      fields: { summary, status: { name: 'Some status', statusCategory: { key: statusCategory } } },
+    },
+  };
+}
+
+/** A seed's blockers as Jira holds them: tickets as links, and a blocker with no ticket as the flag. */
+function blockerFields(blockers: readonly { key: string | null; title: string }[]): Record<string, unknown> {
+  const links = blockers.flatMap((b) => (b.key === null ? [] : [blockedByLink(b.key, b.title)]));
+  const flagged = blockers.some((b) => b.key === null);
+  return { issuelinks: links, [FLAG_FIELD]: flagged ? [{ id: '10019', value: 'Impediment' }] : null };
+}
+
 export interface JiraIssue {
   key: string;
   fields: Record<string, unknown>;
@@ -67,6 +98,9 @@ export function singleProjectSeed(seed: TrackerSeed, project = 'CLAIM'): Tracker
   for (const s of seed.slices) move(s.key);
   for (const t of seed.tasks) move(t.key);
   const to = (key: string) => renamed.get(key) ?? key;
+  // A blocker inside the seed moves with it; one in another project keeps its key.
+  const moved = <T extends { key: string | null }>(blockers: readonly T[]): T[] =>
+    blockers.map((b) => ({ ...b, key: b.key === null ? null : to(b.key) }));
   return {
     features: seed.features.map((f) => ({ ...f, key: to(f.key) })),
     slices: seed.slices.map((s) => ({
@@ -74,8 +108,14 @@ export function singleProjectSeed(seed: TrackerSeed, project = 'CLAIM'): Tracker
       key: to(s.key),
       featureKey: s.featureKey ? to(s.featureKey) : null,
       examples: s.examples.map((e, i) => ({ ...e, id: `${to(s.key)}-E${i + 1}` })),
+      blockers: moved(s.blockers),
     })),
-    tasks: seed.tasks.map((t) => ({ ...t, key: to(t.key), sliceKey: to(t.sliceKey) })),
+    tasks: seed.tasks.map((t) => ({
+      ...t,
+      key: to(t.key),
+      sliceKey: to(t.sliceKey),
+      blockers: moved(t.blockers),
+    })),
   };
 }
 
@@ -111,6 +151,7 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
         updated: jiraTime(s.updatedAt),
         labels: [],
         [TEAM_FIELD]: s.owningTeam ? { id: 'team-id', name: s.owningTeam } : null,
+        ...blockerFields(s.blockers),
       },
     });
   }
@@ -124,6 +165,7 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
         parent: { key: t.sliceKey, fields: { issuetype: { name: 'Story' } } },
         labels: t.repo ? ['backend', `repo:${t.repo}`] : [],
         updated: jiraTime('2026-11-20T00:00:00.000Z'),
+        ...blockerFields(t.blockers),
       },
     });
   }

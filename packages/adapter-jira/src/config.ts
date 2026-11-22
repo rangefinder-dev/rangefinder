@@ -44,6 +44,10 @@ const StatusMapSchema = z
   .transform((entries) => Object.fromEntries(entries))
   .refine((map) => Object.keys(map).length > 0, { message: 'must map at least one Jira status to a stage' });
 
+const FieldIdSchema = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'must be a Jira field id such as customfield_10001');
+
 /** How to read one Jira Cloud project as features, slices and tasks. */
 export const JiraTrackerConfigSchema = z.strictObject({
   kind: z.literal('jira'),
@@ -61,11 +65,14 @@ export const JiraTrackerConfigSchema = z.strictObject({
   /** Jira status name (letter case ignored) to the book's stage. A status not listed here is reported, never guessed. */
   statusMap: StatusMapSchema,
   /** The one routing field: the id of the field holding the owning team, such as customfield_10001. */
-  owningTeamField: z
-    .string()
-    .regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'must be a Jira field id such as customfield_10001')
-    .nullable()
-    .default(null),
+  owningTeamField: FieldIdSchema.nullable().default(null),
+  /**
+   * An issue is blocked by the open issues linked to it under this name: the INWARD name of the link
+   * type, as Jira shows it on the blocked issue. Link type names vary by site; this is Jira's default.
+   */
+  blockedByLinkName: z.string().trim().min(1).max(100).default('is blocked by'),
+  /** The id of Jira's "Flagged" field. When set, an issue with anything in it is shown as blocked. */
+  flaggedField: FieldIdSchema.nullable().default(null),
   /** A task's repo is read from a label with this prefix, such as repo:org/name. */
   repoLabelPrefix: z.string().min(1).default('repo:'),
   maxSlices: z.number().int().min(1).max(5000).default(500),

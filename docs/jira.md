@@ -21,6 +21,8 @@ Copy `config/example.jira.json` and change it. It lives outside this repository,
 | `tracker.issueTypes`                             | Which issue types are a feature, a slice and a task. Default: Epic, Story, Sub-task.                                   |
 | `tracker.statusMap`                              | Each Jira status name and the stage it means. Letter case is ignored.                                                  |
 | `tracker.owningTeamField`                        | The field id of the team field, such as `customfield_10001`. Leave it out for no team filter.                          |
+| `tracker.blockedByLinkName`                      | The name of the link that means "blocked", as shown on the blocked issue. Default `is blocked by`. See "Blockers".     |
+| `tracker.flaggedField`                           | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                     |
 | `tracker.repoLabelPrefix`                        | A task's repo is read from a label such as `repo:org/name`.                                                            |
 | `tracker.maxSlices`                              | The most slices listed. Default 500.                                                                                   |
 | `tracker.writes.enabled`                         | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                           |
@@ -55,6 +57,19 @@ If Jira cannot be reached, the command says why (for example `Jira answered 401`
 - **A task's slice** is its parent.
 - **Times** are kept in UTC.
 
+## Blockers
+
+A slice or a task is shown as blocked by what Jira itself says is in its way. Two sources, both read from the issue, with no extra request:
+
+- **Links.** Each issue linked to it under the name in `tracker.blockedByLinkName`, as long as that issue is not done (its status category is anything but "done"). The blocker is shown by its key and summary. One in another project is shown the same way; it is never fetched, so the account needs no access to that project beyond what Jira already puts in the link.
+- **The flag.** With `tracker.flaggedField` set, an issue with anything in that field is shown as blocked by "Flagged in Jira". The flag carries no reason, so none is shown.
+
+The link name is compared ignoring letter case and surrounding spaces. It is the **inward** name of the link type: the words Jira shows on the blocked issue. "is blocked by" is Jira's default for the "Blocks" link type, but link type names vary by site and can be renamed or translated, so check yours under Jira's issue linking settings. Only one name is read.
+
+At most 20 blockers are kept for an issue, the links first, and only its first 200 links are looked through. A link in a shape that is not understood is passed over without an error. A linked issue whose status cannot be read is kept as a blocker: an unreadable status is not evidence that it is done.
+
+Rangefinder only shows these. It never adds, removes or resolves a link or a flag.
+
 ## Writing to Jira
 
 Off by default. With `tracker.writes.enabled` left out or `false`, no write code is built at all: asking for the writer fails with an error naming `tracker.writes.enabled`.
@@ -82,4 +97,4 @@ The requests it makes, and no others: ask which account it is; read the story's 
 
 ## Not yet proved
 
-The adapter is tested against a stand-in for Jira's API built from Jira's documented shapes. It has not yet been run against a real Jira site. The write requests (comments and creating issues) are written from memory of Jira Cloud's v3 API and are likewise unverified: try them first on a test project. Jira's search can lag a few seconds behind a write, so before creating tasks Rangefinder also reads the story's own list of sub-tasks, which does not lag; that this list is immediately up to date on your site is an assumption to check. Whether your task type can be created under a story with `parent` depends on your project's issue type scheme. Known unknowns for reading: whether your site rejects a query naming a status or issue type it does not have, and the exact shape of your team field. The first run of the check above against the trial project is that test; expect to adjust the status map, and tell us if the team field's shape is not understood.
+The adapter is tested against a stand-in for Jira's API built from Jira's documented shapes. It has not yet been run against a real Jira site. The write requests (comments and creating issues) are written from memory of Jira Cloud's v3 API and are likewise unverified: try them first on a test project. Jira's search can lag a few seconds behind a write, so before creating tasks Rangefinder also reads the story's own list of sub-tasks, which does not lag; that this list is immediately up to date on your site is an assumption to check. Whether your task type can be created under a story with `parent` depends on your project's issue type scheme. The blocker shapes are from memory of Jira Cloud and unverified against a real site: that `issuelinks` entries carry `type.inward` and an `inwardIssue` with `fields.summary` and `fields.status.statusCategory.key`, that the blocking issue is the `inwardIssue` on the blocked one, that search returns `issuelinks` when asked for the field, and that the Flagged field is empty (null or an empty list) when the flag is off. If a blocked issue shows no blocker, compare one issue's raw `issuelinks` with this and tell us. Known unknowns for reading: whether your site rejects a query naming a status or issue type it does not have, and the exact shape of your team field. The first run of the check above against the trial project is that test; expect to adjust the status map, and tell us if the team field's shape is not understood.

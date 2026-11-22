@@ -289,6 +289,8 @@ describe('the sample board', () => {
     expect(Object.keys(summary).sort()).toEqual(
       [
         'asOf',
+        'blocked',
+        'blockedMore',
         'columns',
         'countBy',
         'headline',

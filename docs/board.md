@@ -16,15 +16,26 @@ With the module off, `/api/board` does not exist, the page is not in the navigat
 
 - **Headline.** One sentence, chosen by fixed rules; the first that applies wins:
   1. a column is over its limit: clear the one nearest to done;
-  2. something is stuck: look at the slice that has gone longest without an update;
-  3. something is nearly done: finish the slice nearest to done;
-  4. nothing to report (and if a column is exactly at its limit, it says so).
+  2. something is blocked: the blocked slice nearest to done, and the ticket in its way;
+  3. something is stuck: look at the slice that has gone longest without an update;
+  4. something is nearly done: finish the slice nearest to done;
+  5. a ticket's status disagrees with its evidence: check where it really is;
+  6. nothing to report (and if a column is exactly at its limit, it says so).
+
+  Blocked comes after an over-full column, which is the whole team's problem, and before stuck: a stuck slice needs someone to find out why, a blocked one already says why, so it can be acted on this morning.
 - **Start nothing new** when any limited column is at or over its limit, with the reason.
 - **Columns** against their limits: ready, in build, in review, handover, in testing.
 - **Nearly done:** slices in testing, handover or review, with their task progress.
 - **Stuck:** slices not updated for `staleAfterDays` whole days, oldest first. Backlog, ready for release and released are never stuck.
 
+- **Blocked:** slices not yet released that have something in the way, of their own or of one of their tasks, and what it is: the blocking ticket's key and title, or the tracker's flag. Most advanced stage first. At most 10 slices, and 10 blockers of each, are listed; the rest are counted. The chat message shows five slices and names two blockers of each.
+- **Status disagrees with the evidence:** tasks whose pull requests are all merged while the ticket is still in backlog, ready, in build or in review, such as "CLAIM-12 is in build, but its pull request insurer/claims-service #41 is merged". At most 20. This section appears only when source control was looked at; when it was not, the summary says nothing on the subject, which is not the same as finding nothing.
+
+Neither moves anything. A blocker is a ticket or a flag, never a person, and a ticket that is behind its code is for a person to move.
+
 "Updated" is the tracker's last-updated time, the best signal available today. Any edit resets it, including a comment, so a slice can look fresher than it is. If the tracker gives no time for a slice, it is never called stuck.
+
+Where blockers come from depends on the tracker: for Jira, see "Blockers" in [jira.md](jira.md). Only blockers that are still open are shown.
 
 ## Settings
 
@@ -73,6 +84,9 @@ Or run `rangefinder board --send` from a scheduler you already have (cron, a sch
 
 The Slack and Teams message shapes are written from their published formats and have not been posted to a real channel. Send one to a test channel first. Teams in particular has changed its webhook offering; if your tenant uses a workflow-based webhook, `plain-json` plus a small flow may be what works.
 
-## Not built yet
+## Not wired yet
 
-The design also calls for two things this version does not do: saying what is **blocked and why** (the tracker port does not read blockers yet), and flagging a ticket whose **status disagrees with its evidence** (merged, yet still "in build").
+Both new readings exist as functions and are tested, and the board summary carries blockers as soon as the tracker supplies them. Two things are still to be connected by whoever owns the server and the command:
+
+- **Status against evidence** needs the caller to ask source control which tasks have all their pull requests merged, pass that to `findStatusMismatches`, and give the result to `summariseBoard` as `mismatches`. Until then the section never appears.
+- **The page** in the web app does not draw either section yet.

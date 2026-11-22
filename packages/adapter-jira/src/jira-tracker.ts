@@ -1,4 +1,13 @@
-import type { Feature, Slice, Stage, Task, TrackerProblem } from '@rangefinder-dev/core';
+import {
+  type Blocker,
+  type Feature,
+  MAX_BLOCKER_TITLE,
+  MAX_BLOCKERS,
+  type Slice,
+  type Stage,
+  type Task,
+  type TrackerProblem,
+} from '@rangefinder-dev/core';
 import {
   PortUnavailableError,
   type SliceList,
@@ -25,6 +34,11 @@ const PARENTS_PER_QUERY = 100;
 /** A whole search may take this many times the single-request timeout. */
 const SEARCH_BUDGET = 4;
 const MAX_EXPLANATION = 500;
+/** How many of an issue's links are looked through for blockers. An issue with more is not read further. */
+const MAX_LINKS = 200;
+/** A key from another project is shown but never fetched, so it only has to look like a key. */
+const ANY_KEY = /^[A-Za-z][A-Za-z0-9_]{0,49}-\d{1,12}$/;
+const FLAGGED = 'Flagged in Jira';
 
 const IssueSchema = z.object({
   key: z.string().min(1),
@@ -132,7 +146,7 @@ export class JiraTracker implements Tracker {
       const jql =
         `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(issueTypes.task)} ` +
         `AND parent IN (${group.map(jqlString).join(', ')}) ORDER BY key ASC`;
-      await this.#search(jql, ['summary', 'status', 'issuetype', 'parent', 'labels'], MAX_SCAN, (issue) => {
+      await this.#search(jql, this.#taskFields(), MAX_SCAN, (issue) => {
         if (seen.has(issue.key)) return true;
         seen.add(issue.key);
         const sliceKey = text((issue.fields.parent as { key?: unknown } | undefined)?.key).toUpperCase();
@@ -151,6 +165,7 @@ export class JiraTracker implements Tracker {
             title: text(issue.fields.summary),
             stage,
             repo: this.#repo(issue),
+            blockers: this.#blockers(issue),
           });
         return true;
       });
@@ -174,9 +189,58 @@ export class JiraTracker implements Tracker {
   }
 
   #sliceFields(): string[] {
-    const fields = ['summary', 'status', 'issuetype', 'parent', 'labels', 'description', 'updated'];
+    const fields = [
+      'summary',
+      'status',
+      'issuetype',
+      'parent',
+      'labels',
+      'description',
+      'updated',
+      'issuelinks',
+    ];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
+    if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
     return fields;
+  }
+
+  #taskFields(): string[] {
+    const fields = ['summary', 'status', 'issuetype', 'parent', 'labels', 'issuelinks'];
+    if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
+    return fields;
+  }
+
+  /**
+   * What is in the way of an issue, read from the issue itself: the open issues it "is blocked by",
+   * then the flag. A linked issue is never fetched, so one in another project costs nothing and
+   * shows only what Jira put in the link (its key and summary).
+   *
+   * These shapes are from memory of Jira Cloud and unverified. Anything not in the expected shape
+   * is passed over: a link we cannot read is not reported as a blocker, and never fails the read.
+   */
+  #blockers(issue: Issue): Blocker[] {
+    const blockers: Blocker[] = [];
+    const seen = new Set<string>();
+    const wanted = this.#config.blockedByLinkName.toLowerCase();
+    const links = Array.isArray(issue.fields.issuelinks) ? issue.fields.issuelinks : [];
+    for (let i = 0; i < links.length && i < MAX_LINKS && blockers.length < MAX_BLOCKERS; i += 1) {
+      const link = record(links[i]);
+      if (text(record(link?.type)?.inward).trim().toLowerCase() !== wanted) continue;
+      const other = record(link?.inwardIssue);
+      const key = text(other?.key).toUpperCase();
+      if (!ANY_KEY.test(key) || seen.has(key)) continue;
+      const fields = record(other?.fields);
+      // Done is the only category that says the blocker is out of the way. A status we cannot read
+      // is not evidence of that, so the blocker stays.
+      if (record(record(fields?.status)?.statusCategory)?.key === 'done') continue;
+      seen.add(key);
+      blockers.push({ key, title: bounded(text(fields?.summary), MAX_BLOCKER_TITLE) });
+    }
+    const flag = this.#config.flaggedField;
+    if (flag && blockers.length < MAX_BLOCKERS && !isEmpty(issue.fields[flag])) {
+      blockers.push({ key: null, title: FLAGGED });
+    }
+    return blockers;
   }
 
   #toSlice(issue: Issue): Slice | null {
@@ -196,6 +260,7 @@ export class JiraTracker implements Tracker {
       examples,
       owningTeam: this.#team(issue),
       updatedAt: utc(issue.fields.updated),
+      blockers: this.#blockers(issue),
     };
   }
 
@@ -327,6 +392,27 @@ async function explain(response: Response): Promise<string> {
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+/** Jira clears a field to null or to an empty list, depending on the field's type. */
+const isEmpty = (value: unknown): boolean =>
+  value === null ||
+  value === undefined ||
+  value === false ||
+  (typeof value === 'string' && value.trim() === '') ||
+  (Array.isArray(value) && value.length === 0);
+/** Cut by code point, so a cut never leaves half of a character behind. */
+function bounded(value: string, max: number): string {
+  if (value.length <= max) return value;
+  let out = '';
+  for (const point of value.slice(0, max * 2)) {
+    if (out.length + point.length > max) break;
+    out += point;
+  }
+  return out;
+}
 /** Jira compares names without regard to letter case, so we do too. */
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 const statusName = (issue: Issue): string =>

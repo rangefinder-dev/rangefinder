@@ -1,10 +1,13 @@
 import { sampleData } from '@rangefinder-dev/adapter-memory';
+import { SliceSchema } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { trackerContract } from '@rangefinder-dev/testing';
 import { describe, expect, test } from 'vitest';
 import { JiraTrackerConfigSchema } from './config.js';
 import { JiraTracker } from './jira-tracker.js';
 import {
+  blockedByLink,
+  FLAG_FIELD,
   fakeJira,
   type JiraIssue,
   STAGE_TO_STATUS,
@@ -84,8 +87,27 @@ describe('what it sends', () => {
       'labels',
       'description',
       'updated',
+      'issuelinks',
       TEAM_FIELD,
     ]);
+  });
+
+  test('tasks are asked for with their links, and the flag field only when one is configured', async () => {
+    const plain = make();
+    await plain.tracker.listTasks('CLAIM-1');
+    expect(plain.jira.calls[0]?.body.fields).toEqual([
+      'summary',
+      'status',
+      'issuetype',
+      'parent',
+      'labels',
+      'issuelinks',
+    ]);
+    const flagged = make({}, { flaggedField: FLAG_FIELD });
+    await flagged.tracker.listTasks('CLAIM-1');
+    await flagged.tracker.listSlices({});
+    expect(flagged.jira.calls[0]?.body.fields).toContain(FLAG_FIELD);
+    expect(flagged.jira.calls[1]?.body.fields).toContain(FLAG_FIELD);
   });
 
   test('the slice query excludes released statuses by name and asks for the most recently updated first', async () => {
@@ -285,6 +307,168 @@ describe('what it reports instead of guessing', () => {
           'Only the 3 most recently updated slices are shown: Jira has more in flight than the configured limit.',
       },
     ]);
+  });
+});
+
+describe('blockers', () => {
+  const blockedStory = (links: unknown, extra: Record<string, unknown> = {}) =>
+    story('CLAIM-900', 'In Dev', { issuelinks: links, ...extra });
+  const read = async (issue: JiraIssue, overrides: Record<string, unknown> = {}) => {
+    const { jira, tracker } = make({ extraIssues: [issue] }, overrides);
+    return { jira, slice: await tracker.getSlice(issue.key) };
+  };
+
+  test('an open issue linked as "is blocked by" is a blocker: its key and summary', async () => {
+    const { slice } = await read(
+      blockedStory([blockedByLink('CLAIM-77', 'Agree the data retention period')]),
+    );
+    expect(slice?.blockers).toEqual([{ key: 'CLAIM-77', title: 'Agree the data retention period' }]);
+  });
+
+  test('a blocker that is done is no longer in the way', async () => {
+    const { slice } = await read(
+      blockedStory([
+        blockedByLink('CLAIM-77', 'Done already', 'done'),
+        blockedByLink('CLAIM-78', 'Not started', 'new'),
+        blockedByLink('CLAIM-79', 'Under way', 'indeterminate'),
+      ]),
+    );
+    expect(slice?.blockers.map((b) => b.key)).toEqual(['CLAIM-78', 'CLAIM-79']);
+  });
+
+  test('a blocker in another project is shown and never fetched', async () => {
+    const { jira, slice } = await read(blockedStory([blockedByLink('PLAT-88', 'Signing certificate')]));
+    expect(slice?.blockers).toEqual([{ key: 'PLAT-88', title: 'Signing certificate' }]);
+    expect(jira.calls).toHaveLength(1);
+    expect(jira.calls.some((call) => call.path.includes('PLAT'))).toBe(false);
+  });
+
+  test('only the configured link name counts, whatever its letter case or surrounding space', async () => {
+    const links = [
+      blockedByLink('CLAIM-70', 'Blocks us', 'new', '  Is Blocked BY '),
+      blockedByLink('CLAIM-71', 'Only related', 'new', 'relates to'),
+      blockedByLink('CLAIM-72', 'Depends', 'new', 'depends on'),
+    ];
+    expect((await read(blockedStory(links))).slice?.blockers.map((b) => b.key)).toEqual(['CLAIM-70']);
+    const renamed = await read(blockedStory(links), { blockedByLinkName: ' Depends On ' });
+    expect(renamed.slice?.blockers.map((b) => b.key)).toEqual(['CLAIM-72']);
+  });
+
+  test('the issue this one blocks is not a blocker', async () => {
+    const outward = {
+      type: { name: 'Blocks', inward: 'is blocked by', outward: 'blocks' },
+      outwardIssue: { key: 'CLAIM-80', fields: { summary: 'Waits for us', status: {} } },
+    };
+    expect((await read(blockedStory([outward]))).slice?.blockers).toEqual([]);
+  });
+
+  test('a flag is a blocker with no ticket, only when the flag field is configured', async () => {
+    const flagged = blockedStory([blockedByLink('CLAIM-77', 'A ticket')], {
+      [FLAG_FIELD]: [{ value: 'Impediment' }],
+    });
+    expect((await read(flagged)).slice?.blockers).toEqual([{ key: 'CLAIM-77', title: 'A ticket' }]);
+    expect((await read(flagged, { flaggedField: FLAG_FIELD })).slice?.blockers).toEqual([
+      { key: 'CLAIM-77', title: 'A ticket' },
+      { key: null, title: 'Flagged in Jira' },
+    ]);
+  });
+
+  test('an empty flag field is no flag, in any of the shapes Jira might clear it to', async () => {
+    for (const empty of [null, undefined, [], '', '  ', false]) {
+      const { slice } = await read(blockedStory([], { [FLAG_FIELD]: empty }), { flaggedField: FLAG_FIELD });
+      expect(slice?.blockers).toEqual([]);
+    }
+    for (const set of ['Impediment', { value: 'Impediment' }, [{ value: 'Impediment' }], true]) {
+      const { slice } = await read(blockedStory([], { [FLAG_FIELD]: set }), { flaggedField: FLAG_FIELD });
+      expect(slice?.blockers).toEqual([{ key: null, title: 'Flagged in Jira' }]);
+    }
+  });
+
+  test('tasks carry their own blockers, links and flag alike', async () => {
+    const task = subtask('CLAIM-950', 'CLAIM-1', 'In Dev');
+    task.fields.issuelinks = [blockedByLink('PLAT-9', 'Firewall change')];
+    task.fields[FLAG_FIELD] = [{ value: 'Impediment' }];
+    const { tracker } = make({ extraIssues: [task] }, { flaggedField: FLAG_FIELD });
+    const { tasks } = await tracker.listTasks('CLAIM-1');
+    expect(tasks.find((t) => t.key === 'CLAIM-950')?.blockers).toEqual([
+      { key: 'PLAT-9', title: 'Firewall change' },
+      { key: null, title: 'Flagged in Jira' },
+    ]);
+    expect(tasks.find((t) => t.key === 'CLAIM-11')?.blockers).toEqual([]);
+  });
+
+  test('500 blockers are cut to 20, the flag included in the count, and still match the schema', async () => {
+    const links = Array.from({ length: 500 }, (_, i) => blockedByLink(`PLAT-${i + 1}`, `Blocker ${i + 1}`));
+    const { slice } = await read(blockedStory(links, { [FLAG_FIELD]: ['x'] }), { flaggedField: FLAG_FIELD });
+    expect(slice?.blockers).toHaveLength(20);
+    expect(slice?.blockers[19]).toEqual({ key: 'PLAT-20', title: 'Blocker 20' });
+    SliceSchema.parse(slice);
+  });
+
+  test('a blocker listed twice is shown once, and a long or hostile title is kept but bounded', async () => {
+    const hostile = `<!channel> [x](http://evil.example) ${'😀'.repeat(300)}`;
+    const { slice } = await read(
+      blockedStory([blockedByLink('CLAIM-77', hostile), blockedByLink('claim-77', 'again')]),
+    );
+    expect(slice?.blockers).toHaveLength(1);
+    const title = slice?.blockers[0]?.title ?? '';
+    expect(title.length).toBeLessThanOrEqual(200);
+    // Cut between characters, never through one.
+    expect(title.isWellFormed()).toBe(true);
+    expect(title.startsWith('<!channel>')).toBe(true);
+    SliceSchema.parse(slice);
+  });
+
+  test('links in a shape that is not understood are passed over, never a crash', async () => {
+    const good = blockedByLink('CLAIM-77', 'Real');
+    const hostile: unknown[] = [
+      null,
+      7,
+      'is blocked by',
+      [],
+      {},
+      { type: 'is blocked by', inwardIssue: { key: 'CLAIM-1' } },
+      { type: { inward: 'is blocked by' } },
+      { type: { inward: 'is blocked by' }, inwardIssue: null },
+      { type: { inward: 'is blocked by' }, inwardIssue: { key: 42 } },
+      { type: { inward: 'is blocked by' }, inwardIssue: { key: 'not a key' } },
+      { type: { inward: 'is blocked by' }, inwardIssue: { key: `${'A'.repeat(5000)}-1` } },
+      { type: { inward: ['is blocked by'] }, inwardIssue: { key: 'CLAIM-2' } },
+      good,
+      // No status at all: not evidence that it is done, so it stays, with what title there is.
+      { type: { inward: 'is blocked by' }, inwardIssue: { key: 'CLAIM-81' } },
+      {
+        type: { inward: 'is blocked by' },
+        inwardIssue: { key: 'CLAIM-82', fields: { summary: 9, status: 'x' } },
+      },
+    ];
+    const { slice } = await read(blockedStory(hostile));
+    expect(slice?.blockers).toEqual([
+      { key: 'CLAIM-77', title: 'Real' },
+      { key: 'CLAIM-81', title: '' },
+      { key: 'CLAIM-82', title: '' },
+    ]);
+    for (const links of [null, 'x', 7, { length: 3 }, undefined]) {
+      expect((await read(blockedStory(links))).slice?.blockers).toEqual([]);
+    }
+  });
+
+  test('an issue with thousands of links is read only so far', async () => {
+    const noise = Array.from({ length: 5000 }, (_, i) =>
+      blockedByLink(`PLAT-${i}`, 'x', 'new', 'relates to'),
+    );
+    const { slice } = await read(blockedStory([...noise, blockedByLink('CLAIM-77', 'Past the bound')]));
+    expect(slice?.blockers).toEqual([]);
+  });
+
+  test('the link name and the flag field are validated', () => {
+    expect(config().blockedByLinkName).toBe('is blocked by');
+    expect(config().flaggedField).toBeNull();
+    expect(config({ blockedByLinkName: '  waits for ' }).blockedByLinkName).toBe('waits for');
+    expect(() => config({ blockedByLinkName: '   ' })).toThrow();
+    expect(() => config({ blockedByLinkName: 'x'.repeat(101) })).toThrow();
+    expect(() => config({ flaggedField: 'custom field' })).toThrow(/field id/);
+    expect(() => config({ flaggedField: '10021' })).toThrow(/field id/);
   });
 });
 
