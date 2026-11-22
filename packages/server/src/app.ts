@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { ConfigError, type Deps, visibleSlice } from '@rangefinder-dev/compose';
+import { BadTeamError, ConfigError, chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import type {
   ErrorResponse,
   MeResponse,
   SliceDetailResponse,
   SlicePullRequestsResponse,
   SlicesResponse,
+  TeamsResponse,
   User,
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
@@ -15,7 +16,7 @@ import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import { type BoardResponse, buildBoard } from './board.js';
 import { listSlicePullRequests } from './pull-requests.js';
-import { listSliceSummaries } from './slices.js';
+import { listSliceSummaries, listTeams } from './slices.js';
 
 export interface AppOptions {
   /** Directory holding the built web app. When absent, only the API is served. */
@@ -35,6 +36,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   const app = new Hono<Env>();
 
   app.onError((error, c) => {
+    // A team name that could not be one is the caller's mistake, not a fault to log.
+    if (error instanceof BadTeamError) return c.json<ErrorResponse>({ error: 'bad_team' }, 400);
     // The response says nothing about why; the log is where an operator finds out.
     logError(error);
     if (error instanceof PortUnavailableError) {
@@ -91,13 +94,15 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   app.get('/api/me', (c) => c.json<MeResponse>({ user: c.get('user'), modules: config.modules }));
 
+  app.get('/api/teams', async (c) => c.json<TeamsResponse>(await listTeams(deps)));
+
   app.get('/api/slices', async (c) => {
-    return c.json<SlicesResponse>(await listSliceSummaries(deps));
+    return c.json<SlicesResponse>(await listSliceSummaries(deps, chooseTeam(config, c.req.query('team'))));
   });
 
   app.get('/api/slices/:key', async (c) => {
     const key = c.req.param('key');
-    const slice = await visibleSlice(deps, key);
+    const slice = await tracker.getSlice(key);
     if (!slice) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
@@ -115,7 +120,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   app.get('/api/slices/:key/pull-requests', async (c) => {
     const key = c.req.param('key');
-    const slice = await visibleSlice(deps, key);
+    const slice = await tracker.getSlice(key);
     if (!slice) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
@@ -126,7 +131,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/board', async (c) => {
     // A module that is switched off is simply not there.
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
-    return c.json<BoardResponse>(await buildBoard(deps));
+    return c.json<BoardResponse>(await buildBoard(deps, chooseTeam(config, c.req.query('team'))));
   });
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));

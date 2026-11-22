@@ -82,7 +82,11 @@ export const RangefinderConfigSchema = z
       .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('none') }), CommandAgentConfigSchema])
       .default({ kind: 'none' }),
     /** When set, only this team's slices are shown. */
-    owningTeam: z.string().min(1).nullable(),
+    /**
+     * The team shown when a person has not chosen one. A team is a way of looking, not a wall: anyone
+     * signed in can choose another team, or all of them. Leave it out, or null, to show every team.
+     */
+    defaultTeam: z.string().min(1).max(200).nullable().default(null),
     /** Demo mode: sample data, and local identity allowed on any host. Never set this for real use. */
     demo: z.boolean().default(false),
   })
@@ -108,18 +112,18 @@ export const RangefinderConfigSchema = z
         message: 'a scheduled summary needs modules.boardSummary switched on',
       });
     }
-    if (config.owningTeam && config.tracker.kind === 'none') {
+    if (config.defaultTeam && config.tracker.kind === 'none') {
       ctx.addIssue({
         code: 'custom',
-        path: ['owningTeam'],
-        message: 'owningTeam needs a tracker to ask about teams: set it to null, or configure a tracker',
+        path: ['defaultTeam'],
+        message: 'defaultTeam needs a tracker to ask about teams: leave it out, or configure a tracker',
       });
     }
-    if (config.owningTeam && config.tracker.kind === 'jira' && !config.tracker.owningTeamField) {
+    if (config.defaultTeam && config.tracker.kind === 'jira' && !config.tracker.owningTeamField) {
       ctx.addIssue({
         code: 'custom',
         path: ['tracker', 'owningTeamField'],
-        message: 'is needed when owningTeam is set: it says which Jira field holds the team',
+        message: 'is needed when defaultTeam is set: it says which Jira field holds the team',
       });
     }
   });

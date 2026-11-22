@@ -24,7 +24,7 @@ Copy `config/example.jira.yaml` and change it. It lives outside this repository,
 | `tracker.repoLabelPrefix`                        | A task's repo is read from a label such as `repo:org/name`.                                                            |
 | `tracker.maxSlices`                              | The most slices listed. Default 500.                                                                                   |
 | `tracker.writes.enabled`                         | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                           |
-| `owningTeam`                                     | When set, only that team's slices are shown. Exact match.                                                              |
+| `defaultTeam` (top level)                        | The team shown until a person chooses another. Exact match against the team field.                                     |
 
 The stages are the book's: `backlog`, `ready`, `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `released`. Map "ready for release" to `ready-for-release`, not to `released`: it is done for the team, and the wait for a release should not count against them.
 

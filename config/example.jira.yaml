@@ -39,4 +39,4 @@ identity:
     id: you
     name: Your Name
     email: you@example.com
-owningTeam: null
+defaultTeam: null

@@ -312,3 +312,15 @@ main:focus {
 .column-over {
   font-weight: 600;
 }
+
+.team-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.team-picker select {
+  font: inherit;
+  padding: 0.2rem 0.4rem;
+  max-width: 14rem;
+}

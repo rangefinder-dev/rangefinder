@@ -15,7 +15,7 @@ identity:
     id: demo
     name: Demo User
     email: demo@example.com
-owningTeam: null
+defaultTeam: null
 demo: true
 sourceControl:
   kind: memory

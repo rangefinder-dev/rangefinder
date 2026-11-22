@@ -1,4 +1,4 @@
-import { ConfigError, type Deps, visibleSlice } from '@rangefinder-dev/compose';
+import { ConfigError, type Deps } from '@rangefinder-dev/compose';
 import { brief, type Plan, type Slice } from '@rangefinder-dev/core';
 import {
   findMentions,
@@ -85,12 +85,10 @@ async function findSlice(deps: Deps, pullRequest: PullRequest): Promise<Slice | 
   const keys = findMentions(text, candidates).slice(0, MAX_KEYS_TRIED);
   if (keys.length === 0) return null;
   for (const key of keys) {
-    const slice = await visibleSlice(deps, key);
+    const slice = await deps.tracker.getSlice(key);
     if (slice) return slice;
   }
-  const { slices } = await deps.tracker.listSlices(
-    deps.config.owningTeam ? { owningTeam: deps.config.owningTeam } : {},
-  );
+  const { slices } = await deps.tracker.listSlices({});
   const { tasks } = await deps.tracker.listTasksFor(slices.map((s) => s.key));
   const wanted = new Set(keys);
   const task = tasks.find((t) => wanted.has(t.key.toUpperCase()));
@@ -122,7 +120,7 @@ export async function reviewCommand(deps: Deps, target: string, options: ReviewO
     // Nothing to look in. The change is reviewed on its own, and nobody is told to name a slice.
     if (options.slice) throw new InputError('--slice needs a tracker, and no tracker is configured.');
   } else if (options.slice) {
-    slice = await visibleSlice(deps, options.slice);
+    slice = await deps.tracker.getSlice(options.slice);
     if (!slice) throw new InputError(`Slice ${brief(options.slice, 60)} was not found.`);
   } else {
     try {

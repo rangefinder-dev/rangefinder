@@ -10,6 +10,7 @@ import {
   SlicePullRequestsResponseSchema,
   SlicesResponseSchema,
   STAGES,
+  TeamsResponseSchema,
 } from '@rangefinder-dev/core';
 import { expect, test, vi } from 'vitest';
 import { createApp } from './app.js';
@@ -52,9 +53,9 @@ test('slices are ordered nearest-to-done first, then by key', async () => {
   expect(indexes).toEqual([...indexes].sort((a, b) => b - a));
 });
 
-test('owningTeam in config filters the list', async () => {
+test('the default team in config filters the list when no team is asked for', async () => {
   const deps = demoDeps();
-  const app = createApp({ ...deps, config: { ...deps.config, owningTeam: 'sales' } });
+  const app = createApp({ ...deps, config: { ...deps.config, defaultTeam: 'sales' } });
   const body = SlicesResponseSchema.parse(await (await app.request('/api/slices')).json());
   expect(body.slices.map((s) => s.key)).toEqual(['QUOTE-2']);
 });
@@ -240,15 +241,12 @@ test("no transport-security header is sent: TLS is the deployment's decision", a
   ).toBeNull();
 });
 
-test("with a team configured, another team's slice is not found by key either", async () => {
+test('a team is a way of looking, not a wall: any slice can be opened by its key', async () => {
   const deps = demoDeps();
-  const app = createApp({ ...deps, config: { ...deps.config, owningTeam: 'sales' } });
-  const other = await app.request('/api/slices/CLAIM-1');
-  expect(other.status).toBe(404);
-  expect(await other.json()).toEqual({ error: 'slice_not_found', key: 'CLAIM-1' });
+  const app = createApp({ ...deps, config: { ...deps.config, defaultTeam: 'sales' } });
+  expect((await app.request('/api/slices/CLAIM-1')).status).toBe(200);
   expect((await app.request('/api/slices/QUOTE-2')).status).toBe(200);
-  // A released slice of the same team is still readable by key.
-  expect((await app.request('/api/slices/QUOTE-1')).status).toBe(200);
+  expect((await app.request('/api/slices/CLAIM-1/pull-requests')).status).toBe(200);
 });
 
 test('problems the tracker reports travel with the list and with the slice', async () => {
@@ -328,7 +326,7 @@ test('the board uses the configured clock, team and limits', async () => {
   const deps = demoDeps();
   const config = {
     ...deps.config,
-    owningTeam: 'claims',
+    defaultTeam: 'claims',
     modules: { ...deps.config.modules, boardSummary: true },
     board: {
       ...deps.config.board,
@@ -405,4 +403,59 @@ test('a pull request address that is not https is not passed on as a link', asyn
   const body = SlicePullRequestsResponseSchema.parse(await (await pullsOf(deps, 'CLAIM-1')).json());
   expect(body.pullRequests.length).toBeGreaterThan(0);
   expect(body.pullRequests.every((p) => p.url === null)).toBe(true);
+});
+
+// --- choosing a team ---
+
+const keysOf = async (app: ReturnType<typeof createApp>, query: string) =>
+  SlicesResponseSchema.parse(await (await app.request(`/api/slices${query}`)).json()).slices.map(
+    (s) => s.key,
+  );
+
+test('the teams that have slices in flight are listed, with the default', async () => {
+  const deps = demoDeps();
+  const app = createApp({ ...deps, config: { ...deps.config, defaultTeam: 'sales' } }, quiet);
+  const res = await app.request('/api/teams');
+  expect(res.status).toBe(200);
+  expect(TeamsResponseSchema.parse(await res.json())).toEqual({
+    teams: ['claims', 'sales'],
+    defaultTeam: 'sales',
+  });
+});
+
+test('?team= shows that team, whatever the default; ?team=* shows every team', async () => {
+  const deps = demoDeps();
+  const app = createApp({ ...deps, config: { ...deps.config, defaultTeam: 'sales' } }, quiet);
+  const everything = await keysOf(createApp(deps, quiet), '');
+  expect(await keysOf(app, '')).toEqual(['QUOTE-2']);
+  expect(await keysOf(app, '?team=sales')).toEqual(['QUOTE-2']);
+  const claims = await keysOf(app, '?team=claims');
+  expect(claims.length).toBeGreaterThan(0);
+  expect(claims).not.toContain('QUOTE-2');
+  expect(await keysOf(app, '?team=*')).toEqual(everything);
+  expect(await keysOf(app, '?team=nobody')).toEqual([]);
+});
+
+test('the board is for the team asked for', async () => {
+  const deps = demoDeps();
+  const app = createApp(deps, quiet);
+  const count = async (query: string) => {
+    const body = BoardResponseSchema.parse(await (await app.request(`/api/board${query}`)).json());
+    return body.summary.columns.reduce((sum, column) => sum + column.count, 0);
+  };
+  const all = await count('');
+  const claims = await count('?team=claims');
+  const sales = await count('?team=sales');
+  expect(claims).toBeGreaterThan(0);
+  expect(claims + sales).toBe(all);
+});
+
+test('a team name that could not be one is refused, not searched for', async () => {
+  const app = createApp(demoDeps(), quiet);
+  for (const bad of ['', 'x'.repeat(201), 'a%0Ab']) {
+    const res = await app.request(`/api/slices?team=${bad}`);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'bad_team' });
+  }
+  expect((await app.request('/api/board?team=')).status).toBe(400);
 });

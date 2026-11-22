@@ -16,7 +16,7 @@ const valid = () => ({
   modules: { plan: false, review: false, boardSummary: false },
   tracker: { kind: 'memory' },
   identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
-  owningTeam: null,
+  defaultTeam: null,
 });
 
 test('demo.yaml loads', () => {
@@ -78,7 +78,7 @@ test('a mistake inside the Jira settings is named by its full path', () => {
 test('a team filter with no team field configured is refused, not silently empty', () => {
   const path = tmpConfig({
     ...valid(),
-    owningTeam: 'claims',
+    defaultTeam: 'claims',
     tracker: {
       kind: 'jira',
       baseUrl: 'https://x.atlassian.net',
@@ -114,7 +114,7 @@ tracker:
 identity:
   kind: local
   user: { id: demo, name: Demo User, email: demo@example.com }
-owningTeam: null
+defaultTeam: null
 `;
 
 test('a .yaml or .yml file is read as YAML, with comments', () => {
@@ -122,7 +122,7 @@ test('a .yaml or .yml file is read as YAML, with comments', () => {
     const c = loadConfig(tmpFile(name, YAML_CONFIG));
     expect(c.tracker.kind).toBe('memory');
     expect(c.modules.boardSummary).toBe(true);
-    expect(c.owningTeam).toBeNull();
+    expect(c.defaultTeam).toBeNull();
   }
 });
 

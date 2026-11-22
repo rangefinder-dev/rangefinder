@@ -30,7 +30,7 @@ function deps(
   getFeature: (key: string) => Promise<{ key: string; title: string } | null>,
 ): Pick<Deps, 'tracker' | 'config'> {
   return {
-    config: { owningTeam: null } as Deps['config'],
+    config: { defaultTeam: null } as Deps['config'],
     tracker: {
       listSlices: async () => ({ slices: Array.from({ length: 40 }, (_, i) => slice(i + 1)), problems: [] }),
       listTasksFor: async () => ({ tasks: [], problems: [] }),

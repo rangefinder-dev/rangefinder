@@ -1,7 +1,9 @@
 import type { SliceSummary } from '@rangefinder-dev/core/model';
+import { useCallback } from 'react';
 import { Link } from 'react-router';
 import { api } from './api';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
+import { useTeam } from './team';
 
 function progressText({ total, teamDone }: SliceSummary['progress']): string {
   return total === 0 ? 'No tasks yet' : `${teamDone} of ${total} tasks done`;
@@ -41,7 +43,9 @@ function SlicesTable({ slices }: { slices: SliceSummary[] }) {
 }
 
 export function SlicesPage() {
-  const { state, retry } = useLoad(api.listSlices);
+  const { query } = useTeam();
+  const load = useCallback(() => api.listSlices(query), [query]);
+  const { state, retry } = useLoad(load);
   usePageTitle('Slices in flight');
 
   return (

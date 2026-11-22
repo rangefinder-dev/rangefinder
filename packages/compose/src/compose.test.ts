@@ -136,9 +136,9 @@ test('a team cannot be set with no tracker to ask about teams', () => {
       ...loadConfig(DEMO),
       tracker: { kind: 'none' },
       demo: false,
-      owningTeam: 'claims',
+      defaultTeam: 'claims',
     }),
-  ).toThrow(/owningTeam/);
+  ).toThrow(/defaultTeam/);
 });
 
 const scheduled = (over: Record<string, unknown> = {}) => ({

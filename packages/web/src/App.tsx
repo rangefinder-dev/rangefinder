@@ -5,6 +5,7 @@ import { api } from './api';
 import { BoardPage } from './BoardPage';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
+import { TeamPicker, TeamProvider } from './team';
 
 function NotFoundPage() {
   return (
@@ -48,7 +49,7 @@ export function App() {
   }, []);
 
   return (
-    <>
+    <TeamProvider>
       <header className="site-header">
         <div className="site-header-inner">
           <Link to="/" className="brand">
@@ -58,6 +59,7 @@ export function App() {
             <Link to="/">Slices</Link>
             {modules?.boardSummary && <Link to="/board">Walk the board</Link>}
           </nav>
+          <TeamPicker />
           {userName !== null && (
             <span className="user-name">
               <span className="visually-hidden">Signed in as </span>
@@ -74,6 +76,6 @@ export function App() {
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </main>
-    </>
+    </TeamProvider>
   );
 }

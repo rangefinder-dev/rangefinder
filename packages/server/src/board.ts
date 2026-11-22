@@ -11,13 +11,12 @@ export const BoardResponseSchema = z.object({
 });
 export type BoardResponse = z.infer<typeof BoardResponseSchema>;
 
-/** The board as it stands now for the configured team: what to walk through at the stand-up. */
-export async function buildBoard({
-  tracker,
-  config,
-  clock,
-}: Pick<Deps, 'tracker' | 'config' | 'clock'>): Promise<BoardResponse> {
-  const list = await tracker.listSlices(config.owningTeam ? { owningTeam: config.owningTeam } : {});
+/** The board as it stands now for one team (by default the configured one), or for all when `team` is null: what to walk through at the stand-up. */
+export async function buildBoard(
+  { tracker, config, clock }: Pick<Deps, 'tracker' | 'config' | 'clock'>,
+  team: string | null = config.defaultTeam,
+): Promise<BoardResponse> {
+  const list = await tracker.listSlices(team === null ? {} : { owningTeam: team });
   const taskList = await tracker.listTasksFor(list.slices.map((s) => s.key));
   return {
     summary: summariseBoard({

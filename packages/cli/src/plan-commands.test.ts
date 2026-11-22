@@ -64,7 +64,7 @@ function configWithAgent(answer: string, exitCode = 0): string {
       modules: { plan: true, review: false, boardSummary: false },
       tracker: { kind: 'memory' },
       identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
-      owningTeam: null,
+      defaultTeam: null,
       agent: { kind: 'command', command: [process.execPath, '-e', script] },
     }),
   );

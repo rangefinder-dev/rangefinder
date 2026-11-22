@@ -74,5 +74,13 @@ export const SlicePullRequestsResponseSchema = z.object({
 });
 export type SlicePullRequestsResponse = z.infer<typeof SlicePullRequestsResponseSchema>;
 
+/** The teams a person can choose between, and the one shown when they have not chosen. */
+export const TeamsResponseSchema = z.object({
+  /** Teams that own a slice in flight, in alphabetical order. Empty when the tracker records no teams. */
+  teams: z.array(z.string()),
+  defaultTeam: z.string().nullable(),
+});
+export type TeamsResponse = z.infer<typeof TeamsResponseSchema>;
+
 export const ErrorResponseSchema = z.object({ error: z.string(), key: z.string().optional() });
 export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;

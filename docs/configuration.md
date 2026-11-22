@@ -12,19 +12,19 @@ Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/
 
 ## Top level
 
-| Setting         | Required | Meaning                                                                                 |
-| :-------------- | :------- | :-------------------------------------------------------------------------------------- |
-| `server`        | no       | `host` (default `127.0.0.1`) and `port` (default `4400`).                               |
-| `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`. See below.                    |
-| `tracker`       | yes      | Where features, slices and tasks live.                                                  |
-| `identity`      | yes      | How people are signed in.                                                               |
-| `owningTeam`    | yes      | A team name, to show only that team's slices, or `null` for all.                        |
-| `sourceControl` | no       | Where code and pull requests live. Default: none.                                       |
-| `agent`         | no       | The headless agent used for the model part of the checks. Default: none, so rules only. |
-| `board`         | no       | Limits and the stuck threshold for walk the board.                                      |
-| `schedule`      | no       | What the server does on its own at set times. Default: nothing.                         |
-| `notifier`      | no       | Where the morning summary is posted. Default: none.                                     |
-| `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.               |
+| Setting         | Required | Meaning                                                                                         |
+| :-------------- | :------- | :---------------------------------------------------------------------------------------------- |
+| `server`        | no       | `host` (default `127.0.0.1`) and `port` (default `4400`).                                       |
+| `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`. See below.                            |
+| `tracker`       | yes      | Where features, slices and tasks live.                                                          |
+| `identity`      | yes      | How people are signed in.                                                                       |
+| `defaultTeam`   | no       | The team shown until a person chooses another. Leave out, or `null`, for every team. See below. |
+| `sourceControl` | no       | Where code and pull requests live. Default: none.                                               |
+| `agent`         | no       | The headless agent used for the model part of the checks. Default: none, so rules only.         |
+| `board`         | no       | Limits and the stuck threshold for walk the board.                                              |
+| `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                 |
+| `notifier`      | no       | Where the morning summary is posted. Default: none.                                             |
+| `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.                       |
 
 ## `modules`
 
@@ -36,7 +36,7 @@ Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/
 
 ## `tracker`
 
-- `{ "kind": "none" }`: no tracker. For a team using only the review: every list of slices is empty, nothing can be written, and `owningTeam` must be `null`.
+- `{ "kind": "none" }`: no tracker. For a team using only the review: every list of slices is empty, nothing can be written, and `defaultTeam` must be left out.
 - `{ "kind": "memory" }`: the sample data.
 - `{ "kind": "jira", ... }`: a Jira Cloud project. Every setting is in [jira.md](jira.md).
 
@@ -44,6 +44,16 @@ Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/
 
 - `{ "kind": "local", "user": { "id", "name", "email" } }`: everyone is that one person. Only allowed when `server.host` is a loopback address (or in demo mode), and the server then answers only to loopback host names.
 - `{ "kind": "trusted-proxy", ... }`: sign-in is done by an identity-aware proxy in front of Rangefinder, whose signed assertion is verified on every request. See [sign-in.md](sign-in.md).
+
+## `defaultTeam` and choosing a team
+
+One deployment can serve many teams. A team is a way of looking at the work, not a limit on it: anyone signed in can switch to another team, or to all teams, and any slice can be opened by its key.
+
+- In the web app, the **Team** menu in the header. The choice is remembered in that browser.
+- On the command line, `--team <name>`, or `--team "*"` for every team.
+- `defaultTeam` is what is shown before anyone chooses, and what the scheduled summary is for.
+
+The menu lists the teams that own a slice in flight. With Jira, teams come from `tracker.owningTeamField`; without that setting there are no teams and no menu.
 
 ## `sourceControl`
 
@@ -132,5 +142,5 @@ notifier:
   format: slack
 board:
   staleAfterDays: 3
-owningTeam: Claims
+defaultTeam: Claims
 ```

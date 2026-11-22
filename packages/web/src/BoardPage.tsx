@@ -1,9 +1,11 @@
 import { StageSchema, TrackerProblemSchema } from '@rangefinder-dev/core/model';
+import { useCallback } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { ApiError } from './api';
 import { LoadError, Loading, Problems, TableRegion, useLoad, usePageTitle } from './load';
 import { stageLabel } from './stage-label';
+import { useTeam } from './team';
 
 /**
  * The server's board summary. Declared here, not imported, because the package that computes it is
@@ -42,10 +44,10 @@ const BoardResponseSchema = z.object({
 type BoardResponse = z.infer<typeof BoardResponseSchema>;
 type Column = BoardResponse['summary']['columns'][number];
 
-async function loadBoard(): Promise<BoardResponse> {
+async function loadBoard(teamQuery: string): Promise<BoardResponse> {
   let response: Response;
   try {
-    response = await fetch('/api/board', { headers: { Accept: 'application/json' } });
+    response = await fetch(`/api/board${teamQuery}`, { headers: { Accept: 'application/json' } });
   } catch {
     throw new ApiError(0, 'network');
   }
@@ -164,7 +166,9 @@ function Board({ summary, problems }: BoardResponse) {
 }
 
 export function BoardPage() {
-  const { state, retry } = useLoad(loadBoard);
+  const { query } = useTeam();
+  const load = useCallback(() => loadBoard(query), [query]);
+  const { state, retry } = useLoad(load);
   usePageTitle('Walk the board');
   return (
     <>
