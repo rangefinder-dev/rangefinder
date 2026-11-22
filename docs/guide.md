@@ -16,17 +16,17 @@ Rangefinder points things out. It never moves a ticket, approves, blocks or merg
 
 ## What is where
 
-| You want to                                 | In the web app             | On the command line                       |
-| :------------------------------------------ | :------------------------- | :---------------------------------------- |
-| See the slices in flight                    | **Slices** (the home page) | `rangefinder slices`                      |
-| Read one slice, its tasks and pull requests | Click a slice              |                                           |
-| Walk the board at stand-up                  | **Walk the board**         | `rangefinder board`                       |
-| Post the morning summary to chat            |                            | `rangefinder board --send`                |
-| Get what to hand your agent for a plan      |                            | `rangefinder context <slice>`             |
-| Check the plan that came back               |                            | `rangefinder plan check <slice> --file F` |
-| Create the plan's tasks, recording your approval | | `rangefinder plan tasks <slice> --file F --apply` |
-| Review a pull request                       |                            | `rangefinder review owner/name#123`       |
-| Leave that review on the pull request       |                            | add `--publish`                           |
+| You want to                                      | In the web app             | On the command line                               |
+| :----------------------------------------------- | :------------------------- | :------------------------------------------------ |
+| See the slices in flight                         | **Slices** (the home page) | `rangefinder slices`                              |
+| Read one slice, its tasks and pull requests      | Click a slice              |                                                   |
+| Walk the board at stand-up                       | **Walk the board**         | `rangefinder board`                               |
+| Post the morning summary to chat                 |                            | `rangefinder board --send`                        |
+| Get what to hand your agent for a plan           |                            | `rangefinder context <slice>`                     |
+| Check the plan that came back                    |                            | `rangefinder plan check <slice> --file F`         |
+| Create the plan's tasks, recording your approval |                            | `rangefinder plan tasks <slice> --file F --apply` |
+| Review a pull request                            |                            | `rangefinder review owner/name#123`               |
+| Leave that review on the pull request            |                            | add `--publish`                                   |
 
 Every command takes `--config <file>` (or reads `RANGEFINDER_CONFIG`) and `--json` where it prints a report. With no config, every command except `serve` uses the sample data, so you can try each one safely.
 
