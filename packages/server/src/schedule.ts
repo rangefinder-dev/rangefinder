@@ -1,13 +1,94 @@
 import { renderBoardSummary } from '@rangefinder-dev/board-summary';
-import { DAYS, type Day, type Deps, type ScheduleSpec } from '@rangefinder-dev/compose';
-import type { NotifierMessage } from '@rangefinder-dev/ports';
+import {
+  DAYS,
+  type Day,
+  type Deps,
+  type RangefinderConfig,
+  type ScheduleSpec,
+} from '@rangefinder-dev/compose';
+import { NOTIFIER_CARD_LIMITS, type NotifierCard, type NotifierMessage } from '@rangefinder-dev/ports';
 import { type BoardResponse, buildBoard } from './board.js';
 
+const label = (stage: string): string => {
+  const words = stage.replace(/-/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+const clip = (text: string, max: number): string =>
+  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+const days = (n: number): string => (n === 1 ? '1 day' : `${n} days`);
+
+/**
+ * The same summary as a card, for places that can show one. The words are the tracker's own and are
+ * passed as they are: making them harmless is the job of whichever notifier shows them, in the way
+ * its destination needs.
+ */
+function boardCard(board: BoardResponse, publicUrl: string | undefined): NotifierCard {
+  const { summary } = board;
+  const { facts: maxFacts, items: maxItems, itemText, factValue } = NOTIFIER_CARD_LIMITS;
+  const sliceUrl = (key: string) =>
+    publicUrl ? { url: `${publicUrl}/slices/${encodeURIComponent(key)}` } : {};
+  const sections: NotifierCard['sections'] = [];
+  const add = (title: string, items: NotifierCard['sections'][number]['items']) => {
+    if (items.length > 0) sections.push({ title, items: items.slice(0, maxItems) });
+  };
+  add(
+    'Start nothing new',
+    summary.startNothingNewReasons.map((reason) => ({ text: clip(reason, itemText) })),
+  );
+  add(
+    'Nearly done: finish these first',
+    summary.nearlyDone.map((s) => ({
+      text: clip(
+        `${s.key} ${s.title} (${label(s.stage).toLowerCase()}, ${s.progress.teamDone} of ${s.progress.total} tasks done)`,
+        itemText,
+      ),
+      ...sliceUrl(s.key),
+    })),
+  );
+  add(
+    `Not updated in ${days(summary.staleAfterDays)} or more`,
+    summary.stuck.map((s) => ({
+      text: clip(
+        `${s.key} ${s.title} (${label(s.stage).toLowerCase()}, ${days(s.daysSinceUpdate)})`,
+        itemText,
+      ),
+      ...sliceUrl(s.key),
+    })),
+  );
+  add(
+    'This summary is incomplete',
+    board.problems.map((problem) => ({ text: clip(problem.message, itemText) })),
+  );
+  return {
+    title: 'Walk the board',
+    headline: clip(summary.headline, NOTIFIER_CARD_LIMITS.headline),
+    // A board is read from the right: what is nearest to done comes first.
+    facts: [...summary.columns]
+      .reverse()
+      .slice(0, maxFacts)
+      .map((column) => ({
+        label: label(column.stage),
+        value: clip(
+          column.limit === null
+            ? `${column.count}`
+            : `${column.count} of ${column.limit}${column.state === 'over' ? ', over the limit' : column.state === 'at' ? ', at the limit' : ''}`,
+          factValue,
+        ),
+      })),
+    sections,
+    ...(publicUrl ? { link: { text: 'Open the board', url: `${publicUrl}/board` } } : {}),
+  };
+}
+
 /** The summary as it is posted. One place, so the scheduled message and the command's are the same. */
-export function boardMessage(board: BoardResponse): NotifierMessage {
+export function boardMessage(
+  board: BoardResponse,
+  config: Pick<RangefinderConfig, 'server'>,
+): NotifierMessage {
   return {
     text: `Walk the board\n${renderBoardSummary(board.summary, { format: 'text' })}`,
     markdown: `**Walk the board**\n${renderBoardSummary(board.summary, { format: 'markdown' })}`,
+    card: boardCard(board, config.server.publicUrl),
   };
 }
 
@@ -145,7 +226,7 @@ export function startSchedule(deps: Deps, options: ScheduleOptions = {}): { stop
 
   const post = async (): Promise<void> => {
     try {
-      await notifier.send(boardMessage(await buildBoard(deps)));
+      await notifier.send(boardMessage(await buildBoard(deps), deps.config));
       log('Scheduled board summary sent.');
     } catch (error) {
       // The name of the failure only: an error's message can carry the address it was sent to.

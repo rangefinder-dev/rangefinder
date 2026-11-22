@@ -45,6 +45,20 @@ All optional; those are the defaults, and they are the book's. The columns are `
 
 ## Post it to chat
 
+To Microsoft Teams, as a card (see [teams.md](teams.md) for setting up the channel):
+
+```yaml
+notifier:
+  kind: teams
+  urlEnv: RANGEFINDER_TEAMS_WEBHOOK
+server:
+  publicUrl: https://rangefinder.your-company.example
+```
+
+With `server.publicUrl` set, each slice in the card links to its page and the card has an "Open the board" button; without it the card has no links.
+
+To Slack, or anything else that takes a webhook:
+
 ```yaml
 notifier:
   kind: webhook
@@ -52,7 +66,7 @@ notifier:
   format: slack
 ```
 
-`urlEnv` is the **name** of the environment variable holding an incoming-webhook address. Anyone with the address can post to the channel, so it is a secret and never goes in the file. `format` is `slack`, `teams` or `plain-json`.
+`urlEnv` is the **name** of the environment variable holding an incoming-webhook address. Anyone with the address can post to the channel, so it is a secret and never goes in the file. For `webhook`, `format` is `slack`, `plain-json`, or `teams` (one plain text block; prefer `kind: teams`).
 
 ```bash
 rangefinder board            # print it
@@ -86,7 +100,7 @@ Or run `rangefinder board --send` from a scheduler you already have (cron, a sch
 
 ## Not yet proved
 
-The Slack and Teams message shapes are written from their published formats and have not been posted to a real channel. Send one to a test channel first. Teams in particular has changed its webhook offering; if your tenant uses a workflow-based webhook, `plain-json` plus a small flow may be what works.
+The Slack and Teams message shapes are written from their published formats and have not been posted to a real channel. Send one to a test channel first.
 
 ## Not built yet
 

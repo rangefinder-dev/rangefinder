@@ -4,6 +4,7 @@ import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
+import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
 import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
 import { ModulesSchema, UserSchema } from '@rangefinder-dev/core';
@@ -13,6 +14,16 @@ import { z } from 'zod';
 /** Start-up configuration. Unknown keys are rejected so a typo never becomes a silent default. */
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 export type Day = (typeof DAYS)[number];
+
+/** An origin and nothing more: no path, no query, no credentials. */
+function isHttpsOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.origin === value && url.username === '' && url.password === '';
+  } catch {
+    return false;
+  }
+}
 
 function isTimeZone(value: string): boolean {
   try {
@@ -39,6 +50,15 @@ export const RangefinderConfigSchema = z
       .strictObject({
         host: z.string().min(1).default('127.0.0.1'),
         port: z.number().int().min(1).max(65535).default(4400),
+        /**
+         * Where people reach this deployment, as an https origin such as https://rangefinder.example.
+         * Only used to link back from messages it posts; left out, messages carry no links.
+         */
+        publicUrl: z
+          .string()
+          .max(300)
+          .refine(isHttpsOrigin, 'must be an https origin, such as https://rangefinder.example')
+          .optional(),
       })
       .default({ host: '127.0.0.1', port: 4400 }),
     modules: ModulesSchema.strict(),
@@ -60,7 +80,11 @@ export const RangefinderConfigSchema = z
     board: BoardSummaryConfigSchema.prefault({}),
     /** Where the morning summary is posted. "none" means it is only shown, never sent. */
     notifier: z
-      .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('none') }), WebhookNotifierConfigSchema])
+      .discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('none') }),
+        WebhookNotifierConfigSchema,
+        TeamsNotifierConfigSchema,
+      ])
       .default({ kind: 'none' }),
     /** Where code and pull requests live. "memory" is the sample data; "none" hides everything that needs it. */
     sourceControl: z

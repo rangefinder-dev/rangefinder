@@ -12,19 +12,19 @@ Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/
 
 ## Top level
 
-| Setting         | Required | Meaning                                                                                         |
-| :-------------- | :------- | :---------------------------------------------------------------------------------------------- |
-| `server`        | no       | `host` (default `127.0.0.1`) and `port` (default `4400`).                                       |
-| `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`. See below.                            |
-| `tracker`       | yes      | Where features, slices and tasks live.                                                          |
-| `identity`      | yes      | How people are signed in.                                                                       |
-| `defaultTeam`   | no       | The team shown until a person chooses another. Leave out, or `null`, for every team. See below. |
-| `sourceControl` | no       | Where code and pull requests live. Default: none.                                               |
-| `agent`         | no       | The headless agent used for the model part of the checks. Default: none, so rules only.         |
-| `board`         | no       | Limits and the stuck threshold for walk the board.                                              |
-| `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                 |
-| `notifier`      | no       | Where the morning summary is posted. Default: none.                                             |
-| `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.                       |
+| Setting         | Required | Meaning                                                                                                                                                |
+| :-------------- | :------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server`        | no       | `host` (default `127.0.0.1`), `port` (default `4400`) and `publicUrl`: the https address people reach it at, used only for links in messages it posts. |
+| `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`. See below.                                                                                   |
+| `tracker`       | yes      | Where features, slices and tasks live.                                                                                                                 |
+| `identity`      | yes      | How people are signed in.                                                                                                                              |
+| `defaultTeam`   | no       | The team shown until a person chooses another. Leave out, or `null`, for every team. See below.                                                        |
+| `sourceControl` | no       | Where code and pull requests live. Default: none.                                                                                                      |
+| `agent`         | no       | The headless agent used for the model part of the checks. Default: none, so rules only.                                                                |
+| `board`         | no       | Limits and the stuck threshold for walk the board.                                                                                                     |
+| `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                                                                        |
+| `notifier`      | no       | Where the morning summary is posted. Default: none.                                                                                                    |
+| `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.                                                                              |
 
 ## `modules`
 

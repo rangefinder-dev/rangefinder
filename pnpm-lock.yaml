@@ -171,6 +171,9 @@ importers:
       '@rangefinder-dev/adapter-memory':
         specifier: workspace:*
         version: link:../adapter-memory
+      '@rangefinder-dev/adapter-notifier-teams':
+        specifier: workspace:*
+        version: link:../adapter-notifier-teams
       '@rangefinder-dev/adapter-notifier-webhook':
         specifier: workspace:*
         version: link:../adapter-notifier-webhook

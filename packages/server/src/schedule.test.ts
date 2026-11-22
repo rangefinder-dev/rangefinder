@@ -1,9 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import type { InMemoryTracker } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
-import type { NotifierMessage } from '@rangefinder-dev/ports';
+import { NotifierCardSchema, type NotifierMessage } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
-import { nextRun, startSchedule } from './schedule.js';
+import { buildBoard } from './board.js';
+import { boardMessage, nextRun, startSchedule } from './schedule.js';
 
 const weekdays = ['mon', 'tue', 'wed', 'thu', 'fri'] as const;
 const all = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
@@ -201,5 +202,42 @@ describe('the schedule', () => {
     expect(w.timers()).toEqual([]);
     await w.advanceTo('2026-11-24T00:00:00Z');
     expect(w.sent).toEqual([]);
+  });
+});
+
+describe('the message that is posted', () => {
+  const boardOf = async (publicUrl?: string) => {
+    const deps = compose(loadConfig(DEMO));
+    deps.config = { ...deps.config, server: { ...deps.config.server, ...(publicUrl ? { publicUrl } : {}) } };
+    return boardMessage(await buildBoard(deps, null), deps.config);
+  };
+
+  test('carries a card as well as text: headline, a fact per column, and the lists', async () => {
+    const message = await boardOf();
+    const card = NotifierCardSchema.parse(message.card);
+    expect(message.text).toContain('Walk the board');
+    expect(card.title).toBe('Walk the board');
+    expect(card.headline.length).toBeGreaterThan(0);
+    expect(card.facts.map((f) => f.label)).toEqual([
+      'In testing',
+      'Handover',
+      'In review',
+      'In build',
+      'Ready',
+    ]);
+    expect(card.facts.find((f) => f.label === 'In build')?.value).toMatch(/^\d+ of 4/);
+    expect(card.sections.every((s) => s.items.length > 0)).toBe(true);
+  });
+
+  test('links back to Rangefinder only when it has been told its own public address', async () => {
+    const without = await boardOf();
+    expect(without.card?.link).toBeUndefined();
+    expect(without.card?.sections.flatMap((s) => s.items).every((i) => i.url === undefined)).toBe(true);
+
+    const withUrl = await boardOf('https://rangefinder.example');
+    expect(withUrl.card?.link).toEqual({ text: 'Open the board', url: 'https://rangefinder.example/board' });
+    const urls = withUrl.card?.sections.flatMap((s) => s.items).map((i) => i.url) ?? [];
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls.every((u) => u?.startsWith('https://rangefinder.example/slices/'))).toBe(true);
   });
 });

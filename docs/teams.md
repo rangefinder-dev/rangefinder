@@ -4,8 +4,6 @@ Rangefinder can post the walk-the-board summary into a Teams channel as a card: 
 
 > **Not yet tried against a real channel.** The message Rangefinder sends follows Microsoft's published format for Workflows webhooks and Adaptive Cards. It has not been posted to a real Teams channel. Set it up in a test channel first, look at the card on the desktop and on a phone, and only then point it at the team's channel. The names of the menus below are also as Microsoft published them and may have moved.
 
-> **Not yet wired in.** This page describes the Teams notifier package. Until the `teams` kind is accepted in a deployment's config, use the `webhook` notifier described in [configuration.md](configuration.md).
-
 ## Why a workflow
 
 The old way, an "Incoming Webhook" connector on the channel, was switched off by Microsoft in May 2026. The supported way to post into a channel without registering an app is a workflow in the Workflows app (Power Automate) that starts when a web request arrives and posts a card.
@@ -19,8 +17,10 @@ The old way, an "Incoming Webhook" connector on the channel, was switched off by
 5. Put the address in an environment variable where Rangefinder runs, for example `RANGEFINDER_TEAMS_WEBHOOK`. Keep it with your other secrets.
 6. Name the variable in the config. The name goes in the file. The address never does.
 
-```json
-"notifier": { "kind": "teams", "urlEnv": "RANGEFINDER_TEAMS_WEBHOOK" }
+```yaml
+notifier:
+  kind: teams
+  urlEnv: RANGEFINDER_TEAMS_WEBHOOK
 ```
 
 | Setting     | Meaning                                                                                   |

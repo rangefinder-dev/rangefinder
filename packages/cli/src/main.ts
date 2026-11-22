@@ -131,7 +131,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (rest.length > 0) return usage('board takes no arguments.');
       const deps = demoDeps();
       const board = await buildBoard(deps, chooseTeam(deps.config, values.team));
-      const message = boardMessage(board);
+      const message = boardMessage(board, deps.config);
       const text = message.text;
       if (values.send) {
         if (!deps.notifier)
