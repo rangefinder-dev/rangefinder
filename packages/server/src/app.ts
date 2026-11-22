@@ -4,6 +4,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { BadTeamError, ConfigError, chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import type {
   ErrorResponse,
+  GateLogResponse,
   MeResponse,
   PlanPageResponse,
   SliceDetailResponse,
@@ -18,6 +19,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
+import { readGateLog } from './gate-log.js';
 import {
   approveStoredPlan,
   PlanApproveSchema,
@@ -172,6 +174,16 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     }
     const { tasks } = await tracker.listTasks(slice.key);
     return c.json<SlicePullRequestsResponse>(await listSlicePullRequests(deps, slice, tasks));
+  });
+
+  // Part of the slice, not of a module: whichever gates are switched on, what they recorded is read here.
+  app.get('/api/slices/:key/gate-log', async (c) => {
+    const key = c.req.param('key');
+    const slice = await tracker.getSlice(key);
+    if (!slice) {
+      return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
+    }
+    return c.json<GateLogResponse>({ entries: await readGateLog(deps, slice.key) });
   });
 
   app.get('/api/board', async (c) => {

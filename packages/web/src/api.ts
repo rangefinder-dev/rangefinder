@@ -1,4 +1,6 @@
 import {
+  type GateLogResponse,
+  GateLogResponseSchema,
   type MeResponse,
   MeResponseSchema,
   type SliceDetailResponse,
@@ -64,4 +66,6 @@ export const api = {
     get(`/api/slices/${encodeURIComponent(key)}`, SliceDetailResponseSchema),
   getSlicePullRequests: (key: string): Promise<SlicePullRequestsResponse> =>
     get(`/api/slices/${encodeURIComponent(key)}/pull-requests`, SlicePullRequestsResponseSchema),
+  getSliceGateLog: (key: string): Promise<GateLogResponse> =>
+    get(`/api/slices/${encodeURIComponent(key)}/gate-log`, GateLogResponseSchema),
 };

@@ -1,5 +1,6 @@
 export * from './app.js';
 export * from './board.js';
+export * from './gate-log.js';
 export * from './plan-page.js';
 export * from './review-run.js';
 export * from './reviews.js';

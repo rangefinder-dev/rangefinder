@@ -82,7 +82,21 @@ Rangefinder holds nothing itself. The findings and the decisions live in the one
 - Decisions are never given up to make room. A decision whose note would not fit in the comment is refused, and nothing already decided is touched. A run in which the model did not answer keeps the findings and decisions already there. If a new review could not be kept alongside existing decisions, the earlier review is left as it is and the run says so.
 - A review too long to fit its record in one comment, on a pull request with no decisions yet, is still left there but cannot be decided on in the app; the run says so.
 
+## Across a slice
+
+With `modules.review` on, the list of pull requests on a slice's page says where each one's review stands, so the slice's review state can be seen without opening each pull request:
+
+- **Not reviewed:** no review that can be read back has been left on the pull request. A review too long to keep its record also shows this way.
+- **Reviewed, out of date:** the pull request has had commits since the review was left. Its counts are not shown on the row, because they describe older code.
+- **N findings: M must fix, K high undecided:** the review is of the commit the pull request is at. "High undecided" counts high-risk findings nobody has decided on. Parts that are zero are left out, and a review that found nothing says "No findings".
+- **Rules only: ...:** the same, for a review in which the model did not run or did not answer. The rules alone finding nothing is not a review finding nothing.
+
+Each of these links to the review screen. A line above the table adds the slice up, for example "3 pull requests: 2 reviewed, 1 out of date. 2 must fix, 1 high finding undecided." "Reviewed" includes the out-of-date ones, and their findings and decisions are still in the totals: what people decided stands until the review is run again.
+
+Nothing is coloured or marked as pass or fail. The roll-up reports; people decide.
+
+The counts are read from the same place as the review screen reads them: the summary comment written by Rangefinder's own account on each pull request. Reading costs at least one call to source control per pull request (one per hundred comments on it), at most four at a time, each time the page is opened, and only for the 50 most recently updated pull requests; a note says how many older ones were not counted. If one review cannot be read, the row shows a plain **Review** link, a note above the table names the pull request, it is left out of the totals, and the rest of that repo's are not tried. Other repos still are. If none could be read there is no totals line.
+
 ## Not built yet
 
 - The rule-based pre-scan on the review screen. The screen shows the model's findings and the decisions; the pre-scan is in the summary comment on the pull request.
-- The roll-up of findings across all of a slice's pull requests. The slice page lists the pull requests and their states today, not their findings.
