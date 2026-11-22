@@ -5,3 +5,4 @@ export * from './identity.js';
 export * from './notifier.js';
 export * from './source-control.js';
 export * from './tracker.js';
+export * from './tracker-writer.js';

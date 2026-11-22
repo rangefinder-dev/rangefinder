@@ -69,6 +69,11 @@ export const JiraTrackerConfigSchema = z.strictObject({
   /** A task's repo is read from a label with this prefix, such as repo:org/name. */
   repoLabelPrefix: z.string().min(1).default('repo:'),
   maxSlices: z.number().int().min(1).max(5000).default(500),
+  /**
+   * Whether Rangefinder may write to this project at all: a note on a slice, and the tasks of an
+   * approved plan. Off unless switched on, and the writer cannot be built while it is off.
+   */
+  writes: z.strictObject({ enabled: z.boolean().default(false) }).default({ enabled: false }),
   timeoutMs: z.number().int().min(1).max(120_000).default(15_000),
 });
 export type JiraTrackerConfig = z.infer<typeof JiraTrackerConfigSchema>;
@@ -76,4 +81,12 @@ export type JiraTrackerConfig = z.infer<typeof JiraTrackerConfigSchema>;
 export interface JiraCredentials {
   email: string;
   token: string;
+}
+
+/** The config does not allow what was asked of it. The message names the setting and holds no secret. */
+export class JiraConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'JiraConfigError';
+  }
 }

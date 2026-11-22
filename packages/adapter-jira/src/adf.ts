@@ -70,3 +70,37 @@ function tidy(text: string): string {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
+
+export interface AdfText {
+  type: 'text';
+  text: string;
+}
+export interface AdfParagraph {
+  type: 'paragraph';
+  content: AdfText[];
+}
+export interface AdfDoc {
+  type: 'doc';
+  version: 1;
+  content: AdfParagraph[];
+}
+
+/**
+ * Plain text as a document: one paragraph per line, an empty paragraph for an empty line.
+ *
+ * Only paragraphs of unmarked text are ever produced. A link, a mention or any other markup is a
+ * different kind of node, and there is no code here that makes one, so whatever the text says
+ * ("@someone", "[a](b)", JSON that looks like a node) it reaches Jira as those characters and no more.
+ */
+export function textToAdf(text: string): AdfDoc {
+  const lines = text === '' ? [] : text.split('\n');
+  return {
+    type: 'doc',
+    version: 1,
+    content: lines.map((line) => ({
+      type: 'paragraph',
+      // Jira refuses a text node with no text, so an empty line is a paragraph with nothing in it.
+      content: line === '' ? [] : [{ type: 'text', text: line }],
+    })),
+  };
+}
