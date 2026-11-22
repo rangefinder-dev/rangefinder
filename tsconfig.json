@@ -7,6 +7,8 @@
     { "path": "packages/adapter-jira" },
     { "path": "packages/adapter-agent-command" },
     { "path": "packages/plan" },
+    { "path": "packages/board-summary" },
+    { "path": "packages/adapter-notifier-webhook" },
     { "path": "packages/testing" },
     { "path": "packages/compose" },
     { "path": "packages/server" },
