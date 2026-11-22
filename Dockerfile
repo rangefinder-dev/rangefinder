@@ -21,7 +21,9 @@ RUN find packages -maxdepth 2 -name node_modules -exec rm -rf {} + \
   && rm -rf packages/testing packages/web/index.html packages/web/vite.config.ts packages/web/vitest.config.ts \
   && npm uninstall -g pnpm
 
-ENV RANGEFINDER_CONFIG=/app/config/demo.docker.json \
+ARG RANGEFINDER_VERSION=0.0.0-dev
+ENV RANGEFINDER_VERSION=${RANGEFINDER_VERSION} \
+    RANGEFINDER_CONFIG=/app/config/demo.docker.json \
     RANGEFINDER_STATIC_DIR=/app/packages/web/dist
 EXPOSE 4400
 USER node

@@ -27,8 +27,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker compose up -d --build
-      - run: scripts/smoke.sh http://127.0.0.1:4400
+      - run: docker compose build --build-arg RANGEFINDER_VERSION=0.0.0-ci
+      - run: docker compose up -d
+      - run: EXPECT_VERSION=0.0.0-ci scripts/smoke.sh http://127.0.0.1:4400
       - if: failure()
         run: docker compose logs
       - if: always()

@@ -2,15 +2,13 @@ import { parseArgs } from 'node:util';
 import { ConfigError, compose, loadConfig } from '@rangefinder-dev/compose';
 import type { SlicesResponse } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
-import { listSliceSummaries, StartupError, startServer } from '@rangefinder-dev/server';
+import { DEV_VERSION, listSliceSummaries, StartupError, startServer } from '@rangefinder-dev/server';
 
 export interface Io {
   out(line: string): void;
   err(line: string): void;
   env: Record<string, string | undefined>;
 }
-
-export const VERSION = '0.0.0';
 
 const USAGE = `Usage: rangefinder <command> [options]
 
@@ -44,7 +42,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return EXIT.ok;
   }
   if (values.version) {
-    io.out(VERSION);
+    io.out(io.env.RANGEFINDER_VERSION ?? DEV_VERSION);
     return EXIT.ok;
   }
   const [command, ...extra] = positionals;
@@ -60,7 +58,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       // Never start a server on a guessed config: the demo config switches safety checks off.
       if (!given) throw new ConfigError('No config given: use --config or RANGEFINDER_CONFIG.');
       const staticDir = io.env.RANGEFINDER_STATIC_DIR;
-      const server = await startWithStatic(loadConfig(given), staticDir);
+      const server = await startWithStatic(loadConfig(given), staticDir, io.env.RANGEFINDER_VERSION);
       io.out(`Rangefinder is listening on ${server.url}`);
       return EXIT.ok;
     }
@@ -96,9 +94,16 @@ export async function run(argv: string[], io: Io): Promise<number> {
   }
 }
 
-async function startWithStatic(config: ReturnType<typeof loadConfig>, staticDir: string | undefined) {
+async function startWithStatic(
+  config: ReturnType<typeof loadConfig>,
+  staticDir: string | undefined,
+  version: string | undefined,
+) {
   try {
-    return await startServer(config, staticDir ? { staticDir } : {});
+    return await startServer(config, {
+      ...(staticDir ? { staticDir } : {}),
+      ...(version ? { version } : {}),
+    });
   } catch (error) {
     if (staticDir && error instanceof ConfigError && error.message.includes(staticDir)) {
       throw new ConfigError(`${error.message} (RANGEFINDER_STATIC_DIR).`);

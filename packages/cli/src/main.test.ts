@@ -94,6 +94,12 @@ test('--help exits 0 with usage on stdout; --version prints a version', async ()
   expect(v.out[0]).toMatch(/^\d+\.\d+\.\d+/);
 });
 
+test('--version prints the version the image was built as', async () => {
+  const t = io({ RANGEFINDER_VERSION: '1.2.3+abc1234' });
+  expect(await run(['--version'], t.value)).toBe(0);
+  expect(t.out).toEqual(['1.2.3+abc1234']);
+});
+
 test('serve needs an explicit config and never falls back to the demo', async () => {
   const t = io({});
   expect(await run(['serve'], t.value)).toBe(1);

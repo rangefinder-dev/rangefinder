@@ -18,7 +18,11 @@ export interface AppOptions {
   /** Directory holding the built web app. When absent, only the API is served. */
   staticDir?: string;
   logError?: (error: unknown) => void;
+  /** Shown by /healthz so a deployment can be confirmed. */
+  version?: string;
 }
+
+export const DEV_VERSION = '0.0.0-dev';
 
 type Env = { Variables: { user: User }; Bindings: { incoming?: { socket?: { remoteAddress?: string } } } };
 
@@ -65,7 +69,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     });
   }
 
-  app.get('/healthz', (c) => c.json({ status: 'ok' }));
+  app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
 
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');

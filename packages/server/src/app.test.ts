@@ -20,7 +20,12 @@ const quiet = { logError: () => {} };
 test('healthz', async () => {
   const res = await createApp(demoDeps()).request('/healthz');
   expect(res.status).toBe(200);
-  expect(await res.json()).toEqual({ status: 'ok' });
+  expect(await res.json()).toEqual({ status: 'ok', version: '0.0.0-dev' });
+});
+
+test('healthz reports the version it was built as, so a deploy can be confirmed', async () => {
+  const res = await createApp(demoDeps(), { version: '1.2.3+abc1234' }).request('/healthz');
+  expect(await res.json()).toEqual({ status: 'ok', version: '1.2.3+abc1234' });
 });
 
 test('me returns the local user and modules', async () => {
