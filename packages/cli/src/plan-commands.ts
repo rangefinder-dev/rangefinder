@@ -1,13 +1,13 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
-import { brief, checkPlanRules, type Plan, PlanSchema, planHash, type User } from '@rangefinder-dev/core';
+import { brief, checkPlanRules, type Plan, planHash, type User } from '@rangefinder-dev/core';
 import {
   buildContextPack,
   checkPlan,
-  extractJson,
   newMarker,
   type PlanCheckReport,
+  parsePlanText,
   readGuidance,
 } from '@rangefinder-dev/plan';
 import { MAX_NOTE_CHARS } from '@rangefinder-dev/ports';
@@ -27,7 +27,7 @@ export interface Lines {
 }
 
 const MAX_PLAN_BYTES = 1_000_000;
-const MAX_ISSUES = 10;
+const _MAX_ISSUES = 10;
 
 async function sliceOrFail(deps: Deps, key: string) {
   const slice = await deps.tracker.getSlice(key);
@@ -268,36 +268,15 @@ async function readRegularFile(path: string): Promise<string> {
  * anything else wrong is refused.
  */
 export async function readPlan(path: string): Promise<{ plan: Plan; ignored: string[] }> {
-  const text = await readRegularFile(path);
-  const looksLikePlan = (value: unknown): value is Record<string, unknown> =>
-    typeof value === 'object' && value !== null && 'sliceKey' in value && 'tasks' in value;
-  const found = extractJson(text, looksLikePlan);
-  if (!found)
+  const read = parsePlanText(await readRegularFile(path));
+  if (!read.ok) {
     throw new InputError(
-      `There is no plan in ${path}: no JSON object with "sliceKey" and "tasks" was found.`,
+      read.reason.startsWith('not valid')
+        ? `The plan in ${path} is ${read.reason}`
+        : `There is no plan in ${path}: ${read.reason}.`,
     );
-
-  let parsed = PlanSchema.safeParse(found);
-  const ignored: string[] = [];
-  if (!parsed.success && parsed.error.issues.every((issue) => issue.code === 'unrecognized_keys')) {
-    for (const issue of parsed.error.issues) {
-      if (issue.code !== 'unrecognized_keys') continue;
-      let target: unknown = found;
-      for (const step of issue.path) target = (target as Record<PropertyKey, unknown> | undefined)?.[step];
-      for (const key of issue.keys) {
-        if (target && typeof target === 'object') delete (target as Record<string, unknown>)[key];
-        if (ignored.length < MAX_ISSUES) ignored.push(brief([...issue.path, key].join('.'), 80));
-      }
-    }
-    parsed = PlanSchema.safeParse(found);
   }
-  if (!parsed.success) {
-    const problems = parsed.error.issues
-      .slice(0, MAX_ISSUES)
-      .map((issue) => `${brief(issue.path.join('.') || '(plan)', 80)}: ${brief(issue.message, 160)}`);
-    throw new InputError(`The plan in ${path} is not valid: ${problems.join('; ')}`);
-  }
-  return { plan: parsed.data, ignored };
+  return { plan: read.plan, ignored: read.ignored };
 }
 
 const HEADINGS = { high: 'High', medium: 'Medium', low: 'Low' } as const;
