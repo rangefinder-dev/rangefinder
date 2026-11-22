@@ -88,11 +88,11 @@ describe('what it sends', () => {
     ]);
   });
 
-  test('the slice query excludes released statuses by name and asks for the most recently updated first', async () => {
+  test('the slice query excludes released statuses by name and pages in key order, which edits cannot disturb', async () => {
     const { jira, tracker } = make();
     await tracker.listSlices({});
     expect(jira.calls[0]?.body.jql).toBe(
-      'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released") ORDER BY updated DESC, key ASC',
+      'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released") ORDER BY key ASC',
     );
   });
 
@@ -101,9 +101,7 @@ describe('what it sends', () => {
     const map = Object.fromEntries(Object.entries(rest).map(([stage, status]) => [status, stage]));
     const { jira, tracker } = make({}, { statusMap: map });
     await tracker.listSlices({});
-    expect(jira.calls[0]?.body.jql).toBe(
-      'project = "CLAIM" AND issuetype = "Story" ORDER BY updated DESC, key ASC',
-    );
+    expect(jira.calls[0]?.body.jql).toBe('project = "CLAIM" AND issuetype = "Story" ORDER BY key ASC');
   });
 
   test('tasks for many slices are fetched with one query', async () => {
@@ -317,6 +315,35 @@ describe('review findings', () => {
     const { slices } = await tracker.listSlices({ owningTeam: 'night-shift' });
     // The newest work is kept, and the list is still in key order.
     expect(slices.map((s) => s.key)).toEqual(['CLAIM-902', 'CLAIM-903', 'CLAIM-904']);
+  });
+
+  test('a slice edited while the list is being paged is not lost from it', async () => {
+    const mine = [1, 2, 3, 4, 5].map((n) =>
+      story(`CLAIM-${900 + n}`, 'In Dev', {
+        updated: `2026-11-${String(10 + n).padStart(2, '0')}T10:00:00.000+1100`,
+        [TEAM_FIELD]: { name: 'night-shift' },
+      }),
+    );
+    const jira = fakeJira(seed(), { extraIssues: mine, pageSize: 2 });
+    let searches = 0;
+    const tracker = new JiraTracker(config(), credentials, {
+      fetch: (input, init) => {
+        // After the first page, someone edits the slice that was longest untouched.
+        if (String(input).endsWith('/search/jql') && searches++ === 1) {
+          const edited = jira.issue('CLAIM-901');
+          if (edited) edited.fields.updated = '2026-11-22T10:00:00.000+1100';
+        }
+        return jira.fetch(input, init);
+      },
+    });
+    const { slices } = await tracker.listSlices({ owningTeam: 'night-shift' });
+    expect(slices.map((s) => s.key)).toEqual([
+      'CLAIM-901',
+      'CLAIM-902',
+      'CLAIM-903',
+      'CLAIM-904',
+      'CLAIM-905',
+    ]);
   });
 
   test('a team with more slices than the limit is told its own list was cut', async () => {

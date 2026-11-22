@@ -173,3 +173,9 @@ test.each([
 ])('a schedule that could never run is refused: %j', (boardSummary) => {
   expect(() => RangefinderConfigSchema.parse(scheduled({ schedule: { boardSummary } }))).toThrow();
 });
+
+test('a schedule with no tracker to summarise is refused', () => {
+  expect(() => RangefinderConfigSchema.parse(scheduled({ tracker: { kind: 'none' }, demo: false }))).toThrow(
+    /tracker/,
+  );
+});

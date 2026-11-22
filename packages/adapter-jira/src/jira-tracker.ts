@@ -64,31 +64,40 @@ export class JiraTracker implements Tracker {
       .map(([name]) => jqlString(name));
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
     if (released.length > 0) clauses.push(`status NOT IN (${released.join(', ')})`);
-    // Most recently updated first, so that if the list must be cut, what is left out is the work
-    // longest untouched and never the newest slices. The answer is put back in key order below.
-    const jql = `${clauses.join(' AND ')} ORDER BY updated DESC, key ASC`;
+    // Paged in key order, which no edit can disturb: ordered by last update, a slice edited between
+    // two pages would jump ahead of the page already read and be missed altogether.
+    const jql = `${clauses.join(' AND ')} ORDER BY key ASC`;
 
-    const slices: Slice[] = [];
-    const hidden = new Counter();
+    const found: Issue[] = [];
     const seen = new Set<string>();
-    let matched = 0;
-    let more = false;
+    let looked = 0;
 
     // The team is checked as issues arrive, so one team's view is never cut short by other teams' slices.
     await this.#search(jql, this.#sliceFields(), MAX_SCAN, (issue) => {
+      looked += 1;
       if (seen.has(issue.key)) return true;
       seen.add(issue.key);
       if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
-      if (matched === maxSlices) {
-        more = true;
-        return false;
-      }
-      matched += 1;
+      found.push(issue);
+      return true;
+    });
+
+    // If the list must be cut, what is left out is the work longest untouched, never the newest slices.
+    const more = found.length > maxSlices || looked >= MAX_SCAN;
+    const kept =
+      found.length > maxSlices
+        ? [...found]
+            .sort((a, b) => updatedMs(b) - updatedMs(a) || compareKeys(a.key, b.key))
+            .slice(0, maxSlices)
+        : found;
+
+    const slices: Slice[] = [];
+    const hidden = new Counter();
+    for (const issue of kept) {
       const slice = this.#toSlice(issue);
       if (slice) slices.push(slice);
       else hidden.add(statusName(issue));
-      return true;
-    });
+    }
 
     const problems: TrackerProblem[] = [...hidden].map(([status, count]) => unmapped(count, 'slice', status));
     if (more) {
@@ -97,7 +106,7 @@ export class JiraTracker implements Tracker {
         message: `Only the ${maxSlices} most recently updated slices are shown: Jira has more in flight than the configured limit.`,
       });
     }
-    slices.sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true }));
+    slices.sort((a, b) => compareKeys(a.key, b.key));
     return { slices, problems };
   }
 
@@ -301,6 +310,14 @@ export class JiraTracker implements Tracker {
     }
     return await readJson(response);
   }
+}
+
+const compareKeys = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
+
+/** When Jira says the issue last changed, as a number to sort by. Unknown sorts as oldest. */
+function updatedMs(issue: Issue): number {
+  const at = utc(issue.fields.updated);
+  return at === null ? 0 : Date.parse(at);
 }
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
