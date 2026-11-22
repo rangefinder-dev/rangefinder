@@ -89,7 +89,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/me', (c) => c.json<MeResponse>({ user: c.get('user'), modules: config.modules }));
 
   app.get('/api/slices', async (c) => {
-    return c.json<SlicesResponse>({ slices: await listSliceSummaries(deps) });
+    return c.json<SlicesResponse>(await listSliceSummaries(deps));
   });
 
   app.get('/api/slices/:key', async (c) => {
@@ -99,11 +99,16 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (!slice || (config.owningTeam && slice.owningTeam !== config.owningTeam)) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
-    const [tasks, feature] = await Promise.all([
+    const [taskList, feature] = await Promise.all([
       tracker.listTasks(slice.key),
       slice.featureKey ? tracker.getFeature(slice.featureKey) : null,
     ]);
-    return c.json<SliceDetailResponse>({ slice, feature, tasks });
+    return c.json<SliceDetailResponse>({
+      slice,
+      feature,
+      tasks: taskList.tasks,
+      problems: taskList.problems,
+    });
   });
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));

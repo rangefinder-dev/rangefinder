@@ -1,0 +1,48 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 4400
+  },
+  "modules": {
+    "plan": false,
+    "review": false,
+    "boardSummary": false
+  },
+  "tracker": {
+    "kind": "jira",
+    "baseUrl": "https://your-site.atlassian.net",
+    "projectKey": "CLAIM",
+    "auth": {
+      "emailEnv": "RANGEFINDER_JIRA_EMAIL",
+      "tokenEnv": "RANGEFINDER_JIRA_TOKEN"
+    },
+    "issueTypes": {
+      "feature": "Epic",
+      "slice": "Story",
+      "task": "Sub-task"
+    },
+    "statusMap": {
+      "Backlog": "backlog",
+      "To Do": "ready",
+      "Ready for Dev": "ready",
+      "In Dev": "in-build",
+      "Code Review": "in-review",
+      "Handover": "handover",
+      "In QA": "in-testing",
+      "Ready for Release": "ready-for-release",
+      "Released": "released",
+      "Done": "released"
+    },
+    "owningTeamField": "customfield_10001",
+    "repoLabelPrefix": "repo:"
+  },
+  "identity": {
+    "kind": "local",
+    "user": {
+      "id": "you",
+      "name": "Your Name",
+      "email": "you@example.com"
+    }
+  },
+  "owningTeam": null
+}

@@ -39,13 +39,13 @@ describe('review minors: messages and accessibility', () => {
   });
 
   it('announces loading politely', () => {
-    mockFetch(jsonResponse(200, { slices: [] }));
+    mockFetch(jsonResponse(200, { slices: [], problems: [] }));
     renderSlices();
     expect(screen.getByRole('status')).toHaveTextContent('Loading slices');
   });
 
   it('makes the scrolling slices table a labelled, focusable region', async () => {
-    mockFetch(jsonResponse(200, { slices: [sliceSummary] }));
+    mockFetch(jsonResponse(200, { slices: [sliceSummary], problems: [] }));
     renderSlices();
     const region = await screen.findByRole('region', { name: 'Slices' });
     expect(region).toHaveAttribute('tabindex', '0');
@@ -66,7 +66,7 @@ describe('review minors: messages and accessibility', () => {
   });
 
   it('titles each page', async () => {
-    mockFetch(jsonResponse(200, { slices: [] }));
+    mockFetch(jsonResponse(200, { slices: [], problems: [] }));
     const list = renderSlices();
     await waitFor(() => expect(document.title).toBe('Slices in flight - Rangefinder'));
     list.unmount();
@@ -83,7 +83,7 @@ describe('review minors: messages and accessibility', () => {
       sliceCalls += 1;
       return sliceCalls === 1
         ? jsonResponse(502, { error: 'tracker_unavailable' })
-        : jsonResponse(200, { slices: [sliceSummary] });
+        : jsonResponse(200, { slices: [sliceSummary], problems: [] });
     });
     render(
       <MemoryRouter>
@@ -97,7 +97,7 @@ describe('review minors: messages and accessibility', () => {
 
   it('says who is signed in', async () => {
     mockFetch().mockImplementation(async (url) =>
-      url === '/api/me' ? jsonResponse(200, me) : jsonResponse(200, { slices: [] }),
+      url === '/api/me' ? jsonResponse(200, me) : jsonResponse(200, { slices: [], problems: [] }),
     );
     render(
       <MemoryRouter>
@@ -105,5 +105,45 @@ describe('review minors: messages and accessibility', () => {
       </MemoryRouter>,
     );
     await waitFor(() => expect(screen.getByRole('banner')).toHaveTextContent('Signed in as Demo User'));
+  });
+
+  it('shows what the tracker says is hidden, above the slices', async () => {
+    const message = '2 slices are hidden: the status "In UAT" is not mapped to a stage.';
+    mockFetch(
+      jsonResponse(200, { slices: [sliceSummary], problems: [{ code: 'unmapped_status', message }] }),
+    );
+    renderSlices();
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'This view is incomplete' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'CLAIM-1' })).toBeVisible();
+  });
+
+  it('shows problems even when no slice is left to show', async () => {
+    const message = '5 slices are hidden: the status "Odd" is not mapped to a stage.';
+    mockFetch(jsonResponse(200, { slices: [], problems: [{ code: 'unmapped_status', message }] }));
+    renderSlices();
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByText('No slices in flight')).toBeVisible();
+  });
+
+  it('shows hidden tasks on the slice page', async () => {
+    const message = '1 task is hidden: the status "Parked" is not mapped to a stage.';
+    mockFetch(jsonResponse(200, { ...sliceDetail, problems: [{ code: 'unmapped_status', message }] }));
+    renderSlice();
+    expect(await screen.findByText(message)).toBeVisible();
+  });
+
+  it('shows no incomplete notice when there are no problems', async () => {
+    mockFetch(jsonResponse(200, { slices: [sliceSummary], problems: [] }));
+    renderSlices();
+    await screen.findByRole('link', { name: 'CLAIM-1' });
+    expect(screen.queryByText('This view is incomplete')).not.toBeInTheDocument();
+  });
+
+  it('keeps the heading outline in order: the warning on a slice sits under Tasks', async () => {
+    const message = '1 task is hidden: the status "Parked" is not mapped to a stage.';
+    mockFetch(jsonResponse(200, { ...sliceDetail, problems: [{ code: 'unmapped_status', message }] }));
+    renderSlice();
+    expect(await screen.findByRole('heading', { level: 3, name: 'This view is incomplete' })).toBeVisible();
   });
 });

@@ -3,5 +3,10 @@
   "compilerOptions": { "rootDir": "src", "outDir": "dist" },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts"],
-  "references": [{ "path": "../core" }, { "path": "../ports" }, { "path": "../adapter-memory" }]
+  "references": [
+    { "path": "../core" },
+    { "path": "../ports" },
+    { "path": "../adapter-memory" },
+    { "path": "../adapter-jira" }
+  ]
 }

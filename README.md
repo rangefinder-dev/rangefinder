@@ -14,7 +14,10 @@ A camera rangefinder focuses by bringing two images into alignment. Here the two
 
 ## Status
 
-Plan 1 of 7, the walking skeleton: the app runs end to end against sample data (an invented insurer). It reads only. The gates (plan check, review lens), the real tracker and source control adapters, and the walk-the-board summary come in later plans.
+- **Plan 1, walking skeleton:** the app runs end to end against sample data (an invented insurer).
+- **Plan 2, Jira:** a real Jira Cloud project can be read as features, slices and tasks. See [docs/jira.md](docs/jira.md).
+
+It reads only. The gates (plan check, review lens), the GitHub adapter and the walk-the-board summary come in later plans. Deployment is described in [docs/deploy.md](docs/deploy.md).
 
 ## See it
 
@@ -47,6 +50,7 @@ packages/
   ports/     interfaces to outside systems (Tracker, Identity, Clock)
   testing/   contract tests every adapter must pass (development only)
   adapter-memory/  an in-memory tracker with sample data, for the demo and for tests
+  adapter-jira/    reads a Jira Cloud project; never writes
   compose/   config, and the one place that knows which adapters are in use
   server/    HTTP API; serves the web app
   cli/       the `rangefinder` command
