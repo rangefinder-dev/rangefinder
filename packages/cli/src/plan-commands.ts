@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { ConfigError, type Deps, visibleSlice } from '@rangefinder-dev/compose';
+import { ConfigError, type Deps } from '@rangefinder-dev/compose';
 import { brief, checkPlanRules, type Plan, PlanSchema, planHash, type User } from '@rangefinder-dev/core';
 import {
   buildContextPack,
@@ -30,7 +30,7 @@ const MAX_PLAN_BYTES = 1_000_000;
 const MAX_ISSUES = 10;
 
 async function sliceOrFail(deps: Deps, key: string) {
-  const slice = await visibleSlice(deps, key);
+  const slice = await deps.tracker.getSlice(key);
   if (!slice) throw new InputError(`Slice ${brief(key, 60)} was not found.`);
   return slice;
 }

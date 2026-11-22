@@ -7,7 +7,7 @@ import { type Io, run } from './main.js';
 import { InputError } from './plan-commands.js';
 import { reviewCommand } from './review-command.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const PR = 'insurer/claims-service#42';
 const base = { useModel: true, publish: false, json: false };
 

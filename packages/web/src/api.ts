@@ -57,7 +57,9 @@ async function get<T>(path: string, schema: Parser<T>): Promise<T> {
 
 export const api = {
   me: (): Promise<MeResponse> => get('/api/me', MeResponseSchema),
-  listSlices: (): Promise<SlicesResponse> => get('/api/slices', SlicesResponseSchema),
+  /** `teamQuery` is what the team switcher says to add: empty, or `?team=...`. */
+  listSlices: (teamQuery = ''): Promise<SlicesResponse> =>
+    get(`/api/slices${teamQuery}`, SlicesResponseSchema),
   getSlice: (key: string): Promise<SliceDetailResponse> =>
     get(`/api/slices/${encodeURIComponent(key)}`, SliceDetailResponseSchema),
   getSlicePullRequests: (key: string): Promise<SlicePullRequestsResponse> =>

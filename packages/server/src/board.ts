@@ -1,6 +1,7 @@
-import { BoardSummarySchema, summariseBoard } from '@rangefinder-dev/board-summary';
+import { BoardSummarySchema, findStatusMismatches, summariseBoard } from '@rangefinder-dev/board-summary';
 import type { Deps } from '@rangefinder-dev/compose';
-import { TrackerProblemSchema } from '@rangefinder-dev/core';
+import { stageIndex, type Task, type TrackerProblem, TrackerProblemSchema } from '@rangefinder-dev/core';
+import { isRepo, PortUnavailableError, type SourceControl } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { uniqueProblems } from './slices.js';
 
@@ -11,21 +12,119 @@ export const BoardResponseSchema = z.object({
 });
 export type BoardResponse = z.infer<typeof BoardResponseSchema>;
 
-/** The board as it stands now for the configured team: what to walk through at the stand-up. */
-export async function buildBoard({
-  tracker,
-  config,
-  clock,
-}: Pick<Deps, 'tracker' | 'config' | 'clock'>): Promise<BoardResponse> {
-  const list = await tracker.listSlices(config.owningTeam ? { owningTeam: config.owningTeam } : {});
+/** A board whose tasks sit in more repos than this is searched in part, and says so. */
+const MAX_REPOS = 10;
+const AT_A_TIME = 3;
+const MAX_KEYS_PER_REPO = 200;
+
+type Merged = Map<string, Array<{ repo: string; number: number }>>;
+
+/**
+ * For each task that is not yet at handover: its pull requests, when it has some and every one is
+ * merged. Those are the tasks whose status may be behind the work. Returns null when source control
+ * could not be asked, so the caller can say the evidence was not looked at.
+ */
+async function mergedWork(
+  sourceControl: SourceControl,
+  tasks: readonly Task[],
+  notes: TrackerProblem[],
+): Promise<Merged | null> {
+  const handover = stageIndex('handover');
+  const open = tasks.filter(
+    (task) => stageIndex(task.stage) < handover && task.repo !== null && isRepo(task.repo),
+  );
+  const repos = [...new Set(open.map((task) => task.repo as string))].sort();
+  if (repos.length > MAX_REPOS) {
+    notes.push({
+      code: 'evidence_unavailable',
+      message: `Tasks in progress name ${repos.length} repos; only ${MAX_REPOS} were checked against their pull requests.`,
+    });
+    repos.length = MAX_REPOS;
+  }
+  const note = (message: string) => notes.push({ code: 'evidence_unavailable', message });
+  const keysIn = (repo: string): string[] => {
+    const keys = open.filter((task) => task.repo === repo).map((task) => task.key);
+    if (keys.length > MAX_KEYS_PER_REPO) {
+      note(
+        `${repo} has ${keys.length} tasks in progress; only ${MAX_KEYS_PER_REPO} were checked against pull requests.`,
+      );
+    }
+    return keys.slice(0, MAX_KEYS_PER_REPO);
+  };
+  const all = new Map<string, Array<{ repo: string; number: number; merged: boolean }>>();
+  try {
+    for (let i = 0; i < repos.length; i += AT_A_TIME) {
+      const batch = repos.slice(i, i + AT_A_TIME);
+      const found = await Promise.all(
+        batch.map((repo) => sourceControl.findPullRequests(repo, { mentions: keysIn(repo) })),
+      );
+      found.forEach((list, index) => {
+        const repo = batch[index] as string;
+        if (list === null) {
+          note(
+            `${repo} is not a repo Rangefinder is set up to read, so its tasks were not checked against pull requests.`,
+          );
+          return;
+        }
+        if (list.truncated) {
+          // An older pull request that is still open could be out of sight, and "all merged" would be wrong.
+          note(
+            `${repo} has more pull requests than were searched, so its tasks were not checked against them.`,
+          );
+          return;
+        }
+        for (const { pullRequest, mentions } of list.matches) {
+          // A pull request closed without merging is not evidence either way: it is left out.
+          if (pullRequest.state === 'closed') continue;
+          for (const key of mentions) {
+            const held = all.get(key) ?? [];
+            held.push({
+              repo: pullRequest.repo,
+              number: pullRequest.number,
+              merged: pullRequest.state === 'merged',
+            });
+            all.set(key, held);
+          }
+        }
+      });
+    }
+  } catch (error) {
+    if (!(error instanceof PortUnavailableError)) throw error;
+    notes.push({
+      code: 'evidence_unavailable',
+      message: 'Source control could not be reached, so statuses were not checked against pull requests.',
+    });
+    return null;
+  }
+  const merged: Merged = new Map();
+  for (const [key, pulls] of all) {
+    if (pulls.every((pull) => pull.merged))
+      merged.set(
+        key,
+        pulls.map(({ repo, number }) => ({ repo, number })),
+      );
+  }
+  return merged;
+}
+
+/** The board as it stands now for one team (by default the configured one), or for all when `team` is null: what to walk through at the stand-up. */
+export async function buildBoard(
+  { tracker, config, clock, sourceControl }: Pick<Deps, 'tracker' | 'config' | 'clock' | 'sourceControl'>,
+  team: string | null = config.defaultTeam,
+): Promise<BoardResponse> {
+  const list = await tracker.listSlices(team === null ? {} : { owningTeam: team });
   const taskList = await tracker.listTasksFor(list.slices.map((s) => s.key));
+  const notes: TrackerProblem[] = [];
+  // Source control being down costs this one reading, never the board.
+  const merged = sourceControl ? await mergedWork(sourceControl, taskList.tasks, notes) : null;
   return {
     summary: summariseBoard({
       slices: list.slices,
       tasks: taskList.tasks,
       now: clock.now(),
       config: config.board,
+      ...(merged ? { mismatches: findStatusMismatches({ tasks: taskList.tasks, merged }) } : {}),
     }),
-    problems: uniqueProblems([...list.problems, ...taskList.problems]),
+    problems: uniqueProblems([...list.problems, ...taskList.problems, ...notes]),
   };
 }

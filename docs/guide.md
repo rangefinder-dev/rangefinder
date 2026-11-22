@@ -41,7 +41,7 @@ docker run --rm ghcr.io/rangefinder-dev/rangefinder:main <command>    # from the
 
 ### 1. Find the slice
 
-Open the web app. **Slices** lists everything not yet released, nearest to done first, with how many of each slice's tasks are done for the team. If the page says "This view is incomplete", read why: usually a tracker status nobody has mapped to a stage, which hides the work in it. Fix the mapping; Rangefinder will not guess.
+Open the web app and choose your team from the **Team** menu in the header (or "All teams"); the choice is remembered. **Slices** lists everything not yet released, nearest to done first, with how many of each slice's tasks are done for the team. If the page says "This view is incomplete", read why: usually a tracker status nobody has mapped to a stage, which hides the work in it. Fix the mapping; Rangefinder will not guess.
 
 Click a slice to see its intent, its examples, its tasks and the pull requests that mention it.
 
@@ -135,14 +135,14 @@ It names work, never people. Details and settings: [board.md](board.md).
 | "The tracker could not be reached"                   | The tracker is down or the credentials are wrong. The server's log has the reason.                                |
 | "Source control could not be reached" on a slice     | Only the pull requests section is affected; the rest of the slice is from the tracker.                            |
 | A repo "is not a repo Rangefinder is set up to read" | Add it to `sourceControl.repos` in the config.                                                                    |
-| A slice shows as not found                           | It belongs to another team or project, or sits in an unmapped status.                                             |
+| A slice shows as not found                           | It belongs to another project, or sits in an unmapped status.                                                     |
 | "Model pass: skipped" or "failed"                    | No agent is configured, or it did not answer. The rules still ran; the report stands on its own.                  |
 | The command exits with a number                      | 1 config, 2 usage, 3 an outside system could not be reached, 4 could not start, 5 something you gave it was wrong |
 
 ## Set it up
 
 1. **Try it** with sample data: `docker compose up --build`, then open http://127.0.0.1:4400.
-2. **Write a config file** outside this repository. Start from `config/example.jira.json`. Every setting is in [configuration.md](configuration.md).
+2. **Write a config file** outside this repository. Start from `config/example.jira.yaml`. Every setting is in [configuration.md](configuration.md).
 3. **Connect the tracker:** [jira.md](jira.md). Run `rangefinder slices` until the list looks like your board.
 4. **Connect source control:** [github.md](github.md).
 5. **Choose the modules** your team wants. Each works without the others:

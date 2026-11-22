@@ -10,12 +10,13 @@ import {
   SlicePullRequestsResponseSchema,
   SlicesResponseSchema,
   STAGES,
+  TeamsResponseSchema,
 } from '@rangefinder-dev/core';
 import { expect, test, vi } from 'vitest';
 import { createApp } from './app.js';
 import { BoardResponseSchema } from './board.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const demoDeps = (): Deps => compose(loadConfig(DEMO));
 const quiet = { logError: () => {} };
 
@@ -52,9 +53,9 @@ test('slices are ordered nearest-to-done first, then by key', async () => {
   expect(indexes).toEqual([...indexes].sort((a, b) => b - a));
 });
 
-test('owningTeam in config filters the list', async () => {
+test('the default team in config filters the list when no team is asked for', async () => {
   const deps = demoDeps();
-  const app = createApp({ ...deps, config: { ...deps.config, owningTeam: 'sales' } });
+  const app = createApp({ ...deps, config: { ...deps.config, defaultTeam: 'sales' } });
   const body = SlicesResponseSchema.parse(await (await app.request('/api/slices')).json());
   expect(body.slices.map((s) => s.key)).toEqual(['QUOTE-2']);
 });
@@ -240,15 +241,12 @@ test("no transport-security header is sent: TLS is the deployment's decision", a
   ).toBeNull();
 });
 
-test("with a team configured, another team's slice is not found by key either", async () => {
+test('a team is a way of looking, not a wall: any slice can be opened by its key', async () => {
   const deps = demoDeps();
-  const app = createApp({ ...deps, config: { ...deps.config, owningTeam: 'sales' } });
-  const other = await app.request('/api/slices/CLAIM-1');
-  expect(other.status).toBe(404);
-  expect(await other.json()).toEqual({ error: 'slice_not_found', key: 'CLAIM-1' });
+  const app = createApp({ ...deps, config: { ...deps.config, defaultTeam: 'sales' } });
+  expect((await app.request('/api/slices/CLAIM-1')).status).toBe(200);
   expect((await app.request('/api/slices/QUOTE-2')).status).toBe(200);
-  // A released slice of the same team is still readable by key.
-  expect((await app.request('/api/slices/QUOTE-1')).status).toBe(200);
+  expect((await app.request('/api/slices/CLAIM-1/pull-requests')).status).toBe(200);
 });
 
 test('problems the tracker reports travel with the list and with the slice', async () => {
@@ -328,7 +326,7 @@ test('the board uses the configured clock, team and limits', async () => {
   const deps = demoDeps();
   const config = {
     ...deps.config,
-    owningTeam: 'claims',
+    defaultTeam: 'claims',
     modules: { ...deps.config.modules, boardSummary: true },
     board: {
       ...deps.config.board,
@@ -405,4 +403,181 @@ test('a pull request address that is not https is not passed on as a link', asyn
   const body = SlicePullRequestsResponseSchema.parse(await (await pullsOf(deps, 'CLAIM-1')).json());
   expect(body.pullRequests.length).toBeGreaterThan(0);
   expect(body.pullRequests.every((p) => p.url === null)).toBe(true);
+});
+
+// --- choosing a team ---
+
+const keysOf = async (app: ReturnType<typeof createApp>, query: string) =>
+  SlicesResponseSchema.parse(await (await app.request(`/api/slices${query}`)).json()).slices.map(
+    (s) => s.key,
+  );
+
+test('the teams that have slices in flight are listed, with the default', async () => {
+  const deps = demoDeps();
+  const app = createApp({ ...deps, config: { ...deps.config, defaultTeam: 'sales' } }, quiet);
+  const res = await app.request('/api/teams');
+  expect(res.status).toBe(200);
+  expect(TeamsResponseSchema.parse(await res.json())).toEqual({
+    teams: ['claims', 'sales'],
+    defaultTeam: 'sales',
+  });
+});
+
+test('?team= shows that team, whatever the default; ?team=* shows every team', async () => {
+  const deps = demoDeps();
+  const app = createApp({ ...deps, config: { ...deps.config, defaultTeam: 'sales' } }, quiet);
+  const everything = await keysOf(createApp(deps, quiet), '');
+  expect(await keysOf(app, '')).toEqual(['QUOTE-2']);
+  expect(await keysOf(app, '?team=sales')).toEqual(['QUOTE-2']);
+  const claims = await keysOf(app, '?team=claims');
+  expect(claims.length).toBeGreaterThan(0);
+  expect(claims).not.toContain('QUOTE-2');
+  expect(await keysOf(app, '?team=*')).toEqual(everything);
+  expect(await keysOf(app, '?team=nobody')).toEqual([]);
+});
+
+test('the board is for the team asked for', async () => {
+  const deps = demoDeps();
+  const app = createApp(deps, quiet);
+  const count = async (query: string) => {
+    const body = BoardResponseSchema.parse(await (await app.request(`/api/board${query}`)).json());
+    return body.summary.columns.reduce((sum, column) => sum + column.count, 0);
+  };
+  const all = await count('');
+  const claims = await count('?team=claims');
+  const sales = await count('?team=sales');
+  expect(claims).toBeGreaterThan(0);
+  expect(claims + sales).toBe(all);
+});
+
+test('a team name that could not be one is refused, not searched for', async () => {
+  const app = createApp(demoDeps(), quiet);
+  for (const bad of ['', 'x'.repeat(201), 'a%0Ab']) {
+    const res = await app.request(`/api/slices?team=${bad}`);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'bad_team' });
+  }
+  expect((await app.request('/api/board?team=')).status).toBe(400);
+});
+
+// --- the board against the evidence ---
+
+const boardOf = async (deps: Deps) =>
+  BoardResponseSchema.parse(await (await createApp(deps, quiet).request('/api/board?team=*')).json());
+
+/** The sample source control, with some pull requests' states changed and every search counted. */
+function withStates(states: Record<string, 'open' | 'closed' | 'merged'>) {
+  const deps = demoDeps();
+  const real = deps.sourceControl as InMemorySourceControl;
+  const searched: string[] = [];
+  deps.sourceControl = Object.assign(Object.create(real), {
+    findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
+      searched.push(repo);
+      const found = await real.findPullRequests(repo, query);
+      for (const match of found?.matches ?? []) {
+        const state = states[`${match.pullRequest.repo}#${match.pullRequest.number}`];
+        if (state) match.pullRequest.state = state;
+      }
+      return found;
+    },
+  });
+  return { deps, searched };
+}
+
+test('the board says what is blocked, and that nothing disagrees when it looked and found nothing', async () => {
+  const board = await boardOf(demoDeps());
+  expect(board.summary.blocked.map((b) => b.key)).toContain('CLAIM-1');
+  expect(board.summary.statusDisagrees).toEqual([]);
+});
+
+test('a task still in review whose pull requests are all merged is pointed out', async () => {
+  const { deps, searched } = withStates({ 'insurer/ios-app#17': 'merged' });
+  const board = await boardOf(deps);
+  expect(board.summary.statusDisagrees).toEqual([
+    expect.objectContaining({
+      taskKey: 'CLAIM-13',
+      sliceKey: 'CLAIM-1',
+      stage: 'in-review',
+      pullRequests: [{ repo: 'insurer/ios-app', number: 17 }],
+    }),
+  ]);
+  // Only the repos of tasks that could disagree are searched: nothing for a task already past review.
+  expect([...searched].sort()).toEqual(['insurer/android-app', 'insurer/ios-app']);
+});
+
+test('one pull request still open means the work may not be finished: no disagreement', async () => {
+  const deps = demoDeps();
+  const real = deps.sourceControl as InMemorySourceControl;
+  deps.sourceControl = Object.assign(Object.create(real), {
+    findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
+      const found = await real.findPullRequests(repo, query);
+      const first = found?.matches[0];
+      if (found && first && repo === 'insurer/ios-app') {
+        first.pullRequest.state = 'merged';
+        found.matches.push({
+          ...first,
+          pullRequest: { ...first.pullRequest, number: 18, state: 'open' },
+        });
+      }
+      return found;
+    },
+  });
+  expect((await boardOf(deps)).summary.statusDisagrees).toEqual([]);
+});
+
+test('with no source control, the board says nothing about evidence it never looked at', async () => {
+  const deps = demoDeps();
+  deps.sourceControl = null;
+  const board = await boardOf(deps);
+  expect(board.summary.statusDisagrees).toBeUndefined();
+  expect(board.problems).toEqual([]);
+});
+
+test('source control being down costs the evidence, not the board, and the board says so', async () => {
+  const deps = demoDeps();
+  (deps.sourceControl as InMemorySourceControl).failNextCall();
+  const res = await createApp(deps, quiet).request('/api/board?team=*');
+  expect(res.status).toBe(200);
+  const board = BoardResponseSchema.parse(await res.json());
+  expect(board.summary.statusDisagrees).toBeUndefined();
+  expect(board.summary.blocked.length).toBeGreaterThan(0);
+  expect(board.problems).toEqual([
+    { code: 'evidence_unavailable', message: expect.stringMatching(/source control could not be reached/i) },
+  ]);
+});
+
+test('a repo with more pull requests than were searched is not judged: an older open one could be out of sight', async () => {
+  const deps = demoDeps();
+  const real = deps.sourceControl as InMemorySourceControl;
+  deps.sourceControl = Object.assign(Object.create(real), {
+    findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
+      const found = await real.findPullRequests(repo, query);
+      if (found && repo === 'insurer/ios-app') {
+        for (const match of found.matches) match.pullRequest.state = 'merged';
+        found.truncated = true;
+      }
+      return found;
+    },
+  });
+  const board = await boardOf(deps);
+  expect(board.summary.statusDisagrees).toEqual([]);
+  expect(board.problems.map((p) => p.message).join(' ')).toMatch(
+    /insurer\/ios-app.*more pull requests than were searched/,
+  );
+});
+
+test('a repo source control may not read is named, not silently passed over', async () => {
+  const deps = demoDeps();
+  const real = deps.sourceControl as InMemorySourceControl;
+  deps.sourceControl = Object.assign(Object.create(real), {
+    findPullRequests: async (repo: string, query: { mentions: readonly string[] }) =>
+      repo === 'insurer/ios-app' ? null : real.findPullRequests(repo, query),
+  });
+  const board = await boardOf(deps);
+  expect(board.problems).toEqual([
+    {
+      code: 'evidence_unavailable',
+      message: expect.stringMatching(/insurer\/ios-app is not a repo Rangefinder is set up to read/),
+    },
+  ]);
 });

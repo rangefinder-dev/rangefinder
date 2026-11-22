@@ -4,11 +4,12 @@ import {
   TrustedProxyIdentityConfigSchema,
 } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTracker, JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
+import { TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
 import { expect, test } from 'vitest';
 import { assertSafeToServe, compose } from './compose.js';
 import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 
 test('compose wires the memory tracker with sample data', async () => {
   const deps = compose(loadConfig(DEMO));
@@ -136,9 +137,9 @@ test('a team cannot be set with no tracker to ask about teams', () => {
       ...loadConfig(DEMO),
       tracker: { kind: 'none' },
       demo: false,
-      owningTeam: 'claims',
+      defaultTeam: 'claims',
     }),
-  ).toThrow(/owningTeam/);
+  ).toThrow(/defaultTeam/);
 });
 
 const scheduled = (over: Record<string, unknown> = {}) => ({
@@ -177,5 +178,50 @@ test.each([
 test('a schedule with no tracker to summarise is refused', () => {
   expect(() => RangefinderConfigSchema.parse(scheduled({ tracker: { kind: 'none' }, demo: false }))).toThrow(
     /tracker/,
+  );
+});
+
+test('a Teams notifier is built from config and the named variable, and the address is never echoed', () => {
+  const config = RangefinderConfigSchema.parse({
+    ...loadConfig(DEMO),
+    notifier: { kind: 'teams', urlEnv: 'TEAMS_WEBHOOK' },
+  });
+  const deps = compose(config, { TEAMS_WEBHOOK: 'https://example.invalid/workflows/abc?sig=secret-sig' });
+  expect(deps.notifier).toBeInstanceOf(TeamsNotifier);
+  expect(() => compose(config, {})).toThrow(/TEAMS_WEBHOOK/);
+  try {
+    compose(config, { TEAMS_WEBHOOK: 'http://example.invalid/workflows/abc?sig=secret-sig' });
+    expect.unreachable();
+  } catch (error) {
+    expect(error).toBeInstanceOf(ConfigError);
+    expect(String((error as Error).message)).not.toContain('secret-sig');
+  }
+});
+
+test('the public address must be an https origin, and nothing else', () => {
+  const withUrl = (publicUrl: string) =>
+    RangefinderConfigSchema.parse({
+      ...loadConfig(DEMO),
+      server: { host: '127.0.0.1', port: 4400, publicUrl },
+    });
+  expect(withUrl('https://rangefinder.example').server.publicUrl).toBe('https://rangefinder.example');
+  for (const bad of [
+    'http://rangefinder.example',
+    'https://rangefinder.example/path',
+    'https://u:p@rangefinder.example',
+    'rangefinder.example',
+  ]) {
+    expect(() => withUrl(bad)).toThrow(/publicUrl/);
+  }
+});
+
+test('the default team must be a team name: not "*", and with no stray spaces', () => {
+  for (const bad of ['*', ' Claims ', 'a\nb']) {
+    expect(() => RangefinderConfigSchema.parse({ ...loadConfig(DEMO), defaultTeam: bad })).toThrow(
+      /defaultTeam/,
+    );
+  }
+  expect(RangefinderConfigSchema.parse({ ...loadConfig(DEMO), defaultTeam: 'Claims' }).defaultTeam).toBe(
+    'Claims',
   );
 });

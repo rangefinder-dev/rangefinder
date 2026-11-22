@@ -6,7 +6,7 @@ import { SlicesResponseSchema } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { type Io, run } from './main.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 
 function io(env: Record<string, string | undefined> = { RANGEFINDER_CONFIG: DEMO }) {
   const out: string[] = [];
@@ -60,7 +60,7 @@ test('slices prints tracker problems on stderr, leaving stdout clean', async () 
 });
 
 test('slices against Jira without credentials exits 1 naming the variable', async () => {
-  const example = fileURLToPath(new URL('../../../config/example.jira.json', import.meta.url));
+  const example = fileURLToPath(new URL('../../../config/example.jira.yaml', import.meta.url));
   const t = io({ RANGEFINDER_JIRA_EMAIL: 'bot@example.com' });
   expect(await run(['slices', '--config', example], t.value)).toBe(1);
   expect(t.err.join('\n')).toMatch(/RANGEFINDER_JIRA_TOKEN/);
@@ -102,7 +102,7 @@ test('slices says so when there are none', async () => {
       modules: { plan: false, review: false, boardSummary: false },
       tracker: { kind: 'memory' },
       identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
-      owningTeam: 'nobody',
+      defaultTeam: 'nobody',
     }),
   );
   const t = io({});
@@ -182,7 +182,7 @@ test('serve on a busy port exits 4 with one plain line', async () => {
       modules: { plan: false, review: false, boardSummary: false },
       tracker: { kind: 'memory' },
       identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
-      owningTeam: null,
+      defaultTeam: null,
     }),
   );
   const t = io({});
@@ -204,10 +204,38 @@ test('serve refuses an unsafe configuration with exit 1', async () => {
       modules: { plan: false, review: false, boardSummary: false },
       tracker: { kind: 'memory' },
       identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
-      owningTeam: null,
+      defaultTeam: null,
     }),
   );
   const t = io({});
   expect(await run(['serve', '--config', path], t.value)).toBe(1);
   expect(t.err.join('\n')).toMatch(/local identity/);
+});
+
+test('--team chooses the team for slices and the board; "*" is every team', async () => {
+  const lines = async (argv: string[]) => {
+    const t = io({});
+    expect(await run(argv, t.value)).toBe(0);
+    return t.out;
+  };
+  const all = await lines(['slices', '--team', '*']);
+  const sales = await lines(['slices', '--team', 'sales']);
+  const claims = await lines(['slices', '--team', 'claims']);
+  expect(sales.some((l) => l.startsWith('QUOTE-2'))).toBe(true);
+  expect(claims.some((l) => l.startsWith('QUOTE-2'))).toBe(false);
+  // A slice with no team belongs to neither, and is still there when every team is shown.
+  expect(sales.length + claims.length).toBeLessThan(all.length);
+  expect(await lines(['slices', '--team', 'nobody'])).toEqual(['No slices in flight']);
+
+  const board = JSON.parse((await lines(['board', '--json', '--team', 'sales'])).join('\n'));
+  const everyone = JSON.parse((await lines(['board', '--json', '--team', '*'])).join('\n'));
+  const count = (b: { summary: { columns: Array<{ count: number }> } }) =>
+    b.summary.columns.reduce((sum, c) => sum + c.count, 0);
+  expect(count(board)).toBeLessThan(count(everyone));
+});
+
+test('a team name that could not be one is a usage error', async () => {
+  const t = io({});
+  expect(await run(['slices', '--team', ''], t.value)).toBe(2);
+  expect(t.err.join('\n')).toMatch(/team/);
 });

@@ -21,7 +21,7 @@ A camera rangefinder focuses by bringing two images into alignment. Here the two
 
 It points things out; people decide. It never moves a ticket, approves or merges.
 
-**Start with [the guide](docs/guide.md).** Then: [configuration](docs/configuration.md), [Jira](docs/jira.md), [GitHub](docs/github.md), [walk the board](docs/board.md), [plan check](docs/plan-check.md), [review](docs/review.md), [deploying](docs/deploy.md), [sign-in](docs/sign-in.md), [how the code is laid out](docs/architecture.md), [design and roadmap](docs/design/).
+**Start with [the guide](docs/guide.md).** Then: [configuration](docs/configuration.md), [Jira](docs/jira.md), [GitHub](docs/github.md), [walk the board](docs/board.md), [Microsoft Teams](docs/teams.md), [plan check](docs/plan-check.md), [review](docs/review.md), [deploying](docs/deploy.md), [sign-in](docs/sign-in.md), [how the code is laid out](docs/architecture.md), [design and roadmap](docs/design/).
 
 Not yet proved: the Jira, GitHub, chat and identity-proxy adapters are tested against stand-ins and have not been run against the real systems, and no real agent has been run. Each guide says what to expect on first contact.
 
@@ -42,7 +42,7 @@ pnpm test          # all packages
 pnpm lint
 pnpm build
 node packages/cli/dist/bin.js slices
-RANGEFINDER_CONFIG=config/demo.json RANGEFINDER_STATIC_DIR=packages/web/dist node packages/cli/dist/bin.js serve
+RANGEFINDER_CONFIG=config/demo.yaml RANGEFINDER_STATIC_DIR=packages/web/dist node packages/cli/dist/bin.js serve
 scripts/smoke.sh http://127.0.0.1:4400
 ```
 
@@ -54,4 +54,4 @@ Ports and adapters: `core` (the model and pure rules), `ports` (interfaces), mod
 
 ## Configuration
 
-A JSON file, named by `--config` or `RANGEFINDER_CONFIG`. See [docs/configuration.md](docs/configuration.md) and `config/demo.json`. Unknown settings are rejected, and start-up fails with the name of any setting that is wrong. Client settings live outside this repository.
+A YAML or JSON file, named by `--config` or `RANGEFINDER_CONFIG`. See [docs/configuration.md](docs/configuration.md) and `config/demo.yaml`. Unknown settings are rejected, and start-up fails with the name of any setting that is wrong. Client settings live outside this repository.

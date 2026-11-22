@@ -53,6 +53,55 @@ export const NearlyDoneSliceSchema = z.object({
 });
 export type NearlyDoneSlice = z.infer<typeof NearlyDoneSliceSchema>;
 
+/** After this many blocked slices the summary counts the rest instead of listing them. */
+const MAX_BLOCKED = 10;
+/** The most blockers listed for one blocked slice; the rest are counted. */
+const MAX_BLOCKERS_SHOWN = 10;
+const MAX_MISMATCHES = 20;
+const MAX_PULL_REQUESTS = 5;
+/** How many of a task's pull requests are looked at before giving up on finding readable ones. */
+const MAX_PULL_REQUESTS_READ = 50;
+const MAX_REPO = 200;
+
+export const BlockedBySchema = z.object({
+  /** What is blocked: the slice's own key, or the key of one of its tasks. */
+  on: z.string().min(1),
+  /** The ticket in the way, or null when the tracker only says "blocked". */
+  key: z.string().min(1).nullable(),
+  /** As the tracker gave it: untrusted until it has been through `safeText`. */
+  title: z.string(),
+});
+export type BlockedBy = z.infer<typeof BlockedBySchema>;
+
+export const BlockedSliceSchema = z.object({
+  key: z.string().min(1),
+  /** As the tracker gave it: untrusted until it has been through `safeText`. */
+  title: z.string(),
+  stage: StageSchema,
+  /** The slice's own blockers first, then its tasks', the task nearest to done first. */
+  blockers: z.array(BlockedBySchema).min(1).max(MAX_BLOCKERS_SHOWN),
+  /** How many more blockers this slice has than are listed. */
+  blockersMore: z.number().int().min(0).default(0),
+});
+export type BlockedSlice = z.infer<typeof BlockedSliceSchema>;
+
+export const PullRequestRefSchema = z.object({
+  repo: z.string().min(1).max(MAX_REPO),
+  number: z.number().int().min(1),
+});
+export type PullRequestRef = z.infer<typeof PullRequestRefSchema>;
+
+/** A task whose pull requests are all merged while its ticket still says the work is not handed over. */
+export const StatusMismatchSchema = z.object({
+  taskKey: z.string().min(1),
+  sliceKey: z.string().min(1),
+  /** As the tracker gave it: untrusted until it has been through `safeText`. */
+  title: z.string(),
+  stage: StageSchema,
+  pullRequests: z.array(PullRequestRefSchema).min(1).max(MAX_PULL_REQUESTS),
+});
+export type StatusMismatch = z.infer<typeof StatusMismatchSchema>;
+
 /**
  * What the stand-up needs to walk the board. It is about the work, never about who holds it:
  * there is no person's name in here and nothing that ranks people.
@@ -73,6 +122,18 @@ export const BoardSummarySchema = z.object({
   startNothingNewReasons: z.array(z.string()),
   /** One sentence: the most useful thing to do first today. Safe to post as it stands. */
   headline: z.string(),
+  /**
+   * Slices not yet released with something in the way, of their own or of one of their tasks.
+   * Most advanced stage first. Defaults to none, so a summary made before this existed still reads.
+   */
+  blocked: z.array(BlockedSliceSchema).max(MAX_BLOCKED).default([]),
+  /** How many more slices are blocked than are listed. */
+  blockedMore: z.number().int().min(0).default(0),
+  /**
+   * Tasks whose ticket says one thing and whose merged pull requests say another.
+   * Absent when source control was not looked at: that is not the same as none found.
+   */
+  statusDisagrees: z.array(StatusMismatchSchema).max(MAX_MISMATCHES).optional(),
 });
 export type BoardSummary = z.infer<typeof BoardSummarySchema>;
 
@@ -82,6 +143,11 @@ export interface SummariseBoardInput {
   /** Passed in, never read from a clock, so the same board always gives the same summary. */
   now: Date;
   config?: BoardSummaryConfigInput;
+  /**
+   * The result of `findStatusMismatches`, when the caller has looked at source control.
+   * Leave it out when it has not: the summary then says nothing about evidence at all.
+   */
+  mismatches?: readonly StatusMismatch[];
 }
 
 /**
@@ -149,6 +215,43 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
       stageIndex(b.stage) - stageIndex(a.stage) || remaining(a) - remaining(b) || compareKeys(a.key, b.key),
   );
 
+  const blockedAll: BlockedSlice[] = [];
+  for (const slice of input.slices) {
+    // Released work has nothing left in its way that the team can act on.
+    if (slice.stage === 'released') continue;
+    const blockers: BlockedBy[] = [];
+    let total = 0;
+    const add = (on: string, from: readonly { key: string | null; title: string }[]): void => {
+      total += from.length;
+      for (const blocker of from) {
+        if (blockers.length === MAX_BLOCKERS_SHOWN) return;
+        blockers.push({ on, key: blocker.key, title: blocker.title });
+      }
+    };
+    add(slice.key, blockersOf(slice));
+    // From the right of the board, like everything else here; then by key so input order never shows.
+    const blockedTasks = (tasksBySlice.get(slice.key) ?? [])
+      .filter((task) => blockersOf(task).length > 0)
+      .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareKeys(a.key, b.key));
+    for (const task of blockedTasks) add(task.key, blockersOf(task));
+    if (total === 0) continue;
+    blockedAll.push({
+      key: slice.key,
+      title: slice.title,
+      stage: slice.stage,
+      blockers,
+      blockersMore: total - blockers.length,
+    });
+  }
+  blockedAll.sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareKeys(a.key, b.key));
+  const blocked = blockedAll.slice(0, MAX_BLOCKED);
+
+  // What the caller hands over is checked like anything else that crosses into this package.
+  const statusDisagrees =
+    input.mismatches === undefined
+      ? undefined
+      : z.array(StatusMismatchSchema).parse(input.mismatches.slice(0, MAX_MISMATCHES));
+
   const noun = config.countBy;
   const full = [...columns].reverse().filter((column) => column.state !== 'under');
   const startNothingNewReasons = full.map((column) =>
@@ -166,30 +269,98 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
     nearlyDone,
     startNothingNew: full.length > 0,
     startNothingNewReasons,
-    headline: headline(full, stuck, nearlyDone, noun),
+    headline: headline(full, blocked, stuck, nearlyDone, statusDisagrees ?? [], noun),
+    blocked,
+    blockedMore: blockedAll.length - blocked.length,
+    // The key is left out entirely, not set to nothing: absent means nobody looked.
+    ...(statusDisagrees === undefined ? {} : { statusDisagrees }),
   };
+}
+
+export interface FindStatusMismatchesInput {
+  tasks: readonly Task[];
+  /**
+   * For each task key, its pull requests, given ONLY when every one of them is merged. The caller
+   * works that out from source control; a task with any pull request still open has no entry.
+   */
+  merged: ReadonlyMap<string, ReadonlyArray<{ repo: string; number: number }>>;
+}
+
+/**
+ * Tasks whose code is merged while the ticket still sits before handover (backlog, ready, in build,
+ * in review). The ticket is probably just behind; either way a person should look, and a person
+ * moves it. At most 20 are returned, the stage nearest to handover first, then by key.
+ */
+export function findStatusMismatches(input: FindStatusMismatchesInput): StatusMismatch[] {
+  const handover = stageIndex('handover');
+  const found: StatusMismatch[] = [];
+  const seen = new Set<string>();
+  for (const task of input.tasks) {
+    if (stageIndex(task.stage) >= handover || seen.has(task.key)) continue;
+    const given = input.merged.get(task.key);
+    if (!Array.isArray(given)) continue;
+    seen.add(task.key);
+    const pullRequests: PullRequestRef[] = [];
+    for (const candidate of given.slice(0, MAX_PULL_REQUESTS_READ)) {
+      if (pullRequests.length === MAX_PULL_REQUESTS) break;
+      // One that cannot be read is passed over: it is not evidence of anything.
+      const read = PullRequestRefSchema.safeParse(candidate);
+      if (read.success) pullRequests.push({ repo: read.data.repo, number: read.data.number });
+    }
+    if (pullRequests.length === 0) continue;
+    found.push({
+      taskKey: task.key,
+      sliceKey: task.sliceKey,
+      title: task.title,
+      stage: task.stage,
+      pullRequests,
+    });
+  }
+  found.sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareKeys(a.taskKey, b.taskKey));
+  return found.slice(0, MAX_MISMATCHES);
 }
 
 /**
  * The one thing to do first today. The first rule that applies wins:
  *
  * 1. A column is OVER its limit: clear the one nearest to done. The limit is how the board says no.
- * 2. Something is stuck: look at the slice that has gone longest without an update.
- * 3. Something is nearly done: finish the slice nearest to done, because finishing comes before starting.
- * 4. Nothing to report. If a column is exactly AT its limit that is said here, so the calm
+ * 2. Something is blocked: name the blocked slice nearest to done and the ticket in its way.
+ *    This sits below the limit because an over-full column is the whole team's problem and a
+ *    blocker is one slice's. It sits above "stuck" because it is the same trouble with the cause
+ *    already known: a stuck slice needs someone to find out why, a blocked one says why, so there
+ *    is something to do about it this morning. And a blocked slice near done is the most useful
+ *    thing on the board to free.
+ * 3. Something is stuck: look at the slice that has gone longest without an update.
+ * 4. Something is nearly done: finish the slice nearest to done, because finishing comes before starting.
+ * 5. A ticket's status disagrees with its evidence. Last of the things to do, because it is
+ *    housekeeping: the work is merged and only the ticket is behind.
+ * 6. Nothing to report. If a column is exactly AT its limit that is said here, so the calm
  *    sentence never hides that nothing new should start.
  *
  * Only keys appear, never titles, and keys go through `safeText`: the sentence can be posted as it is.
+ * No person is named or counted: a blocker is a ticket, not whoever holds it.
  */
 function headline(
   full: readonly ColumnSummary[],
+  blocked: readonly BlockedSlice[],
   stuck: readonly StuckSlice[],
   nearlyDone: readonly NearlyDoneSlice[],
+  mismatches: readonly StatusMismatch[],
   noun: 'task' | 'slice',
 ): string {
   const over = full.find((column) => column.state === 'over');
   if (over) {
     return `${capital(stageLabel(over.stage))} is over its limit (${plural(over.count, noun)}, limit ${over.limit}): start nothing new and help clear it.`;
+  }
+  const inTheWay = blocked[0];
+  if (inTheWay) {
+    const subject = `${safeText(inTheWay.key, MAX_KEY)} (${stageLabel(inTheWay.stage)}) is blocked`;
+    // A flag has no ticket to name, so the first blocker that has one is named.
+    const ticket = inTheWay.blockers.find((blocker) => blocker.key !== null)?.key;
+    if (!ticket) return `${subject}: find out what is in its way before starting anything new.`;
+    const others = inTheWay.blockers.length + inTheWay.blockersMore - 1;
+    const more = others > 0 ? ` and ${others} more` : '';
+    return `${subject} by ${safeText(ticket, MAX_KEY)}${more}: clear what is in its way before starting anything new.`;
   }
   const oldest = stuck[0];
   if (oldest) {
@@ -198,6 +369,11 @@ function headline(
   const nearest = nearlyDone[0];
   if (nearest) {
     return `Finish ${safeText(nearest.key, MAX_KEY)} first: it is ${stageLabel(nearest.stage)}, ${progressLabel(nearest.progress)}.`;
+  }
+  const behind = mismatches[0];
+  if (behind) {
+    const merged = behind.pullRequests.length === 1 ? 'pull request is' : 'pull requests are';
+    return `${safeText(behind.taskKey, MAX_KEY)} is ${stageLabel(behind.stage)}, but its ${merged} merged: check where it really is.`;
   }
   const at = full[0];
   if (at) {
@@ -230,6 +406,12 @@ export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
+/**
+ * Work built by hand (a fixture, an older caller) may have no list at all, whatever the type says.
+ * No list means nothing is known to be in the way.
+ */
+const blockersOf = (work: { blockers?: readonly { key: string | null; title: string }[] }) =>
+  Array.isArray(work.blockers) ? work.blockers : [];
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 const remaining = (slice: NearlyDoneSlice): number => slice.progress.total - slice.progress.teamDone;
 /** Plain code-unit order: the same on every machine, whatever its locale. */

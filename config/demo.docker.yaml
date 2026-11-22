@@ -1,0 +1,21 @@
+# The demo, as run inside the container (it listens on every address there).
+
+server:
+  host: 0.0.0.0
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: true
+tracker:
+  kind: memory
+identity:
+  kind: local
+  user:
+    id: demo
+    name: Demo User
+    email: demo@example.com
+defaultTeam: null
+demo: true
+sourceControl:
+  kind: memory

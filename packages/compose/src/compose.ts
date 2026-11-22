@@ -9,6 +9,7 @@ import {
   sampleData,
   sampleSourceControl,
 } from '@rangefinder-dev/adapter-memory';
+import { TeamsConfigError, TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
 import type {
   AgentRuntime,
@@ -104,12 +105,17 @@ function secret(env: Env, name: string, setting: string): string {
 }
 
 function makeNotifier(config: RangefinderConfig, env: Env): Notifier | null {
-  if (config.notifier.kind === 'none') return null;
+  const notifier = config.notifier;
+  if (notifier.kind === 'none') return null;
   try {
-    return WebhookNotifier.fromEnv(config.notifier, env);
+    return notifier.kind === 'teams'
+      ? TeamsNotifier.fromEnv(notifier, env)
+      : WebhookNotifier.fromEnv(notifier, env);
   } catch (error) {
     // The adapter's message names the variable and never the address, which is itself the secret.
-    if (error instanceof WebhookConfigError) throw new ConfigError(`${error.message} (notifier.urlEnv)`);
+    if (error instanceof WebhookConfigError || error instanceof TeamsConfigError) {
+      throw new ConfigError(`${error.message} (notifier.urlEnv)`);
+    }
     throw error;
   }
 }

@@ -7,7 +7,7 @@ import { PlanSchema } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { type Io, run } from './main.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const dir = () => mkdtempSync(join(tmpdir(), 'rf-plan-'));
 const claim = sampleData().slices.find((s) => s.key === 'CLAIM-1');
 const [e1, e2] = claim?.examples ?? [];
@@ -64,7 +64,7 @@ function configWithAgent(answer: string, exitCode = 0): string {
       modules: { plan: true, review: false, boardSummary: false },
       tracker: { kind: 'memory' },
       identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
-      owningTeam: null,
+      defaultTeam: null,
       agent: { kind: 'command', command: [process.execPath, '-e', script] },
     }),
   );

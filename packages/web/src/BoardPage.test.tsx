@@ -110,6 +110,66 @@ describe('walk the board', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
   });
 
+  it('says what is blocked and by what, and where the status is behind the work', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        summary: {
+          ...board.summary,
+          blocked: [
+            {
+              key: 'CLAIM-1',
+              title: 'Claim for one item',
+              stage: 'in-build',
+              blockers: [
+                { on: 'CLAIM-14', key: 'PLAT-88', title: 'Android signing certificate' },
+                { on: 'CLAIM-1', key: null, title: 'Flagged in Jira' },
+              ],
+              blockersMore: 2,
+            },
+          ],
+          blockedMore: 3,
+          statusDisagrees: [
+            {
+              taskKey: 'CLAIM-13',
+              sliceKey: 'CLAIM-1',
+              title: 'iOS change',
+              stage: 'in-review',
+              pullRequests: [{ repo: 'insurer/ios-app', number: 17 }],
+            },
+          ],
+        },
+      }),
+    );
+    renderBoard();
+    expect(await screen.findByRole('heading', { name: 'Blocked' })).toBeVisible();
+    expect(
+      screen.getByText(/its task CLAIM-14 is blocked by PLAT-88 Android signing certificate/),
+    ).toBeVisible();
+    expect(screen.getByText(/blocked by Flagged in Jira/)).toBeVisible();
+    expect(screen.getByText(/and 2 more/)).toBeVisible();
+    expect(screen.getByText('And 3 more blocked slices.')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Status disagrees with the evidence' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'CLAIM-13' })).toHaveAttribute('href', '/slices/CLAIM-1');
+    expect(screen.getByRole('link', { name: 'CLAIM-13' }).closest('li')?.textContent).toMatch(
+      /CLAIM-13 is in review, but insurer\/ios-app #17 is merged/,
+    );
+  });
+
+  it('says nothing about evidence that was not looked at, and that all agrees when it was', async () => {
+    mockFetch(jsonResponse(200, board));
+    const first = renderBoard();
+    await screen.findByText(board.summary.headline);
+    expect(
+      screen.queryByRole('heading', { name: 'Status disagrees with the evidence' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Blocked' })).not.toBeInTheDocument();
+    first.unmount();
+    mockFetch(jsonResponse(200, { ...board, summary: { ...board.summary, statusDisagrees: [] } }));
+    renderBoard();
+    expect(await screen.findByText('Every status agrees with its pull requests.')).toBeVisible();
+  });
+
   it('says the module is switched off, with no retry, when the server has no board', async () => {
     mockFetch(jsonResponse(404, { error: 'not_found' }));
     renderBoard();

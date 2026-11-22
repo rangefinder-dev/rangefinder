@@ -80,6 +80,7 @@ describe('review minors: messages and accessibility', () => {
     const fetchMock = mockFetch();
     fetchMock.mockImplementation(async (url) => {
       if (url === '/api/me') return jsonResponse(200, me);
+      if (url === '/api/teams') return jsonResponse(200, { teams: [], defaultTeam: null });
       sliceCalls += 1;
       return sliceCalls === 1
         ? jsonResponse(502, { error: 'tracker_unavailable' })

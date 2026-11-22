@@ -1,16 +1,35 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import { extname } from 'node:path';
 import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
+import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
 import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
 import { ModulesSchema, UserSchema } from '@rangefinder-dev/core';
+import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
 
 /** Start-up configuration. Unknown keys are rejected so a typo never becomes a silent default. */
+/** A team name as a person could have typed it: one bounded line. */
+export const TEAM_NAME = /^[^\p{Cc}]{1,200}$/u;
+/** Kept in step with `chooseTeam`: what a person may ask for is what a config may name. */
+const isTeamName = (value: string): boolean =>
+  TEAM_NAME.test(value) && value.trim() === value && value !== '*';
+
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 export type Day = (typeof DAYS)[number];
+
+/** An origin and nothing more: no path, no query, no credentials. */
+function isHttpsOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.origin === value && url.username === '' && url.password === '';
+  } catch {
+    return false;
+  }
+}
 
 function isTimeZone(value: string): boolean {
   try {
@@ -37,6 +56,15 @@ export const RangefinderConfigSchema = z
       .strictObject({
         host: z.string().min(1).default('127.0.0.1'),
         port: z.number().int().min(1).max(65535).default(4400),
+        /**
+         * Where people reach this deployment, as an https origin such as https://rangefinder.example.
+         * Only used to link back from messages it posts; left out, messages carry no links.
+         */
+        publicUrl: z
+          .string()
+          .max(300)
+          .refine(isHttpsOrigin, 'must be an https origin, such as https://rangefinder.example')
+          .optional(),
       })
       .default({ host: '127.0.0.1', port: 4400 }),
     modules: ModulesSchema.strict(),
@@ -58,7 +86,11 @@ export const RangefinderConfigSchema = z
     board: BoardSummaryConfigSchema.prefault({}),
     /** Where the morning summary is posted. "none" means it is only shown, never sent. */
     notifier: z
-      .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('none') }), WebhookNotifierConfigSchema])
+      .discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('none') }),
+        WebhookNotifierConfigSchema,
+        TeamsNotifierConfigSchema,
+      ])
       .default({ kind: 'none' }),
     /** Where code and pull requests live. "memory" is the sample data; "none" hides everything that needs it. */
     sourceControl: z
@@ -80,7 +112,15 @@ export const RangefinderConfigSchema = z
       .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('none') }), CommandAgentConfigSchema])
       .default({ kind: 'none' }),
     /** When set, only this team's slices are shown. */
-    owningTeam: z.string().min(1).nullable(),
+    /**
+     * The team shown when a person has not chosen one. A team is a way of looking, not a wall: anyone
+     * signed in can choose another team, or all of them. Leave it out, or null, to show every team.
+     */
+    defaultTeam: z
+      .string()
+      .refine(isTeamName, 'must be a team name: one line, no spaces at either end, and not "*"')
+      .nullable()
+      .default(null),
     /** Demo mode: sample data, and local identity allowed on any host. Never set this for real use. */
     demo: z.boolean().default(false),
   })
@@ -106,18 +146,18 @@ export const RangefinderConfigSchema = z
         message: 'a scheduled summary needs modules.boardSummary switched on',
       });
     }
-    if (config.owningTeam && config.tracker.kind === 'none') {
+    if (config.defaultTeam && config.tracker.kind === 'none') {
       ctx.addIssue({
         code: 'custom',
-        path: ['owningTeam'],
-        message: 'owningTeam needs a tracker to ask about teams: set it to null, or configure a tracker',
+        path: ['defaultTeam'],
+        message: 'defaultTeam needs a tracker to ask about teams: leave it out, or configure a tracker',
       });
     }
-    if (config.owningTeam && config.tracker.kind === 'jira' && !config.tracker.owningTeamField) {
+    if (config.defaultTeam && config.tracker.kind === 'jira' && !config.tracker.owningTeamField) {
       ctx.addIssue({
         code: 'custom',
         path: ['tracker', 'owningTeamField'],
-        message: 'is needed when owningTeam is set: it says which Jira field holds the team',
+        message: 'is needed when defaultTeam is set: it says which Jira field holds the team',
       });
     }
   });
@@ -131,18 +171,57 @@ export class ConfigError extends Error {
   }
 }
 
+/** A config file is small. Anything larger is a mistake, or something else entirely. */
+const MAX_CONFIG_BYTES = 64_000;
+
+/** YAML as plain data only: one document, the YAML 1.2 core types, no custom tags, few aliases. */
+function parseYaml(text: string, path: string): unknown {
+  const documents = parseAllDocuments(text, {
+    version: '1.2',
+    schema: 'core',
+    uniqueKeys: true,
+    customTags: [],
+  });
+  if (documents.length > 1) throw new ConfigError(`Config file ${path} must hold one document, not several`);
+  const document = documents[0];
+  if (!document) return null;
+  const problem = [...document.errors, ...document.warnings][0];
+  if (problem) {
+    // Where, never what: the line could hold a secret someone pasted in by mistake.
+    const line = problem.linePos?.[0].line;
+    throw new ConfigError(`Config file ${path} is not valid YAML${line ? ` (line ${line})` : ''}`);
+  }
+  try {
+    // A config has no need of aliases beyond a handful; many is how a small file becomes a huge value.
+    return document.toJS({ maxAliasCount: 20 });
+  } catch {
+    throw new ConfigError(`Config file ${path} is not valid YAML: it repeats itself too many times over`);
+  }
+}
+
+/** Reads a config file: YAML (`.yaml`, `.yml`) or JSON (`.json`), chosen by its extension. */
 export function loadConfig(path: string): RangefinderConfig {
+  const extension = extname(path).toLowerCase();
+  if (!['.yaml', '.yml', '.json'].includes(extension)) {
+    throw new ConfigError(`Config file ${path} must end in .yaml, .yml or .json`);
+  }
   let text: string;
   try {
+    if (statSync(path).size > MAX_CONFIG_BYTES) throw new ConfigError(`Config file ${path} is too large`);
     text = readFileSync(path, 'utf8');
-  } catch {
+  } catch (error) {
+    if (error instanceof ConfigError) throw error;
     throw new ConfigError(`Cannot read config file ${path}`);
   }
   let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    throw new ConfigError(`Config file ${path} is not valid JSON`);
+  if (extension === '.json') {
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new ConfigError(`Config file ${path} is not valid JSON`);
+    }
+  } else {
+    raw = parseYaml(text, path);
   }
   const parsed = RangefinderConfigSchema.safeParse(raw);
   if (!parsed.success) {

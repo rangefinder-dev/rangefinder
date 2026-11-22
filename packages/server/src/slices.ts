@@ -5,6 +5,7 @@ import {
   type SlicesResponse,
   sliceProgress,
   stageIndex,
+  type TeamsResponse,
   type TrackerProblem,
 } from '@rangefinder-dev/core';
 
@@ -40,14 +41,14 @@ export function uniqueProblems(problems: readonly TrackerProblem[]): TrackerProb
 }
 
 /**
- * The slices in flight for the configured team, nearest to done first: a board is read from the right.
+ * The slices in flight for one team, or for every team when `team` is null, nearest to done first: a board is read from the right.
  * Three tracker calls however many slices there are, plus one per distinct feature.
  */
-export async function listSliceSummaries({
-  tracker,
-  config,
-}: Pick<Deps, 'tracker' | 'config'>): Promise<SlicesResponse> {
-  const list = await tracker.listSlices(config.owningTeam ? { owningTeam: config.owningTeam } : {});
+export async function listSliceSummaries(
+  { tracker }: Pick<Deps, 'tracker'>,
+  team: string | null,
+): Promise<SlicesResponse> {
+  const list = await tracker.listSlices(team === null ? {} : { owningTeam: team });
   const featureKeys = [...new Set(list.slices.flatMap((s) => (s.featureKey ? [s.featureKey] : [])))];
   const [taskList, features] = await Promise.all([
     tracker.listTasksFor(list.slices.map((s) => s.key)),
@@ -64,4 +65,17 @@ export async function listSliceSummaries({
   }));
   slices.sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.key, b.key));
   return { slices, problems: uniqueProblems([...list.problems, ...taskList.problems]) };
+}
+
+/** The teams that own a slice in flight: what a person can choose between. */
+export async function listTeams({
+  tracker,
+  config,
+}: Pick<Deps, 'tracker' | 'config'>): Promise<TeamsResponse> {
+  const { slices } = await tracker.listSlices({});
+  const teams = [...new Set(slices.flatMap((slice) => (slice.owningTeam ? [slice.owningTeam] : [])))];
+  return {
+    teams: teams.sort((a, b) => a.localeCompare(b, 'en')).slice(0, 200),
+    defaultTeam: config.defaultTeam,
+  };
 }

@@ -1,6 +1,6 @@
 # Configuration
 
-One JSON file, named by `--config` or the `RANGEFINDER_CONFIG` environment variable. It lives outside this repository, with your other settings.
+One file, named by `--config` or the `RANGEFINDER_CONFIG` environment variable. It is YAML (`.yaml` or `.yml`), which allows comments, or JSON (`.json`); the extension decides. It lives outside this repository, with your other settings.
 
 Three rules hold everywhere:
 
@@ -8,23 +8,23 @@ Three rules hold everywhere:
 - **Secrets never go in the file.** Where a secret is needed, the file gives the **name** of an environment variable that holds it. A value that does not look like a variable name is refused without being echoed, so a secret pasted in by mistake is not printed.
 - **Nothing is guessed.** A tracker status with no mapping is hidden and reported, not put in a likely stage.
 
-Examples: `config/demo.json` (sample data), `config/example.jira.json`, `config/example.plan-check.json`.
+Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`.
 
 ## Top level
 
-| Setting         | Required | Meaning                                                                                 |
-| :-------------- | :------- | :-------------------------------------------------------------------------------------- |
-| `server`        | no       | `host` (default `127.0.0.1`) and `port` (default `4400`).                               |
-| `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`. See below.                    |
-| `tracker`       | yes      | Where features, slices and tasks live.                                                  |
-| `identity`      | yes      | How people are signed in.                                                               |
-| `owningTeam`    | yes      | A team name, to show only that team's slices, or `null` for all.                        |
-| `sourceControl` | no       | Where code and pull requests live. Default: none.                                       |
-| `agent`         | no       | The headless agent used for the model part of the checks. Default: none, so rules only. |
-| `board`         | no       | Limits and the stuck threshold for walk the board.                                      |
-| `schedule`      | no       | What the server does on its own at set times. Default: nothing.                         |
-| `notifier`      | no       | Where the morning summary is posted. Default: none.                                     |
-| `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.               |
+| Setting         | Required | Meaning                                                                                                                                                |
+| :-------------- | :------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server`        | no       | `host` (default `127.0.0.1`), `port` (default `4400`) and `publicUrl`: the https address people reach it at, used only for links in messages it posts. |
+| `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`. See below.                                                                                   |
+| `tracker`       | yes      | Where features, slices and tasks live.                                                                                                                 |
+| `identity`      | yes      | How people are signed in.                                                                                                                              |
+| `defaultTeam`   | no       | The team shown until a person chooses another. Leave out, or `null`, for every team. See below.                                                        |
+| `sourceControl` | no       | Where code and pull requests live. Default: none.                                                                                                      |
+| `agent`         | no       | The headless agent used for the model part of the checks. Default: none, so rules only.                                                                |
+| `board`         | no       | Limits and the stuck threshold for walk the board.                                                                                                     |
+| `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                                                                        |
+| `notifier`      | no       | Where the morning summary is posted. Default: none.                                                                                                    |
+| `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.                                                                              |
 
 ## `modules`
 
@@ -36,7 +36,7 @@ Examples: `config/demo.json` (sample data), `config/example.jira.json`, `config/
 
 ## `tracker`
 
-- `{ "kind": "none" }`: no tracker. For a team using only the review: every list of slices is empty, nothing can be written, and `owningTeam` must be `null`.
+- `{ "kind": "none" }`: no tracker. For a team using only the review: every list of slices is empty, nothing can be written, and `defaultTeam` must be left out.
 - `{ "kind": "memory" }`: the sample data.
 - `{ "kind": "jira", ... }`: a Jira Cloud project. Every setting is in [jira.md](jira.md).
 
@@ -44,6 +44,16 @@ Examples: `config/demo.json` (sample data), `config/example.jira.json`, `config/
 
 - `{ "kind": "local", "user": { "id", "name", "email" } }`: everyone is that one person. Only allowed when `server.host` is a loopback address (or in demo mode), and the server then answers only to loopback host names.
 - `{ "kind": "trusted-proxy", ... }`: sign-in is done by an identity-aware proxy in front of Rangefinder, whose signed assertion is verified on every request. See [sign-in.md](sign-in.md).
+
+## `defaultTeam` and choosing a team
+
+One deployment can serve many teams. A team is a way of looking at the work, not a limit on it: anyone signed in can switch to another team, or to all teams, and any slice can be opened by its key.
+
+- In the web app, the **Team** menu in the header. The choice is remembered in that browser.
+- On the command line, `--team <name>`, or `--team "*"` for every team.
+- `defaultTeam` is what is shown before anyone chooses, and what the scheduled summary is for.
+
+The menu lists the teams that own a slice in flight. With Jira, teams come from `tracker.owningTeamField`; without that setting there are no teams and no menu.
 
 ## `sourceControl`
 
@@ -53,14 +63,17 @@ Examples: `config/demo.json` (sample data), `config/example.jira.json`, `config/
 
 ## `agent`
 
-```json
-"agent": {
-  "kind": "command",
-  "command": ["your-agent", "--print", "{prompt}"],
-  "timeoutMs": 180000,
-  "env": ["NAME_OF_A_VARIABLE_THE_AGENT_NEEDS"],
-  "maxOutputBytes": 1000000
-}
+```yaml
+agent:
+  kind: command
+  command:
+    - your-agent
+    - --print
+    - "{prompt}"
+  timeoutMs: 180000
+  env:
+    - NAME_OF_A_VARIABLE_THE_AGENT_NEEDS
+  maxOutputBytes: 1000000
 ```
 
 Any headless agent that takes a prompt and prints an answer. No harness is named in the code.
@@ -72,7 +85,7 @@ Any headless agent that takes a prompt and prints an answer. No harness is named
 | `env`            | The **names** of the environment variables passed through to the agent. It gets no others.                                                                                                           |
 | `maxOutputBytes` | Output beyond this is refused. At most 2,000,000.                                                                                                                                                    |
 
-Run the agent read-only and sandboxed, using its own flags for that. A prompt over about 100 KB cannot be passed as an argument; use `{promptFile}`. `config/example.plan-check.json` shows one harness's flags; they are taken from earlier work and not yet tried against that harness.
+Run the agent read-only and sandboxed, using its own flags for that. A prompt over about 100 KB cannot be passed as an argument; use `{promptFile}`. `config/example.plan-check.yaml` shows one harness's flags; they are taken from earlier work and not yet tried against that harness.
 
 ## `board`, `notifier` and `schedule`
 
@@ -89,39 +102,45 @@ See [board.md](board.md).
 
 ## A whole file
 
-```json
-{
-  "server": { "host": "0.0.0.0", "port": 4400 },
-  "modules": { "plan": true, "review": true, "boardSummary": true },
-  "tracker": {
-    "kind": "jira",
-    "baseUrl": "https://your-site.atlassian.net",
-    "projectKey": "CLAIM",
-    "auth": { "emailEnv": "RANGEFINDER_JIRA_EMAIL", "tokenEnv": "RANGEFINDER_JIRA_TOKEN" },
-    "statusMap": {
-      "To Do": "ready",
-      "In Dev": "in-build",
-      "Code Review": "in-review",
-      "In QA": "in-testing",
-      "Ready for Release": "ready-for-release",
-      "Done": "released"
-    },
-    "owningTeamField": "customfield_10001"
-  },
-  "identity": {
-    "kind": "trusted-proxy",
-    "header": "x-your-proxy-jwt",
-    "jwksUrl": "https://your-proxy.example/keys",
-    "issuer": "https://your-proxy.example",
-    "audience": "rangefinder"
-  },
-  "sourceControl": {
-    "kind": "github",
-    "tokenEnv": "RANGEFINDER_GITHUB_TOKEN",
-    "repos": ["your-org/claims-service"]
-  },
-  "notifier": { "kind": "webhook", "urlEnv": "RANGEFINDER_CHAT_WEBHOOK", "format": "slack" },
-  "board": { "staleAfterDays": 3 },
-  "owningTeam": "Claims"
-}
+```yaml
+server:
+  host: 0.0.0.0
+  port: 4400
+modules:
+  plan: true
+  review: true
+  boardSummary: true
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  statusMap:
+    To Do: ready
+    In Dev: in-build
+    Code Review: in-review
+    In QA: in-testing
+    Ready for Release: ready-for-release
+    Done: released
+  owningTeamField: customfield_10001
+identity:
+  kind: trusted-proxy
+  header: x-your-proxy-jwt
+  jwksUrl: https://your-proxy.example/keys
+  issuer: https://your-proxy.example
+  audience: rangefinder
+sourceControl:
+  kind: github
+  tokenEnv: RANGEFINDER_GITHUB_TOKEN
+  repos:
+    - your-org/claims-service
+notifier:
+  kind: webhook
+  urlEnv: RANGEFINDER_CHAT_WEBHOOK
+  format: slack
+board:
+  staleAfterDays: 3
+defaultTeam: Claims
 ```

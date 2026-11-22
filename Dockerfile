@@ -23,7 +23,7 @@ RUN find packages -maxdepth 2 -name node_modules -exec rm -rf {} + \
 
 ARG RANGEFINDER_VERSION=0.0.0-dev
 ENV RANGEFINDER_VERSION=${RANGEFINDER_VERSION} \
-    RANGEFINDER_CONFIG=/app/config/demo.docker.json \
+    RANGEFINDER_CONFIG=/app/config/demo.docker.yaml \
     RANGEFINDER_STATIC_DIR=/app/packages/web/dist
 EXPOSE 4400
 USER node

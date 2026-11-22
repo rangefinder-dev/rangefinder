@@ -30,7 +30,8 @@ export type SliceSummary = z.infer<typeof SliceSummarySchema>;
  * Shown to people as it is: the message names what is wrong and how many items it affects.
  */
 export const TrackerProblemSchema = z.object({
-  code: z.enum(['unmapped_status', 'too_many_slices', 'too_many_tasks']),
+  /** The last is not the tracker's: it says a view could not check the work against source control. */
+  code: z.enum(['unmapped_status', 'too_many_slices', 'too_many_tasks', 'evidence_unavailable']),
   message: z.string().min(1),
 });
 export type TrackerProblem = z.infer<typeof TrackerProblemSchema>;
@@ -73,6 +74,14 @@ export const SlicePullRequestsResponseSchema = z.object({
   notes: z.array(z.string()),
 });
 export type SlicePullRequestsResponse = z.infer<typeof SlicePullRequestsResponseSchema>;
+
+/** The teams a person can choose between, and the one shown when they have not chosen. */
+export const TeamsResponseSchema = z.object({
+  /** Teams that own a slice in flight, in alphabetical order. Empty when the tracker records no teams. */
+  teams: z.array(z.string()),
+  defaultTeam: z.string().nullable(),
+});
+export type TeamsResponse = z.infer<typeof TeamsResponseSchema>;
 
 export const ErrorResponseSchema = z.object({ error: z.string(), key: z.string().optional() });
 export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;

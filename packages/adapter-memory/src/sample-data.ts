@@ -34,6 +34,7 @@ export function sampleData(): TrackerSeed {
       ],
       owningTeam: 'sales',
       updatedAt: '2026-11-02T03:10:00.000Z',
+      blockers: [],
     },
     {
       key: 'CLAIM-1',
@@ -59,6 +60,7 @@ export function sampleData(): TrackerSeed {
       ],
       owningTeam: 'claims',
       updatedAt: '2026-11-20T22:45:00.000Z',
+      blockers: [],
     },
     {
       key: 'CLAIM-2',
@@ -76,6 +78,8 @@ export function sampleData(): TrackerSeed {
       ],
       owningTeam: 'claims',
       updatedAt: '2026-11-19T01:20:00.000Z',
+      // Automatic approval needs the claims history, and that is still an open question in OPS-7.
+      blockers: [{ key: 'OPS-7', title: 'Look into the old claims system export' }],
     },
     {
       key: 'QUOTE-2',
@@ -93,6 +97,7 @@ export function sampleData(): TrackerSeed {
       ],
       owningTeam: 'sales',
       updatedAt: '2026-11-18T05:00:00.000Z',
+      blockers: [],
     },
     {
       key: 'OPS-7',
@@ -103,6 +108,7 @@ export function sampleData(): TrackerSeed {
       examples: [],
       owningTeam: null,
       updatedAt: '2026-11-10T00:30:00.000Z',
+      blockers: [],
     },
   ];
 
@@ -113,6 +119,7 @@ export function sampleData(): TrackerSeed {
       title: 'Data change: claims table',
       stage: 'ready-for-release',
       repo: 'insurer/claims-service',
+      blockers: [],
     },
     {
       key: 'CLAIM-12',
@@ -120,6 +127,7 @@ export function sampleData(): TrackerSeed {
       title: 'Backend change: submit claim endpoint',
       stage: 'in-testing',
       repo: 'insurer/claims-service',
+      blockers: [],
     },
     {
       key: 'CLAIM-13',
@@ -127,6 +135,7 @@ export function sampleData(): TrackerSeed {
       title: 'iOS change: claim form and photo',
       stage: 'in-review',
       repo: 'insurer/ios-app',
+      blockers: [],
     },
     {
       key: 'CLAIM-14',
@@ -134,6 +143,8 @@ export function sampleData(): TrackerSeed {
       title: 'Android change: claim form and photo',
       stage: 'in-build',
       repo: 'insurer/android-app',
+      // Waiting on another team's ticket, in a project this team does not own.
+      blockers: [{ key: 'PLAT-88', title: 'Android signing certificate for the pilot build' }],
     },
     {
       key: 'QUOTE-11',
@@ -141,6 +152,7 @@ export function sampleData(): TrackerSeed {
       title: 'Quote and payment',
       stage: 'released',
       repo: 'insurer/quote-service',
+      blockers: [],
     },
   ];
 

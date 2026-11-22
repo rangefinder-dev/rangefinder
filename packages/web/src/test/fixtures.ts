@@ -28,6 +28,7 @@ export const sliceSummary: SliceSummary = {
   examples: [],
   owningTeam: 'Claims',
   updatedAt: '2026-11-22T00:00:00.000Z',
+  blockers: [],
   progress: { total: 4, teamDone: 1 },
   feature: { key: 'CLAIM', title: 'Make a claim' },
 };
@@ -50,6 +51,7 @@ export const sliceDetail: SliceDetailResponse = {
     ],
     owningTeam: 'Claims',
     updatedAt: '2026-11-22T00:00:00.000Z',
+    blockers: [],
   },
   feature: { key: 'CLAIM', title: 'Make a claim' },
   tasks: [
@@ -59,8 +61,16 @@ export const sliceDetail: SliceDetailResponse = {
       title: 'Receipt upload endpoint',
       stage: 'in-review',
       repo: 'claims-api',
+      blockers: [],
     },
-    { key: 'CLAIM-3', sliceKey: 'CLAIM-1', title: 'Claim form screen', stage: 'backlog', repo: null },
+    {
+      key: 'CLAIM-3',
+      sliceKey: 'CLAIM-1',
+      title: 'Claim form screen',
+      stage: 'backlog',
+      repo: null,
+      blockers: [],
+    },
   ],
   problems: [],
 };
