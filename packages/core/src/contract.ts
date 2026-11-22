@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PlanFindingSchema, PlanSchema, ReviewRouteSchema } from './plan.js';
 import { FeatureSchema, SliceSchema, TaskSchema } from './slice.js';
 import { UserSchema } from './user.js';
 
@@ -83,5 +84,39 @@ export const TeamsResponseSchema = z.object({
 });
 export type TeamsResponse = z.infer<typeof TeamsResponseSchema>;
 
-export const ErrorResponseSchema = z.object({ error: z.string(), key: z.string().optional() });
+/** A slice's plan as its page needs it: the plan as stored on the ticket, checked against the slice as it is now. */
+export const PlanPageResponseSchema = z.object({
+  /** False when writing to the tracker is switched off: the plan can then be read but not submitted or approved here. */
+  canWrite: z.boolean(),
+  /** What a submit or an approval just done had to say for itself. Empty on a plain read. */
+  notices: z.array(z.string()).default([]),
+  /** Null when no plan has been kept on the slice. */
+  plan: z
+    .object({
+      plan: PlanSchema,
+      /** Names exactly this plan. An approval is for one hash and no other. */
+      hash: z.string().regex(/^[0-9a-f]{64}$/),
+      submittedBy: z.string().nullable(),
+      /** What the rules say now, most serious first. The slice may have changed since the plan was written. */
+      findings: z.array(PlanFindingSchema),
+      routes: z.array(ReviewRouteSchema),
+      approval: z
+        .object({
+          hash: z.string(),
+          by: z.string().nullable(),
+          /** False when the plan has changed since: the approval was for another version. */
+          current: z.boolean(),
+        })
+        .nullable(),
+    })
+    .nullable(),
+});
+export type PlanPageResponse = z.infer<typeof PlanPageResponseSchema>;
+
+/** `reason` is one plain sentence a page can show, for the few refusals that need explaining. */
+export const ErrorResponseSchema = z.object({
+  error: z.string(),
+  key: z.string().optional(),
+  reason: z.string().optional(),
+});
 export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;

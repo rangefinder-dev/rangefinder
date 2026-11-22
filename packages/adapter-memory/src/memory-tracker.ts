@@ -1,23 +1,31 @@
 import type { Feature, Slice } from '@rangefinder-dev/core';
 import {
+  MAX_NOTE_CHARS,
+  MAX_NOTE_NAME_CHARS,
+  NoteMarkerSchema,
   PortUnavailableError,
   type SliceList,
   type SliceQuery,
   type TaskList,
   type Tracker,
+  type TrackerNote,
 } from '@rangefinder-dev/ports';
-import { shareStore } from './memory-store.js';
+import { type MemoryStore, shareStore } from './memory-store.js';
 import type { TrackerSeed } from './sample-data.js';
+
+/** The line `noteAttribution` writes, with the name it carries. */
+const ATTRIBUTION = /^Recorded by Rangefinder on behalf of (.+)\.$/;
 
 /** A Tracker held in memory, for tests and for the demo. */
 export class InMemoryTracker implements Tracker {
   readonly #seed: TrackerSeed;
+  readonly #store: MemoryStore;
   #failNext = false;
 
   constructor(seed: TrackerSeed) {
     this.#seed = structuredClone(seed);
     // So that a writer built from this tracker writes to what this tracker reads.
-    shareStore(this, this.#seed);
+    this.#store = shareStore(this, this.#seed);
   }
 
   /** The next call rejects with PortUnavailableError, as a real tracker would during an outage. */
@@ -55,6 +63,20 @@ export class InMemoryTracker implements Tracker {
     this.#maybeFail();
     const wanted = new Set(sliceKeys);
     return { tasks: structuredClone(this.#seed.tasks.filter((t) => wanted.has(t.sliceKey))), problems: [] };
+  }
+
+  async getNote(sliceKey: string, marker: string): Promise<TrackerNote | null> {
+    const wanted = NoteMarkerSchema.parse(marker);
+    this.#maybeFail();
+    if (!this.#seed.slices.some((slice) => slice.key === sliceKey)) return null;
+    // The writer keeps one note per marker and replaces it in place, so the first is the only one.
+    const note = this.#store.notes.find((n) => n.sliceKey === sliceKey && n.marker === wanted);
+    if (!note) return null;
+    const by = note.attribution.match(ATTRIBUTION)?.[1] ?? null;
+    return {
+      text: note.text.slice(0, MAX_NOTE_CHARS),
+      by: by !== null && by.length <= MAX_NOTE_NAME_CHARS ? by : null,
+    };
   }
 
   #maybeFail(): void {

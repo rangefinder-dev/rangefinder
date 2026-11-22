@@ -83,6 +83,8 @@ rangefinder plan tasks CLAIM-1 --file reply.md --apply      # creates the plan's
 
 Without `--apply`, `plan tasks` only shows what it would create. Details: [plan-check.md](plan-check.md).
 
+The same can be done in the web app. Open the slice, paste the agent's reply under "Plan", and the page shows what the rules say of it. "Approve this plan" asks you to confirm, then creates the tasks and records your approval. A plan approved with the command shows on the page too, and the other way round.
+
 ### 4. Build
 
 Your agent builds; one pull request per task, merged dark. Put the task's key in the pull request's title or branch name (`CLAIM-12 Submit claim endpoint`, `claim-12-submit`). That is how the slice page finds it.

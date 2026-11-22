@@ -122,4 +122,17 @@ rangefinder plan tasks CLAIM-1 --file reply.md --apply
 - It refuses, and creates nothing, when the plan is for another slice or was written against examples that have since been reworded. Every other finding is advice you may overrule.
 - Approval is a person's act. `--apply` needs a config whose identity is `local` and names you, so it cannot be run by a pipeline.
 
-Not built yet: the plan and its check side by side in the web app.
+## The plan on the slice's page
+
+With `modules.plan` on, a slice's page in the web app has a "Plan" section.
+
+- **Submit.** Paste the plan, or the agent's whole reply. It is kept as one note on the slice's ticket, in place of any plan already there. What is not a plan, or is a plan for another slice, is refused with the reason.
+- **Read.** The page shows the approach, the tasks, and what the rules say of the plan now. The rules are run each time the page is opened, so a plan written against examples that have since been reworded says so. The model pass is not run from the page; use `plan check` for that.
+- **Approve.** Two steps: "Approve this plan", then confirm. This creates the plan's tasks under the slice and records on the ticket who approved which version. It is the same act as `plan tasks --apply`, which also keeps the plan on the ticket.
+- **Replace.** Submitting a different plan leaves the earlier approval on the ticket, shown as "approved an earlier version". It does not cover the new plan. Approving the new plan creates only tasks whose ids were not there before: a task already created for `T1` is left exactly as it is, even if the new plan's `T1` is different work, and the page says so. Edit such a task in the tracker yourself.
+
+Approval is refused when the plan is for another slice or was written against examples that have changed, and when the plan was replaced after you opened the page. Every other finding is advice you may overrule. Nothing is assigned and no status is set.
+
+Limits: a plan is refused when submitted if it is longer than 30,000 characters as compact JSON, has more than 50 tasks, or names a repo with a space in it, because it could not be kept or its tasks created. From the command line, a plan too long to keep still has its tasks created and its approval recorded; the page will not show it, and the command says so.
+
+Where it is kept: two notes on the slice's ticket, the plan and its approval, each written on your behalf and replaced in place. With Jira, a note is only read back when the account Rangefinder uses wrote it, so a comment someone else writes to look like a plan is ignored. That is only as strong as the account: if Rangefinder is given a person's own token, that person can write such a comment by hand, and anyone allowed to edit all comments in Jira can change the notes. Give it an account of its own. With writes off, or no tracker, the section shows what is there and nothing can be submitted.

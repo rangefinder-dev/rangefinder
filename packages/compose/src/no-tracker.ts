@@ -20,4 +20,7 @@ export class NoTracker implements Tracker {
   async listTasksFor() {
     return { tasks: [], problems: [] };
   }
+  async getNote() {
+    return null;
+  }
 }

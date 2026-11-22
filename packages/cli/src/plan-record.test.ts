@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type InMemoryTrackerWriter, sampleData } from '@rangefinder-dev/adapter-memory';
 import { ConfigError, compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
+import { readPlanPage } from '@rangefinder-dev/server';
 import { expect, test } from 'vitest';
 import { InputError, planCheckCommand, planTasksCommand } from './plan-commands.js';
 
@@ -96,6 +97,11 @@ test('plan tasks --apply creates the tasks, records who approved which plan, and
   expect(approval?.text).toMatch(/approved by Demo User/);
   expect(approval?.text).toMatch(/[0-9a-f]{12}/);
 
+  // The same approval the slice's page gives: the page shows this plan, and that it is approved.
+  const page = await readPlanPage(deps, 'CLAIM-2');
+  expect(page.plan?.plan.tasks.map((t) => t.id)).toEqual(['T1', 'T2']);
+  expect(page.plan?.approval).toMatchObject({ current: true, by: 'Demo User' });
+
   const second = await planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true });
   expect(second.out.join('\n')).toMatch(/Created 0 tasks/);
   expect(await taskCount(deps)).toBe(before + 2);
@@ -131,4 +137,25 @@ test("approval is a person's act: without a person signed in at the keyboard not
   await expect(planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true })).rejects.toThrow(
     ConfigError,
   );
+});
+
+test('a plan too long to keep on the ticket still has its tasks created, and the command says the page will not show it', async () => {
+  const { deps } = demo();
+  const before = await taskCount(deps);
+  const big = plan({ approach: 'a'.repeat(19_000) });
+  (big.tasks[0] as { changes: string }).changes = 'b'.repeat(12_000);
+  const lines = await planTasksCommand(deps, 'CLAIM-2', { file: file(big), apply: true });
+  expect(await taskCount(deps)).toBe(before + 2);
+  expect(lines.err.join('\n')).toMatch(/too long to keep.*page will not show/);
+});
+
+test('a plan whose tasks cannot be created leaves the plan already on the ticket alone', async () => {
+  const { deps } = demo();
+  await planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true });
+  const spaced = plan({ approach: 'Another way.' });
+  (spaced.tasks[0] as { repo: string }).repo = 'insurer/claims service';
+  await expect(planTasksCommand(deps, 'CLAIM-2', { file: file(spaced), apply: true })).rejects.toThrow(
+    /No tasks were created/,
+  );
+  expect((await readPlanPage(deps, 'CLAIM-2')).plan?.plan.approach).toBe('One endpoint and one screen.');
 });

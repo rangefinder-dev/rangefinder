@@ -1,17 +1,17 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
-import { brief, checkPlanRules, type Plan, PlanSchema, planHash, type User } from '@rangefinder-dev/core';
+import { brief, checkPlanRules, type Plan, planHash, type User } from '@rangefinder-dev/core';
 import {
   buildContextPack,
   checkPlan,
-  extractJson,
   newMarker,
   type PlanCheckReport,
+  parsePlanText,
   readGuidance,
 } from '@rangefinder-dev/plan';
 import { MAX_NOTE_CHARS } from '@rangefinder-dev/ports';
-import { ZodError } from 'zod';
+import { type ApprovalResult, approvePlan, keepPlan, PlanRequestError } from '@rangefinder-dev/server';
 
 /** Something wrong with what the person gave us: a slice that is not there, a file that is not a plan. */
 export class InputError extends Error {
@@ -27,7 +27,6 @@ export interface Lines {
 }
 
 const MAX_PLAN_BYTES = 1_000_000;
-const MAX_ISSUES = 10;
 
 async function sliceOrFail(deps: Deps, key: string) {
   const slice = await deps.tracker.getSlice(key);
@@ -96,7 +95,6 @@ export async function planCheckCommand(
 }
 
 const CHECK_MARKER = 'plan-check';
-const APPROVAL_MARKER = 'plan-approval';
 
 function writerOrFail(deps: Deps) {
   if (!deps.trackerWriter) {
@@ -175,58 +173,34 @@ export async function planTasksCommand(
     };
   }
 
-  const writer = writerOrFail(deps);
+  writerOrFail(deps);
   const person = personAtKeyboard(deps);
   if (!person) {
     throw new ConfigError(
       'Approving a plan is a person\'s act: run this with a config whose identity is "local" and names you.',
     );
   }
-  let result: Awaited<ReturnType<typeof writer.createTasks>>;
+  // The same act as approving on the slice's page, so the page shows this plan and who approved it.
+  let result: ApprovalResult;
   try {
-    result = await writer.createTasks(
-      slice.key,
-      plan.tasks.map((t) => ({
-        ref: t.id,
-        title: t.title,
-        description: clip(
-          [
-            t.changes,
-            '',
-            `Serves: ${t.examples.join(', ') || 'no example'}`,
-            `Merges dark: ${t.mergesDark ? 'yes' : 'no'}`,
-            `From plan ${hash.slice(0, 12)}, task ${t.id}.`,
-          ].join('\n'),
-        ),
-        repo: t.repo,
-      })),
-      person,
-    );
-  } catch (error) {
-    if (error instanceof ZodError) {
-      const issue = error.issues[0];
-      throw new InputError(
-        `The plan's tasks cannot be created as they are: ${brief(issue?.path.join('.') ?? '', 80)}: ${brief(issue?.message ?? '', 200)}`,
-      );
+    try {
+      await keepPlan(deps, slice, plan, person);
+    } catch (error) {
+      // Only the page loses by this: the approval and the tasks do not depend on the plan being kept.
+      if (!(error instanceof PlanRequestError) || error.code !== 'plan_too_long') throw error;
+      notes.push("Note: the plan is too long to keep on the ticket, so the slice's page will not show it.");
     }
-    throw error;
+    result = await approvePlan(deps, slice, plan, person);
+  } catch (error) {
+    if (!(error instanceof PlanRequestError)) throw error;
+    if (error.code === 'slice_not_found') {
+      throw new InputError(`Slice ${brief(sliceKey, 60)} could not be written to.`);
+    }
+    throw new InputError(
+      `No tasks were created: the plan was refused because ${error.reason ?? error.code}.`,
+    );
   }
-  if (!result) throw new InputError(`Slice ${brief(sliceKey, 60)} could not be written to.`);
-
-  const approval = await writer.upsertNote(slice.key, {
-    marker: APPROVAL_MARKER,
-    actor: person,
-    text: clip(
-      [
-        `Plan ${hash} approved by ${brief(person.name, 80)} on ${today(deps)}.`,
-        'If the plan changes, this approval no longer covers it.',
-        '',
-        'Tasks:',
-        ...[...result.created, ...result.existing].map((t) => `  ${t.key} (${t.ref})`),
-      ].join('\n'),
-    ),
-  });
-  if (!approval)
+  if (!result.recorded)
     notes.push('Note: the tasks were created, but the approval could not be recorded on the slice.');
 
   return {
@@ -268,36 +242,15 @@ async function readRegularFile(path: string): Promise<string> {
  * anything else wrong is refused.
  */
 export async function readPlan(path: string): Promise<{ plan: Plan; ignored: string[] }> {
-  const text = await readRegularFile(path);
-  const looksLikePlan = (value: unknown): value is Record<string, unknown> =>
-    typeof value === 'object' && value !== null && 'sliceKey' in value && 'tasks' in value;
-  const found = extractJson(text, looksLikePlan);
-  if (!found)
+  const read = parsePlanText(await readRegularFile(path));
+  if (!read.ok) {
     throw new InputError(
-      `There is no plan in ${path}: no JSON object with "sliceKey" and "tasks" was found.`,
+      read.reason.startsWith('not valid')
+        ? `The plan in ${path} is ${read.reason}`
+        : `There is no plan in ${path}: ${read.reason}.`,
     );
-
-  let parsed = PlanSchema.safeParse(found);
-  const ignored: string[] = [];
-  if (!parsed.success && parsed.error.issues.every((issue) => issue.code === 'unrecognized_keys')) {
-    for (const issue of parsed.error.issues) {
-      if (issue.code !== 'unrecognized_keys') continue;
-      let target: unknown = found;
-      for (const step of issue.path) target = (target as Record<PropertyKey, unknown> | undefined)?.[step];
-      for (const key of issue.keys) {
-        if (target && typeof target === 'object') delete (target as Record<string, unknown>)[key];
-        if (ignored.length < MAX_ISSUES) ignored.push(brief([...issue.path, key].join('.'), 80));
-      }
-    }
-    parsed = PlanSchema.safeParse(found);
   }
-  if (!parsed.success) {
-    const problems = parsed.error.issues
-      .slice(0, MAX_ISSUES)
-      .map((issue) => `${brief(issue.path.join('.') || '(plan)', 80)}: ${brief(issue.message, 160)}`);
-    throw new InputError(`The plan in ${path} is not valid: ${problems.join('; ')}`);
-  }
-  return { plan: parsed.data, ignored };
+  return { plan: read.plan, ignored: read.ignored };
 }
 
 const HEADINGS = { high: 'High', medium: 'Medium', low: 'Low' } as const;
