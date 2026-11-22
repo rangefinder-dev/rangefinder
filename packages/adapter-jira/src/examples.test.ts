@@ -68,3 +68,35 @@ test('the same wording always gets the same hash, so evidence survives a re-read
   const b = splitDescription('S-1', '  Given   a \nWhen b\nThen c  ').examples[0]?.hash;
   expect(a).toBe(b);
 });
+
+test('prose after an example is not part of its Then', () => {
+  const r = splitDescription(
+    'S-1',
+    'Given a\nWhen b\nThen c\nNotes: ask Sam about the wiki.\nOut of scope\nRefunds.',
+  );
+  expect(r.examples).toHaveLength(1);
+  expect(r.examples[0]?.then).toBe('c');
+});
+test('a note between two examples belongs to neither', () => {
+  const r = splitDescription('S-1', 'Given a\nWhen b\nThen c\nSee the design.\nGiven d\nWhen e\nThen f');
+  expect(r.examples.map((e) => e.then)).toEqual(['c', 'f']);
+});
+test('an Examples table and a Background section are not swallowed', () => {
+  const r = splitDescription(
+    'S-1',
+    'Background:\nGiven a signed-in customer\n\nScenario Outline: sizes\nGiven a <size>\nWhen b\nThen c\nExamples:\n| size |\n| small |',
+  );
+  expect(r.examples.at(-1)?.then).toBe('c');
+});
+test('prose that happens to start with Given stays in the intent', () => {
+  const r = splitDescription(
+    'S-1',
+    'Given the launch date, this must be small.\nIt covers one item only.\n\nGiven a policy\nWhen they claim\nThen it is recorded',
+  );
+  expect(r.intent).toBe('Given the launch date, this must be small.\nIt covers one item only.');
+  expect(r.examples).toHaveLength(1);
+  expect(r.incomplete).toBe(0);
+});
+test('Windows line endings are handled', () => {
+  expect(splitDescription('S-1', 'Given a\r\nWhen b\r\nThen c\r\n').examples[0]?.then).toBe('c');
+});

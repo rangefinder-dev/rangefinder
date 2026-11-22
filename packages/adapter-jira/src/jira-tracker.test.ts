@@ -4,7 +4,13 @@ import { trackerContract } from '@rangefinder-dev/testing';
 import { describe, expect, test } from 'vitest';
 import { JiraTrackerConfigSchema } from './config.js';
 import { JiraTracker } from './jira-tracker.js';
-import { fakeJira, type JiraIssue, STAGE_TO_STATUS, TEAM_FIELD } from './test-support/fake-jira.js';
+import {
+  fakeJira,
+  type JiraIssue,
+  STAGE_TO_STATUS,
+  singleProjectSeed,
+  TEAM_FIELD,
+} from './test-support/fake-jira.js';
 
 const statusMap = Object.fromEntries(
   Object.entries(STAGE_TO_STATUS).map(([stage, status]) => [status, stage]),
@@ -23,8 +29,11 @@ const config = (overrides: Record<string, unknown> = {}) =>
 
 const credentials = { email: 'bot@example.com', token: 'tok-secret' };
 
+/** The sample data as one Jira project holds it: QUOTE-1 is CLAIM-301, the feature "Make a claim" is CLAIM-102. */
+const seed = () => singleProjectSeed(sampleData());
+
 function make(options: Parameters<typeof fakeJira>[1] = {}, overrides: Record<string, unknown> = {}) {
-  const jira = fakeJira(sampleData(), options);
+  const jira = fakeJira(seed(), options);
   const tracker = new JiraTracker(config(overrides), credentials, { fetch: jira.fetch });
   return { jira, tracker };
 }
@@ -52,10 +61,11 @@ const subtask = (key: string, parent: string, status: string): JiraIssue => ({
 });
 
 // The same behaviour as the in-memory tracker, through Jira's API shape and with paging forced.
-trackerContract('JiraTracker (fake Jira, page size 2)', async (seed) => {
-  const jira = fakeJira(seed, { pageSize: 2 });
-  return new JiraTracker(config(), credentials, { fetch: jira.fetch });
-});
+trackerContract(
+  'JiraTracker (fake Jira, page size 2)',
+  async (given) => new JiraTracker(config(), credentials, { fetch: fakeJira(given, { pageSize: 2 }).fetch }),
+  seed(),
+);
 
 describe('what it sends', () => {
   test('authenticates with basic auth and asks only for the fields it needs', async () => {
@@ -96,10 +106,10 @@ describe('what it sends', () => {
 
   test('tasks for many slices are fetched with one query', async () => {
     const { jira, tracker } = make({ pageSize: 50 });
-    await tracker.listTasksFor(['CLAIM-1', 'QUOTE-1']);
+    await tracker.listTasksFor(['CLAIM-1', 'CLAIM-301']);
     expect(jira.calls).toHaveLength(1);
     expect(jira.calls[0]?.body.jql).toBe(
-      'project = "CLAIM" AND issuetype = "Sub-task" AND parent IN ("CLAIM-1", "QUOTE-1") ORDER BY key ASC',
+      'project = "CLAIM" AND issuetype = "Sub-task" AND parent IN ("CLAIM-1", "CLAIM-301") ORDER BY key ASC',
     );
   });
 
@@ -140,7 +150,7 @@ describe('what it reads', () => {
     expect(slice?.intent).toMatch(/^A policy holder can claim/);
     expect(slice?.examples.map((e) => e.id)).toEqual(['CLAIM-1-E1', 'CLAIM-1-E2']);
     expect(slice?.examples).toEqual(
-      sampleData()
+      seed()
         .slices.find((s) => s.key === 'CLAIM-1')
         ?.examples.map((e, i) => ({ ...e, id: `CLAIM-1-E${i + 1}` })),
     );
@@ -193,7 +203,9 @@ describe('what it reads', () => {
   test('an issue of the wrong type is not a slice, and not a feature', async () => {
     const { tracker } = make();
     expect(await tracker.getSlice('CLAIM-11')).toBeNull(); // a sub-task
-    expect(await tracker.getSlice('CLAIM')).toBeNull(); // an epic, and not an issue key
+    expect(await tracker.getSlice('CLAIM-102')).toBeNull(); // an epic
+    expect(await tracker.getSlice('CLAIM')).toBeNull(); // not an issue key
+    expect(await tracker.getFeature('CLAIM-102')).toEqual({ key: 'CLAIM-102', title: 'Make a claim' });
     expect(await tracker.getFeature('CLAIM-1')).toBeNull(); // a story
   });
 
@@ -270,6 +282,153 @@ describe('what it reports instead of guessing', () => {
         message: 'Only the first 3 slices are shown: Jira has more in flight than the configured limit.',
       },
     ]);
+  });
+});
+
+describe('review findings', () => {
+  test('a team sees its own slices even when other teams fill the limit', async () => {
+    const others = [1, 2, 3, 4, 5].map((n) =>
+      story(`CLAIM-${400 + n}`, 'In Dev', { [TEAM_FIELD]: { name: 'sales' } }),
+    );
+    const mine = [1, 2].map((n) =>
+      story(`CLAIM-${900 + n}`, 'In Dev', { [TEAM_FIELD]: { name: 'night-shift' } }),
+    );
+    const { tracker } = make({ extraIssues: [...others, ...mine] }, { maxSlices: 2 });
+    const { slices, problems } = await tracker.listSlices({ owningTeam: 'night-shift' });
+    expect(slices.map((s) => s.key)).toEqual(['CLAIM-901', 'CLAIM-902']);
+    expect(problems).toEqual([]);
+  });
+
+  test('a team with more slices than the limit is told its own list was cut', async () => {
+    const mine = [1, 2, 3].map((n) =>
+      story(`CLAIM-${900 + n}`, 'In Dev', { [TEAM_FIELD]: { name: 'night-shift' } }),
+    );
+    const { tracker } = make({ extraIssues: mine }, { maxSlices: 2 });
+    const { slices, problems } = await tracker.listSlices({ owningTeam: 'night-shift' });
+    expect(slices.map((s) => s.key)).toEqual(['CLAIM-901', 'CLAIM-902']);
+    expect(problems).toEqual([
+      {
+        code: 'too_many_slices',
+        message: 'Only the first 2 slices are shown: Jira has more in flight than the configured limit.',
+      },
+    ]);
+  });
+
+  test('issues in other projects are never read, even by key', async () => {
+    const { jira, tracker } = make({
+      extraIssues: [
+        story('SECRET-9', 'In Dev'),
+        {
+          key: 'SECRET-1',
+          fields: { summary: 'Hidden epic', issuetype: { name: 'Epic' }, status: { name: 'Open' } },
+        },
+      ],
+    });
+    expect(await tracker.getSlice('SECRET-9')).toBeNull();
+    expect(await tracker.getFeature('SECRET-1')).toBeNull();
+    expect((await tracker.listTasksFor(['SECRET-9'])).tasks).toEqual([]);
+    expect(jira.calls).toEqual([]);
+  });
+
+  test('the project key and issue types match whatever their letter case', async () => {
+    const { tracker } = make({}, { issueTypes: { feature: 'epic', slice: 'story', task: 'sub-task' } });
+    expect((await tracker.getSlice('claim-1'))?.key).toBe('CLAIM-1');
+    expect((await tracker.getFeature('CLAIM-102'))?.title).toBe('Make a claim');
+  });
+
+  test('a description with broken structure costs that slice its text, not the list', async () => {
+    const deep: Record<string, unknown> = { type: 'doc', content: [] };
+    let node = deep;
+    for (let i = 0; i < 2000; i += 1) {
+      const child = { type: 'bulletList', content: [] as unknown[] };
+      (node.content as unknown[]).push(child);
+      node = child;
+    }
+    const { tracker } = make({
+      extraIssues: [
+        story('CLAIM-70', 'In Dev', {
+          description: {
+            type: 'doc',
+            content: [null, 7, 'x', { type: 'paragraph', content: [null, { type: 'text', text: 'kept' }] }],
+          },
+        }),
+        story('CLAIM-71', 'In Dev', { description: deep }),
+      ],
+    });
+    const { slices } = await tracker.listSlices({});
+    expect(slices.find((s) => s.key === 'CLAIM-70')?.intent).toBe('kept');
+    expect(slices.find((s) => s.key === 'CLAIM-71')?.intent).toBe('');
+  });
+
+  test('an absurdly large page is an outage, not a crash', async () => {
+    const issues = Array.from({ length: 5001 }, (_, i) => ({ key: `CLAIM-${i + 1}`, fields: {} }));
+    const tracker = new JiraTracker(config(), credentials, {
+      fetch: (async () => new Response(JSON.stringify({ issues }), { status: 200 })) as typeof fetch,
+    });
+    await expect(tracker.listSlices({})).rejects.toBeInstanceOf(PortUnavailableError);
+  });
+
+  test('a page marked as the last one ends the search even if it carries a token', async () => {
+    let calls = 0;
+    const tracker = new JiraTracker(config(), credentials, {
+      fetch: (async () => {
+        calls += 1;
+        return new Response(JSON.stringify({ issues: [], isLast: true, nextPageToken: 'again' }), {
+          status: 200,
+        });
+      }) as typeof fetch,
+    });
+    expect((await tracker.listSlices({})).slices).toEqual([]);
+    expect(calls).toBe(1);
+  });
+
+  test('a key Jira repeats is listed once', async () => {
+    const { tracker } = make({
+      pageSize: 50,
+      extraIssues: [story('CLAIM-60', 'In Dev'), story('CLAIM-60', 'In Dev')],
+    });
+    const keys = (await tracker.listSlices({})).slices.map((s) => s.key);
+    expect(keys.filter((k) => k === 'CLAIM-60')).toHaveLength(1);
+  });
+
+  test('a task whose parent was not asked for is not returned', async () => {
+    const stray = (
+      (): typeof fetch => async () =>
+        new Response(
+          JSON.stringify({
+            issues: [subtask('CLAIM-500', 'CLAIM-999', 'In Dev'), subtask('CLAIM-501', 'CLAIM-1', 'In Dev')],
+          }),
+          { status: 200 },
+        )
+    )();
+    const tracker = new JiraTracker(config(), credentials, { fetch: stray });
+    expect((await tracker.listTasksFor(['CLAIM-1'])).tasks.map((t) => t.key)).toEqual(['CLAIM-501']);
+  });
+
+  test("Jira's explanation of a rejected query is kept short", async () => {
+    const { jira, tracker } = make();
+    jira.failNext(400, { errorMessages: ['x'.repeat(100_000)] });
+    const error = await tracker.listSlices({}).catch((e: unknown) => e);
+    expect(String((error as Error).cause).length).toBeLessThan(700);
+  });
+
+  test('the names of the credential variables must look like variable names, so a pasted secret is refused', () => {
+    expect(() => config({ auth: { emailEnv: 'bot@example.com', tokenEnv: 'JIRA_TOKEN' } })).toThrow();
+    let message = '';
+    try {
+      config({ auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'ATATT3xFAKE-SECRET=1234' } });
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toMatch(/environment variable/);
+    expect(message).not.toContain('ATATT3xFAKE');
+  });
+
+  test('status names are trimmed, and a name mapped twice is refused', () => {
+    expect(config({ statusMap: { ' In Dev ': 'in-build' } }).statusMap).toEqual({ 'In Dev': 'in-build' });
+    expect(() => config({ statusMap: { 'In Dev': 'in-build', ' in dev': 'ready' } })).toThrow(
+      /mapped more than once/,
+    );
   });
 });
 

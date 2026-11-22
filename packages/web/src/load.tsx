@@ -95,11 +95,18 @@ export function StagePill({ stage }: { stage: Stage }) {
 }
 
 /** What the tracker says is hidden or cut short. A view that is missing work must say so. */
-export function Problems({ problems }: { problems: TrackerProblem[] }) {
+export function Problems({
+  problems,
+  headingLevel = 2,
+}: {
+  problems: TrackerProblem[];
+  headingLevel?: 2 | 3;
+}) {
+  const Heading = headingLevel === 3 ? 'h3' : 'h2';
   if (problems.length === 0) return null;
   return (
     <section className="notice notice-warning" aria-labelledby="problems-heading">
-      <h2 id="problems-heading">This view is incomplete</h2>
+      <Heading id="problems-heading">This view is incomplete</Heading>
       <ul>
         {problems.map((problem) => (
           <li key={`${problem.code}:${problem.message}`}>{problem.message}</li>

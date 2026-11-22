@@ -30,7 +30,7 @@ export type SliceSummary = z.infer<typeof SliceSummarySchema>;
  * Shown to people as it is: the message names what is wrong and how many items it affects.
  */
 export const TrackerProblemSchema = z.object({
-  code: z.enum(['unmapped_status', 'too_many_slices']),
+  code: z.enum(['unmapped_status', 'too_many_slices', 'too_many_tasks']),
   message: z.string().min(1),
 });
 export type TrackerProblem = z.infer<typeof TrackerProblemSchema>;

@@ -139,4 +139,11 @@ describe('review minors: messages and accessibility', () => {
     await screen.findByRole('link', { name: 'CLAIM-1' });
     expect(screen.queryByText('This view is incomplete')).not.toBeInTheDocument();
   });
+
+  it('keeps the heading outline in order: the warning on a slice sits under Tasks', async () => {
+    const message = '1 task is hidden: the status "Parked" is not mapped to a stage.';
+    mockFetch(jsonResponse(200, { ...sliceDetail, problems: [{ code: 'unmapped_status', message }] }));
+    renderSlice();
+    expect(await screen.findByRole('heading', { level: 3, name: 'This view is incomplete' })).toBeVisible();
+  });
 });

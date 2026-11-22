@@ -11,29 +11,37 @@ import { adfToText } from './adf.js';
 import type { JiraCredentials, JiraTrackerConfig } from './config.js';
 import { splitDescription } from './examples.js';
 
+/** An issue key such as CLAIM-12. Anything else never reaches Jira. */
+const KEY = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/;
+const PAGE_SIZE = 100;
+/** Jira's page limit is far below this; anything larger is not a response we should try to hold. */
+const MAX_PAGE = 5000;
+const MAX_PAGES = 200;
+/** How many issues one list may look through when filtering by team. */
+const MAX_SCAN = 10_000;
+const MAX_TASKS = 5000;
+const PARENTS_PER_QUERY = 100;
+/** A whole search may take this many times the single-request timeout. */
+const SEARCH_BUDGET = 4;
+const MAX_EXPLANATION = 500;
+const UNKNOWN_TIME = '1970-01-01T00:00:00.000Z';
+
 const IssueSchema = z.object({
   key: z.string().min(1),
   fields: z.record(z.string(), z.unknown()).default({}),
 });
 type Issue = z.infer<typeof IssueSchema>;
 const SearchPageSchema = z.object({
-  issues: z.array(IssueSchema),
+  issues: z.array(IssueSchema).max(MAX_PAGE),
   nextPageToken: z.string().min(1).optional(),
+  isLast: z.boolean().optional(),
 });
-
-/** Issue keys (CLAIM-12) and project keys. Anything else never reaches Jira. */
-const KEY = /^[A-Za-z][A-Za-z0-9_]*(?:-\d+)?$/;
-const PAGE_SIZE = 100;
-const MAX_PAGES = 100;
-const MAX_TASKS = 5000;
-const PARENTS_PER_QUERY = 100;
-const UNKNOWN_TIME = '1970-01-01T00:00:00.000Z';
 
 export interface JiraTrackerOptions {
   fetch?: typeof fetch;
 }
 
-/** Reads one Jira Cloud project as features, slices and tasks. It never writes. */
+/** Reads one Jira Cloud project as features, slices and tasks. It never writes, and never looks outside that project. */
 export class JiraTracker implements Tracker {
   readonly #config: JiraTrackerConfig;
   readonly #fetch: typeof fetch;
@@ -56,24 +64,32 @@ export class JiraTracker implements Tracker {
       .map(([name]) => jqlString(name));
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
     if (released.length > 0) clauses.push(`status NOT IN (${released.join(', ')})`);
+    const jql = `${clauses.join(' AND ')} ORDER BY key ASC`;
 
-    const found = await this.#search(
-      `${clauses.join(' AND ')} ORDER BY key ASC`,
-      this.#sliceFields(),
-      maxSlices + 1,
-    );
-    const problems: TrackerProblem[] = [];
     const slices: Slice[] = [];
     const hidden = new Counter();
+    const seen = new Set<string>();
+    let matched = 0;
+    let more = false;
 
-    for (const issue of found.slice(0, maxSlices)) {
-      if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) continue;
+    // The team is checked as issues arrive, so one team's view is never cut short by other teams' slices.
+    await this.#search(jql, this.#sliceFields(), MAX_SCAN, (issue) => {
+      if (seen.has(issue.key)) return true;
+      seen.add(issue.key);
+      if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
+      if (matched === maxSlices) {
+        more = true;
+        return false;
+      }
+      matched += 1;
       const slice = this.#toSlice(issue);
       if (slice) slices.push(slice);
       else hidden.add(statusName(issue));
-    }
-    for (const [status, count] of hidden) problems.push(unmapped(count, 'slice', status));
-    if (found.length > maxSlices) {
+      return true;
+    });
+
+    const problems: TrackerProblem[] = [...hidden].map(([status, count]) => unmapped(count, 'slice', status));
+    if (more) {
       problems.push({
         code: 'too_many_slices',
         message: `Only the first ${maxSlices} slices are shown: Jira has more in flight than the configured limit.`,
@@ -84,14 +100,14 @@ export class JiraTracker implements Tracker {
 
   async getSlice(key: string): Promise<Slice | null> {
     const issue = await this.#issue(key, this.#sliceFields());
-    if (!issue || typeName(issue) !== this.#config.issueTypes.slice) return null;
+    if (!issue || !same(typeName(issue), this.#config.issueTypes.slice)) return null;
     // In an unmapped status it has no stage we can stand behind, so it is not shown as if it had one.
     return this.#toSlice(issue);
   }
 
   async getFeature(key: string): Promise<Feature | null> {
     const issue = await this.#issue(key, ['summary', 'issuetype']);
-    if (!issue || typeName(issue) !== this.#config.issueTypes.feature) return null;
+    if (!issue || !same(typeName(issue), this.#config.issueTypes.feature)) return null;
     return { key: issue.key, title: text(issue.fields.summary) };
   }
 
@@ -100,39 +116,58 @@ export class JiraTracker implements Tracker {
   }
 
   async listTasksFor(sliceKeys: readonly string[]): Promise<TaskList> {
-    const parents = [...new Set(sliceKeys.filter((key) => KEY.test(key)))];
+    const parents = [...new Set(sliceKeys.flatMap((key) => this.#ownKey(key) ?? []))];
     const { projectKey, issueTypes } = this.#config;
     const tasks: Task[] = [];
     const hidden = new Counter();
+    const seen = new Set<string>();
+    let cut = false;
 
-    for (let i = 0; i < parents.length; i += PARENTS_PER_QUERY) {
-      const group = parents
-        .slice(i, i + PARENTS_PER_QUERY)
-        .map(jqlString)
-        .join(', ');
-      const jql = `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(issueTypes.task)} AND parent IN (${group}) ORDER BY key ASC`;
-      for (const issue of await this.#search(
-        jql,
-        ['summary', 'status', 'issuetype', 'parent', 'labels'],
-        MAX_TASKS,
-      )) {
-        const stage = this.#stages.get(statusName(issue).toLowerCase());
-        const sliceKey = text((issue.fields.parent as { key?: unknown } | undefined)?.key);
-        if (!sliceKey) continue;
-        if (!stage) {
-          hidden.add(statusName(issue));
-          continue;
+    for (let i = 0; i < parents.length && !cut; i += PARENTS_PER_QUERY) {
+      const group = parents.slice(i, i + PARENTS_PER_QUERY);
+      const asked = new Set(group);
+      const jql =
+        `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(issueTypes.task)} ` +
+        `AND parent IN (${group.map(jqlString).join(', ')}) ORDER BY key ASC`;
+      await this.#search(jql, ['summary', 'status', 'issuetype', 'parent', 'labels'], MAX_SCAN, (issue) => {
+        if (seen.has(issue.key)) return true;
+        seen.add(issue.key);
+        const sliceKey = text((issue.fields.parent as { key?: unknown } | undefined)?.key).toUpperCase();
+        // Only tasks of the slices asked about: anything else is not ours to show here.
+        if (!asked.has(sliceKey)) return true;
+        if (tasks.length + hidden.total === MAX_TASKS) {
+          cut = true;
+          return false;
         }
-        tasks.push({
-          key: issue.key,
-          sliceKey,
-          title: text(issue.fields.summary),
-          stage,
-          repo: this.#repo(issue),
-        });
-      }
+        const stage = this.#stages.get(statusName(issue).toLowerCase());
+        if (!stage) hidden.add(statusName(issue));
+        else
+          tasks.push({
+            key: issue.key,
+            sliceKey,
+            title: text(issue.fields.summary),
+            stage,
+            repo: this.#repo(issue),
+          });
+        return true;
+      });
     }
-    return { tasks, problems: [...hidden].map(([status, count]) => unmapped(count, 'task', status)) };
+
+    const problems: TrackerProblem[] = [...hidden].map(([status, count]) => unmapped(count, 'task', status));
+    if (cut) {
+      problems.push({
+        code: 'too_many_tasks',
+        message: `Only the first ${MAX_TASKS} tasks of these slices are counted: Jira has more.`,
+      });
+    }
+    return { tasks, problems };
+  }
+
+  /** The key in Jira's own letter case, or null when it is not an issue of the configured project. */
+  #ownKey(key: string): string | null {
+    const match = key.match(KEY);
+    if (!match || !same(match[1] ?? '', this.#config.projectKey)) return null;
+    return key.toUpperCase();
   }
 
   #sliceFields(): string[] {
@@ -147,7 +182,7 @@ export class JiraTracker implements Tracker {
     const parent = issue.fields.parent as
       | { key?: unknown; fields?: { issuetype?: { name?: unknown } } }
       | undefined;
-    const parentIsFeature = text(parent?.fields?.issuetype?.name) === this.#config.issueTypes.feature;
+    const parentIsFeature = same(text(parent?.fields?.issuetype?.name), this.#config.issueTypes.feature);
     const { intent, examples } = splitDescription(issue.key, adfToText(issue.fields.description));
     return {
       key: issue.key,
@@ -187,28 +222,43 @@ export class JiraTracker implements Tracker {
   }
 
   async #issue(key: string, fields: string[]): Promise<Issue | null> {
-    if (!KEY.test(key)) return null;
-    const path = `/rest/api/3/issue/${encodeURIComponent(key)}?fields=${encodeURIComponent(fields.join(','))}`;
+    const own = this.#ownKey(key);
+    if (!own) return null;
+    const path = `/rest/api/3/issue/${encodeURIComponent(own)}?fields=${encodeURIComponent(fields.join(','))}`;
     const body = await this.#request('GET', path, undefined, true);
     if (body === null) return null;
     return parse(IssueSchema, body);
   }
 
-  /** Every matching issue, up to `limit`, following Jira's page tokens. */
-  async #search(jql: string, fields: string[], limit: number): Promise<Issue[]> {
-    const issues: Issue[] = [];
+  /**
+   * Feeds matching issues to `visit`, in order, following Jira's page tokens, until `visit` returns false,
+   * Jira says the page is the last, or `limit` issues have been looked at.
+   */
+  async #search(
+    jql: string,
+    fields: string[],
+    limit: number,
+    visit: (issue: Issue) => boolean,
+  ): Promise<void> {
+    const deadline = Date.now() + this.#config.timeoutMs * SEARCH_BUDGET;
+    let looked = 0;
     let nextPageToken: string | undefined;
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const maxResults = Math.min(PAGE_SIZE, limit - issues.length);
       const body = await this.#request('POST', '/rest/api/3/search/jql', {
         jql,
         fields,
-        maxResults,
+        maxResults: Math.min(PAGE_SIZE, limit - looked),
         ...(nextPageToken ? { nextPageToken } : {}),
       });
       const result = parse(SearchPageSchema, body);
-      issues.push(...result.issues);
-      if (!result.nextPageToken || issues.length >= limit) return issues.slice(0, limit);
+      for (const issue of result.issues) {
+        looked += 1;
+        if (!visit(issue) || looked >= limit) return;
+      }
+      if (result.isLast === true || !result.nextPageToken) return;
+      if (Date.now() > deadline) {
+        throw new PortUnavailableError('tracker', new Error('Jira took too long to list the issues'));
+      }
       nextPageToken = result.nextPageToken;
     }
     throw new PortUnavailableError('tracker', new Error('Jira kept returning more pages than could be real'));
@@ -231,6 +281,7 @@ export class JiraTracker implements Tracker {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(this.#config.timeoutMs),
+        // Credentials go to the configured site and nowhere else.
         redirect: 'error',
       });
     } catch (error) {
@@ -244,8 +295,17 @@ export class JiraTracker implements Tracker {
     }
     try {
       return await response.json();
-    } catch {
-      throw new PortUnavailableError('tracker', new Error('Jira answered with something that is not JSON'));
+    } catch (error) {
+      const timedOut =
+        error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+      throw new PortUnavailableError(
+        'tracker',
+        new Error(
+          timedOut
+            ? 'Jira could not be reached: the request timed out'
+            : 'Jira answered with something that is not JSON',
+        ),
+      );
     }
   }
 }
@@ -267,7 +327,7 @@ async function explain(response: Response): Promise<string> {
     const messages = Array.isArray(body.errorMessages)
       ? body.errorMessages.filter((m) => typeof m === 'string')
       : [];
-    return messages.length ? `: ${messages.join(' ')}` : '';
+    return messages.length ? `: ${messages.join(' ').slice(0, MAX_EXPLANATION)}` : '';
   } catch {
     return '';
   }
@@ -280,7 +340,10 @@ function describe(error: unknown): string {
   const code = (error.cause as { code?: unknown } | undefined)?.code;
   return typeof code === 'string' ? code : error.name;
 }
+
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+/** Jira compares names without regard to letter case, so we do too. */
+const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 const statusName = (issue: Issue): string =>
   text((issue.fields.status as { name?: unknown } | undefined)?.name);
 const typeName = (issue: Issue): string =>
@@ -307,8 +370,10 @@ function unmapped(count: number, what: 'slice' | 'task', status: string): Tracke
 /** Counts by name, remembering first-seen order. */
 class Counter implements Iterable<[string, number]> {
   readonly #counts = new Map<string, number>();
+  total = 0;
   add(name: string): void {
     this.#counts.set(name, (this.#counts.get(name) ?? 0) + 1);
+    this.total += 1;
   }
   [Symbol.iterator](): Iterator<[string, number]> {
     return this.#counts.entries();

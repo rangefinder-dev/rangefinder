@@ -13,6 +13,21 @@ export function compareSliceKeys(a: string, b: string): number {
   return a.localeCompare(b, 'en', { numeric: true });
 }
 
+const FEATURE_LOOKUPS_AT_ONCE = 5;
+
+/** Runs `work` over the items, at most `size` at a time, keeping their order. */
+async function inBatches<T, R>(
+  items: readonly T[],
+  size: number,
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  for (let i = 0; i < items.length; i += size) {
+    results.push(...(await Promise.all(items.slice(i, i + size).map(work))));
+  }
+  return results;
+}
+
 /** The same problem can be reported by several calls; people should read it once. */
 export function uniqueProblems(problems: readonly TrackerProblem[]): TrackerProblem[] {
   const seen = new Set<string>();
@@ -36,7 +51,8 @@ export async function listSliceSummaries({
   const featureKeys = [...new Set(list.slices.flatMap((s) => (s.featureKey ? [s.featureKey] : [])))];
   const [taskList, features] = await Promise.all([
     tracker.listTasksFor(list.slices.map((s) => s.key)),
-    Promise.all(featureKeys.map((key) => tracker.getFeature(key))),
+    // A feature's title is a courtesy: a failed lookup leaves it blank instead of failing the page.
+    inBatches(featureKeys, FEATURE_LOOKUPS_AT_ONCE, (key) => tracker.getFeature(key).catch(() => null)),
   ]);
   const featureByKey = new Map<string, Feature>();
   for (const feature of features) if (feature) featureByKey.set(feature.key, feature);

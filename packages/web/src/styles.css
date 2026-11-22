@@ -275,7 +275,8 @@ main:focus {
   border-left: 4px solid #8a5a00;
 }
 
-.notice-warning h2 {
+.notice-warning h2,
+.notice-warning h3 {
   margin: 0 0 0.25rem;
   font-size: 1rem;
 }

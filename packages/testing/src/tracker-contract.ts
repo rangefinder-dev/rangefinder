@@ -3,58 +3,91 @@ import { FeatureSchema, SliceSchema, TaskSchema } from '@rangefinder-dev/core';
 import type { Tracker } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
 
+const byKey = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
+
 /**
  * The behaviour every Tracker must have. Run it against the in-memory fake and against
  * each real adapter, so the fake cannot drift from what adapters actually do.
+ *
+ * Expectations are worked out from the seed, so an adapter can be given a seed in the shape
+ * its system allows (one project, real issue keys). The seed must hold: a released slice,
+ * two teams, a slice with a feature and several tasks, and a slice with no feature.
  */
-export function trackerContract(name: string, make: (seed: TrackerSeed) => Promise<Tracker>): void {
+export function trackerContract(
+  name: string,
+  make: (seed: TrackerSeed) => Promise<Tracker>,
+  seed: TrackerSeed = sampleData(),
+): void {
   describe(`Tracker contract: ${name}`, () => {
-    const seed = sampleData();
+    const inFlight = seed.slices.filter((s) => s.stage !== 'released');
+    const released = seed.slices.find((s) => s.stage === 'released');
+    const busy = seed.slices.find(
+      (s) => s.featureKey && seed.tasks.filter((t) => t.sliceKey === s.key).length > 1,
+    );
+    const feature = seed.features.find((f) => f.key === busy?.featureKey);
+    const team = inFlight.find((s) => s.owningTeam)?.owningTeam ?? '';
+    const tasksOf = (key: string) => seed.tasks.filter((t) => t.sliceKey === key);
+    const unknownSlice = `${busy?.key.replace(/\d+$/, '')}99999`;
+
+    test('the seed is rich enough to exercise the contract', () => {
+      expect(released && busy && feature && team).toBeTruthy();
+      expect(new Set(inFlight.map((s) => s.owningTeam)).size).toBeGreaterThan(1);
+      expect(inFlight.some((s) => s.featureKey === null)).toBe(true);
+    });
 
     test('listSlices returns every seeded slice except released ones', async () => {
       const tracker = await make(seed);
-      const keys = (await tracker.listSlices({})).slices.map((s) => s.key).sort();
-      const expected = seed.slices
-        .filter((s) => s.stage !== 'released')
-        .map((s) => s.key)
-        .sort();
-      expect(keys).toEqual(expected);
-      expect(seed.slices.some((s) => s.stage === 'released')).toBe(true);
+      const keys = (await tracker.listSlices({})).slices.map((s) => s.key);
+      expect(keys).toEqual(inFlight.map((s) => s.key).sort(byKey));
     });
 
     test('listSlices filters by owningTeam, exact match', async () => {
       const tracker = await make(seed);
-      const claims = (await tracker.listSlices({ owningTeam: 'claims' })).slices;
-      expect(claims.length).toBeGreaterThan(0);
-      expect(claims.every((s) => s.owningTeam === 'claims')).toBe(true);
-      expect((await tracker.listSlices({ owningTeam: 'claim' })).slices).toEqual([]);
-      expect((await tracker.listSlices({ owningTeam: 'CLAIMS' })).slices).toEqual([]);
+      const mine = (await tracker.listSlices({ owningTeam: team })).slices;
+      expect(mine.map((s) => s.key)).toEqual(
+        inFlight
+          .filter((s) => s.owningTeam === team)
+          .map((s) => s.key)
+          .sort(byKey),
+      );
+      expect((await tracker.listSlices({ owningTeam: team.slice(0, -1) })).slices).toEqual([]);
+      expect((await tracker.listSlices({ owningTeam: team.toUpperCase() })).slices).toEqual([]);
     });
 
-    test('getSlice returns the slice, or null for an unknown key', async () => {
+    test('getSlice returns the slice as seeded, or null for an unknown key', async () => {
       const tracker = await make(seed);
-      expect((await tracker.getSlice('CLAIM-1'))?.key).toBe('CLAIM-1');
-      expect(await tracker.getSlice('NOPE-1')).toBeNull();
+      expect(await tracker.getSlice(busy?.key ?? '')).toEqual(busy);
+      expect(await tracker.getSlice(unknownSlice)).toBeNull();
     });
 
     test('getSlice can return a released slice', async () => {
       const tracker = await make(seed);
-      const released = seed.slices.find((s) => s.stage === 'released');
       expect((await tracker.getSlice(released?.key ?? ''))?.stage).toBe('released');
     });
 
     test('getFeature returns the feature, or null for an unknown key', async () => {
       const tracker = await make(seed);
-      expect((await tracker.getFeature('CLAIM'))?.title).toBe('Make a claim');
-      expect(await tracker.getFeature('NOPE')).toBeNull();
+      expect(await tracker.getFeature(feature?.key ?? '')).toEqual(feature);
+      expect(await tracker.getFeature(unknownSlice)).toBeNull();
     });
 
     test('listTasks returns only the tasks of that slice, and [] for an unknown slice', async () => {
       const tracker = await make(seed);
-      const { tasks } = await tracker.listTasks('CLAIM-1');
-      expect(tasks).toHaveLength(4);
-      expect(tasks.every((t) => t.sliceKey === 'CLAIM-1')).toBe(true);
-      expect((await tracker.listTasks('NOPE-1')).tasks).toEqual([]);
+      const { tasks } = await tracker.listTasks(busy?.key ?? '');
+      expect([...tasks].sort((a, b) => byKey(a.key, b.key))).toEqual(
+        tasksOf(busy?.key ?? '').sort((a, b) => byKey(a.key, b.key)),
+      );
+      expect((await tracker.listTasks(unknownSlice)).tasks).toEqual([]);
+    });
+
+    test('listTasksFor returns the tasks of every slice asked for, and nothing else', async () => {
+      const tracker = await make(seed);
+      const asked = [busy?.key ?? '', released?.key ?? '', unknownSlice];
+      const { tasks } = await tracker.listTasksFor(asked);
+      const expected = seed.tasks.filter((t) => asked.includes(t.sliceKey)).map((t) => t.key);
+      expect(tasks.map((t) => t.key).sort(byKey)).toEqual(expected.sort(byKey));
+      expect(expected.length).toBeGreaterThan(tasksOf(busy?.key ?? '').length);
+      expect((await tracker.listTasksFor([])).tasks).toEqual([]);
     });
 
     test('everything returned matches the core schemas', async () => {
@@ -66,36 +99,23 @@ export function trackerContract(name: string, make: (seed: TrackerSeed) => Promi
       }
     });
 
-    test('listTasksFor returns the tasks of every slice asked for, and nothing else', async () => {
-      const tracker = await make(seed);
-      const { tasks } = await tracker.listTasksFor(['CLAIM-1', 'QUOTE-1', 'NOPE-1']);
-      expect(tasks.map((t) => t.key).sort()).toEqual([
-        'CLAIM-11',
-        'CLAIM-12',
-        'CLAIM-13',
-        'CLAIM-14',
-        'QUOTE-11',
-      ]);
-      expect((await tracker.listTasksFor([])).tasks).toEqual([]);
-    });
-
     test('a fully mapped tracker reports no problems', async () => {
       const tracker = await make(seed);
       expect((await tracker.listSlices({})).problems).toEqual([]);
-      expect((await tracker.listTasks('CLAIM-1')).problems).toEqual([]);
+      expect((await tracker.listTasks(busy?.key ?? '')).problems).toEqual([]);
     });
 
     test('slices come back in key order, numbers compared as numbers', async () => {
       const tracker = await make(seed);
       const keys = (await tracker.listSlices({})).slices.map((s) => s.key);
-      expect(keys).toEqual([...keys].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })));
+      expect(keys).toEqual([...keys].sort(byKey));
     });
 
     test('callers cannot change tracker state through returned values', async () => {
       const tracker = await make(seed);
-      const first = await tracker.getSlice('CLAIM-1');
+      const first = await tracker.getSlice(busy?.key ?? '');
       if (first) first.title = 'changed by caller';
-      expect((await tracker.getSlice('CLAIM-1'))?.title).not.toBe('changed by caller');
+      expect((await tracker.getSlice(busy?.key ?? ''))?.title).not.toBe('changed by caller');
     });
   });
 }

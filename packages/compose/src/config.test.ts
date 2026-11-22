@@ -74,3 +74,18 @@ test('a mistake inside the Jira settings is named by its full path', () => {
   });
   expect(() => loadConfig(path)).toThrow(/tracker\.baseUrl: must use https/);
 });
+
+test('a team filter with no team field configured is refused, not silently empty', () => {
+  const path = tmpConfig({
+    ...valid(),
+    owningTeam: 'claims',
+    tracker: {
+      kind: 'jira',
+      baseUrl: 'https://x.atlassian.net',
+      projectKey: 'CLAIM',
+      auth: { emailEnv: 'A', tokenEnv: 'B' },
+      statusMap: { Done: 'released' },
+    },
+  });
+  expect(() => loadConfig(path)).toThrow(/tracker\.owningTeamField/);
+});

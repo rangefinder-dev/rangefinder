@@ -38,6 +38,32 @@ export interface FakeJira {
   failNext(with_: number | 'network', body?: unknown): void;
 }
 
+/**
+ * The sample data rewritten the way one Jira project holds it: every key in the same project,
+ * epics included, and example ids following the slice's new key.
+ */
+export function singleProjectSeed(seed: TrackerSeed, project = 'CLAIM'): TrackerSeed {
+  const renamed = new Map<string, string>();
+  let next = 301;
+  const move = (key: string) => {
+    renamed.set(key, key.startsWith(`${project}-`) ? key : `${project}-${next++}`);
+  };
+  for (const [i, f] of seed.features.entries()) renamed.set(f.key, `${project}-${101 + i}`);
+  for (const s of seed.slices) move(s.key);
+  for (const t of seed.tasks) move(t.key);
+  const to = (key: string) => renamed.get(key) ?? key;
+  return {
+    features: seed.features.map((f) => ({ ...f, key: to(f.key) })),
+    slices: seed.slices.map((s) => ({
+      ...s,
+      key: to(s.key),
+      featureKey: s.featureKey ? to(s.featureKey) : null,
+      examples: s.examples.map((e, i) => ({ ...e, id: `${to(s.key)}-E${i + 1}` })),
+    })),
+    tasks: seed.tasks.map((t) => ({ ...t, key: to(t.key), sliceKey: to(t.sliceKey) })),
+  };
+}
+
 const paragraph = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
 
 /** UTC ISO time rendered the way Jira does, in a +1100 offset. */
@@ -107,7 +133,7 @@ function runJql(jql: string, issues: JiraIssue[]): JiraIssue[] {
   const typeOf = (i: JiraIssue) => (i.fields.issuetype as { name: string }).name;
   const statusOf = (i: JiraIssue) => (i.fields.status as { name: string }).name;
   const parentOf = (i: JiraIssue) => (i.fields.parent as { key: string } | undefined)?.key;
-  take(/project = "([A-Z][A-Z0-9_]*)"/, (m) => (i) => i.key.startsWith(`${m[1]}-`) || true);
+  take(/project = "([A-Z][A-Z0-9_]*)"/, (m) => (i) => i.key.startsWith(`${m[1]}-`));
   take(/issuetype = ("(?:[^"\\]|\\.)*")/, (m) => (i) => typeOf(i) === quoted(m[1] ?? '')[0]);
   take(/status NOT IN \(([^)]*)\)/, (m) => {
     const excluded = quoted(m[1] ?? '').map((s) => s.toLowerCase());
@@ -166,7 +192,12 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     const one = url.pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)$/);
     if (method === 'GET' && one) {
       const issue = issues.find((i) => i.key === decodeURIComponent(one[1] ?? ''));
-      return issue ? json(200, issue) : json(404, { errorMessages: ['Issue does not exist'] });
+      if (!issue) return json(404, { errorMessages: ['Issue does not exist'] });
+      const wanted = (url.searchParams.get('fields') ?? '').split(',');
+      return json(200, {
+        key: issue.key,
+        fields: Object.fromEntries(Object.entries(issue.fields).filter(([name]) => wanted.includes(name))),
+      });
     }
     throw new Error(`fake Jira: unexpected request ${method} ${url.pathname}`);
   };

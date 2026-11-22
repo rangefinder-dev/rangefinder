@@ -61,7 +61,7 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
 
       <section>
         <h2>Tasks</h2>
-        <Problems problems={problems} />
+        <Problems problems={problems} headingLevel={3} />
         {tasks.length === 0 ? (
           <p className="muted">No tasks yet</p>
         ) : (

@@ -56,3 +56,29 @@ test('a plain string, null, or junk is handled without throwing', () => {
   expect(adfToText({ nonsense: true })).toBe('');
   expect(adfToText(42)).toBe('');
 });
+
+test('blocks of a kind it does not know are still separate lines', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      { type: 'expand', content: [{ type: 'text', text: 'hi' }] },
+      { type: 'somethingNew', content: [{ type: 'text', text: 'there' }] },
+    ],
+  };
+  expect(adfToText(doc)).toBe('hi\nthere');
+});
+test('an empty paragraph leaves a blank line, so sections stay apart', () => {
+  const doc = { type: 'doc', content: [p('Then c'), { type: 'paragraph', content: [] }, p('Notes')] };
+  expect(adfToText(doc)).toBe('Then c\n\nNotes');
+});
+test('entries that are not nodes are skipped, and nesting is bounded', () => {
+  expect(adfToText({ type: 'doc', content: [null, 3, 'x', p('ok')] })).toBe('ok');
+  let node: { type: string; content: unknown[] } = { type: 'doc', content: [] };
+  const root = node;
+  for (let i = 0; i < 50000; i += 1) {
+    const child = { type: 'listItem', content: [] as unknown[] };
+    node.content.push(child);
+    node = child;
+  }
+  expect(adfToText(root)).toBe('');
+});

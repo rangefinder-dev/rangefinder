@@ -4,28 +4,39 @@ import { ModulesSchema, UserSchema } from '@rangefinder-dev/core';
 import { z } from 'zod';
 
 /** Start-up configuration. Unknown keys are rejected so a typo never becomes a silent default. */
-export const RangefinderConfigSchema = z.strictObject({
-  server: z
-    .strictObject({
-      host: z.string().min(1).default('127.0.0.1'),
-      port: z.number().int().min(1).max(65535).default(4400),
-    })
-    .default({ host: '127.0.0.1', port: 4400 }),
-  modules: ModulesSchema.strict(),
-  /** Where features, slices and tasks live. "memory" is the sample data. */
-  tracker: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('memory') }),
-    JiraTrackerConfigSchema,
-  ]),
-  /** Later plans add members: trusted proxy, ... */
-  identity: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('local'), user: UserSchema.strict() }),
-  ]),
-  /** When set, only this team's slices are shown. */
-  owningTeam: z.string().min(1).nullable(),
-  /** Demo mode: sample data, and local identity allowed on any host. Never set this for real use. */
-  demo: z.boolean().default(false),
-});
+export const RangefinderConfigSchema = z
+  .strictObject({
+    server: z
+      .strictObject({
+        host: z.string().min(1).default('127.0.0.1'),
+        port: z.number().int().min(1).max(65535).default(4400),
+      })
+      .default({ host: '127.0.0.1', port: 4400 }),
+    modules: ModulesSchema.strict(),
+    /** Where features, slices and tasks live. "memory" is the sample data. */
+    tracker: z.discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('memory') }),
+      JiraTrackerConfigSchema,
+    ]),
+    /** Later plans add members: trusted proxy, ... */
+    identity: z.discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('local'), user: UserSchema.strict() }),
+    ]),
+    /** When set, only this team's slices are shown. */
+    owningTeam: z.string().min(1).nullable(),
+    /** Demo mode: sample data, and local identity allowed on any host. Never set this for real use. */
+    demo: z.boolean().default(false),
+  })
+  .superRefine((config, ctx) => {
+    if (config.owningTeam && config.tracker.kind === 'jira' && !config.tracker.owningTeamField) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['tracker', 'owningTeamField'],
+        message: 'is needed when owningTeam is set: it says which Jira field holds the team',
+      });
+    }
+  });
+
 export type RangefinderConfig = z.infer<typeof RangefinderConfigSchema>;
 
 export class ConfigError extends Error {

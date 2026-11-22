@@ -17,22 +17,32 @@ const BaseUrlSchema = z.string().transform((value, ctx) => {
   return url.origin;
 });
 
+/** A variable NAME. An email address or a token does not fit, so a secret pasted here is refused unseen. */
+const EnvNameSchema = z
+  .string()
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be the name of an environment variable, not the secret itself');
+
 const StatusMapSchema = z
   .record(z.string().min(1), StageSchema)
-  .refine((map) => Object.keys(map).length > 0, { message: 'must map at least one Jira status to a stage' })
-  .superRefine((map, ctx) => {
+  .transform((map) => Object.entries(map).map(([name, stage]) => [name.trim(), stage] as const))
+  .superRefine((entries, ctx) => {
     const seen = new Set<string>();
-    for (const name of Object.keys(map)) {
+    const reported = new Set<string>();
+    for (const [name] of entries) {
       const lower = name.toLowerCase();
-      if (seen.has(lower)) {
+      if (name === '') ctx.addIssue({ code: 'custom', message: 'a status name must not be blank' });
+      if (seen.has(lower) && !reported.has(lower)) {
+        reported.add(lower);
         ctx.addIssue({
           code: 'custom',
-          message: `the status "${lower}" is mapped more than once (names ignore letter case)`,
+          message: `the status "${name}" is mapped more than once (names ignore letter case)`,
         });
       }
       seen.add(lower);
     }
-  });
+  })
+  .transform((entries) => Object.fromEntries(entries))
+  .refine((map) => Object.keys(map).length > 0, { message: 'must map at least one Jira status to a stage' });
 
 /** How to read one Jira Cloud project as features, slices and tasks. */
 export const JiraTrackerConfigSchema = z.strictObject({
@@ -40,7 +50,7 @@ export const JiraTrackerConfigSchema = z.strictObject({
   baseUrl: BaseUrlSchema,
   projectKey: z.string().regex(/^[A-Z][A-Z0-9_]*$/, 'must be a Jira project key such as CLAIM'),
   /** The NAMES of the environment variables that hold the credentials. Secrets never go in this file. */
-  auth: z.strictObject({ emailEnv: z.string().min(1), tokenEnv: z.string().min(1) }),
+  auth: z.strictObject({ emailEnv: EnvNameSchema, tokenEnv: EnvNameSchema }),
   issueTypes: z
     .strictObject({
       feature: z.string().min(1).default('Epic'),

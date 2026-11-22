@@ -5,20 +5,14 @@
 
 type Node = { type?: unknown; text?: unknown; content?: unknown; attrs?: Record<string, unknown> };
 
-const BLOCKS = new Set([
-  'paragraph',
-  'heading',
-  'codeBlock',
-  'blockquote',
-  'rule',
-  'tableCell',
-  'tableHeader',
-  'panel',
-]);
+/** Nodes that sit inside a line. Everything else that has children is treated as its own block. */
+const INLINE_CONTAINERS = new Set(['doc', 'listItem', 'bulletList', 'orderedList', 'table', 'tableRow']);
+/** Deeper than any real description; beyond it the rest is ignored. */
+const MAX_DEPTH = 100;
 
 export function adfToText(value: unknown): string {
   if (typeof value === 'string') return tidy(value);
-  if (!value || typeof value !== 'object') return '';
+  if (!isNode(value)) return '';
   const lines: string[] = [];
   let current = '';
   const flush = () => {
@@ -26,8 +20,8 @@ export function adfToText(value: unknown): string {
     current = '';
   };
 
-  const walk = (node: Node): void => {
-    const children = Array.isArray(node.content) ? (node.content as Node[]) : [];
+  const walk = (node: Node, depth: number): void => {
+    if (depth > MAX_DEPTH) return;
     switch (node.type) {
       case 'text':
         if (typeof node.text === 'string') current += node.text;
@@ -43,17 +37,28 @@ export function adfToText(value: unknown): string {
       case 'inlineCard':
         current += str(node.attrs?.url);
         return;
-      default:
-        for (const child of children) walk(child);
-        if (typeof node.type === 'string' && BLOCKS.has(node.type) && current !== '') flush();
+      case 'rule':
+        if (current !== '') flush();
+        lines.push('');
+        return;
     }
+    const children = Array.isArray(node.content) ? node.content.filter(isNode) : [];
+    const isBlock = typeof node.type !== 'string' || !INLINE_CONTAINERS.has(node.type);
+    if (isBlock && current !== '') flush();
+    for (const child of children) walk(child, depth + 1);
+    if (!isBlock) return;
+    if (current !== '') flush();
+    // An empty paragraph is how people leave a gap between sections.
+    else if (node.type === 'paragraph' && children.length === 0) lines.push('');
   };
 
-  walk(value as Node);
+  walk(value, 0);
   if (current !== '') flush();
   return tidy(lines.join('\n'));
 }
 
+const isNode = (value: unknown): value is Node =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 function tidy(text: string): string {
@@ -62,5 +67,6 @@ function tidy(text: string): string {
     .split('\n')
     .map((line) => line.trimEnd())
     .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
