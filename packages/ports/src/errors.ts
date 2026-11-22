@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-export type PortName = 'tracker' | 'agent' | 'notifier';
-=======
-export type PortName = 'tracker' | 'agent' | 'source-control';
->>>>>>> agent/source-control
+export type PortName = 'tracker' | 'agent' | 'notifier' | 'source-control';
 
 /** A system behind a port could not be reached or answered with a failure. */
 export class PortUnavailableError extends Error {
