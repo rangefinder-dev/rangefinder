@@ -6,7 +6,9 @@ const pkg = (name: string) => fileURLToPath(new URL(`./packages/${name}/src/inde
 
 const webConfig = fileURLToPath(new URL('./packages/web/vitest.config.ts', import.meta.url));
 
+// More specific entries first: '@rangefinder-dev/core/model' must not fall through to the plain core alias.
 export const alias = {
+  '@rangefinder-dev/core/model': fileURLToPath(new URL('./packages/core/src/model.ts', import.meta.url)),
   '@rangefinder-dev/core': pkg('core'),
   '@rangefinder-dev/ports': pkg('ports'),
   '@rangefinder-dev/testing': pkg('testing'),

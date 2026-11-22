@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, Route, Routes } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, Route, Routes, useLocation } from 'react-router';
 import { api } from './api';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
@@ -17,6 +17,15 @@ function NotFoundPage() {
 
 export function App() {
   const [userName, setUserName] = useState<string | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  const firstPath = useRef(pathname);
+
+  // After moving between pages, put keyboard and screen-reader focus at the start of the new one.
+  useEffect(() => {
+    if (pathname !== firstPath.current) mainRef.current?.focus();
+    firstPath.current = '';
+  }, [pathname]);
 
   useEffect(() => {
     let current = true;
@@ -40,10 +49,15 @@ export function App() {
           <Link to="/" className="brand">
             Rangefinder
           </Link>
-          {userName !== null && <span className="user-name">{userName}</span>}
+          {userName !== null && (
+            <span className="user-name">
+              <span className="visually-hidden">Signed in as </span>
+              {userName}
+            </span>
+          )}
         </div>
       </header>
-      <main className="content">
+      <main className="content" tabIndex={-1} ref={mainRef}>
         <Routes>
           <Route path="/" element={<SlicesPage />} />
           <Route path="/slices/:key" element={<SlicePage />} />

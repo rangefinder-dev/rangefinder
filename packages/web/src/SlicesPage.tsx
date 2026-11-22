@@ -1,7 +1,7 @@
 import type { SliceSummary } from '@rangefinder-dev/core/model';
 import { Link } from 'react-router';
 import { api } from './api';
-import { LoadError, StagePill, useLoad } from './load';
+import { LoadError, Loading, StagePill, TableRegion, useLoad, usePageTitle } from './load';
 
 function progressText({ total, teamDone }: SliceSummary['progress']): string {
   return total === 0 ? 'No tasks yet' : `${teamDone} of ${total} tasks done`;
@@ -9,7 +9,7 @@ function progressText({ total, teamDone }: SliceSummary['progress']): string {
 
 function SlicesTable({ slices }: { slices: SliceSummary[] }) {
   return (
-    <div className="table-wrap">
+    <TableRegion label="Slices">
       <table>
         <thead>
           <tr>
@@ -36,17 +36,18 @@ function SlicesTable({ slices }: { slices: SliceSummary[] }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableRegion>
   );
 }
 
 export function SlicesPage() {
   const { state, retry } = useLoad(api.listSlices);
+  usePageTitle('Slices in flight');
 
   return (
     <section>
       <h1>Slices in flight</h1>
-      {state.status === 'loading' && <p className="muted">Loading slices</p>}
+      {state.status === 'loading' && <Loading>Loading slices</Loading>}
       {state.status === 'failed' && <LoadError error={state.error} onRetry={retry} />}
       {state.status === 'loaded' &&
         (state.data.slices.length === 0 ? (

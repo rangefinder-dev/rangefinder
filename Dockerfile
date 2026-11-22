@@ -17,7 +17,8 @@ COPY --from=build /app/config ./config
 # Only what the command line and server need at run time. Source and build leftovers are removed afterwards.
 RUN find packages -maxdepth 2 -name node_modules -exec rm -rf {} + \
   && pnpm install --prod --frozen-lockfile --filter "@rangefinder-dev/cli..." \
-  && find packages -mindepth 2 -maxdepth 2 \( -name src -o -name '*.tsbuildinfo' \) -exec rm -rf {} + \
+  && find packages -mindepth 2 -maxdepth 2 \( -name src -o -name '*.tsbuildinfo' -o -name 'tsconfig.json' \) -exec rm -rf {} + \
+  && rm -rf packages/testing packages/web/index.html packages/web/vite.config.ts packages/web/vitest.config.ts \
   && npm uninstall -g pnpm
 
 ENV RANGEFINDER_CONFIG=/app/config/demo.docker.json \

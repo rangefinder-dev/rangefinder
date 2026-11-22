@@ -10,7 +10,6 @@
     }
   },
   "dependencies": {
-    "@rangefinder-dev/core": "workspace:*",
-    "zod": "^4.6.7"
+    "@rangefinder-dev/core": "workspace:*"
   }
 }

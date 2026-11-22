@@ -2,7 +2,7 @@ import type { SliceDetailResponse } from '@rangefinder-dev/core/model';
 import { useCallback } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from './api';
-import { LoadError, StagePill, useLoad } from './load';
+import { LoadError, Loading, StagePill, TableRegion, useLoad, usePageTitle } from './load';
 
 function SliceDetail({ slice, feature, tasks }: SliceDetailResponse) {
   return (
@@ -64,7 +64,7 @@ function SliceDetail({ slice, feature, tasks }: SliceDetailResponse) {
         {tasks.length === 0 ? (
           <p className="muted">No tasks yet</p>
         ) : (
-          <div className="table-wrap">
+          <TableRegion label="Tasks">
             <table>
               <thead>
                 <tr>
@@ -87,7 +87,7 @@ function SliceDetail({ slice, feature, tasks }: SliceDetailResponse) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableRegion>
         )}
       </section>
     </article>
@@ -98,13 +98,15 @@ export function SlicePage() {
   const { key = '' } = useParams();
   const load = useCallback(() => api.getSlice(key), [key]);
   const { state, retry } = useLoad(load);
+  usePageTitle(state.status === 'loaded' ? `${state.data.slice.title} (${key})` : `Slice ${key}`);
 
   return (
     <section>
       <p className="back">
         <Link to="/">All slices</Link>
       </p>
-      {state.status === 'loading' && <p className="muted">Loading slice</p>}
+      {state.status !== 'loaded' && <h1>Slice {key}</h1>}
+      {state.status === 'loading' && <Loading>Loading slice</Loading>}
       {state.status === 'failed' &&
         (state.error.code === 'slice_not_found' ? (
           <div className="notice" role="alert">

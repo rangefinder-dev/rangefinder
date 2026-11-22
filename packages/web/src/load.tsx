@@ -1,5 +1,5 @@
 import type { Stage } from '@rangefinder-dev/core/model';
-import { useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { ApiError } from './api';
 import { stageLabel } from './stage-label';
 
@@ -39,15 +39,51 @@ export function useLoad<T>(load: () => Promise<T>): { state: LoadState<T>; retry
   return { state, retry };
 }
 
-export function isTrackerUnreachable(error: ApiError): boolean {
-  return error.code === 'tracker_unavailable' || error.status === 0;
+/** What went wrong, in words that point at the right system. */
+export function errorMessage(error: ApiError): string {
+  if (error.status === 0) return 'Rangefinder could not be reached';
+  if (error.code === 'tracker_unavailable') return 'The tracker could not be reached';
+  return 'Something went wrong';
+}
+
+/** Sets the browser tab's title while the page is shown. */
+export function usePageTitle(title: string): void {
+  useEffect(() => {
+    document.title = `${title} - Rangefinder`;
+  }, [title]);
+}
+
+export function Loading({ children }: { children: string }) {
+  return (
+    <p className="muted" role="status">
+      {children}
+    </p>
+  );
+}
+
+/** A table that can scroll sideways on a narrow screen: focusable and named, so a keyboard can scroll it. */
+export function TableRegion({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable to be scrolled by keyboard
+    <section className="table-wrap" aria-label={label} tabIndex={0}>
+      {children}
+    </section>
+  );
 }
 
 export function LoadError({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
   return (
     <div className="notice notice-error" role="alert">
-      <p>{isTrackerUnreachable(error) ? 'The tracker could not be reached' : 'Something went wrong'}</p>
-      <button type="button" className="button" onClick={onRetry}>
+      <p>{errorMessage(error)}</p>
+      <button
+        type="button"
+        className="button"
+        onClick={() => {
+          onRetry();
+          // The button is about to disappear; keep keyboard focus on the page instead of losing it.
+          document.querySelector<HTMLElement>('main')?.focus();
+        }}
+      >
         Retry
       </button>
     </div>
