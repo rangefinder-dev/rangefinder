@@ -6,6 +6,7 @@ import type {
   ErrorResponse,
   MeResponse,
   SliceDetailResponse,
+  SlicePullRequestsResponse,
   SlicesResponse,
   User,
 } from '@rangefinder-dev/core';
@@ -13,6 +14,7 @@ import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import { type BoardResponse, buildBoard } from './board.js';
+import { listSlicePullRequests } from './pull-requests.js';
 import { listSliceSummaries } from './slices.js';
 
 export interface AppOptions {
@@ -110,6 +112,16 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       tasks: taskList.tasks,
       problems: taskList.problems,
     });
+  });
+
+  app.get('/api/slices/:key/pull-requests', async (c) => {
+    const key = c.req.param('key');
+    const slice = await tracker.getSlice(key);
+    if (!slice || (config.owningTeam && slice.owningTeam !== config.owningTeam)) {
+      return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
+    }
+    const { tasks } = await tracker.listTasks(slice.key);
+    return c.json<SlicePullRequestsResponse>(await listSlicePullRequests(deps, slice, tasks));
   });
 
   app.get('/api/board', async (c) => {

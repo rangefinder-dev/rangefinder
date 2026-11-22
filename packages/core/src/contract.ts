@@ -49,5 +49,30 @@ export const SliceDetailResponseSchema = z.object({
 });
 export type SliceDetailResponse = z.infer<typeof SliceDetailResponseSchema>;
 
+/** A pull request as a slice's page needs it: where it is and how far along, never its text. */
+export const SlicePullRequestSchema = z.object({
+  repo: z.string().min(1),
+  number: z.number().int().min(1),
+  title: z.string(),
+  state: z.enum(['open', 'closed', 'merged']),
+  draft: z.boolean(),
+  /** Null when source control gave no address that is safe to link to. */
+  url: z.string().nullable(),
+  updatedAt: z.iso.datetime(),
+  /** The slice or task keys it mentions in its title, branch name or description. */
+  mentions: z.array(z.string()),
+});
+export type SlicePullRequest = z.infer<typeof SlicePullRequestSchema>;
+
+export const SlicePullRequestsResponseSchema = z.object({
+  /** False when no source control is configured: then there is nothing to show and nothing wrong. */
+  configured: z.boolean(),
+  /** By repo, then by number. */
+  pullRequests: z.array(SlicePullRequestSchema),
+  /** What could not be searched, as plain sentences. */
+  notes: z.array(z.string()),
+});
+export type SlicePullRequestsResponse = z.infer<typeof SlicePullRequestsResponseSchema>;
+
 export const ErrorResponseSchema = z.object({ error: z.string(), key: z.string().optional() });
 export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;

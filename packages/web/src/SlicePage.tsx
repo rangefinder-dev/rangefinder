@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from './api';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
+import { SlicePullRequests } from './SlicePullRequests';
 
 function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
   return (
@@ -91,6 +92,8 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
           </TableRegion>
         )}
       </section>
+
+      <SlicePullRequests sliceKey={slice.key} />
     </article>
   );
 }

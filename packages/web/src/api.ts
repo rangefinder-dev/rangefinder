@@ -3,6 +3,8 @@ import {
   MeResponseSchema,
   type SliceDetailResponse,
   SliceDetailResponseSchema,
+  type SlicePullRequestsResponse,
+  SlicePullRequestsResponseSchema,
   type SlicesResponse,
   SlicesResponseSchema,
 } from '@rangefinder-dev/core/model';
@@ -58,4 +60,6 @@ export const api = {
   listSlices: (): Promise<SlicesResponse> => get('/api/slices', SlicesResponseSchema),
   getSlice: (key: string): Promise<SliceDetailResponse> =>
     get(`/api/slices/${encodeURIComponent(key)}`, SliceDetailResponseSchema),
+  getSlicePullRequests: (key: string): Promise<SlicePullRequestsResponse> =>
+    get(`/api/slices/${encodeURIComponent(key)}/pull-requests`, SlicePullRequestsResponseSchema),
 };

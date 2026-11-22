@@ -30,6 +30,9 @@
     },
     {
       "path": "../board-summary"
+    },
+    {
+      "path": "../adapter-github"
     }
   ]
 }

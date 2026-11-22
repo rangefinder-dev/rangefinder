@@ -20,5 +20,8 @@
     }
   },
   "owningTeam": null,
-  "demo": true
+  "demo": true,
+  "sourceControl": {
+    "kind": "memory"
+  }
 }

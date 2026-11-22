@@ -144,6 +144,9 @@ importers:
       '@rangefinder-dev/adapter-agent-command':
         specifier: workspace:*
         version: link:../adapter-agent-command
+      '@rangefinder-dev/adapter-github':
+        specifier: workspace:*
+        version: link:../adapter-github
       '@rangefinder-dev/adapter-identity-proxy':
         specifier: workspace:*
         version: link:../adapter-identity-proxy

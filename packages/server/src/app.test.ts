@@ -2,11 +2,12 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { InMemoryTracker } from '@rangefinder-dev/adapter-memory';
+import type { InMemorySourceControl, InMemoryTracker } from '@rangefinder-dev/adapter-memory';
 import { ConfigError, compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
 import {
   MeResponseSchema,
   SliceDetailResponseSchema,
+  SlicePullRequestsResponseSchema,
   SlicesResponseSchema,
   STAGES,
 } from '@rangefinder-dev/core';
@@ -341,4 +342,67 @@ test('the board uses the configured clock, team and limits', async () => {
   expect(body.summary.stuck.map((s) => s.key)).toContain('CLAIM-1');
   expect(body.summary.stuck.every((s) => s.key.startsWith('CLAIM'))).toBe(true);
   expect(body.summary.columns.find((c) => c.stage === 'in-build')?.state).toBe('at');
+});
+
+// --- pull requests for a slice ---
+
+const pullsOf = async (deps: Deps, key: string) =>
+  createApp(deps, quiet).request(`/api/slices/${key}/pull-requests`);
+
+test('a slice lists the pull requests that mention it or its tasks, without their text', async () => {
+  const res = await pullsOf(demoDeps(), 'CLAIM-1');
+  expect(res.status).toBe(200);
+  const body = SlicePullRequestsResponseSchema.parse(await res.json());
+  expect(body.configured).toBe(true);
+  const service = body.pullRequests.filter((p) => p.repo === 'insurer/claims-service');
+  expect(service.map((p) => p.number)).toEqual([41, 42, 44]);
+  expect(service[0]).toMatchObject({ state: 'merged', mentions: ['CLAIM-11'] });
+  expect(service[1]).toMatchObject({ state: 'open', mentions: ['CLAIM-12'] });
+  expect(JSON.stringify(body)).not.toContain('claims team queue');
+});
+
+test('with no source control configured the answer says so and is empty', async () => {
+  const config = loadConfig(DEMO);
+  const deps = compose({ ...config, sourceControl: { kind: 'none' } });
+  const body = SlicePullRequestsResponseSchema.parse(await (await pullsOf(deps, 'CLAIM-1')).json());
+  expect(body).toEqual({ configured: false, pullRequests: [], notes: [] });
+});
+
+test('pull requests of an unknown slice are a 404', async () => {
+  expect((await pullsOf(demoDeps(), 'NOPE-1')).status).toBe(404);
+});
+
+test('a source control outage is a 502 that names source control, and the slice itself still loads', async () => {
+  const deps = demoDeps();
+  (deps.sourceControl as InMemorySourceControl).failNextCall();
+  const res = await pullsOf(deps, 'CLAIM-1');
+  expect(res.status).toBe(502);
+  expect(await res.json()).toEqual({ error: 'source-control_unavailable' });
+  expect((await createApp(deps, quiet).request('/api/slices/CLAIM-1')).status).toBe(200);
+});
+
+test('a repo that source control may not see is named in a note, not silently skipped', async () => {
+  const deps = demoDeps();
+  const real = deps.sourceControl as InMemorySourceControl;
+  deps.sourceControl = Object.assign(Object.create(real), {
+    findPullRequests: async (repo: string, query: { mentions: readonly string[] }) =>
+      repo === 'insurer/ios-app' ? null : real.findPullRequests(repo, query),
+  });
+  const body = SlicePullRequestsResponseSchema.parse(await (await pullsOf(deps, 'CLAIM-1')).json());
+  expect(body.notes.join(' ')).toContain('insurer/ios-app');
+});
+
+test('a pull request address that is not https is not passed on as a link', async () => {
+  const deps = demoDeps();
+  const real = deps.sourceControl as InMemorySourceControl;
+  deps.sourceControl = Object.assign(Object.create(real), {
+    findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
+      const found = await real.findPullRequests(repo, query);
+      for (const m of found?.matches ?? []) m.pullRequest.url = 'javascript:alert(1)';
+      return found;
+    },
+  });
+  const body = SlicePullRequestsResponseSchema.parse(await (await pullsOf(deps, 'CLAIM-1')).json());
+  expect(body.pullRequests.length).toBeGreaterThan(0);
+  expect(body.pullRequests.every((p) => p.url === null)).toBe(true);
 });

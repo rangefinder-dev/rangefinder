@@ -1,9 +1,15 @@
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
+import { GitHubSourceControl } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTracker } from '@rangefinder-dev/adapter-jira';
-import { InMemoryTracker, sampleData } from '@rangefinder-dev/adapter-memory';
+import {
+  InMemorySourceControl,
+  InMemoryTracker,
+  sampleData,
+  sampleSourceControl,
+} from '@rangefinder-dev/adapter-memory';
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
-import type { AgentRuntime, Clock, Identity, Notifier, Tracker } from '@rangefinder-dev/ports';
+import type { AgentRuntime, Clock, Identity, Notifier, SourceControl, Tracker } from '@rangefinder-dev/ports';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 
@@ -14,6 +20,8 @@ export interface Deps {
   clock: Clock;
   /** Null when no agent is configured: checks then run their rules only. */
   agent: AgentRuntime | null;
+  /** Null when no source control is configured: views that need it say so and show nothing. */
+  sourceControl: SourceControl | null;
   /** Null when nowhere is configured to post to. */
   notifier: Notifier | null;
 }
@@ -29,6 +37,7 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
     config,
     tracker: makeTracker(config, env),
     agent: config.agent.kind === 'command' ? new CommandAgent(config.agent, env) : null,
+    sourceControl: makeSourceControl(config, env),
     notifier: makeNotifier(config, env),
     identity: makeIdentity(config),
     clock: { now: () => new Date() },
@@ -44,6 +53,20 @@ function makeTracker(config: RangefinderConfig, env: Env): Tracker {
       return new JiraTracker(tracker, {
         email: secret(env, tracker.auth.emailEnv, 'tracker.auth.emailEnv'),
         token: secret(env, tracker.auth.tokenEnv, 'tracker.auth.tokenEnv'),
+      });
+  }
+}
+
+function makeSourceControl(config: RangefinderConfig, env: Env): SourceControl | null {
+  const sourceControl = config.sourceControl;
+  switch (sourceControl.kind) {
+    case 'none':
+      return null;
+    case 'memory':
+      return new InMemorySourceControl(sampleSourceControl());
+    case 'github':
+      return new GitHubSourceControl(sourceControl, {
+        token: secret(env, sourceControl.tokenEnv, 'sourceControl.tokenEnv'),
       });
   }
 }
