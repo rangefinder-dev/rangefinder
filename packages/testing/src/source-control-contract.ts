@@ -13,6 +13,7 @@ import {
   DirectoryEntrySchema,
   PullRequestMatchListSchema,
   PullRequestSchema,
+  RepoCheckSchema,
   ReviewResultSchema,
   type SourceControl,
   SummaryCommentResultSchema,
@@ -231,6 +232,29 @@ export function sourceControlContract(
       expect(await sourceControl.findPullRequests(repo, { mentions: ['claim', '.*', '', '-12'] })).toEqual(
         none,
       );
+    });
+
+    test('checkRepo says the repo can be read and counts open pull requests, never more than there are', async () => {
+      const { sourceControl } = await make(seed);
+      const open = home.pullRequests.filter((pr) => pr.state === 'open').length;
+      const check = RepoCheckSchema.parse(await sourceControl.checkRepo(repo.toUpperCase()));
+      expect(check.repo).toBe(repo);
+      expect(check.openPullRequests).toBeLessThanOrEqual(open);
+      // Only when it says there are no more is the count the whole count.
+      if (!check.more) expect(check.openPullRequests).toBe(open);
+      else expect(check.openPullRequests).toBeLessThan(open);
+    });
+
+    test('checkRepo is null for a repo that is not there or could never be one', async () => {
+      const { sourceControl } = await make(seed);
+      for (const r of ['nobody/nothing', 'not a repo', `${repo}/../x`, '']) {
+        expect(await sourceControl.checkRepo(r)).toBeNull();
+      }
+    });
+
+    test('whoAmI names the account the adapter acts as', async () => {
+      const { sourceControl } = await make(seed);
+      expect(await sourceControl.whoAmI()).toBe(seed.account);
     });
 
     test('comments come back as seeded, each marked as the adapter’s own or not', async () => {

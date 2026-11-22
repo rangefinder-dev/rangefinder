@@ -145,6 +145,14 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
     const pull = (n: string) => repo.pullRequests.find((pr) => pr.number === Number(n));
 
     let m = rest.match(/^pulls$/);
+    if (m && method === 'GET' && url.searchParams.get('state') === 'open') {
+      const open = repo.pullRequests.filter((pr) => pr.state === 'open');
+      return page(
+        url,
+        open.map((pr) => pullJson(pr, false)),
+        { state: 'open' },
+      );
+    }
     if (m && method === 'GET') {
       const sorted = [...repo.pullRequests].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return page(

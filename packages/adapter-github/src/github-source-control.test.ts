@@ -1147,3 +1147,63 @@ describe('the shared rules', () => {
     expect([...commentableLines(diff)]).toEqual([1, 2, 5]);
   });
 });
+
+describe('checking that a repo can be read', () => {
+  test('checkRepo costs one request, reads only, and counts the open pull requests', async () => {
+    const seed = sampleSourceControl();
+    const open = seed.repos.find((r) => r.repo === REPO)?.pullRequests.filter((pr) => pr.state === 'open');
+    const { sourceControl, github } = make({ pageSize: 100 });
+    expect(await sourceControl.checkRepo(REPO)).toEqual({
+      repo: REPO,
+      openPullRequests: open?.length,
+      more: false,
+    });
+    expect(github.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      `GET /repos/${REPO}/pulls?state=open&per_page=100&page=1`,
+    ]);
+  });
+
+  test('checkRepo says when there are more open pull requests than it counted', async () => {
+    const { sourceControl, github } = make({ pageSize: 1 });
+    expect(await sourceControl.checkRepo(REPO)).toMatchObject({ openPullRequests: 1, more: true });
+    expect(github.calls).toHaveLength(1);
+  });
+
+  test('checkRepo asks nothing about a repo that is not on the list', async () => {
+    const { sourceControl, github } = make();
+    expect(await sourceControl.checkRepo('someone/else')).toBeNull();
+    expect(github.calls).toEqual([]);
+  });
+
+  test('checkRepo is null when GitHub says the repo is not there', async () => {
+    const { sourceControl, github } = make();
+    github.failNext(404);
+    expect(await sourceControl.checkRepo(REPO)).toBeNull();
+  });
+
+  test('a refused token is an outage that names the status and never the token', async () => {
+    const { sourceControl, github } = make();
+    github.failNext(401);
+    const failed = await sourceControl.checkRepo(REPO).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(PortUnavailableError);
+    expect(((failed as Error).cause as Error).message).toBe('GitHub answered 401');
+    expect(JSON.stringify(failed, Object.getOwnPropertyNames(failed))).not.toContain(TOKEN);
+  });
+
+  test('whoAmI uses the configured login without asking, and otherwise asks once', async () => {
+    const configured = make({}, { login: 'my-app[bot]' });
+    expect(await configured.sourceControl.whoAmI()).toBe('my-app[bot]');
+    expect(configured.github.calls).toEqual([]);
+
+    const asked = make();
+    expect(await asked.sourceControl.whoAmI()).toBe(sampleSourceControl().account);
+    expect(await asked.sourceControl.whoAmI()).toBe(sampleSourceControl().account);
+    expect(asked.github.calls.map((c) => c.path)).toEqual(['/user']);
+  });
+
+  test('whoAmI is null when GitHub will not say, as for an app installation token', async () => {
+    const { sourceControl, github } = make();
+    github.failNext(404);
+    expect(await sourceControl.whoAmI()).toBeNull();
+  });
+});

@@ -19,6 +19,7 @@ import {
   type PullRequestQuery,
   PullRequestQuerySchema,
   pullRequestMentions,
+  type RepoCheck,
   type ReviewInput,
   ReviewInputSchema,
   type ReviewResult,
@@ -198,6 +199,22 @@ export class InMemorySourceControl implements SourceControl {
       .filter((match) => match.mentions.length > 0)
       .sort((a, b) => a.pullRequest.number - b.pullRequest.number);
     return { matches, truncated: false };
+  }
+
+  async checkRepo(repo: string): Promise<RepoCheck | null> {
+    this.#maybeFail();
+    const found = this.#repo(repo);
+    if (!found) return null;
+    return {
+      repo: found.repo,
+      openPullRequests: found.pullRequests.filter((pr) => pr.state === 'open').length,
+      more: false,
+    };
+  }
+
+  async whoAmI(): Promise<string | null> {
+    this.#maybeFail();
+    return this.#seed.account;
   }
 
   async listReviewComments(repo: string, number: number): Promise<Comment[] | null> {

@@ -21,6 +21,7 @@ import {
   type PullRequestQuery,
   PullRequestQuerySchema,
   pullRequestMentions,
+  type RepoCheck,
   type ReviewInput,
   ReviewInputSchema,
   type ReviewResult,
@@ -244,6 +245,28 @@ export class GitHubSourceControl implements SourceControl {
     return { matches, truncated: listed.truncated };
   }
 
+  /**
+   * The first page of the repo's open pull requests, and no further page: one request proves that the
+   * token can see the repo and read its pull requests, which is all a check of the setup needs.
+   */
+  async checkRepo(repo: string): Promise<RepoCheck | null> {
+    const allowed = this.#repo(repo);
+    if (!allowed) return null;
+    const reply = await this.#json('GET', `/repos/${allowed}/pulls?state=open&per_page=${PAGE_SIZE}&page=1`);
+    if (!reply) return null;
+    const pulls = parse(z.array(z.unknown()).max(PAGE_SIZE), reply.value);
+    return { repo: allowed, openPullRequests: pulls.length, more: reply.more };
+  }
+
+  async whoAmI(): Promise<string | null> {
+    if (this.#login) return this.#login;
+    const reply = await this.#json('GET', '/user');
+    // An app installation token belongs to no user, and GitHub says so with "not found".
+    if (!reply) return null;
+    this.#login = parse(GhUser, reply.value).login;
+    return this.#login;
+  }
+
   async listReviewComments(repo: string, number: number): Promise<Comment[] | null> {
     const base = this.#pullPath(repo, number);
     if (!base) return null;
@@ -390,11 +413,9 @@ export class GitHubSourceControl implements SourceControl {
 
   /** The login this token writes as. Asked once; a failure is not remembered. */
   async #account(): Promise<string> {
-    if (this.#login) return this.#login;
-    const reply = await this.#json('GET', '/user');
-    if (!reply) throw unavailable('GitHub would not say which account this token belongs to');
-    this.#login = parse(GhUser, reply.value).login;
-    return this.#login;
+    const login = await this.whoAmI();
+    if (!login) throw unavailable('GitHub would not say which account this token belongs to');
+    return login;
   }
 
   /**
