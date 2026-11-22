@@ -15,6 +15,7 @@ import {
 import { z } from 'zod';
 import { adfToText, textToAdf } from './adf.js';
 import { JiraConfigError, type JiraCredentials, type JiraTrackerConfig } from './config.js';
+import { describeFailure, readJson } from './http.js';
 
 /*
  * The request and response shapes in this file are written from memory of Jira Cloud's REST API v3.
@@ -287,7 +288,10 @@ export class JiraTrackerWriter implements TrackerWriter {
         redirect: 'error',
       });
     } catch (error) {
-      throw new PortUnavailableError('tracker', new Error(`Jira could not be reached: ${describe(error)}`));
+      throw new PortUnavailableError(
+        'tracker',
+        new Error(`Jira could not be reached: ${describeFailure(error)}`),
+      );
     }
     if (response.status === 404 && notFoundIsNull) return null;
     if (!response.ok) {
@@ -295,20 +299,7 @@ export class JiraTrackerWriter implements TrackerWriter {
       const why = response.status === 400 ? await explain(response) : '';
       throw new PortUnavailableError('tracker', new Error(`Jira answered ${response.status}${why}`));
     }
-    try {
-      return await response.json();
-    } catch (error) {
-      const timedOut =
-        error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-      throw new PortUnavailableError(
-        'tracker',
-        new Error(
-          timedOut
-            ? 'Jira could not be reached: the request timed out'
-            : 'Jira answered with something that is not JSON',
-        ),
-      );
-    }
+    return await readJson(response);
   }
 }
 
@@ -326,7 +317,7 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
 /** Jira's own words for a refused request: its general messages, and what it said about each field. */
 async function explain(response: Response): Promise<string> {
   try {
-    const body = (await response.json()) as { errorMessages?: unknown; errors?: unknown };
+    const body = (await readJson(response, 200_000)) as { errorMessages?: unknown; errors?: unknown };
     const general = Array.isArray(body.errorMessages) ? body.errorMessages : [];
     const byField =
       body.errors && typeof body.errors === 'object' && !Array.isArray(body.errors)
@@ -342,14 +333,6 @@ async function explain(response: Response): Promise<string> {
   } catch {
     return '';
   }
-}
-
-/** A short reason with no request detail in it: a timeout, or the network's own error code. */
-function describe(error: unknown): string {
-  if (!(error instanceof Error)) return 'unknown error';
-  if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'the request timed out';
-  const code = (error.cause as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' ? code : error.name;
 }
 
 /** Jira compares names without regard to letter case, so we do too. */

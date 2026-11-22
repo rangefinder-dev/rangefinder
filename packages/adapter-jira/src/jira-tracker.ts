@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { adfToText } from './adf.js';
 import type { JiraCredentials, JiraTrackerConfig } from './config.js';
 import { splitDescription } from './examples.js';
+import { describeFailure, readJson } from './http.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
 const KEY = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/;
@@ -284,7 +285,10 @@ export class JiraTracker implements Tracker {
         redirect: 'error',
       });
     } catch (error) {
-      throw new PortUnavailableError('tracker', new Error(`Jira could not be reached: ${describe(error)}`));
+      throw new PortUnavailableError(
+        'tracker',
+        new Error(`Jira could not be reached: ${describeFailure(error)}`),
+      );
     }
     if (response.status === 404 && notFoundIsNull) return null;
     if (!response.ok) {
@@ -292,20 +296,7 @@ export class JiraTracker implements Tracker {
       const why = response.status === 400 ? await explain(response) : '';
       throw new PortUnavailableError('tracker', new Error(`Jira answered ${response.status}${why}`));
     }
-    try {
-      return await response.json();
-    } catch (error) {
-      const timedOut =
-        error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-      throw new PortUnavailableError(
-        'tracker',
-        new Error(
-          timedOut
-            ? 'Jira could not be reached: the request timed out'
-            : 'Jira answered with something that is not JSON',
-        ),
-      );
-    }
+    return await readJson(response);
   }
 }
 
@@ -322,7 +313,7 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
 
 async function explain(response: Response): Promise<string> {
   try {
-    const body = (await response.json()) as { errorMessages?: unknown };
+    const body = (await readJson(response, 200_000)) as { errorMessages?: unknown };
     const messages = Array.isArray(body.errorMessages)
       ? body.errorMessages.filter((m) => typeof m === 'string')
       : [];
@@ -330,14 +321,6 @@ async function explain(response: Response): Promise<string> {
   } catch {
     return '';
   }
-}
-
-/** A short reason with no request detail in it: a timeout, or the network's own error code. */
-function describe(error: unknown): string {
-  if (!(error instanceof Error)) return 'unknown error';
-  if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'the request timed out';
-  const code = (error.cause as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' ? code : error.name;
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
