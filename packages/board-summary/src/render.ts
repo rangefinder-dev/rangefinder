@@ -1,10 +1,21 @@
 import { safeText } from './safe-text.js';
-import { type BoardSummary, plural, progressLabel, stageLabel } from './summarise.js';
+import {
+  type BlockedBy,
+  type BoardSummary,
+  type PullRequestRef,
+  plural,
+  progressLabel,
+  stageLabel,
+} from './summarise.js';
 
 /** After this many items a section says how many more there are, and stops. */
 const MAX_ITEMS = 5;
 const MAX_KEY = 40;
 const MAX_TITLE = 80;
+const MAX_BLOCKER_TITLE = 60;
+const MAX_REPO = 60;
+/** How many blockers, or pull requests, one line names before it counts the rest. */
+const MAX_NAMED = 2;
 const MAX_LINE = 240;
 
 export interface RenderBoardSummaryOptions {
@@ -12,11 +23,13 @@ export interface RenderBoardSummaryOptions {
 }
 
 /**
- * A short chat message for the stand-up: the headline, then at most three short sections
- * (limits, stuck, closest to done). No tables, because chat tools draw them badly or not at all.
+ * A short chat message for the stand-up: the headline, then at most five short sections (limits,
+ * blocked, stuck, closest to done, status against evidence). No tables, because chat tools draw
+ * them badly or not at all.
  *
- * Everything that came from the tracker goes through `safeText`, and every line is cut to a fixed
- * length, so the message is at most 1 + 3 x (2 + MAX_ITEMS + 1) lines however large the board is.
+ * Everything that came from the tracker or from source control goes through `safeText`, and every
+ * line is cut to a fixed length, so the message is at most 1 + 5 x (2 + MAX_ITEMS + 1) lines
+ * however large the board is.
  */
 export function renderBoardSummary(summary: BoardSummary, options: RenderBoardSummaryOptions): string {
   const markdown = options.format === 'markdown';
@@ -32,6 +45,19 @@ export function renderBoardSummary(summary: BoardSummary, options: RenderBoardSu
   // The sentences are written by this package, but the summary may have crossed a boundary since.
   const reasons = summary.startNothingNewReasons;
   section('Start nothing new', reasons.slice(0, MAX_ITEMS), reasons.length);
+
+  // A summary that crossed a boundary before these fields existed has no list: nothing to show.
+  const blocked = summary.blocked ?? [];
+  section(
+    'Blocked',
+    blocked.slice(0, MAX_ITEMS).map((slice) => {
+      const shown = slice.blockers.slice(0, MAX_NAMED).map((blocker) => inTheWay(slice.key, blocker));
+      const more = slice.blockers.length + (slice.blockersMore ?? 0) - shown.length;
+      if (more > 0) shown.push(`and ${more} more`);
+      return `${named(slice)} (${stageLabel(slice.stage)}): ${shown.join('; ')}`;
+    }),
+    blocked.length + (summary.blockedMore ?? 0),
+  );
 
   section(
     `Not updated in ${plural(summary.staleAfterDays, 'day')} or more`,
@@ -51,12 +77,45 @@ export function renderBoardSummary(summary: BoardSummary, options: RenderBoardSu
     summary.nearlyDone.length,
   );
 
+  // Absent means source control was not looked at, so there is nothing to say either way. Looked
+  // at and clear is also left unsaid here: a chat message every morning should not carry a line
+  // that says nothing. The summary itself keeps the difference.
+  const disagrees = summary.statusDisagrees ?? [];
+  section(
+    'Status disagrees with the evidence',
+    disagrees.slice(0, MAX_ITEMS).map((task) => {
+      const one = task.pullRequests.length === 1;
+      return `${safeText(task.taskKey, MAX_KEY)} is ${stageLabel(task.stage)}, but its pull request${one ? '' : 's'} ${pullRequests(task.pullRequests)} ${one ? 'is' : 'are'} merged`;
+    }),
+    disagrees.length,
+  );
+
   return lines.join('\n');
 }
 
 function named(slice: { key: string; title: string }): string {
   const title = safeText(slice.title, MAX_TITLE);
   return title ? `${safeText(slice.key, MAX_KEY)} ${title}` : safeText(slice.key, MAX_KEY);
+}
+
+/** What is in the way, and of what: the slice itself, or one of its tasks by key. */
+function inTheWay(sliceKey: string, blocker: BlockedBy): string {
+  const title = safeText(blocker.title, MAX_BLOCKER_TITLE);
+  const of = blocker.on === sliceKey ? '' : `its task ${safeText(blocker.on, MAX_KEY)}`;
+  if (blocker.key === null) {
+    // A flag with no ticket: the tracker's own words are all there is.
+    const reason = title || 'blocked, no reason given';
+    return of ? `${of}: ${reason}` : reason;
+  }
+  const ticket = title ? `${safeText(blocker.key, MAX_KEY)} ${title}` : safeText(blocker.key, MAX_KEY);
+  return of ? `${of} is blocked by ${ticket}` : `blocked by ${ticket}`;
+}
+
+function pullRequests(all: readonly PullRequestRef[]): string {
+  const names = all.slice(0, MAX_NAMED).map((pr) => `${safeText(pr.repo, MAX_REPO)} #${pr.number}`);
+  const more = all.length - names.length;
+  if (more > 0) return `${names.join(', ')} and ${more} more`;
+  return names.join(' and ');
 }
 
 const line = (text: string): string => safeText(text, MAX_LINE);
