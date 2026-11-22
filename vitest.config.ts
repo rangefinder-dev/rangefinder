@@ -20,6 +20,7 @@ export const alias = {
   '@rangefinder-dev/plan': pkg('plan'),
   '@rangefinder-dev/board-summary': pkg('board-summary'),
   '@rangefinder-dev/adapter-notifier-webhook': pkg('adapter-notifier-webhook'),
+  '@rangefinder-dev/adapter-notifier-teams': pkg('adapter-notifier-teams'),
   '@rangefinder-dev/review': pkg('review'),
   '@rangefinder-dev/compose': pkg('compose'),
   '@rangefinder-dev/server': pkg('server'),

@@ -11,6 +11,7 @@
     { "path": "packages/plan" },
     { "path": "packages/board-summary" },
     { "path": "packages/adapter-notifier-webhook" },
+    { "path": "packages/adapter-notifier-teams" },
     { "path": "packages/review" },
     { "path": "packages/testing" },
     { "path": "packages/compose" },
