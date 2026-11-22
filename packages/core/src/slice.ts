@@ -18,7 +18,8 @@ export const SliceSchema = z.object({
   intent: z.string(),
   examples: z.array(ExampleSchema),
   owningTeam: z.string().min(1).nullable(),
-  updatedAt: z.iso.datetime(),
+  /** When the tracker last recorded a change. Null when it does not say: an unknown time is not guessed. */
+  updatedAt: z.iso.datetime().nullable(),
 });
 export type Slice = z.infer<typeof SliceSchema>;
 

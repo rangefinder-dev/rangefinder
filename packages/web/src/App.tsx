@@ -1,6 +1,8 @@
+import type { Modules } from '@rangefinder-dev/core/model';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router';
 import { api } from './api';
+import { BoardPage } from './BoardPage';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
 
@@ -17,6 +19,7 @@ function NotFoundPage() {
 
 export function App() {
   const [userName, setUserName] = useState<string | null>(null);
+  const [modules, setModules] = useState<Modules | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   const firstPath = useRef(pathname);
@@ -31,7 +34,9 @@ export function App() {
     let current = true;
     api.me().then(
       (me) => {
-        if (current) setUserName(me.user.name);
+        if (!current) return;
+        setUserName(me.user.name);
+        setModules(me.modules);
       },
       () => {
         // The name is a courtesy; the page works without it.
@@ -49,6 +54,10 @@ export function App() {
           <Link to="/" className="brand">
             Rangefinder
           </Link>
+          <nav aria-label="Main" className="site-nav">
+            <Link to="/">Slices</Link>
+            {modules?.boardSummary && <Link to="/board">Walk the board</Link>}
+          </nav>
           {userName !== null && (
             <span className="user-name">
               <span className="visually-hidden">Signed in as </span>
@@ -61,6 +70,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<SlicesPage />} />
           <Route path="/slices/:key" element={<SlicePage />} />
+          <Route path="/board" element={<BoardPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </main>

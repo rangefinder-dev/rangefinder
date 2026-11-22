@@ -97,6 +97,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@rangefinder-dev/board-summary':
+        specifier: workspace:*
+        version: link:../board-summary
       '@rangefinder-dev/compose':
         specifier: workspace:*
         version: link:../compose
@@ -122,12 +125,21 @@ importers:
       '@rangefinder-dev/adapter-agent-command':
         specifier: workspace:*
         version: link:../adapter-agent-command
+      '@rangefinder-dev/adapter-identity-proxy':
+        specifier: workspace:*
+        version: link:../adapter-identity-proxy
       '@rangefinder-dev/adapter-jira':
         specifier: workspace:*
         version: link:../adapter-jira
       '@rangefinder-dev/adapter-memory':
         specifier: workspace:*
         version: link:../adapter-memory
+      '@rangefinder-dev/adapter-notifier-webhook':
+        specifier: workspace:*
+        version: link:../adapter-notifier-webhook
+      '@rangefinder-dev/board-summary':
+        specifier: workspace:*
+        version: link:../board-summary
       '@rangefinder-dev/core':
         specifier: workspace:*
         version: link:../core
@@ -167,6 +179,9 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.19)
+      '@rangefinder-dev/board-summary':
+        specifier: workspace:*
+        version: link:../board-summary
       '@rangefinder-dev/compose':
         specifier: workspace:*
         version: link:../compose
@@ -179,6 +194,9 @@ importers:
       hono:
         specifier: ^4.13.19
         version: 4.13.19
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@rangefinder-dev/adapter-memory':
         specifier: workspace:*

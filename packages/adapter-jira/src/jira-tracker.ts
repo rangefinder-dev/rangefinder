@@ -24,7 +24,6 @@ const PARENTS_PER_QUERY = 100;
 /** A whole search may take this many times the single-request timeout. */
 const SEARCH_BUDGET = 4;
 const MAX_EXPLANATION = 500;
-const UNKNOWN_TIME = '1970-01-01T00:00:00.000Z';
 
 const IssueSchema = z.object({
   key: z.string().min(1),
@@ -355,10 +354,10 @@ function jqlString(value: string): string {
 }
 
 /** Jira writes times as 2026-11-21T09:45:00.000+1100; we keep UTC. */
-function utc(value: unknown): string {
-  if (typeof value !== 'string') return UNKNOWN_TIME;
+function utc(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
   const time = new Date(value.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')).getTime();
-  return Number.isNaN(time) ? UNKNOWN_TIME : new Date(time).toISOString();
+  return Number.isNaN(time) ? null : new Date(time).toISOString();
 }
 
 function unmapped(count: number, what: 'slice' | 'task', status: string): TrackerProblem {

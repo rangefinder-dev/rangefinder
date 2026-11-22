@@ -1,4 +1,8 @@
 import { fileURLToPath } from 'node:url';
+import {
+  TrustedProxyIdentity,
+  TrustedProxyIdentityConfigSchema,
+} from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTracker, JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { expect, test } from 'vitest';
 import { assertSafeToServe, compose } from './compose.js';
@@ -73,4 +77,45 @@ test('no agent by default; a command agent when the config names one', () => {
     },
   });
   expect(withAgent.agent).not.toBeNull();
+});
+
+test('a trusted-proxy identity is built from config, and is safe on any host', () => {
+  const base = loadConfig(DEMO);
+  const config = {
+    ...base,
+    demo: false,
+    server: { host: '0.0.0.0', port: 4400 },
+    identity: TrustedProxyIdentityConfigSchema.parse({
+      kind: 'trusted-proxy',
+      header: 'x-proxy-assertion',
+      jwksUrl: 'https://proxy.example/keys',
+      issuer: 'https://proxy.example',
+      audience: 'rangefinder',
+    }),
+  };
+  expect(() => assertSafeToServe(config)).not.toThrow();
+  expect(compose(config).identity).toBeInstanceOf(TrustedProxyIdentity);
+});
+
+test('no notifier by default; a webhook notifier reads its address from the named variable', () => {
+  const base = loadConfig(DEMO);
+  expect(compose(base).notifier).toBeNull();
+  const config = {
+    ...base,
+    notifier: { kind: 'webhook' as const, urlEnv: 'CHAT_HOOK', format: 'slack' as const, timeoutMs: 1000 },
+  };
+  expect(compose(config, { CHAT_HOOK: 'https://hooks.example/abc' }).notifier).not.toBeNull();
+  expect(() => compose(config, {})).toThrow(ConfigError);
+  expect(() => compose(config, {})).toThrow(/CHAT_HOOK/);
+  expect(() => compose(config, { CHAT_HOOK: 'http://hooks.example/secret-path' })).toThrow(ConfigError);
+  try {
+    compose(config, { CHAT_HOOK: 'http://hooks.example/secret-path' });
+  } catch (error) {
+    expect(String(error)).not.toContain('secret-path');
+  }
+});
+
+test("board limits come from config, with the book's defaults", () => {
+  expect(loadConfig(DEMO).board.limits).toMatchObject({ ready: 6, 'in-build': 4, 'in-testing': 3 });
+  expect(loadConfig(DEMO).board.staleAfterDays).toBe(3);
 });

@@ -12,6 +12,7 @@ import type {
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
+import { type BoardResponse, buildBoard } from './board.js';
 import { listSliceSummaries } from './slices.js';
 
 export interface AppOptions {
@@ -109,6 +110,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       tasks: taskList.tasks,
       problems: taskList.problems,
     });
+  });
+
+  app.get('/api/board', async (c) => {
+    // A module that is switched off is simply not there.
+    if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<BoardResponse>(await buildBoard(deps));
   });
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));

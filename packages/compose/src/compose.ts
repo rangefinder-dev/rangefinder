@@ -1,7 +1,9 @@
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
+import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTracker } from '@rangefinder-dev/adapter-jira';
 import { InMemoryTracker, sampleData } from '@rangefinder-dev/adapter-memory';
-import type { AgentRuntime, Clock, Identity, Tracker } from '@rangefinder-dev/ports';
+import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
+import type { AgentRuntime, Clock, Identity, Notifier, Tracker } from '@rangefinder-dev/ports';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 
@@ -12,6 +14,8 @@ export interface Deps {
   clock: Clock;
   /** Null when no agent is configured: checks then run their rules only. */
   agent: AgentRuntime | null;
+  /** Null when nowhere is configured to post to. */
+  notifier: Notifier | null;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -25,6 +29,7 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
     config,
     tracker: makeTracker(config, env),
     agent: config.agent.kind === 'command' ? new CommandAgent(config.agent, env) : null,
+    notifier: makeNotifier(config, env),
     identity: makeIdentity(config),
     clock: { now: () => new Date() },
   };
@@ -49,10 +54,26 @@ function secret(env: Env, name: string, setting: string): string {
   return value;
 }
 
+function makeNotifier(config: RangefinderConfig, env: Env): Notifier | null {
+  if (config.notifier.kind === 'none') return null;
+  try {
+    return WebhookNotifier.fromEnv(config.notifier, env);
+  } catch (error) {
+    // The adapter's message names the variable and never the address, which is itself the secret.
+    if (error instanceof WebhookConfigError) throw new ConfigError(`${error.message} (notifier.urlEnv)`);
+    throw error;
+  }
+}
+
 function makeIdentity(config: RangefinderConfig): Identity {
   switch (config.identity.kind) {
     case 'local':
       return new LocalIdentity(config.identity.user);
+    case 'trusted-proxy':
+      // Why someone was not signed in goes to the log as a short fixed phrase; tokens never do.
+      return new TrustedProxyIdentity(config.identity, {
+        logger: { warn: (message) => console.warn(message) },
+      });
   }
 }
 

@@ -12,6 +12,7 @@ import {
 } from '@rangefinder-dev/core';
 import { expect, test, vi } from 'vitest';
 import { createApp } from './app.js';
+import { BoardResponseSchema } from './board.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
 const demoDeps = (): Deps => compose(loadConfig(DEMO));
@@ -31,7 +32,7 @@ test('healthz reports the version it was built as, so a deploy can be confirmed'
 test('me returns the local user and modules', async () => {
   const body = MeResponseSchema.parse(await (await createApp(demoDeps()).request('/api/me')).json());
   expect(body.user.name).toBe('Demo User');
-  expect(body.modules).toEqual({ plan: false, review: false, boardSummary: false });
+  expect(body.modules).toEqual({ plan: false, review: false, boardSummary: true });
 });
 
 test('slices excludes released and carries progress and feature', async () => {
@@ -289,4 +290,55 @@ test('the same problem reported for several slices is listed once', async () => 
     await (await createApp({ ...deps, tracker }).request('/api/slices')).json(),
   );
   expect(body.problems).toEqual([problem]);
+});
+
+test('the board summary is served when the module is on', async () => {
+  const deps = demoDeps();
+  const app = createApp({
+    ...deps,
+    config: { ...deps.config, modules: { ...deps.config.modules, boardSummary: true } },
+  });
+  const res = await app.request('/api/board');
+  expect(res.status).toBe(200);
+  const body = BoardResponseSchema.parse(await res.json());
+  expect(body.summary.columns.map((c) => c.stage)).toEqual([
+    'ready',
+    'in-build',
+    'in-review',
+    'handover',
+    'in-testing',
+  ]);
+  expect(body.summary.headline.length).toBeGreaterThan(10);
+  expect(body.problems).toEqual([]);
+});
+
+test('the board summary is not there when the module is off', async () => {
+  const deps = demoDeps();
+  const app = createApp({
+    ...deps,
+    config: { ...deps.config, modules: { ...deps.config.modules, boardSummary: false } },
+  });
+  const res = await app.request('/api/board');
+  expect(res.status).toBe(404);
+  expect(await res.json()).toEqual({ error: 'not_found' });
+});
+
+test('the board uses the configured clock, team and limits', async () => {
+  const deps = demoDeps();
+  const config = {
+    ...deps.config,
+    owningTeam: 'claims',
+    modules: { ...deps.config.modules, boardSummary: true },
+    board: {
+      ...deps.config.board,
+      staleAfterDays: 1,
+      limits: { ...deps.config.board.limits, 'in-build': 1 },
+    },
+  };
+  const app = createApp({ ...deps, config, clock: { now: () => new Date('2026-11-30T00:00:00.000Z') } });
+  const body = BoardResponseSchema.parse(await (await app.request('/api/board')).json());
+  expect(body.summary.asOf).toBe('2026-11-30T00:00:00.000Z');
+  expect(body.summary.stuck.map((s) => s.key)).toContain('CLAIM-1');
+  expect(body.summary.stuck.every((s) => s.key.startsWith('CLAIM'))).toBe(true);
+  expect(body.summary.columns.find((c) => c.stage === 'in-build')?.state).toBe('at');
 });

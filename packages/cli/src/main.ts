@@ -1,8 +1,15 @@
 import { parseArgs } from 'node:util';
+import { renderBoardSummary } from '@rangefinder-dev/board-summary';
 import { ConfigError, compose, loadConfig } from '@rangefinder-dev/compose';
 import type { SlicesResponse } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
-import { DEV_VERSION, listSliceSummaries, StartupError, startServer } from '@rangefinder-dev/server';
+import {
+  buildBoard,
+  DEV_VERSION,
+  listSliceSummaries,
+  StartupError,
+  startServer,
+} from '@rangefinder-dev/server';
 import { contextCommand, InputError, planCheckCommand } from './plan-commands.js';
 
 export interface Io {
@@ -17,6 +24,7 @@ Commands:
   slices                       List the slices in flight
   context <slice>              Print what to give your agent to get a plan for the slice
   plan check <slice> --file F  Check a plan against the slice. Advises; changes nothing
+  board                        Print the walk-the-board summary; --send posts it to the team's chat
   serve                        Start the web app and API
 
 Options:
@@ -25,7 +33,8 @@ Options:
   --guidance <dir>   A checked-out repo whose .rangefinder/ guidance to include. Repeatable
   --file <path>      With "plan check": the plan, or the agent's reply containing it
   --no-model         With "plan check": run the rules only
-  --json             With "slices" and "plan check": print JSON
+  --send             With "board": post the summary through the configured notifier
+  --json             With "slices", "board" and "plan check": print JSON
   --help             Show this help
   --version          Show the version`;
 
@@ -90,6 +99,27 @@ export async function run(argv: string[], io: Io): Promise<number> {
           json: values.json,
         }),
       );
+    }
+    if (command === 'board') {
+      if (rest.length > 0) return usage('board takes no arguments.');
+      const deps = demoDeps();
+      const board = await buildBoard(deps);
+      const text = `Walk the board\n${renderBoardSummary(board.summary, { format: 'text' })}`;
+      if (values.send) {
+        if (!deps.notifier)
+          throw new ConfigError(
+            'No notifier is configured: set "notifier" in the config to send the summary.',
+          );
+        await deps.notifier.send({
+          text,
+          markdown: `**Walk the board**\n${renderBoardSummary(board.summary, { format: 'markdown' })}`,
+        });
+        io.err('Sent.');
+      }
+      return emit({
+        out: [values.json ? JSON.stringify(board, null, 2) : text],
+        err: board.problems.map((p) => `Warning: ${p.message}`),
+      });
     }
     if (rest.length > 0 || (command !== 'slices' && command !== 'serve')) {
       return usage(command ? `Unknown command: ${[command, ...rest].join(' ')}` : undefined);
@@ -185,6 +215,7 @@ function parse(argv: string[]) {
       file: { type: 'string' },
       guidance: { type: 'string', multiple: true },
       'no-model': { type: 'boolean', default: false },
+      send: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
       version: { type: 'boolean', default: false },
     },

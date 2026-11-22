@@ -75,6 +75,25 @@ test('an unreachable tracker says why, so the person at the terminal can fix it'
   expect(describeUnavailable(new PortUnavailableError('tracker'))).toBe('The tracker could not be reached.');
 });
 
+test('board prints the morning summary, headline first', async () => {
+  const t = io();
+  expect(await run(['board'], t.value)).toBe(0);
+  expect(t.out.join('\n')).toMatch(/Walk the board/);
+  expect(t.out.join('\n').split('\n').length).toBeLessThan(40);
+});
+
+test('board --json prints the summary as data', async () => {
+  const t = io();
+  expect(await run(['board', '--json'], t.value)).toBe(0);
+  expect(JSON.parse(t.out.join('\n')).summary.columns).toHaveLength(5);
+});
+
+test('board --send with no notifier configured exits 1 and says what to set', async () => {
+  const t = io();
+  expect(await run(['board', '--send'], t.value)).toBe(1);
+  expect(t.err.join('\n')).toMatch(/notifier/);
+});
+
 test('slices says so when there are none', async () => {
   const path = join(mkdtempSync(join(tmpdir(), 'rf-')), 'c.json');
   writeFileSync(

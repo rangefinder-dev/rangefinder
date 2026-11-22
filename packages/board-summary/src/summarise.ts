@@ -113,7 +113,7 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
     if (NEVER_STUCK.includes(slice.stage)) continue;
     // "Updated" is the tracker's last-updated time. It is the best signal available today, and a
     // blunt one: any edit resets it (a comment, a label), so a slice can look fresh without moving.
-    const updatedMs = Date.parse(slice.updatedAt);
+    const updatedMs = slice.updatedAt === null ? Number.NaN : Date.parse(slice.updatedAt);
     // A time we cannot read is not evidence of anything, so it is not reported as stuck.
     if (Number.isNaN(updatedMs)) continue;
     // Whole days, rounded down: 2 days 23 hours is 2 days. A slice is stuck from the moment a full

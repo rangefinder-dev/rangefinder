@@ -1,13 +1,35 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "rootDir": "src", "outDir": "dist" },
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts"],
   "references": [
-    { "path": "../core" },
-    { "path": "../ports" },
-    { "path": "../adapter-memory" },
-    { "path": "../adapter-jira" },
-    { "path": "../adapter-agent-command" }
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../ports"
+    },
+    {
+      "path": "../adapter-memory"
+    },
+    {
+      "path": "../adapter-jira"
+    },
+    {
+      "path": "../adapter-agent-command"
+    },
+    {
+      "path": "../adapter-identity-proxy"
+    },
+    {
+      "path": "../adapter-notifier-webhook"
+    },
+    {
+      "path": "../board-summary"
+    }
   ]
 }
