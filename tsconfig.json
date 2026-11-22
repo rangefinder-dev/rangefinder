@@ -6,6 +6,7 @@
     { "path": "packages/adapter-memory" },
     { "path": "packages/adapter-jira" },
     { "path": "packages/adapter-agent-command" },
+    { "path": "packages/adapter-identity-proxy" },
     { "path": "packages/plan" },
     { "path": "packages/testing" },
     { "path": "packages/compose" },
