@@ -1,0 +1,173 @@
+import { renderBoardSummary } from '@rangefinder-dev/board-summary';
+import { DAYS, type Day, type Deps, type ScheduleSpec } from '@rangefinder-dev/compose';
+import type { NotifierMessage } from '@rangefinder-dev/ports';
+import { type BoardResponse, buildBoard } from './board.js';
+
+/** The summary as it is posted. One place, so the scheduled message and the command's are the same. */
+export function boardMessage(board: BoardResponse): NotifierMessage {
+  return {
+    text: `Walk the board\n${renderBoardSummary(board.summary, { format: 'text' })}`,
+    markdown: `**Walk the board**\n${renderBoardSummary(board.summary, { format: 'markdown' })}`,
+  };
+}
+
+interface Wall {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/** The date and time a clock on the wall in that zone shows at this instant. */
+function wallTime(instant: number, timeZone: string): Wall {
+  let formatter = formatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+    });
+    formatters.set(timeZone, formatter);
+  }
+  const parts: Record<string, number> = {};
+  for (const part of formatter.formatToParts(new Date(instant))) {
+    if (part.type !== 'literal') parts[part.type] = Number(part.value);
+  }
+  return {
+    year: parts.year ?? 0,
+    month: parts.month ?? 1,
+    day: parts.day ?? 1,
+    hour: parts.hour ?? 0,
+    minute: parts.minute ?? 0,
+    second: parts.second ?? 0,
+  };
+}
+
+/** How far the zone's wall clock is ahead of UTC at this instant, in milliseconds. */
+function offsetAt(instant: number, timeZone: string): number {
+  const w = wallTime(instant, timeZone);
+  return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second) - Math.floor(instant / 1000) * 1000;
+}
+
+/**
+ * The instant at which the zone's wall clock shows this date and time. A time the clocks skip maps
+ * to an instant within the hour either side of the change; a time that happens twice maps to one of
+ * the two. Either way it is one instant on that day.
+ */
+function instantOf(year: number, month: number, day: number, hour: number, minute: number, timeZone: string) {
+  const asIfUtc = Date.UTC(year, month - 1, day, hour, minute);
+  const first = asIfUtc - offsetAt(asIfUtc, timeZone);
+  const second = asIfUtc - offsetAt(first, timeZone);
+  return second;
+}
+
+/** The first moment strictly after `after` at which the schedule is due. */
+export function nextRun(after: Date, spec: ScheduleSpec): Date {
+  if (spec.days.length === 0) throw new Error('a schedule needs at least one day');
+  const [hour = 0, minute = 0] = spec.at.split(':').map(Number);
+  const today = wallTime(after.getTime(), spec.timeZone);
+  // Today, then each of the next seven days: one of them is a chosen day and lies ahead.
+  for (let ahead = 0; ahead <= 8; ahead += 1) {
+    // Normalised through UTC only to roll the month and year over; no time zone is involved here.
+    const date = new Date(Date.UTC(today.year, today.month - 1, today.day + ahead));
+    const name = DAYS[(date.getUTCDay() + 6) % 7] as Day;
+    if (!spec.days.includes(name)) continue;
+    const due = instantOf(
+      date.getUTCFullYear(),
+      date.getUTCMonth() + 1,
+      date.getUTCDate(),
+      hour,
+      minute,
+      spec.timeZone,
+    );
+    if (due > after.getTime()) return new Date(due);
+  }
+  throw new Error('no next run could be worked out');
+}
+
+/** Never one long timer: a sleeping machine or a changed clock is noticed within the hour. */
+const LONGEST_WAIT_MS = 60 * 60 * 1000;
+/** A stand-up summary this late is noise. It is skipped; tomorrow's is on time. */
+const TOO_LATE_MS = 15 * 60 * 1000;
+
+export interface ScheduleOptions {
+  log?: (line: string) => void;
+  /** Runs `fn` after `ms`; returns a way to cancel. For tests. */
+  setTimer?: (fn: () => void, ms: number) => () => void;
+}
+
+/**
+ * Posts the walk-the-board summary at the configured time, from inside the running server.
+ * Returns null when nothing is scheduled.
+ *
+ * It is sent at most once for each due time and never retried or sent late: a second or a stale
+ * morning message is worse than a missed one. Nothing is remembered across a restart, so a server
+ * that is down at the time simply misses that day. Run it in ONE instance: each instance with a
+ * schedule posts its own copy.
+ */
+export function startSchedule(deps: Deps, options: ScheduleOptions = {}): { stop(): void } | null {
+  const spec = deps.config.schedule.boardSummary;
+  const notifier = deps.notifier;
+  if (!spec || !notifier) return null;
+  const log = options.log ?? (() => undefined);
+  const setTimer =
+    options.setTimer ??
+    ((fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      // The schedule alone never keeps the process alive.
+      timer.unref();
+      return () => clearTimeout(timer);
+    });
+
+  let stopped = false;
+  let cancel: () => void = () => undefined;
+  let due = nextRun(deps.clock.now(), spec);
+
+  const post = async (): Promise<void> => {
+    try {
+      await notifier.send(boardMessage(await buildBoard(deps)));
+      log('Scheduled board summary sent.');
+    } catch (error) {
+      // The name of the failure only: an error's message can carry the address it was sent to.
+      const what = error instanceof Error ? error.name : 'error';
+      log(`Scheduled board summary could not be sent (${what}). It is not retried.`);
+    }
+  };
+
+  const arm = (): void => {
+    if (stopped) return;
+    const wait = Math.max(0, Math.min(due.getTime() - deps.clock.now().getTime(), LONGEST_WAIT_MS));
+    cancel = setTimer(() => void wake(), wait);
+  };
+
+  const wake = async (): Promise<void> => {
+    if (stopped) return;
+    const now = deps.clock.now();
+    if (now.getTime() >= due.getTime()) {
+      const late = now.getTime() - due.getTime();
+      // Move on before doing anything, so no path can send for the same time twice.
+      due = nextRun(now, spec);
+      if (late > TOO_LATE_MS) log('Scheduled board summary skipped: its time had long passed.');
+      else await post();
+    }
+    arm();
+  };
+
+  log(`Board summary scheduled: next at ${due.toISOString()}.`);
+  arm();
+  return {
+    stop() {
+      stopped = true;
+      cancel();
+    },
+  };
+}

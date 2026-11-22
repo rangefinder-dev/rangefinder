@@ -140,3 +140,36 @@ test('a team cannot be set with no tracker to ask about teams', () => {
     }),
   ).toThrow(/owningTeam/);
 });
+
+const scheduled = (over: Record<string, unknown> = {}) => ({
+  ...loadConfig(DEMO),
+  notifier: { kind: 'webhook', urlEnv: 'CHAT_WEBHOOK', format: 'slack' },
+  schedule: { boardSummary: { at: '08:45', timeZone: 'Australia/Melbourne' } },
+  ...over,
+});
+
+test('a schedule for the board summary defaults to working days', () => {
+  const config = RangefinderConfigSchema.parse(scheduled());
+  expect(config.schedule.boardSummary?.days).toEqual(['mon', 'tue', 'wed', 'thu', 'fri']);
+  expect(RangefinderConfigSchema.parse(loadConfig(DEMO)).schedule).toEqual({});
+});
+
+test('a schedule with nowhere to post, or with the board switched off, is refused', () => {
+  expect(() => RangefinderConfigSchema.parse(scheduled({ notifier: { kind: 'none' } }))).toThrow(/notifier/);
+  expect(() =>
+    RangefinderConfigSchema.parse(
+      scheduled({ modules: { plan: false, review: false, boardSummary: false } }),
+    ),
+  ).toThrow(/boardSummary/);
+});
+
+test.each([
+  { at: '8:45', timeZone: 'Australia/Melbourne' },
+  { at: '24:00', timeZone: 'Australia/Melbourne' },
+  { at: '08:45', timeZone: 'Mars/Olympus' },
+  { at: '08:45', timeZone: 'Australia/Melbourne', days: [] },
+  { at: '08:45', timeZone: 'Australia/Melbourne', days: ['someday'] },
+  { at: '08:45' },
+])('a schedule that could never run is refused: %j', (boardSummary) => {
+  expect(() => RangefinderConfigSchema.parse(scheduled({ schedule: { boardSummary } }))).toThrow();
+});

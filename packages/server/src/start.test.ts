@@ -38,3 +38,34 @@ test('a port already in use fails with one plain line naming the port', async ()
     await first.close();
   }
 });
+
+test('a configured schedule starts with the server, says when it will next run, and stops with it', async () => {
+  const base = loadConfig(DEMO);
+  const logged: string[] = [];
+  const server = await startServer(
+    {
+      ...base,
+      server: { host: '127.0.0.1', port: 0 },
+      notifier: { kind: 'webhook', urlEnv: 'CHAT_WEBHOOK', format: 'slack', timeoutMs: 10_000 },
+      schedule: { boardSummary: { at: '08:45', days: ['mon'], timeZone: 'Australia/Melbourne' } },
+    },
+    { env: { CHAT_WEBHOOK: 'https://hooks.example/abc' }, log: (line) => logged.push(line) },
+  );
+  try {
+    expect(logged.join('\n')).toMatch(/Board summary scheduled: next at \d{4}-\d\d-\d\dT/);
+    expect(logged.join('\n')).not.toContain('hooks.example');
+  } finally {
+    await server.close();
+  }
+});
+
+test('without a schedule nothing is said about one', async () => {
+  const base = loadConfig(DEMO);
+  const logged: string[] = [];
+  const server = await startServer(
+    { ...base, server: { host: '127.0.0.1', port: 0 } },
+    { log: (line) => logged.push(line) },
+  );
+  await server.close();
+  expect(logged).toEqual([]);
+});

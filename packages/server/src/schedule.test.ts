@@ -1,0 +1,174 @@
+import { fileURLToPath } from 'node:url';
+import type { InMemoryTracker } from '@rangefinder-dev/adapter-memory';
+import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
+import type { NotifierMessage } from '@rangefinder-dev/ports';
+import { describe, expect, test } from 'vitest';
+import { nextRun, startSchedule } from './schedule.js';
+
+const weekdays = ['mon', 'tue', 'wed', 'thu', 'fri'] as const;
+const all = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+const melbourne = { at: '08:45', days: [...weekdays], timeZone: 'Australia/Melbourne' };
+const newYork = { at: '08:45', days: [...weekdays], timeZone: 'America/New_York' };
+const next = (iso: string, spec: Parameters<typeof nextRun>[1]) => nextRun(new Date(iso), spec).toISOString();
+
+describe('when the next run is', () => {
+  test('later the same day, in the zone asked for', () => {
+    // Monday 23 November 2026, 07:00 in Melbourne (UTC+11).
+    expect(next('2026-11-22T20:00:00Z', melbourne)).toBe('2026-11-22T21:45:00.000Z');
+  });
+
+  test('the next day once the time has come, never the same minute again', () => {
+    expect(next('2026-11-22T21:45:00Z', melbourne)).toBe('2026-11-23T21:45:00.000Z');
+    expect(next('2026-11-22T21:44:59Z', melbourne)).toBe('2026-11-22T21:45:00.000Z');
+  });
+
+  test('Monday, after Friday', () => {
+    // Friday 27 November 2026, 09:00 in Melbourne.
+    expect(next('2026-11-26T22:00:00Z', melbourne)).toBe('2026-11-29T21:45:00.000Z');
+  });
+
+  test('at the same clock time on both sides of a daylight saving change', () => {
+    // New York moves its clocks forward on Sunday 8 March 2026.
+    expect(next('2026-03-06T00:00:00Z', newYork)).toBe('2026-03-06T13:45:00.000Z');
+    expect(next('2026-03-07T00:00:00Z', newYork)).toBe('2026-03-09T12:45:00.000Z');
+  });
+
+  test('once on a day whose clock time does not exist, and once on a day it happens twice', () => {
+    const early = { at: '02:30', days: [...all], timeZone: 'America/New_York' };
+    // 02:30 does not exist on 8 March: it still runs once that day, then at 02:30 the day after.
+    const gap = nextRun(new Date('2026-03-08T05:00:00Z'), early);
+    expect(gap.toISOString().slice(0, 10)).toBe('2026-03-08');
+    expect(nextRun(gap, early).toISOString()).toBe('2026-03-09T06:30:00.000Z');
+    // 01:30 happens twice on 1 November: it runs once.
+    const twice = { ...early, at: '01:30' };
+    const first = nextRun(new Date('2026-11-01T04:00:00Z'), twice);
+    expect(first.toISOString().slice(0, 10)).toBe('2026-11-01');
+    expect(nextRun(first, twice).toISOString().slice(0, 10)).toBe('2026-11-02');
+  });
+
+  test('a day with no days chosen never comes: that is refused, not looped on', () => {
+    expect(() => nextRun(new Date(), { ...melbourne, days: [] })).toThrow();
+  });
+});
+
+const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+
+/** A clock and timers the test moves by hand. */
+function world(startIso: string) {
+  let now = new Date(startIso).getTime();
+  let timers: Array<{ at: number; fn: () => void }> = [];
+  const sent: NotifierMessage[] = [];
+  const logged: string[] = [];
+  const deps: Deps = compose(loadConfig(DEMO));
+  deps.clock = { now: () => new Date(now) };
+  deps.notifier = { send: async (message) => void sent.push(message) };
+  deps.config = { ...deps.config, schedule: { boardSummary: melbourne } };
+  const options = {
+    log: (line: string) => void logged.push(line),
+    setTimer: (fn: () => void, ms: number) => {
+      const timer = { at: now + ms, fn };
+      timers.push(timer);
+      return () => {
+        timers = timers.filter((t) => t !== timer);
+      };
+    },
+  };
+  /** Moves time forward, running each timer as its moment comes and letting its work finish. */
+  async function advanceTo(iso: string) {
+    const until = new Date(iso).getTime();
+    for (;;) {
+      const due = timers.filter((t) => t.at <= until).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      timers = timers.filter((t) => t !== due);
+      now = Math.max(now, due.at);
+      due.fn();
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    now = until;
+  }
+  const jump = (iso: string) => {
+    now = new Date(iso).getTime();
+  };
+  return { deps, sent, logged, options, advanceTo, jump, timers: () => timers };
+}
+
+describe('the schedule', () => {
+  test('does nothing when no schedule is configured', () => {
+    const w = world('2026-11-22T20:00:00Z');
+    w.deps.config = { ...w.deps.config, schedule: {} };
+    expect(startSchedule(w.deps, w.options)).toBeNull();
+    expect(w.timers()).toEqual([]);
+  });
+
+  test('posts the summary at the time, once, and again the next working day', async () => {
+    const w = world('2026-11-22T20:00:00Z');
+    startSchedule(w.deps, w.options);
+    await w.advanceTo('2026-11-22T21:44:00Z');
+    expect(w.sent).toEqual([]);
+    await w.advanceTo('2026-11-22T21:46:00Z');
+    expect(w.sent).toHaveLength(1);
+    expect(w.sent[0]?.text).toContain('Walk the board');
+    await w.advanceTo('2026-11-23T21:44:00Z');
+    expect(w.sent).toHaveLength(1);
+    await w.advanceTo('2026-11-23T21:46:00Z');
+    expect(w.sent).toHaveLength(2);
+  });
+
+  test('never waits on one long timer: it wakes at least hourly and checks the clock', async () => {
+    const w = world('2026-11-20T22:00:00Z'); // Saturday morning in Melbourne
+    startSchedule(w.deps, w.options);
+    expect(w.timers()[0]?.at).toBeLessThanOrEqual(new Date('2026-11-20T23:00:00Z').getTime());
+    await w.advanceTo('2026-11-22T21:46:00Z');
+    expect(w.sent).toHaveLength(1);
+  });
+
+  test('a failure is logged without the address, and the next day still runs', async () => {
+    const w = world('2026-11-22T20:00:00Z');
+    let fail = true;
+    w.deps.notifier = {
+      send: async (message) => {
+        if (fail) throw new Error('https://hooks.example/secret-address refused');
+        w.sent.push(message);
+      },
+    };
+    startSchedule(w.deps, w.options);
+    await w.advanceTo('2026-11-22T21:46:00Z');
+    expect(w.sent).toEqual([]);
+    expect(w.logged.join('\n')).toMatch(/could not be sent/);
+    expect(w.logged.join('\n')).not.toContain('secret-address');
+    fail = false;
+    await w.advanceTo('2026-11-23T21:46:00Z');
+    expect(w.sent).toHaveLength(1);
+  });
+
+  test('the tracker being down is logged and nothing is posted', async () => {
+    const w = world('2026-11-22T20:00:00Z');
+    startSchedule(w.deps, w.options);
+    await w.advanceTo('2026-11-22T21:44:00Z');
+    (w.deps.tracker as InMemoryTracker).failNextCall();
+    await w.advanceTo('2026-11-22T21:46:00Z');
+    expect(w.sent).toEqual([]);
+    expect(w.logged.join('\n')).toMatch(/could not be sent/);
+  });
+
+  test('a summary that would arrive long after its time is skipped, not sent late', async () => {
+    const w = world('2026-11-22T20:00:00Z');
+    startSchedule(w.deps, w.options);
+    // The machine was asleep: when the timer finally runs, the stand-up was hours ago.
+    w.jump('2026-11-23T02:00:00Z');
+    await w.advanceTo('2026-11-23T02:01:00Z');
+    expect(w.sent).toEqual([]);
+    expect(w.logged.join('\n')).toMatch(/skipped/);
+    await w.advanceTo('2026-11-23T21:46:00Z');
+    expect(w.sent).toHaveLength(1);
+  });
+
+  test('stopping it cancels what was pending', async () => {
+    const w = world('2026-11-22T20:00:00Z');
+    startSchedule(w.deps, w.options)?.stop();
+    expect(w.timers()).toEqual([]);
+    await w.advanceTo('2026-11-24T00:00:00Z');
+    expect(w.sent).toEqual([]);
+  });
+});
