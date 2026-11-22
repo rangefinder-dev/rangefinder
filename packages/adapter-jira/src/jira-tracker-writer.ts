@@ -16,9 +16,12 @@ import {
   taskTitle,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
-import { adfToText, textToAdf } from './adf.js';
+import { textToAdf } from './adf.js';
 import { JiraConfigError, type JiraCredentials, type JiraTrackerConfig } from './config.js';
-import { describeFailure, readJson } from './http.js';
+import { describeFailure, parseAnswer as parse, readJson } from './http.js';
+import { accountOf, COMMENT_ID, findOwnNote, noteMarkerLine } from './notes.js';
+
+export { noteMarkerLine } from './notes.js';
 
 /*
  * The request and response shapes in this file are written from memory of Jira Cloud's REST API v3.
@@ -27,19 +30,11 @@ import { describeFailure, readJson } from './http.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
 const KEY = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/;
-/** A comment id is a number. It is checked before it is placed in an address. */
-const COMMENT_ID = /^\d{1,20}$/;
-const COMMENT_PAGE_SIZE = 100;
 /** Jira's page limit is far below this; anything larger is not a response we should try to hold. */
 const MAX_PAGE = 5000;
-/** 5,000 comments on one ticket. Past that we stop looking and say so, so a second note is never added by mistake. */
-const MAX_COMMENT_PAGES = 50;
 const SEARCH_PAGE_SIZE = 100;
 const MAX_SEARCH_PAGES = 20;
 const MAX_EXPLANATION = 500;
-
-/** The last line of a note. Plain words, so it is harmless to a reader and can be found again. */
-export const noteMarkerLine = (marker: string): string => `rangefinder:${marker}`;
 
 const IssueSchema = z.object({
   key: z.string().min(1),
@@ -50,22 +45,9 @@ const SearchPageSchema = z.object({
   nextPageToken: z.string().min(1).optional(),
   isLast: z.boolean().optional(),
 });
-const CommentPageSchema = z.object({
-  comments: z
-    .array(
-      z.object({
-        id: z.string().regex(COMMENT_ID),
-        body: z.unknown(),
-        author: z.object({ accountId: z.string().optional() }).optional(),
-      }),
-    )
-    .max(MAX_PAGE),
-  total: z.number().int().min(0).optional(),
-});
 /** How many of a slice's sub-tasks are read one by one when search has not shown them. */
 const MAX_SUBTASKS_READ = 200;
 const SUBTASKS_AT_A_TIME = 5;
-const MyselfSchema = z.object({ accountId: z.string().min(1).max(200) });
 const WrittenCommentSchema = z.object({ id: z.string().regex(COMMENT_ID) });
 const CreatedIssueSchema = z.object({ key: z.string().regex(KEY) });
 
@@ -124,7 +106,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     if (!key || !(await this.#isSlice(key))) return null;
 
     const comments = `/rest/api/3/issue/${encodeURIComponent(key)}/comment`;
-    const found = await this.#findNote(comments, marker);
+    const found = await this.#findNote(key, marker);
     if (found === 'gone') return null;
     // A blank line, then the marker: the note reads as written, and the marker is its last line.
     // Then who it was recorded for, and the marker last of all.
@@ -296,10 +278,7 @@ export class JiraTrackerWriter implements TrackerWriter {
 
   /** The account these credentials act as. Asked once: it is how our own notes are told from anyone else's. */
   async #account(): Promise<string> {
-    this.#accountId ??= parse(
-      MyselfSchema,
-      await this.#request('GET', '/rest/api/3/myself', undefined),
-    ).accountId;
+    this.#accountId ??= accountOf(await this.#request('GET', '/rest/api/3/myself', undefined));
     return this.#accountId;
   }
 
@@ -307,34 +286,16 @@ export class JiraTrackerWriter implements TrackerWriter {
    * The id of the oldest comment of our own whose last line is our marker, null when there is none, or 'gone'
    * when the issue went away while we looked.
    */
-  async #findNote(comments: string, marker: string): Promise<string | null | 'gone'> {
-    const wanted = noteMarkerLine(marker);
+  async #findNote(key: string, marker: string): Promise<string | null | 'gone'> {
     const account = await this.#account();
-    let startAt = 0;
-    for (let page = 0; page < MAX_COMMENT_PAGES; page += 1) {
-      const body = await this.#request(
-        'GET',
-        `${comments}?startAt=${startAt}&maxResults=${COMMENT_PAGE_SIZE}&orderBy=created`,
-        undefined,
-        true,
-      );
-      if (body === null) return 'gone';
-      const result = parse(CommentPageSchema, body);
-      for (const comment of result.comments) {
-        // Other people's comments are untrusted: read as words only, and a strange one is simply not ours.
-        // Both conditions, always: the marker alone is text anybody can type, and their comment is not ours to replace.
-        if (comment.author?.accountId !== account) continue;
-        if (adfToText(comment.body).split('\n').at(-1) === wanted) return comment.id;
-      }
-      startAt += result.comments.length;
-      if (result.comments.length === 0 || (result.total !== undefined && startAt >= result.total))
-        return null;
-    }
-    // Adding a note now could leave two with one marker. Better to say we could not look.
-    throw new PortUnavailableError(
-      'tracker',
-      new Error('the Jira issue has more comments than can be looked through'),
+    // Past the bound this throws: adding a note now could leave two with one marker.
+    const found = await findOwnNote(
+      (path) => this.#request('GET', path, undefined, true),
+      key,
+      marker,
+      account,
     );
+    return found === null || found === 'gone' ? found : found.id;
   }
 
   /** The tasks already under the slice for these refs: ref to key, the lowest key when Jira holds more than one. */
@@ -400,17 +361,6 @@ export class JiraTrackerWriter implements TrackerWriter {
     }
     return await readJson(response);
   }
-}
-
-function parse<T>(schema: z.ZodType<T>, body: unknown): T {
-  const result = schema.safeParse(body);
-  if (!result.success) {
-    throw new PortUnavailableError(
-      'tracker',
-      new Error('Jira answered in a shape this adapter does not understand'),
-    );
-  }
-  return result.data;
 }
 
 /** Jira's own words for a refused request: its general messages, and what it said about each field. */

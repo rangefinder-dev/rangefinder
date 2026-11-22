@@ -18,6 +18,7 @@ trackerWriterContract('InMemoryTrackerWriter', async (seed) => {
         by: attribution.match(/on behalf of (.*)\.$/)?.[1] ?? null,
       })),
     failNext: () => writer.failNextCall(),
+    failNextRead: () => tracker.failNextCall(),
   };
 });
 

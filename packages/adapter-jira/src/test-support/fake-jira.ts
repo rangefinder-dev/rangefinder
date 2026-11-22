@@ -78,8 +78,11 @@ export interface FakeJira {
   failNext(with_: number | 'network', body?: unknown): void;
   /** The comments on an issue, oldest first: the live objects, so a test can see exactly what was stored. */
   comments(issueKey: string): JiraComment[];
-  /** Puts a comment on an issue as some other person would, with any body at all. Returns its id. */
-  addComment(issueKey: string, body: unknown): string;
+  /**
+   * Puts a comment on an issue with any body at all, as some other person would, or as the account
+   * named (FAKE_ACCOUNT for a comment of our own). Returns its id.
+   */
+  addComment(issueKey: string, body: unknown, author?: string): string;
   /** An issue as stored, or undefined. */
   issue(key: string): JiraIssue | undefined;
 }

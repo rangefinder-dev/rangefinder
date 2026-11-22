@@ -9,17 +9,20 @@ import {
   type TrackerProblem,
 } from '@rangefinder-dev/core';
 import {
+  NoteMarkerSchema,
   PortUnavailableError,
   type SliceList,
   type SliceQuery,
   type TaskList,
   type Tracker,
+  type TrackerNote,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { adfToText } from './adf.js';
 import type { JiraCredentials, JiraTrackerConfig } from './config.js';
 import { splitDescription } from './examples.js';
-import { describeFailure, readJson } from './http.js';
+import { describeFailure, parseAnswer as parse, readJson } from './http.js';
+import { accountOf, findOwnNote, readNote } from './notes.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
 const KEY = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/;
@@ -55,7 +58,10 @@ export interface JiraTrackerOptions {
   fetch?: typeof fetch;
 }
 
-/** Reads one Jira Cloud project as features, slices and tasks. It never writes, and never looks outside that project. */
+/**
+ * Reads one Jira Cloud project as features, slices and tasks, and Rangefinder's own notes on a slice.
+ * It never writes, and never looks outside that project.
+ */
 export class JiraTracker implements Tracker {
   readonly #config: JiraTrackerConfig;
   readonly #fetch: typeof fetch;
@@ -188,6 +194,35 @@ export class JiraTracker implements Tracker {
       });
     }
     return { tasks, problems };
+  }
+
+  /**
+   * Rangefinder's own note on the slice: the oldest comment written by the account these credentials
+   * act as whose last line is the marker line. Two GET requests and no other: which account we are
+   * (asked once), and the issue's comments. These shapes are from memory of Jira Cloud's REST API v3
+   * and have not been checked against a real site.
+   */
+  async getNote(sliceKey: string, marker: string): Promise<TrackerNote | null> {
+    const wanted = NoteMarkerSchema.parse(marker);
+    const key = this.#ownKey(sliceKey);
+    if (!key) return null;
+    const account = await this.#account();
+    const found = await findOwnNote(
+      (path) => this.#request('GET', path, undefined, true),
+      key,
+      wanted,
+      account,
+    );
+    // No issue type is asked for: only the writer puts our notes anywhere, and it writes them on slices alone.
+    return found === null || found === 'gone' ? null : readNote(found.body, wanted);
+  }
+
+  #accountId: string | undefined;
+
+  /** The account these credentials act as. Asked once: it is how our own notes are told from anyone else's. */
+  async #account(): Promise<string> {
+    this.#accountId ??= accountOf(await this.#request('GET', '/rest/api/3/myself', undefined));
+    return this.#accountId;
   }
 
   /** The key in Jira's own letter case, or null when it is not an issue of the configured project. */
@@ -383,17 +418,6 @@ const compareKeys = (a: string, b: string): number => a.localeCompare(b, 'en', {
 function updatedMs(issue: Issue): number {
   const at = utc(issue.fields.updated);
   return at === null ? 0 : Date.parse(at);
-}
-
-function parse<T>(schema: z.ZodType<T>, body: unknown): T {
-  const result = schema.safeParse(body);
-  if (!result.success) {
-    throw new PortUnavailableError(
-      'tracker',
-      new Error('Jira answered in a shape this adapter does not understand'),
-    );
-  }
-  return result.data;
 }
 
 async function explain(response: Response): Promise<string> {

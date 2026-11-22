@@ -23,8 +23,10 @@ export interface MemoryStore {
  */
 const stores = new WeakMap<object, MemoryStore>();
 
-export function shareStore(tracker: object, seed: TrackerSeed): void {
-  stores.set(tracker, { seed, notes: [], refs: new Map() });
+export function shareStore(tracker: object, seed: TrackerSeed): MemoryStore {
+  const store: MemoryStore = { seed, notes: [], refs: new Map() };
+  stores.set(tracker, store);
+  return store;
 }
 
 export function storeOf(tracker: object): MemoryStore | undefined {
