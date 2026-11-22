@@ -16,8 +16,14 @@ export default defineConfig({
     projects: [
       {
         resolve: { alias },
-        test: { name: 'node', environment: 'node', include: ['packages/*/src/**/*.test.ts'] },
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: ['packages/*/src/**/*.test.ts'],
+          exclude: ['packages/web/**'],
+        },
       },
+      'packages/web/vitest.config.ts',
     ],
   },
 });

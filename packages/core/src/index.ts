@@ -1,4 +1,3 @@
-export * from './example.js';
+export * from './example-hash.js';
+export * from './model.js';
 export * from './progress.js';
-export * from './slice.js';
-export * from './stage.js';

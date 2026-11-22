@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { exampleHash, makeExample } from './example.js';
+import { exampleHash, makeExample } from './example-hash.js';
 
 test('hash is 12 hex chars and stable', () => {
   const h = exampleHash('a policy holder', 'they claim one item', 'the claim is recorded');

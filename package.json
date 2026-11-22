@@ -7,7 +7,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && pnpm --filter @rangefinder-dev/web build",
     "test": "vitest run",
     "lint": "biome check .",
     "format": "biome check --write ."
