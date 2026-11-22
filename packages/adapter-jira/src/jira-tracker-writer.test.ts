@@ -126,6 +126,7 @@ describe('what it may ask of Jira', () => {
     /^PUT \/rest\/api\/3\/issue\/CLAIM-\d+\/comment\/\d+$/,
     /^POST \/rest\/api\/3\/search\/jql$/,
     /^POST \/rest\/api\/3\/issue$/,
+    /^GET \/rest\/api\/3\/myself$/,
   ];
 
   test('across every kind of write, only the listed methods and addresses are ever requested', async () => {
@@ -292,13 +293,24 @@ describe('notes among other comments', () => {
     expect(jira.comments(SLICE)).toHaveLength(5);
   });
 
-  test('when two comments carry the marker, the oldest is replaced and the other left alone', async () => {
+  test('a comment by someone else that carries the marker is never replaced: the marker is text anybody can type', async () => {
     const { jira, writer } = make();
-    const first = jira.addComment(SLICE, doc('old', 'rangefinder:plan-check'));
-    jira.addComment(SLICE, doc('newer', 'rangefinder:plan-check'));
-    await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'fresh' });
-    expect(jira.calls.at(-1)?.path).toBe(`/rest/api/3/issue/CLAIM-1/comment/${first}`);
-    expect(notesOf(jira, SLICE).map((n) => n.text)).toEqual(['fresh', 'newer']);
+    jira.addComment(SLICE, doc('my own notes', 'rangefinder:plan-check'));
+    const before = JSON.stringify(jira.comments(SLICE));
+    expect((await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'ours' }))?.created).toBe(true);
+    expect((await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'ours again' }))?.created).toBe(
+      false,
+    );
+    expect(jira.comments(SLICE)).toHaveLength(2);
+    expect(JSON.stringify(jira.comments(SLICE).slice(0, 1))).toBe(before);
+    expect(notesOf(jira, SLICE).map((n) => n.text)).toEqual(['my own notes', 'ours again']);
+  });
+
+  test('the account is asked about once, however many notes are written', async () => {
+    const { jira, writer } = make();
+    await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'one' });
+    await writer.upsertNote(SLICE, { marker: 'plan-approval', text: 'two' });
+    expect(jira.calls.filter((c) => c.path === '/rest/api/3/myself')).toHaveLength(1);
   });
 
   test('strange comment bodies neither crash it nor count as ours', async () => {

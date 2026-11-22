@@ -73,12 +73,12 @@ The account now needs more than read access: permission to add comments, to edit
 Things to know:
 
 - **Do not remove the `rf-task-` labels.** They are the only record of which task was made for which plan task. Without one, the next run creates that task again.
-- **Any comment on the story whose last line is the marker line is treated as the note** and its body replaced, whoever wrote it. Rangefinder does not check the author.
+- **Only Rangefinder's own note is ever replaced.** A comment counts as the note when its last line is the marker line and it was written by the account Rangefinder uses. Someone else's comment is never touched, whatever it contains.
 - **Only the configured project,** and only issues of the slice type, are written to. Anything else is treated as not found and Jira is not asked.
 - **If Jira fails part of the way through creating tasks,** the ones made stay, and the next run creates only the rest.
 - A story with more than 5,000 comments cannot be given a note: Rangefinder stops looking and says so, so that it never adds a second one by mistake.
 
-The requests it makes, and no others: read the issue's type; list, add and edit comments on the issue; search; create an issue.
+The requests it makes, and no others: ask which account it is; read the issue's type; list, add and edit comments on the issue; search; create an issue.
 
 ## Not yet proved
 

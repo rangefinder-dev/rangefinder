@@ -188,13 +188,19 @@ function commentProblem(body: unknown): string | null {
   return adfProblem((body as { body: unknown }).body);
 }
 
+/** The account the fake treats every request as coming from. */
+export const FAKE_ACCOUNT = 'rangefinder-account';
+
 export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): FakeJira {
   const issues = [...seedToIssues(seed), ...(options.extraIssues ?? [])];
   const pageSize = options.pageSize ?? 2;
   const comments = new Map<string, JiraComment[]>();
   let nextCommentId = 10_001;
-  const addComment = (issueKey: string, body: unknown): string => {
+  /** Who wrote each comment. Kept apart from the comment so that `comments()` shows only what was stored. */
+  const authors = new Map<string, string>();
+  const addComment = (issueKey: string, body: unknown, author = 'someone-else'): string => {
     const id = String(nextCommentId++);
+    authors.set(id, author);
     comments.set(issueKey, [...(comments.get(issueKey) ?? []), { id, body }]);
     return id;
   };
@@ -250,6 +256,9 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
      * The write endpoints. Like the adapter that calls them, these shapes are written from memory of
      * Jira Cloud's REST API v3 and are NOT verified against a real Jira site.
      */
+    if (method === 'GET' && url.pathname === '/rest/api/3/myself') {
+      return json(200, { accountId: FAKE_ACCOUNT, displayName: 'Rangefinder' });
+    }
     const commentList = url.pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)\/comment$/);
     if (commentList) {
       const key = decodeURIComponent(commentList[1] ?? '');
@@ -268,13 +277,13 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           total: all.length,
           comments: all
             .slice(startAt, startAt + size)
-            .map((c) => ({ ...c, author: { accountId: 'someone' } })),
+            .map((c) => ({ ...c, author: { accountId: authors.get(c.id) ?? 'someone-else' } })),
         });
       }
       if (method === 'POST') {
         const refused = commentProblem(body);
         if (refused) return json(400, { errorMessages: [refused] });
-        const id = addComment(key, body.body);
+        const id = addComment(key, body.body, FAKE_ACCOUNT);
         return json(201, { id, body: body.body });
       }
     }

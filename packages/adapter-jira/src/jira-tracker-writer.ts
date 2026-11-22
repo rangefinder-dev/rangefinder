@@ -47,9 +47,18 @@ const SearchPageSchema = z.object({
   isLast: z.boolean().optional(),
 });
 const CommentPageSchema = z.object({
-  comments: z.array(z.object({ id: z.string().regex(COMMENT_ID), body: z.unknown() })).max(MAX_PAGE),
+  comments: z
+    .array(
+      z.object({
+        id: z.string().regex(COMMENT_ID),
+        body: z.unknown(),
+        author: z.object({ accountId: z.string().optional() }).optional(),
+      }),
+    )
+    .max(MAX_PAGE),
   total: z.number().int().min(0).optional(),
 });
+const MyselfSchema = z.object({ accountId: z.string().min(1).max(200) });
 const WrittenCommentSchema = z.object({ id: z.string().regex(COMMENT_ID) });
 const CreatedIssueSchema = z.object({ key: z.string().regex(KEY) });
 
@@ -97,6 +106,8 @@ export class JiraTrackerWriter implements TrackerWriter {
     this.#fetch = options.fetch ?? fetch;
     this.#authorization = `Basic ${Buffer.from(`${credentials.email}:${credentials.token}`).toString('base64')}`;
   }
+
+  #accountId: string | undefined;
 
   async upsertNote(sliceKey: string, input: NoteInput): Promise<NoteResult | null> {
     const { marker, text } = NoteInputSchema.parse(input);
@@ -183,12 +194,22 @@ export class JiraTrackerWriter implements TrackerWriter {
     return typeof type === 'string' && same(type, this.#config.issueTypes.slice);
   }
 
+  /** The account these credentials act as. Asked once: it is how our own notes are told from anyone else's. */
+  async #account(): Promise<string> {
+    this.#accountId ??= parse(
+      MyselfSchema,
+      await this.#request('GET', '/rest/api/3/myself', undefined),
+    ).accountId;
+    return this.#accountId;
+  }
+
   /**
-   * The id of the oldest comment whose last line is our marker, null when there is none, or 'gone'
+   * The id of the oldest comment of our own whose last line is our marker, null when there is none, or 'gone'
    * when the issue went away while we looked.
    */
   async #findNote(comments: string, marker: string): Promise<string | null | 'gone'> {
     const wanted = noteMarkerLine(marker);
+    const account = await this.#account();
     let startAt = 0;
     for (let page = 0; page < MAX_COMMENT_PAGES; page += 1) {
       const body = await this.#request(
@@ -201,6 +222,8 @@ export class JiraTrackerWriter implements TrackerWriter {
       const result = parse(CommentPageSchema, body);
       for (const comment of result.comments) {
         // Other people's comments are untrusted: read as words only, and a strange one is simply not ours.
+        // Both conditions, always: the marker alone is text anybody can type, and their comment is not ours to replace.
+        if (comment.author?.accountId !== account) continue;
         if (adfToText(comment.body).split('\n').at(-1) === wanted) return comment.id;
       }
       startAt += result.comments.length;
