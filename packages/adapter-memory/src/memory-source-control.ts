@@ -1,0 +1,483 @@
+import {
+  type ChangedFile,
+  type ChangedFileList,
+  type Comment,
+  commentableLines,
+  type Diff,
+  type DirectoryEntry,
+  hasMarker,
+  inlineCommentBody,
+  isPullNumber,
+  isRef,
+  isRepo,
+  isSafePath,
+  isSameInlineComment,
+  MAX_REVIEW_COMMENTS,
+  PortUnavailableError,
+  type PullRequest,
+  type PullRequestMatchList,
+  type PullRequestQuery,
+  PullRequestQuerySchema,
+  pullRequestMentions,
+  type ReviewInput,
+  ReviewInputSchema,
+  type ReviewResult,
+  reviewBody,
+  type SkippedComment,
+  type SourceControl,
+  type SummaryCommentInput,
+  SummaryCommentInputSchema,
+  type SummaryCommentResult,
+  summaryCommentBody,
+  type TextFile,
+} from '@rangefinder-dev/ports';
+
+export type SeedComment = Omit<Comment, 'own'>;
+
+export interface SeedChangedFile extends ChangedFile {
+  /** The file's hunks, as in a unified diff. Absent for a binary file. */
+  patch?: string;
+}
+
+export interface SeedPullRequest extends PullRequest {
+  files: SeedChangedFile[];
+  issueComments: SeedComment[];
+  reviewComments: SeedComment[];
+}
+
+export interface SeedRepo {
+  repo: string;
+  defaultBranch: string;
+  /** Path to text. The same files are seen at every ref the repo knows: enough for a demo and for tests. */
+  files: Record<string, string>;
+  pullRequests: SeedPullRequest[];
+}
+
+export interface SourceControlSeed {
+  /** The account the adapter writes as. Comments by this author are its own. */
+  account: string;
+  repos: SeedRepo[];
+}
+
+/** The refs a seeded repo knows: its default branch, and each pull request's branches and head commit. */
+export function seedRefs(repo: SeedRepo): Set<string> {
+  return new Set([
+    repo.defaultBranch,
+    ...repo.pullRequests.flatMap((pr) => [pr.baseRef, pr.headRef, pr.headSha]),
+  ]);
+}
+
+/** The unified diff a seeded pull request amounts to. */
+export function seedDiff(files: readonly SeedChangedFile[]): string {
+  return files
+    .map((file) => {
+      const before = file.status === 'added' ? '/dev/null' : `a/${file.previousPath ?? file.path}`;
+      const after = file.status === 'removed' ? '/dev/null' : `b/${file.path}`;
+      const head = `diff --git a/${file.previousPath ?? file.path} b/${file.path}\n`;
+      return file.patch === undefined
+        ? `${head}Binary files differ\n`
+        : `${head}--- ${before}\n+++ ${after}\n${file.patch}\n`;
+    })
+    .join('');
+}
+
+/** The entries directly under `path` ('' for the root), in name order, or null when nothing is there. */
+export function seedDirectory(files: Record<string, string>, path: string): DirectoryEntry[] | null {
+  const prefix = path === '' ? '' : `${path}/`;
+  const entries = new Map<string, DirectoryEntry['type']>();
+  for (const file of Object.keys(files)) {
+    if (!file.startsWith(prefix)) continue;
+    const [name = '', ...deeper] = file.slice(prefix.length).split('/');
+    entries.set(name, deeper.length > 0 ? 'dir' : 'file');
+  }
+  if (entries.size === 0) return null;
+  return [...entries]
+    .map(([name, type]) => ({ name, type }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** A review as it was written. There is only one kind. */
+export interface RecordedReview {
+  repo: string;
+  number: number;
+  event: 'COMMENT';
+  headSha: string;
+  body: string;
+  comments: Array<{ path: string; line: number; body: string }>;
+}
+
+export interface InMemorySourceControlOptions {
+  now?: () => Date;
+}
+
+/** Source control held in memory, for tests and for the demo. It keeps what is written to it. */
+export class InMemorySourceControl implements SourceControl {
+  readonly #seed: SourceControlSeed;
+  readonly #now: () => Date;
+  readonly #reviews: RecordedReview[] = [];
+  #nextId: number;
+  #failNext = false;
+
+  constructor(seed: SourceControlSeed, options: InMemorySourceControlOptions = {}) {
+    this.#seed = structuredClone(seed);
+    this.#now = options.now ?? (() => new Date());
+    const ids = this.#seed.repos
+      .flatMap((r) => r.pullRequests)
+      .flatMap((pr) => [...pr.issueComments, ...pr.reviewComments])
+      .map((c) => Number(c.id))
+      .filter(Number.isSafeInteger);
+    this.#nextId = Math.max(9000, ...ids) + 1;
+  }
+
+  /** The next call rejects with PortUnavailableError, as real source control would during an outage. */
+  failNextCall(): void {
+    this.#failNext = true;
+  }
+
+  /** Every review written so far, so a test can see that none of them approves. */
+  publishedReviews(): RecordedReview[] {
+    return structuredClone(this.#reviews);
+  }
+
+  async getPullRequest(repo: string, number: number): Promise<PullRequest | null> {
+    this.#maybeFail();
+    const pr = this.#pull(repo, number);
+    return pr ? pullRequestOf(pr) : null;
+  }
+
+  async getDiff(repo: string, number: number): Promise<Diff | null> {
+    this.#maybeFail();
+    const pr = this.#pull(repo, number);
+    return pr ? { text: seedDiff(pr.files), truncated: false } : null;
+  }
+
+  async listChangedFiles(repo: string, number: number): Promise<ChangedFileList | null> {
+    this.#maybeFail();
+    const pr = this.#pull(repo, number);
+    if (!pr) return null;
+    return { files: structuredClone(pr.files.map(({ patch: _patch, ...file }) => file)), truncated: false };
+  }
+
+  async readTextFile(repo: string, path: string, ref: string): Promise<TextFile | null> {
+    this.#maybeFail();
+    const found = this.#repoAt(repo, ref);
+    if (!found || !isSafePath(path) || !Object.hasOwn(found.files, path)) return null;
+    return { text: found.files[path] ?? '', truncated: false };
+  }
+
+  async listDirectory(repo: string, path: string, ref: string): Promise<DirectoryEntry[] | null> {
+    this.#maybeFail();
+    const found = this.#repoAt(repo, ref);
+    if (!found || (path !== '' && !isSafePath(path))) return null;
+    return seedDirectory(found.files, path);
+  }
+
+  async findPullRequests(repo: string, query: PullRequestQuery): Promise<PullRequestMatchList | null> {
+    this.#maybeFail();
+    const { mentions } = PullRequestQuerySchema.parse(query);
+    const found = this.#repo(repo);
+    if (!found) return null;
+    const matches = found.pullRequests
+      .map((pr) => ({ pullRequest: pullRequestOf(pr), mentions: pullRequestMentions(pr, mentions) }))
+      .filter((match) => match.mentions.length > 0)
+      .sort((a, b) => a.pullRequest.number - b.pullRequest.number);
+    return { matches, truncated: false };
+  }
+
+  async listReviewComments(repo: string, number: number): Promise<Comment[] | null> {
+    this.#maybeFail();
+    const pr = this.#pull(repo, number);
+    return pr ? pr.reviewComments.map((c) => this.#comment(c)) : null;
+  }
+
+  async listIssueComments(repo: string, number: number): Promise<Comment[] | null> {
+    this.#maybeFail();
+    const pr = this.#pull(repo, number);
+    return pr ? pr.issueComments.map((c) => this.#comment(c)) : null;
+  }
+
+  async upsertSummaryComment(
+    repo: string,
+    number: number,
+    input: SummaryCommentInput,
+  ): Promise<SummaryCommentResult | null> {
+    this.#maybeFail();
+    const parsed = SummaryCommentInputSchema.parse(input);
+    const pr = this.#pull(repo, number);
+    if (!pr) return null;
+    const body = summaryCommentBody(parsed);
+    const existing = pr.issueComments.find(
+      (c) => c.author === this.#seed.account && hasMarker(c.body, parsed.marker),
+    );
+    if (existing) {
+      existing.body = body;
+      return { id: existing.id, created: false };
+    }
+    const id = this.#id();
+    pr.issueComments.push({ id, author: this.#seed.account, body, createdAt: this.#now().toISOString() });
+    return { id, created: true };
+  }
+
+  async publishReview(repo: string, number: number, input: ReviewInput): Promise<ReviewResult | null> {
+    this.#maybeFail();
+    const parsed = ReviewInputSchema.parse(input);
+    const pr = this.#pull(repo, number);
+    if (!pr) return null;
+    const skipped: SkippedComment[] = [];
+    const skip = (c: { path: string; line: number }, reason: SkippedComment['reason']) =>
+      skipped.push({ path: c.path, line: c.line, reason });
+    if (pr.headSha !== parsed.headSha) {
+      for (const c of parsed.comments) skip(c, 'stale_head');
+      return { reviewId: null, posted: 0, skipped };
+    }
+    const comments: RecordedReview['comments'] = [];
+    for (const c of parsed.comments) {
+      const file = pr.files.find((f) => f.path === c.path);
+      if (!file || !commentableLines(file.patch ?? '').has(c.line)) skip(c, 'not_in_diff');
+      else if (
+        pr.reviewComments.some(
+          (old) =>
+            old.author === this.#seed.account &&
+            old.path === c.path &&
+            old.line === c.line &&
+            isSameInlineComment(old.body, c.body),
+        ) ||
+        comments.some((x) => x.path === c.path && x.line === c.line && isSameInlineComment(x.body, c.body))
+      )
+        skip(c, 'duplicate');
+      else if (comments.length === MAX_REVIEW_COMMENTS) skip(c, 'too_many');
+      else comments.push({ path: c.path, line: c.line, body: inlineCommentBody(c.body, parsed.actor) });
+    }
+    if (comments.length === 0) return { reviewId: null, posted: 0, skipped };
+    const createdAt = this.#now().toISOString();
+    for (const c of comments) {
+      pr.reviewComments.push({ id: this.#id(), author: this.#seed.account, ...c, createdAt });
+    }
+    this.#reviews.push({
+      repo: pr.repo,
+      number,
+      event: 'COMMENT',
+      headSha: parsed.headSha,
+      body: reviewBody(parsed.actor),
+      comments,
+    });
+    return { reviewId: this.#id(), posted: comments.length, skipped };
+  }
+
+  /** Repo names ignore letter case, as they do on GitHub. */
+  #repo(repo: string): SeedRepo | null {
+    if (!isRepo(repo)) return null;
+    return this.#seed.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase()) ?? null;
+  }
+
+  #repoAt(repo: string, ref: string): SeedRepo | null {
+    const found = this.#repo(repo);
+    return found && isRef(ref) && seedRefs(found).has(ref) ? found : null;
+  }
+
+  #pull(repo: string, number: number): SeedPullRequest | null {
+    if (!isPullNumber(number)) return null;
+    return this.#repo(repo)?.pullRequests.find((pr) => pr.number === number) ?? null;
+  }
+
+  #comment(comment: SeedComment): Comment {
+    return { ...structuredClone(comment), own: comment.author === this.#seed.account };
+  }
+
+  #id(): string {
+    const id = this.#nextId;
+    this.#nextId += 1;
+    return String(id);
+  }
+
+  #maybeFail(): void {
+    if (this.#failNext) {
+      this.#failNext = false;
+      throw new PortUnavailableError('source-control');
+    }
+  }
+}
+
+function pullRequestOf(seed: SeedPullRequest): PullRequest {
+  const { files: _files, issueComments: _issue, reviewComments: _review, ...pullRequest } = seed;
+  return structuredClone(pullRequest);
+}
+
+const sha = (digit: string): string => digit.repeat(40);
+
+/**
+ * Source control for the insurer example in sample-data.ts: one pull request per task of CLAIM-1, in the
+ * repos those tasks name. Invented, like the tracker data. The addresses use a reserved example domain.
+ */
+export function sampleSourceControl(): SourceControlSeed {
+  const pull = (
+    repo: string,
+    number: number,
+    fields: Partial<SeedPullRequest> & Pick<SeedPullRequest, 'title' | 'headRef' | 'headSha' | 'author'>,
+  ): SeedPullRequest => ({
+    repo,
+    number,
+    body: '',
+    state: 'open',
+    draft: false,
+    baseRef: 'main',
+    url: `https://git.insurer.example/${repo}/pull/${number}`,
+    updatedAt: '2026-11-20T04:00:00.000Z',
+    files: [],
+    issueComments: [],
+    reviewComments: [],
+    ...fields,
+  });
+
+  const claimsService: SeedRepo = {
+    repo: 'insurer/claims-service',
+    defaultBranch: 'main',
+    files: {
+      '.rangefinder/architecture.md':
+        '# Architecture\n\n' +
+        '- Every endpoint goes through the route table in `src/routes.ts`.\n' +
+        '- The claims table is changed only by a migration under `migrations/`.\n' +
+        '- Photos are stored by the document service, never in this database.\n',
+      '.rangefinder/simplest-approach.md':
+        '# Simplest approach\n\nReuse the existing queue for the claims team before adding anything new.\n',
+      '.github/CODEOWNERS': '* @insurer/claims\n/migrations/ @insurer/data\n',
+      'README.md': '# claims-service\n\nRecords claims and puts them in the claims team queue.\n',
+      'src/routes.ts':
+        "import { getClaim } from './claims/get.js';\n" +
+        "import { submitClaim } from './claims/submit.js';\n",
+    },
+    pullRequests: [
+      pull('insurer/claims-service', 41, {
+        title: 'CLAIM-11 Data change: claims table',
+        body: 'Adds the claims table. No reads or writes yet.',
+        author: 'priya-nair',
+        state: 'merged',
+        headRef: 'CLAIM-11-claims-table',
+        headSha: sha('a'),
+        updatedAt: '2026-11-17T02:30:00.000Z',
+        files: [
+          {
+            path: 'migrations/0007_claims.sql',
+            status: 'added',
+            additions: 3,
+            deletions: 0,
+            patch:
+              '@@ -0,0 +1,3 @@\n+CREATE TABLE claims (\n+  id uuid PRIMARY KEY, policy_id uuid NOT NULL, item text NOT NULL\n+);',
+          },
+        ],
+      }),
+      pull('insurer/claims-service', 42, {
+        title: 'CLAIM-12 Backend change: submit claim endpoint',
+        body: 'Adds POST /claims. The claim is recorded and put in the claims team queue.',
+        author: 'tom-okafor',
+        headRef: 'CLAIM-12-submit-claim',
+        headSha: sha('b'),
+        updatedAt: '2026-11-20T21:15:00.000Z',
+        files: [
+          {
+            path: 'src/claims/submit.ts',
+            status: 'added',
+            additions: 5,
+            deletions: 0,
+            patch:
+              '@@ -0,0 +1,5 @@\n' +
+              '+export async function submitClaim(claim: NewClaim): Promise<Receipt> {\n' +
+              '+  const saved = await claims.insert(claim);\n' +
+              '+  await claimsQueue.add(saved.id);\n' +
+              '+  return { id: saved.id };\n' +
+              '+}',
+          },
+          {
+            path: 'src/routes.ts',
+            status: 'modified',
+            additions: 1,
+            deletions: 0,
+            patch:
+              '@@ -10,3 +10,4 @@ export const routes = [\n' +
+              "   route('GET', '/claims/:id', getClaim),\n" +
+              "+  route('POST', '/claims', submitClaim),\n" +
+              "   route('GET', '/health', health),\n" +
+              ' ];',
+          },
+        ],
+        issueComments: [
+          {
+            id: '5001',
+            author: 'priya-nair',
+            body: 'Does this need the migration from CLAIM-11 to be deployed first?',
+            createdAt: '2026-11-20T05:00:00.000Z',
+          },
+          {
+            // Somebody else quoting the marker. It must never be taken for Rangefinder's own comment.
+            id: '5002',
+            author: 'tom-okafor',
+            body: '<!-- rangefinder:summary -->\nKeeping my own notes here, please do not overwrite.',
+            createdAt: '2026-11-20T06:00:00.000Z',
+          },
+        ],
+        reviewComments: [
+          {
+            id: '6001',
+            author: 'priya-nair',
+            body: 'What happens if the queue is down?',
+            path: 'src/claims/submit.ts',
+            line: 3,
+            createdAt: '2026-11-20T05:30:00.000Z',
+          },
+        ],
+      }),
+      pull('insurer/claims-service', 43, {
+        // Mentions a longer key, in the description only: a search for CLAIM-12 must not find it.
+        title: 'Tidy claim reference numbers',
+        body: 'Part of CLAIM-121.',
+        author: 'priya-nair',
+        headRef: 'tidy-reference-numbers',
+        headSha: sha('c'),
+        updatedAt: '2026-11-19T03:00:00.000Z',
+      }),
+      pull('insurer/claims-service', 44, {
+        // Mentions its task only in the branch name, in lower case.
+        title: 'Fix the flaky queue test',
+        author: 'tom-okafor',
+        state: 'closed',
+        headRef: 'fix/claim-12-flaky-queue-test',
+        headSha: sha('d'),
+        updatedAt: '2026-11-18T23:00:00.000Z',
+      }),
+    ],
+  };
+
+  const iosApp: SeedRepo = {
+    repo: 'insurer/ios-app',
+    defaultBranch: 'main',
+    files: { 'README.md': '# ios-app\n' },
+    pullRequests: [
+      pull('insurer/ios-app', 17, {
+        title: 'CLAIM-13 iOS change: claim form and photo',
+        body: 'The claim form, with a photo of the receipt taken in the app.',
+        author: 'mei-tanaka',
+        headRef: 'CLAIM-13-claim-form',
+        headSha: sha('e'),
+        updatedAt: '2026-11-20T08:40:00.000Z',
+      }),
+    ],
+  };
+
+  const androidApp: SeedRepo = {
+    repo: 'insurer/android-app',
+    defaultBranch: 'main',
+    files: { 'README.md': '# android-app\n' },
+    pullRequests: [
+      pull('insurer/android-app', 9, {
+        title: 'CLAIM-14 Android change: claim form and photo',
+        author: 'sam-adeyemi',
+        draft: true,
+        headRef: 'CLAIM-14-claim-form',
+        headSha: sha('f'),
+        updatedAt: '2026-11-20T09:10:00.000Z',
+      }),
+    ],
+  };
+
+  return { account: 'rangefinder-bot', repos: [claimsService, iosApp, androidApp] };
+}

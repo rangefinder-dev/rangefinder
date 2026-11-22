@@ -1,0 +1,66 @@
+# Review every pull request with Rangefinder.
+#
+# Copy to .github/workflows/rangefinder-review.yml in a team's repository, then:
+#   1. Commit a Rangefinder config file to the repo (the path is in CONFIG below). It holds no secrets.
+#      It needs "sourceControl" for this repository with "login": "github-actions[bot]" (the
+#      workflow's own token cannot be asked who it is), and a "tracker": a config without one is refused.
+#   2. Add the secrets named below. Their names must match the variable names your config gives.
+#   3. Pin the image to a version or sha tag you have tried; "main" moves.
+#
+# What it does: reads the pull request, prints a review in the job log, and leaves one summary
+# comment (replaced on each push) and inline comments. It never approves, blocks or merges, and the
+# job passes whatever the review says.
+#
+# Not yet proved against a real repository. Treat the first run as the test.
+
+name: Rangefinder review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: rangefinder-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # A pull request from a fork gets no secrets, so there is nothing to run with.
+    # Dependabot's pull requests get no secrets either.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CONFIG: .rangefinder/rangefinder.json
+      IMAGE: ghcr.io/rangefinder-dev/rangefinder:main
+    steps:
+      # Only the config file is needed, and it is taken from the base branch, not from the change.
+      # Note what that does not cover: someone who can push a branch to this repository can also
+      # change this workflow file in their pull request. Protect it with code owners if that matters.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .rangefinder
+          persist-credentials: false
+      - name: Review
+        env:
+          RANGEFINDER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RANGEFINDER_JIRA_EMAIL: ${{ secrets.RANGEFINDER_JIRA_EMAIL }}
+          RANGEFINDER_JIRA_TOKEN: ${{ secrets.RANGEFINDER_JIRA_TOKEN }}
+          TARGET: ${{ github.repository }}#${{ github.event.pull_request.number }}
+        run: |
+          docker run --rm \
+            -v "$PWD/$CONFIG:/config/rangefinder.json:ro" \
+            -e RANGEFINDER_CONFIG=/config/rangefinder.json \
+            -e RANGEFINDER_GITHUB_TOKEN -e RANGEFINDER_JIRA_EMAIL -e RANGEFINDER_JIRA_TOKEN \
+            "$IMAGE" review "$TARGET" --publish --no-model
+        # --no-model: the image does not contain an agent. To run the model part, build an image
+        # FROM this one that adds your agent's command line, set "agent" in the config, pass its
+        # credentials with -e, and drop --no-model.

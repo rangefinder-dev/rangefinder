@@ -21,6 +21,49 @@ importers:
         specifier: ^5.1.1
         version: 5.1.1(@types/node@26.6.6)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.6))
 
+  packages/adapter-agent-command:
+    dependencies:
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  packages/adapter-github:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@rangefinder-dev/adapter-memory':
+        specifier: workspace:*
+        version: link:../adapter-memory
+      '@rangefinder-dev/testing':
+        specifier: workspace:*
+        version: link:../testing
+
+  packages/adapter-identity-proxy:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      jose:
+        specifier: ^6.2.18
+        version: 6.2.18
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/adapter-jira:
     dependencies:
       '@rangefinder-dev/core':
@@ -49,29 +92,82 @@ importers:
         specifier: workspace:*
         version: link:../ports
 
+  packages/adapter-notifier-webhook:
+    dependencies:
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  packages/board-summary:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@rangefinder-dev/adapter-memory':
+        specifier: workspace:*
+        version: link:../adapter-memory
+
   packages/cli:
     dependencies:
+      '@rangefinder-dev/board-summary':
+        specifier: workspace:*
+        version: link:../board-summary
       '@rangefinder-dev/compose':
         specifier: workspace:*
         version: link:../compose
       '@rangefinder-dev/core':
         specifier: workspace:*
         version: link:../core
+      '@rangefinder-dev/plan':
+        specifier: workspace:*
+        version: link:../plan
       '@rangefinder-dev/ports':
         specifier: workspace:*
         version: link:../ports
+      '@rangefinder-dev/review':
+        specifier: workspace:*
+        version: link:../review
       '@rangefinder-dev/server':
         specifier: workspace:*
         version: link:../server
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@rangefinder-dev/adapter-memory':
+        specifier: workspace:*
+        version: link:../adapter-memory
 
   packages/compose:
     dependencies:
+      '@rangefinder-dev/adapter-agent-command':
+        specifier: workspace:*
+        version: link:../adapter-agent-command
+      '@rangefinder-dev/adapter-github':
+        specifier: workspace:*
+        version: link:../adapter-github
+      '@rangefinder-dev/adapter-identity-proxy':
+        specifier: workspace:*
+        version: link:../adapter-identity-proxy
       '@rangefinder-dev/adapter-jira':
         specifier: workspace:*
         version: link:../adapter-jira
       '@rangefinder-dev/adapter-memory':
         specifier: workspace:*
         version: link:../adapter-memory
+      '@rangefinder-dev/adapter-notifier-webhook':
+        specifier: workspace:*
+        version: link:../adapter-notifier-webhook
+      '@rangefinder-dev/board-summary':
+        specifier: workspace:*
+        version: link:../board-summary
       '@rangefinder-dev/core':
         specifier: workspace:*
         version: link:../core
@@ -88,17 +184,47 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/plan:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/ports:
     dependencies:
       '@rangefinder-dev/core':
         specifier: workspace:*
         version: link:../core
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  packages/review:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/server:
     dependencies:
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.19)
+      '@rangefinder-dev/board-summary':
+        specifier: workspace:*
+        version: link:../board-summary
       '@rangefinder-dev/compose':
         specifier: workspace:*
         version: link:../compose
@@ -111,6 +237,9 @@ importers:
       hono:
         specifier: ^4.13.19
         version: 4.13.19
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@rangefinder-dev/adapter-memory':
         specifier: workspace:*
@@ -722,6 +851,9 @@ packages:
 
   is-potential-custom-element-name@1.0.1:
     resolution: {integrity: sha512-bCYeRA2rVibKZd+s2625gGnGF/t7DSqDs4dP7CrLA1m7jKWz6pps0LpYLJN8Q64HtmPKJ1hrN3nzPNKFEKOUiQ==}
+
+  jose@6.2.18:
+    resolution: {integrity: sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg==}
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
@@ -1442,6 +1574,8 @@ snapshots:
   is-decimal@2.0.1: {}
 
   is-potential-custom-element-name@1.0.1: {}
+
+  jose@6.2.18: {}
 
   js-tokens@4.0.0: {}
 

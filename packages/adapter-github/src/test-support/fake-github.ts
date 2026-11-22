@@ -1,0 +1,370 @@
+import {
+  type SeedPullRequest,
+  type SourceControlSeed,
+  seedDiff,
+  seedDirectory,
+  seedRefs,
+} from '@rangefinder-dev/adapter-memory';
+import { commentableLines } from '@rangefinder-dev/ports';
+
+/**
+ * A stand-in for GitHub's REST API, built from the same seed the contract tests use.
+ * It understands only the requests the adapter sends and fails loudly on anything else,
+ * so a change to those requests has to be made here on purpose. It keeps what is written to it.
+ */
+
+export const API = 'https://api.github.com';
+/** Where a careless client would end up. Nothing should ever be sent here. */
+export const ELSEWHERE = 'https://elsewhere.example';
+export const TOKEN = 'ghp_SECRETtokenVALUE123';
+
+export interface FakeGitHubOptions {
+  /** Items per page, however many are asked for, so paging is always exercised. */
+  pageSize?: number;
+  /** Every list says there is another page, for ever. */
+  endless?: boolean;
+}
+
+export type Failure =
+  | number
+  /** The request throws, with the address and the token in the message, as a careless library might. */
+  | 'network'
+  /** Nothing comes back until the caller gives up. */
+  | 'hang'
+  /** GitHub answers with a redirect to another site. */
+  | 'redirect'
+  | 'not-json'
+  | { status: number; headers?: Record<string, string>; body?: unknown };
+
+export interface RecordedCall {
+  method: string;
+  origin: string;
+  path: string;
+  body: unknown;
+  headers: Record<string, string>;
+}
+
+export interface FakeGitHub {
+  fetch: typeof fetch;
+  calls: RecordedCall[];
+  /** Every review submitted, with the event exactly as sent. */
+  reviews: Array<{
+    repo: string;
+    number: number;
+    event: string;
+    body: unknown;
+    commitId: unknown;
+    comments: unknown[];
+  }>;
+  /** Make the next request fail in this way. */
+  failNext(with_: Failure): void;
+}
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+
+/** GitHub writes times to the second. */
+const ghTime = (iso: string) => iso.replace(/\.\d{3}Z$/, 'Z');
+
+function pullJson(pr: SeedPullRequest, single: boolean) {
+  return {
+    number: pr.number,
+    title: pr.title,
+    body: pr.body === '' ? null : pr.body,
+    user: { login: pr.author },
+    state: pr.state === 'open' ? 'open' : 'closed',
+    draft: pr.draft,
+    merged_at: pr.state === 'merged' ? ghTime(pr.updatedAt) : null,
+    ...(single ? { merged: pr.state === 'merged' } : {}),
+    html_url: pr.url,
+    updated_at: ghTime(pr.updatedAt),
+    base: { ref: pr.baseRef },
+    head: { ref: pr.headRef, sha: pr.headSha },
+  };
+}
+
+function only(what: string, value: unknown, keys: string[]): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error(`fake GitHub: ${what} must be an object`);
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key)) throw new Error(`fake GitHub: unsupported ${what} field "${key}"`);
+  }
+  return value as Record<string, unknown>;
+}
+
+export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions = {}): FakeGitHub {
+  const seed = structuredClone(given);
+  const pageSize = options.pageSize ?? 2;
+  const calls: RecordedCall[] = [];
+  const reviews: FakeGitHub['reviews'] = [];
+  let failure: Failure | null = null;
+  let nextId = 9001;
+
+  const repoOf = (owner: string, name: string) =>
+    seed.repos.find((r) => r.repo.toLowerCase() === `${owner}/${name}`.toLowerCase());
+  const notFound = () => json(404, { message: 'Not Found' });
+
+  function page(url: URL, items: unknown[], allowed: Record<string, string>): Response {
+    const perPage = Number(url.searchParams.get('per_page'));
+    const number = Number(url.searchParams.get('page'));
+    if (
+      !Number.isInteger(perPage) ||
+      perPage < 1 ||
+      perPage > 100 ||
+      !Number.isInteger(number) ||
+      number < 1
+    ) {
+      throw new Error(`fake GitHub: bad paging in ${url.search}`);
+    }
+    for (const [key, value] of url.searchParams) {
+      if (key === 'per_page' || key === 'page') continue;
+      if (allowed[key] !== value) throw new Error(`fake GitHub: unsupported query ${key}=${value}`);
+    }
+    for (const key of Object.keys(allowed)) {
+      if (!url.searchParams.has(key)) throw new Error(`fake GitHub: query is missing ${key}`);
+    }
+    const size = Math.min(perPage, pageSize);
+    const start = options.endless ? 0 : (number - 1) * size;
+    const more = options.endless || start + size < items.length;
+    // The address of the next page points somewhere else on purpose: a client must count pages itself.
+    const link: Record<string, string> = more
+      ? { link: `<${ELSEWHERE}/next?page=${number + 1}>; rel="next"` }
+      : {};
+    return json(200, items.slice(start, start + size), link);
+  }
+
+  function route(method: string, url: URL, accept: string, body: unknown): Response {
+    const path = url.pathname;
+    if (method === 'GET' && path === '/user') return json(200, { login: seed.account });
+
+    const repoMatch = path.match(/^\/repos\/([^/]+)\/([^/]+)\/(.+)$/);
+    if (!repoMatch) throw new Error(`fake GitHub: unsupported ${method} ${path}`);
+    const repo = repoOf(repoMatch[1] ?? '', repoMatch[2] ?? '');
+    const rest = repoMatch[3] ?? '';
+    if (!repo) return notFound();
+    const pull = (n: string) => repo.pullRequests.find((pr) => pr.number === Number(n));
+
+    let m = rest.match(/^pulls$/);
+    if (m && method === 'GET') {
+      const sorted = [...repo.pullRequests].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return page(
+        url,
+        sorted.map((pr) => pullJson(pr, false)),
+        { state: 'all', sort: 'updated', direction: 'desc' },
+      );
+    }
+
+    m = rest.match(/^pulls\/(\d+)$/);
+    if (m && method === 'GET') {
+      if (url.search) throw new Error(`fake GitHub: unsupported query ${url.search}`);
+      const pr = pull(m[1] ?? '');
+      if (!pr) return notFound();
+      if (accept === 'application/vnd.github.diff') {
+        return new Response(seedDiff(pr.files), { status: 200, headers: { 'content-type': 'text/plain' } });
+      }
+      return json(200, pullJson(pr, true));
+    }
+
+    m = rest.match(/^pulls\/(\d+)\/files$/);
+    if (m && method === 'GET') {
+      const pr = pull(m[1] ?? '');
+      if (!pr) return notFound();
+      const files = pr.files.map((f) => ({
+        filename: f.path,
+        status: f.status,
+        additions: f.additions,
+        deletions: f.deletions,
+        changes: f.additions + f.deletions,
+        ...(f.previousPath ? { previous_filename: f.previousPath } : {}),
+        ...(f.patch === undefined ? {} : { patch: f.patch }),
+      }));
+      return page(url, files, {});
+    }
+
+    m = rest.match(/^pulls\/(\d+)\/comments$/);
+    if (m && method === 'GET') {
+      const pr = pull(m[1] ?? '');
+      if (!pr) return notFound();
+      const comments = pr.reviewComments.map((c) => ({
+        id: Number(c.id),
+        user: { login: c.author },
+        body: c.body,
+        path: c.path,
+        line: c.line ?? null,
+        created_at: ghTime(c.createdAt),
+      }));
+      return page(url, comments, {});
+    }
+
+    m = rest.match(/^issues\/(\d+)\/comments$/);
+    if (m) {
+      const pr = pull(m[1] ?? '');
+      if (!pr) return notFound();
+      if (method === 'GET') {
+        const comments = pr.issueComments.map((c) => ({
+          id: Number(c.id),
+          user: { login: c.author },
+          body: c.body,
+          created_at: ghTime(c.createdAt),
+        }));
+        return page(url, comments, {});
+      }
+      if (method === 'POST') {
+        const sent = only('comment', body, ['body']);
+        if (typeof sent.body !== 'string' || sent.body === '')
+          return json(422, { message: 'Validation Failed' });
+        const id = nextId++;
+        pr.issueComments.push({
+          id: String(id),
+          author: seed.account,
+          body: sent.body,
+          createdAt: '2026-11-21T00:00:00.000Z',
+        });
+        return json(201, { id });
+      }
+    }
+
+    m = rest.match(/^issues\/comments\/(\d+)$/);
+    if (m && method === 'PATCH') {
+      const comment = repo.pullRequests.flatMap((pr) => pr.issueComments).find((c) => c.id === m?.[1]);
+      if (!comment) return notFound();
+      // As on GitHub: an account may edit only what it wrote.
+      if (comment.author !== seed.account)
+        return json(403, { message: 'Must have admin rights to Repository.' });
+      const sent = only('comment', body, ['body']);
+      if (typeof sent.body !== 'string' || sent.body === '')
+        return json(422, { message: 'Validation Failed' });
+      comment.body = sent.body;
+      return json(200, { id: Number(comment.id) });
+    }
+
+    m = rest.match(/^pulls\/(\d+)\/reviews$/);
+    if (m && method === 'POST') {
+      const pr = pull(m[1] ?? '');
+      if (!pr) return notFound();
+      const sent = only('review', body, ['commit_id', 'event', 'body', 'comments']);
+      if (!['APPROVE', 'REQUEST_CHANGES', 'COMMENT'].includes(String(sent.event))) {
+        return json(422, { message: 'Validation Failed: event is not valid' });
+      }
+      if (sent.commit_id !== pr.headSha)
+        return json(422, { message: 'Validation Failed: commit_id is not part of the pull request' });
+      const comments = Array.isArray(sent.comments) ? sent.comments : [];
+      const placed = comments.map((raw) => {
+        const c = only('review comment', raw, ['path', 'line', 'side', 'body']);
+        const file = pr.files.find((f) => f.path === c.path);
+        const ok =
+          c.side === 'RIGHT' &&
+          typeof c.body === 'string' &&
+          c.body !== '' &&
+          typeof c.line === 'number' &&
+          file !== undefined &&
+          commentableLines(file.patch ?? '').has(c.line);
+        return ok ? { path: String(c.path), line: Number(c.line), body: String(c.body) } : null;
+      });
+      // As on GitHub: one comment that cannot be placed fails the whole review.
+      if (placed.includes(null))
+        return json(422, { message: 'Unprocessable Entity: line must be part of the diff' });
+      reviews.push({
+        repo: repo.repo,
+        number: pr.number,
+        event: String(sent.event),
+        body: sent.body,
+        commitId: sent.commit_id,
+        comments,
+      });
+      for (const c of placed) {
+        if (c)
+          pr.reviewComments.push({
+            id: String(nextId++),
+            author: seed.account,
+            ...c,
+            createdAt: '2026-11-21T00:00:00.000Z',
+          });
+      }
+      return json(200, { id: nextId++ });
+    }
+
+    m = rest.match(/^contents(?:\/(.*))?$/);
+    if (m && method === 'GET') {
+      const ref = url.searchParams.get('ref');
+      if (ref === null || [...url.searchParams.keys()].length !== 1)
+        throw new Error(`fake GitHub: unsupported query ${url.search}`);
+      if (!seedRefs(repo).has(ref)) return json(404, { message: `No commit found for the ref ${ref}` });
+      const wanted = (m[1] ?? '').split('/').map(decodeURIComponent).join('/');
+      if (Object.hasOwn(repo.files, wanted)) {
+        const bytes = Buffer.from(repo.files[wanted] ?? '', 'utf8');
+        const inline = bytes.byteLength <= 1_000_000;
+        return json(200, {
+          type: 'file',
+          name: wanted.split('/').at(-1),
+          path: wanted,
+          size: bytes.byteLength,
+          encoding: inline ? 'base64' : 'none',
+          // GitHub wraps the base64 in lines.
+          content: inline ? (bytes.toString('base64').match(/.{1,60}/g) ?? []).join('\n') : '',
+        });
+      }
+      const entries = seedDirectory(repo.files, wanted);
+      if (!entries) return notFound();
+      return json(
+        200,
+        entries.map((e) => ({ name: e.name, path: wanted ? `${wanted}/${e.name}` : e.name, type: e.type })),
+      );
+    }
+
+    throw new Error(`fake GitHub: unsupported ${method} ${path}`);
+  }
+
+  const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input));
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const headers = Object.fromEntries(new Headers(init?.headers).entries());
+    calls.push({ method, origin: url.origin, path: url.pathname + url.search, body, headers });
+
+    if (failure !== null) {
+      const f = failure;
+      failure = null;
+      if (f === 'network') throw new TypeError(`fetch failed: ${url.href} with ${headers.authorization}`);
+      if (f === 'hang') {
+        return new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) return reject(new Error('fake GitHub: the request had no timeout'));
+          if (signal.aborted) return reject(signal.reason);
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      }
+      if (f === 'redirect') {
+        if (init?.redirect === 'error')
+          throw new TypeError('fetch failed', { cause: new Error('unexpected redirect') });
+        if (init?.redirect === 'manual')
+          return new Response(null, { status: 302, headers: { location: `${ELSEWHERE}/caught` } });
+        // A client that follows: the request, credentials and all, arrives somewhere else.
+        calls.push({ method, origin: ELSEWHERE, path: '/caught', body, headers });
+        return json(200, {});
+      }
+      if (f === 'not-json') return new Response('<html>Bad gateway</html>', { status: 200 });
+      if (typeof f === 'number')
+        return json(f, { message: `simulated failure for ${headers.authorization}` });
+      return json(f.status, f.body ?? { message: 'simulated failure' }, f.headers);
+    }
+
+    if (url.origin !== API) throw new Error(`fake GitHub: request to ${url.origin}`);
+    if (headers.authorization !== `Bearer ${TOKEN}`) return json(401, { message: 'Bad credentials' });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(headers['x-github-api-version'] ?? ''))
+      return json(400, { message: 'Unsupported API version' });
+    if (!headers['user-agent']) return json(403, { message: 'Request forbidden by administrative rules' });
+    if (body !== undefined && headers['content-type'] !== 'application/json')
+      return json(415, { message: 'Unsupported Media Type' });
+    return route(method, url, headers.accept ?? '', body);
+  };
+
+  return {
+    fetch: fetchImpl as typeof fetch,
+    calls,
+    reviews,
+    failNext(with_) {
+      failure = with_;
+    },
+  };
+}

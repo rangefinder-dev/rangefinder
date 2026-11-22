@@ -1,8 +1,27 @@
 {
-  "server": { "host": "0.0.0.0", "port": 4400 },
-  "modules": { "plan": false, "review": false, "boardSummary": false },
-  "tracker": { "kind": "memory" },
-  "identity": { "kind": "local", "user": { "id": "demo", "name": "Demo User", "email": "demo@example.com" } },
+  "server": {
+    "host": "0.0.0.0",
+    "port": 4400
+  },
+  "modules": {
+    "plan": false,
+    "review": false,
+    "boardSummary": true
+  },
+  "tracker": {
+    "kind": "memory"
+  },
+  "identity": {
+    "kind": "local",
+    "user": {
+      "id": "demo",
+      "name": "Demo User",
+      "email": "demo@example.com"
+    }
+  },
   "owningTeam": null,
-  "demo": true
+  "demo": true,
+  "sourceControl": {
+    "kind": "memory"
+  }
 }

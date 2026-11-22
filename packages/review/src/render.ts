@@ -1,0 +1,357 @@
+import { z } from 'zod';
+import { REVIEW_LAYERS } from './classify.js';
+import { MAX_PATH_CHARS } from './diff.js';
+import type { Finding } from './findings.js';
+import { LENS_NAMES } from './lenses/index.js';
+import type { ReviewResult } from './review.js';
+import { RISKS, type Risk } from './risk.js';
+import { selectedLensNames } from './select.js';
+
+/**
+ * Turns a review into what a code host shows: one summary comment, and one comment per finding that
+ * has a line to sit on. This package posts nothing; whoever calls it does, and decides whether to.
+ *
+ * Every comment starts with a marker, an HTML comment holding a little JSON, so a later run can find
+ * the comments an earlier run left and replace them instead of adding more. A marker proves nothing
+ * about who wrote a comment: anyone can type one. Before replacing or trusting a marked comment, the
+ * caller must also check that its author is the account Rangefinder posts as.
+ *
+ * Ported from code-review-lens: the marker idea and its escaping, table-cell escaping and the size cap
+ * (packages/core/github-comments.js), and the pre-scan summary (renderTier1Summary in
+ * packages/core/ci.js). Changes: one marker format for both kinds of comment; no triage table, because
+ * triage (block, comment, dismiss) belonged to the original's workbench; no emoji badges or long
+ * dashes; text from the model is neutralised before it is placed, which the original did not need to
+ * the same degree because a person curated findings before they were published.
+ */
+
+/** Code hosts reject very long comments (GitHub at 65,536 characters); keep headroom. */
+export const MAX_COMMENT_CHARS = 60_000;
+export const MARKER_PREFIX = '<!-- rangefinder:review v1 ';
+const MAX_MARKER_CHARS = 2_000;
+const MAX_LISTED = 20;
+
+const sha = z
+  .string()
+  .regex(/^[0-9a-f]{7,64}$/)
+  .nullable();
+const pr = z.number().int().positive().nullable();
+
+export const ReviewMarkerSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('summary'),
+    pr,
+    head: sha,
+    findings: z.number().int().min(0).max(10_000),
+    modelPass: z.enum(['ran', 'skipped', 'failed']),
+  }),
+  z.strictObject({
+    kind: z.literal('finding'),
+    pr,
+    head: sha,
+    id: z.string().regex(/^[HMLDN][1-9][0-9]{0,2}$/),
+    risk: z.enum(RISKS),
+    lens: z.enum(LENS_NAMES),
+    file: z.string().min(1).max(MAX_PATH_CHARS),
+    line: z.number().int().min(1),
+  }),
+]);
+export type ReviewMarker = z.infer<typeof ReviewMarkerSchema>;
+
+export interface InlineComment {
+  path: string;
+  /** The last line of the range, in the new version of the file. */
+  line: number;
+  /** The first line, when the finding covers more than one. */
+  startLine?: number;
+  body: string;
+}
+
+/**
+ * The marker line. Its JSON never holds a raw "<" or ">", so nothing inside it can end the HTML
+ * comment early, whatever a path or a title contains.
+ */
+function markerLine(marker: ReviewMarker): string {
+  const json = JSON.stringify(marker).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+  return `${MARKER_PREFIX}${json} -->`;
+}
+
+/**
+ * Reads the marker of a comment this package rendered, or null. Only a marker on the very first line
+ * counts, so marker-like text further down a comment (quoted from a diff, say) is never mistaken for one.
+ */
+export function parseReviewMarker(body: unknown): ReviewMarker | null {
+  if (typeof body !== 'string' || !body.startsWith(MARKER_PREFIX)) return null;
+  const firstLine = body.slice(0, MAX_MARKER_CHARS).split(/\r?\n/, 1)[0] ?? '';
+  if (!firstLine.endsWith(' -->')) return null;
+  try {
+    const parsed = ReviewMarkerSchema.safeParse(
+      JSON.parse(firstLine.slice(MARKER_PREFIX.length, -' -->'.length)),
+    );
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+const ZERO_WIDTH = '\u200b';
+
+/**
+ * Makes text from the model or the diff safe to place in a comment. It cannot open a tag or open or
+ * close an HTML comment (which could hide the rest of the comment from the reader), cannot spell the
+ * marker, cannot notify people by mentioning them, and cannot become a link, an image or a reference
+ * to another issue: a comment from Rangefinder must never carry somebody else's "click here". A zero-width space is put inside each such sequence, so the
+ * text reads the same to a person, in prose and in code blocks alike.
+ */
+export function neutralise(text: string): string {
+  return (
+    text
+      // A tag or a comment needs a name, a slash or a bang straight after the bracket. "a < b" is left alone.
+      .replace(/<(?=[A-Za-z/!?])/g, `<${ZERO_WIDTH}`)
+      .replace(/--(!?)>/g, `--${ZERO_WIDTH}$1>`)
+      .replace(/rangefinder:review/gi, (match) => `${match.slice(0, 11)}${ZERO_WIDTH}${match.slice(11)}`)
+      .replace(/(^|[^A-Za-z0-9_])@(?=[A-Za-z0-9])/g, `$1@${ZERO_WIDTH}`)
+      // Links and images, inline or by reference: all of them need a bracket closed against "(", "[" or ":".
+      .replace(/\](?=[([:])/g, `]${ZERO_WIDTH}`)
+      .replace(/!(?=\[)/g, `!${ZERO_WIDTH}`)
+      // Bare addresses, which the code host would link on its own.
+      .replace(/:\/\//g, `:${ZERO_WIDTH}//`)
+      .replace(/\bwww\./gi, (match) => `${match.slice(0, 3)}${ZERO_WIDTH}.`)
+      // "#12" and "owner/repo#12" would link to, and leave a notice on, another issue or pull request.
+      .replace(/#(?=\d)/g, `#${ZERO_WIDTH}`)
+  );
+}
+
+/** Model prose placed as a block: neutralised, and with any code fence it left open closed again. */
+function block(text: string): string {
+  const safe = neutralise(text);
+  const fences = safe.split('\n').filter((line) => /^\s*(?:```|~~~)/.test(line)).length;
+  return fences % 2 === 1 ? `${safe}\n\`\`\`` : safe;
+}
+
+const oneLine = (text: string, max = 200): string => text.replace(/\s+/g, ' ').trim().slice(0, max);
+
+/** Text for a table cell or a list item: one line, with nothing that could break out of it. */
+function cell(text: string, max = 200): string {
+  return neutralise(oneLine(text, max)).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/</g, '&lt;');
+}
+
+/** A path or an id as inline code. */
+function code(text: string, max = 200): string {
+  return `\`${cell(text.replace(/`/g, "'"), max)}\``;
+}
+
+const RISK_LABEL: Record<Risk, string> = {
+  high: 'HIGH',
+  medium: 'MEDIUM',
+  low: 'LOW',
+  design: 'DESIGN',
+  nit: 'NIT',
+};
+
+function cap(body: string): string {
+  if (body.length <= MAX_COMMENT_CHARS) return body;
+  const note = '\n\n_Cut by Rangefinder to fit the comment size limit._';
+  return body.slice(0, MAX_COMMENT_CHARS - note.length) + note;
+}
+
+function location(finding: Finding): string {
+  if (!finding.file) return 'the change';
+  if (!finding.lines) return code(finding.file);
+  const { start, end } = finding.lines;
+  return code(`${finding.file}:${start}${end > start ? `-${end}` : ''}`, MAX_PATH_CHARS);
+}
+
+function footer(finding: Finding): string {
+  const bits = [`Lens: ${finding.lens}`, `Layer ${finding.layer}: ${REVIEW_LAYERS[finding.layer]}`];
+  if (finding.exampleIds?.length)
+    bits.push(`Examples: ${finding.exampleIds.map((id) => code(id, 100)).join(', ')}`);
+  if (finding.planTaskId) bits.push(`Plan task: ${code(finding.planTaskId, 40)}`);
+  bits.push('Advice from a model. A person decides what to do with it.');
+  return `<sub>${bits.join(' · ')}</sub>`;
+}
+
+function findingText(finding: Finding): string[] {
+  const lines = [block(finding.body), ''];
+  if (finding.action) lines.push('**Suggested action:**', '', block(finding.action), '');
+  lines.push(footer(finding));
+  return lines;
+}
+
+/** One comment for each finding that names lines of the diff. Findings without lines are in the summary. */
+export function renderInlineComments(result: ReviewResult): InlineComment[] {
+  const comments: InlineComment[] = [];
+  for (const finding of result.findings) {
+    if (!finding.file || !finding.lines) continue;
+    const { start, end } = finding.lines;
+    const marker = markerLine({
+      kind: 'finding',
+      pr: result.pullRequest.number,
+      head: result.pullRequest.headSha,
+      id: finding.id,
+      risk: finding.risk,
+      lens: finding.lens,
+      file: finding.file,
+      line: end,
+    });
+    const body = [
+      marker,
+      `### **${RISK_LABEL[finding.risk]}** \`${finding.id}\`: ${cell(finding.title)}`,
+      '',
+      ...findingText(finding),
+    ].join('\n');
+    comments.push({
+      path: finding.file,
+      line: end,
+      ...(end > start ? { startLine: start } : {}),
+      body: cap(body),
+    });
+  }
+  return comments;
+}
+
+/** The single summary comment: what the pre-scan found, what ran, and every finding in rank order. */
+export function renderSummaryComment(result: ReviewResult): string {
+  const { classification: c, findings, exampleCoverage, modelPass } = result;
+  const signals = c.attentionSignals;
+  const rotRisk = signals.shortcuts.filter((s) => s.rotRisk).length;
+  const lines = [
+    markerLine({
+      kind: 'summary',
+      pr: result.pullRequest.number,
+      head: result.pullRequest.headSha,
+      findings: findings.length,
+      modelPass: modelPass.status,
+    }),
+    '## Rangefinder review',
+    '',
+    '**Pre-scan** (by rule, no model). Everything below points things out for the people reviewing; they decide what to do with each item.',
+    '',
+    '| Layer | Signal | Count |',
+    '| :--- | :--- | :---: |',
+    `| Contracts | public contract / schema files changed | ${c.contracts.length} |`,
+    `| Flows | production flow files changed | ${c.flows.reduce((sum, f) => sum + f.files.length, 0)} |`,
+    `| Tests | test files in the behavioural matrix | ${c.testMatrix.length} |`,
+    `| Tests | source files changed with no changed test of the same name | ${c.untestedSources.length} |`,
+    `| Attention | removed guards / unmentioned high-risk changes | ${signals.removedGuards.length} / ${signals.stealthChanges.length} |`,
+    `| Attention | deliberate shortcuts (with no limit or trigger) | ${signals.shortcuts.length} (${rotRisk}) |`,
+    `| Scope | files changed against the description's out-of-scope list | ${signals.specAlignment.negativeSpaceViolations.length} |`,
+  ];
+  if (exampleCoverage) {
+    lines.push(
+      `| Examples | named by a test changed here | ${exampleCoverage.covered.length} of ${exampleCoverage.total} |`,
+    );
+  }
+  lines.push('');
+  if (result.diff.truncated) {
+    lines.push('**The diff was too large to read whole. Part of it was not reviewed.**', '');
+  } else if (c.size.large) {
+    lines.push(
+      `This is a large change for one review (${c.size.files} files, ${c.size.changedLines} changed lines).`,
+      '',
+    );
+  }
+
+  if (signals.humanFocusPrompts.length) {
+    lines.push(
+      '**Where to look first**',
+      '',
+      ...signals.humanFocusPrompts.map((p) => `- ${cell(p, 400)}`),
+      '',
+    );
+  }
+
+  if (result.hardRules.length) {
+    lines.push(`### Hard-rule findings (${result.hardRules.length})`, '');
+    for (const h of result.hardRules.slice(0, MAX_LISTED)) {
+      lines.push(`- ${code(h.rule)} in ${code(h.line ? `${h.file}:${h.line}` : h.file)}: ${cell(h.detail)}`);
+    }
+    if (result.hardRules.length > MAX_LISTED)
+      lines.push(`- ...and ${result.hardRules.length - MAX_LISTED} more`);
+    lines.push('');
+  } else {
+    lines.push('No hard-rule findings.', '');
+  }
+
+  if (exampleCoverage?.uncovered.length) {
+    const gaps = exampleCoverage.uncovered;
+    lines.push(`**Examples with no test naming them in this change (${gaps.length}):**`, '');
+    for (const g of gaps.slice(0, MAX_LISTED)) {
+      lines.push(
+        `- ${code(g.id, 100)}${g.reason === 'hollow-only' ? ' (only a test with no assertion)' : ''}`,
+      );
+    }
+    if (gaps.length > MAX_LISTED) lines.push(`- ...and ${gaps.length - MAX_LISTED} more`);
+    lines.push(
+      '',
+      '<sub>A slice built over several changes is expected to look partly uncovered in each one.</sub>',
+      '',
+    );
+  }
+  if (result.exampleNotes.length) {
+    lines.push("**The model's reading of the examples**", '');
+    for (const n of result.exampleNotes.slice(0, MAX_LISTED)) {
+      lines.push(
+        `- ${code(n.exampleId, 100)}: ${n.covered ? 'checked by a changed test' : 'not checked'}${n.note ? `. ${cell(n.note, 300)}` : ''}`,
+      );
+    }
+    lines.push('');
+  }
+
+  const run = selectedLensNames(result.lenses);
+  lines.push(
+    `**Lenses triggered (${run.length} of ${result.lenses.length}):** ${run.join(', ') || 'none'}`,
+    '',
+  );
+  lines.push(
+    modelPass.status === 'ran'
+      ? `**Model pass:** ran. ${findings.length} finding(s), each one advice to check.`
+      : `**Model pass:** ${modelPass.status}. ${cell(modelPass.reason, 300)}`,
+    '',
+  );
+
+  if (findings.length) {
+    lines.push(
+      `### Findings (${findings.length}), most severe first`,
+      '',
+      '| ID | Risk | Lens | Location | Finding |',
+      '| :--- | :--- | :--- | :--- | :--- |',
+      ...findings.map(
+        (f) => `| \`${f.id}\` | ${RISK_LABEL[f.risk]} | ${f.lens} | ${location(f)} | ${cell(f.title)} |`,
+      ),
+      '',
+    );
+    const unplaced = findings.filter((f) => !f.file || !f.lines);
+    if (unplaced.length) {
+      lines.push('### Findings with no line in the diff', '');
+      let used = lines.join('\n').length;
+      let shown = 0;
+      for (const f of unplaced) {
+        const entry = [
+          `#### **${RISK_LABEL[f.risk]}** \`${f.id}\`: ${cell(f.title)} (${location(f)})`,
+          '',
+          ...findingText(f),
+          '',
+        ];
+        const size = entry.join('\n').length + 1;
+        // Leave room for the notes and the footer; what does not fit is counted, not silently lost.
+        if (used + size > MAX_COMMENT_CHARS - 4_000) break;
+        lines.push(...entry);
+        used += size;
+        shown += 1;
+      }
+      if (shown < unplaced.length)
+        lines.push(`_...and ${unplaced.length - shown} more that did not fit here._`, '');
+    }
+  }
+
+  if (result.problems.length) {
+    lines.push(
+      '**Notes on this run**',
+      '',
+      ...result.problems.slice(0, MAX_LISTED).map((p) => `- ${cell(p, 300)}`),
+      '',
+    );
+  }
+  if (result.pullRequest.headSha) lines.push(`<sub>Reviewed commit \`${result.pullRequest.headSha}\`</sub>`);
+  return cap(lines.join('\n').trim());
+}

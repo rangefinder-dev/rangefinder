@@ -12,12 +12,18 @@ A camera rangefinder focuses by bringing two images into alignment. Here the two
 | **Slice**   | One version of a feature that could be released on its own | Story               |
 | **Task**    | A technical piece of a slice; the unit of deployment       | Sub-task            |
 
-## Status
+## What it does today
 
-- **Plan 1, walking skeleton:** the app runs end to end against sample data (an invented insurer).
-- **Plan 2, Jira:** a real Jira Cloud project can be read as features, slices and tasks. See [docs/jira.md](docs/jira.md).
+- **Slices:** a team's slices in flight from the tracker, each with its examples, tasks and the pull requests that mention it across repos.
+- **Walk the board:** what is at a limit, what is nearly done and what has not moved, in the app and as a morning chat message.
+- **Plan check:** a context pack for your agent, and a check of the plan that comes back against the slice's examples.
+- **Review:** a pull request read for what matters (contracts, removed guards, hollow tests, example coverage, ranked findings), printed or left on the pull request as comments.
 
-It reads only. The gates (plan check, review lens), the GitHub adapter and the walk-the-board summary come in later plans. Deployment is described in [docs/deploy.md](docs/deploy.md).
+It points things out; people decide. It never moves a ticket, approves or merges.
+
+**Start with [the guide](docs/guide.md).** Then: [configuration](docs/configuration.md), [Jira](docs/jira.md), [GitHub](docs/github.md), [walk the board](docs/board.md), [plan check](docs/plan-check.md), [review](docs/review.md), [deploying](docs/deploy.md), [sign-in](docs/sign-in.md), [how the code is laid out](docs/architecture.md), [design and roadmap](docs/design/).
+
+Not yet proved: the Jira, GitHub, chat and identity-proxy adapters are tested against stand-ins and have not been run against the real systems, and no real agent has been run. Each guide says what to expect on first contact.
 
 ## See it
 
@@ -44,26 +50,8 @@ For web development with hot reload, run `serve` as above and, in another termin
 
 ## Layout
 
-```
-packages/
-  core/      domain model and pure rules; no I/O. `core/model` is the browser-safe part.
-  ports/     interfaces to outside systems (Tracker, Identity, Clock)
-  testing/   contract tests every adapter must pass (development only)
-  adapter-memory/  an in-memory tracker with sample data, for the demo and for tests
-  adapter-jira/    reads a Jira Cloud project; never writes
-  compose/   config, and the one place that knows which adapters are in use
-  server/    HTTP API; serves the web app
-  cli/       the `rangefinder` command
-  web/       the web app
-```
-
-Rules that keep it modular:
-
-- `core` depends on nothing else in the repo.
-- `server`, `cli` and `web` never import an adapter or a fake. Only `compose` does.
-- Every adapter passes the same contract tests as the in-memory fake.
-- Rangefinder never moves a ticket, approves or merges. It points things out; people act.
+Ports and adapters: `core` (the model and pure rules), `ports` (interfaces), modules (`plan`, `review`, `board-summary`), adapters (`adapter-*`), and `compose`, the one place that knows which adapters are in use. `server`, `cli` and `web` sit on top. See [docs/architecture.md](docs/architecture.md), including how to add an adapter for another system.
 
 ## Configuration
 
-A JSON file, named by `--config` or `RANGEFINDER_CONFIG`. See `config/demo.json`. Unknown settings are rejected, and start-up fails with the name of any setting that is wrong. Client settings live outside this repository.
+A JSON file, named by `--config` or `RANGEFINDER_CONFIG`. See [docs/configuration.md](docs/configuration.md) and `config/demo.json`. Unknown settings are rejected, and start-up fails with the name of any setting that is wrong. Client settings live outside this repository.

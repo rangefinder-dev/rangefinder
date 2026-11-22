@@ -1,0 +1,327 @@
+import { type User, UserSchema } from '@rangefinder-dev/core';
+import { z } from 'zod';
+
+/** GitHub refuses a comment longer than 65,536 characters; we stop short of that so the footer always fits. */
+export const MAX_COMMENT_CHARS = 60_000;
+/** One review carries at most this many inline comments. More than that is noise, not advice. */
+export const MAX_REVIEW_COMMENTS = 50;
+export const MAX_MENTION_KEYS = 200;
+const MAX_PATH = 1024;
+
+/**
+ * `owner/name`. Checked before a repo is ever placed in a URL: the owner as GitHub allows logins,
+ * the name without anything that could climb out of its path segment.
+ */
+const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
+export const RepoSchema = z.string().regex(REPO, 'must be a repository such as owner/name');
+export const isRepo = (value: string): boolean => REPO.test(value);
+
+/**
+ * A path inside a repo: relative, forward slashes, no `..`, `.` or empty segment, no control characters.
+ * So a leading `/`, a trailing `/` and any attempt to climb out are all refused.
+ */
+export function isSafePath(path: string): boolean {
+  if (path.length === 0 || path.length > MAX_PATH || path.includes('\\')) return false;
+  for (let i = 0; i < path.length; i += 1) {
+    const code = path.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  return path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+}
+
+/** A branch, tag or commit id. Deliberately narrower than git allows. */
+const REF = /^[A-Za-z0-9_][A-Za-z0-9._/@+-]{0,199}$/;
+export const isRef = (ref: string): boolean =>
+  REF.test(ref) && !ref.includes('..') && !ref.includes('//') && !ref.endsWith('/');
+
+/** What marks a summary comment as ours. Narrow enough to sit inside an HTML comment unescaped. */
+const MARKER = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$/;
+/** A ticket key such as CLAIM-12. */
+const KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+export const isTicketKey = (value: string): boolean => KEY.test(value);
+const Sha = z.string().regex(/^[0-9a-f]{40,64}$/, 'must be a full commit id');
+const PullNumber = z.number().int().min(1).max(2_147_483_647);
+export const isPullNumber = (value: number): boolean => PullNumber.safeParse(value).success;
+
+export const PullRequestSchema = z.strictObject({
+  repo: RepoSchema,
+  number: PullNumber,
+  title: z.string(),
+  /** Empty when the pull request has no description. */
+  body: z.string(),
+  author: z.string().min(1),
+  state: z.enum(['open', 'closed', 'merged']),
+  draft: z.boolean(),
+  baseRef: z.string().min(1),
+  headRef: z.string().min(1),
+  headSha: Sha,
+  /** Where a person can open it. Empty when the system gave nothing usable. */
+  url: z.string(),
+  updatedAt: z.iso.datetime(),
+});
+export type PullRequest = z.infer<typeof PullRequestSchema>;
+
+export const DiffSchema = z.strictObject({
+  /** Unified diff. Cut at a line end when it was too large; then `truncated` is set. */
+  text: z.string(),
+  truncated: z.boolean(),
+});
+export type Diff = z.infer<typeof DiffSchema>;
+
+/** GitHub's own words for what happened to a file, kept as they are so nothing is lost in translation. */
+export const ChangedFileSchema = z.strictObject({
+  path: z.string().min(1),
+  status: z.enum(['added', 'modified', 'removed', 'renamed', 'copied', 'changed', 'unchanged']),
+  additions: z.number().int().min(0),
+  deletions: z.number().int().min(0),
+  previousPath: z.string().min(1).optional(),
+});
+export type ChangedFile = z.infer<typeof ChangedFileSchema>;
+
+export const ChangedFileListSchema = z.strictObject({
+  files: z.array(ChangedFileSchema),
+  truncated: z.boolean(),
+});
+export type ChangedFileList = z.infer<typeof ChangedFileListSchema>;
+
+/** Carries `truncated`, like a diff, because a caller that feeds a cut file to a model must be able to say so. */
+export const TextFileSchema = z.strictObject({ text: z.string(), truncated: z.boolean() });
+export type TextFile = z.infer<typeof TextFileSchema>;
+
+export const DirectoryEntrySchema = z.strictObject({
+  name: z.string().min(1),
+  type: z.enum(['file', 'dir', 'symlink', 'submodule']),
+});
+export type DirectoryEntry = z.infer<typeof DirectoryEntrySchema>;
+
+export const PullRequestQuerySchema = z.strictObject({
+  /** Ticket keys such as CLAIM-12. Anything that is not a key is ignored. */
+  mentions: z.array(z.string()).max(MAX_MENTION_KEYS).readonly(),
+});
+export type PullRequestQuery = z.infer<typeof PullRequestQuerySchema>;
+
+export const PullRequestMatchSchema = z.strictObject({
+  pullRequest: PullRequestSchema,
+  /** Which of the keys asked about it mentions, in the caller's spelling. A roll-up needs to know which task. */
+  mentions: z.array(z.string()),
+});
+export type PullRequestMatch = z.infer<typeof PullRequestMatchSchema>;
+
+export const PullRequestMatchListSchema = z.strictObject({
+  /** In pull request number order. */
+  matches: z.array(PullRequestMatchSchema),
+  /** True when the repo has more pull requests than were looked through; older ones may be missing. */
+  truncated: z.boolean(),
+});
+export type PullRequestMatchList = z.infer<typeof PullRequestMatchListSchema>;
+
+export const CommentSchema = z.strictObject({
+  id: z.string().min(1),
+  author: z.string().min(1),
+  body: z.string(),
+  path: z.string().min(1).optional(),
+  /** Absent on a conversation comment, and on a review comment whose line has since changed. */
+  line: z.number().int().min(1).optional(),
+  createdAt: z.iso.datetime(),
+  /** Written by the account this adapter writes as. Only such comments are ever replaced. */
+  own: z.boolean(),
+});
+export type Comment = z.infer<typeof CommentSchema>;
+
+export const SummaryCommentInputSchema = z.strictObject({
+  marker: z.string().regex(MARKER, 'must be a short marker such as rangefinder:summary'),
+  body: z.string().min(1),
+  actor: UserSchema,
+});
+export type SummaryCommentInput = z.infer<typeof SummaryCommentInputSchema>;
+
+export const SummaryCommentResultSchema = z.strictObject({ id: z.string().min(1), created: z.boolean() });
+export type SummaryCommentResult = z.infer<typeof SummaryCommentResultSchema>;
+
+export const ReviewCommentInputSchema = z.strictObject({
+  path: z.string().min(1),
+  /** A line of the file as it is at `headSha`. */
+  line: z.number().int().min(1),
+  body: z.string().min(1),
+});
+export type ReviewCommentInput = z.infer<typeof ReviewCommentInputSchema>;
+
+/** There is no `event` here on purpose: the only review this port can leave is a comment. */
+export const ReviewInputSchema = z.strictObject({
+  /** The commit the comments were written against. If the pull request has moved on, nothing is posted. */
+  headSha: Sha,
+  comments: z.array(ReviewCommentInputSchema).max(1000),
+  actor: UserSchema,
+});
+export type ReviewInput = z.infer<typeof ReviewInputSchema>;
+
+export const SkippedCommentSchema = z.strictObject({
+  path: z.string(),
+  line: z.number().int(),
+  reason: z.enum([
+    /** The line is not part of the pull request's diff, so there is nowhere to put the comment. */
+    'not_in_diff',
+    /** This account already left the same comment on the same line. */
+    'duplicate',
+    /** The pull request's head is no longer the commit the comments were written against. */
+    'stale_head',
+    /** More comments than one review may carry. */
+    'too_many',
+  ]),
+});
+export type SkippedComment = z.infer<typeof SkippedCommentSchema>;
+
+export const ReviewResultSchema = z.strictObject({
+  /** Null when nothing was left to post, in which case nothing was written at all. */
+  reviewId: z.string().min(1).nullable(),
+  posted: z.number().int().min(0),
+  skipped: z.array(SkippedCommentSchema),
+});
+export type ReviewResult = z.infer<typeof ReviewResultSchema>;
+
+/**
+ * Where the code and its pull requests live (GitHub, ...).
+ *
+ * Rangefinder reads it, and where it writes it only ever adds comments. It never approves, requests
+ * changes, merges, closes or changes code, and this interface gives no way to ask for any of those.
+ *
+ * `repo` is `owner/name`. A repo, pull request, path or ref that does not exist, that is malformed, or
+ * that the adapter is not allowed to see is "not found": the method resolves to null, and for the last
+ * two cases nothing is requested. Null is used throughout, writes included, so that a caller cannot
+ * mistake "nothing there" for "nothing to say" or for a write that went through.
+ *
+ * Every write takes the signed-in person as `actor` and says "on behalf of <name>" in what it writes.
+ * Today the adapter writes as its own account; a later version will act as the person directly.
+ *
+ * Every method rejects with PortUnavailableError('source-control') when the system cannot be reached,
+ * and with a ZodError when a write is given input that could never be valid.
+ */
+export interface SourceControl {
+  getPullRequest(repo: string, number: number): Promise<PullRequest | null>;
+  getDiff(repo: string, number: number): Promise<Diff | null>;
+  listChangedFiles(repo: string, number: number): Promise<ChangedFileList | null>;
+  /** Null as well when the path is a directory, a link (links are not followed) or not text. */
+  readTextFile(repo: string, path: string, ref: string): Promise<TextFile | null>;
+  /** In name order. `''` is the root. Git holds no empty directories, so null means "no such directory". */
+  listDirectory(repo: string, path: string, ref: string): Promise<DirectoryEntry[] | null>;
+  /** Pull requests in any state whose title, branch name or description mentions one of the keys as a whole word. */
+  findPullRequests(repo: string, query: PullRequestQuery): Promise<PullRequestMatchList | null>;
+  /** Comments on lines of the diff, oldest first. */
+  listReviewComments(repo: string, number: number): Promise<Comment[] | null>;
+  /** Comments in the pull request's conversation, oldest first. */
+  listIssueComments(repo: string, number: number): Promise<Comment[] | null>;
+  /**
+   * Leaves ONE comment per marker in the conversation: replaces the oldest comment that both carries the
+   * marker and was written by the adapter's own account, or else creates one. A comment by anyone else is
+   * never touched, whatever it contains.
+   */
+  upsertSummaryComment(
+    repo: string,
+    number: number,
+    input: SummaryCommentInput,
+  ): Promise<SummaryCommentResult | null>;
+  /**
+   * Leaves inline comments as one review of kind "comment". Comments that cannot or need not be placed
+   * are skipped and reported, never fatal.
+   */
+  publishReview(repo: string, number: number, input: ReviewInput): Promise<ReviewResult | null>;
+}
+
+/**
+ * The keys from `keys` that `text` mentions as whole words, in the order given, letter case ignored.
+ * CLAIM-1 is not found in CLAIM-12, nor in XCLAIM-1 or MY_CLAIM-1; it is found in feature/claim-1-form.
+ *
+ * Shared by the adapters so that "mentions" means one thing everywhere.
+ */
+export function findMentions(text: string, keys: readonly string[]): string[] {
+  const wanted = new Map<string, string>();
+  for (const key of keys) {
+    if (KEY.test(key) && !wanted.has(key.toLowerCase())) wanted.set(key.toLowerCase(), key);
+  }
+  if (wanted.size === 0) return [];
+  const found = new Set<string>();
+  // The look-behind is tried first, so a candidate can only start at the start of a word: one pass, however long the text.
+  for (const match of text.matchAll(/(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9_]*-\d+(?![A-Za-z0-9])/g)) {
+    const key = wanted.get(match[0].toLowerCase());
+    if (key) found.add(key);
+  }
+  return [...wanted.values()].filter((key) => found.has(key));
+}
+
+/** Which of the keys a pull request mentions, in its title, branch name or description. */
+export function pullRequestMentions(
+  pullRequest: Pick<PullRequest, 'title' | 'headRef' | 'body'>,
+  keys: readonly string[],
+): string[] {
+  return findMentions(`${pullRequest.title}\n${pullRequest.headRef}\n${pullRequest.body}`, keys);
+}
+
+/**
+ * The line numbers, in the new version of a file, that a unified diff or one file's patch shows:
+ * added lines and context lines. These are the only lines an inline comment can be attached to.
+ */
+export function commentableLines(patch: string): Set<number> {
+  const lines = new Set<number>();
+  let next = 0;
+  let inHunk = false;
+  for (const row of patch.split('\n')) {
+    const hunk = row.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunk) {
+      next = Number(hunk[1]);
+      inHunk = true;
+    } else if (!inHunk) {
+      // File headers and anything else outside a hunk.
+    } else if (row.startsWith('+') || row.startsWith(' ')) {
+      lines.add(next);
+      next += 1;
+    } else if (!row.startsWith('-') && !row.startsWith('\\')) {
+      inHunk = false;
+    }
+  }
+  return lines;
+}
+
+/** A name as plain words: nothing that could notify someone, open a link or start markup. */
+function plainName(name: string): string {
+  const plain = name
+    .replace(/[^\p{L}\p{N} .,'-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+    .trim();
+  return plain || 'a signed-in person';
+}
+
+export const onBehalfOf = (actor: User): string => `on behalf of ${plainName(actor.name)}`;
+
+function clip(body: string): string {
+  return body.length > MAX_COMMENT_CHARS
+    ? `${body.slice(0, MAX_COMMENT_CHARS)}\n\n(Cut here: the rest was too long to post.)`
+    : body;
+}
+
+const markerTag = (marker: string): string => `<!-- ${marker} -->`;
+
+/** Whether a comment is a summary comment for this marker. Who wrote it is a separate, and necessary, check. */
+export const hasMarker = (body: string, marker: string): boolean =>
+  body.trimStart().startsWith(markerTag(marker));
+
+/** The summary comment exactly as written: the marker (invisible when rendered), the body, and in whose name. */
+export function summaryCommentBody(input: SummaryCommentInput): string {
+  return `${markerTag(input.marker)}\n${clip(input.body)}\n\n_Posted by Rangefinder ${onBehalfOf(input.actor)}._`;
+}
+
+const INLINE_FOOTER = '\n\n_Rangefinder, ';
+
+/** An inline comment exactly as written. */
+export function inlineCommentBody(body: string, actor: User): string {
+  return `${clip(body)}${INLINE_FOOTER}${onBehalfOf(actor)}._`;
+}
+
+/** Whether a comment already posted is `body` as `inlineCommentBody` would have written it, for anyone. */
+export const isSameInlineComment = (posted: string, body: string): boolean =>
+  posted.startsWith(`${clip(body)}${INLINE_FOOTER}`);
+
+/** The few words that head a review. */
+export const reviewBody = (actor: User): string =>
+  `Comments from Rangefinder, posted ${onBehalfOf(actor)}. They are advice: nothing here approves or blocks.`;

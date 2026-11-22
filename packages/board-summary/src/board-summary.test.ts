@@ -1,0 +1,433 @@
+import { sampleData } from '@rangefinder-dev/adapter-memory';
+import type { Slice, Stage, Task } from '@rangefinder-dev/core';
+import { describe, expect, it } from 'vitest';
+import {
+  BoardSummaryConfigSchema,
+  BoardSummarySchema,
+  renderBoardSummary,
+  safeText,
+  summariseBoard,
+} from './index.js';
+
+const NOW = new Date('2026-11-22T00:00:00.000Z');
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const ago = (ms: number): string => new Date(NOW.getTime() - ms).toISOString();
+
+let serial = 0;
+function slice(stage: Stage, over: Partial<Slice> = {}): Slice {
+  serial += 1;
+  return {
+    key: `S-${serial}`,
+    title: `Slice ${serial}`,
+    featureKey: null,
+    stage,
+    intent: '',
+    examples: [],
+    owningTeam: null,
+    updatedAt: ago(HOUR),
+    ...over,
+  };
+}
+function task(stage: Stage, sliceKey = 'S-0'): Task {
+  serial += 1;
+  return { key: `T-${serial}`, sliceKey, title: `Task ${serial}`, stage, repo: null };
+}
+const tasks = (stage: Stage, count: number, sliceKey?: string): Task[] =>
+  Array.from({ length: count }, () => task(stage, sliceKey));
+const column = (summary: ReturnType<typeof summariseBoard>, stage: string) =>
+  summary.columns.find((c) => c.stage === stage);
+
+describe('config', () => {
+  it('has the book defaults', () => {
+    expect(BoardSummaryConfigSchema.parse({})).toEqual({
+      limits: { ready: 6, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
+      staleAfterDays: 3,
+      countBy: 'task',
+    });
+  });
+
+  it('keeps the other defaults when one limit is changed or lifted', () => {
+    const config = BoardSummaryConfigSchema.parse({ limits: { 'in-build': null, handover: 2 } });
+    expect(config.limits).toEqual({
+      ready: 6,
+      'in-build': null,
+      'in-review': null,
+      handover: 2,
+      'in-testing': 3,
+    });
+  });
+
+  it('rejects unknown settings and limits on stages that are not columns', () => {
+    expect(() => BoardSummaryConfigSchema.parse({ wipLimit: 3 })).toThrow();
+    expect(() => BoardSummaryConfigSchema.parse({ limits: { backlog: 3 } })).toThrow();
+    expect(() => BoardSummaryConfigSchema.parse({ limits: { ready: 0 } })).toThrow();
+    expect(() =>
+      summariseBoard({ slices: [], tasks: [], now: NOW, config: { countBy: 'person' as never } }),
+    ).toThrow();
+  });
+});
+
+describe('columns', () => {
+  it.each([
+    [3, 'under'],
+    [4, 'at'],
+    [5, 'over'],
+  ] as const)('%i tasks in build against a limit of 4 is %s', (count, state) => {
+    const summary = summariseBoard({ slices: [], tasks: tasks('in-build', count), now: NOW });
+    expect(column(summary, 'in-build')).toEqual({ stage: 'in-build', count, limit: 4, state });
+    expect(summary.startNothingNew).toBe(state !== 'under');
+  });
+
+  it.each([
+    ['ready', 6],
+    ['in-testing', 3],
+  ] as const)('%s turns at its default limit of %i', (stage, limit) => {
+    const states = [limit - 1, limit, limit + 1].map(
+      (count) => column(summariseBoard({ slices: [], tasks: tasks(stage, count), now: NOW }), stage)?.state,
+    );
+    expect(states).toEqual(['under', 'at', 'over']);
+  });
+
+  it('lists the in-flight columns in board order and treats a column with no limit as unlimited', () => {
+    const summary = summariseBoard({ slices: [], tasks: tasks('in-review', 500), now: NOW });
+    expect(summary.columns.map((c) => c.stage)).toEqual([
+      'ready',
+      'in-build',
+      'in-review',
+      'handover',
+      'in-testing',
+    ]);
+    expect(column(summary, 'in-review')).toEqual({
+      stage: 'in-review',
+      count: 500,
+      limit: null,
+      state: 'under',
+    });
+    expect(summary.startNothingNew).toBe(false);
+    expect(summary.startNothingNewReasons).toEqual([]);
+  });
+
+  it('counts tasks by default and slices when asked', () => {
+    const one = slice('in-build');
+    const board = { slices: [one], tasks: tasks('in-build', 5, one.key), now: NOW };
+    expect(column(summariseBoard(board), 'in-build')).toMatchObject({ count: 5, state: 'over' });
+    const bySlice = summariseBoard({ ...board, config: { countBy: 'slice' } });
+    expect(column(bySlice, 'in-build')).toMatchObject({ count: 1, state: 'under' });
+    expect(bySlice.countBy).toBe('slice');
+  });
+
+  it('gives the reasons as plain sentences, reading from the right', () => {
+    const summary = summariseBoard({
+      slices: [],
+      tasks: [...tasks('ready', 6), ...tasks('in-testing', 4)],
+      now: NOW,
+    });
+    expect(summary.startNothingNew).toBe(true);
+    expect(summary.startNothingNewReasons).toEqual([
+      'In testing is over its limit: 4 tasks against a limit of 3.',
+      'Ready is at its limit of 6 tasks.',
+    ]);
+  });
+});
+
+describe('stuck', () => {
+  it('starts at exactly staleAfterDays, counting whole days rounded down', () => {
+    const justUnder = slice('in-build', { updatedAt: ago(3 * DAY - 1) });
+    const exactly = slice('in-build', { updatedAt: ago(3 * DAY) });
+    const nearlyFour = slice('in-build', { updatedAt: ago(4 * DAY - 1) });
+    const summary = summariseBoard({ slices: [justUnder, exactly, nearlyFour], tasks: [], now: NOW });
+    expect(summary.stuck).toEqual([
+      { key: nearlyFour.key, title: nearlyFour.title, stage: 'in-build', daysSinceUpdate: 3 },
+      { key: exactly.key, title: exactly.title, stage: 'in-build', daysSinceUpdate: 3 },
+    ]);
+  });
+
+  it('honours a configured staleAfterDays', () => {
+    const old = slice('ready', { updatedAt: ago(DAY) });
+    expect(
+      summariseBoard({ slices: [old], tasks: [], now: NOW, config: { staleAfterDays: 1 } }).stuck,
+    ).toHaveLength(1);
+    expect(
+      summariseBoard({ slices: [old], tasks: [], now: NOW, config: { staleAfterDays: 2 } }).stuck,
+    ).toHaveLength(0);
+  });
+
+  it('never calls backlog, ready-for-release or released slices stuck', () => {
+    const old = { updatedAt: ago(90 * DAY) };
+    const slices = [slice('backlog', old), slice('ready-for-release', old), slice('released', old)];
+    expect(summariseBoard({ slices, tasks: [], now: NOW }).stuck).toEqual([]);
+  });
+
+  it('can call a slice in any other stage stuck', () => {
+    const old = { updatedAt: ago(10 * DAY) };
+    const stages: Stage[] = ['ready', 'in-build', 'in-review', 'handover', 'in-testing'];
+    const summary = summariseBoard({ slices: stages.map((s) => slice(s, old)), tasks: [], now: NOW });
+    expect(summary.stuck.map((s) => s.stage).sort()).toEqual([...stages].sort());
+  });
+
+  it('puts the oldest first, then orders by key, whatever order the slices arrive in', () => {
+    const a = slice('in-build', { key: 'A-1', updatedAt: ago(5 * DAY) });
+    const b = slice('in-review', { key: 'B-1', updatedAt: ago(9 * DAY) });
+    const c = slice('ready', { key: 'C-1', updatedAt: ago(5 * DAY) });
+    const forwards = summariseBoard({ slices: [a, b, c], tasks: [], now: NOW }).stuck.map((s) => s.key);
+    const backwards = summariseBoard({ slices: [c, b, a], tasks: [], now: NOW }).stuck.map((s) => s.key);
+    expect(forwards).toEqual(['B-1', 'A-1', 'C-1']);
+    expect(backwards).toEqual(forwards);
+  });
+
+  it('does not report a time in the future or an unreadable time', () => {
+    const slices = [
+      slice('in-build', { updatedAt: new Date(NOW.getTime() + 30 * DAY).toISOString() }),
+      slice('in-build', { updatedAt: 'not a time' }),
+    ];
+    expect(summariseBoard({ slices, tasks: [], now: NOW }).stuck).toEqual([]);
+  });
+});
+
+describe('nearly done', () => {
+  it('lists in-testing, then handover, then in-review, with task progress, and nothing else', () => {
+    const review = slice('in-review');
+    const testing = slice('in-testing');
+    const handover = slice('handover');
+    const build = slice('in-build');
+    const summary = summariseBoard({
+      slices: [build, review, slice('ready-for-release'), handover, testing],
+      tasks: [
+        task('ready-for-release', testing.key),
+        task('in-testing', testing.key),
+        task('released', review.key),
+      ],
+      now: NOW,
+    });
+    expect(summary.nearlyDone).toEqual([
+      { key: testing.key, title: testing.title, stage: 'in-testing', progress: { total: 2, teamDone: 1 } },
+      { key: handover.key, title: handover.title, stage: 'handover', progress: { total: 0, teamDone: 0 } },
+      { key: review.key, title: review.title, stage: 'in-review', progress: { total: 1, teamDone: 1 } },
+    ]);
+  });
+
+  it('within a stage puts the slice with the fewest tasks left first, then orders by key', () => {
+    const two = slice('in-testing', { key: 'B-2' });
+    const one = slice('in-testing', { key: 'C-3' });
+    const alsoOne = slice('in-testing', { key: 'A-9' });
+    const summary = summariseBoard({
+      slices: [two, one, alsoOne],
+      tasks: [...tasks('in-testing', 2, two.key), task('in-testing', one.key), task('in-build', alsoOne.key)],
+      now: NOW,
+    });
+    expect(summary.nearlyDone.map((s) => s.key)).toEqual(['A-9', 'C-3', 'B-2']);
+  });
+});
+
+describe('headline', () => {
+  const stuckSlice = () => slice('in-build', { key: 'CLAIM-7', updatedAt: ago(5 * DAY) });
+  const testingSlice = () => slice('in-testing', { key: 'CLAIM-9' });
+
+  it('rule 1: a column over its limit comes before everything, nearest to done first', () => {
+    const summary = summariseBoard({
+      slices: [stuckSlice(), testingSlice()],
+      tasks: [...tasks('in-build', 6), ...tasks('in-testing', 4)],
+      now: NOW,
+    });
+    expect(summary.headline).toBe(
+      'In testing is over its limit (4 tasks, limit 3): start nothing new and help clear it.',
+    );
+  });
+
+  it('rule 2: otherwise the slice that has gone longest without an update', () => {
+    // A column exactly at its limit does not outrank a stuck slice.
+    const summary = summariseBoard({
+      slices: [stuckSlice(), testingSlice()],
+      tasks: tasks('in-build', 4),
+      now: NOW,
+    });
+    expect(summary.headline).toBe(
+      'CLAIM-7 has not been updated in 5 days (in build): find out what is holding it up.',
+    );
+  });
+
+  it('rule 3: otherwise finish what is nearest to done', () => {
+    const nearest = testingSlice();
+    const summary = summariseBoard({
+      slices: [slice('in-review'), nearest, slice('in-build')],
+      tasks: [task('ready-for-release', nearest.key), task('in-testing', nearest.key)],
+      now: NOW,
+    });
+    expect(summary.headline).toBe('Finish CLAIM-9 first: it is in testing, 1 of 2 tasks done.');
+  });
+
+  it('rule 4: otherwise nothing to report, and an empty board is calm', () => {
+    const summary = summariseBoard({ slices: [], tasks: [], now: NOW });
+    expect(summary.headline).toBe(
+      'Nothing needs attention today: nothing is stuck and no column is at its limit.',
+    );
+    expect(summary.stuck).toEqual([]);
+    expect(summary.nearlyDone).toEqual([]);
+    expect(summary.startNothingNew).toBe(false);
+    expect(renderBoardSummary(summary, { format: 'text' })).toBe(summary.headline);
+    expect(renderBoardSummary(summary, { format: 'markdown' })).toBe(summary.headline);
+  });
+
+  it('rule 4 still says so when a column is exactly at its limit', () => {
+    const summary = summariseBoard({ slices: [], tasks: tasks('in-build', 4), now: NOW });
+    expect(summary.headline).toBe(
+      'Nothing is stuck, but in build is at its limit: start nothing new until it clears.',
+    );
+  });
+});
+
+describe('the sample board', () => {
+  const { slices, tasks: sampleTasks } = sampleData();
+  const summary = summariseBoard({ slices, tasks: sampleTasks, now: NOW });
+
+  it('gives a summary that fits the schema and says nothing about people', () => {
+    expect(BoardSummarySchema.parse(summary)).toEqual(summary);
+    const teams = new Set(slices.map((s) => s.owningTeam).filter((t) => t !== null));
+    const text = renderBoardSummary(summary, { format: 'text' });
+    // Team names can be ordinary words in a title, so look only at the structure of the summary.
+    expect(Object.keys(summary).sort()).toEqual(
+      [
+        'asOf',
+        'columns',
+        'countBy',
+        'headline',
+        'nearlyDone',
+        'stuck',
+        'startNothingNew',
+        'startNothingNewReasons',
+        'staleAfterDays',
+      ].sort(),
+    );
+    expect(teams.size).toBeGreaterThan(0);
+    expect(text.split('\n')[0]).toBe(summary.headline);
+  });
+
+  it('only reports slices that are on the board', () => {
+    const byKey = new Map(slices.map((s) => [s.key, s]));
+    for (const stuck of summary.stuck) {
+      expect(['backlog', 'ready-for-release', 'released']).not.toContain(byKey.get(stuck.key)?.stage);
+      expect(stuck.daysSinceUpdate).toBeGreaterThanOrEqual(3);
+    }
+    for (const near of summary.nearlyDone) {
+      expect(['in-testing', 'handover', 'in-review']).toContain(byKey.get(near.key)?.stage);
+    }
+  });
+
+  it('is the same every time, and does not change what it was given', () => {
+    const before = JSON.stringify({ slices, sampleTasks });
+    const again = summariseBoard({
+      slices: [...slices].reverse(),
+      tasks: [...sampleTasks].reverse(),
+      now: NOW,
+    });
+    expect(again).toEqual(summary);
+    expect(renderBoardSummary(again, { format: 'markdown' })).toBe(
+      renderBoardSummary(summary, { format: 'markdown' }),
+    );
+    expect(JSON.stringify({ slices, sampleTasks })).toBe(before);
+  });
+});
+
+describe('rendering', () => {
+  it('puts the headline first, then up to three capped sections', () => {
+    const stuck = Array.from({ length: 7 }, (_, i) =>
+      slice('in-review', { key: `OLD-${i + 1}`, title: `Old ${i + 1}`, updatedAt: ago((20 - i) * DAY) }),
+    );
+    const summary = summariseBoard({ slices: stuck, tasks: tasks('in-build', 4), now: NOW });
+    expect(renderBoardSummary(summary, { format: 'text' })).toBe(
+      [
+        'OLD-1 has not been updated in 20 days (in review): find out what is holding it up.',
+        '',
+        'Start nothing new:',
+        '- In build is at its limit of 4 tasks.',
+        '',
+        'Not updated in 3 days or more:',
+        '- OLD-1 Old 1 (in review, 20 days)',
+        '- OLD-2 Old 2 (in review, 19 days)',
+        '- OLD-3 Old 3 (in review, 18 days)',
+        '- OLD-4 Old 4 (in review, 17 days)',
+        '- OLD-5 Old 5 (in review, 16 days)',
+        '- and 2 more',
+        '',
+        'Closest to done:',
+        '- OLD-1 Old 1 (in review, no tasks recorded)',
+        '- OLD-2 Old 2 (in review, no tasks recorded)',
+        '- OLD-3 Old 3 (in review, no tasks recorded)',
+        '- OLD-4 Old 4 (in review, no tasks recorded)',
+        '- OLD-5 Old 5 (in review, no tasks recorded)',
+        '- and 2 more',
+      ].join('\n'),
+    );
+    const markdown = renderBoardSummary(summary, { format: 'markdown' });
+    expect(markdown).toContain('\n\n**Start nothing new**\n- In build');
+    expect(markdown).not.toContain('|');
+  });
+
+  it('renders a hostile title harmlessly and briefly', () => {
+    const hostile =
+      '@channel <!here> <!channel> <https://evil.example/x|click me> [free money](https://evil.example) ' +
+      '![img](http://evil.example/p.png) <at>everyone</at>\n\n# Heading\r\n**bold** `code`\u0000\u0007\u001b[31m\u202e' +
+      'x'.repeat(5000);
+    const bad = slice('in-testing', { key: 'BAD-1', title: hostile, updatedAt: ago(4 * DAY) });
+    const summary = summariseBoard({ slices: [bad], tasks: [], now: NOW });
+    for (const format of ['text', 'markdown'] as const) {
+      const message = renderBoardSummary(summary, { format });
+      const lines = message.split('\n');
+      expect(message.length).toBeLessThan(1000);
+      expect(lines.length).toBe(7);
+      for (const each of lines) expect(each.length).toBeLessThanOrEqual(240);
+      expect(message).not.toMatch(/[@<>[\]`|]/);
+      expect(message).not.toContain('://');
+      expect(message).not.toContain('](');
+      expect(message).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/);
+      expect(message).not.toContain('# Heading\n');
+      expect(message).toContain('BAD-1 (at)channel ‹!here›');
+    }
+  });
+
+  it('makes a hostile key safe in the headline too', () => {
+    const bad = slice('in-build', { key: `<!here>\n@channel ${'k'.repeat(5000)}`, updatedAt: ago(4 * DAY) });
+    const { headline } = summariseBoard({ slices: [bad], tasks: [], now: NOW });
+    expect(headline).not.toMatch(/[@<>\n]/);
+    expect(headline.length).toBeLessThan(200);
+  });
+
+  it('safeText is stable when applied twice and never splits a character', () => {
+    const once = safeText('see https://www.example.com @here <b> [x](y) 😀😀😀😀', 30);
+    expect(safeText(once, 30)).toBe(once);
+    expect(safeText('😀'.repeat(50), 10)).toBe(`${'😀'.repeat(9)}…`);
+    expect(safeText('   \n\t ', 10)).toBe('');
+  });
+
+  it('summarises and renders 2,000 slices in under a second, in a bounded message', () => {
+    const stages: Stage[] = [
+      'ready',
+      'in-build',
+      'in-review',
+      'handover',
+      'in-testing',
+      'backlog',
+      'released',
+    ];
+    const slices: Slice[] = [];
+    const all: Task[] = [];
+    for (let i = 0; i < 2000; i += 1) {
+      const stage = stages[i % stages.length] as Stage;
+      const s = slice(stage, { title: `Title ${i} ${'y'.repeat(300)}`, updatedAt: ago((i % 40) * DAY) });
+      slices.push(s);
+      for (let t = 0; t < 5; t += 1) all.push(task(stages[(i + t) % stages.length] as Stage, s.key));
+    }
+    const started = performance.now();
+    const summary = summariseBoard({ slices, tasks: all, now: NOW });
+    const text = renderBoardSummary(summary, { format: 'text' });
+    const markdown = renderBoardSummary(summary, { format: 'markdown' });
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(summary.stuck.length).toBeGreaterThan(1000);
+    for (const message of [text, markdown]) {
+      expect(message.split('\n').length).toBeLessThanOrEqual(25);
+      expect(message.length).toBeLessThan(4000);
+      expect(message).toMatch(/- and \d+ more/);
+    }
+  });
+});

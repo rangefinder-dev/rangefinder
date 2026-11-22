@@ -29,6 +29,13 @@ export interface FakeJiraOptions {
   pageSize?: number;
   /** Extra raw issues, for cases the seed cannot express (odd statuses, odd shapes). */
   extraIssues?: JiraIssue[];
+  /** The status Jira gives a newly created issue. Default: Backlog. */
+  initialStatus?: string;
+}
+
+export interface JiraComment {
+  id: string;
+  body: unknown;
 }
 
 export interface FakeJira {
@@ -36,6 +43,12 @@ export interface FakeJira {
   calls: Array<{ method: string; path: string; body: unknown; headers: Record<string, string> }>;
   /** Make the next request answer with this status (or throw, for 'network'). */
   failNext(with_: number | 'network', body?: unknown): void;
+  /** The comments on an issue, oldest first: the live objects, so a test can see exactly what was stored. */
+  comments(issueKey: string): JiraComment[];
+  /** Puts a comment on an issue as some other person would, with any body at all. Returns its id. */
+  addComment(issueKey: string, body: unknown): string;
+  /** An issue as stored, or undefined. */
+  issue(key: string): JiraIssue | undefined;
 }
 
 /**
@@ -143,15 +156,54 @@ function runJql(jql: string, issues: JiraIssue[]): JiraIssue[] {
     const parents = quoted(m[1] ?? '');
     return (i) => parents.includes(parentOf(i) ?? '');
   });
+  take(/parent = ("(?:[^"\\]|\\.)*")/, (m) => (i) => parentOf(i) === quoted(m[1] ?? '')[0]);
+  // Jira matches a label whatever its letter case; the adapter must not rely on an exact match here.
+  take(/labels IN \(((?:"(?:[^"\\]|\\.)*"|[^)"])*)\)/, (m) => {
+    const labels = quoted(m[1] ?? '').map((l) => l.toLowerCase());
+    return (i) =>
+      (Array.isArray(i.fields.labels) ? i.fields.labels : []).some(
+        (l) => typeof l === 'string' && labels.includes(l.toLowerCase()),
+      );
+  });
   if (rest.replace(/\bAND\b/g, '').trim() !== '') throw new Error(`fake Jira: unsupported JQL: ${jql}`);
   return issues
     .filter((i) => filters.every((f) => f(i)))
     .sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true }));
 }
 
+/** Why Jira would refuse this as a document, or null. Only the outline is checked. */
+function adfProblem(doc: unknown): string | null {
+  const d = doc as { type?: unknown; version?: unknown; content?: unknown } | null;
+  if (!d || typeof d !== 'object' || d.type !== 'doc' || d.version !== 1 || !Array.isArray(d.content)) {
+    return 'Comment body is not valid!';
+  }
+  const emptyText = JSON.stringify(doc).includes('"text":""');
+  return emptyText ? 'Comment body is not valid!' : null;
+}
+
+function commentProblem(body: unknown): string | null {
+  const keys = Object.keys((body as object | undefined) ?? {});
+  if (keys.length !== 1 || keys[0] !== 'body')
+    throw new Error(`fake Jira: unexpected comment fields: ${keys}`);
+  return adfProblem((body as { body: unknown }).body);
+}
+
+/** The account the fake treats every request as coming from. */
+export const FAKE_ACCOUNT = 'rangefinder-account';
+
 export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): FakeJira {
   const issues = [...seedToIssues(seed), ...(options.extraIssues ?? [])];
   const pageSize = options.pageSize ?? 2;
+  const comments = new Map<string, JiraComment[]>();
+  let nextCommentId = 10_001;
+  /** Who wrote each comment. Kept apart from the comment so that `comments()` shows only what was stored. */
+  const authors = new Map<string, string>();
+  const addComment = (issueKey: string, body: unknown, author = 'someone-else'): string => {
+    const id = String(nextCommentId++);
+    authors.set(id, author);
+    comments.set(issueKey, [...(comments.get(issueKey) ?? []), { id, body }]);
+    return id;
+  };
   const calls: FakeJira['calls'] = [];
   let failure: { with_: number | 'network'; body?: unknown } | null = null;
   const json = (status: number, body: unknown) =>
@@ -199,6 +251,100 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         fields: Object.fromEntries(Object.entries(issue.fields).filter(([name]) => wanted.includes(name))),
       });
     }
+
+    /*
+     * The write endpoints. Like the adapter that calls them, these shapes are written from memory of
+     * Jira Cloud's REST API v3 and are NOT verified against a real Jira site.
+     */
+    if (method === 'GET' && url.pathname === '/rest/api/3/myself') {
+      return json(200, { accountId: FAKE_ACCOUNT, displayName: 'Rangefinder' });
+    }
+    const commentList = url.pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)\/comment$/);
+    if (commentList) {
+      const key = decodeURIComponent(commentList[1] ?? '');
+      if (!issues.some((i) => i.key === key)) return json(404, { errorMessages: ['Issue does not exist'] });
+      const all = comments.get(key) ?? [];
+      if (method === 'GET') {
+        const unknown = [...url.searchParams.keys()].filter(
+          (name) => !['startAt', 'maxResults', 'orderBy'].includes(name),
+        );
+        if (unknown.length) throw new Error(`fake Jira: unexpected comment query ${url.search}`);
+        const startAt = Number(url.searchParams.get('startAt') ?? 0);
+        const size = Math.min(pageSize, Number(url.searchParams.get('maxResults') ?? pageSize));
+        return json(200, {
+          startAt,
+          maxResults: size,
+          total: all.length,
+          comments: all
+            .slice(startAt, startAt + size)
+            .map((c) => ({ ...c, author: { accountId: authors.get(c.id) ?? 'someone-else' } })),
+        });
+      }
+      if (method === 'POST') {
+        const refused = commentProblem(body);
+        if (refused) return json(400, { errorMessages: [refused] });
+        const id = addComment(key, body.body, FAKE_ACCOUNT);
+        return json(201, { id, body: body.body });
+      }
+    }
+    const oneComment = url.pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)\/comment\/([^/]+)$/);
+    if (method === 'PUT' && oneComment) {
+      const key = decodeURIComponent(oneComment[1] ?? '');
+      const comment = (comments.get(key) ?? []).find((c) => c.id === oneComment[2]);
+      if (!comment) return json(404, { errorMessages: ['Comment does not exist'] });
+      const refused = commentProblem(body);
+      if (refused) return json(400, { errorMessages: [refused] });
+      comment.body = body.body;
+      return json(200, { id: comment.id, body: comment.body });
+    }
+    if (method === 'POST' && url.pathname === '/rest/api/3/issue') {
+      const fields: Record<string, unknown> = body?.fields ?? {};
+      const allowed = ['project', 'parent', 'issuetype', 'summary', 'description', 'labels'];
+      const extra = [...Object.keys(body ?? {}).filter((k) => k !== 'fields'), ...Object.keys(fields)].filter(
+        (k) => !allowed.includes(k),
+      );
+      // A status, an assignee, a transition: the adapter must never send one, so the fake does not take one.
+      if (extra.length) throw new Error(`fake Jira: unexpected field on a new issue: ${extra.join(', ')}`);
+      const project = (fields.project as { key?: string } | undefined)?.key ?? '';
+      const parent = (fields.parent as { key?: string } | undefined)?.key ?? '';
+      const type = (fields.issuetype as { name?: string } | undefined)?.name ?? '';
+      const summary = fields.summary;
+      const labels = fields.labels ?? [];
+      const errors: Record<string, string> = {};
+      if (typeof summary !== 'string' || summary.trim() === '')
+        errors.summary = 'You must specify a summary.';
+      else if (summary.length > 255) errors.summary = 'Summary must be less than 255 characters.';
+      else if (/[\r\n]/.test(summary))
+        errors.summary = 'The summary is invalid because it contains newline characters.';
+      if (!issues.some((i) => i.key === parent)) errors.parent = 'Could not find issue by id or key.';
+      if (!type) errors.issuetype = 'Specify an issue type.';
+      if (
+        !Array.isArray(labels) ||
+        labels.some((l) => typeof l !== 'string' || l === '' || /\s/.test(l) || l.length > 255)
+      )
+        errors.labels = 'The label is invalid: it must not contain spaces.';
+      if (fields.description !== undefined && adfProblem(fields.description))
+        errors.description = 'Invalid document.';
+      if (Object.keys(errors).length) return json(400, { errorMessages: [], errors });
+      const highest = Math.max(
+        0,
+        ...issues.filter((i) => i.key.startsWith(`${project}-`)).map((i) => Number(i.key.split('-')[1])),
+      );
+      const key = `${project}-${highest + 1}`;
+      issues.push({
+        key,
+        fields: {
+          summary,
+          issuetype: { name: type },
+          // Jira decides where a new issue starts; the request has no say.
+          status: { name: options.initialStatus ?? 'Backlog' },
+          parent: { key: parent, fields: { issuetype: { name: 'Story' } } },
+          labels,
+          description: fields.description ?? null,
+        },
+      });
+      return json(201, { id: String(20_000 + highest), key, self: `${url.origin}/rest/api/3/issue/${key}` });
+    }
     throw new Error(`fake Jira: unexpected request ${method} ${url.pathname}`);
   };
 
@@ -208,5 +354,8 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     failNext: (with_, body) => {
       failure = { with_, body };
     },
+    comments: (issueKey) => comments.get(issueKey) ?? [],
+    addComment,
+    issue: (key) => issues.find((i) => i.key === key),
   };
 }

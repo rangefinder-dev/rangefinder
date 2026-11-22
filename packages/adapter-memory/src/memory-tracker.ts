@@ -6,6 +6,7 @@ import {
   type TaskList,
   type Tracker,
 } from '@rangefinder-dev/ports';
+import { shareStore } from './memory-store.js';
 import type { TrackerSeed } from './sample-data.js';
 
 /** A Tracker held in memory, for tests and for the demo. */
@@ -15,6 +16,8 @@ export class InMemoryTracker implements Tracker {
 
   constructor(seed: TrackerSeed) {
     this.#seed = structuredClone(seed);
+    // So that a writer built from this tracker writes to what this tracker reads.
+    shareStore(this, this.#seed);
   }
 
   /** The next call rejects with PortUnavailableError, as a real tracker would during an outage. */

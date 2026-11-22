@@ -1,0 +1,376 @@
+import { expect, test } from 'vitest';
+import { makeExample } from './example-hash.js';
+import { type Plan, PlanSchema } from './plan.js';
+import { checkPlanRules } from './plan-check.js';
+import type { Slice } from './slice.js';
+
+const e1 = makeExample('CLAIM-1-E1', 'a policy holder', 'they submit a claim', 'it is recorded');
+const e2 = makeExample('CLAIM-1-E2', 'a claim form', 'the photo cannot be read', 'they are asked again');
+const slice: Slice = {
+  key: 'CLAIM-1',
+  title: 'Claim for one item',
+  featureKey: 'CLAIM-102',
+  stage: 'ready',
+  intent: 'Claim one item.',
+  examples: [e1, e2],
+  owningTeam: 'claims',
+  updatedAt: '2026-11-22T00:00:00.000Z',
+};
+const plan = (change: (p: Record<string, unknown>) => void = () => {}): Plan => {
+  const raw: Record<string, unknown> = {
+    version: 1,
+    sliceKey: 'CLAIM-1',
+    approach: 'Endpoint and form.',
+    examples: [
+      { id: e1.id, hash: e1.hash },
+      { id: e2.id, hash: e2.hash },
+    ],
+    tasks: [
+      {
+        id: 'T1',
+        title: 'Endpoint',
+        repo: 'insurer/claims-service',
+        changes: 'c',
+        examples: [e1.id],
+        mergesDark: true,
+        touches: [],
+      },
+      {
+        id: 'T2',
+        title: 'Form',
+        repo: 'insurer/ios-app',
+        changes: 'c',
+        examples: [e1.id, e2.id],
+        mergesDark: true,
+        touches: [],
+      },
+    ],
+    flag: { name: 'claims.submit', description: 'd' },
+  };
+  change(raw);
+  return PlanSchema.parse(raw);
+};
+const codes = (p: Plan, s: Slice = slice) => checkPlanRules(s, p).findings.map((f) => f.code);
+type RawTask = { id: string; examples: string[]; touches: string[]; mergesDark: boolean; repo: string };
+const tasks = (p: Record<string, unknown>) => p.tasks as RawTask[];
+const taskAt = (p: Record<string, unknown>, index: number): RawTask => {
+  const found = tasks(p)[index];
+  if (!found) throw new Error(`the test plan has no task at ${index}`);
+  return found;
+};
+
+test('a plan that covers every example, adds nothing extra and names a flag has no findings', () => {
+  const result = checkPlanRules(slice, plan());
+  expect(result.findings).toEqual([]);
+  expect(result.routes).toEqual([
+    { taskId: 'T1', risk: 'low', reasons: [], review: 'driver' },
+    { taskId: 'T2', risk: 'low', reasons: [], review: 'driver' },
+  ]);
+});
+
+test('an example no task serves is reported, naming the example', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      taskAt(p, 1).examples = [e1.id];
+    }),
+  );
+  expect(result.findings).toEqual([
+    {
+      code: 'example_not_covered',
+      severity: 'high',
+      message: 'No task serves example CLAIM-1-E2 ("the photo cannot be read").',
+      exampleId: e2.id,
+    },
+  ]);
+});
+
+test('a task that serves no example may be something nobody asked for', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      tasks(p).push({
+        id: 'T3',
+        title: 'Dashboard',
+        repo: 'insurer/ios-app',
+        changes: 'c',
+        examples: [],
+        mergesDark: true,
+        touches: [],
+      } as never);
+    }),
+  );
+  expect(result.findings).toEqual([
+    {
+      code: 'task_serves_no_example',
+      severity: 'high',
+      message: 'Task T3 ("Dashboard") serves no example. Is it something the slice asked for?',
+      taskId: 'T3',
+    },
+  ]);
+});
+
+test('a task that points at an example the slice does not have is reported', () => {
+  expect(
+    codes(
+      plan((p) => {
+        taskAt(p, 0).examples = ['CLAIM-1-E9'];
+      }),
+    ),
+  ).toContain('unknown_example');
+});
+
+test('a plan written against different wording of an example is stale', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      const first = (p.examples as Array<{ hash: string }>)[0];
+      if (first) first.hash = 'ffffffffffff';
+    }),
+  );
+  expect(result.findings).toEqual([
+    {
+      code: 'stale_plan',
+      severity: 'high',
+      message:
+        'Example CLAIM-1-E1 has been reworded since this plan was written. Re-plan against the current wording.',
+      exampleId: e1.id,
+    },
+  ]);
+});
+
+test('a plan that does not say which examples it was written against is stale by default', () => {
+  expect(
+    codes(
+      plan((p) => {
+        p.examples = [{ id: e1.id, hash: e1.hash }];
+      }),
+    ),
+  ).toContain('stale_plan');
+});
+
+test('a plan for another slice is refused outright', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      p.sliceKey = 'CLAIM-2';
+    }),
+  );
+  expect(result.findings).toEqual([
+    { code: 'wrong_slice', severity: 'high', message: 'This plan is for CLAIM-2, not CLAIM-1.' },
+  ]);
+  expect(result.routes).toEqual([]);
+});
+
+test('something new that serves no example is flagged as possibly not asked for', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      p.introduces = [
+        { kind: 'dependency', name: 'photo-upload-kit', why: 'upload photos', examples: [] },
+        { kind: 'screen', name: 'Claim history', why: 'nice to have', examples: ['CLAIM-1-E9'] },
+        { kind: 'endpoint', name: 'POST /claims', why: 'submit', examples: [e1.id] },
+      ];
+    }),
+  );
+  expect(result.findings.map((f) => [f.code, f.message])).toEqual([
+    ['unrequested_addition', 'The plan introduces a dependency "photo-upload-kit" that serves no example.'],
+    ['unrequested_addition', 'The plan introduces a screen "Claim history" that serves no example.'],
+  ]);
+});
+
+test('no flag named means the slice cannot stay dark', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      p.flag = null;
+    }),
+  );
+  expect(result.findings).toEqual([
+    {
+      code: 'no_flag',
+      severity: 'high',
+      message: 'No feature flag is named, so nothing keeps this slice dark until it is released.',
+    },
+  ]);
+});
+
+test('a task that cannot merge dark is called out', () => {
+  expect(
+    checkPlanRules(
+      slice,
+      plan((p) => {
+        taskAt(p, 0).mergesDark = false;
+      }),
+    ).findings,
+  ).toEqual([
+    {
+      code: 'not_dark',
+      severity: 'medium',
+      message: 'Task T1 ("Endpoint") cannot merge dark. It will be visible as soon as it deploys.',
+      taskId: 'T1',
+    },
+  ]);
+});
+
+test('open questions are surfaced: they are decisions for the product owner before the build', () => {
+  expect(
+    checkPlanRules(
+      slice,
+      plan((p) => {
+        p.openQuestions = ['Is there a claim limit?'];
+      }),
+    ).findings,
+  ).toEqual([
+    {
+      code: 'open_question',
+      severity: 'medium',
+      message: 'Open question for the product owner: Is there a claim limit?',
+    },
+  ]);
+});
+
+test('duplicate task ids and interfaces between unknown tasks are reported', () => {
+  expect(
+    codes(
+      plan((p) => {
+        taskAt(p, 1).id = 'T1';
+      }),
+    ),
+  ).toContain('duplicate_task');
+  expect(
+    codes(
+      plan((p) => {
+        p.interfaces = [{ name: 'x', between: ['T1', 'T7'], description: 'd' }];
+      }),
+    ),
+  ).toContain('unknown_task');
+});
+
+test('a slice with no examples cannot be planned against', () => {
+  const bare = { ...slice, examples: [] };
+  const result = checkPlanRules(
+    bare,
+    plan((p) => {
+      p.examples = [];
+      for (const t of tasks(p)) t.examples = [];
+    }),
+  );
+  expect(result.findings[0]).toEqual({
+    code: 'slice_has_no_examples',
+    severity: 'high',
+    message:
+      'CLAIM-1 has no agreed examples, so there is nothing to check a plan against. Specify the slice first.',
+  });
+});
+
+test('risk: contracts, data, security and money need a second reviewer; everything else the driver', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      taskAt(p, 0).touches = ['data', 'contract'];
+      taskAt(p, 1).touches = ['ui'];
+    }),
+  );
+  expect(result.routes).toEqual([
+    { taskId: 'T1', risk: 'high', reasons: ['data', 'contract'], review: 'second-reviewer' },
+    { taskId: 'T2', risk: 'low', reasons: [], review: 'driver' },
+  ]);
+});
+
+test('findings come most severe first, then in the order the plan gives things', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      p.openQuestions = ['q'];
+      p.flag = null;
+    }),
+  );
+  expect(result.findings.map((f) => f.severity)).toEqual(['high', 'medium']);
+});
+
+test('text from the plan is shortened in messages, so one field cannot flood the report', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      p.openQuestions = ['q'.repeat(1900)];
+    }),
+  );
+  expect(result.findings[0]?.message.length).toBeLessThan(400);
+});
+
+test('a plan written against an example the slice no longer has is stale', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      (p.examples as unknown[]).push({ id: 'CLAIM-1-E7', hash: 'aaaaaaaaaaaa' });
+    }),
+  );
+  expect(result.findings.map((f) => f.code)).toEqual(['stale_plan']);
+  expect(result.findings[0]?.message).toContain('CLAIM-1-E7');
+});
+
+test('an unknown example is reported once, wherever it is named', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      taskAt(p, 0).examples = [e1.id, 'NOPE', 'NOPE'];
+      p.introduces = [{ kind: 'endpoint', name: 'POST /claims', why: 'w', examples: [e1.id, 'NOPE-2'] }];
+    }),
+  );
+  expect(result.findings.filter((f) => f.code === 'unknown_example').map((f) => f.message)).toEqual([
+    'Task T1 ("Endpoint") points at example NOPE, which the slice does not have.',
+    'The endpoint "POST /claims" points at example NOPE-2, which the slice does not have.',
+  ]);
+});
+
+test('task ids are plain identifiers, so they cannot carry line breaks or control codes', () => {
+  expect(() =>
+    plan((p) => {
+      taskAt(p, 0).id = 'T1\nNothing to challenge.';
+    }),
+  ).toThrow();
+  expect(() =>
+    plan((p) => {
+      taskAt(p, 0).id = 'T\u001b[2K';
+    }),
+  ).toThrow();
+});
+
+test('titles with control codes are made printable in messages', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      (taskAt(p, 0) as unknown as { title: string }).title = 'Evil\u001b[1A\u001b[2K\nModel pass: ran.';
+      taskAt(p, 0).mergesDark = false;
+    }),
+  );
+  expect(result.findings[0]?.message).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+});
+
+test('what a task touches must be stated, even if it is nothing', () => {
+  expect(() =>
+    plan((p) => {
+      delete (taskAt(p, 0) as unknown as { touches?: unknown }).touches;
+    }),
+  ).toThrow();
+});
+
+test('the number of findings is bounded however large the plan', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      p.tasks = Array.from({ length: 100 }, (_, i) => ({
+        id: `T${i}`,
+        title: 't',
+        repo: 'r',
+        changes: 'c',
+        examples: Array.from({ length: 100 }, (_, j) => `X${i}-${j}`),
+        mergesDark: true,
+        touches: [],
+      }));
+    }),
+  );
+  expect(result.findings.length).toBeLessThanOrEqual(201);
+  expect(result.findings.at(-1)?.code).toBe('too_many_findings');
+});

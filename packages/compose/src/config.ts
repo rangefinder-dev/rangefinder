@@ -1,5 +1,10 @@
 import { readFileSync } from 'node:fs';
+import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
+import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
+import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
+import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
+import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
 import { ModulesSchema, UserSchema } from '@rangefinder-dev/core';
 import { z } from 'zod';
 
@@ -21,7 +26,26 @@ export const RangefinderConfigSchema = z
     /** Later plans add members: trusted proxy, ... */
     identity: z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('local'), user: UserSchema.strict() }),
+      TrustedProxyIdentityConfigSchema,
     ]),
+    /** The team board's limits and when a slice counts as stuck. Defaults are the book's. */
+    board: BoardSummaryConfigSchema.prefault({}),
+    /** Where the morning summary is posted. "none" means it is only shown, never sent. */
+    notifier: z
+      .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('none') }), WebhookNotifierConfigSchema])
+      .default({ kind: 'none' }),
+    /** Where code and pull requests live. "memory" is the sample data; "none" hides everything that needs it. */
+    sourceControl: z
+      .discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('none') }),
+        z.strictObject({ kind: z.literal('memory') }),
+        GitHubConfigSchema,
+      ])
+      .default({ kind: 'none' }),
+    /** The headless agent used for the model half of the checks. "none" means rules only. */
+    agent: z
+      .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('none') }), CommandAgentConfigSchema])
+      .default({ kind: 'none' }),
     /** When set, only this team's slices are shown. */
     owningTeam: z.string().min(1).nullable(),
     /** Demo mode: sample data, and local identity allowed on any host. Never set this for real use. */

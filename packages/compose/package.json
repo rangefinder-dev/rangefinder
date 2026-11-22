@@ -14,6 +14,11 @@
     "@rangefinder-dev/ports": "workspace:*",
     "zod": "^4.6.7",
     "@rangefinder-dev/adapter-memory": "workspace:*",
-    "@rangefinder-dev/adapter-jira": "workspace:*"
+    "@rangefinder-dev/adapter-jira": "workspace:*",
+    "@rangefinder-dev/adapter-github": "workspace:*",
+    "@rangefinder-dev/adapter-agent-command": "workspace:*",
+    "@rangefinder-dev/adapter-identity-proxy": "workspace:*",
+    "@rangefinder-dev/adapter-notifier-webhook": "workspace:*",
+    "@rangefinder-dev/board-summary": "workspace:*"
   }
 }

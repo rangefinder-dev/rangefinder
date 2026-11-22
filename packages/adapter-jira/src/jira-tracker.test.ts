@@ -217,7 +217,7 @@ describe('what it reads', () => {
     });
     const found = (await tracker.listSlices({})).slices.find((s) => s.key === 'CLAIM-96');
     expect(found).toMatchObject({ title: '', intent: '', examples: [], featureKey: null, owningTeam: null });
-    expect(found?.updatedAt).toMatch(/Z$/);
+    expect(found?.updatedAt).toBeNull();
   });
 });
 

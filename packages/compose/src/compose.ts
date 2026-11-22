@@ -1,14 +1,40 @@
-import { JiraTracker } from '@rangefinder-dev/adapter-jira';
-import { InMemoryTracker, sampleData } from '@rangefinder-dev/adapter-memory';
-import type { Clock, Identity, Tracker } from '@rangefinder-dev/ports';
+import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
+import { GitHubSourceControl } from '@rangefinder-dev/adapter-github';
+import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
+import { JiraTracker, JiraTrackerWriter } from '@rangefinder-dev/adapter-jira';
+import {
+  InMemorySourceControl,
+  InMemoryTracker,
+  InMemoryTrackerWriter,
+  sampleData,
+  sampleSourceControl,
+} from '@rangefinder-dev/adapter-memory';
+import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
+import type {
+  AgentRuntime,
+  Clock,
+  Identity,
+  Notifier,
+  SourceControl,
+  Tracker,
+  TrackerWriter,
+} from '@rangefinder-dev/ports';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 
 export interface Deps {
   config: RangefinderConfig;
   tracker: Tracker;
+  /** Null unless writing to the tracker is switched on. Without it there is no code path that writes. */
+  trackerWriter: TrackerWriter | null;
   identity: Identity;
   clock: Clock;
+  /** Null when no agent is configured: checks then run their rules only. */
+  agent: AgentRuntime | null;
+  /** Null when no source control is configured: views that need it say so and show nothing. */
+  sourceControl: SourceControl | null;
+  /** Null when nowhere is configured to post to. */
+  notifier: Notifier | null;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -18,23 +44,52 @@ export type Env = Record<string, string | undefined>;
  * Secrets come from the environment, by the names the config gives; they are never in the config itself.
  */
 export function compose(config: RangefinderConfig, env: Env = process.env): Deps {
+  const { tracker, trackerWriter } = makeTracker(config, env);
   return {
     config,
-    tracker: makeTracker(config, env),
+    tracker,
+    trackerWriter,
+    agent: config.agent.kind === 'command' ? new CommandAgent(config.agent, env) : null,
+    sourceControl: makeSourceControl(config, env),
+    notifier: makeNotifier(config, env),
     identity: makeIdentity(config),
     clock: { now: () => new Date() },
   };
 }
 
-function makeTracker(config: RangefinderConfig, env: Env): Tracker {
+function makeTracker(
+  config: RangefinderConfig,
+  env: Env,
+): { tracker: Tracker; trackerWriter: TrackerWriter | null } {
   const tracker = config.tracker;
   switch (tracker.kind) {
-    case 'memory':
-      return new InMemoryTracker(sampleData());
-    case 'jira':
-      return new JiraTracker(tracker, {
+    case 'memory': {
+      const memory = new InMemoryTracker(sampleData());
+      return { tracker: memory, trackerWriter: new InMemoryTrackerWriter(memory) };
+    }
+    case 'jira': {
+      const credentials = {
         email: secret(env, tracker.auth.emailEnv, 'tracker.auth.emailEnv'),
         token: secret(env, tracker.auth.tokenEnv, 'tracker.auth.tokenEnv'),
+      };
+      return {
+        tracker: new JiraTracker(tracker, credentials),
+        trackerWriter: tracker.writes.enabled ? new JiraTrackerWriter(tracker, credentials) : null,
+      };
+    }
+  }
+}
+
+function makeSourceControl(config: RangefinderConfig, env: Env): SourceControl | null {
+  const sourceControl = config.sourceControl;
+  switch (sourceControl.kind) {
+    case 'none':
+      return null;
+    case 'memory':
+      return new InMemorySourceControl(sampleSourceControl());
+    case 'github':
+      return new GitHubSourceControl(sourceControl, {
+        token: secret(env, sourceControl.tokenEnv, 'sourceControl.tokenEnv'),
       });
   }
 }
@@ -45,10 +100,26 @@ function secret(env: Env, name: string, setting: string): string {
   return value;
 }
 
+function makeNotifier(config: RangefinderConfig, env: Env): Notifier | null {
+  if (config.notifier.kind === 'none') return null;
+  try {
+    return WebhookNotifier.fromEnv(config.notifier, env);
+  } catch (error) {
+    // The adapter's message names the variable and never the address, which is itself the secret.
+    if (error instanceof WebhookConfigError) throw new ConfigError(`${error.message} (notifier.urlEnv)`);
+    throw error;
+  }
+}
+
 function makeIdentity(config: RangefinderConfig): Identity {
   switch (config.identity.kind) {
     case 'local':
       return new LocalIdentity(config.identity.user);
+    case 'trusted-proxy':
+      // Why someone was not signed in goes to the log as a short fixed phrase; tokens never do.
+      return new TrustedProxyIdentity(config.identity, {
+        logger: { warn: (message) => console.warn(message) },
+      });
   }
 }
 

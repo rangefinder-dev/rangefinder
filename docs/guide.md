@@ -1,0 +1,154 @@
+# How to use Rangefinder
+
+This guide follows one slice from the board to a reviewed pull request, then covers the daily ritual. It assumes someone has already set Rangefinder up; if that is you, start with [Set it up](#set-it-up).
+
+Rangefinder points things out. It never moves a ticket, approves, blocks or merges. Where it writes at all, it leaves a comment or creates the tasks of a plan you approved, and only when you ask it to.
+
+## The words
+
+| Word        | Meaning                                                           | In Jira, by default |
+| :---------- | :---------------------------------------------------------------- | :------------------ |
+| **Feature** | Something a user can do, as named on the roadmap                  | Epic                |
+| **Slice**   | One version of a feature that could be released on its own        | Story               |
+| **Task**    | A technical piece of a slice; the unit of deployment              | Sub-task            |
+| **Example** | A Given / When / Then on the slice that says what "working" means | In the description  |
+| **Driver**  | The one person who owns a slice through build                     |                     |
+
+## What is where
+
+| You want to                                      | In the web app             | On the command line                               |
+| :----------------------------------------------- | :------------------------- | :------------------------------------------------ |
+| See the slices in flight                         | **Slices** (the home page) | `rangefinder slices`                              |
+| Read one slice, its tasks and pull requests      | Click a slice              |                                                   |
+| Walk the board at stand-up                       | **Walk the board**         | `rangefinder board`                               |
+| Post the morning summary to chat                 |                            | `rangefinder board --send`                        |
+| Get what to hand your agent for a plan           |                            | `rangefinder context <slice>`                     |
+| Check the plan that came back                    |                            | `rangefinder plan check <slice> --file F`         |
+| Create the plan's tasks, recording your approval |                            | `rangefinder plan tasks <slice> --file F --apply` |
+| Review a pull request                            |                            | `rangefinder review owner/name#123`               |
+| Leave that review on the pull request            |                            | add `--publish`                                   |
+
+Every command takes `--config <file>` (or reads `RANGEFINDER_CONFIG`) and `--json` where it prints a report. With no config, every command except `serve` uses the sample data, so you can try each one safely.
+
+In the examples below `rangefinder` stands for however you run it:
+
+```bash
+node packages/cli/dist/bin.js <command>                               # from a checkout
+docker run --rm ghcr.io/rangefinder-dev/rangefinder:main <command>    # from the image
+```
+
+## One slice, start to finish
+
+### 1. Find the slice
+
+Open the web app. **Slices** lists everything not yet released, nearest to done first, with how many of each slice's tasks are done for the team. If the page says "This view is incomplete", read why: usually a tracker status nobody has mapped to a stage, which hides the work in it. Fix the mapping; Rangefinder will not guess.
+
+Click a slice to see its intent, its examples, its tasks and the pull requests that mention it.
+
+A slice with no examples is not ready to plan. Write them in the tracker first: one `Given`, one `When`, one `Then` per example, each on its own line in the description.
+
+### 2. Get a plan from your agent
+
+```bash
+rangefinder context CLAIM-1 --guidance ../claims-service --guidance ../ios-app > context.md
+```
+
+`--guidance` names a checked-out repo the slice touches; its `.rangefinder/*.md` files (architecture rules, "simplest approach" notes, whatever the team keeps there) go into the pack. Give `context.md` to your own agent session and save the reply.
+
+### 3. Check the plan
+
+```bash
+rangefinder plan check CLAIM-1 --file reply.md --guidance ../claims-service --guidance ../ios-app
+```
+
+The report lists what to challenge, most serious first, and who must review each task:
+
+- an example no task serves, or a task that serves no example (possibly something nobody asked for);
+- something new (a dependency, a screen, an endpoint) tied to no example;
+- a plan written against examples that have since been reworded;
+- no flag named, or a task that cannot merge dark;
+- open questions for the product owner;
+- which tasks touch a public contract, stored data, security or money, and so need a second reviewer.
+
+If an agent is configured it is also asked whether there is a plainly simpler approach, and whether the plan writes something the repo already has. Its answer is advice, clearly marked as coming from a model.
+
+Then you decide. Send the plan back to your agent, or accept it.
+
+If your team has switched on writing to the tracker, two more steps put this where everyone looks:
+
+```bash
+rangefinder plan check CLAIM-1 --file reply.md --record     # the report becomes a note on the slice
+rangefinder plan tasks CLAIM-1 --file reply.md --apply      # creates the plan's tasks; records that you approved it
+```
+
+Without `--apply`, `plan tasks` only shows what it would create. Details: [plan-check.md](plan-check.md).
+
+### 4. Build
+
+Your agent builds; one pull request per task, merged dark. Put the task's key in the pull request's title or branch name (`CLAIM-12 Submit claim endpoint`, `claim-12-submit`). That is how the slice page finds it.
+
+### 5. Review each pull request
+
+```bash
+rangefinder review insurer/claims-service#42
+```
+
+This prints a review and writes nothing. It contains:
+
+- **The pre-scan**, by rule: which files are public contracts, which are production flows, which tests changed, guards that were removed, shortcuts left in, tests that assert nothing.
+- **Example coverage:** which of the slice's examples a changed test names. Name the example in the test (`CLAIM-1-E1 a member can submit one item`) to link them.
+- **Findings from the model**, when an agent is configured, ranked by risk, each tied to lines of the diff.
+
+Rangefinder works out the slice from the keys the pull request mentions. If it cannot, say so: `--slice CLAIM-1`. Add `--file plan.md` to compare what was built with what was planned.
+
+To put the review where the reviewers are:
+
+```bash
+rangefinder review insurer/claims-service#42 --publish
+```
+
+That leaves one summary comment (replaced, not repeated, on later runs) and one inline comment per finding. It is always a comment, never an approval or a request for changes. The named reviewers then read the risky parts, not every line. Details: [review.md](review.md). To run it on every pull request automatically, see [the example workflow](examples/review-workflow.yml).
+
+### 6. See the slice come together
+
+The slice's page lists every pull request that mentions the slice or one of its tasks, across all the repos its tasks name, with each one's state. A slice spread over a backend and two apps is one list, not three.
+
+## Every morning: walk the board
+
+Open **Walk the board**, or have the summary posted to the team's chat before stand-up (`rangefinder board --send`, on a schedule).
+
+It reads the board the way the ritual should, from the right:
+
+1. **The headline:** the one most useful thing to do first today.
+2. **Start nothing new**, when a column is at or over its limit, and why.
+3. **Columns** against their limits, nearest to done first.
+4. **Nearly done:** finish these before starting anything.
+5. **Not updated in three days:** find out what is holding each one up.
+
+It names work, never people. Details and settings: [board.md](board.md).
+
+## When something looks wrong
+
+| You see                                              | It means                                                                                                          |
+| :--------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| "This view is incomplete"                            | Work is hidden: an unmapped status, or more slices than the limit. The message says which.                        |
+| "The tracker could not be reached"                   | The tracker is down or the credentials are wrong. The server's log has the reason.                                |
+| "Source control could not be reached" on a slice     | Only the pull requests section is affected; the rest of the slice is from the tracker.                            |
+| A repo "is not a repo Rangefinder is set up to read" | Add it to `sourceControl.repos` in the config.                                                                    |
+| A slice shows as not found                           | It belongs to another team or project, or sits in an unmapped status.                                             |
+| "Model pass: skipped" or "failed"                    | No agent is configured, or it did not answer. The rules still ran; the report stands on its own.                  |
+| The command exits with a number                      | 1 config, 2 usage, 3 an outside system could not be reached, 4 could not start, 5 something you gave it was wrong |
+
+## Set it up
+
+1. **Try it** with sample data: `docker compose up --build`, then open http://127.0.0.1:4400.
+2. **Write a config file** outside this repository. Start from `config/example.jira.json`. Every setting is in [configuration.md](configuration.md).
+3. **Connect the tracker:** [jira.md](jira.md). Run `rangefinder slices` until the list looks like your board.
+4. **Connect source control:** [github.md](github.md).
+5. **Choose the modules** your team wants. Each works without the others:
+   - walk the board: [board.md](board.md)
+   - plan check: [plan-check.md](plan-check.md)
+   - review: [review.md](review.md)
+6. **Deploy it** for the team behind your identity proxy: [deploy.md](deploy.md) and [sign-in.md](sign-in.md).
+
+How the code is laid out, and how to add an adapter for another system: [architecture.md](architecture.md).

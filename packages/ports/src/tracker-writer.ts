@@ -1,0 +1,123 @@
+import { z } from 'zod';
+
+/** A note longer than this is refused, never cut: half a plan check on a ticket would mislead. */
+export const MAX_NOTE_CHARS = 30_000;
+/** One call creates at most this many tasks. A plan with more wants a person to look at it first. */
+export const MAX_TASKS_PER_CALL = 50;
+/** Jira refuses a summary longer than 255 characters; every adapter keeps to the same bound. */
+export const MAX_TASK_TITLE_CHARS = 255;
+/** What a caller may hand in as a title. It is tidied and cut to MAX_TASK_TITLE_CHARS before it is stored. */
+export const MAX_TASK_TITLE_INPUT_CHARS = 20_000;
+export const MAX_TASK_DESCRIPTION_CHARS = 30_000;
+
+/** What marks a note as ours. The same shape as a source control summary marker. */
+const MARKER = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$/;
+/** The plan's task id. */
+const REF = /^[A-Za-z0-9._-]{1,40}$/;
+/** A repo is carried as a label, so it has no white space or control characters. */
+const REPO = /^[^\s\p{Cc}]{1,200}$/u;
+
+export const NoteMarkerSchema = z.string().regex(MARKER, 'must be a short marker such as plan-check');
+export const TaskRefSchema = z.string().regex(REF, 'must be a short identifier such as T1');
+
+export const NoteInputSchema = z.strictObject({
+  marker: NoteMarkerSchema,
+  /** Plain text. It is shown as text: nothing in it becomes a link, a mention or markup. */
+  text: z.string().min(1).max(MAX_NOTE_CHARS),
+});
+export type NoteInput = z.infer<typeof NoteInputSchema>;
+
+export const NoteResultSchema = z.strictObject({
+  /** False when a note with this marker was already there and its body was replaced. */
+  created: z.boolean(),
+  /** Where a person can open the note. Null when the tracker has no address for it. */
+  url: z.string().min(1).nullable(),
+});
+export type NoteResult = z.infer<typeof NoteResultSchema>;
+
+export const NewTaskSchema = z.strictObject({
+  ref: TaskRefSchema,
+  title: z.string().min(1).max(MAX_TASK_TITLE_INPUT_CHARS),
+  description: z.string().max(MAX_TASK_DESCRIPTION_CHARS),
+  repo: z.string().regex(REPO, 'must be a repository name with no spaces').nullable(),
+});
+export type NewTask = z.infer<typeof NewTaskSchema>;
+
+export const NewTasksSchema = z
+  .array(NewTaskSchema)
+  .max(MAX_TASKS_PER_CALL)
+  .refine((tasks) => new Set(tasks.map((task) => task.ref)).size === tasks.length, {
+    message: 'each task must have its own ref',
+  });
+
+export const TaskRefKeySchema = z.strictObject({ ref: TaskRefSchema, key: z.string().min(1) });
+export type TaskRefKey = z.infer<typeof TaskRefKeySchema>;
+
+export const CreateTasksResultSchema = z.strictObject({
+  /** Tasks this call created, in the order asked for. */
+  created: z.array(TaskRefKeySchema),
+  /** Tasks that were already there for their ref. They were left exactly as they were. */
+  existing: z.array(TaskRefKeySchema),
+});
+export type CreateTasksResult = z.infer<typeof CreateTasksResultSchema>;
+
+/**
+ * The two things Rangefinder may write to the tracker, each only when a person asks for it:
+ * a note on a slice, and the tasks of an approved plan.
+ *
+ * It is a port of its own, apart from `Tracker`, so that a read-only deployment holds no write code.
+ * There is no way here to move a ticket, set a status, assign anyone, edit a description or delete
+ * anything, and an adapter must not be able to do so either.
+ *
+ * A slice that does not exist, whose key is malformed, or that the adapter is not allowed to see is
+ * "not found": the method resolves to null and nothing is written, as `Tracker.getSlice` resolves to null.
+ *
+ * Every method rejects with PortUnavailableError('tracker') when the system cannot be reached, and
+ * with a ZodError when given input that could never be valid (checked before anything is requested).
+ */
+export interface TrackerWriter {
+  /**
+   * Leaves ONE note per marker on the slice: replaces the body of the oldest note carrying the marker,
+   * or else adds one.
+   */
+  upsertNote(sliceKey: string, input: NoteInput): Promise<NoteResult | null>;
+  /**
+   * Creates the tasks under the slice, each remembered by its `ref`. A task already there for a ref is
+   * reported under `existing` and not touched, so asking twice creates nothing twice. New tasks start
+   * in whatever state the tracker gives a new task.
+   */
+  createTasks(sliceKey: string, tasks: readonly NewTask[]): Promise<CreateTasksResult | null>;
+}
+
+/** The label that carries a plan's task id on a task, so a second run can find it. */
+export const taskRefLabel = (ref: string): string => `rf-task-${ref}`;
+
+/**
+ * A title as one bounded line of plain text: control characters, line breaks and invisible formatting
+ * characters (such as the ones that reverse the direction of text) become spaces, and anything past
+ * MAX_TASK_TITLE_CHARS is cut. Characters such as `@`, `[` and `*` are kept: they are
+ * only ever stored as text, so they notify nobody and start no markup.
+ *
+ * Shared by the adapters so that a title reads the same wherever it is stored.
+ */
+export function taskTitle(title: string, ref: string): string {
+  const line = title
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Cut by whole characters, so the end is never half of a pair.
+  const cut = [...line].slice(0, MAX_TASK_TITLE_CHARS);
+  while (cut.join('').length > MAX_TASK_TITLE_CHARS) cut.pop();
+  return cut.join('').trim() || `Task ${ref}`;
+}
+
+/**
+ * Text as it is safe to store: line ends made uniform, and control characters other than the line end
+ * removed (a tab becomes a space).
+ */
+export function plainText(text: string): string {
+  return text
+    .replace(/\r\n?|[\u2028\u2029]/g, '\n')
+    .replace(/\t/g, ' ')
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/g, '');
+}

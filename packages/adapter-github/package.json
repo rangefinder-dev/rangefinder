@@ -1,0 +1,21 @@
+{
+  "name": "@rangefinder-dev/adapter-github",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@rangefinder-dev/core": "workspace:*",
+    "@rangefinder-dev/ports": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@rangefinder-dev/adapter-memory": "workspace:*",
+    "@rangefinder-dev/testing": "workspace:*"
+  }
+}

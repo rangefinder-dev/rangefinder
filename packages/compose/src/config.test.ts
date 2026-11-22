@@ -89,3 +89,12 @@ test('a team filter with no team field configured is refused, not silently empty
   });
   expect(() => loadConfig(path)).toThrow(/tracker\.owningTeamField/);
 });
+
+test('the example plan-check config in the repo is valid, and its agent runs read-only', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.plan-check.json', import.meta.url)));
+  expect(c.agent.kind).toBe('command');
+  if (c.agent.kind !== 'command') return;
+  expect(c.agent.command).toContain('--sandbox');
+  expect(c.agent.command.join(' ')).toContain('--mode plan');
+  expect(c.agent.command.join(' ')).not.toMatch(/skip-permissions|yolo|accept-edits/);
+});

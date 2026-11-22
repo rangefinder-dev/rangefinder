@@ -1,12 +1,32 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "rootDir": "src", "outDir": "dist" },
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts"],
   "references": [
-    { "path": "../core" },
-    { "path": "../ports" },
-    { "path": "../compose" },
-    { "path": "../server" }
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../ports"
+    },
+    {
+      "path": "../compose"
+    },
+    {
+      "path": "../server"
+    },
+    {
+      "path": "../plan"
+    },
+    {
+      "path": "../board-summary"
+    },
+    {
+      "path": "../review"
+    }
   ]
 }

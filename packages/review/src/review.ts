@@ -1,0 +1,183 @@
+import type { Plan, Slice } from '@rangefinder-dev/core';
+import { type AgentRuntime, PortUnavailableError } from '@rangefinder-dev/ports';
+import { type Classification, classifyDiff } from './classify.js';
+import { parseDiff } from './diff.js';
+import { newMarker } from './fence.js';
+import { type ExampleNote, type Finding, parseReviewAnswer } from './findings.js';
+import { buildReviewPrompt, type GuidanceFile } from './prompt.js';
+import { type LensPick, selectedLensNames, selectLenses } from './select.js';
+import {
+  type ExampleCoverage,
+  type HardRuleFinding,
+  hardRuleFindings,
+  matchExampleCoverage,
+} from './test-matrix.js';
+
+/**
+ * The review of one change. The deterministic part (parse, classify, test matrix, lens pick) always
+ * runs and needs nothing but the diff. The model pass adds ranked findings when an agent is available;
+ * when it is not, or it fails, or it answers badly, the result says so and the rest stands on its own.
+ *
+ * A review points things out. Nothing in its result approves, blocks, merges or moves anything, and
+ * no field exists that could be read that way.
+ */
+
+/** The same shape as ModelPass in `@rangefinder-dev/plan`. */
+export type ModelPass = { status: 'ran' } | { status: 'skipped' | 'failed'; reason: string };
+
+export interface PullRequest {
+  title: string;
+  body?: string | null | undefined;
+  number?: number | null | undefined;
+  /** The commit under review. Recorded in the rendered comments so a later run can tell them stale. */
+  headSha?: string | null | undefined;
+}
+
+export interface ReviewInput {
+  /** A unified diff, as `git diff` or the code host gives it. */
+  diff: string;
+  pullRequest: PullRequest;
+  /** The slice the change belongs to, when known. */
+  slice?: Slice | undefined;
+  /** The plan people agreed for that slice, when there is one. */
+  plan?: Plan | undefined;
+  guidance?: readonly GuidanceFile[] | undefined;
+  /** Null when no agent is configured: the deterministic part still runs. */
+  agent: AgentRuntime | null;
+}
+
+export interface ReviewResult {
+  version: 1;
+  pullRequest: { title: string; number: number | null; headSha: string | null };
+  sliceKey: string | null;
+  diff: { files: number; additions: number; deletions: number; truncated: boolean };
+  /** The pre-scan: file groups, test matrix and attention signals. */
+  classification: Classification;
+  lenses: LensPick[];
+  /** Found by rule, with no model: today, tests with no assertion. */
+  hardRules: HardRuleFinding[];
+  /** Which examples of the slice a changed test names. Null without a slice. */
+  exampleCoverage: ExampleCoverage | null;
+  /** The model's findings, most severe first. Empty when the model pass did not run. */
+  findings: Finding[];
+  /** The model's reading of which examples the changed tests check. */
+  exampleNotes: ExampleNote[];
+  modelPass: ModelPass;
+  /** What had to be cut, dropped or ignored along the way. Shown to the person, never hidden. */
+  problems: string[];
+}
+
+export const MAX_TITLE_CHARS = 300;
+export const MAX_BODY_CHARS = 20_000;
+const MAX_REASON_CHARS = 200;
+
+export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
+  const problems: string[] = [];
+  const pullRequest = {
+    title: text(input.pullRequest?.title).slice(0, MAX_TITLE_CHARS),
+    body: text(input.pullRequest?.body).slice(0, MAX_BODY_CHARS),
+  };
+  const number = input.pullRequest?.number;
+  const headSha = input.pullRequest?.headSha;
+
+  const parsed = parseDiff(input.diff);
+  if (parsed.truncated) problems.push('The diff was too large to read whole. Part of it was not reviewed.');
+
+  const slice = input.slice;
+  let plan = input.plan;
+  if (plan && slice && plan.sliceKey !== slice.key) {
+    problems.push('The plan supplied is for a different slice and was not used.');
+    plan = undefined;
+  }
+  const guidance = input.guidance ?? [];
+
+  const classification = classifyDiff(parsed.files, pullRequest);
+  const lenses = selectLenses({
+    classification,
+    pullRequest,
+    guidanceCount: guidance.length,
+    hasSlice: Boolean(slice),
+    hasPlan: Boolean(plan),
+  });
+  const exampleIds = slice ? slice.examples.map((e) => e.id) : [];
+  const exampleCoverage = slice ? matchExampleCoverage(exampleIds, classification.testMatrix) : null;
+
+  const base = {
+    version: 1 as const,
+    pullRequest: {
+      title: pullRequest.title,
+      number: typeof number === 'number' && Number.isSafeInteger(number) && number > 0 ? number : null,
+      headSha:
+        typeof headSha === 'string' && /^[0-9a-f]{7,64}$/i.test(headSha) ? headSha.toLowerCase() : null,
+    },
+    sliceKey: slice ? slice.key : null,
+    diff: {
+      files: parsed.files.length,
+      additions: parsed.files.reduce((sum, f) => sum + f.additions, 0),
+      deletions: parsed.files.reduce((sum, f) => sum + f.deletions, 0),
+      truncated: parsed.truncated,
+    },
+    classification,
+    lenses,
+    hardRules: hardRuleFindings(classification.testMatrix),
+    exampleCoverage,
+  };
+  const without = (modelPass: ModelPass): ReviewResult => ({
+    ...base,
+    findings: [],
+    exampleNotes: [],
+    modelPass,
+    problems,
+  });
+
+  if (parsed.files.length === 0)
+    return without({ status: 'skipped', reason: 'The diff has no changes in it.' });
+  if (!input.agent) return without({ status: 'skipped', reason: 'No agent is configured.' });
+
+  // Made here and used for both the fences and the answer: see ParseContext.marker.
+  const marker = newMarker();
+  let answer: string;
+  try {
+    const prompt = buildReviewPrompt({
+      classification,
+      lenses,
+      pullRequest,
+      slice,
+      plan,
+      guidance,
+      exampleCoverage,
+      truncated: parsed.truncated,
+      marker,
+    });
+    answer = (await input.agent.run({ prompt })).text;
+  } catch (error) {
+    // Whatever went wrong with the agent, the deterministic result is still worth having. Only a
+    // port's own short cause is repeated; any other error's message could hold anything.
+    const why =
+      error instanceof PortUnavailableError
+        ? error.cause instanceof Error
+          ? error.cause.message.replace(/\s+/g, ' ').slice(0, MAX_REASON_CHARS)
+          : 'no reason given'
+        : 'it failed unexpectedly';
+    return without({ status: 'failed', reason: `The agent could not be run: ${why}` });
+  }
+
+  const read = parseReviewAnswer(answer, {
+    files: parsed.files,
+    lenses: selectedLensNames(lenses),
+    exampleIds,
+    planTaskIds: plan ? plan.tasks.map((t) => t.id) : [],
+    marker,
+  });
+  if (!read.ok) return without({ status: 'failed', reason: read.reason });
+  problems.push(...read.problems);
+  return {
+    ...base,
+    findings: read.findings,
+    exampleNotes: read.examples,
+    modelPass: { status: 'ran' },
+    problems,
+  };
+}
+
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');

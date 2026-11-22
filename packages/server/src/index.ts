@@ -1,3 +1,4 @@
 export * from './app.js';
+export * from './board.js';
 export * from './slices.js';
 export * from './start.js';

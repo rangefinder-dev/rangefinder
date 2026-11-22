@@ -1,3 +1,5 @@
 export * from './example-hash.js';
 export * from './model.js';
+export * from './plan-check.js';
+export * from './plan-hash.js';
 export * from './progress.js';
