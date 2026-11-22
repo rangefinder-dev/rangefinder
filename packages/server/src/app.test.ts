@@ -248,3 +248,45 @@ test("with a team configured, another team's slice is not found by key either", 
   // A released slice of the same team is still readable by key.
   expect((await app.request('/api/slices/QUOTE-1')).status).toBe(200);
 });
+
+test('problems the tracker reports travel with the list and with the slice', async () => {
+  const deps = demoDeps();
+  const problem = {
+    code: 'unmapped_status' as const,
+    message: '2 slices are hidden: status "In UAT" is not mapped.',
+  };
+  const tracker = {
+    ...deps.tracker,
+    listSlices: async () => ({ slices: [], problems: [problem] }),
+    getSlice: (key: string) => deps.tracker.getSlice(key),
+    getFeature: (key: string) => deps.tracker.getFeature(key),
+    listTasks: async () => ({ tasks: [], problems: [problem] }),
+    listTasksFor: async () => ({ tasks: [], problems: [problem] }),
+  };
+  const app = createApp({ ...deps, tracker });
+  expect(SlicesResponseSchema.parse(await (await app.request('/api/slices')).json()).problems).toEqual([
+    problem,
+  ]);
+  const detail = SliceDetailResponseSchema.parse(await (await app.request('/api/slices/CLAIM-1')).json());
+  expect(detail.problems).toEqual([problem]);
+});
+
+test('the same problem reported for several slices is listed once', async () => {
+  const deps = demoDeps();
+  const problem = {
+    code: 'unmapped_status' as const,
+    message: 'A task is hidden: status "Odd" is not mapped.',
+  };
+  const tracker = {
+    ...deps.tracker,
+    listSlices: (q: { owningTeam?: string }) => deps.tracker.listSlices(q),
+    getSlice: (key: string) => deps.tracker.getSlice(key),
+    getFeature: (key: string) => deps.tracker.getFeature(key),
+    listTasks: async () => ({ tasks: [], problems: [problem] }),
+    listTasksFor: async () => ({ tasks: [], problems: [problem] }),
+  };
+  const body = SlicesResponseSchema.parse(
+    await (await createApp({ ...deps, tracker }).request('/api/slices')).json(),
+  );
+  expect(body.problems).toEqual([problem]);
+});

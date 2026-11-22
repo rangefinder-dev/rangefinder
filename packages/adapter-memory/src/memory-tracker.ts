@@ -1,5 +1,11 @@
-import type { Feature, Slice, Task } from '@rangefinder-dev/core';
-import { PortUnavailableError, type SliceQuery, type Tracker } from '@rangefinder-dev/ports';
+import type { Feature, Slice } from '@rangefinder-dev/core';
+import {
+  PortUnavailableError,
+  type SliceList,
+  type SliceQuery,
+  type TaskList,
+  type Tracker,
+} from '@rangefinder-dev/ports';
 import type { TrackerSeed } from './sample-data.js';
 
 /** A Tracker held in memory, for tests and for the demo. */
@@ -16,14 +22,16 @@ export class InMemoryTracker implements Tracker {
     this.#failNext = true;
   }
 
-  async listSlices(query: SliceQuery): Promise<Slice[]> {
+  async listSlices(query: SliceQuery): Promise<SliceList> {
     this.#maybeFail();
-    return structuredClone(
+    const slices = structuredClone(
       this.#seed.slices.filter(
         (s) =>
           s.stage !== 'released' && (query.owningTeam === undefined || s.owningTeam === query.owningTeam),
       ),
     );
+    slices.sort((x, y) => x.key.localeCompare(y.key, 'en', { numeric: true }));
+    return { slices, problems: [] };
   }
 
   async getSlice(key: string): Promise<Slice | null> {
@@ -36,9 +44,14 @@ export class InMemoryTracker implements Tracker {
     return structuredClone(this.#seed.features.find((f) => f.key === key) ?? null);
   }
 
-  async listTasks(sliceKey: string): Promise<Task[]> {
+  async listTasks(sliceKey: string): Promise<TaskList> {
+    return this.listTasksFor([sliceKey]);
+  }
+
+  async listTasksFor(sliceKeys: readonly string[]): Promise<TaskList> {
     this.#maybeFail();
-    return structuredClone(this.#seed.tasks.filter((t) => t.sliceKey === sliceKey));
+    const wanted = new Set(sliceKeys);
+    return { tasks: structuredClone(this.#seed.tasks.filter((t) => wanted.has(t.sliceKey))), problems: [] };
   }
 
   #maybeFail(): void {

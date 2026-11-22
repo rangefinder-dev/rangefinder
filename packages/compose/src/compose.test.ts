@@ -1,13 +1,14 @@
 import { fileURLToPath } from 'node:url';
+import { JiraTracker, JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { expect, test } from 'vitest';
 import { assertSafeToServe, compose } from './compose.js';
-import { loadConfig } from './config.js';
+import { ConfigError, loadConfig } from './config.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
 
 test('compose wires the memory tracker with sample data', async () => {
   const deps = compose(loadConfig(DEMO));
-  expect((await deps.tracker.listSlices({})).length).toBeGreaterThan(0);
+  expect((await deps.tracker.listSlices({})).slices.length).toBeGreaterThan(0);
   expect(deps.clock.now()).toBeInstanceOf(Date);
 });
 test('local identity returns the configured user for every request', async () => {
@@ -27,4 +28,32 @@ test('local identity on a non-loopback host is refused unless demo', () => {
   for (const host of ['127.0.0.1', '::1', 'localhost']) {
     expect(() => assertSafeToServe({ ...base, demo: false, server: { host, port: 4400 } })).not.toThrow();
   }
+});
+
+const jiraConfig = (demo = false) => ({
+  ...loadConfig(DEMO),
+  demo,
+  tracker: JiraTrackerConfigSchema.parse({
+    kind: 'jira',
+    baseUrl: 'https://example.atlassian.net',
+    projectKey: 'CLAIM',
+    auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+    statusMap: { 'In Dev': 'in-build' },
+  }),
+});
+
+test('a Jira tracker is built from the config and the named environment variables', () => {
+  const deps = compose(jiraConfig(), { JIRA_EMAIL: 'bot@example.com', JIRA_TOKEN: 'tok' });
+  expect(deps.tracker).toBeInstanceOf(JiraTracker);
+});
+
+test('a missing credential fails naming the environment variable, never its value', () => {
+  expect(() => compose(jiraConfig(), { JIRA_EMAIL: 'bot@example.com' })).toThrow(ConfigError);
+  expect(() => compose(jiraConfig(), { JIRA_EMAIL: 'bot@example.com' })).toThrow(/JIRA_TOKEN/);
+  expect(() => compose(jiraConfig(), { JIRA_EMAIL: '', JIRA_TOKEN: 'tok' })).toThrow(/JIRA_EMAIL/);
+});
+
+test('demo mode with a real tracker is refused: demo switches safety checks off', () => {
+  expect(() => assertSafeToServe(jiraConfig(true))).toThrow(/demo/);
+  expect(() => assertSafeToServe(jiraConfig(false))).not.toThrow();
 });

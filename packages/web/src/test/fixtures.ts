@@ -62,4 +62,5 @@ export const sliceDetail: SliceDetailResponse = {
     },
     { key: 'CLAIM-3', sliceKey: 'CLAIM-1', title: 'Claim form screen', stage: 'backlog', repo: null },
   ],
+  problems: [],
 };
