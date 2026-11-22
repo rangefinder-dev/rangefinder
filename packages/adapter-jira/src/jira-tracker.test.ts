@@ -160,6 +160,151 @@ describe('what it sends', () => {
   });
 });
 
+describe('scope: which tickets are relevant', () => {
+  const BASE = 'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released")';
+  const sent = async (scope: unknown, options: Parameters<typeof fakeJira>[1] = {}) => {
+    const { jira, tracker } = make(options, { scope });
+    const list = await tracker.listSlices({});
+    return { jql: jira.calls[0]?.body.jql as string, list, jira, tracker };
+  };
+
+  test('with no scope, or an empty one, the query is what it always was', async () => {
+    const { jira, tracker } = make();
+    await tracker.listSlices({});
+    expect(jira.calls[0]?.body.jql).toBe(`${BASE} ORDER BY key ASC`);
+    expect((await sent({})).jql).toBe(`${BASE} ORDER BY key ASC`);
+    expect(config().scope).toBeUndefined();
+  });
+
+  /** The refusal as the config loader words it: the setting's path, then why. */
+  const refusal = (scope: unknown): string => {
+    const parsed = JiraTrackerConfigSchema.safeParse({ ...config(), statusMap, scope });
+    if (parsed.success) return '';
+    return parsed.error.issues.map((i) => `${['tracker', ...i.path].join('.')}: ${i.message}`).join('; ');
+  };
+
+  test("the operator's clause is appended inside its own parentheses, before the adapter's ordering", async () => {
+    const clause = 'sprint in openSprints() OR updated >= -30d';
+    const all = (await make().tracker.listSlices({})).slices.map((s) => s.key);
+    const wanted = all[1] as string;
+    expect(all.length).toBeGreaterThan(2);
+    const { jql, list } = await sent(
+      { jql: clause },
+      { scopeClauses: { [clause]: (issue) => issue.key === wanted } },
+    );
+    expect(jql).toBe(`${BASE} AND (${clause}) ORDER BY key ASC`);
+    expect(list.slices.map((s) => s.key)).toEqual([wanted]);
+  });
+
+  test('a label is asked for as a quoted string', async () => {
+    const extraIssues = [
+      story('CLAIM-900', 'In Dev', { labels: ['team-now'] }),
+      story('CLAIM-901', 'In Dev', { labels: ['old'] }),
+    ];
+    const { jql, list } = await sent({ label: 'team-now' }, { extraIssues });
+    expect(jql).toBe(`${BASE} AND labels = "team-now" ORDER BY key ASC`);
+    expect(list.slices.map((s) => s.key)).toEqual(['CLAIM-900']);
+    expect((await sent({ label: 'a"b\\c' })).jql).toContain('labels = "a\\"b\\\\c"');
+  });
+
+  test('features are asked for as the parents, by key', async () => {
+    const { jql, list } = await sent({ features: ['claim-102', 'OTHER-7'] });
+    expect(jql).toBe(`${BASE} AND parent IN ("CLAIM-102", "OTHER-7") ORDER BY key ASC`);
+    expect(list.slices.length).toBeGreaterThan(0);
+    expect(list.slices.every((s) => s.featureKey === 'CLAIM-102')).toBe(true);
+  });
+
+  test('all parts are combined with AND, the free clause last', async () => {
+    const { jql } = await sent(
+      { jql: 'updated >= -30d', label: 'now', features: ['CLAIM-102'] },
+      { scopeClauses: { 'updated >= -30d': () => true } },
+    );
+    expect(jql).toBe(
+      `${BASE} AND labels = "now" AND parent IN ("CLAIM-102") AND (updated >= -30d) ORDER BY key ASC`,
+    );
+  });
+
+  test('one slice fetched by its key is not scoped, and neither are tasks', async () => {
+    const { jira, tracker } = make({}, { scope: { label: 'nothing-has-this', features: ['OTHER-1'] } });
+    expect((await tracker.listSlices({})).slices).toEqual([]);
+    expect((await tracker.getSlice('CLAIM-301'))?.key).toBe('CLAIM-301');
+    await tracker.listTasks('CLAIM-301');
+    expect(jira.calls.at(-1)?.body.jql).not.toContain('nothing-has-this');
+  });
+
+  test('a clause Jira refuses is an outage whose cause names tracker.scope.jql', async () => {
+    const { tracker } = make({}, { scope: { jql: 'sprint in nowhere()' } });
+    const error = await tracker.listSlices({}).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PortUnavailableError);
+    const cause = String((error as Error).cause);
+    expect(cause).toContain('Jira answered 400');
+    expect(cause).toContain('tracker.scope.jql');
+  });
+
+  test('a refused query does not blame the scope when no clause is set, nor for anything but a 400', async () => {
+    const plain = make({}, { scope: { label: 'now' } });
+    plain.jira.failNext(400, { errorMessages: ['no'] });
+    const first = await plain.tracker.listSlices({}).catch((e: unknown) => e);
+    expect(String((first as Error).cause)).not.toContain('tracker.scope');
+    const scoped = make({}, { scope: { jql: 'updated >= -30d' } });
+    scoped.jira.failNext(500);
+    const second = await scoped.tracker.listSlices({}).catch((e: unknown) => e);
+    expect(String((second as Error).cause)).not.toContain('tracker.scope');
+    // Tasks are not scoped, so a refusal there is not the clause's doing.
+    scoped.jira.failNext(400, { errorMessages: ['no'] });
+    const third = await scoped.tracker.listTasks('CLAIM-301').catch((e: unknown) => e);
+    expect(String((third as Error).cause)).not.toContain('tracker.scope');
+  });
+
+  test.each([
+    ['ORDER BY', 'updated >= -30d ORDER BY created'],
+    ['order by in any case', 'updated >= -30d oRdEr   bY created'],
+    ['a closing parenthesis too many', 'updated >= -30d) OR (project = OTHER'],
+    ['an unclosed parenthesis', 'sprint in openSprints('],
+    ['an unclosed double quote', 'summary ~ "open'],
+    ['an unclosed single quote', "summary ~ 'open"],
+    ['a quote left open by an escape', 'summary ~ "open\\"'],
+    ['two lines', 'updated >= -30d\nOR project = OTHER'],
+    ['a control character', 'updated >= -30d\u0000'],
+    ['nothing', ''],
+    ['only spaces', '   '],
+    ['more than 1000 characters', `summary ~ "${'x'.repeat(1000)}"`],
+  ])('the clause is refused for %s, naming the setting', (_why, jql) => {
+    expect(refusal({ jql })).toMatch(/^tracker\.scope\.jql: /);
+  });
+
+  test('what looks like a break-out inside a quoted string is only text', () => {
+    for (const jql of [
+      'summary ~ "a) order by (b"',
+      "summary ~ 'it\\'s (fine'",
+      '(a = 1 OR b = 2) AND c = "\\""',
+    ]) {
+      expect(config({ scope: { jql } }).scope?.jql).toBe(jql);
+    }
+    expect(config({ scope: { jql: '  updated >= -30d  ' } }).scope?.jql).toBe('updated >= -30d');
+  });
+
+  test('a refused clause is not echoed back in the error', () => {
+    const error = refusal({ jql: 'token = hunter2 ORDER BY key' });
+    expect(error).toContain('tracker.scope.jql');
+    expect(error).not.toContain('hunter2');
+  });
+
+  test('a label is one word; feature keys are issue keys, 1 to 200 of them; nothing else is known', () => {
+    for (const label of ['', 'two words', 'tab\there', 'x'.repeat(256)]) {
+      expect(() => config({ scope: { label } })).toThrow();
+    }
+    for (const features of [[], ['CLAIM'], ['CLAIM-'], ['12'], ['CLAIM-1" OR 1=1'], [7]]) {
+      expect(() => config({ scope: { features } })).toThrow();
+    }
+    expect(() =>
+      config({ scope: { features: Array.from({ length: 201 }, (_, n) => `CLAIM-${n + 1}`) } }),
+    ).toThrow();
+    expect(config({ scope: { features: ['claim-9', 'CLAIM-9'] } }).scope?.features).toEqual(['CLAIM-9']);
+    expect(() => config({ scope: { sprint: 'open' } })).toThrow();
+  });
+});
+
 describe('what it reads', () => {
   test('times are normalised to UTC', async () => {
     const { tracker } = make();

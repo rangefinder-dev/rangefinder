@@ -84,6 +84,13 @@ export class JiraTracker implements Tracker {
       .map(([name]) => jqlString(name));
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
     if (released.length > 0) clauses.push(`status NOT IN (${released.join(', ')})`);
+    const scope = this.#config.scope;
+    if (scope?.label !== undefined) clauses.push(`labels = ${jqlString(scope.label)}`);
+    if (scope?.features !== undefined)
+      clauses.push(`parent IN (${scope.features.map(jqlString).join(', ')})`);
+    // The operator's own condition goes last and inside parentheses, so an OR in it cannot widen
+    // the conditions before it. The config has already refused anything that could close them early.
+    if (scope?.jql !== undefined) clauses.push(`(${scope.jql})`);
     // Paged in key order, which no edit can disturb: ordered by last update, a slice edited between
     // two pages would jump ahead of the page already read and be missed altogether.
     const jql = `${clauses.join(' AND ')} ORDER BY key ASC`;
@@ -93,14 +100,19 @@ export class JiraTracker implements Tracker {
     let looked = 0;
 
     // The team is checked as issues arrive, so one team's view is never cut short by other teams' slices.
-    await this.#search(jql, this.#sliceFields(), MAX_SCAN, (issue) => {
+    const visit = (issue: Issue): boolean => {
       looked += 1;
       if (seen.has(issue.key)) return true;
       seen.add(issue.key);
       if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
       found.push(issue);
       return true;
-    });
+    };
+    try {
+      await this.#search(jql, this.#sliceFields(), MAX_SCAN, visit);
+    } catch (error) {
+      throw scope?.jql !== undefined ? blamingScope(error) : error;
+    }
 
     // If the list must be cut, what is left out is the work longest untouched, never the newest slices.
     const more = found.length > maxSlices || looked >= MAX_SCAN;
@@ -406,10 +418,36 @@ export class JiraTracker implements Tracker {
     if (!response.ok) {
       // Only a rejected query explains itself: that text is about our own JQL and is needed to fix the config.
       const why = response.status === 400 ? await explain(response) : '';
-      throw new PortUnavailableError('tracker', new Error(`Jira answered ${response.status}${why}`));
+      throw new PortUnavailableError(
+        'tracker',
+        new JiraAnswer(response.status, `Jira answered ${response.status}${why}`),
+      );
     }
     return await readJson(response);
   }
+}
+
+/** Jira answered, with a failure. The status is kept so that a refused query can be told from an outage. */
+class JiraAnswer extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * The same failure, saying where to look when Jira refused the query that lists slices (a 400) and
+ * a scope clause is set: that clause is the one part of the query the adapter did not write.
+ */
+function blamingScope(error: unknown): unknown {
+  if (!(error instanceof PortUnavailableError)) return error;
+  const cause = error.cause;
+  if (!(cause instanceof JiraAnswer) || cause.status !== 400) return error;
+  return new PortUnavailableError(
+    'tracker',
+    new Error(`${cause.message} (the likely cause is the clause in tracker.scope.jql)`),
+  );
 }
 
 const compareKeys = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });

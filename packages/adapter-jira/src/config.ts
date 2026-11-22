@@ -48,6 +48,89 @@ const FieldIdSchema = z
   .string()
   .regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'must be a Jira field id such as customfield_10001');
 
+/**
+ * Why a clause cannot be put between parentheses and trusted to stay there, or null. JQL has no
+ * comments, so the only ways out are a parenthesis that closes ours, a quote left open to swallow
+ * it, and an ORDER BY, which Jira reads as the end of the conditions. Text inside a quoted string
+ * is only text. The clause itself is never repeated in the reason: it is not ours to print.
+ */
+function clauseProblem(clause: string): string | null {
+  let depth = 0;
+  let quote: string | null = null;
+  let bare = '';
+  for (let i = 0; i < clause.length; i += 1) {
+    const char = clause[i] as string;
+    if (quote !== null) {
+      // A backslash takes the next character with it, so an escaped quote does not close the string.
+      if (char === '\\') i += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      // The string stands for a word, so that ORDER "x" BY is not read as ORDER BY.
+      bare += ' "" ';
+      continue;
+    }
+    if (char === '\\') return 'must not use a backslash outside a quoted string';
+    if (char === '(') depth += 1;
+    if (char === ')') {
+      depth -= 1;
+      if (depth < 0) return 'has a closing parenthesis with nothing to close';
+    }
+    bare += char;
+  }
+  if (quote !== null) return 'has a quote that is never closed';
+  if (depth !== 0) return 'has a parenthesis that is never closed';
+  if (/\border\s+by\b/i.test(bare)) return 'must not contain ORDER BY: Rangefinder adds its own ordering';
+  return null;
+}
+
+const ScopeJqlSchema = z.string().transform((value, ctx) => {
+  const clause = value.trim();
+  const problem =
+    clause.length < 1 || clause.length > 1000
+      ? 'must be 1 to 1000 characters'
+      : /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(clause)
+        ? 'must be one line'
+        : clauseProblem(clause);
+  if (problem === null) return clause;
+  // The issue's path names the setting (tracker.scope.jql, once the config loader has joined it).
+  ctx.addIssue({ code: 'custom', message: problem });
+  return z.NEVER;
+});
+
+/** The key of an issue in any project: a feature may live in another project than its slices. */
+const IssueKeySchema = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9_]{0,49}-\d{1,12}$/, 'must be an issue key such as CLAIM-100')
+  .transform((key) => key.toUpperCase());
+
+/**
+ * Which slices are worth listing. Every part is optional and they are combined with AND. It narrows
+ * the list of slices only: one slice asked for by its key is still found, so a link to it still opens.
+ */
+const ScopeSchema = z.strictObject({
+  /** One more JQL condition, written by whoever runs the deployment. Sent as `AND (<clause>)`. */
+  jql: ScopeJqlSchema.optional(),
+  /** Only slices carrying this label. A Jira label cannot hold a space. */
+  label: z
+    .string()
+    .regex(
+      /^[^\s\u0000-\u001f\u007f-\u009f]{1,255}$/,
+      'must be one Jira label: 1 to 255 characters, no spaces',
+    )
+    .optional(),
+  /** Only slices whose parent is one of these features. */
+  features: z
+    .array(IssueKeySchema)
+    .min(1)
+    .max(200)
+    .transform((keys) => [...new Set(keys)])
+    .optional(),
+});
+export type JiraScope = z.infer<typeof ScopeSchema>;
+
 /** How to read one Jira Cloud project as features, slices and tasks. */
 export const JiraTrackerConfigSchema = z.strictObject({
   kind: z.literal('jira'),
@@ -76,6 +159,8 @@ export const JiraTrackerConfigSchema = z.strictObject({
   /** A task's repo is read from a label with this prefix, such as repo:org/name. */
   repoLabelPrefix: z.string().min(1).default('repo:'),
   maxSlices: z.number().int().min(1).max(5000).default(500),
+  /** Narrows the list of slices to the tickets that matter now. Absent, every slice not yet released is listed. */
+  scope: ScopeSchema.optional(),
   /**
    * Whether Rangefinder may write to this project at all: a note on a slice, and the tasks of an
    * approved plan. Off unless switched on, and the writer cannot be built while it is off.
