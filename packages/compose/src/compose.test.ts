@@ -57,3 +57,20 @@ test('demo mode with a real tracker is refused: demo switches safety checks off'
   expect(() => assertSafeToServe(jiraConfig(true))).toThrow(/demo/);
   expect(() => assertSafeToServe(jiraConfig(false))).not.toThrow();
 });
+
+test('no agent by default; a command agent when the config names one', () => {
+  const base = loadConfig(DEMO);
+  expect(base.agent).toEqual({ kind: 'none' });
+  expect(compose(base).agent).toBeNull();
+  const withAgent = compose({
+    ...base,
+    agent: {
+      kind: 'command',
+      command: ['agy', '-p', '{prompt}'],
+      timeoutMs: 1000,
+      env: [],
+      maxOutputBytes: 1000,
+    },
+  });
+  expect(withAgent.agent).not.toBeNull();
+});

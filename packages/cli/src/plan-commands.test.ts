@@ -1,0 +1,222 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sampleData } from '@rangefinder-dev/adapter-memory';
+import { PlanSchema } from '@rangefinder-dev/core';
+import { expect, test } from 'vitest';
+import { type Io, run } from './main.js';
+
+const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const dir = () => mkdtempSync(join(tmpdir(), 'rf-plan-'));
+const claim = sampleData().slices.find((s) => s.key === 'CLAIM-1');
+const [e1, e2] = claim?.examples ?? [];
+
+function io(env: Record<string, string | undefined> = { RANGEFINDER_CONFIG: DEMO }) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const value: Io = { out: (l) => out.push(l), err: (l) => err.push(l), env };
+  return { out, err, value, text: () => out.join('\n'), errors: () => err.join('\n') };
+}
+
+const goodPlan = () => ({
+  version: 1,
+  sliceKey: 'CLAIM-1',
+  approach: 'Endpoint and forms.',
+  examples: [
+    { id: e1?.id, hash: e1?.hash },
+    { id: e2?.id, hash: e2?.hash },
+  ],
+  tasks: [
+    {
+      id: 'T1',
+      title: 'Submit claim endpoint',
+      repo: 'insurer/claims-service',
+      changes: 'c',
+      examples: [e1?.id],
+      mergesDark: true,
+      touches: ['contract', 'data'],
+    },
+    {
+      id: 'T2',
+      title: 'Claim form',
+      repo: 'insurer/ios-app',
+      changes: 'c',
+      examples: [e1?.id, e2?.id],
+      mergesDark: true,
+      touches: ['ui'],
+    },
+  ],
+  flag: { name: 'claims.submit', description: 'Hides the claim form' },
+});
+function planFile(content: unknown): string {
+  const path = join(dir(), 'plan.json');
+  writeFileSync(path, typeof content === 'string' ? content : JSON.stringify(content));
+  return path;
+}
+/** A config whose agent is a small Node script that prints `answer`. */
+function configWithAgent(answer: string, exitCode = 0): string {
+  const path = join(dir(), 'config.json');
+  const script = `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write(${JSON.stringify(answer)});process.exit(${exitCode})})`;
+  writeFileSync(
+    path,
+    JSON.stringify({
+      modules: { plan: true, review: false, boardSummary: false },
+      tracker: { kind: 'memory' },
+      identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
+      owningTeam: null,
+      agent: { kind: 'command', command: [process.execPath, '-e', script] },
+    }),
+  );
+  return path;
+}
+
+test('context prints a pack for the slice, with guidance from the repos named', async () => {
+  const repo = join(dir(), 'claims-service');
+  mkdirSync(join(repo, '.rangefinder'), { recursive: true });
+  writeFileSync(join(repo, '.rangefinder', 'architecture.md'), 'Reuse the shared photo picker.');
+  const t = io();
+  expect(
+    await run(
+      ['context', 'CLAIM-1', '--guidance', repo, '--guidance', '/tmp/rangefinder-no-such-repo'],
+      t.value,
+    ),
+  ).toBe(0);
+  expect(t.text()).toContain('# Plan the slice CLAIM-1');
+  expect(t.text()).toContain('Reuse the shared photo picker.');
+  expect(t.text()).toContain(e1?.id);
+  expect(t.errors()).toContain('rangefinder-no-such-repo has no .rangefinder guidance.');
+});
+
+test('the template in the pack, filled in, passes the check: the two commands agree', async () => {
+  const t = io();
+  await run(['context', 'CLAIM-1'], t.value);
+  const template = t.text().match(/```json\n([\s\S]*?)\n```/)?.[1] ?? '';
+  expect(PlanSchema.safeParse(JSON.parse(template)).success).toBe(true);
+});
+
+test('context for a slice that is not there exits 5 and says so', async () => {
+  const t = io();
+  expect(await run(['context', 'NOPE-1'], t.value)).toBe(5);
+  expect(t.errors()).toBe('Slice NOPE-1 was not found.');
+});
+
+test('plan check on a sound plan finds nothing to challenge and names who reviews what', async () => {
+  const t = io();
+  expect(await run(['plan', 'check', 'CLAIM-1', '--file', planFile(goodPlan())], t.value)).toBe(0);
+  const text = t.text();
+  expect(text).toMatch(/^Plan check for CLAIM-1 \(plan [0-9a-f]{16}\)/);
+  expect(text).toContain('Nothing to challenge.');
+  expect(text).toContain('T1 Submit claim endpoint: second reviewer (contract, data)');
+  expect(text).toContain('T2 Claim form: the driver');
+  expect(text).toContain('Model pass: skipped. No agent is configured.');
+  expect(text).toContain('This check advises. A person approves the plan.');
+});
+
+test('plan check lists findings by severity, each marked with where it came from', async () => {
+  const plan = { ...goodPlan(), flag: null, openQuestions: ['Is there a claim limit?'] };
+  const t = io();
+  expect(await run(['plan', 'check', 'CLAIM-1', '--file', planFile(plan)], t.value)).toBe(0);
+  const text = t.text();
+  expect(text.indexOf('High')).toBeLessThan(text.indexOf('Medium'));
+  expect(text).toContain('  [rule] No feature flag is named');
+  expect(text).toContain('  [rule] Open question for the product owner: Is there a claim limit?');
+  expect(text).not.toContain('Nothing to challenge.');
+});
+
+test("with an agent configured, its advice is included and marked as the model's", async () => {
+  const config = configWithAgent(
+    JSON.stringify({ findings: [{ code: 'not_simplest', message: 'One endpoint would do.', taskId: 'T1' }] }),
+  );
+  const t = io({});
+  expect(
+    await run(['plan', 'check', 'CLAIM-1', '--file', planFile(goodPlan()), '--config', config], t.value),
+  ).toBe(0);
+  expect(t.text()).toContain('  [model] One endpoint would do. (T1)');
+  expect(t.text()).toContain('Model pass: ran.');
+});
+
+test('--no-model skips the agent even when one is configured', async () => {
+  const config = configWithAgent('this would fail to parse');
+  const t = io({});
+  expect(
+    await run(
+      ['plan', 'check', 'CLAIM-1', '--file', planFile(goodPlan()), '--config', config, '--no-model'],
+      t.value,
+    ),
+  ).toBe(0);
+  expect(t.text()).toContain('Model pass: skipped. Turned off with --no-model.');
+});
+
+test('an agent that fails does not fail the check: the rules stand and the report says why', async () => {
+  const config = configWithAgent('', 3);
+  const t = io({});
+  expect(
+    await run(['plan', 'check', 'CLAIM-1', '--file', planFile(goodPlan()), '--config', config], t.value),
+  ).toBe(0);
+  expect(t.text()).toMatch(/Model pass: failed\. The agent could not be run: the agent exited with code 3/);
+});
+
+test('--json prints the whole report', async () => {
+  const t = io();
+  expect(await run(['plan', 'check', 'CLAIM-1', '--file', planFile(goodPlan()), '--json'], t.value)).toBe(0);
+  const report = JSON.parse(t.text());
+  expect(report).toMatchObject({ sliceKey: 'CLAIM-1', findings: [], modelPass: { status: 'skipped' } });
+  expect(report.routes).toHaveLength(2);
+});
+
+test("the plan may be the agent's raw output: the JSON is found inside it", async () => {
+  const raw = `Here is the plan.\n\`\`\`json\n${JSON.stringify(goodPlan(), null, 2)}\n\`\`\`\nLet me know.`;
+  const t = io();
+  expect(await run(['plan', 'check', 'CLAIM-1', '--file', planFile(raw)], t.value)).toBe(0);
+  expect(t.text()).toContain('Nothing to challenge.');
+});
+
+test('a plan file that is missing, is not a plan, or is too large exits 5 and names what is wrong', async () => {
+  const missing = io();
+  expect(
+    await run(['plan', 'check', 'CLAIM-1', '--file', '/tmp/rangefinder-no-plan.json'], missing.value),
+  ).toBe(5);
+  expect(missing.errors()).toContain('/tmp/rangefinder-no-plan.json');
+
+  const wrong = io();
+  expect(
+    await run(
+      ['plan', 'check', 'CLAIM-1', '--file', planFile({ ...goodPlan(), tasks: [{ id: 'T1' }] })],
+      wrong.value,
+    ),
+  ).toBe(5);
+  expect(wrong.errors()).toMatch(/tasks\.0\.title/);
+
+  const prose = io();
+  expect(
+    await run(['plan', 'check', 'CLAIM-1', '--file', planFile('I did not write a plan.')], prose.value),
+  ).toBe(5);
+  expect(prose.errors()).toContain('no plan');
+
+  const huge = io();
+  expect(await run(['plan', 'check', 'CLAIM-1', '--file', planFile('x'.repeat(1_100_000))], huge.value)).toBe(
+    5,
+  );
+  expect(huge.errors()).toContain('too large');
+});
+
+test('usage mistakes exit 2: no slice, no file, an unknown plan sub-command', async () => {
+  for (const argv of [
+    ['context'],
+    ['plan', 'check', 'CLAIM-1'],
+    ['plan', 'approve', 'CLAIM-1'],
+    ['plan'],
+    ['context', 'A', 'B'],
+  ]) {
+    const t = io();
+    expect(await run(argv, t.value)).toBe(2);
+    expect(t.errors()).toContain('Usage: rangefinder');
+  }
+});
+
+test('a plan for a slice that is not there exits 5', async () => {
+  const t = io();
+  expect(await run(['plan', 'check', 'NOPE-1', '--file', planFile(goodPlan())], t.value)).toBe(5);
+  expect(t.errors()).toBe('Slice NOPE-1 was not found.');
+});

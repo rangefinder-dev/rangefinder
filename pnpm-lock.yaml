@@ -66,15 +66,25 @@ importers:
       '@rangefinder-dev/core':
         specifier: workspace:*
         version: link:../core
+      '@rangefinder-dev/plan':
+        specifier: workspace:*
+        version: link:../plan
       '@rangefinder-dev/ports':
         specifier: workspace:*
         version: link:../ports
       '@rangefinder-dev/server':
         specifier: workspace:*
         version: link:../server
+    devDependencies:
+      '@rangefinder-dev/adapter-memory':
+        specifier: workspace:*
+        version: link:../adapter-memory
 
   packages/compose:
     dependencies:
+      '@rangefinder-dev/adapter-agent-command':
+        specifier: workspace:*
+        version: link:../adapter-agent-command
       '@rangefinder-dev/adapter-jira':
         specifier: workspace:*
         version: link:../adapter-jira

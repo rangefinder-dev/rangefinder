@@ -7,6 +7,7 @@
     { "path": "../core" },
     { "path": "../ports" },
     { "path": "../adapter-memory" },
-    { "path": "../adapter-jira" }
+    { "path": "../adapter-jira" },
+    { "path": "../adapter-agent-command" }
   ]
 }

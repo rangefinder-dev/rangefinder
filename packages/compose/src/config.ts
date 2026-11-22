@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { ModulesSchema, UserSchema } from '@rangefinder-dev/core';
 import { z } from 'zod';
@@ -22,6 +23,10 @@ export const RangefinderConfigSchema = z
     identity: z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('local'), user: UserSchema.strict() }),
     ]),
+    /** The headless agent used for the model half of the checks. "none" means rules only. */
+    agent: z
+      .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('none') }), CommandAgentConfigSchema])
+      .default({ kind: 'none' }),
     /** When set, only this team's slices are shown. */
     owningTeam: z.string().min(1).nullable(),
     /** Demo mode: sample data, and local identity allowed on any host. Never set this for real use. */

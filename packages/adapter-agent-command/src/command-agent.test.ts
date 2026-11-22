@@ -118,3 +118,10 @@ test('config: the program itself cannot be a placeholder, and unknown settings a
   const c = CommandAgentConfigSchema.parse({ kind: 'command', command: ['agy', '-p', '{prompt}'] });
   expect(c).toMatchObject({ timeoutMs: 180_000, env: [], maxOutputBytes: 2_000_000 });
 });
+
+test('a prompt too long to be one argument is refused with advice, not passed to the system to fail', async () => {
+  const show = 'console.log("ran")';
+  const why = await cause(agent(show, {}, ['-p', '{prompt}']).run({ prompt: 'x'.repeat(120_000) }));
+  expect(why).toContain('{promptFile}');
+  expect((await agent(show, {}, ['{promptFile}']).run({ prompt: 'x'.repeat(120_000) })).text).toBe('ran\n');
+});

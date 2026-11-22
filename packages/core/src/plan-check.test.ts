@@ -53,6 +53,11 @@ const plan = (change: (p: Record<string, unknown>) => void = () => {}): Plan => 
 const codes = (p: Plan, s: Slice = slice) => checkPlanRules(s, p).findings.map((f) => f.code);
 type RawTask = { id: string; examples: string[]; touches: string[]; mergesDark: boolean; repo: string };
 const tasks = (p: Record<string, unknown>) => p.tasks as RawTask[];
+const taskAt = (p: Record<string, unknown>, index: number): RawTask => {
+  const found = tasks(p)[index];
+  if (!found) throw new Error(`the test plan has no task at ${index}`);
+  return found;
+};
 
 test('a plan that covers every example, adds nothing extra and names a flag has no findings', () => {
   const result = checkPlanRules(slice, plan());
@@ -67,7 +72,7 @@ test('an example no task serves is reported, naming the example', () => {
   const result = checkPlanRules(
     slice,
     plan((p) => {
-      tasks(p)[1]!.examples = [e1.id];
+      taskAt(p, 1).examples = [e1.id];
     }),
   );
   expect(result.findings).toEqual([
@@ -109,7 +114,7 @@ test('a task that points at an example the slice does not have is reported', () 
   expect(
     codes(
       plan((p) => {
-        tasks(p)[0]!.examples = ['CLAIM-1-E9'];
+        taskAt(p, 0).examples = ['CLAIM-1-E9'];
       }),
     ),
   ).toContain('unknown_example');
@@ -119,7 +124,8 @@ test('a plan written against different wording of an example is stale', () => {
   const result = checkPlanRules(
     slice,
     plan((p) => {
-      (p.examples as Array<{ hash: string }>)[0]!.hash = 'ffffffffffff';
+      const first = (p.examples as Array<{ hash: string }>)[0];
+      if (first) first.hash = 'ffffffffffff';
     }),
   );
   expect(result.findings).toEqual([
@@ -194,7 +200,7 @@ test('a task that cannot merge dark is called out', () => {
     checkPlanRules(
       slice,
       plan((p) => {
-        tasks(p)[0]!.mergesDark = false;
+        taskAt(p, 0).mergesDark = false;
       }),
     ).findings,
   ).toEqual([
@@ -228,7 +234,7 @@ test('duplicate task ids and interfaces between unknown tasks are reported', () 
   expect(
     codes(
       plan((p) => {
-        tasks(p)[1]!.id = 'T1';
+        taskAt(p, 1).id = 'T1';
       }),
     ),
   ).toContain('duplicate_task');
@@ -262,8 +268,8 @@ test('risk: contracts, data, security and money need a second reviewer; everythi
   const result = checkPlanRules(
     slice,
     plan((p) => {
-      tasks(p)[0]!.touches = ['data', 'contract'];
-      tasks(p)[1]!.touches = ['ui'];
+      taskAt(p, 0).touches = ['data', 'contract'];
+      taskAt(p, 1).touches = ['ui'];
     }),
   );
   expect(result.routes).toEqual([

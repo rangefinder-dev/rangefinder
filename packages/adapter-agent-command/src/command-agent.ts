@@ -13,6 +13,8 @@ import type { CommandAgentConfig } from './config.js';
 const ALWAYS_PASSED = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'SystemRoot'];
 const PLACEHOLDER = /\{(prompt|promptFile|workDir)\}/g;
 const MAX_REASON = 300;
+/** Operating systems limit one argument to about 128 KB. */
+const MAX_ARGUMENT_BYTES = 100_000;
 
 /** Runs a headless agent as a child process: no shell, an empty working directory, a named environment. */
 export class CommandAgent implements AgentRuntime {
@@ -32,6 +34,17 @@ export class CommandAgent implements AgentRuntime {
       const [program = '', ...template] = this.#config.command;
       const values = { prompt: request.prompt, promptFile, workDir };
       const usesPlaceholder = template.some((arg) => arg.search(PLACEHOLDER) !== -1);
+      if (
+        template.some((arg) => arg.includes('{prompt}')) &&
+        Buffer.byteLength(request.prompt) > MAX_ARGUMENT_BYTES
+      ) {
+        throw new PortUnavailableError(
+          'agent',
+          new Error(
+            'the prompt is too long to pass as a command argument: use {promptFile} in the agent command instead of {prompt}',
+          ),
+        );
+      }
       const args = template.map((arg) =>
         arg.replace(PLACEHOLDER, (_, name: keyof typeof values) => values[name]),
       );

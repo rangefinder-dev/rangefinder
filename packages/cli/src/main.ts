@@ -3,6 +3,7 @@ import { ConfigError, compose, loadConfig } from '@rangefinder-dev/compose';
 import type { SlicesResponse } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { DEV_VERSION, listSliceSummaries, StartupError, startServer } from '@rangefinder-dev/server';
+import { contextCommand, InputError, planCheckCommand } from './plan-commands.js';
 
 export interface Io {
   out(line: string): void;
@@ -13,17 +14,22 @@ export interface Io {
 const USAGE = `Usage: rangefinder <command> [options]
 
 Commands:
-  slices          List the slices in flight
-  serve           Start the web app and API
+  slices                       List the slices in flight
+  context <slice>              Print what to give your agent to get a plan for the slice
+  plan check <slice> --file F  Check a plan against the slice. Advises; changes nothing
+  serve                        Start the web app and API
 
 Options:
-  --config <path> Config file (default: $RANGEFINDER_CONFIG). "serve" requires one;
-                  "slices" falls back to the demo in config/demo.json
-  --json          With "slices": print JSON
-  --help          Show this help
-  --version       Show the version`;
+  --config <path>    Config file (default: $RANGEFINDER_CONFIG). "serve" requires one;
+                     the others fall back to the demo in config/demo.json
+  --guidance <dir>   A checked-out repo whose .rangefinder/ guidance to include. Repeatable
+  --file <path>      With "plan check": the plan, or the agent's reply containing it
+  --no-model         With "plan check": run the rules only
+  --json             With "slices" and "plan check": print JSON
+  --help             Show this help
+  --version          Show the version`;
 
-const EXIT = { ok: 0, config: 1, usage: 2, unavailable: 3, startup: 4 } as const;
+const EXIT = { ok: 0, config: 1, usage: 2, unavailable: 3, startup: 4, input: 5 } as const;
 const DEMO_CONFIG = 'config/demo.json';
 
 /** Runs one command. Returns the exit code; "serve" resolves once the server is listening. */
@@ -45,15 +51,50 @@ export async function run(argv: string[], io: Io): Promise<number> {
     io.out(io.env.RANGEFINDER_VERSION ?? DEV_VERSION);
     return EXIT.ok;
   }
-  const [command, ...extra] = positionals;
-  if (!command || extra.length > 0 || (command !== 'slices' && command !== 'serve')) {
-    if (command) io.err(`Unknown command: ${[command, ...extra].join(' ')}`);
+  const usage = (problem?: string): number => {
+    if (problem) io.err(problem);
     io.err(USAGE);
     return EXIT.usage;
-  }
+  };
+  const [command, ...rest] = positionals;
+  const emit = (lines: { out: string[]; err: string[] }): number => {
+    for (const line of lines.out) io.out(line);
+    for (const line of lines.err) io.err(line);
+    return EXIT.ok;
+  };
+  const guidanceDirs = values.guidance ?? [];
 
   try {
     const given = values.config ?? io.env.RANGEFINDER_CONFIG;
+    const demoDeps = () => {
+      if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
+      return compose(loadConfig(given ?? DEMO_CONFIG), io.env);
+    };
+
+    if (command === 'context') {
+      const [sliceKey, ...extra] = rest;
+      if (!sliceKey || extra.length > 0) return usage('context needs exactly one slice key.');
+      return emit(await contextCommand(demoDeps(), sliceKey, guidanceDirs));
+    }
+    if (command === 'plan') {
+      const [sub, sliceKey, ...extra] = rest;
+      if (sub !== 'check')
+        return usage(sub ? `Unknown plan command: ${sub}` : 'plan needs a sub-command: check.');
+      if (!sliceKey || extra.length > 0) return usage('plan check needs exactly one slice key.');
+      if (!values.file) return usage('plan check needs --file <path>.');
+      return emit(
+        await planCheckCommand(demoDeps(), sliceKey, {
+          file: values.file,
+          guidanceDirs,
+          useModel: !values['no-model'],
+          json: values.json,
+        }),
+      );
+    }
+    if (rest.length > 0 || (command !== 'slices' && command !== 'serve')) {
+      return usage(command ? `Unknown command: ${[command, ...rest].join(' ')}` : undefined);
+    }
+
     if (command === 'serve') {
       // Never start a server on a guessed config: the demo config switches safety checks off.
       if (!given) throw new ConfigError('No config given: use --config or RANGEFINDER_CONFIG.');
@@ -62,8 +103,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       io.out(`Rangefinder is listening on ${server.url}`);
       return EXIT.ok;
     }
-    if (!given) io.err(`No config given; showing the demo data from ${DEMO_CONFIG}.`);
-    const response = await listSliceSummaries(compose(loadConfig(given ?? DEMO_CONFIG), io.env));
+    const response = await listSliceSummaries(demoDeps());
     if (values.json) {
       io.out(JSON.stringify(response, null, 2));
       for (const line of formatSlices(response).err) io.err(line);
@@ -74,6 +114,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     return EXIT.ok;
   } catch (error) {
+    if (error instanceof InputError) {
+      io.err(error.message);
+      return EXIT.input;
+    }
     if (error instanceof ConfigError) {
       io.err(error.message);
       return EXIT.config;
@@ -138,6 +182,9 @@ function parse(argv: string[]) {
     options: {
       config: { type: 'string' },
       json: { type: 'boolean', default: false },
+      file: { type: 'string' },
+      guidance: { type: 'string', multiple: true },
+      'no-model': { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
       version: { type: 'boolean', default: false },
     },

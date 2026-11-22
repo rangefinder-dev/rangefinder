@@ -1,6 +1,7 @@
+import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
 import { JiraTracker } from '@rangefinder-dev/adapter-jira';
 import { InMemoryTracker, sampleData } from '@rangefinder-dev/adapter-memory';
-import type { Clock, Identity, Tracker } from '@rangefinder-dev/ports';
+import type { AgentRuntime, Clock, Identity, Tracker } from '@rangefinder-dev/ports';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 
@@ -9,6 +10,8 @@ export interface Deps {
   tracker: Tracker;
   identity: Identity;
   clock: Clock;
+  /** Null when no agent is configured: checks then run their rules only. */
+  agent: AgentRuntime | null;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -21,6 +24,7 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
   return {
     config,
     tracker: makeTracker(config, env),
+    agent: config.agent.kind === 'command' ? new CommandAgent(config.agent, env) : null,
     identity: makeIdentity(config),
     clock: { now: () => new Date() },
   };

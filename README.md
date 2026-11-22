@@ -17,6 +17,8 @@ A camera rangefinder focuses by bringing two images into alignment. Here the two
 - **Plan 1, walking skeleton:** the app runs end to end against sample data (an invented insurer).
 - **Plan 2, Jira:** a real Jira Cloud project can be read as features, slices and tasks. See [docs/jira.md](docs/jira.md).
 
+- **Plan 3a, plan check:** a driver gets a context pack for their agent, and the plan that comes back is checked against the slice. Advises only. See [docs/plan-check.md](docs/plan-check.md).
+
 It reads only. The gates (plan check, review lens), the GitHub adapter and the walk-the-board summary come in later plans. Deployment is described in [docs/deploy.md](docs/deploy.md).
 
 ## See it
@@ -51,6 +53,8 @@ packages/
   testing/   contract tests every adapter must pass (development only)
   adapter-memory/  an in-memory tracker with sample data, for the demo and for tests
   adapter-jira/    reads a Jira Cloud project; never writes
+  adapter-agent-command/  runs any headless agent as a command; no harness is named in code
+  plan/      the context pack and the plan check
   compose/   config, and the one place that knows which adapters are in use
   server/    HTTP API; serves the web app
   cli/       the `rangefinder` command

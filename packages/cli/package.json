@@ -13,9 +13,13 @@
     "@rangefinder-dev/core": "workspace:*",
     "@rangefinder-dev/ports": "workspace:*",
     "@rangefinder-dev/compose": "workspace:*",
-    "@rangefinder-dev/server": "workspace:*"
+    "@rangefinder-dev/server": "workspace:*",
+    "@rangefinder-dev/plan": "workspace:*"
   },
   "bin": {
     "rangefinder": "dist/bin.js"
+  },
+  "devDependencies": {
+    "@rangefinder-dev/adapter-memory": "workspace:*"
   }
 }
