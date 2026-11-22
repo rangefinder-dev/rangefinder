@@ -3,6 +3,7 @@
   "references": [
     { "path": "packages/core" },
     { "path": "packages/ports" },
+    { "path": "packages/adapter-memory" },
     { "path": "packages/testing" },
     { "path": "packages/compose" },
     { "path": "packages/server" },

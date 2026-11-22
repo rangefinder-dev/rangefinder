@@ -1,7 +1,7 @@
+import { sampleData, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
 import { FeatureSchema, SliceSchema, TaskSchema } from '@rangefinder-dev/core';
 import type { Tracker } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
-import { sampleData, type TrackerSeed } from './sample-data.js';
 
 /**
  * The behaviour every Tracker must have. Run it against the in-memory fake and against

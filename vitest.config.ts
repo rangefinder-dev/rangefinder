@@ -10,6 +10,7 @@ export const alias = {
   '@rangefinder-dev/core': pkg('core'),
   '@rangefinder-dev/ports': pkg('ports'),
   '@rangefinder-dev/testing': pkg('testing'),
+  '@rangefinder-dev/adapter-memory': pkg('adapter-memory'),
   '@rangefinder-dev/compose': pkg('compose'),
   '@rangefinder-dev/server': pkg('server'),
   '@rangefinder-dev/cli': pkg('cli'),

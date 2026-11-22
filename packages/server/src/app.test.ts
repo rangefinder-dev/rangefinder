@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { InMemoryTracker } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
 import {
   MeResponseSchema,
@@ -9,7 +10,6 @@ import {
   SlicesResponseSchema,
   STAGES,
 } from '@rangefinder-dev/core';
-import type { InMemoryTracker } from '@rangefinder-dev/testing';
 import { expect, test, vi } from 'vitest';
 import { createApp } from './app.js';
 

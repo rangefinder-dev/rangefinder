@@ -1,7 +1,6 @@
+import { InMemoryTracker, sampleData } from '@rangefinder-dev/adapter-memory';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
-import { InMemoryTracker } from './memory-tracker.js';
-import { sampleData } from './sample-data.js';
 import { trackerContract } from './tracker-contract.js';
 
 trackerContract('InMemoryTracker', async (seed) => new InMemoryTracker(seed));

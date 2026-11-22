@@ -1,0 +1,29 @@
+# One image: server, web app and command line. Holds no data and no secrets.
+ARG NODE_VERSION=26
+
+FROM node:${NODE_VERSION}-slim AS build
+WORKDIR /app
+RUN npm install -g pnpm@10.28.0
+COPY . .
+RUN pnpm install --frozen-lockfile && pnpm build
+
+FROM node:${NODE_VERSION}-slim
+WORKDIR /app
+ENV NODE_ENV=production
+RUN npm install -g pnpm@10.28.0
+COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
+COPY --from=build /app/packages ./packages
+COPY --from=build /app/config ./config
+# Only what the command line and server need at run time. Source and build leftovers are removed afterwards.
+RUN pnpm install --prod --frozen-lockfile --filter "@rangefinder-dev/cli..." \
+  && find packages -mindepth 2 -maxdepth 2 \( -name src -o -name '*.tsbuildinfo' \) -exec rm -rf {} + \
+  && npm uninstall -g pnpm
+
+ENV RANGEFINDER_CONFIG=/app/config/demo.docker.json \
+    RANGEFINDER_STATIC_DIR=/app/packages/web/dist
+EXPOSE 4400
+USER node
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:4400/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+ENTRYPOINT ["node", "/app/packages/cli/dist/bin.js"]
+CMD ["serve"]

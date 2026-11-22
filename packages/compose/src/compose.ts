@@ -1,5 +1,5 @@
+import { InMemoryTracker, sampleData } from '@rangefinder-dev/adapter-memory';
 import type { Clock, Identity, Tracker } from '@rangefinder-dev/ports';
-import { InMemoryTracker, sampleData } from '@rangefinder-dev/testing';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 

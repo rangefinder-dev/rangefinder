@@ -12,6 +12,9 @@
   "dependencies": {
     "@rangefinder-dev/core": "workspace:*",
     "@rangefinder-dev/ports": "workspace:*",
+    "@rangefinder-dev/adapter-memory": "workspace:*"
+  },
+  "peerDependencies": {
     "vitest": "^5.1.1"
   }
 }
