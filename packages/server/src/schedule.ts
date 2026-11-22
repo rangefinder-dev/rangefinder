@@ -36,6 +36,20 @@ function boardCard(board: BoardResponse, publicUrl: string | undefined): Notifie
     summary.startNothingNewReasons.map((reason) => ({ text: clip(reason, itemText) })),
   );
   add(
+    'Blocked',
+    summary.blocked.map((slice) => {
+      const first = slice.blockers[0];
+      const what = first
+        ? `${first.on === slice.key ? '' : `its task ${first.on} is `}blocked by ${first.key ? `${first.key} ` : ''}${first.title}`
+        : 'blocked';
+      const more = slice.blockers.length - 1 + slice.blockersMore;
+      return {
+        text: clip(`${slice.key} ${slice.title}: ${what}${more > 0 ? `, and ${more} more` : ''}`, itemText),
+        ...sliceUrl(slice.key),
+      };
+    }),
+  );
+  add(
     'Nearly done: finish these first',
     summary.nearlyDone.map((s) => ({
       text: clip(
@@ -53,6 +67,16 @@ function boardCard(board: BoardResponse, publicUrl: string | undefined): Notifie
         itemText,
       ),
       ...sliceUrl(s.key),
+    })),
+  );
+  add(
+    'Status disagrees with the evidence',
+    (summary.statusDisagrees ?? []).map((task) => ({
+      text: clip(
+        `${task.taskKey} is ${label(task.stage).toLowerCase()}, but ${task.pullRequests.map((p) => `${p.repo} #${p.number}`).join(' and ')} ${task.pullRequests.length === 1 ? 'is' : 'are'} merged`,
+        itemText,
+      ),
+      ...sliceUrl(task.sliceKey),
     })),
   );
   add(

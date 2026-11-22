@@ -30,7 +30,8 @@ export type SliceSummary = z.infer<typeof SliceSummarySchema>;
  * Shown to people as it is: the message names what is wrong and how many items it affects.
  */
 export const TrackerProblemSchema = z.object({
-  code: z.enum(['unmapped_status', 'too_many_slices', 'too_many_tasks']),
+  /** The last is not the tracker's: it says a view could not check the work against source control. */
+  code: z.enum(['unmapped_status', 'too_many_slices', 'too_many_tasks', 'evidence_unavailable']),
   message: z.string().min(1),
 });
 export type TrackerProblem = z.infer<typeof TrackerProblemSchema>;

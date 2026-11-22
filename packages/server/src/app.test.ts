@@ -459,3 +459,89 @@ test('a team name that could not be one is refused, not searched for', async () 
   }
   expect((await app.request('/api/board?team=')).status).toBe(400);
 });
+
+// --- the board against the evidence ---
+
+const boardOf = async (deps: Deps) =>
+  BoardResponseSchema.parse(await (await createApp(deps, quiet).request('/api/board?team=*')).json());
+
+/** The sample source control, with some pull requests' states changed and every search counted. */
+function withStates(states: Record<string, 'open' | 'closed' | 'merged'>) {
+  const deps = demoDeps();
+  const real = deps.sourceControl as InMemorySourceControl;
+  const searched: string[] = [];
+  deps.sourceControl = Object.assign(Object.create(real), {
+    findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
+      searched.push(repo);
+      const found = await real.findPullRequests(repo, query);
+      for (const match of found?.matches ?? []) {
+        const state = states[`${match.pullRequest.repo}#${match.pullRequest.number}`];
+        if (state) match.pullRequest.state = state;
+      }
+      return found;
+    },
+  });
+  return { deps, searched };
+}
+
+test('the board says what is blocked, and that nothing disagrees when it looked and found nothing', async () => {
+  const board = await boardOf(demoDeps());
+  expect(board.summary.blocked.map((b) => b.key)).toContain('CLAIM-1');
+  expect(board.summary.statusDisagrees).toEqual([]);
+});
+
+test('a task still in review whose pull requests are all merged is pointed out', async () => {
+  const { deps, searched } = withStates({ 'insurer/ios-app#17': 'merged' });
+  const board = await boardOf(deps);
+  expect(board.summary.statusDisagrees).toEqual([
+    expect.objectContaining({
+      taskKey: 'CLAIM-13',
+      sliceKey: 'CLAIM-1',
+      stage: 'in-review',
+      pullRequests: [{ repo: 'insurer/ios-app', number: 17 }],
+    }),
+  ]);
+  // Only the repos of tasks that could disagree are searched: nothing for a task already past review.
+  expect([...searched].sort()).toEqual(['insurer/android-app', 'insurer/ios-app']);
+});
+
+test('one pull request still open means the work may not be finished: no disagreement', async () => {
+  const deps = demoDeps();
+  const real = deps.sourceControl as InMemorySourceControl;
+  deps.sourceControl = Object.assign(Object.create(real), {
+    findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
+      const found = await real.findPullRequests(repo, query);
+      const first = found?.matches[0];
+      if (found && first && repo === 'insurer/ios-app') {
+        first.pullRequest.state = 'merged';
+        found.matches.push({
+          ...first,
+          pullRequest: { ...first.pullRequest, number: 18, state: 'open' },
+        });
+      }
+      return found;
+    },
+  });
+  expect((await boardOf(deps)).summary.statusDisagrees).toEqual([]);
+});
+
+test('with no source control, the board says nothing about evidence it never looked at', async () => {
+  const deps = demoDeps();
+  deps.sourceControl = null;
+  const board = await boardOf(deps);
+  expect(board.summary.statusDisagrees).toBeUndefined();
+  expect(board.problems).toEqual([]);
+});
+
+test('source control being down costs the evidence, not the board, and the board says so', async () => {
+  const deps = demoDeps();
+  (deps.sourceControl as InMemorySourceControl).failNextCall();
+  const res = await createApp(deps, quiet).request('/api/board?team=*');
+  expect(res.status).toBe(200);
+  const board = BoardResponseSchema.parse(await res.json());
+  expect(board.summary.statusDisagrees).toBeUndefined();
+  expect(board.summary.blocked.length).toBeGreaterThan(0);
+  expect(board.problems).toEqual([
+    { code: 'evidence_unavailable', message: expect.stringMatching(/source control could not be reached/i) },
+  ]);
+});

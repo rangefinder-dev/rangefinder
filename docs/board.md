@@ -32,7 +32,7 @@ With the module off, `/api/board` does not exist, the page is not in the navigat
 - **Stuck:** slices not updated for `staleAfterDays` whole days, oldest first. Backlog, ready for release and released are never stuck.
 
 - **Blocked:** slices not yet released that have something in the way, of their own or of one of their tasks, and what it is: the blocking ticket's key and title, or the tracker's flag. Most advanced stage first. At most 10 slices, and 10 blockers of each, are listed; the rest are counted. The chat message shows five slices and names two blockers of each.
-- **Status disagrees with the evidence:** tasks whose pull requests are all merged while the ticket is still in backlog, ready, in build or in review, such as "CLAIM-12 is in build, but its pull request insurer/claims-service #41 is merged". At most 20. This section appears only when source control was looked at; when it was not, the summary says nothing on the subject, which is not the same as finding nothing.
+- **Status disagrees with the evidence:** tasks whose pull requests are all merged while the ticket is still in backlog, ready, in build or in review, such as "CLAIM-12 is in build, but its pull request insurer/claims-service #41 is merged". At most 20. It needs `sourceControl` configured, and a task is matched to a pull request that mentions its key. This section appears only when source control was looked at; when it was not, the summary says nothing on the subject, which is not the same as finding nothing.
 
 Neither moves anything. A blocker is a ticket or a flag, never a person, and a ticket that is behind its code is for a person to move.
 
@@ -112,10 +112,3 @@ Or run `rangefinder board --send` from a scheduler you already have (cron, a sch
 ## Not yet proved
 
 The Slack and Teams message shapes are written from their published formats and have not been posted to a real channel. Send one to a test channel first.
-
-## Not wired yet
-
-Both new readings exist as functions and are tested, and the board summary carries blockers as soon as the tracker supplies them. Two things are still to be connected by whoever owns the server and the command:
-
-- **Status against evidence** needs the caller to ask source control which tasks have all their pull requests merged, pass that to `findStatusMismatches`, and give the result to `summariseBoard` as `mismatches`. Until then the section never appears.
-- **The page** in the web app does not draw either section yet.

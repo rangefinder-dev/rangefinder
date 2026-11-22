@@ -35,6 +35,30 @@ const BoardResponseSchema = z.object({
         progress: z.object({ total: z.number(), teamDone: z.number() }),
       }),
     ),
+    blocked: z
+      .array(
+        z.object({
+          key: z.string(),
+          title: z.string(),
+          stage: StageSchema,
+          blockers: z.array(z.object({ on: z.string(), key: z.string().nullable(), title: z.string() })),
+          blockersMore: z.number().default(0),
+        }),
+      )
+      .default([]),
+    blockedMore: z.number().default(0),
+    /** Absent when source control was not looked at; empty when it was and all agrees. */
+    statusDisagrees: z
+      .array(
+        z.object({
+          taskKey: z.string(),
+          sliceKey: z.string(),
+          title: z.string(),
+          stage: StageSchema,
+          pullRequests: z.array(z.object({ repo: z.string(), number: z.number() })),
+        }),
+      )
+      .optional(),
     startNothingNew: z.boolean(),
     startNothingNewReasons: z.array(z.string()),
     headline: z.string(),
@@ -89,6 +113,31 @@ function Board({ summary, problems }: BoardResponse) {
               <li key={reason}>{reason}</li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {summary.blocked.length > 0 && (
+        <section>
+          <h2>Blocked</h2>
+          <ul className="plain-list">
+            {summary.blocked.map((slice) => (
+              <li key={slice.key}>
+                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link> {slice.title}{' '}
+                <span className="muted">({stageLabel(slice.stage).toLowerCase()})</span>
+                <ul>
+                  {slice.blockers.map((blocker) => (
+                    <li key={`${blocker.on}:${blocker.key ?? blocker.title}`}>
+                      {blocker.on === slice.key ? 'blocked by ' : `its task ${blocker.on} is blocked by `}
+                      {blocker.key ? `${blocker.key} ` : ''}
+                      {blocker.title}
+                    </li>
+                  ))}
+                  {slice.blockersMore > 0 && <li className="muted">and {slice.blockersMore} more</li>}
+                </ul>
+              </li>
+            ))}
+          </ul>
+          {summary.blockedMore > 0 && <p className="muted">And {summary.blockedMore} more blocked slices.</p>}
         </section>
       )}
 
@@ -161,6 +210,28 @@ function Board({ summary, problems }: BoardResponse) {
           "Updated" is the tracker's last change of any kind, so a comment can make a slice look fresh.
         </p>
       </section>
+
+      {summary.statusDisagrees !== undefined && (
+        <section>
+          <h2>Status disagrees with the evidence</h2>
+          {summary.statusDisagrees.length === 0 ? (
+            <p className="muted">Every status agrees with its pull requests.</p>
+          ) : (
+            <ul className="plain-list">
+              {summary.statusDisagrees.map((task) => (
+                <li key={task.taskKey}>
+                  <Link to={`/slices/${encodeURIComponent(task.sliceKey)}`}>{task.taskKey}</Link> is{' '}
+                  {stageLabel(task.stage).toLowerCase()}, but{' '}
+                  {task.pullRequests.map((pull) => `${pull.repo} #${pull.number}`).join(' and ')}{' '}
+                  {task.pullRequests.length === 1 ? 'is' : 'are'} merged.{' '}
+                  <span className="muted">{task.title}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="muted">The ticket is probably just behind the work. Whoever owns it moves it.</p>
+        </section>
+      )}
     </>
   );
 }
