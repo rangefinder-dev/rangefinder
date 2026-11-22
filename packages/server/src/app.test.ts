@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { InMemoryTracker } from '@rangefinder-dev/adapter-memory';
-import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
+import { ConfigError, compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
 import {
   MeResponseSchema,
   SliceDetailResponseSchema,
@@ -91,6 +91,46 @@ test('tracker failure is 502 tracker_unavailable', async () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: 'tracker_unavailable' });
   }
+});
+
+test('a tracker outage is logged, so an operator can see why', async () => {
+  const logError = vi.fn();
+  const deps = demoDeps();
+  (deps.tracker as InMemoryTracker).failNextCall();
+  await createApp(deps, { logError }).request('/api/slices');
+  expect(logError).toHaveBeenCalledOnce();
+});
+
+test('a static directory without index.html is refused when the app is created', () => {
+  expect(() => createApp(demoDeps(), { staticDir: '/tmp/rangefinder-does-not-exist' })).toThrow(ConfigError);
+  expect(() => createApp(demoDeps(), { staticDir: '/tmp/rangefinder-does-not-exist' })).toThrow(
+    /index\.html/,
+  );
+});
+
+test('with local identity outside demo mode, only loopback Host names are served', async () => {
+  const deps = demoDeps();
+  const app = createApp({ ...deps, config: { ...deps.config, demo: false } });
+  const withHost = (host: string, path = '/api/me') => app.request(path, { headers: { host } });
+  for (const host of ['127.0.0.1:4400', 'localhost:4400', 'localhost', '[::1]:4400']) {
+    expect((await withHost(host)).status).toBe(200);
+  }
+  for (const host of [
+    'evil.example',
+    'evil.example:4400',
+    '127.0.0.1.evil.example',
+    'localhost.evil.example:4400',
+  ]) {
+    const res = await withHost(host);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'forbidden_host' });
+  }
+  expect((await withHost('evil.example', '/healthz')).status).toBe(403);
+});
+
+test('in demo mode any Host name is served, since the demo may sit behind a container port', async () => {
+  const res = await createApp(demoDeps()).request('/api/me', { headers: { host: 'demo.internal:4400' } });
+  expect(res.status).toBe(200);
 });
 
 test('null identity is 401 on /api but healthz still answers', async () => {

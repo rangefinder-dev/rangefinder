@@ -33,7 +33,7 @@ pnpm test          # all packages
 pnpm lint
 pnpm build
 node packages/cli/dist/bin.js slices
-RANGEFINDER_STATIC_DIR=packages/web/dist node packages/cli/dist/bin.js serve
+RANGEFINDER_CONFIG=config/demo.json RANGEFINDER_STATIC_DIR=packages/web/dist node packages/cli/dist/bin.js serve
 scripts/smoke.sh http://127.0.0.1:4400
 ```
 

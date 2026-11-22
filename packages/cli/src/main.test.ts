@@ -75,6 +75,56 @@ test('--help exits 0 with usage on stdout; --version prints a version', async ()
   expect(v.out[0]).toMatch(/^\d+\.\d+\.\d+/);
 });
 
+test('serve needs an explicit config and never falls back to the demo', async () => {
+  const t = io({});
+  expect(await run(['serve'], t.value)).toBe(1);
+  expect(t.err.join('\n')).toMatch(/--config or RANGEFINDER_CONFIG/);
+});
+
+test('slices still falls back to the demo config, but says so', async () => {
+  const t = io({});
+  const cwd = process.cwd();
+  process.chdir(fileURLToPath(new URL('../../..', import.meta.url)));
+  try {
+    expect(await run(['slices'], t.value)).toBe(0);
+    expect(t.err.join('\n')).toMatch(/demo/i);
+  } finally {
+    process.chdir(cwd);
+  }
+});
+
+test('serve with a missing static directory exits 1 naming RANGEFINDER_STATIC_DIR', async () => {
+  const t = io({ RANGEFINDER_CONFIG: DEMO, RANGEFINDER_STATIC_DIR: '/tmp/rangefinder-does-not-exist' });
+  expect(await run(['serve'], t.value)).toBe(1);
+  expect(t.err.join('\n')).toMatch(/RANGEFINDER_STATIC_DIR/);
+});
+
+test('serve on a busy port exits 4 with one plain line', async () => {
+  const { createServer } = await import('node:net');
+  const blocker = createServer().listen(0, '127.0.0.1');
+  await new Promise((r) => blocker.once('listening', r));
+  const port = (blocker.address() as { port: number }).port;
+  const path = join(mkdtempSync(join(tmpdir(), 'rf-')), 'c.json');
+  writeFileSync(
+    path,
+    JSON.stringify({
+      server: { host: '127.0.0.1', port },
+      modules: { plan: false, review: false, boardSummary: false },
+      tracker: { kind: 'memory' },
+      identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
+      owningTeam: null,
+    }),
+  );
+  const t = io({});
+  try {
+    expect(await run(['serve', '--config', path], t.value)).toBe(4);
+    expect(t.err).toHaveLength(1);
+    expect(t.err[0]).toMatch(new RegExp(`port ${port} .*already in use`));
+  } finally {
+    blocker.close();
+  }
+});
+
 test('serve refuses an unsafe configuration with exit 1', async () => {
   const path = join(mkdtempSync(join(tmpdir(), 'rf-')), 'c.json');
   writeFileSync(

@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { ConfigError, compose, loadConfig } from '@rangefinder-dev/compose';
 import type { SlicesResponse } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
-import { listSliceSummaries, startServer } from '@rangefinder-dev/server';
+import { listSliceSummaries, StartupError, startServer } from '@rangefinder-dev/server';
 
 export interface Io {
   out(line: string): void;
@@ -19,12 +19,14 @@ Commands:
   serve           Start the web app and API
 
 Options:
-  --config <path> Config file (default: $RANGEFINDER_CONFIG, then config/demo.json)
+  --config <path> Config file (default: $RANGEFINDER_CONFIG). "serve" requires one;
+                  "slices" falls back to the demo in config/demo.json
   --json          With "slices": print JSON
   --help          Show this help
   --version       Show the version`;
 
-const EXIT = { ok: 0, config: 1, usage: 2, unavailable: 3 } as const;
+const EXIT = { ok: 0, config: 1, usage: 2, unavailable: 3, startup: 4 } as const;
+const DEMO_CONFIG = 'config/demo.json';
 
 /** Runs one command. Returns the exit code; "serve" resolves once the server is listening. */
 export async function run(argv: string[], io: Io): Promise<number> {
@@ -53,14 +55,17 @@ export async function run(argv: string[], io: Io): Promise<number> {
   }
 
   try {
-    const config = loadConfig(values.config ?? io.env.RANGEFINDER_CONFIG ?? 'config/demo.json');
+    const given = values.config ?? io.env.RANGEFINDER_CONFIG;
     if (command === 'serve') {
+      // Never start a server on a guessed config: the demo config switches safety checks off.
+      if (!given) throw new ConfigError('No config given: use --config or RANGEFINDER_CONFIG.');
       const staticDir = io.env.RANGEFINDER_STATIC_DIR;
-      const server = await startServer(config, staticDir ? { staticDir } : {});
+      const server = await startWithStatic(loadConfig(given), staticDir);
       io.out(`Rangefinder is listening on ${server.url}`);
       return EXIT.ok;
     }
-    const slices = await listSliceSummaries(compose(config));
+    if (!given) io.err(`No config given; showing the demo data from ${DEMO_CONFIG}.`);
+    const slices = await listSliceSummaries(compose(loadConfig(given ?? DEMO_CONFIG)));
     if (values.json) {
       io.out(JSON.stringify({ slices } satisfies SlicesResponse, null, 2));
     } else {
@@ -77,9 +82,24 @@ export async function run(argv: string[], io: Io): Promise<number> {
       io.err(error.message);
       return EXIT.config;
     }
+    if (error instanceof StartupError) {
+      io.err(error.message);
+      return EXIT.startup;
+    }
     if (error instanceof PortUnavailableError) {
       io.err(`The ${error.port} could not be reached.`);
       return EXIT.unavailable;
+    }
+    throw error;
+  }
+}
+
+async function startWithStatic(config: ReturnType<typeof loadConfig>, staticDir: string | undefined) {
+  try {
+    return await startServer(config, staticDir ? { staticDir } : {});
+  } catch (error) {
+    if (staticDir && error instanceof ConfigError && error.message.includes(staticDir)) {
+      throw new ConfigError(`${error.message} (RANGEFINDER_STATIC_DIR).`);
     }
     throw error;
   }

@@ -15,7 +15,8 @@ COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/config ./config
 # Only what the command line and server need at run time. Source and build leftovers are removed afterwards.
-RUN pnpm install --prod --frozen-lockfile --filter "@rangefinder-dev/cli..." \
+RUN find packages -maxdepth 2 -name node_modules -exec rm -rf {} + \
+  && pnpm install --prod --frozen-lockfile --filter "@rangefinder-dev/cli..." \
   && find packages -mindepth 2 -maxdepth 2 \( -name src -o -name '*.tsbuildinfo' \) -exec rm -rf {} + \
   && npm uninstall -g pnpm
 

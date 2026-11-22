@@ -1,7 +1,7 @@
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
-import type { Deps } from '@rangefinder-dev/compose';
+import { ConfigError, type Deps } from '@rangefinder-dev/compose';
 import type {
   ErrorResponse,
   MeResponse,
@@ -28,10 +28,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   const app = new Hono<Env>();
 
   app.onError((error, c) => {
+    // The response says nothing about why; the log is where an operator finds out.
+    logError(error);
     if (error instanceof PortUnavailableError) {
       return c.json<ErrorResponse>({ error: `${error.port}_unavailable` }, 502);
     }
-    logError(error);
     return c.json<ErrorResponse>({ error: 'internal' }, 500);
   });
 
@@ -50,6 +51,17 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       referrerPolicy: 'no-referrer',
     }),
   );
+
+  // With local identity everyone is the same user, so a web page that points its own host name at
+  // 127.0.0.1 (DNS rebinding) could read the API as that user. Only answer to loopback names.
+  if (config.identity.kind === 'local' && !config.demo) {
+    app.use('*', async (c, next) => {
+      if (!isLoopbackHost(c.req.header('host') ?? new URL(c.req.url).host)) {
+        return c.json<ErrorResponse>({ error: 'forbidden_host' }, 403);
+      }
+      await next();
+    });
+  }
 
   app.get('/healthz', (c) => c.json({ status: 'ok' }));
 
@@ -89,10 +101,26 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   const staticDir = options.staticDir;
   if (staticDir) {
+    const indexHtml = readIndexHtml(staticDir);
     app.use('*', serveStatic({ root: staticDir }));
     // Client-side routes: anything that is not a file is the app itself.
-    app.get('*', async (c) => c.html(await readFile(join(staticDir, 'index.html'), 'utf8')));
+    app.get('*', (c) => c.html(indexHtml));
   }
 
   return app;
+}
+
+function readIndexHtml(staticDir: string): string {
+  try {
+    return readFileSync(join(staticDir, 'index.html'), 'utf8');
+  } catch {
+    throw new ConfigError(`The web app directory ${staticDir} has no readable index.html`);
+  }
+}
+
+const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+function isLoopbackHost(hostHeader: string): boolean {
+  const name = hostHeader.toLowerCase().replace(/:\d+$/, '');
+  return LOOPBACK_NAMES.has(name);
 }
