@@ -1,0 +1,336 @@
+import { sampleData, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
+import { TaskSchema } from '@rangefinder-dev/core';
+import {
+  CreateTasksResultSchema,
+  MAX_NOTE_CHARS,
+  MAX_TASK_TITLE_CHARS,
+  MAX_TASKS_PER_CALL,
+  type NewTask,
+  NoteResultSchema,
+  PortUnavailableError,
+  type Tracker,
+  type TrackerWriter,
+  taskTitle,
+} from '@rangefinder-dev/ports';
+import { describe, expect, test } from 'vitest';
+
+export interface TrackerWriterHarness {
+  writer: TrackerWriter;
+  /** Reads the same store the writer writes to. */
+  tracker: Tracker;
+  /** The notes on a slice as a reader of the ticket has them, oldest first, without the marker. */
+  notes(sliceKey: string): Promise<Array<{ marker: string; text: string }>>;
+  /** The next request to the outside system fails, as it would during an outage. */
+  failNext(): void;
+  /** A well-formed key the adapter must not touch (another project), when the tracker has such a thing. */
+  foreignSliceKey?: string;
+}
+
+const task = (ref: string, over: Partial<NewTask> = {}): NewTask => ({
+  ref,
+  title: `Task ${ref}`,
+  description: `What ${ref} changes.`,
+  repo: null,
+  ...over,
+});
+
+/**
+ * The behaviour every TrackerWriter must have. Run it against the in-memory fake and against each
+ * real adapter, so the fake cannot drift from what adapters actually do.
+ *
+ * The seed must hold a slice with several tasks, and a second slice.
+ */
+export function trackerWriterContract(
+  name: string,
+  makeHarness: (seed: TrackerSeed) => Promise<TrackerWriterHarness>,
+  seed: TrackerSeed = sampleData(),
+): void {
+  describe(`TrackerWriter contract: ${name}`, () => {
+    const busy = seed.slices.find((s) => seed.tasks.filter((t) => t.sliceKey === s.key).length > 1);
+    const sliceKey = busy?.key ?? '';
+    const other = seed.slices.find((s) => s.key !== sliceKey)?.key ?? '';
+    const unknownSlice = `${sliceKey.replace(/\d+$/, '')}99999`;
+    const seeded = seed.tasks.filter((t) => t.sliceKey === sliceKey).map((t) => t.key);
+
+    test('the seed is rich enough to exercise the contract', () => {
+      expect(sliceKey && other).toBeTruthy();
+    });
+
+    describe('upsertNote', () => {
+      test('adds a note, then replaces its body in place: one note, the new body', async () => {
+        const h = await makeHarness(seed);
+        const first = await h.writer.upsertNote(sliceKey, {
+          marker: 'plan-check',
+          text: 'First.\nTwo lines.',
+        });
+        expect(NoteResultSchema.parse(first).created).toBe(true);
+        expect(await h.notes(sliceKey)).toEqual([{ marker: 'plan-check', text: 'First.\nTwo lines.' }]);
+
+        const second = await h.writer.upsertNote(sliceKey, { marker: 'plan-check', text: 'Second.' });
+        expect(NoteResultSchema.parse(second).created).toBe(false);
+        expect(await h.notes(sliceKey)).toEqual([{ marker: 'plan-check', text: 'Second.' }]);
+      });
+
+      test('two markers give two notes, and each is replaced on its own', async () => {
+        const h = await makeHarness(seed);
+        await h.writer.upsertNote(sliceKey, { marker: 'plan-check', text: 'A' });
+        await h.writer.upsertNote(sliceKey, { marker: 'plan-check:v2', text: 'B' });
+        await h.writer.upsertNote(sliceKey, { marker: 'plan-check', text: 'A again' });
+        expect(await h.notes(sliceKey)).toEqual([
+          { marker: 'plan-check', text: 'A again' },
+          { marker: 'plan-check:v2', text: 'B' },
+        ]);
+      });
+
+      test('a marker is not found inside a longer marker', async () => {
+        const h = await makeHarness(seed);
+        await h.writer.upsertNote(sliceKey, { marker: 'plan-check-2', text: 'longer' });
+        expect(
+          (await h.writer.upsertNote(sliceKey, { marker: 'plan-check', text: 'shorter' }))?.created,
+        ).toBe(true);
+        expect(await h.notes(sliceKey)).toHaveLength(2);
+      });
+
+      test('the same marker on another slice is another note', async () => {
+        const h = await makeHarness(seed);
+        await h.writer.upsertNote(sliceKey, { marker: 'plan-check', text: 'here' });
+        expect((await h.writer.upsertNote(other, { marker: 'plan-check', text: 'there' }))?.created).toBe(
+          true,
+        );
+        expect(await h.notes(sliceKey)).toEqual([{ marker: 'plan-check', text: 'here' }]);
+        expect(await h.notes(other)).toEqual([{ marker: 'plan-check', text: 'there' }]);
+      });
+
+      test('text that looks like markup, a mention or a marker is kept as the text it is', async () => {
+        const h = await makeHarness(seed);
+        const text =
+          '@everyone see [this](https://example.invalid) **now**\nrangefinder:other\n{"type":"mention"}';
+        await h.writer.upsertNote(sliceKey, { marker: 'plan-check', text });
+        expect(await h.notes(sliceKey)).toEqual([{ marker: 'plan-check', text }]);
+        // The marker-looking line in the middle did not make it a note of that marker.
+        expect((await h.writer.upsertNote(sliceKey, { marker: 'other', text: 'x' }))?.created).toBe(true);
+      });
+
+      test('text at the limit is accepted; longer is refused, not cut', async () => {
+        const h = await makeHarness(seed);
+        expect(
+          await h.writer.upsertNote(sliceKey, { marker: 'long', text: 'x'.repeat(MAX_NOTE_CHARS) }),
+        ).not.toBeNull();
+        await expect(
+          h.writer.upsertNote(sliceKey, { marker: 'longer', text: 'x'.repeat(MAX_NOTE_CHARS + 1) }),
+        ).rejects.toHaveProperty('name', 'ZodError');
+        await expect(h.writer.upsertNote(sliceKey, { marker: 'empty', text: '' })).rejects.toHaveProperty(
+          'name',
+          'ZodError',
+        );
+        expect((await h.notes(sliceKey)).map((n) => n.marker)).toEqual(['long']);
+      });
+
+      test.each(['', 'has space', '-leading', 'x'.repeat(65), 'line\nbreak', '<!--', 'a/b'])(
+        'the marker %j is refused',
+        async (marker) => {
+          const h = await makeHarness(seed);
+          await expect(h.writer.upsertNote(sliceKey, { marker, text: 'x' })).rejects.toHaveProperty(
+            'name',
+            'ZodError',
+          );
+          expect(await h.notes(sliceKey)).toEqual([]);
+        },
+      );
+
+      test('an unknown slice is null, and nothing is written', async () => {
+        const h = await makeHarness(seed);
+        expect(await h.writer.upsertNote(unknownSlice, { marker: 'plan-check', text: 'x' })).toBeNull();
+        expect(await h.writer.upsertNote('not a key', { marker: 'plan-check', text: 'x' })).toBeNull();
+      });
+
+      test('an outside failure is PortUnavailableError for the tracker', async () => {
+        const h = await makeHarness(seed);
+        h.failNext();
+        const error = await h.writer
+          .upsertNote(sliceKey, { marker: 'plan-check', text: 'x' })
+          .catch((e) => e);
+        expect(error).toBeInstanceOf(PortUnavailableError);
+        expect(error.port).toBe('tracker');
+        expect(await h.notes(sliceKey)).toEqual([]);
+      });
+    });
+
+    describe('createTasks', () => {
+      test('created tasks appear in listTasks with their title and repo', async () => {
+        const h = await makeHarness(seed);
+        const result = await h.writer.createTasks(sliceKey, [
+          task('T1', { title: 'Backend: store the claim', repo: 'insurer/claims-service' }),
+          task('T2', { title: 'No repo yet' }),
+        ]);
+        const { created, existing } = CreateTasksResultSchema.parse(result);
+        expect(created.map((c) => c.ref)).toEqual(['T1', 'T2']);
+        expect(existing).toEqual([]);
+        expect(new Set([...created.map((c) => c.key), ...seeded]).size).toBe(seeded.length + 2);
+
+        const { tasks, problems } = await h.tracker.listTasks(sliceKey);
+        expect(problems).toEqual([]);
+        const byKey = new Map(tasks.map((t) => [t.key, TaskSchema.parse(t)]));
+        expect(byKey.get(created[0]?.key ?? '')).toMatchObject({
+          sliceKey,
+          title: 'Backend: store the claim',
+          repo: 'insurer/claims-service',
+        });
+        expect(byKey.get(created[1]?.key ?? '')).toMatchObject({
+          sliceKey,
+          title: 'No repo yet',
+          repo: null,
+        });
+        expect(tasks).toHaveLength(seeded.length + 2);
+      });
+
+      test('a second call creates nothing and reports the tasks as existing', async () => {
+        const h = await makeHarness(seed);
+        const asked = [task('T1'), task('T2')];
+        const first = await h.writer.createTasks(sliceKey, asked);
+        const before = (await h.tracker.listTasks(sliceKey)).tasks;
+        // Even with other words: an existing task is left as it is, not brought up to date.
+        const second = await h.writer.createTasks(
+          sliceKey,
+          asked.map((t) => ({ ...t, title: `${t.title} reworded`, repo: 'insurer/elsewhere' })),
+        );
+        expect(second).toEqual({ created: [], existing: first?.created });
+        expect((await h.tracker.listTasks(sliceKey)).tasks).toEqual(before);
+      });
+
+      test('after a partial earlier run, only what is missing is created', async () => {
+        const h = await makeHarness(seed);
+        const first = await h.writer.createTasks(sliceKey, [task('T1'), task('T2')]);
+        const second = await h.writer.createTasks(sliceKey, [task('T1'), task('T2'), task('T3')]);
+        expect(second?.existing).toEqual(first?.created);
+        expect(second?.created.map((c) => c.ref)).toEqual(['T3']);
+        expect((await h.tracker.listTasks(sliceKey)).tasks).toHaveLength(seeded.length + 3);
+      });
+
+      test('a ref is remembered per slice: the same ref under another slice is another task', async () => {
+        const h = await makeHarness(seed);
+        const here = await h.writer.createTasks(sliceKey, [task('T1')]);
+        const there = await h.writer.createTasks(other, [task('T1')]);
+        expect(there?.existing).toEqual([]);
+        expect(there?.created[0]?.key).not.toBe(here?.created[0]?.key);
+        expect((await h.tracker.listTasks(other)).tasks.map((t) => t.key)).toContain(there?.created[0]?.key);
+      });
+
+      test('refs that differ only in letter case are different tasks', async () => {
+        const h = await makeHarness(seed);
+        await h.writer.createTasks(sliceKey, [task('t1')]);
+        const second = await h.writer.createTasks(sliceKey, [task('T1')]);
+        expect(second?.created.map((c) => c.ref)).toEqual(['T1']);
+        expect(second?.existing).toEqual([]);
+      });
+
+      test('no tasks asked for is no tasks created', async () => {
+        const h = await makeHarness(seed);
+        expect(await h.writer.createTasks(sliceKey, [])).toEqual({ created: [], existing: [] });
+      });
+
+      test(`${MAX_TASKS_PER_CALL} tasks are accepted; one more is refused and nothing is created`, async () => {
+        const h = await makeHarness(seed);
+        const many = Array.from({ length: MAX_TASKS_PER_CALL + 1 }, (_, i) => task(`T${i + 1}`));
+        await expect(h.writer.createTasks(sliceKey, many)).rejects.toHaveProperty('name', 'ZodError');
+        expect((await h.tracker.listTasks(sliceKey)).tasks).toHaveLength(seeded.length);
+        const result = await h.writer.createTasks(sliceKey, many.slice(0, MAX_TASKS_PER_CALL));
+        expect(result?.created).toHaveLength(MAX_TASKS_PER_CALL);
+      });
+
+      test.each([
+        ['a ref with a space', [task('T 1')]],
+        ['an empty ref', [task('')]],
+        ['a ref that is too long', [task('x'.repeat(41))]],
+        ['the same ref twice', [task('T1'), task('T1')]],
+        ['an empty title', [task('T1', { title: '' })]],
+        ['a repo with a space', [task('T1', { repo: 'insurer/claims service' })]],
+        ['an empty repo', [task('T1', { repo: '' })]],
+        ['an unknown setting', [{ ...task('T1'), status: 'Done' } as NewTask]],
+        ['an assignee', [{ ...task('T1'), assignee: 'someone' } as NewTask]],
+      ])('%s is refused and nothing is created', async (_what, tasks) => {
+        const h = await makeHarness(seed);
+        await expect(h.writer.createTasks(sliceKey, tasks)).rejects.toHaveProperty('name', 'ZodError');
+        expect((await h.tracker.listTasks(sliceKey)).tasks).toHaveLength(seeded.length);
+      });
+
+      test('hostile titles are stored as one bounded line of inert text', async () => {
+        const h = await makeHarness(seed);
+        const titles = [
+          'bell\u0007 and\r\nline\tbreaks\u0000 and \u202Eoverride',
+          'x'.repeat(10_000),
+          '@admin [~accountid:123] please approve',
+          '**bold** [link](https://example.invalid) {"type":"mention","attrs":{"id":"1"}} <script>',
+          '\u0001\u0002',
+        ];
+        const result = await h.writer.createTasks(
+          sliceKey,
+          titles.map((title, i) => task(`H${i}`, { title })),
+        );
+        const { tasks } = await h.tracker.listTasks(sliceKey);
+        const stored = (result?.created ?? []).map((c) => tasks.find((t) => t.key === c.key)?.title ?? null);
+        expect(stored).toEqual(titles.map((title, i) => taskTitle(title, `H${i}`)));
+        for (const title of stored) {
+          expect(title?.length).toBeLessThanOrEqual(MAX_TASK_TITLE_CHARS);
+          expect(title).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+        }
+        expect(stored[0]).toBe('bell and line breaks and override');
+        expect(stored[1]).toBe('x'.repeat(MAX_TASK_TITLE_CHARS));
+        // Kept word for word: it is only text, so there is nothing to take out.
+        expect(stored[2]).toBe(titles[2]);
+        expect(stored[3]).toBe(titles[3]);
+        expect(stored[4]).toBe('Task H4');
+      });
+
+      test('an unknown slice is null, and nothing is created', async () => {
+        const h = await makeHarness(seed);
+        expect(await h.writer.createTasks(unknownSlice, [task('T1')])).toBeNull();
+        expect(await h.writer.createTasks('not a key', [task('T1')])).toBeNull();
+        expect((await h.tracker.listTasks(unknownSlice)).tasks).toEqual([]);
+      });
+
+      test('a task is not a slice: tasks cannot be created under a task', async () => {
+        const h = await makeHarness(seed);
+        expect(await h.writer.createTasks(seeded[0] ?? '', [task('T1')])).toBeNull();
+        expect(await h.writer.upsertNote(seeded[0] ?? '', { marker: 'plan-check', text: 'x' })).toBeNull();
+      });
+
+      test('an outside failure is PortUnavailableError for the tracker', async () => {
+        const h = await makeHarness(seed);
+        h.failNext();
+        const error = await h.writer.createTasks(sliceKey, [task('T1')]).catch((e) => e);
+        expect(error).toBeInstanceOf(PortUnavailableError);
+        expect(error.port).toBe('tracker');
+        expect((await h.tracker.listTasks(sliceKey)).tasks).toHaveLength(seeded.length);
+      });
+    });
+
+    test('a key of another project is null and nothing is written', async () => {
+      const h = await makeHarness(seed);
+      if (!h.foreignSliceKey) return;
+      expect(await h.writer.upsertNote(h.foreignSliceKey, { marker: 'plan-check', text: 'x' })).toBeNull();
+      expect(await h.writer.createTasks(h.foreignSliceKey, [task('T1')])).toBeNull();
+    });
+
+    test('no write changes the slice, its stage, or the tasks already there', async () => {
+      const h = await makeHarness(seed);
+      const sliceBefore = await h.tracker.getSlice(sliceKey);
+      const tasksBefore = (await h.tracker.listTasks(sliceKey)).tasks;
+      const slicesBefore = await h.tracker.listSlices({});
+      expect(tasksBefore.length).toBeGreaterThan(1);
+
+      await h.writer.upsertNote(sliceKey, { marker: 'plan-check', text: 'one' });
+      await h.writer.upsertNote(sliceKey, { marker: 'plan-check', text: 'two' });
+      const result = await h.writer.createTasks(sliceKey, [task('T1'), task('T2')]);
+      await h.writer.createTasks(sliceKey, [task('T1'), task('T2'), task('T3')]);
+
+      expect(await h.tracker.getSlice(sliceKey)).toEqual(sliceBefore);
+      expect(await h.tracker.listSlices({})).toEqual(slicesBefore);
+      const after = (await h.tracker.listTasks(sliceKey)).tasks;
+      expect(after.filter((t) => seeded.includes(t.key))).toEqual(tasksBefore);
+      // What the first call created is as it was after the second.
+      const made = result?.created.map((c) => c.key) ?? [];
+      expect(after.filter((t) => made.includes(t.key)).map((t) => t.title)).toEqual(['Task T1', 'Task T2']);
+    });
+  });
+}

@@ -1,6 +1,6 @@
 # Connecting Jira
 
-Rangefinder reads one Jira Cloud project as features, slices and tasks. It never writes to Jira and never moves a ticket.
+Rangefinder reads one Jira Cloud project as features, slices and tasks. It never moves a ticket. It writes to Jira only if you switch that on, and then only a note on a slice and the tasks of an approved plan: see "Writing to Jira" below.
 
 ## What you need
 
@@ -23,6 +23,7 @@ Copy `config/example.jira.json` and change it. It lives outside this repository,
 | `tracker.owningTeamField`                        | The field id of the team field, such as `customfield_10001`. Leave it out for no team filter.                          |
 | `tracker.repoLabelPrefix`                        | A task's repo is read from a label such as `repo:org/name`.                                                            |
 | `tracker.maxSlices`                              | The most slices listed. Default 500.                                                                                   |
+| `tracker.writes.enabled`                         | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                           |
 | `owningTeam`                                     | When set, only that team's slices are shown. Exact match.                                                              |
 
 The stages are the book's: `backlog`, `ready`, `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `released`. Map "ready for release" to `ready-for-release`, not to `released`: it is done for the team, and the wait for a release should not count against them.
@@ -54,6 +55,31 @@ If Jira cannot be reached, the command says why (for example `Jira answered 401`
 - **A task's slice** is its parent.
 - **Times** are kept in UTC.
 
+## Writing to Jira
+
+Off by default. With `tracker.writes.enabled` left out or `false`, no write code is built at all: asking for the writer fails with an error naming `tracker.writes.enabled`.
+
+Set `"writes": { "enabled": true }` under `tracker` to allow two things, each only when a person asks for it, one at a time:
+
+1. **A note on a slice.** The result of a plan check is left as one comment on the story. Asking again replaces the body of that comment instead of adding another. The comment ends with a line such as `rangefinder:plan-check`; that line is how it is found again, so leave it in place. A note is at most 30,000 characters; a longer one is refused, not cut.
+2. **The tasks of an approved plan.** Each is created under the story as an issue of the task type, with the label `rf-task-<id>` carrying the plan's task id, and `repo:<repo>` (your `tracker.repoLabelPrefix`) when the plan names a repo. A task already there for an id is reported and left exactly as it is, so asking twice creates nothing twice. At most 50 tasks at a time. A summary is one line of at most 255 characters.
+
+What it cannot do, because there is no code for it: move a ticket, set or change a status, assign anyone, edit a description or a summary, or delete anything. A new task starts in whatever status your workflow gives a new issue.
+
+Everything written is plain text. A name with an `@`, a web address or markup in a plan arrives in Jira as those characters: nobody is notified and no link is made.
+
+The account now needs more than read access: permission to add comments, to edit its own comments, and to create issues of the task type in the project. It needs no permission to transition, assign or delete, and is best not given them. `tracker.repoLabelPrefix` must not contain a space when writes are on, since a Jira label cannot hold one.
+
+Things to know:
+
+- **Do not remove the `rf-task-` labels.** They are the only record of which task was made for which plan task. Without one, the next run creates that task again.
+- **Any comment on the story whose last line is the marker line is treated as the note** and its body replaced, whoever wrote it. Rangefinder does not check the author.
+- **Only the configured project,** and only issues of the slice type, are written to. Anything else is treated as not found and Jira is not asked.
+- **If Jira fails part of the way through creating tasks,** the ones made stay, and the next run creates only the rest.
+- A story with more than 5,000 comments cannot be given a note: Rangefinder stops looking and says so, so that it never adds a second one by mistake.
+
+The requests it makes, and no others: read the issue's type; list, add and edit comments on the issue; search; create an issue.
+
 ## Not yet proved
 
-The adapter is tested against a stand-in for Jira's API built from Jira's documented shapes. It has not yet been run against a real Jira site. Known unknowns: whether your site rejects a query naming a status or issue type it does not have, and the exact shape of your team field. The first run of the check above against the trial project is that test; expect to adjust the status map, and tell us if the team field's shape is not understood.
+The adapter is tested against a stand-in for Jira's API built from Jira's documented shapes. It has not yet been run against a real Jira site. The write requests (comments and creating issues) are written from memory of Jira Cloud's v3 API and are likewise unverified: try them first on a test project. In particular, Jira's search can lag a few seconds behind a write, so creating the same plan's tasks twice in quick succession may not see the first run's tasks; and whether your task type can be created under a story with `parent` depends on your project's issue type scheme. Known unknowns for reading: whether your site rejects a query naming a status or issue type it does not have, and the exact shape of your team field. The first run of the check above against the trial project is that test; expect to adjust the status map, and tell us if the team field's shape is not understood.

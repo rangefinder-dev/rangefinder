@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest';
-import { adfToText } from './adf.js';
+import { describe, expect, test } from 'vitest';
+import { adfToText, textToAdf } from './adf.js';
 
 const p = (...text: string[]) => ({
   type: 'paragraph',
@@ -81,4 +81,26 @@ test('entries that are not nodes are skipped, and nesting is bounded', () => {
     node = child;
   }
   expect(adfToText(root)).toBe('');
+});
+
+describe('textToAdf', () => {
+  test('one paragraph per line, an empty paragraph for an empty line, and it reads back the same', () => {
+    const doc = textToAdf('First line\n\n  indented @someone [x](y)\nlast');
+    expect(doc).toEqual({
+      type: 'doc',
+      version: 1,
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'First line' }] },
+        { type: 'paragraph', content: [] },
+        { type: 'paragraph', content: [{ type: 'text', text: '  indented @someone [x](y)' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'last' }] },
+      ],
+    });
+    expect(adfToText(doc)).toBe('First line\n\n  indented @someone [x](y)\nlast');
+  });
+
+  test('no text is an empty document, and no text node is ever empty', () => {
+    expect(textToAdf('')).toEqual({ type: 'doc', version: 1, content: [] });
+    expect(JSON.stringify(textToAdf('\n\na\n\n'))).not.toContain('"text":""');
+  });
 });
