@@ -4,6 +4,7 @@
     { "path": "packages/core" },
     { "path": "packages/ports" },
     { "path": "packages/adapter-memory" },
+    { "path": "packages/adapter-jira" },
     { "path": "packages/testing" },
     { "path": "packages/compose" },
     { "path": "packages/server" },

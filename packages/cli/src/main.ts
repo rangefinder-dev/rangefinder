@@ -58,12 +58,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
       // Never start a server on a guessed config: the demo config switches safety checks off.
       if (!given) throw new ConfigError('No config given: use --config or RANGEFINDER_CONFIG.');
       const staticDir = io.env.RANGEFINDER_STATIC_DIR;
-      const server = await startWithStatic(loadConfig(given), staticDir, io.env.RANGEFINDER_VERSION);
+      const server = await startWithStatic(loadConfig(given), staticDir, io.env);
       io.out(`Rangefinder is listening on ${server.url}`);
       return EXIT.ok;
     }
     if (!given) io.err(`No config given; showing the demo data from ${DEMO_CONFIG}.`);
-    const response = await listSliceSummaries(compose(loadConfig(given ?? DEMO_CONFIG)));
+    const response = await listSliceSummaries(compose(loadConfig(given ?? DEMO_CONFIG), io.env));
     if (values.json) {
       io.out(JSON.stringify(response, null, 2));
       for (const line of formatSlices(response).err) io.err(line);
@@ -83,7 +83,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       return EXIT.startup;
     }
     if (error instanceof PortUnavailableError) {
-      io.err(`The ${error.port} could not be reached.`);
+      io.err(describeUnavailable(error));
       return EXIT.unavailable;
     }
     throw error;
@@ -93,10 +93,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
 async function startWithStatic(
   config: ReturnType<typeof loadConfig>,
   staticDir: string | undefined,
-  version: string | undefined,
+  env: Io['env'],
 ) {
+  const version = env.RANGEFINDER_VERSION;
   try {
     return await startServer(config, {
+      env,
       ...(staticDir ? { staticDir } : {}),
       ...(version ? { version } : {}),
     });
@@ -106,6 +108,14 @@ async function startWithStatic(
     }
     throw error;
   }
+}
+
+/** At a terminal the reason is shown: the person running the command is the one who can fix it. */
+export function describeUnavailable(error: PortUnavailableError): string {
+  const cause = error.cause instanceof Error ? error.cause.message : '';
+  return cause
+    ? `The ${error.port} could not be reached: ${cause}`
+    : `The ${error.port} could not be reached.`;
 }
 
 /** The list as lines of text. Problems go to stderr so stdout stays clean for piping. */

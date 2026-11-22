@@ -42,7 +42,7 @@ test('RANGEFINDER_CONFIG is used when --config is absent', async () => {
 
 test('bad config exits 1 naming the field', async () => {
   const path = join(mkdtempSync(join(tmpdir(), 'rf-')), 'c.json');
-  writeFileSync(path, JSON.stringify({ tracker: { kind: 'jira' } }));
+  writeFileSync(path, JSON.stringify({ tracker: { kind: 'trello' } }));
   const t = io({});
   expect(await run(['slices', '--config', path], t.value)).toBe(1);
   expect(t.err.join('\n')).toMatch(/tracker\.kind/);
@@ -57,6 +57,22 @@ test('slices prints tracker problems on stderr, leaving stdout clean', async () 
   });
   expect(lines.out).toEqual(['No slices in flight']);
   expect(lines.err).toEqual(['Warning: 2 slices are hidden: status "In UAT" is not mapped.']);
+});
+
+test('slices against Jira without credentials exits 1 naming the variable', async () => {
+  const example = fileURLToPath(new URL('../../../config/example.jira.json', import.meta.url));
+  const t = io({ RANGEFINDER_JIRA_EMAIL: 'bot@example.com' });
+  expect(await run(['slices', '--config', example], t.value)).toBe(1);
+  expect(t.err.join('\n')).toMatch(/RANGEFINDER_JIRA_TOKEN/);
+});
+
+test('an unreachable tracker says why, so the person at the terminal can fix it', async () => {
+  const { describeUnavailable } = await import('./main.js');
+  const { PortUnavailableError } = await import('@rangefinder-dev/ports');
+  expect(describeUnavailable(new PortUnavailableError('tracker', new Error('Jira answered 401')))).toBe(
+    'The tracker could not be reached: Jira answered 401',
+  );
+  expect(describeUnavailable(new PortUnavailableError('tracker'))).toBe('The tracker could not be reached.');
 });
 
 test('slices says so when there are none', async () => {

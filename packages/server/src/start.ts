@@ -32,12 +32,17 @@ function describeListenError(error: unknown, host: string, port: number): Startu
   }
 }
 
+export interface StartOptions extends AppOptions {
+  /** Where secrets named by the config are read from. Defaults to the process environment. */
+  env?: Record<string, string | undefined>;
+}
+
 export async function startServer(
   config: RangefinderConfig,
-  options: AppOptions = {},
+  options: StartOptions = {},
 ): Promise<RunningServer> {
   assertSafeToServe(config);
-  const app = createApp(compose(config), options);
+  const app = createApp(compose(config, options.env), options);
   const { host, port } = config.server;
   return new Promise((resolve, reject) => {
     const server = serve({ fetch: app.fetch, hostname: host, port }, (info) => {

@@ -40,7 +40,7 @@ test('a file that is not JSON fails naming the path', () => {
   expect(() => loadConfig(path)).toThrow(/not valid JSON/);
 });
 test('a wrong value fails naming the field', () => {
-  expect(() => loadConfig(tmpConfig({ ...valid(), tracker: { kind: 'jira' } }))).toThrow(/tracker\.kind/);
+  expect(() => loadConfig(tmpConfig({ ...valid(), tracker: { kind: 'trello' } }))).toThrow(/tracker\.kind/);
 });
 test('a missing field fails naming the field', () => {
   const { modules: _omitted, ...rest } = valid();
@@ -53,4 +53,24 @@ test('a port out of range fails naming the field', () => {
   expect(() => loadConfig(tmpConfig({ ...valid(), server: { host: '127.0.0.1', port: 70000 } }))).toThrow(
     /server\.port/,
   );
+});
+
+test('the example Jira config in the repo is valid', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.jira.json', import.meta.url)));
+  expect(c.tracker.kind).toBe('jira');
+  expect(c.demo).toBe(false);
+});
+
+test('a mistake inside the Jira settings is named by its full path', () => {
+  const path = tmpConfig({
+    ...valid(),
+    tracker: {
+      kind: 'jira',
+      baseUrl: 'http://x.atlassian.net',
+      projectKey: 'CLAIM',
+      auth: { emailEnv: 'A', tokenEnv: 'B' },
+      statusMap: { Done: 'released' },
+    },
+  });
+  expect(() => loadConfig(path)).toThrow(/tracker\.baseUrl: must use https/);
 });

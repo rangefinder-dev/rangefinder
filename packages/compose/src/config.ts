@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { ModulesSchema, UserSchema } from '@rangefinder-dev/core';
 import { z } from 'zod';
 
@@ -11,8 +12,11 @@ export const RangefinderConfigSchema = z.strictObject({
     })
     .default({ host: '127.0.0.1', port: 4400 }),
   modules: ModulesSchema.strict(),
-  /** Later plans add members: jira, ... */
-  tracker: z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('memory') })]),
+  /** Where features, slices and tasks live. "memory" is the sample data. */
+  tracker: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('memory') }),
+    JiraTrackerConfigSchema,
+  ]),
   /** Later plans add members: trusted proxy, ... */
   identity: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('local'), user: UserSchema.strict() }),
