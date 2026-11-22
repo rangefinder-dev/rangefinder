@@ -1,0 +1,64 @@
+# Walk the board
+
+The daily ritual in the book is to walk the board from the right: not person by person, but what is closest to done and what is stuck. This module gives the stand-up that reading, in the app and as a short chat message.
+
+It points things out. It never moves a ticket, and it never names or ranks a person.
+
+## Turn it on
+
+```json
+"modules": { "plan": false, "review": false, "boardSummary": true }
+```
+
+With the module off, the page and `/api/board` do not exist.
+
+## What it says
+
+- **Headline.** One sentence, chosen by fixed rules; the first that applies wins:
+  1. a column is over its limit: clear the one nearest to done;
+  2. something is stuck: look at the slice that has gone longest without an update;
+  3. something is nearly done: finish the slice nearest to done;
+  4. nothing to report (and if a column is exactly at its limit, it says so).
+- **Start nothing new** when any limited column is at or over its limit, with the reason.
+- **Columns** against their limits: ready, in build, in review, handover, in testing.
+- **Nearly done:** slices in testing, handover or review, with their task progress.
+- **Stuck:** slices not updated for `staleAfterDays` whole days, oldest first. Backlog, ready for release and released are never stuck.
+
+"Updated" is the tracker's last-updated time, the best signal available today. Any edit resets it, including a comment, so a slice can look fresher than it is. If the tracker gives no time for a slice, it is never called stuck.
+
+## Settings
+
+```json
+"board": {
+  "limits": { "ready": 6, "in-build": 4, "in-testing": 3 },
+  "staleAfterDays": 3,
+  "countBy": "task"
+}
+```
+
+All optional; those are the defaults, and they are the book's. The columns are `ready`, `in-build`, `in-review`, `handover` and `in-testing`; review and handover have no limit unless you give one. A column left out keeps its default; set it to `null` to lift its limit. `countBy` is `task` (the team board holds the tasks of the slices in build) or `slice`.
+
+## Post it to chat
+
+```json
+"notifier": { "kind": "webhook", "urlEnv": "RANGEFINDER_CHAT_WEBHOOK", "format": "slack" }
+```
+
+`urlEnv` is the **name** of the environment variable holding an incoming-webhook address. Anyone with the address can post to the channel, so it is a secret and never goes in the file. `format` is `slack`, `teams` or `plain-json`.
+
+```bash
+rangefinder board            # print it
+rangefinder board --send     # print it and post it
+```
+
+Schedule the second command for a few minutes before stand-up, with whatever scheduler you already have (cron, a scheduled pipeline, a Kubernetes CronJob running the same image). It is sent once and never retried: a duplicate morning message is worse than a missed one.
+
+Titles from the tracker are made harmless before posting: no mentions, no links, bounded length.
+
+## Not yet proved
+
+The Slack and Teams message shapes are written from their published formats and have not been posted to a real channel. Send one to a test channel first. Teams in particular has changed its webhook offering; if your tenant uses a workflow-based webhook, `plain-json` plus a small flow may be what works.
+
+## Not built yet
+
+The design also calls for two things this version does not do: saying what is **blocked and why** (the tracker port does not read blockers yet), and flagging a ticket whose **status disagrees with its evidence** (merged, yet still "in build").

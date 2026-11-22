@@ -39,7 +39,22 @@ Start-up fails, with the name of the setting, if the config is wrong. Secrets ar
 
 `GET /healthz` answers without signing in. The image has a built-in health check that calls it.
 
-## Limits today
+## For a team
 
-- The only identity provider is the local one (everyone is one configured user). It is refused on anything but a loopback address unless `demo` is on, so a shared deployment for a real team is not possible yet. The trusted-proxy identity provider is plan 7.
-- Do not expose a demo deployment beyond people you would show the sample data to.
+A shared deployment needs three things beyond the above:
+
+1. **Sign-in** through an identity-aware proxy, and a network that lets only the proxy reach the container: [sign-in.md](sign-in.md). With the local identity the server refuses to listen on anything but a loopback address.
+2. **A config file** mounted into the container, and the secrets it names passed as environment variables: [configuration.md](configuration.md).
+3. **The morning summary**, if wanted, as a scheduled run of the same image: `rangefinder board --send`. See [board.md](board.md).
+
+The same image is the web app, the API and the command line, so there is one thing to deploy:
+
+```bash
+docker run --rm -v /etc/rangefinder/config.json:/config/rangefinder.json:ro \
+  -e RANGEFINDER_CONFIG=/config/rangefinder.json -e RANGEFINDER_JIRA_EMAIL -e RANGEFINDER_JIRA_TOKEN \
+  ghcr.io/rangefinder-dev/rangefinder:sha-abc1234 board --send
+```
+
+The image does not contain an agent. For the model part of the plan check and the review, build an image from this one that adds your agent's command line.
+
+Do not expose a demo deployment beyond people you would show the sample data to.

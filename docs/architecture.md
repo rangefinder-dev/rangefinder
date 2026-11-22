@@ -1,0 +1,71 @@
+# How the code is laid out
+
+Rangefinder is a lens, so most of the code is about reading other systems safely and saying something useful about what it reads. The shape that keeps that honest is ports and adapters.
+
+```
+packages/
+  core/      the model (feature, slice, task, example, plan) and pure rules. No I/O.
+             `core/model` is the part that is safe to load in a browser.
+  ports/     interfaces to outside systems, and nothing else:
+             Tracker, SourceControl, AgentRuntime, Notifier, Identity, Clock
+
+  plan/            the context pack and the plan check
+  review/          the review engine: diff classifier, test matrix, lenses, findings, rendering
+  board-summary/   the walk-the-board summary
+             (modules: depend on core and ports, never on an adapter)
+
+  adapter-memory/            tracker and source control held in memory, with sample data
+  adapter-jira/              Tracker over Jira Cloud
+  adapter-github/            SourceControl over GitHub
+  adapter-agent-command/     AgentRuntime that runs any headless agent as a command
+  adapter-notifier-webhook/  Notifier over an incoming webhook
+  adapter-identity-proxy/    Identity from an identity-aware proxy's signed assertion
+
+  compose/   the config schema, and the ONE place that knows which adapters are in use
+  server/    the HTTP API; serves the web app
+  cli/       the `rangefinder` command
+  web/       the web app
+  testing/   contract tests every adapter must pass (development only)
+```
+
+## The rules
+
+- `core` depends on nothing else here.
+- A module depends on `core` and `ports` only. It can be used alone.
+- `server`, `cli` and `web` never import an adapter. Only `compose` does.
+- Every adapter passes the same contract tests as the in-memory one.
+- There is no code path that moves a ticket, approves or merges. The ports have no method for it.
+
+## House rules for anything that touches the outside
+
+- A schema at every boundary. What comes back from another system is checked before it is used.
+- Requests never follow redirects, always have a timeout, and every loop and size is bounded.
+- Every failure of an outside system becomes `PortUnavailableError(port, cause)` with a short cause that contains no secret.
+- Text from a ticket, a diff or a file is fenced with a per-run marker before it reaches a model. What the model returns is validated, bounded and only ever advice.
+- Every port method that writes takes the signed-in person as `actor`.
+- Nothing belonging to a client (hosts, project keys, repo names, data) goes in this repository.
+
+## Adding an adapter for another system
+
+Say, Trello as a tracker or GitLab for source control.
+
+1. Create `packages/adapter-<name>/` implementing the port from `@rangefinder-dev/ports`. Take `fetch` as an option so tests can stand in for the real system.
+2. Give it a strict config schema with a `kind` literal. Name secrets by environment variable.
+3. Write a stand-in for the system's API under `src/test-support/`, and run the port's contract from `@rangefinder-dev/testing` against your adapter (`trackerContract`, `sourceControlContract`). Passing it is the definition of done.
+4. Add the config schema to the union in `packages/compose/src/config.ts` and a case to the factory in `compose.ts`. Nothing else changes: the server, CLI and web app do not know which adapter is in use.
+5. Add the package to the root `tsconfig.json` references and the alias list in `vitest.config.ts`.
+
+## Working on it
+
+Needs Node 26 and pnpm 10.
+
+```bash
+pnpm install
+pnpm test      # every package
+pnpm lint
+pnpm build
+```
+
+Tests are written before the code they test. The image is built and smoke-tested in CI on every push; see [deploy.md](deploy.md).
+
+The original design and roadmap are in [design/](design/).
