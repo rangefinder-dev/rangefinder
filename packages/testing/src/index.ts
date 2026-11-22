@@ -1,2 +1,3 @@
 export * from './fixed-clock.js';
+export * from './source-control-contract.js';
 export * from './tracker-contract.js';

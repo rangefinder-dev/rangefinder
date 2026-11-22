@@ -5,6 +5,7 @@
     { "path": "packages/ports" },
     { "path": "packages/adapter-memory" },
     { "path": "packages/adapter-jira" },
+    { "path": "packages/adapter-github" },
     { "path": "packages/adapter-agent-command" },
     { "path": "packages/adapter-identity-proxy" },
     { "path": "packages/plan" },
