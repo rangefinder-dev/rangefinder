@@ -313,6 +313,47 @@ main:focus {
   font-weight: 600;
 }
 
+.list-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 2rem;
+  margin: 0 0 1rem;
+}
+
+.list-controls .control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.list-controls select,
+.list-controls input[type="search"],
+.list-controls input[type="number"] {
+  font: inherit;
+  padding: 0.2rem 0.4rem;
+}
+
+.list-controls input[type="number"] {
+  width: 4.5rem;
+}
+
+.list-hidden {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.group {
+  margin: 0 0 1rem;
+}
+
+.group > summary {
+  padding: 0.5rem 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .team-picker {
   display: inline-flex;
   align-items: center;

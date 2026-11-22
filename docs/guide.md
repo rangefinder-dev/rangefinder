@@ -41,7 +41,15 @@ docker run --rm ghcr.io/rangefinder-dev/rangefinder:main <command>    # from the
 
 ### 1. Find the slice
 
-Open the web app and choose your team from the **Team** menu in the header (or "All teams"); the choice is remembered. **Slices** lists everything not yet released, nearest to done first, with how many of each slice's tasks are done for the team. If the page says "This view is incomplete", read why: usually a tracker status nobody has mapped to a stage, which hides the work in it. Fix the mapping; Rangefinder will not guess.
+Open the web app and choose your team from the **Team** menu in the header (or "All teams"); the choice is remembered. **Slices** lists everything not yet released, with how many of each slice's tasks are done for the team. If the page says "This view is incomplete", read why: usually a tracker status nobody has mapped to a stage, which hides the work in it. Fix the mapping; Rangefinder will not guess.
+
+The row of controls above the list is yours alone: what you choose is remembered in your browser and changes nothing for anyone else.
+
+- **Group by** Feature (the default), Stage or None. Each group is a section you can close and open by its heading, which gives the group's name and how many slices are in it; **Expand all** and **Collapse all** do the lot. Inside a group the slices run in stage order, then by key. Which groups you closed is remembered.
+- **Hide stale** leaves out slices in backlog or ready that have not been updated in the number of days you give (30 unless you change it; 1 to 365). A slice in build or later is never hidden, and neither is one whose last update is unknown. The page says how many are hidden ("12 stale slices hidden") and **Show them** brings them back.
+- **Filter** keeps the slices whose key, title or feature title contains what you type, whatever the letter case.
+
+If the filters leave nothing, the page says "No slices match" and offers **Clear filters**. If the list is cluttered for everyone, not only for you, ask whoever runs Rangefinder to narrow what is listed at the source: see "Which tickets are listed" in [jira.md](jira.md).
 
 Click a slice to see its intent, its examples, its tasks and the pull requests that mention it.
 
