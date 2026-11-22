@@ -27,7 +27,6 @@ export interface Lines {
 }
 
 const MAX_PLAN_BYTES = 1_000_000;
-const _MAX_ISSUES = 10;
 
 async function sliceOrFail(deps: Deps, key: string) {
   const slice = await deps.tracker.getSlice(key);
