@@ -114,6 +114,22 @@ describe('the plan on a slice', () => {
     expect(screen.queryByRole('button', { name: 'Approve this plan' })).not.toBeInTheDocument();
   });
 
+  it('says what an approval did, and when no task was created because they were already there', async () => {
+    const approved = {
+      ...stored({ approval: { hash: HASH, by: 'Demo User', current: true } }),
+      notices: [
+        'No task was created. Already there for the same task ids, and left as they are: CLAIM-12 (T1).',
+      ],
+    };
+    start((_url, init) =>
+      init?.method === 'POST' ? jsonResponse(200, approved) : jsonResponse(200, stored()),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve this plan' }));
+    expect(screen.getByText(/A task already there for the same task id is left as it is/)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, approve and create the tasks' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/No task was created.*CLAIM-12 \(T1\)/);
+  });
+
   it('says when an approval was for an earlier version of the plan', async () => {
     start(() =>
       jsonResponse(200, stored({ approval: { hash: 'b'.repeat(64), by: 'Sam Okoro', current: false } })),

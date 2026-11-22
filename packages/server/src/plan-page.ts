@@ -9,8 +9,15 @@ import {
   type User,
 } from '@rangefinder-dev/core';
 import { parsePlanText } from '@rangefinder-dev/plan';
-import { MAX_NOTE_CHARS, type TaskRefKey } from '@rangefinder-dev/ports';
-import { ZodError, z } from 'zod';
+import {
+  MAX_NOTE_CHARS,
+  MAX_TASKS_PER_CALL,
+  type NewTask,
+  NewTasksSchema,
+  plainText,
+  type TaskRefKey,
+} from '@rangefinder-dev/ports';
+import { z } from 'zod';
 
 /** The notes Rangefinder keeps on a slice's ticket for its plan. One of each, replaced in place. */
 export const PLAN_MARKER = 'plan';
@@ -19,13 +26,21 @@ export const PLAN_APPROVAL_MARKER = 'plan-approval';
 export const PlanSubmitSchema = z.strictObject({ text: z.string().min(1).max(200_000) });
 export const PlanApproveSchema = z.strictObject({ hash: z.string().regex(/^[0-9a-f]{64}$/) });
 
-type Code = 'slice_not_found' | 'bad_plan' | 'writes_off' | 'no_plan' | 'plan_changed' | 'plan_not_for_slice';
+type Code =
+  | 'slice_not_found'
+  | 'bad_plan'
+  | 'plan_too_long'
+  | 'writes_off'
+  | 'no_plan'
+  | 'plan_changed'
+  | 'plan_not_for_slice'
+  | 'approval_not_recorded';
 
 /** Why a request about a plan could not be carried out. `code` is what the API answers with. */
 export class PlanRequestError extends Error {
   constructor(
     readonly code: Code,
-    readonly status: 400 | 404 | 409,
+    readonly status: 400 | 404 | 409 | 502,
     /** One plain sentence a page can show, for the refusals that need explaining. */
     readonly reason?: string,
   ) {
@@ -58,7 +73,7 @@ async function storedPlan(deps: Deps, slice: Slice): Promise<{ plan: Plan; by: s
 async function pageOf(deps: Deps, slice: Slice): Promise<PlanPageResponse> {
   const canWrite = deps.trackerWriter !== null;
   const stored = await storedPlan(deps, slice);
-  if (!stored) return { canWrite, plan: null };
+  if (!stored) return { canWrite, notices: [], plan: null };
   const hash = planHash(stored.plan);
   // Worked out now, not when the plan was written: the slice's examples may have changed since.
   const { findings, routes } = checkPlanRules(slice, stored.plan);
@@ -66,6 +81,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<PlanPageResponse> {
   const approved = approvalNote?.text.match(/^Plan ([0-9a-f]{64}) approved\b/)?.[1];
   return {
     canWrite,
+    notices: [],
     plan: {
       plan: stored.plan,
       hash,
@@ -103,19 +119,86 @@ export async function submitPlan(
     );
   }
   await keepPlan(deps, slice, read.plan, actor);
-  return pageOf(deps, slice);
+  const page = await pageOf(deps, slice);
+  return read.ignored.length > 0
+    ? {
+        ...page,
+        notices: [
+          `Left out, because the plan format does not have them: ${read.ignored.map((name) => brief(name, 40)).join(', ')}.`,
+        ],
+      }
+    : page;
 }
 
-/** Writes the plan to the slice's ticket as the one plan note there. */
-export async function keepPlan(deps: Deps, slice: Slice, plan: Plan, actor: User): Promise<void> {
-  const writer = writerOrFail(deps);
-  const body = JSON.stringify(plan, null, 1);
-  if (body.length > MAX_NOTE_CHARS) {
+/**
+ * The plan as it is written to the ticket. Compact, to leave the note's room to the plan, and with
+ * every character the tracker would tidy away written as a JSON escape, so that what is read back
+ * is the plan that was kept and has the same hash.
+ */
+function planNote(plan: Plan): string {
+  return JSON.stringify(plan).replace(
+    /[\u007f-\u009f\u2028\u2029]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
+/** The tasks an approval of this plan would create. */
+function tasksOf(plan: Plan, hash: string): NewTask[] {
+  return plan.tasks.map((task) => ({
+    ref: task.id,
+    title: task.title,
+    description: clip(
+      [
+        task.changes,
+        '',
+        `Serves: ${task.examples.join(', ') || 'no example'}`,
+        `Merges dark: ${task.mergesDark ? 'yes' : 'no'}`,
+        `From plan ${hash.slice(0, 12)}, task ${task.id}.`,
+      ].join('\n'),
+    ),
+    repo: task.repo,
+  }));
+}
+
+/** Refuses a plan whose tasks the tracker could never be asked to create, saying which and why. */
+function tasksOrFail(plan: Plan, hash: string): NewTask[] {
+  if (plan.tasks.length > MAX_TASKS_PER_CALL) {
     throw new PlanRequestError(
       'bad_plan',
       400,
+      `it has ${plan.tasks.length} tasks, and no more than ${MAX_TASKS_PER_CALL} can be created for one slice: a plan this size wants splitting`,
+    );
+  }
+  const tasks = NewTasksSchema.safeParse(tasksOf(plan, hash));
+  if (tasks.success) return tasks.data;
+  const issue = tasks.error.issues[0];
+  const at = typeof issue?.path[0] === 'number' ? plan.tasks[issue.path[0]]?.id : undefined;
+  throw new PlanRequestError(
+    'bad_plan',
+    400,
+    `its tasks cannot be created as they are: ${at ? `task ${brief(at, 40)}, ${brief(String(issue?.path[1] ?? ''), 40)}: ` : ''}${brief(issue?.message ?? '', 200)}`,
+  );
+}
+
+/**
+ * Writes the plan to the slice's ticket as the one plan note there. A plan that could not then be
+ * read back as itself, or whose tasks could never be created, is refused and nothing is written.
+ */
+export async function keepPlan(deps: Deps, slice: Slice, plan: Plan, actor: User): Promise<void> {
+  const writer = writerOrFail(deps);
+  const hash = planHash(plan);
+  tasksOrFail(plan, hash);
+  const body = planNote(plan);
+  if (body.length > MAX_NOTE_CHARS) {
+    throw new PlanRequestError(
+      'plan_too_long',
+      400,
       'it is too long to keep on the ticket: a plan this size wants splitting',
     );
+  }
+  const back = parsePlanText(plainText(body));
+  if (!back.ok || planHash(back.plan) !== hash) {
+    throw new PlanRequestError('bad_plan', 400, 'it holds characters that cannot be kept on the ticket');
   }
   const kept = await writer.upsertNote(slice.key, { marker: PLAN_MARKER, text: body, actor });
   if (!kept) throw new PlanRequestError('slice_not_found', 404);
@@ -161,35 +244,7 @@ export async function approvePlan(
     );
   }
   const hash = planHash(plan);
-  let result: Awaited<ReturnType<typeof writer.createTasks>>;
-  try {
-    result = await writer.createTasks(
-      slice.key,
-      plan.tasks.map((task) => ({
-        ref: task.id,
-        title: task.title,
-        description: clip(
-          [
-            task.changes,
-            '',
-            `Serves: ${task.examples.join(', ') || 'no example'}`,
-            `Merges dark: ${task.mergesDark ? 'yes' : 'no'}`,
-            `From plan ${hash.slice(0, 12)}, task ${task.id}.`,
-          ].join('\n'),
-        ),
-        repo: task.repo,
-      })),
-      person,
-    );
-  } catch (error) {
-    if (!(error instanceof ZodError)) throw error;
-    const issue = error.issues[0];
-    throw new PlanRequestError(
-      'bad_plan',
-      400,
-      `its tasks cannot be created as they are: ${brief(issue?.path.join('.') ?? '', 80)}: ${brief(issue?.message ?? '', 200)}`,
-    );
-  }
+  const result = await writer.createTasks(slice.key, tasksOrFail(plan, hash), person);
   if (!result) throw new PlanRequestError('slice_not_found', 404);
 
   const approval = await writer.upsertNote(slice.key, {
@@ -208,6 +263,22 @@ export async function approvePlan(
   return { hash, created: result.created, existing: result.existing, recorded: approval !== null };
 }
 
+const plural = (n: number): string => `${n} task${n === 1 ? '' : 's'}`;
+
+/** What an approval did, in sentences. A task already there for its id is never changed, and that is said. */
+export function approvalNotices(result: ApprovalResult): string[] {
+  const keys = (tasks: TaskRefKey[]) => tasks.map((task) => `${task.key} (${task.ref})`).join(', ');
+  const lines: string[] = [];
+  if (result.created.length > 0)
+    lines.push(`Created ${plural(result.created.length)}: ${keys(result.created)}.`);
+  if (result.existing.length > 0) {
+    lines.push(
+      `${result.created.length === 0 ? 'No task was created. ' : ''}Already there for the same task ids, and left as they are: ${keys(result.existing)}. If this plan changes what they do, edit them in the tracker.`,
+    );
+  }
+  return lines;
+}
+
 /** Approves the plan kept on the slice, provided it is still the version the person was shown. */
 export async function approveStoredPlan(
   deps: Deps,
@@ -221,6 +292,13 @@ export async function approveStoredPlan(
   if (!stored) throw new PlanRequestError('no_plan', 409);
   // Approval is for exactly what was on the screen. If the plan was replaced meanwhile, look again.
   if (planHash(stored.plan) !== hash) throw new PlanRequestError('plan_changed', 409);
-  await approvePlan(deps, slice, stored.plan, actor);
-  return pageOf(deps, slice);
+  const result = await approvePlan(deps, slice, stored.plan, actor);
+  if (!result.recorded) {
+    throw new PlanRequestError(
+      'approval_not_recorded',
+      502,
+      'The tasks were created, but the approval could not be recorded on the ticket. Approve again.',
+    );
+  }
+  return { ...(await pageOf(deps, slice)), notices: approvalNotices(result) };
 }

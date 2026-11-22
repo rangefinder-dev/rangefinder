@@ -56,7 +56,7 @@ function setup(options: { plan?: boolean; writes?: boolean } = {}) {
 
 test('a slice with no plan says so, and whether one can be kept here', async () => {
   const { get, page } = setup();
-  expect(await page(await get())).toEqual({ canWrite: true, plan: null });
+  expect(await page(await get())).toEqual({ canWrite: true, notices: [], plan: null });
   const off = setup({ writes: false });
   expect((await off.page(await off.get())).canWrite).toBe(false);
 });
@@ -166,4 +166,83 @@ test('an unknown slice is a 404, and a note someone has damaged reads as no plan
     actor: { id: 'u', name: 'Someone', email: 's@example.com' },
   });
   expect((await page(await get())).plan).toBeNull();
+});
+
+test('a plan with characters the tracker would tidy away is kept whole, and its approval is current', async () => {
+  const { post, page } = setup();
+  const approach = 'One endpoint. Then one screen\u0085 and\u007f a flag. Done.';
+  const kept = await page(await post(BASE, { text: JSON.stringify(plan({ approach })) }));
+  expect(kept.plan?.plan.approach).toBe(approach);
+  const approved = await page(await post(`${BASE}/approve`, { hash: kept.plan?.hash }));
+  expect(approved.plan?.approval?.current).toBe(true);
+});
+
+test('a plan whose tasks could never be created is refused when submitted, and nothing is kept', async () => {
+  const { post, get, page } = setup();
+  const spaced = plan();
+  (spaced.tasks[0] as { repo: string }).repo = 'insurer/claims service';
+  const first = await post(BASE, { text: JSON.stringify(spaced) });
+  expect(first.status).toBe(400);
+  expect((await first.json()).reason).toMatch(/T1.*repository name with no spaces/);
+
+  const many = plan({
+    tasks: Array.from({ length: 51 }, (_, i) => ({ ...plan().tasks[0], id: `T${i + 1}` })),
+  });
+  const second = await post(BASE, { text: JSON.stringify(many) });
+  expect(second.status).toBe(400);
+  expect((await second.json()).reason).toMatch(/51 tasks.*50/);
+  expect((await page(await get())).plan).toBeNull();
+});
+
+test('a plan too long to keep on the ticket is refused as such; one near the limit is kept', async () => {
+  const { post, page } = setup();
+  const near = await post(BASE, { text: JSON.stringify(plan({ approach: 'a'.repeat(19_000) })) });
+  expect((await page(near)).plan).not.toBeNull();
+  const big = plan({ approach: 'a'.repeat(19_000) });
+  (big.tasks[0] as { changes: string }).changes = 'b'.repeat(12_000);
+  const over = await post(BASE, { text: JSON.stringify(big) });
+  expect(over.status).toBe(400);
+  expect((await over.json()).error).toBe('plan_too_long');
+});
+
+test('tasks created but the approval not recorded is said, not passed over', async () => {
+  const { deps, post, page, tasks } = setup();
+  const kept = await page(await post(BASE, { text: JSON.stringify(plan()) }));
+  const before = (await tasks()).length;
+  const real = deps.trackerWriter;
+  if (!real) throw new Error('the demo has a writer');
+  deps.trackerWriter = new Proxy(real, {
+    get(target, property) {
+      if (property === 'upsertNote') {
+        return async (key: string, input: { marker: string }) =>
+          input.marker === 'plan-approval' ? null : target.upsertNote(key, input as never);
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const res = await post(`${BASE}/approve`, { hash: kept.plan?.hash });
+  expect(res.status).toBe(502);
+  expect(await res.json()).toMatchObject({ error: 'approval_not_recorded' });
+  expect((await tasks()).length).toBe(before + 2);
+});
+
+test('approving a replaced plan whose task ids repeat says that nothing new was created', async () => {
+  const { post, page, tasks } = setup();
+  const first = await page(await post(BASE, { text: JSON.stringify(plan()) }));
+  const done = await page(await post(`${BASE}/approve`, { hash: first.plan?.hash }));
+  expect(done.notices.join(' ')).toMatch(/Created 2 tasks/);
+  const count = (await tasks()).length;
+
+  const second = await page(await post(BASE, { text: JSON.stringify(plan({ approach: 'Another way.' })) }));
+  const again = await page(await post(`${BASE}/approve`, { hash: second.plan?.hash }));
+  expect(again.plan?.approval?.current).toBe(true);
+  expect(again.notices.join(' ')).toMatch(/No task was created.*Already there.*left as they are/);
+  expect((await tasks()).length).toBe(count);
+});
+
+test('fields the plan format does not have are named when a plan is submitted', async () => {
+  const { post, page } = setup();
+  const kept = await page(await post(BASE, { text: JSON.stringify(plan({ estimate: '3 days' })) }));
+  expect(kept.notices.join(' ')).toMatch(/estimate/);
 });

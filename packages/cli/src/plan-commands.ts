@@ -183,7 +183,13 @@ export async function planTasksCommand(
   // The same act as approving on the slice's page, so the page shows this plan and who approved it.
   let result: ApprovalResult;
   try {
-    await keepPlan(deps, slice, plan, person);
+    try {
+      await keepPlan(deps, slice, plan, person);
+    } catch (error) {
+      // Only the page loses by this: the approval and the tasks do not depend on the plan being kept.
+      if (!(error instanceof PlanRequestError) || error.code !== 'plan_too_long') throw error;
+      notes.push("Note: the plan is too long to keep on the ticket, so the slice's page will not show it.");
+    }
     result = await approvePlan(deps, slice, plan, person);
   } catch (error) {
     if (!(error instanceof PlanRequestError)) throw error;

@@ -49,6 +49,12 @@ function explain(error: unknown): string {
   if (error.code === 'bad_plan') {
     return `That is not a plan: ${error instanceof PlanError && error.reason ? error.reason : 'no plan was found in it'}`;
   }
+  if (error.code === 'plan_too_long') {
+    return 'That plan is too long to keep on the ticket: a plan this size wants splitting';
+  }
+  if (error.code === 'approval_not_recorded') {
+    return 'The tasks were created, but the approval could not be recorded on the ticket. Approve again.';
+  }
   if (error.code === 'plan_changed')
     return 'The plan has changed since you opened it. Read it again before approving.';
   if (error.code === 'plan_not_for_slice') {
@@ -145,7 +151,8 @@ function Approval({
         (confirming ? (
           <p>
             Approving creates its {plan.tasks.length} {plan.tasks.length === 1 ? 'task' : 'tasks'} in the
-            tracker and records that you approved this version.{' '}
+            tracker and records that you approved this version. A task already there for the same task id is
+            left as it is.{' '}
             <button
               type="button"
               className="button"
@@ -294,6 +301,13 @@ function PlanSection({ sliceKey }: { sliceKey: string }) {
               Writing to the tracker is switched off, so a plan cannot be kept or approved here. Use{' '}
               <code>rangefinder plan check</code> to check one.
             </p>
+          )}
+          {data.notices.length > 0 && (
+            <ul role="status" className="notice">
+              {data.notices.map((notice) => (
+                <li key={notice}>{notice}</li>
+              ))}
+            </ul>
           )}
           {data.plan ? (
             <>

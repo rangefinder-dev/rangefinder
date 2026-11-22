@@ -5,7 +5,7 @@ Rangefinder reads one Jira Cloud project as features, slices and tasks. It never
 ## What you need
 
 1. The site address, such as `https://your-site.atlassian.net`, and the project key.
-2. An Atlassian account that can browse the project, and an API token for it. A dedicated read-only account is best.
+2. An Atlassian account that can browse the project, and an API token for it. A dedicated account is best: read-only if Rangefinder only reads, able to comment and create sub-tasks if writes are switched on.
 3. The names of the Jira statuses your workflow uses.
 4. The id of the field that holds the owning team, if you want to filter by team.
 

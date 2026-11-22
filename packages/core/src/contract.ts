@@ -88,6 +88,8 @@ export type TeamsResponse = z.infer<typeof TeamsResponseSchema>;
 export const PlanPageResponseSchema = z.object({
   /** False when writing to the tracker is switched off: the plan can then be read but not submitted or approved here. */
   canWrite: z.boolean(),
+  /** What a submit or an approval just done had to say for itself. Empty on a plain read. */
+  notices: z.array(z.string()).default([]),
   /** Null when no plan has been kept on the slice. */
   plan: z
     .object({
