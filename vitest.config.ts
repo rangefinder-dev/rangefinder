@@ -1,0 +1,23 @@
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vitest/config';
+
+const pkg = (name: string) => fileURLToPath(new URL(`./packages/${name}/src/index.ts`, import.meta.url));
+
+export const alias = {
+  '@rangefinder-dev/core': pkg('core'),
+  '@rangefinder-dev/ports': pkg('ports'),
+  '@rangefinder-dev/testing': pkg('testing'),
+  '@rangefinder-dev/compose': pkg('compose'),
+  '@rangefinder-dev/server': pkg('server'),
+};
+
+export default defineConfig({
+  test: {
+    projects: [
+      {
+        resolve: { alias },
+        test: { name: 'node', environment: 'node', include: ['packages/*/src/**/*.test.ts'] },
+      },
+    ],
+  },
+});

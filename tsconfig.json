@@ -1,0 +1,11 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/core" },
+    { "path": "packages/ports" },
+    { "path": "packages/testing" },
+    { "path": "packages/compose" },
+    { "path": "packages/server" },
+    { "path": "packages/cli" }
+  ]
+}
