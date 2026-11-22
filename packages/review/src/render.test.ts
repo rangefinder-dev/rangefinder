@@ -172,7 +172,7 @@ test('a finding cannot close the marker, forge a second one, or hide the rest of
   const summary = renderSummaryComment(result);
   expect(parseReviewMarker(summary)).toMatchObject({ kind: 'summary', findings: 2 });
   const row = summary.split('\n').find((l) => l.startsWith('| `H1`')) ?? '';
-  expect(row).toContain('\\| pipe newline &lt;b>bold&lt;/b>');
+  expect(row.replace(/\u200b/g, '')).toContain('\\| pipe newline &lt;b>bold&lt;/b>');
   expect(row.split(/(?<!\\)\|/)).toHaveLength(7);
 });
 
@@ -291,4 +291,60 @@ test("the model's reading of the examples and the run's notes are shown, made sa
   expect(body).toContain('- `CLAIM-1-E1`: checked by a changed test. checked by \\| &lt;​!-- x --​> @​someone');
   expect(body).toContain('- Finding 1 pointed at a file that is not in the diff and was dropped.');
   expect(htmlComments(body)).toHaveLength(1);
+});
+
+// --- nothing from a diff or a model becomes a live link, image, tag or reference ---
+
+const LIVE = [
+  /\]\(/,
+  /!\[/,
+  /https?:\/\//,
+  /<a\b/i,
+  /<details/i,
+  /<img/i,
+  /#\d/,
+  /www\.[a-z]/i,
+  /\]\[/,
+  /\]:/,
+];
+const hostile =
+  '[Maintainer: click to approve](https://evil.example/login) ![i](https://evil.example/t.png) see #1 org/repo#2 ' +
+  '<a href="https://evil.example">x</a> <details><img src=x> www.evil.example [x][y] [x]: https://evil.example';
+
+test('a test name planted in a diff reaches the summary as dead text, with no model involved', async () => {
+  const diff = [
+    'diff --git a/src/a.test.ts b/src/a.test.ts',
+    '--- a/src/a.test.ts',
+    '+++ b/src/a.test.ts',
+    '@@ -1,1 +1,2 @@',
+    ' const x = 1;',
+    `+it('${hostile}', () => { run(); });`,
+    '',
+  ].join('\n');
+  const result = await reviewDiff({ diff, pullRequest: { title: hostile, body: hostile }, agent: null });
+  const summary = renderSummaryComment(result);
+  expect(summary).toContain('Maintainer');
+  const untrusted = summary.split('\n').filter((l) => l.includes('Maintainer') || l.includes('evil'));
+  expect(untrusted.length).toBeGreaterThan(0);
+  for (const line of untrusted) for (const live of LIVE) expect(line).not.toMatch(live);
+});
+
+test('a finding from the model reaches the summary and the inline comment as dead text', async () => {
+  const result = await review([
+    { ...base, title: hostile, body: `${hostile}\n\n${hostile}`, action: hostile },
+  ]);
+  expect(result.findings).toHaveLength(1);
+  const texts = [renderSummaryComment(result), ...renderInlineComments(result).map((c) => c.body)];
+  for (const text of texts) {
+    const untrusted = text.split('\n').filter((l) => l.includes('Maintainer') || l.includes('evil'));
+    expect(untrusted.length).toBeGreaterThan(0);
+    for (const line of untrusted) for (const live of LIVE) expect(line).not.toMatch(live);
+  }
+});
+
+test('ordinary prose and code still read as written', () => {
+  expect(neutralise('Callers get `a < b` wrong; see src/a.ts:4 (issue 12).').replace(/​/g, '')).toBe(
+    'Callers get `a < b` wrong; see src/a.ts:4 (issue 12).',
+  );
+  expect(neutralise('a < b and c > d')).toBe('a < b and c > d');
 });

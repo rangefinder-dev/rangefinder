@@ -96,17 +96,29 @@ export function parseReviewMarker(body: unknown): ReviewMarker | null {
 const ZERO_WIDTH = '\u200b';
 
 /**
- * Makes text from the model or the diff safe to place in a comment. It cannot open or close an HTML
- * comment (which could hide the rest of the comment from the reader), cannot spell the marker, and
- * cannot notify people by mentioning them. A zero-width space is put inside each such sequence, so the
+ * Makes text from the model or the diff safe to place in a comment. It cannot open a tag or open or
+ * close an HTML comment (which could hide the rest of the comment from the reader), cannot spell the
+ * marker, cannot notify people by mentioning them, and cannot become a link, an image or a reference
+ * to another issue: a comment from Rangefinder must never carry somebody else's "click here". A zero-width space is put inside each such sequence, so the
  * text reads the same to a person, in prose and in code blocks alike.
  */
 export function neutralise(text: string): string {
-  return text
-    .replace(/<!--/g, `<${ZERO_WIDTH}!--`)
-    .replace(/--(!?)>/g, `--${ZERO_WIDTH}$1>`)
-    .replace(/rangefinder:review/gi, (match) => `${match.slice(0, 11)}${ZERO_WIDTH}${match.slice(11)}`)
-    .replace(/(^|[^A-Za-z0-9_])@(?=[A-Za-z0-9])/g, `$1@${ZERO_WIDTH}`);
+  return (
+    text
+      // A tag or a comment needs a name, a slash or a bang straight after the bracket. "a < b" is left alone.
+      .replace(/<(?=[A-Za-z/!?])/g, `<${ZERO_WIDTH}`)
+      .replace(/--(!?)>/g, `--${ZERO_WIDTH}$1>`)
+      .replace(/rangefinder:review/gi, (match) => `${match.slice(0, 11)}${ZERO_WIDTH}${match.slice(11)}`)
+      .replace(/(^|[^A-Za-z0-9_])@(?=[A-Za-z0-9])/g, `$1@${ZERO_WIDTH}`)
+      // Links and images, inline or by reference: all of them need a bracket closed against "(", "[" or ":".
+      .replace(/\](?=[([:])/g, `]${ZERO_WIDTH}`)
+      .replace(/!(?=\[)/g, `!${ZERO_WIDTH}`)
+      // Bare addresses, which the code host would link on its own.
+      .replace(/:\/\//g, `:${ZERO_WIDTH}//`)
+      .replace(/\bwww\./gi, (match) => `${match.slice(0, 3)}${ZERO_WIDTH}.`)
+      // "#12" and "owner/repo#12" would link to, and leave a notice on, another issue or pull request.
+      .replace(/#(?=\d)/g, `#${ZERO_WIDTH}`)
+  );
 }
 
 /** Model prose placed as a block: neutralised, and with any code fence it left open closed again. */
