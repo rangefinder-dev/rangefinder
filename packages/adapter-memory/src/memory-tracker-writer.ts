@@ -1,3 +1,4 @@
+import { type User, UserSchema } from '@rangefinder-dev/core';
 import {
   type CreateTasksResult,
   type NewTask,
@@ -5,6 +6,7 @@ import {
   type NoteInput,
   NoteInputSchema,
   type NoteResult,
+  noteAttribution,
   PortUnavailableError,
   plainText,
   type TaskRefKey,
@@ -43,21 +45,27 @@ export class InMemoryTrackerWriter implements TrackerWriter {
   }
 
   async upsertNote(sliceKey: string, input: NoteInput): Promise<NoteResult | null> {
-    const { marker, text } = NoteInputSchema.parse(input);
+    const { marker, text, actor } = NoteInputSchema.parse(input);
     this.#maybeFail();
     if (!this.#hasSlice(sliceKey)) return null;
     const body = plainText(text);
     const note = this.#store.notes.find((n) => n.sliceKey === sliceKey && n.marker === marker);
     if (note) {
       note.text = body;
+      note.attribution = noteAttribution(actor);
       return { created: false, url: null };
     }
-    this.#store.notes.push({ sliceKey, marker, text: body });
+    this.#store.notes.push({ sliceKey, marker, text: body, attribution: noteAttribution(actor) });
     return { created: true, url: null };
   }
 
-  async createTasks(sliceKey: string, tasks: readonly NewTask[]): Promise<CreateTasksResult | null> {
+  async createTasks(
+    sliceKey: string,
+    tasks: readonly NewTask[],
+    actor: User,
+  ): Promise<CreateTasksResult | null> {
     const wanted = NewTasksSchema.parse(tasks);
+    UserSchema.parse(actor);
     this.#maybeFail();
     if (!this.#hasSlice(sliceKey)) return null;
     const created: TaskRefKey[] = [];

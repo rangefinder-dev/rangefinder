@@ -9,6 +9,28 @@ import { ModulesSchema, UserSchema } from '@rangefinder-dev/core';
 import { z } from 'zod';
 
 /** Start-up configuration. Unknown keys are rejected so a typo never becomes a silent default. */
+export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+export type Day = (typeof DAYS)[number];
+
+function isTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A time of day on chosen days, in a named time zone, so it stays put when the clocks change. */
+export const ScheduleSpecSchema = z.strictObject({
+  /** 24-hour clock, as "08:45". */
+  at: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'must be a time such as 08:45'),
+  days: z.array(z.enum(DAYS)).min(1).max(7).default(['mon', 'tue', 'wed', 'thu', 'fri']),
+  /** An IANA zone such as "Australia/Melbourne". Required: a server's own zone is rarely the team's. */
+  timeZone: z.string().min(1).max(64).refine(isTimeZone, 'must be a time zone such as Australia/Melbourne'),
+});
+export type ScheduleSpec = z.infer<typeof ScheduleSpecSchema>;
+
 export const RangefinderConfigSchema = z
   .strictObject({
     server: z
@@ -18,8 +40,12 @@ export const RangefinderConfigSchema = z
       })
       .default({ host: '127.0.0.1', port: 4400 }),
     modules: ModulesSchema.strict(),
-    /** Where features, slices and tasks live. "memory" is the sample data. */
+    /**
+     * Where features, slices and tasks live. "memory" is the sample data. "none" is for a team that
+     * uses only the parts needing no tracker (the review): every list of slices is then empty.
+     */
     tracker: z.discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('none') }),
       z.strictObject({ kind: z.literal('memory') }),
       JiraTrackerConfigSchema,
     ]),
@@ -42,6 +68,13 @@ export const RangefinderConfigSchema = z
         GitHubConfigSchema,
       ])
       .default({ kind: 'none' }),
+    /** Things the server does on its own at set times. Nothing, unless configured. */
+    schedule: z
+      .strictObject({
+        /** Post the walk-the-board summary through the notifier. */
+        boardSummary: ScheduleSpecSchema.optional(),
+      })
+      .default({}),
     /** The headless agent used for the model half of the checks. "none" means rules only. */
     agent: z
       .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('none') }), CommandAgentConfigSchema])
@@ -52,6 +85,34 @@ export const RangefinderConfigSchema = z
     demo: z.boolean().default(false),
   })
   .superRefine((config, ctx) => {
+    if (config.schedule.boardSummary && config.notifier.kind === 'none') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['schedule', 'boardSummary'],
+        message: 'a scheduled summary needs somewhere to post: set "notifier"',
+      });
+    }
+    if (config.schedule.boardSummary && config.tracker.kind === 'none') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['schedule', 'boardSummary'],
+        message: 'a scheduled summary needs a tracker to summarise: there is none',
+      });
+    }
+    if (config.schedule.boardSummary && !config.modules.boardSummary) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['schedule', 'boardSummary'],
+        message: 'a scheduled summary needs modules.boardSummary switched on',
+      });
+    }
+    if (config.owningTeam && config.tracker.kind === 'none') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['owningTeam'],
+        message: 'owningTeam needs a tracker to ask about teams: set it to null, or configure a tracker',
+      });
+    }
     if (config.owningTeam && config.tracker.kind === 'jira' && !config.tracker.owningTeamField) {
       ctx.addIssue({
         code: 'custom',

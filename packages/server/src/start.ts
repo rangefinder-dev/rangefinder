@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server';
 import { assertSafeToServe, compose, type RangefinderConfig } from '@rangefinder-dev/compose';
 import { type AppOptions, createApp } from './app.js';
+import { startSchedule } from './schedule.js';
 
 export interface RunningServer {
   url: string;
@@ -35,6 +36,8 @@ function describeListenError(error: unknown, host: string, port: number): Startu
 export interface StartOptions extends AppOptions {
   /** Where secrets named by the config are read from. Defaults to the process environment. */
   env?: Record<string, string | undefined>;
+  /** Where the server says what it is doing on its own, such as a scheduled summary. One line each. */
+  log?: (line: string) => void;
 }
 
 export async function startServer(
@@ -42,15 +45,20 @@ export async function startServer(
   options: StartOptions = {},
 ): Promise<RunningServer> {
   assertSafeToServe(config);
-  const app = createApp(compose(config, options.env), options);
+  const deps = compose(config, options.env);
+  const app = createApp(deps, options);
   const { host, port } = config.server;
   return new Promise((resolve, reject) => {
     const server = serve({ fetch: app.fetch, hostname: host, port }, (info) => {
       const shown = host.includes(':') ? `[${host}]` : host;
+      // Only once it is listening: a server that failed to start must not post anything.
+      const schedule = startSchedule(deps, options.log ? { log: options.log } : {});
       resolve({
         url: `http://${shown}:${info.port}`,
-        close: () =>
-          new Promise<void>((done, fail) => server.close((error) => (error ? fail(error) : done()))),
+        close: () => {
+          schedule?.stop();
+          return new Promise<void>((done, fail) => server.close((error) => (error ? fail(error) : done())));
+        },
       });
     });
     server.on('error', (error) => reject(describeListenError(error, host, port)));

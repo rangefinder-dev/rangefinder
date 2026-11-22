@@ -15,7 +15,7 @@ Companion to [design.md](design.md).
 | 3   | **Plan gate**                           | Context pack, plan format, plan check, recording the check on the slice, and creating tasks from the plan with the approval recorded by the plan's hash: built, from the command line. Not built: the plan screen in the app. |
 | 4   | **Review lens**                         | Engine ported; `rangefinder review` reads a pull request and can publish; example workflow for a team's repo. No real agent run yet.                                                                                          |
 | 5   | **Slice roll-up and review screen**     | The slice page lists its pull requests across repos. Not built: findings rolled up per slice, the review screen.                                                                                                              |
-| 6   | **Walk the board**                      | Summary, page, chat webhook, command. Not built: blocked-and-why, status that disagrees with evidence. Scheduling is left to the deployer's scheduler.                                                                        |
+| 6   | **Walk the board**                      | Summary, page, chat webhook, command, and a built-in schedule. Not built: blocked-and-why, status that disagrees with evidence.                                                                                               |
 | 7   | **Identity and deployment**             | Trusted-proxy identity, fail-closed start-up checks, deployment notes, pulse survey template. Not proved against a real proxy.                                                                                                |
 
 After the first release: per-user sign-in, then the later modules in design section 9.
@@ -26,7 +26,6 @@ After the first release: per-user sign-in, then the later modules in design sect
 - "Findings verified before they are reported" is a one-pass instruction to the model plus code that drops any finding not anchored in the diff; there is no second verifying agent.
 - The model platform adapter is a generic "run this command" adapter, so no agent harness is named in the code.
 - The gate log (what each gate flagged and what people did) is not built.
-- The tracker's write methods do not take `actor` yet; the caller writes the person's name into the text. Source control's do.
 
 ## Decisions made while planning
 

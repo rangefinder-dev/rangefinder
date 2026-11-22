@@ -1,4 +1,6 @@
+import { type User, UserSchema } from '@rangefinder-dev/core';
 import { z } from 'zod';
+import { onBehalfOf } from './source-control.js';
 
 /** A note longer than this is refused, never cut: half a plan check on a ticket would mislead. */
 export const MAX_NOTE_CHARS = 30_000;
@@ -24,6 +26,8 @@ export const NoteInputSchema = z.strictObject({
   marker: NoteMarkerSchema,
   /** Plain text. It is shown as text: nothing in it becomes a link, a mention or markup. */
   text: z.string().min(1).max(MAX_NOTE_CHARS),
+  /** The signed-in person the note is written for. The adapter names them in what it writes. */
+  actor: UserSchema,
 });
 export type NoteInput = z.infer<typeof NoteInputSchema>;
 
@@ -72,6 +76,10 @@ export type CreateTasksResult = z.infer<typeof CreateTasksResultSchema>;
  * A slice that does not exist, whose key is malformed, or that the adapter is not allowed to see is
  * "not found": the method resolves to null and nothing is written, as `Tracker.getSlice` resolves to null.
  *
+ * Every write takes the signed-in person as `actor` and says "on behalf of <name>" in what it writes,
+ * so an adapter may act through one service account today and as each person later without the
+ * callers changing.
+ *
  * Every method rejects with PortUnavailableError('tracker') when the system cannot be reached, and
  * with a ZodError when given input that could never be valid (checked before anything is requested).
  */
@@ -86,8 +94,13 @@ export interface TrackerWriter {
    * reported under `existing` and not touched, so asking twice creates nothing twice. New tasks start
    * in whatever state the tracker gives a new task.
    */
-  createTasks(sliceKey: string, tasks: readonly NewTask[]): Promise<CreateTasksResult | null>;
+  createTasks(sliceKey: string, tasks: readonly NewTask[], actor: User): Promise<CreateTasksResult | null>;
 }
+
+/** The last line of a note's words: who it was recorded for. The name is reduced to a few plain words. */
+export const noteAttribution = (actor: User): string => `Recorded by Rangefinder ${onBehalfOf(actor)}.`;
+/** The last line of a created task's description. */
+export const taskAttribution = (actor: User): string => `Created by Rangefinder ${onBehalfOf(actor)}.`;
 
 /** The label that carries a plan's task id on a task, so a second run can find it. */
 export const taskRefLabel = (ref: string): string => `rf-task-${ref}`;

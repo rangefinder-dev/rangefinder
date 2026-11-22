@@ -3,7 +3,8 @@
 # Copy to .github/workflows/rangefinder-review.yml in a team's repository, then:
 #   1. Commit a Rangefinder config file to the repo (the path is in CONFIG below). It holds no secrets.
 #      It needs "sourceControl" for this repository with "login": "github-actions[bot]" (the
-#      workflow's own token cannot be asked who it is), and a "tracker": a config without one is refused.
+#      workflow's own token cannot be asked who it is), and a "tracker": your real one if reviews should know the
+#      slice (then pass its secrets below), or { "kind": "none" } to review the change on its own.
 #   2. Add the secrets named below. Their names must match the variable names your config gives.
 #   3. Pin the image to a version or sha tag you have tried; "main" moves.
 #

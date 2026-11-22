@@ -6,7 +6,7 @@ import {
 import { JiraTracker, JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { expect, test } from 'vitest';
 import { assertSafeToServe, compose } from './compose.js';
-import { ConfigError, loadConfig } from './config.js';
+import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
 
@@ -118,4 +118,64 @@ test('no notifier by default; a webhook notifier reads its address from the name
 test("board limits come from config, with the book's defaults", () => {
   expect(loadConfig(DEMO).board.limits).toMatchObject({ ready: 6, 'in-build': 4, 'in-testing': 3 });
   expect(loadConfig(DEMO).board.staleAfterDays).toBe(3);
+});
+
+test('tracker "none" reads as an empty tracker and can never be written to', async () => {
+  const deps = compose({ ...loadConfig(DEMO), tracker: { kind: 'none' }, demo: false });
+  expect(await deps.tracker.listSlices({})).toEqual({ slices: [], problems: [] });
+  expect(await deps.tracker.getSlice('CLAIM-1')).toBeNull();
+  expect(await deps.tracker.getFeature('CLAIM-100')).toBeNull();
+  expect(await deps.tracker.listTasks('CLAIM-1')).toEqual({ tasks: [], problems: [] });
+  expect(await deps.tracker.listTasksFor(['CLAIM-1'])).toEqual({ tasks: [], problems: [] });
+  expect(deps.trackerWriter).toBeNull();
+});
+
+test('a team cannot be set with no tracker to ask about teams', () => {
+  expect(() =>
+    RangefinderConfigSchema.parse({
+      ...loadConfig(DEMO),
+      tracker: { kind: 'none' },
+      demo: false,
+      owningTeam: 'claims',
+    }),
+  ).toThrow(/owningTeam/);
+});
+
+const scheduled = (over: Record<string, unknown> = {}) => ({
+  ...loadConfig(DEMO),
+  notifier: { kind: 'webhook', urlEnv: 'CHAT_WEBHOOK', format: 'slack' },
+  schedule: { boardSummary: { at: '08:45', timeZone: 'Australia/Melbourne' } },
+  ...over,
+});
+
+test('a schedule for the board summary defaults to working days', () => {
+  const config = RangefinderConfigSchema.parse(scheduled());
+  expect(config.schedule.boardSummary?.days).toEqual(['mon', 'tue', 'wed', 'thu', 'fri']);
+  expect(RangefinderConfigSchema.parse(loadConfig(DEMO)).schedule).toEqual({});
+});
+
+test('a schedule with nowhere to post, or with the board switched off, is refused', () => {
+  expect(() => RangefinderConfigSchema.parse(scheduled({ notifier: { kind: 'none' } }))).toThrow(/notifier/);
+  expect(() =>
+    RangefinderConfigSchema.parse(
+      scheduled({ modules: { plan: false, review: false, boardSummary: false } }),
+    ),
+  ).toThrow(/boardSummary/);
+});
+
+test.each([
+  { at: '8:45', timeZone: 'Australia/Melbourne' },
+  { at: '24:00', timeZone: 'Australia/Melbourne' },
+  { at: '08:45', timeZone: 'Mars/Olympus' },
+  { at: '08:45', timeZone: 'Australia/Melbourne', days: [] },
+  { at: '08:45', timeZone: 'Australia/Melbourne', days: ['someday'] },
+  { at: '08:45' },
+])('a schedule that could never run is refused: %j', (boardSummary) => {
+  expect(() => RangefinderConfigSchema.parse(scheduled({ schedule: { boardSummary } }))).toThrow();
+});
+
+test('a schedule with no tracker to summarise is refused', () => {
+  expect(() => RangefinderConfigSchema.parse(scheduled({ tracker: { kind: 'none' }, demo: false }))).toThrow(
+    /tracker/,
+  );
 });

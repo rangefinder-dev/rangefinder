@@ -1,9 +1,9 @@
 import { parseArgs } from 'node:util';
-import { renderBoardSummary } from '@rangefinder-dev/board-summary';
 import { ConfigError, compose, loadConfig } from '@rangefinder-dev/compose';
 import type { SlicesResponse } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import {
+  boardMessage,
   buildBoard,
   DEV_VERSION,
   listSliceSummaries,
@@ -129,16 +129,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (rest.length > 0) return usage('board takes no arguments.');
       const deps = demoDeps();
       const board = await buildBoard(deps);
-      const text = `Walk the board\n${renderBoardSummary(board.summary, { format: 'text' })}`;
+      const message = boardMessage(board);
+      const text = message.text;
       if (values.send) {
         if (!deps.notifier)
           throw new ConfigError(
             'No notifier is configured: set "notifier" in the config to send the summary.',
           );
-        await deps.notifier.send({
-          text,
-          markdown: `**Walk the board**\n${renderBoardSummary(board.summary, { format: 'markdown' })}`,
-        });
+        await deps.notifier.send(message);
         io.err('Sent.');
       }
       return emit({
@@ -154,7 +152,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       // Never start a server on a guessed config: the demo config switches safety checks off.
       if (!given) throw new ConfigError('No config given: use --config or RANGEFINDER_CONFIG.');
       const staticDir = io.env.RANGEFINDER_STATIC_DIR;
-      const server = await startWithStatic(loadConfig(given), staticDir, io.env);
+      const server = await startWithStatic(loadConfig(given), staticDir, io.env, (line) => io.err(line));
       io.out(`Rangefinder is listening on ${server.url}`);
       return EXIT.ok;
     }
@@ -193,11 +191,13 @@ async function startWithStatic(
   config: ReturnType<typeof loadConfig>,
   staticDir: string | undefined,
   env: Io['env'],
+  log: (line: string) => void,
 ) {
   const version = env.RANGEFINDER_VERSION;
   try {
     return await startServer(config, {
       env,
+      log,
       ...(staticDir ? { staticDir } : {}),
       ...(version ? { version } : {}),
     });

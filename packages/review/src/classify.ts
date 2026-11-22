@@ -217,6 +217,11 @@ export interface RemovedGuard {
 const AUTH_RE =
   /\b(?:isAuthorized|hasPermission|hasRole|requireAuth|verifyToken|checkAuth|canAccess|isAdmin|assertAuth)\b/i;
 
+const ADDED_IF_THROW = /\bif\s*\([^)]+\)\s*(?:\{\s*)?throw\b/;
+const ADDED_THROW = /\bthrow\s+new\b/;
+const SCHEMA_CALL = /\.(?:strict|safeParse|parse)\s*\(/;
+const TIMEOUT_KEY = /\b(?:timeout|AbortSignal|signal|maxRetries)\s*:/;
+
 /**
  * Guards, validation, permission checks, schema strictness or error handling that a hunk removes
  * without putting an equivalent back.
@@ -227,6 +232,17 @@ export function extractRemovedGuards(filePath: string, hunks: readonly DiffHunk[
     const addedLines = hunk.lines.filter((l) => l.type === 'add').map((l) => l.content.trim());
     const addedJoined = addedLines.join('\n');
     const addedSet = new Set(addedLines);
+    // Each question about what was added is asked of the whole hunk at most once, however many lines
+    // were removed: asked per removed line, a large hunk costs the square of its size.
+    const answers = new Map<RegExp, boolean>();
+    const added = (pattern: RegExp): boolean => {
+      let answer = answers.get(pattern);
+      if (answer === undefined) {
+        answer = pattern.test(addedJoined);
+        answers.set(pattern, answer);
+      }
+      return answer;
+    };
 
     for (const line of hunk.lines) {
       if (line.type !== 'del') continue;
@@ -238,19 +254,15 @@ export function extractRemovedGuards(filePath: string, hunks: readonly DiffHunk[
 
       let category: RemovedGuard['category'] | null = null;
       if (AUTH_RE.test(trimmed)) {
-        if (!AUTH_RE.test(addedJoined)) category = 'auth-permission-check';
+        if (!added(AUTH_RE)) category = 'auth-permission-check';
       } else if (/\bif\s*\([^)]+\)\s*(?:\{\s*)?(?:throw\b|return\b)/.test(trimmed)) {
-        if (!addedSet.has(trimmed) && !/\bif\s*\([^)]+\)\s*(?:\{\s*)?throw\b/.test(addedJoined)) {
-          category = 'early-return-or-throw';
-        }
+        if (!addedSet.has(trimmed) && !added(ADDED_IF_THROW)) category = 'early-return-or-throw';
       } else if (/^throw\s+new\s+[A-Za-z0-9_$]+/.test(trimmed)) {
-        if (!/\bthrow\s+new\b/.test(addedJoined)) category = 'throw-guard';
-      } else if (/\.(?:strict|safeParse|parse)\s*\(/.test(trimmed)) {
-        if (!/\.(?:strict|safeParse|parse)\s*\(/.test(addedJoined)) category = 'schema-validation';
-      } else if (/\b(?:timeout|AbortSignal|signal|maxRetries)\s*:/.test(trimmed)) {
-        if (!/\b(?:timeout|AbortSignal|signal|maxRetries)\s*:/.test(addedJoined)) {
-          category = 'timeout-or-retry-guard';
-        }
+        if (!added(ADDED_THROW)) category = 'throw-guard';
+      } else if (SCHEMA_CALL.test(trimmed)) {
+        if (!added(SCHEMA_CALL)) category = 'schema-validation';
+      } else if (TIMEOUT_KEY.test(trimmed)) {
+        if (!added(TIMEOUT_KEY)) category = 'timeout-or-retry-guard';
       }
 
       if (category) {

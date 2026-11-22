@@ -22,6 +22,7 @@ Examples: `config/demo.json` (sample data), `config/example.jira.json`, `config/
 | `sourceControl` | no       | Where code and pull requests live. Default: none.                                       |
 | `agent`         | no       | The headless agent used for the model part of the checks. Default: none, so rules only. |
 | `board`         | no       | Limits and the stuck threshold for walk the board.                                      |
+| `schedule`      | no       | What the server does on its own at set times. Default: nothing.                         |
 | `notifier`      | no       | Where the morning summary is posted. Default: none.                                     |
 | `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.               |
 
@@ -35,6 +36,7 @@ Examples: `config/demo.json` (sample data), `config/example.jira.json`, `config/
 
 ## `tracker`
 
+- `{ "kind": "none" }`: no tracker. For a team using only the review: every list of slices is empty, nothing can be written, and `owningTeam` must be `null`.
 - `{ "kind": "memory" }`: the sample data.
 - `{ "kind": "jira", ... }`: a Jira Cloud project. Every setting is in [jira.md](jira.md).
 
@@ -72,7 +74,7 @@ Any headless agent that takes a prompt and prints an answer. No harness is named
 
 Run the agent read-only and sandboxed, using its own flags for that. A prompt over about 100 KB cannot be passed as an argument; use `{promptFile}`. `config/example.plan-check.json` shows one harness's flags; they are taken from earlier work and not yet tried against that harness.
 
-## `board` and `notifier`
+## `board`, `notifier` and `schedule`
 
 See [board.md](board.md).
 

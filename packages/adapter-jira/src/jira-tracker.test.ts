@@ -88,7 +88,7 @@ describe('what it sends', () => {
     ]);
   });
 
-  test('the slice query excludes released statuses by name and orders by key', async () => {
+  test('the slice query excludes released statuses by name and pages in key order, which edits cannot disturb', async () => {
     const { jira, tracker } = make();
     await tracker.listSlices({});
     expect(jira.calls[0]?.body.jql).toBe(
@@ -279,7 +279,8 @@ describe('what it reports instead of guessing', () => {
     expect(problems).toEqual([
       {
         code: 'too_many_slices',
-        message: 'Only the first 3 slices are shown: Jira has more in flight than the configured limit.',
+        message:
+          'Only the 3 most recently updated slices are shown: Jira has more in flight than the configured limit.',
       },
     ]);
   });
@@ -299,6 +300,52 @@ describe('review findings', () => {
     expect(problems).toEqual([]);
   });
 
+  test('when the list must be cut, the slices left out are the ones longest untouched, not the newest', async () => {
+    const at = (day: number) => ({
+      updated: `2026-11-${String(day).padStart(2, '0')}T10:00:00.000+1100`,
+      [TEAM_FIELD]: { name: 'night-shift' },
+    });
+    const mine = [
+      story('CLAIM-901', 'In Dev', at(1)),
+      story('CLAIM-902', 'In Dev', at(21)),
+      story('CLAIM-903', 'In Dev', at(22)),
+      story('CLAIM-904', 'In Dev', at(20)),
+    ];
+    const { tracker } = make({ extraIssues: mine, pageSize: 2 }, { maxSlices: 3 });
+    const { slices } = await tracker.listSlices({ owningTeam: 'night-shift' });
+    // The newest work is kept, and the list is still in key order.
+    expect(slices.map((s) => s.key)).toEqual(['CLAIM-902', 'CLAIM-903', 'CLAIM-904']);
+  });
+
+  test('a slice edited while the list is being paged is not lost from it', async () => {
+    const mine = [1, 2, 3, 4, 5].map((n) =>
+      story(`CLAIM-${900 + n}`, 'In Dev', {
+        updated: `2026-11-${String(10 + n).padStart(2, '0')}T10:00:00.000+1100`,
+        [TEAM_FIELD]: { name: 'night-shift' },
+      }),
+    );
+    const jira = fakeJira(seed(), { extraIssues: mine, pageSize: 2 });
+    let searches = 0;
+    const tracker = new JiraTracker(config(), credentials, {
+      fetch: (input, init) => {
+        // After the first page, someone edits the slice that was longest untouched.
+        if (String(input).endsWith('/search/jql') && searches++ === 1) {
+          const edited = jira.issue('CLAIM-901');
+          if (edited) edited.fields.updated = '2026-11-22T10:00:00.000+1100';
+        }
+        return jira.fetch(input, init);
+      },
+    });
+    const { slices } = await tracker.listSlices({ owningTeam: 'night-shift' });
+    expect(slices.map((s) => s.key)).toEqual([
+      'CLAIM-901',
+      'CLAIM-902',
+      'CLAIM-903',
+      'CLAIM-904',
+      'CLAIM-905',
+    ]);
+  });
+
   test('a team with more slices than the limit is told its own list was cut', async () => {
     const mine = [1, 2, 3].map((n) =>
       story(`CLAIM-${900 + n}`, 'In Dev', { [TEAM_FIELD]: { name: 'night-shift' } }),
@@ -309,7 +356,8 @@ describe('review findings', () => {
     expect(problems).toEqual([
       {
         code: 'too_many_slices',
-        message: 'Only the first 2 slices are shown: Jira has more in flight than the configured limit.',
+        message:
+          'Only the 2 most recently updated slices are shown: Jira has more in flight than the configured limit.',
       },
     ]);
   });

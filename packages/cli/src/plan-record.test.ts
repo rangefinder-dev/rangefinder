@@ -69,7 +69,7 @@ test('plan check --record leaves the report on the slice, once, naming who recor
   const notes = writer.notes('CLAIM-2');
   expect(notes).toHaveLength(1);
   expect(notes[0]?.text).toContain('Plan check for CLAIM-2');
-  expect(notes[0]?.text).toContain('Demo User');
+  expect(notes[0]?.attribution).toContain('on behalf of Demo User');
   expect(notes[0]?.text).toContain('This check advises');
 });
 

@@ -1,3 +1,4 @@
+import { type User, UserSchema } from '@rangefinder-dev/core';
 import {
   type CreateTasksResult,
   type NewTask,
@@ -5,16 +6,19 @@ import {
   type NoteInput,
   NoteInputSchema,
   type NoteResult,
+  noteAttribution,
   PortUnavailableError,
   plainText,
   type TaskRefKey,
   type TrackerWriter,
+  taskAttribution,
   taskRefLabel,
   taskTitle,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { adfToText, textToAdf } from './adf.js';
 import { JiraConfigError, type JiraCredentials, type JiraTrackerConfig } from './config.js';
+import { describeFailure, readJson } from './http.js';
 
 /*
  * The request and response shapes in this file are written from memory of Jira Cloud's REST API v3.
@@ -58,6 +62,9 @@ const CommentPageSchema = z.object({
     .max(MAX_PAGE),
   total: z.number().int().min(0).optional(),
 });
+/** How many of a slice's sub-tasks are read one by one when search has not shown them. */
+const MAX_SUBTASKS_READ = 200;
+const SUBTASKS_AT_A_TIME = 5;
 const MyselfSchema = z.object({ accountId: z.string().min(1).max(200) });
 const WrittenCommentSchema = z.object({ id: z.string().regex(COMMENT_ID) });
 const CreatedIssueSchema = z.object({ key: z.string().regex(KEY) });
@@ -73,7 +80,9 @@ export interface JiraTrackerWriterOptions {
  * Writes to one Jira Cloud project: a comment on a slice, and sub-tasks under a slice. Nothing else.
  *
  * It asks Jira for exactly these, and holds no code for any other:
- *   GET  /rest/api/3/issue/{key}?fields=issuetype     is the key a slice?
+ *   GET  /rest/api/3/myself                           which account are we? (asked once)
+ *   GET  /rest/api/3/issue/{key}?fields=issuetype[,subtasks]   is the key a slice, and its sub-tasks
+ *   GET  /rest/api/3/issue/{key}?fields=labels        a sub-task search has not shown yet
  *   GET  /rest/api/3/issue/{key}/comment              find our note
  *   POST /rest/api/3/issue/{key}/comment              add our note
  *   PUT  /rest/api/3/issue/{key}/comment/{id}         replace the body of our note
@@ -110,7 +119,7 @@ export class JiraTrackerWriter implements TrackerWriter {
   #accountId: string | undefined;
 
   async upsertNote(sliceKey: string, input: NoteInput): Promise<NoteResult | null> {
-    const { marker, text } = NoteInputSchema.parse(input);
+    const { marker, text, actor } = NoteInputSchema.parse(input);
     const key = this.#ownKey(sliceKey);
     if (!key || !(await this.#isSlice(key))) return null;
 
@@ -118,7 +127,10 @@ export class JiraTrackerWriter implements TrackerWriter {
     const found = await this.#findNote(comments, marker);
     if (found === 'gone') return null;
     // A blank line, then the marker: the note reads as written, and the marker is its last line.
-    const body = { body: textToAdf(`${plainText(text)}\n\n${noteMarkerLine(marker)}`) };
+    // Then who it was recorded for, and the marker last of all.
+    const body = {
+      body: textToAdf(`${plainText(text)}\n\n${noteAttribution(actor)}\n${noteMarkerLine(marker)}`),
+    };
     const written = parse(
       WrittenCommentSchema,
       found === null
@@ -131,16 +143,41 @@ export class JiraTrackerWriter implements TrackerWriter {
     };
   }
 
-  async createTasks(sliceKey: string, tasks: readonly NewTask[]): Promise<CreateTasksResult | null> {
+  async createTasks(
+    sliceKey: string,
+    tasks: readonly NewTask[],
+    actor: User,
+  ): Promise<CreateTasksResult | null> {
     const wanted = NewTasksSchema.parse(tasks);
+    const person = UserSchema.parse(actor);
     const key = this.#ownKey(sliceKey);
-    if (!key || !(await this.#isSlice(key))) return null;
+    if (!key) return null;
+    // One at a time per slice: two calls at once would each find nothing there and both create.
+    const before = this.#inFlight.get(key) ?? Promise.resolve();
+    const mine = before.catch(() => undefined).then(() => this.#createTasks(key, wanted, person));
+    const settled = mine.catch(() => undefined);
+    this.#inFlight.set(key, settled);
+    try {
+      return await mine;
+    } finally {
+      if (this.#inFlight.get(key) === settled) this.#inFlight.delete(key);
+    }
+  }
+
+  #inFlight = new Map<string, Promise<unknown>>();
+
+  async #createTasks(
+    key: string,
+    wanted: readonly NewTask[],
+    actor: User,
+  ): Promise<CreateTasksResult | null> {
+    const subtasks = await this.#subtasksOfSlice(key);
+    if (subtasks === null) return null;
     if (wanted.length === 0) return { created: [], existing: [] };
 
-    const already = await this.#existingTasks(
-      key,
-      wanted.map((task) => task.ref),
-    );
+    const refs = wanted.map((task) => task.ref);
+    const already = await this.#existingTasks(key, refs);
+    await this.#addUnindexed(already, subtasks, refs);
     const created: TaskRefKey[] = [];
     const existing: TaskRefKey[] = [];
     const { projectKey, issueTypes, repoLabelPrefix } = this.#config;
@@ -150,14 +187,15 @@ export class JiraTrackerWriter implements TrackerWriter {
         existing.push({ ref: task.ref, key: known });
         continue;
       }
-      const description = plainText(task.description);
+      const described = plainText(task.description).trim();
+      const description = `${described === '' ? '' : `${described}\n\n`}${taskAttribution(actor)}`;
       // Exactly these fields. No status, so the task starts wherever Jira starts a new issue; no assignee.
       const fields = {
         project: { key: projectKey },
         parent: { key },
         issuetype: { name: issueTypes.task },
         summary: taskTitle(task.title, task.ref),
-        ...(description.trim() === '' ? {} : { description: textToAdf(description) }),
+        description: textToAdf(description),
         labels: [taskRefLabel(task.ref), ...(task.repo === null ? [] : [`${repoLabelPrefix}${task.repo}`])],
       };
       // If this fails part of the way through, what was made stays, and the next run finds it by its label.
@@ -192,6 +230,68 @@ export class JiraTrackerWriter implements TrackerWriter {
     if (body === null) return false;
     const type = (parse(IssueSchema, body).fields.issuetype as { name?: unknown } | undefined)?.name;
     return typeof type === 'string' && same(type, this.#config.issueTypes.slice);
+  }
+
+  /**
+   * The keys of the slice's sub-tasks, from the slice itself, or null when it is not a slice. Jira works
+   * this list out from its data, so it is right the moment a task is created; search can trail by seconds.
+   */
+  async #subtasksOfSlice(key: string): Promise<string[] | null> {
+    const body = await this.#request(
+      'GET',
+      `/rest/api/3/issue/${encodeURIComponent(key)}?fields=issuetype,subtasks`,
+      undefined,
+      true,
+    );
+    if (body === null) return null;
+    const fields = parse(IssueSchema, body).fields;
+    const type = (fields.issuetype as { name?: unknown } | undefined)?.name;
+    if (typeof type !== 'string' || !same(type, this.#config.issueTypes.slice)) return null;
+    const listed = Array.isArray(fields.subtasks) ? fields.subtasks : [];
+    return listed
+      .map((entry) => {
+        const subtask = (entry as { key?: unknown } | null)?.key;
+        return typeof subtask === 'string' ? this.#ownKey(subtask) : null;
+      })
+      .filter((k): k is string => k !== null);
+  }
+
+  /**
+   * Adds to `found` any task search did not show yet: each sub-task search missed is read directly for
+   * its labels. Without this, running twice within the index's delay would create every task twice.
+   */
+  async #addUnindexed(found: Map<string, string>, subtasks: readonly string[], refs: readonly string[]) {
+    const known = new Set(found.values());
+    const byLabel = new Map(refs.map((ref) => [taskRefLabel(ref), ref]));
+    // Newest first: what search has not caught up with is whatever was created last.
+    const unseen = subtasks
+      .filter((k) => !known.has(k))
+      .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+      .slice(0, MAX_SUBTASKS_READ);
+    for (let i = 0; i < unseen.length; i += SUBTASKS_AT_A_TIME) {
+      const batch = unseen.slice(i, i + SUBTASKS_AT_A_TIME);
+      const bodies = await Promise.all(
+        batch.map((k) =>
+          this.#request('GET', `/rest/api/3/issue/${encodeURIComponent(k)}?fields=labels`, undefined, true),
+        ),
+      );
+      bodies.forEach((body, index) => {
+        if (body === null) return;
+        const labels = parse(IssueSchema, body).fields.labels;
+        for (const label of Array.isArray(labels) ? labels : []) {
+          const ref = typeof label === 'string' ? byLabel.get(label) : undefined;
+          const key = batch[index] as string;
+          const held = ref === undefined ? undefined : found.get(ref);
+          // The lowest key wins, as it does among search results.
+          if (
+            ref !== undefined &&
+            (held === undefined || key.localeCompare(held, 'en', { numeric: true }) < 0)
+          ) {
+            found.set(ref, key);
+          }
+        }
+      });
+    }
   }
 
   /** The account these credentials act as. Asked once: it is how our own notes are told from anyone else's. */
@@ -287,7 +387,10 @@ export class JiraTrackerWriter implements TrackerWriter {
         redirect: 'error',
       });
     } catch (error) {
-      throw new PortUnavailableError('tracker', new Error(`Jira could not be reached: ${describe(error)}`));
+      throw new PortUnavailableError(
+        'tracker',
+        new Error(`Jira could not be reached: ${describeFailure(error)}`),
+      );
     }
     if (response.status === 404 && notFoundIsNull) return null;
     if (!response.ok) {
@@ -295,20 +398,7 @@ export class JiraTrackerWriter implements TrackerWriter {
       const why = response.status === 400 ? await explain(response) : '';
       throw new PortUnavailableError('tracker', new Error(`Jira answered ${response.status}${why}`));
     }
-    try {
-      return await response.json();
-    } catch (error) {
-      const timedOut =
-        error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-      throw new PortUnavailableError(
-        'tracker',
-        new Error(
-          timedOut
-            ? 'Jira could not be reached: the request timed out'
-            : 'Jira answered with something that is not JSON',
-        ),
-      );
-    }
+    return await readJson(response);
   }
 }
 
@@ -326,7 +416,7 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
 /** Jira's own words for a refused request: its general messages, and what it said about each field. */
 async function explain(response: Response): Promise<string> {
   try {
-    const body = (await response.json()) as { errorMessages?: unknown; errors?: unknown };
+    const body = (await readJson(response, 200_000)) as { errorMessages?: unknown; errors?: unknown };
     const general = Array.isArray(body.errorMessages) ? body.errorMessages : [];
     const byField =
       body.errors && typeof body.errors === 'object' && !Array.isArray(body.errors)
@@ -342,14 +432,6 @@ async function explain(response: Response): Promise<string> {
   } catch {
     return '';
   }
-}
-
-/** A short reason with no request detail in it: a timeout, or the network's own error code. */
-function describe(error: unknown): string {
-  if (!(error instanceof Error)) return 'unknown error';
-  if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'the request timed out';
-  const code = (error.cause as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' ? code : error.name;
 }
 
 /** Jira compares names without regard to letter case, so we do too. */

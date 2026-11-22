@@ -1,6 +1,6 @@
 import { sampleData, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
 import { MAX_NOTE_CHARS, PortUnavailableError } from '@rangefinder-dev/ports';
-import { trackerWriterContract } from '@rangefinder-dev/testing';
+import { CONTRACT_ACTOR as ACTOR, trackerWriterContract } from '@rangefinder-dev/testing';
 import { describe, expect, test } from 'vitest';
 import { adfToText } from './adf.js';
 import { JiraConfigError, JiraTrackerConfigSchema } from './config.js';
@@ -40,7 +40,10 @@ function notesOf(jira: FakeJira, key: string) {
   return jira.comments(key).map((comment) => {
     const lines = adfToText(comment.body).split('\n');
     const marker = (lines.pop() ?? '').replace(/^rangefinder:/, '');
-    return { marker, text: lines.join('\n').trimEnd() };
+    // Our own notes say who they were recorded for on the line above the marker; other people's do not.
+    const by = lines.at(-1)?.match(/^Recorded by Rangefinder on behalf of (.*)\.$/)?.[1] ?? null;
+    if (by !== null) lines.pop();
+    return { marker, text: lines.join('\n').trimEnd(), by };
   });
 }
 
@@ -73,6 +76,7 @@ trackerWriterContract(
       writer: new JiraTrackerWriter(config(), credentials, { fetch: jira.fetch }),
       tracker: new JiraTracker(config(), credentials, { fetch: jira.fetch }),
       notes: async (sliceKey) => notesOf(jira, sliceKey),
+      taskDescription: async (taskKey) => adfToText(jira.issue(taskKey)?.fields.description),
       failNext: () => jira.failNext(503),
       foreignSliceKey: 'OTHER-1',
     };
@@ -121,6 +125,9 @@ function configInput() {
 describe('what it may ask of Jira', () => {
   const ALLOWED = [
     /^GET \/rest\/api\/3\/issue\/CLAIM-\d+\?fields=issuetype$/,
+    // The slice with its own list of sub-tasks, and a sub-task search has not shown yet.
+    /^GET \/rest\/api\/3\/issue\/CLAIM-\d+\?fields=issuetype,subtasks$/,
+    /^GET \/rest\/api\/3\/issue\/CLAIM-\d+\?fields=labels$/,
     /^GET \/rest\/api\/3\/issue\/CLAIM-\d+\/comment\?startAt=\d+&maxResults=100&orderBy=created$/,
     /^POST \/rest\/api\/3\/issue\/CLAIM-\d+\/comment$/,
     /^PUT \/rest\/api\/3\/issue\/CLAIM-\d+\/comment\/\d+$/,
@@ -132,16 +139,16 @@ describe('what it may ask of Jira', () => {
   test('across every kind of write, only the listed methods and addresses are ever requested', async () => {
     const { jira, writer, inits } = make();
     // Every path: add, replace, create, find existing, not found, another project, refused input, an outage.
-    await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'one' });
-    await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'two' });
-    await writer.createTasks(SLICE, [task('T1', { repo: 'insurer/claims-service' }), task('T2')]);
-    await writer.createTasks(SLICE, [task('T1'), task('T2'), task('T3')]);
-    await writer.upsertNote('CLAIM-99999', { marker: 'plan-check', text: 'x' });
-    await writer.createTasks('CLAIM-99999', [task('T1')]);
-    await writer.upsertNote('OTHER-1', { marker: 'plan-check', text: 'x' });
-    await writer.upsertNote(SLICE, { marker: 'bad marker', text: 'x' }).catch(() => undefined);
+    await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'one' });
+    await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'two' });
+    await writer.createTasks(SLICE, [task('T1', { repo: 'insurer/claims-service' }), task('T2')], ACTOR);
+    await writer.createTasks(SLICE, [task('T1'), task('T2'), task('T3')], ACTOR);
+    await writer.upsertNote('CLAIM-99999', { actor: ACTOR, marker: 'plan-check', text: 'x' });
+    await writer.createTasks('CLAIM-99999', [task('T1')], ACTOR);
+    await writer.upsertNote('OTHER-1', { actor: ACTOR, marker: 'plan-check', text: 'x' });
+    await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'bad marker', text: 'x' }).catch(() => undefined);
     jira.failNext(500);
-    await writer.createTasks(SLICE, [task('T4')]).catch(() => undefined);
+    await writer.createTasks(SLICE, [task('T4')], ACTOR).catch(() => undefined);
 
     const asked = jira.calls.map((call) => `${call.method} ${call.path}`);
     expect(asked.length).toBeGreaterThan(10);
@@ -166,7 +173,7 @@ describe('what it may ask of Jira', () => {
 
   test('a new issue is sent with exactly the six fields, and never a status, an assignee or a transition', async () => {
     const { jira, writer } = make();
-    await writer.createTasks(SLICE, [task('T1', { repo: 'insurer/claims-service' })]);
+    await writer.createTasks(SLICE, [task('T1', { repo: 'insurer/claims-service' })], ACTOR);
     const create = jira.calls.find((call) => call.method === 'POST' && call.path === '/rest/api/3/issue');
     expect(Object.keys(create?.body)).toEqual(['fields']);
     expect(create?.body.fields).toEqual({
@@ -177,7 +184,14 @@ describe('what it may ask of Jira', () => {
       description: {
         type: 'doc',
         version: 1,
-        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'What T1 changes.' }] }],
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: 'What T1 changes.' }] },
+          { type: 'paragraph', content: [] },
+          {
+            type: 'paragraph',
+            content: [{ type: 'text', text: 'Created by Rangefinder on behalf of Priya Shah.' }],
+          },
+        ],
       },
       labels: ['rf-task-T1', 'repo:insurer/claims-service'],
     });
@@ -185,8 +199,12 @@ describe('what it may ask of Jira', () => {
 
   test('a comment is sent with a body and nothing else', async () => {
     const { jira, writer } = make();
-    await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'Plan abc123\n\nNo findings.' });
-    await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'again' });
+    await writer.upsertNote(SLICE, {
+      actor: ACTOR,
+      marker: 'plan-check',
+      text: 'Plan abc123\n\nNo findings.',
+    });
+    await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'again' });
     const writes = jira.calls.filter((call) => /\/comment(\/\d+)?$/.test(call.path) && call.method !== 'GET');
     expect(writes.map((call) => call.method)).toEqual(['POST', 'PUT']);
     for (const call of writes) expect(Object.keys(call.body)).toEqual(['body']);
@@ -195,27 +213,33 @@ describe('what it may ask of Jira', () => {
       { type: 'paragraph', content: [] },
       { type: 'paragraph', content: [{ type: 'text', text: 'No findings.' }] },
       { type: 'paragraph', content: [] },
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'Recorded by Rangefinder on behalf of Priya Shah.' }],
+      },
       { type: 'paragraph', content: [{ type: 'text', text: 'rangefinder:plan-check' }] },
     ]);
   });
 
   test('the configured task type and repo label prefix are used', async () => {
     const { jira, writer } = make({}, { issueTypes: { task: 'Technical Task' }, repoLabelPrefix: 'code=' });
-    await writer.createTasks(SLICE, [task('T1', { repo: 'insurer/ios-app' })]);
+    await writer.createTasks(SLICE, [task('T1', { repo: 'insurer/ios-app' })], ACTOR);
     const fields = jira.calls.at(-1)?.body.fields;
     expect(fields.issuetype).toEqual({ name: 'Technical Task' });
     expect(fields.labels).toEqual(['rf-task-T1', 'code=insurer/ios-app']);
   });
 
-  test('a task with nothing to describe is created without a description', async () => {
+  test('a task with nothing to describe still says who it was created for, and nothing more', async () => {
     const { jira, writer } = make();
-    await writer.createTasks(SLICE, [task('T1', { description: ' \n ' })]);
-    expect(jira.calls.at(-1)?.body.fields).not.toHaveProperty('description');
+    await writer.createTasks(SLICE, [task('T1', { description: ' \n ' })], ACTOR);
+    expect(adfToText(jira.calls.at(-1)?.body.fields.description)).toBe(
+      'Created by Rangefinder on behalf of Priya Shah.',
+    );
   });
 
   test('the note says where a person can open it', async () => {
     const { jira, writer } = make();
-    const result = await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'x' });
+    const result = await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'x' });
     const id = jira.comments(SLICE)[0]?.id;
     expect(result?.url).toBe(`https://example.atlassian.net/browse/CLAIM-1?focusedCommentId=${id}`);
   });
@@ -233,22 +257,24 @@ describe('keys', () => {
     '../CLAIM-1',
   ])('the key %j is not found, and Jira is never asked', async (key) => {
     const { jira, writer } = make();
-    expect(await writer.upsertNote(key, { marker: 'plan-check', text: 'x' })).toBeNull();
-    expect(await writer.createTasks(key, [task('T1')])).toBeNull();
+    expect(await writer.upsertNote(key, { actor: ACTOR, marker: 'plan-check', text: 'x' })).toBeNull();
+    expect(await writer.createTasks(key, [task('T1')], ACTOR)).toBeNull();
     expect(jira.calls).toEqual([]);
   });
 
   test('a key in another letter case is the same slice', async () => {
     const { jira, writer } = make();
-    expect((await writer.upsertNote('claim-1', { marker: 'plan-check', text: 'x' }))?.created).toBe(true);
+    expect(
+      (await writer.upsertNote('claim-1', { actor: ACTOR, marker: 'plan-check', text: 'x' }))?.created,
+    ).toBe(true);
     expect(jira.comments(SLICE)).toHaveLength(1);
   });
 
   test('a feature, a task and a missing issue are not slices: nothing is written to them', async () => {
     const { jira, writer } = make();
     for (const key of ['CLAIM-101', 'CLAIM-11', 'CLAIM-99999']) {
-      expect(await writer.upsertNote(key, { marker: 'plan-check', text: 'x' })).toBeNull();
-      expect(await writer.createTasks(key, [task('T1')])).toBeNull();
+      expect(await writer.upsertNote(key, { actor: ACTOR, marker: 'plan-check', text: 'x' })).toBeNull();
+      expect(await writer.createTasks(key, [task('T1')], ACTOR)).toBeNull();
     }
     expect(jira.calls.every((call) => call.method === 'GET')).toBe(true);
   });
@@ -256,11 +282,11 @@ describe('keys', () => {
   test('invalid input is refused before Jira is asked anything', async () => {
     const { jira, writer } = make();
     await expect(
-      writer.upsertNote(SLICE, { marker: 'm', text: 'x'.repeat(MAX_NOTE_CHARS + 1) }),
+      writer.upsertNote(SLICE, { actor: ACTOR, marker: 'm', text: 'x'.repeat(MAX_NOTE_CHARS + 1) }),
     ).rejects.toThrow();
-    await expect(writer.createTasks(SLICE, [task('T 1')])).rejects.toThrow();
+    await expect(writer.createTasks(SLICE, [task('T 1')], ACTOR)).rejects.toThrow();
     await expect(
-      writer.upsertNote(SLICE, { marker: 'm', text: 'x', assignee: 'me' } as never),
+      writer.upsertNote(SLICE, { actor: ACTOR, marker: 'm', text: 'x', assignee: 'me' } as never),
     ).rejects.toHaveProperty('name', 'ZodError');
     expect(jira.calls).toEqual([]);
   });
@@ -273,13 +299,15 @@ describe('notes among other comments', () => {
   test('our note is found on a later page, and other comments are never touched', async () => {
     const { jira, writer } = make({ pageSize: 2 });
     for (let i = 0; i < 5; i += 1) jira.addComment(SLICE, doc(`A person said ${i}`));
-    await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'first' });
+    await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'first' });
     for (let i = 5; i < 8; i += 1) jira.addComment(SLICE, doc(`A person said ${i}`));
     const before = JSON.stringify(jira.comments(SLICE).filter((_, i) => i !== 5));
 
-    expect((await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'second' }))?.created).toBe(false);
+    expect(
+      (await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'second' }))?.created,
+    ).toBe(false);
     expect(jira.comments(SLICE)).toHaveLength(9);
-    expect(notesOf(jira, SLICE)[5]).toEqual({ marker: 'plan-check', text: 'second' });
+    expect(notesOf(jira, SLICE)[5]).toEqual({ marker: 'plan-check', text: 'second', by: 'Priya Shah' });
     expect(JSON.stringify(jira.comments(SLICE).filter((_, i) => i !== 5))).toBe(before);
   });
 
@@ -289,7 +317,9 @@ describe('notes among other comments', () => {
     jira.addComment(SLICE, doc('rangefinder:plan-check', 'is the first line here'));
     jira.addComment(SLICE, doc('x', 'rangefinder:plan-check-2'));
     jira.addComment(SLICE, doc('x', 'Rangefinder:plan-check'));
-    expect((await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'ours' }))?.created).toBe(true);
+    expect(
+      (await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'ours' }))?.created,
+    ).toBe(true);
     expect(jira.comments(SLICE)).toHaveLength(5);
   });
 
@@ -297,10 +327,12 @@ describe('notes among other comments', () => {
     const { jira, writer } = make();
     jira.addComment(SLICE, doc('my own notes', 'rangefinder:plan-check'));
     const before = JSON.stringify(jira.comments(SLICE));
-    expect((await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'ours' }))?.created).toBe(true);
-    expect((await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'ours again' }))?.created).toBe(
-      false,
-    );
+    expect(
+      (await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'ours' }))?.created,
+    ).toBe(true);
+    expect(
+      (await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'ours again' }))?.created,
+    ).toBe(false);
     expect(jira.comments(SLICE)).toHaveLength(2);
     expect(JSON.stringify(jira.comments(SLICE).slice(0, 1))).toBe(before);
     expect(notesOf(jira, SLICE).map((n) => n.text)).toEqual(['my own notes', 'ours again']);
@@ -308,8 +340,8 @@ describe('notes among other comments', () => {
 
   test('the account is asked about once, however many notes are written', async () => {
     const { jira, writer } = make();
-    await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'one' });
-    await writer.upsertNote(SLICE, { marker: 'plan-approval', text: 'two' });
+    await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'one' });
+    await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-approval', text: 'two' });
     expect(jira.calls.filter((c) => c.path === '/rest/api/3/myself')).toHaveLength(1);
   });
 
@@ -320,14 +352,18 @@ describe('notes among other comments', () => {
     for (const body of [null, 42, 'rangefinder:nope', [], { type: 'doc' }, { content: 'x' }, deep]) {
       jira.addComment(SLICE, body);
     }
-    expect((await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'ours' }))?.created).toBe(true);
+    expect(
+      (await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'ours' }))?.created,
+    ).toBe(true);
     expect(jira.comments(SLICE)).toHaveLength(8);
   });
 
   test('a ticket with more comments than can be looked through fails, and no second note is risked', async () => {
     const { jira, writer } = make({ pageSize: 1 });
     for (let i = 0; i < 51; i += 1) jira.addComment(SLICE, doc(`comment ${i}`));
-    const error = await writer.upsertNote(SLICE, { marker: 'plan-check', text: 'x' }).catch((e) => e);
+    const error = await writer
+      .upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'x' })
+      .catch((e) => e);
     expect(error).toBeInstanceOf(PortUnavailableError);
     expect(String(error.cause)).toContain('more comments than can be looked through');
     expect(jira.comments(SLICE)).toHaveLength(51);
@@ -344,7 +380,7 @@ describe('notes among other comments', () => {
       '',
       'last\r\nwindows line',
     ].join('\n');
-    await writer.upsertNote(SLICE, { marker: 'plan-check', text });
+    await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text });
     const body = jira.comments(SLICE)[0]?.body as { content: Array<{ type: string; content: unknown[] }> };
     const types = new Set<string>();
     const walk = (node: unknown): void => {
@@ -398,7 +434,7 @@ describe('tasks already in Jira', () => {
         labelled('CLAIM-904', SLICE, ['rf-task-T4x', 'xrf-task-T4']),
       ],
     });
-    const result = await writer.createTasks(SLICE, [task('T1'), task('T2'), task('T3'), task('T4')]);
+    const result = await writer.createTasks(SLICE, [task('T1'), task('T2'), task('T3'), task('T4')], ACTOR);
     expect(result?.existing).toEqual([{ ref: 'T1', key: 'CLAIM-900' }]);
     expect(result?.created.map((c) => c.ref)).toEqual(['T2', 'T3', 'T4']);
     const searches = jira.calls.filter((call) => call.path === '/rest/api/3/search/jql');
@@ -414,7 +450,7 @@ describe('tasks already in Jira', () => {
 
   test('new tasks take whatever status Jira gives them', async () => {
     const { jira, writer } = make({ initialStatus: 'To Triage' });
-    const result = await writer.createTasks(SLICE, [task('T1')]);
+    const result = await writer.createTasks(SLICE, [task('T1')], ACTOR);
     expect(jira.issue(result?.created[0]?.key ?? '')?.fields.status).toEqual({ name: 'To Triage' });
   });
 
@@ -431,8 +467,8 @@ describe('tasks already in Jira', () => {
       },
     });
     const asked = [task('T1'), task('T2'), task('T3')];
-    await expect(failing.createTasks(SLICE, asked)).rejects.toBeInstanceOf(PortUnavailableError);
-    const second = await writer.createTasks(SLICE, asked);
+    await expect(failing.createTasks(SLICE, asked, ACTOR)).rejects.toBeInstanceOf(PortUnavailableError);
+    const second = await writer.createTasks(SLICE, asked, ACTOR);
     expect(second?.existing.map((e) => e.ref)).toEqual(['T1', 'T2']);
     expect(second?.created.map((c) => c.ref)).toEqual(['T3']);
   });
@@ -440,8 +476,8 @@ describe('tasks already in Jira', () => {
 
 describe('when Jira fails', () => {
   const calls = [
-    (w: JiraTrackerWriter) => w.upsertNote(SLICE, { marker: 'plan-check', text: 'x' }),
-    (w: JiraTrackerWriter) => w.createTasks(SLICE, [task('T1')]),
+    (w: JiraTrackerWriter) => w.upsertNote(SLICE, { actor: ACTOR, marker: 'plan-check', text: 'x' }),
+    (w: JiraTrackerWriter) => w.createTasks(SLICE, [task('T1')], ACTOR),
   ];
 
   test.each([401, 403, 404, 429, 500])(
@@ -458,8 +494,9 @@ describe('when Jira fails', () => {
             },
           });
           const outcome = await call(writer).catch((e) => e);
-          // A 404 for the issue itself is "not found", as for the reader; anywhere else it is a failure.
-          if (status === 404 && outcome === null) continue;
+          // A 404 for the issue itself is "not found", as for the reader, and a sub-task that has gone
+          // since it was listed is passed over; anywhere else a 404 is a failure.
+          if (status === 404 && !(outcome instanceof Error)) continue;
           expect(outcome).toBeInstanceOf(PortUnavailableError);
           expect(outcome.port).toBe('tracker');
           expect((outcome.cause as Error).message).toBe(`Jira answered ${status}`);
@@ -485,7 +522,7 @@ describe('when Jira fails', () => {
         return jira.fetch(input, init);
       },
     });
-    const error = await refuse.createTasks(SLICE, [task('T1')]).catch((e) => e);
+    const error = await refuse.createTasks(SLICE, [task('T1')], ACTOR).catch((e) => e);
     expect(error).toBeInstanceOf(PortUnavailableError);
     const message = (error.cause as Error).message;
     expect(message).toMatch(
@@ -567,7 +604,40 @@ describe('when Jira fails', () => {
           ? Promise.resolve(Response.json({ issues: [], nextPageToken: 'again' }))
           : jira.fetch(input, init),
     });
-    await expect(writer.createTasks(SLICE, [task('T1')])).rejects.toBeInstanceOf(PortUnavailableError);
+    await expect(writer.createTasks(SLICE, [task('T1')], ACTOR)).rejects.toBeInstanceOf(PortUnavailableError);
     expect(jira.calls.filter((call) => call.method === 'POST')).toEqual([]);
+  });
+});
+
+describe('creating tasks twice', () => {
+  test('search running behind does not make a second run create the tasks again', async () => {
+    // Jira's search index can trail its data by seconds. The slice's own list of sub-tasks does not.
+    const { jira, writer, tracker } = make({ searchLag: true });
+    const before = (await tracker.listTasks(SLICE)).tasks.length;
+    const first = await writer.createTasks(SLICE, [task('T1'), task('T2')], ACTOR);
+    expect(first?.created).toHaveLength(2);
+    const second = await writer.createTasks(SLICE, [task('T1'), task('T2'), task('T3')], ACTOR);
+    expect(second?.created.map((t) => t.ref)).toEqual(['T3']);
+    expect(second?.existing.map((t) => t.ref).sort()).toEqual(['T1', 'T2']);
+    expect(second?.existing.map((t) => t.key).sort()).toEqual(first?.created.map((t) => t.key).sort());
+    expect(jira.calls.filter((c) => c.method === 'POST' && c.path === '/rest/api/3/issue')).toHaveLength(3);
+    void before;
+  });
+
+  test('two calls at once for one slice create each task once', async () => {
+    const { jira, writer } = make({ searchLag: true });
+    const [a, b] = await Promise.all([
+      writer.createTasks(SLICE, [task('T1'), task('T2')], ACTOR),
+      writer.createTasks(SLICE, [task('T1'), task('T2')], ACTOR),
+    ]);
+    expect((a?.created.length ?? 0) + (b?.created.length ?? 0)).toBe(2);
+    expect(jira.calls.filter((c) => c.method === 'POST' && c.path === '/rest/api/3/issue')).toHaveLength(2);
+  });
+
+  test('a failed call does not hold up the next one for the same slice', async () => {
+    const { jira, writer } = make();
+    jira.failNext(500);
+    await expect(writer.createTasks(SLICE, [task('T1')], ACTOR)).rejects.toBeInstanceOf(PortUnavailableError);
+    expect((await writer.createTasks(SLICE, [task('T1')], ACTOR))?.created).toHaveLength(1);
   });
 });

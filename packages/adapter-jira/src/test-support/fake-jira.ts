@@ -31,6 +31,8 @@ export interface FakeJiraOptions {
   extraIssues?: JiraIssue[];
   /** The status Jira gives a newly created issue. Default: Backlog. */
   initialStatus?: string;
+  /** Search never shows an issue created through this fake, as Jira's index trails its data for a while. */
+  searchLag?: boolean;
 }
 
 export interface JiraComment {
@@ -133,8 +135,9 @@ const quoted = (list: string) =>
 
 /** Evaluates exactly the JQL shapes the adapter produces. */
 function runJql(jql: string, issues: JiraIssue[]): JiraIssue[] {
-  let rest = jql.replace(/\s+ORDER BY key ASC$/, '');
-  if (rest === jql) throw new Error(`fake Jira: query has no "ORDER BY key ASC": ${jql}`);
+  const byUpdated = / ORDER BY updated DESC, key ASC$/.test(jql);
+  let rest = jql.replace(/\s+ORDER BY (?:updated DESC, )?key ASC$/, '');
+  if (rest === jql) throw new Error(`fake Jira: query has no known "ORDER BY": ${jql}`);
   const filters: Array<(i: JiraIssue) => boolean> = [];
   const take = (pattern: RegExp, make: (m: RegExpMatchArray) => (i: JiraIssue) => boolean) => {
     const m = rest.match(pattern);
@@ -168,7 +171,13 @@ function runJql(jql: string, issues: JiraIssue[]): JiraIssue[] {
   if (rest.replace(/\bAND\b/g, '').trim() !== '') throw new Error(`fake Jira: unsupported JQL: ${jql}`);
   return issues
     .filter((i) => filters.every((f) => f(i)))
-    .sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true }));
+    .sort((a, b) => {
+      const byKey = a.key.localeCompare(b.key, 'en', { numeric: true });
+      if (!byUpdated) return byKey;
+      const when = (i: JiraIssue) =>
+        Date.parse(String(i.fields.updated ?? '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) || 0;
+      return when(b) - when(a) || byKey;
+    });
 }
 
 /** Why Jira would refuse this as a document, or null. Only the outline is checked. */
@@ -194,6 +203,7 @@ export const FAKE_ACCOUNT = 'rangefinder-account';
 export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): FakeJira {
   const issues = [...seedToIssues(seed), ...(options.extraIssues ?? [])];
   const pageSize = options.pageSize ?? 2;
+  const createdHere = new Set<string>();
   const comments = new Map<string, JiraComment[]>();
   let nextCommentId = 10_001;
   /** Who wrote each comment. Kept apart from the comment so that `comments()` shows only what was stored. */
@@ -227,7 +237,10 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     if (!headers.authorization?.startsWith('Basic ')) return json(401, { errorMessages: ['no credentials'] });
 
     if (method === 'POST' && url.pathname === '/rest/api/3/search/jql') {
-      const matches = runJql(body.jql, issues);
+      const matches = runJql(
+        body.jql,
+        options.searchLag ? issues.filter((i) => !createdHere.has(i.key)) : issues,
+      );
       const start = body.nextPageToken ? Number(body.nextPageToken) : 0;
       const size = Math.min(pageSize, body.maxResults ?? pageSize);
       const page = matches.slice(start, start + size);
@@ -246,9 +259,15 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       const issue = issues.find((i) => i.key === decodeURIComponent(one[1] ?? ''));
       if (!issue) return json(404, { errorMessages: ['Issue does not exist'] });
       const wanted = (url.searchParams.get('fields') ?? '').split(',');
+      // Jira works out an issue's sub-tasks from its data, not from the search index.
+      const subtasks = issues
+        .filter((i) => (i.fields.parent as { key?: string } | undefined)?.key === issue.key)
+        .map((i) => ({ key: i.key, fields: { summary: i.fields.summary } }));
       return json(200, {
         key: issue.key,
-        fields: Object.fromEntries(Object.entries(issue.fields).filter(([name]) => wanted.includes(name))),
+        fields: Object.fromEntries(
+          Object.entries({ ...issue.fields, subtasks }).filter(([name]) => wanted.includes(name)),
+        ),
       });
     }
 
@@ -331,6 +350,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         ...issues.filter((i) => i.key.startsWith(`${project}-`)).map((i) => Number(i.key.split('-')[1])),
       );
       const key = `${project}-${highest + 1}`;
+      createdHere.add(key);
       issues.push({
         key,
         fields: {

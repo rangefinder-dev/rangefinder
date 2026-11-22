@@ -81,10 +81,11 @@ export async function planCheckCommand(
   const text = formatReport(report, plan);
   if (options.record) {
     const writer = writerOrFail(deps);
-    const by = `Recorded by ${brief(personAtKeyboard(deps)?.name ?? 'an automated run', 80)} on ${today(deps)}.`;
+    const on = `Recorded on ${today(deps)}.`;
     const result = await writer.upsertNote(slice.key, {
       marker: CHECK_MARKER,
-      text: clip([...text, '', by].join('\n')),
+      text: clip([...text, '', on].join('\n')),
+      actor: personAtKeyboard(deps) ?? AUTOMATION,
     });
     if (!result) throw new InputError(`Slice ${brief(sliceKey, 60)} could not be written to.`);
     notes.push(
@@ -105,6 +106,13 @@ function writerOrFail(deps: Deps) {
   }
   return deps.trackerWriter;
 }
+
+/** When nobody is signed in at the keyboard (a pipeline), what is written says so instead of naming a person. */
+export const AUTOMATION: User = {
+  id: 'rangefinder',
+  name: 'an automated run',
+  email: 'rangefinder@localhost.invalid',
+};
 
 /** The person running the command, when the config names one. A pipeline has nobody. */
 function personAtKeyboard(deps: Deps): User | null {
@@ -192,6 +200,7 @@ export async function planTasksCommand(
         ),
         repo: t.repo,
       })),
+      person,
     );
   } catch (error) {
     if (error instanceof ZodError) {
@@ -206,6 +215,7 @@ export async function planTasksCommand(
 
   const approval = await writer.upsertNote(slice.key, {
     marker: APPROVAL_MARKER,
+    actor: person,
     text: clip(
       [
         `Plan ${hash} approved by ${brief(person.name, 80)} on ${today(deps)}.`,

@@ -1,5 +1,5 @@
 import { ConfigError, type Deps, visibleSlice } from '@rangefinder-dev/compose';
-import { brief, type Plan, type Slice, type User } from '@rangefinder-dev/core';
+import { brief, type Plan, type Slice } from '@rangefinder-dev/core';
 import {
   findMentions,
   isPullNumber,
@@ -14,7 +14,7 @@ import {
   renderSummaryComment,
   reviewDiff,
 } from '@rangefinder-dev/review';
-import { InputError, type Lines, readPlan } from './plan-commands.js';
+import { AUTOMATION, InputError, type Lines, readPlan } from './plan-commands.js';
 
 export interface ReviewOptions {
   /** The slice the change belongs to. Left out, it is looked for among the keys the pull request mentions. */
@@ -33,13 +33,6 @@ const GUIDANCE_DIR = '.rangefinder';
 const MAX_GUIDANCE_FILES = 20;
 const MAX_GUIDANCE_CHARS = 64_000;
 const MAX_KEYS_TRIED = 10;
-
-/** When nobody is signed in at the keyboard (a pipeline), what is written says so instead of naming a person. */
-const AUTOMATION: User = {
-  id: 'rangefinder',
-  name: 'an automated run',
-  email: 'rangefinder@localhost.invalid',
-};
 
 function parseTarget(target: string): { repo: string; number: number } {
   const at = target.lastIndexOf('#');
@@ -125,7 +118,10 @@ export async function reviewCommand(deps: Deps, target: string, options: ReviewO
   if (!diff) throw new InputError(`Pull request ${repo}#${number} has no diff that could be read.`);
 
   let slice: Slice | null = null;
-  if (options.slice) {
+  if (deps.config.tracker.kind === 'none') {
+    // Nothing to look in. The change is reviewed on its own, and nobody is told to name a slice.
+    if (options.slice) throw new InputError('--slice needs a tracker, and no tracker is configured.');
+  } else if (options.slice) {
     slice = await visibleSlice(deps, options.slice);
     if (!slice) throw new InputError(`Slice ${brief(options.slice, 60)} was not found.`);
   } else {

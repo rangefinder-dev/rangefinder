@@ -51,9 +51,23 @@ rangefinder board            # print it
 rangefinder board --send     # print it and post it
 ```
 
-Schedule the second command for a few minutes before stand-up, with whatever scheduler you already have (cron, a scheduled pipeline, a Kubernetes CronJob running the same image). It is sent once and never retried: a duplicate morning message is worse than a missed one.
+### On a schedule
 
-Titles from the tracker are made harmless before posting: no mentions, no links, bounded length.
+The server can post it by itself:
+
+```json
+"schedule": {
+  "boardSummary": { "at": "08:45", "days": ["mon", "tue", "wed", "thu", "fri"], "timeZone": "Australia/Melbourne" }
+}
+```
+
+`at` is a 24-hour time in `timeZone`, which is required (a server's own zone is rarely the team's) and keeps the time fixed when the clocks change. `days` defaults to Monday to Friday. It needs a tracker, `notifier` set and the module on, and start-up fails if either is missing. The server's log says when the next one is due.
+
+- It is sent once for each due time and never retried. If the tracker or the chat tool is down at that moment, that day's is missed and the log says so.
+- It is not sent more than 15 minutes late. If the server was down or asleep for longer than that at the time, that day's is skipped.
+- **Run the schedule in one instance.** Each running server with a schedule posts its own copy, so with several replicas give the setting to one of them, or use the command below from your own scheduler instead.
+
+Or run `rangefinder board --send` from a scheduler you already have (cron, a scheduled pipeline, a Kubernetes CronJob running the same image). Titles from the tracker are made harmless before posting: no mentions, no links, bounded length.
 
 ## Not yet proved
 

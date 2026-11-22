@@ -45,7 +45,7 @@ A shared deployment needs three things beyond the above:
 
 1. **Sign-in** through an identity-aware proxy, and a network that lets only the proxy reach the container: [sign-in.md](sign-in.md). With the local identity the server refuses to listen on anything but a loopback address.
 2. **A config file** mounted into the container, and the secrets it names passed as environment variables: [configuration.md](configuration.md).
-3. **The morning summary**, if wanted, as a scheduled run of the same image: `rangefinder board --send`. See [board.md](board.md).
+3. **The morning summary**, if wanted: set `schedule.boardSummary` and the server posts it itself (in one instance only), or run `rangefinder board --send` from your own scheduler. See [board.md](board.md).
 
 The same image is the web app, the API and the command line, so there is one thing to deploy:
 

@@ -3,6 +3,7 @@ import {
   analyzeSpecAlignment,
   classifyDiff,
   classifyFilePath,
+  extractRemovedGuards,
   extractShortcuts,
   inferFlowName,
   MAX_SIGNALS,
@@ -286,4 +287,25 @@ test('size: a change past the thresholds is marked large', () => {
   expect(classifyDiff(parseUnifiedDiff(eleven)).size.large).toBe(true);
   const long = `diff --git a/f.ts b/f.ts\n@@ -1 +1,401 @@\n${'+x\n'.repeat(401)}`;
   expect(classifyDiff(parseUnifiedDiff(long)).size.large).toBe(true);
+});
+
+test('a huge hunk of removed guards is scanned in time proportional to its size', () => {
+  // The worst case: every removed guard has its equivalent only at the very end of what was added.
+  const n = 20_000;
+  const lines = [
+    ...Array.from({ length: n }, (_, i) => ({
+      type: 'del' as const,
+      content: `  if (!ok${i}) return fail(${i});`,
+    })),
+    ...Array.from({ length: n }, (_, i) => ({
+      type: 'add' as const,
+      content: `  const value${i} = compute(${i});`,
+    })),
+    { type: 'add' as const, content: '  if (!ok) throw new Error("no");' },
+  ];
+  const hunk = { header: '', context: '', oldStart: 1, newStart: 1, lines } as unknown as DiffHunk;
+  const started = performance.now();
+  const removed = extractRemovedGuards('src/a.ts', [hunk]);
+  expect(performance.now() - started).toBeLessThan(1_500);
+  expect(removed).toEqual([]);
 });
