@@ -170,7 +170,13 @@ export function BoardPage() {
     <>
       <h1>Walk the board</h1>
       {state.status === 'loading' && <Loading>Loading the board</Loading>}
-      {state.status === 'failed' && <LoadError error={state.error} onRetry={retry} />}
+      {state.status === 'failed' &&
+        (state.error.status === 404 ? (
+          // The module is off: there is nothing to retry, and nothing has gone wrong.
+          <p className="muted">Walk the board is not switched on for this deployment.</p>
+        ) : (
+          <LoadError error={state.error} onRetry={retry} />
+        ))}
       {state.status === 'loaded' && <Board {...state.data} />}
     </>
   );

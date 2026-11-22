@@ -110,6 +110,13 @@ describe('walk the board', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
   });
 
+  it('says the module is switched off, with no retry, when the server has no board', async () => {
+    mockFetch(jsonResponse(404, { error: 'not_found' }));
+    renderBoard();
+    expect(await screen.findByText('Walk the board is not switched on for this deployment.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
   it('appears in the navigation only when the module is on', async () => {
     mockFetch().mockImplementation(async (url) =>
       url === '/api/me' ? jsonResponse(200, me(true)) : jsonResponse(200, { slices: [], problems: [] }),

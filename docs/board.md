@@ -10,7 +10,7 @@ It points things out. It never moves a ticket, and it never names or ranks a per
 "modules": { "plan": false, "review": false, "boardSummary": true }
 ```
 
-With the module off, the page and `/api/board` do not exist.
+With the module off, `/api/board` does not exist, the page is not in the navigation and says it is switched off if opened directly. The `board` command works regardless of this switch.
 
 ## What it says
 

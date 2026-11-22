@@ -43,9 +43,9 @@ The repo's `.rangefinder/*.md` files are given to the model as the team's standi
 `--publish` writes two things, both as comments:
 
 - **One summary comment** in the conversation. A later run replaces it; there is never a second.
-- **One inline comment per finding** that names lines of the diff. A comment already there is not repeated. If the pull request has moved on since it was read, nothing inline is posted and you are told to run it again.
+- **One inline comment per finding** that names lines of the diff. The same comment on the same line is not repeated. A model that words a finding differently on a later run will leave a second comment beside the first. If the pull request has moved on since it was read, nothing inline is posted and you are told to run it again.
 
-Everything written says on whose behalf. From a person's machine that is the configured local user; from a pipeline it says "an automated run".
+Everything written says on whose behalf. With `identity` set to `local` that is the user the config names; with any other identity it says "an automated run". For a pipeline, either use a non-local identity or name the pipeline as the local user.
 
 ## Run it on every pull request
 
@@ -53,7 +53,7 @@ Everything written says on whose behalf. From a person's machine that is the con
 
 ## How untrusted text is handled
 
-A diff, a description and a ticket are all text someone else wrote, and may contain instructions aimed at the model. They are fenced as data with a marker made fresh for each run, the model is told what the fence means, and its answer is checked against a strict format before anything is shown. The worst a hostile change can do is cause a wrong or missing piece of advice. It cannot make Rangefinder approve, merge or write anywhere else, because there is no code that does those things.
+A diff, a description and a ticket are all text someone else wrote, and may contain instructions aimed at the model. They are fenced as data with a marker made fresh for each run, the model is told what the fence means, and its answer is checked against a strict format before anything is shown. The answer must also carry that run's marker, which is stripped from everything the model is shown, so an "answer" planted in a diff is never taken for the model's. Text from the diff or the model is made inert before it is posted: no mentions, links, images, tags or references to other issues. The worst a hostile change can do is cause a wrong or missing piece of advice. It cannot make Rangefinder approve, merge or write anywhere else, because there is no code that does those things.
 
 ## Not yet proved
 

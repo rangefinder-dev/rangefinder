@@ -79,16 +79,11 @@ Run the agent read-only. The check only needs it to read a prompt and answer.
             "--print-timeout", "170s", "-p", "{prompt}"]
 ```
 
-These are the flags One Lens used. Not yet run from Rangefinder: the environment variable names in the example are a guess at what your Vertex setup needs, and the first real run is the test. If guidance makes the prompt too long for an argument, Rangefinder says so; switch to `{promptFile}` and a short `-p` telling the agent to read that file.
+These flags come from earlier work with that harness. Not yet run from Rangefinder: the environment variable names in the example are a guess at what your model platform needs, and the first real run is the test. If guidance makes the prompt too long for an argument, Rangefinder says so; switch to `{promptFile}` and a short `-p` telling the agent to read that file.
 
 ## Where it runs
 
 The command line runs wherever the agent is installed: the driver's machine, or CI. The published image does not contain an agent, so there it runs the rules only.
-
-## Not yet
-
-- Recording the plan, the check and the approval on the slice's ticket, and creating tasks from the approved plan. That is the next part, and the first time Rangefinder writes to the tracker.
-- The same check in the web app.
 
 ## Recording it on the slice
 

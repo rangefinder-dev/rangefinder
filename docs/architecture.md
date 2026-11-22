@@ -42,7 +42,7 @@ packages/
 - Requests never follow redirects, always have a timeout, and every loop and size is bounded.
 - Every failure of an outside system becomes `PortUnavailableError(port, cause)` with a short cause that contains no secret.
 - Text from a ticket, a diff or a file is fenced with a per-run marker before it reaches a model. What the model returns is validated, bounded and only ever advice.
-- Every port method that writes takes the signed-in person as `actor`.
+- Every write names the person it was made for. Source control writes take the signed-in person as `actor`; tracker writes do not yet, and the caller puts the person's name in the text it writes.
 - Nothing belonging to a client (hosts, project keys, repo names, data) goes in this repository.
 
 ## Adding an adapter for another system
