@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { ModulesContext } from './modules';
 import { SlicePage } from './SlicePage';
 import { jsonResponse, mockFetch, sliceDetail } from './test/fixtures';
 
@@ -83,5 +84,36 @@ describe('pull requests on a slice', () => {
     fail = false;
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Merged')).toBeVisible();
+  });
+});
+
+describe('the way to the review screen', () => {
+  const withModules = (review: boolean) => {
+    mockFetch().mockImplementation(async (url) =>
+      String(url).endsWith('/pull-requests') ? jsonResponse(200, pulls) : jsonResponse(200, sliceDetail),
+    );
+    render(
+      <ModulesContext.Provider value={{ plan: false, review, boardSummary: false }}>
+        <MemoryRouter initialEntries={['/slices/CLAIM-1']}>
+          <Routes>
+            <Route path="/slices/:key" element={<SlicePage />} />
+          </Routes>
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+  };
+
+  it('is a link on each pull request when the review module is on', async () => {
+    withModules(true);
+    expect(await screen.findByRole('link', { name: 'Review insurer/claims-service #41' })).toHaveAttribute(
+      'href',
+      '/reviews/insurer/claims-service/41',
+    );
+  });
+
+  it('is absent when the module is off', async () => {
+    withModules(false);
+    await screen.findByText('Merged');
+    expect(screen.queryByRole('link', { name: /^Review / })).not.toBeInTheDocument();
   });
 });

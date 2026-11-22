@@ -1,7 +1,9 @@
 import type { SlicePullRequest } from '@rangefinder-dev/core/model';
 import { useCallback } from 'react';
+import { Link } from 'react-router';
 import { api } from './api';
 import { errorMessage, TableRegion, useLoad } from './load';
+import { useModules } from './modules';
 
 /** The state in words. A draft is still open, but "open" would suggest it is ready to look at. */
 function stateLabel(pullRequest: SlicePullRequest): string {
@@ -17,6 +19,8 @@ function stateLabel(pullRequest: SlicePullRequest): string {
 export function SlicePullRequests({ sliceKey }: { sliceKey: string }) {
   const load = useCallback(() => api.getSlicePullRequests(sliceKey), [sliceKey]);
   const { state, retry } = useLoad(load);
+  // The review screen exists only where the module is on; elsewhere there is nothing to link to.
+  const reviews = useModules()?.review === true;
 
   // Nothing is shown until the answer is in, so the section does not flash up on a deployment that
   // has no source control configured: there, there is nothing to show and nothing wrong.
@@ -54,6 +58,7 @@ export function SlicePullRequests({ sliceKey }: { sliceKey: string }) {
                     <th scope="col">Title</th>
                     <th scope="col">State</th>
                     <th scope="col">Mentions</th>
+                    {reviews && <th scope="col">Review</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -73,6 +78,16 @@ export function SlicePullRequests({ sliceKey }: { sliceKey: string }) {
                         <td>{pullRequest.title}</td>
                         <td>{stateLabel(pullRequest)}</td>
                         <td>{pullRequest.mentions.join(', ')}</td>
+                        {reviews && (
+                          <td>
+                            <Link
+                              to={`/reviews/${pullRequest.repo.split('/').map(encodeURIComponent).join('/')}/${pullRequest.number}`}
+                              aria-label={`Review ${name}`}
+                            >
+                              Review
+                            </Link>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
