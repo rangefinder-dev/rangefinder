@@ -88,11 +88,11 @@ describe('what it sends', () => {
     ]);
   });
 
-  test('the slice query excludes released statuses by name and orders by key', async () => {
+  test('the slice query excludes released statuses by name and asks for the most recently updated first', async () => {
     const { jira, tracker } = make();
     await tracker.listSlices({});
     expect(jira.calls[0]?.body.jql).toBe(
-      'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released") ORDER BY key ASC',
+      'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released") ORDER BY updated DESC, key ASC',
     );
   });
 
@@ -101,7 +101,7 @@ describe('what it sends', () => {
     const map = Object.fromEntries(Object.entries(rest).map(([stage, status]) => [status, stage]));
     const { jira, tracker } = make({}, { statusMap: map });
     await tracker.listSlices({});
-    expect(jira.calls[0]?.body.jql).toBe('project = "CLAIM" AND issuetype = "Story" ORDER BY key ASC');
+    expect(jira.calls[0]?.body.jql).toBe('project = "CLAIM" AND issuetype = "Story" ORDER BY updated DESC, key ASC');
   });
 
   test('tasks for many slices are fetched with one query', async () => {
@@ -279,7 +279,8 @@ describe('what it reports instead of guessing', () => {
     expect(problems).toEqual([
       {
         code: 'too_many_slices',
-        message: 'Only the first 3 slices are shown: Jira has more in flight than the configured limit.',
+        message:
+          'Only the 3 most recently updated slices are shown: Jira has more in flight than the configured limit.',
       },
     ]);
   });
@@ -299,6 +300,23 @@ describe('review findings', () => {
     expect(problems).toEqual([]);
   });
 
+  test('when the list must be cut, the slices left out are the ones longest untouched, not the newest', async () => {
+    const at = (day: number) => ({
+      updated: `2026-11-${String(day).padStart(2, '0')}T10:00:00.000+1100`,
+      [TEAM_FIELD]: { name: 'night-shift' },
+    });
+    const mine = [
+      story('CLAIM-901', 'In Dev', at(1)),
+      story('CLAIM-902', 'In Dev', at(21)),
+      story('CLAIM-903', 'In Dev', at(22)),
+      story('CLAIM-904', 'In Dev', at(20)),
+    ];
+    const { tracker } = make({ extraIssues: mine, pageSize: 2 }, { maxSlices: 3 });
+    const { slices } = await tracker.listSlices({ owningTeam: 'night-shift' });
+    // The newest work is kept, and the list is still in key order.
+    expect(slices.map((s) => s.key)).toEqual(['CLAIM-902', 'CLAIM-903', 'CLAIM-904']);
+  });
+
   test('a team with more slices than the limit is told its own list was cut', async () => {
     const mine = [1, 2, 3].map((n) =>
       story(`CLAIM-${900 + n}`, 'In Dev', { [TEAM_FIELD]: { name: 'night-shift' } }),
@@ -309,7 +327,8 @@ describe('review findings', () => {
     expect(problems).toEqual([
       {
         code: 'too_many_slices',
-        message: 'Only the first 2 slices are shown: Jira has more in flight than the configured limit.',
+        message:
+          'Only the 2 most recently updated slices are shown: Jira has more in flight than the configured limit.',
       },
     ]);
   });

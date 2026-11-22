@@ -133,8 +133,9 @@ const quoted = (list: string) =>
 
 /** Evaluates exactly the JQL shapes the adapter produces. */
 function runJql(jql: string, issues: JiraIssue[]): JiraIssue[] {
-  let rest = jql.replace(/\s+ORDER BY key ASC$/, '');
-  if (rest === jql) throw new Error(`fake Jira: query has no "ORDER BY key ASC": ${jql}`);
+  const byUpdated = / ORDER BY updated DESC, key ASC$/.test(jql);
+  let rest = jql.replace(/\s+ORDER BY (?:updated DESC, )?key ASC$/, '');
+  if (rest === jql) throw new Error(`fake Jira: query has no known "ORDER BY": ${jql}`);
   const filters: Array<(i: JiraIssue) => boolean> = [];
   const take = (pattern: RegExp, make: (m: RegExpMatchArray) => (i: JiraIssue) => boolean) => {
     const m = rest.match(pattern);
@@ -168,7 +169,13 @@ function runJql(jql: string, issues: JiraIssue[]): JiraIssue[] {
   if (rest.replace(/\bAND\b/g, '').trim() !== '') throw new Error(`fake Jira: unsupported JQL: ${jql}`);
   return issues
     .filter((i) => filters.every((f) => f(i)))
-    .sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true }));
+    .sort((a, b) => {
+      const byKey = a.key.localeCompare(b.key, 'en', { numeric: true });
+      if (!byUpdated) return byKey;
+      const when = (i: JiraIssue) =>
+        Date.parse(String(i.fields.updated ?? '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) || 0;
+      return when(b) - when(a) || byKey;
+    });
 }
 
 /** Why Jira would refuse this as a document, or null. Only the outline is checked. */

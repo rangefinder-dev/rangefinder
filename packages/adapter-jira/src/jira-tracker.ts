@@ -64,7 +64,9 @@ export class JiraTracker implements Tracker {
       .map(([name]) => jqlString(name));
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
     if (released.length > 0) clauses.push(`status NOT IN (${released.join(', ')})`);
-    const jql = `${clauses.join(' AND ')} ORDER BY key ASC`;
+    // Most recently updated first, so that if the list must be cut, what is left out is the work
+    // longest untouched and never the newest slices. The answer is put back in key order below.
+    const jql = `${clauses.join(' AND ')} ORDER BY updated DESC, key ASC`;
 
     const slices: Slice[] = [];
     const hidden = new Counter();
@@ -92,9 +94,10 @@ export class JiraTracker implements Tracker {
     if (more) {
       problems.push({
         code: 'too_many_slices',
-        message: `Only the first ${maxSlices} slices are shown: Jira has more in flight than the configured limit.`,
+        message: `Only the ${maxSlices} most recently updated slices are shown: Jira has more in flight than the configured limit.`,
       });
     }
+    slices.sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true }));
     return { slices, problems };
   }
 
