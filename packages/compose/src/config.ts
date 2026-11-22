@@ -1,0 +1,61 @@
+import { readFileSync } from 'node:fs';
+import { ModulesSchema, UserSchema } from '@rangefinder-dev/core';
+import { z } from 'zod';
+
+/** Start-up configuration. Unknown keys are rejected so a typo never becomes a silent default. */
+export const RangefinderConfigSchema = z.strictObject({
+  server: z
+    .strictObject({
+      host: z.string().min(1).default('127.0.0.1'),
+      port: z.number().int().min(1).max(65535).default(4400),
+    })
+    .default({ host: '127.0.0.1', port: 4400 }),
+  modules: ModulesSchema.strict(),
+  /** Later plans add members: jira, ... */
+  tracker: z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('memory') })]),
+  /** Later plans add members: trusted proxy, ... */
+  identity: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('local'), user: UserSchema.strict() }),
+  ]),
+  /** When set, only this team's slices are shown. */
+  owningTeam: z.string().min(1).nullable(),
+  /** Demo mode: sample data, and local identity allowed on any host. Never set this for real use. */
+  demo: z.boolean().default(false),
+});
+export type RangefinderConfig = z.infer<typeof RangefinderConfigSchema>;
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+export function loadConfig(path: string): RangefinderConfig {
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch {
+    throw new ConfigError(`Cannot read config file ${path}`);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ConfigError(`Config file ${path} is not valid JSON`);
+  }
+  const parsed = RangefinderConfigSchema.safeParse(raw);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map(describeIssue).join('; ');
+    throw new ConfigError(`Config file ${path} is invalid: ${problems}`);
+  }
+  return parsed.data;
+}
+
+function describeIssue(issue: z.core.$ZodIssue): string {
+  const base = issue.path.join('.');
+  if (issue.code === 'unrecognized_keys') {
+    return issue.keys.map((k) => `${base ? `${base}.` : ''}${k}: unknown setting`).join('; ');
+  }
+  return `${base || '(root)'}: ${issue.message}`;
+}
