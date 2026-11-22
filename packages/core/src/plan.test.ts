@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { PlanSchema } from './plan.js';
 import { planHash } from './plan-hash.js';
 
-export const validPlan = () => ({
+const validPlan = () => ({
   version: 1 as const,
   sliceKey: 'CLAIM-1',
   approach: 'Add a submit-claim endpoint and a claim form in each app.',

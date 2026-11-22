@@ -21,6 +21,15 @@ importers:
         specifier: ^5.1.1
         version: 5.1.1(@types/node@26.6.6)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.6))
 
+  packages/adapter-agent-command:
+    dependencies:
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/adapter-jira:
     dependencies:
       '@rangefinder-dev/core':
