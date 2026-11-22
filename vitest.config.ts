@@ -1,7 +1,10 @@
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 const pkg = (name: string) => fileURLToPath(new URL(`./packages/${name}/src/index.ts`, import.meta.url));
+
+const webConfig = fileURLToPath(new URL('./packages/web/vitest.config.ts', import.meta.url));
 
 export const alias = {
   '@rangefinder-dev/core': pkg('core'),
@@ -23,7 +26,7 @@ export default defineConfig({
           exclude: ['packages/web/**'],
         },
       },
-      'packages/web/vitest.config.ts',
+      ...(existsSync(webConfig) ? ['packages/web/vitest.config.ts'] : []),
     ],
   },
 });
