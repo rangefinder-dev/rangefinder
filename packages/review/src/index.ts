@@ -20,6 +20,7 @@ export {
   type GuidanceFile,
   type ReviewPromptInput,
 } from './prompt.js';
+export * from './record.js';
 export {
   type InlineComment,
   neutralise,
