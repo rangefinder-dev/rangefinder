@@ -46,6 +46,37 @@ describe('when the next run is', () => {
     expect(nextRun(first, twice).toISOString().slice(0, 10)).toBe('2026-11-02');
   });
 
+  test('where the clocks change at midnight, the run still falls on the day asked for', () => {
+    // Havana and Santiago skip from midnight to one o'clock: 00:00 on that Sunday does not exist.
+    const dayIn = (instant: Date, timeZone: string) =>
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        weekday: 'short',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(instant);
+    for (const [timeZone, at, after] of [
+      ['America/Havana', '00:00', '2026-03-05T12:00:00Z'],
+      ['America/Havana', '00:30', '2026-03-05T12:00:00Z'],
+      ['America/Santiago', '00:00', '2026-09-03T12:00:00Z'],
+    ] as const) {
+      const sundays = { at, days: ['sun' as const], timeZone };
+      const first = nextRun(new Date(after), sundays);
+      expect(dayIn(first, timeZone)).toMatch(/^Sun/);
+      // And with every day chosen, each day gets exactly one.
+      const daily = { at, days: [...all], timeZone };
+      const seen = new Set<string>();
+      let cursor = new Date(after);
+      for (let i = 0; i < 6; i += 1) {
+        cursor = nextRun(cursor, daily);
+        const day = dayIn(cursor, timeZone);
+        expect(seen.has(day)).toBe(false);
+        seen.add(day);
+      }
+    }
+  });
+
   test('a day with no days chosen never comes: that is refused, not looped on', () => {
     expect(() => nextRun(new Date(), { ...melbourne, days: [] })).toThrow();
   });

@@ -80,7 +80,9 @@ export interface JiraTrackerWriterOptions {
  * Writes to one Jira Cloud project: a comment on a slice, and sub-tasks under a slice. Nothing else.
  *
  * It asks Jira for exactly these, and holds no code for any other:
- *   GET  /rest/api/3/issue/{key}?fields=issuetype     is the key a slice?
+ *   GET  /rest/api/3/myself                           which account are we? (asked once)
+ *   GET  /rest/api/3/issue/{key}?fields=issuetype[,subtasks]   is the key a slice, and its sub-tasks
+ *   GET  /rest/api/3/issue/{key}?fields=labels        a sub-task search has not shown yet
  *   GET  /rest/api/3/issue/{key}/comment              find our note
  *   POST /rest/api/3/issue/{key}/comment              add our note
  *   PUT  /rest/api/3/issue/{key}/comment/{id}         replace the body of our note

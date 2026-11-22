@@ -94,6 +94,13 @@ export const RangefinderConfigSchema = z
         message: 'a scheduled summary needs somewhere to post: set "notifier"',
       });
     }
+    if (config.schedule.boardSummary && config.tracker.kind === 'none') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['schedule', 'boardSummary'],
+        message: 'a scheduled summary needs a tracker to summarise: there is none',
+      });
+    }
     if (config.schedule.boardSummary && !config.modules.boardSummary) {
       ctx.addIssue({
         code: 'custom',

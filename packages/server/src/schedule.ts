@@ -59,15 +59,26 @@ function offsetAt(instant: number, timeZone: string): number {
 }
 
 /**
- * The instant at which the zone's wall clock shows this date and time. A time the clocks skip maps
- * to an instant within the hour either side of the change; a time that happens twice maps to one of
- * the two. Either way it is one instant on that day.
+ * The instant at which the zone's wall clock shows this date and time. A time that happens twice
+ * (clocks going back) maps to one of the two. A time the clocks skip maps to an instant within the
+ * hour of the change, and always ON the date asked for: where the clocks jump at midnight the first
+ * guess lands late the evening before, which would be the wrong day, so it is moved forward to the
+ * first moment of the right one.
  */
 function instantOf(year: number, month: number, day: number, hour: number, minute: number, timeZone: string) {
   const asIfUtc = Date.UTC(year, month - 1, day, hour, minute);
   const first = asIfUtc - offsetAt(asIfUtc, timeZone);
-  const second = asIfUtc - offsetAt(first, timeZone);
-  return second;
+  let instant = asIfUtc - offsetAt(first, timeZone);
+  const wanted = Date.UTC(year, month - 1, day);
+  const QUARTER_HOUR = 15 * 60 * 1000;
+  // No zone changes its clocks by more than a few hours; the bound only stops a surprise from looping.
+  for (let step = 0; step < 16; step += 1) {
+    const shown = wallTime(instant, timeZone);
+    const shownDay = Date.UTC(shown.year, shown.month - 1, shown.day);
+    if (shownDay === wanted) break;
+    instant += shownDay < wanted ? QUARTER_HOUR : -QUARTER_HOUR;
+  }
+  return instant;
 }
 
 /** The first moment strictly after `after` at which the schedule is due. */
