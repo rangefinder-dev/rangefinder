@@ -51,6 +51,38 @@ export const SliceDetailResponseSchema = z.object({
 });
 export type SliceDetailResponse = z.infer<typeof SliceDetailResponseSchema>;
 
+/**
+ * Where Rangefinder's review of one pull request stands, in counts only. It reports what people have
+ * and have not decided; it is never a verdict on the pull request.
+ */
+export const SlicePullRequestReviewSchema = z.object({
+  /** `none`: no review has been left. `out-of-date`: the pull request has had commits since. */
+  state: z.enum(['none', 'out-of-date', 'current']),
+  /** Null when there is no review. */
+  modelPass: z.enum(['ran', 'skipped', 'failed']).nullable(),
+  findings: z.number().int().min(0),
+  /** Findings a person has marked "must fix". */
+  mustFix: z.number().int().min(0),
+  /** High-risk findings nobody has decided on yet. */
+  undecidedHigh: z.number().int().min(0),
+  dismissed: z.number().int().min(0),
+});
+export type SlicePullRequestReview = z.infer<typeof SlicePullRequestReviewSchema>;
+
+/** The reviews of a slice's pull requests, added up. */
+export const SliceReviewTotalsSchema = z.object({
+  /** Every pull request listed, whether or not its review could be read. */
+  pullRequests: z.number().int().min(0),
+  /** Those with a review, out of date or not. */
+  reviewed: z.number().int().min(0),
+  /** Those of the reviewed whose pull request has had commits since. */
+  outOfDate: z.number().int().min(0),
+  findings: z.number().int().min(0),
+  mustFix: z.number().int().min(0),
+  undecidedHigh: z.number().int().min(0),
+});
+export type SliceReviewTotals = z.infer<typeof SliceReviewTotalsSchema>;
+
 /** A pull request as a slice's page needs it: where it is and how far along, never its text. */
 export const SlicePullRequestSchema = z.object({
   repo: z.string().min(1),
@@ -63,6 +95,8 @@ export const SlicePullRequestSchema = z.object({
   updatedAt: z.iso.datetime(),
   /** The slice or task keys it mentions in its title, branch name or description. */
   mentions: z.array(z.string()),
+  /** Null or absent when the review module is off, or when the review could not be read. */
+  review: SlicePullRequestReviewSchema.nullable().optional(),
 });
 export type SlicePullRequest = z.infer<typeof SlicePullRequestSchema>;
 
@@ -73,6 +107,8 @@ export const SlicePullRequestsResponseSchema = z.object({
   pullRequests: z.array(SlicePullRequestSchema),
   /** What could not be searched, as plain sentences. */
   notes: z.array(z.string()),
+  /** Null when the review module is off or no source control is configured. */
+  reviewTotals: SliceReviewTotalsSchema.nullable().default(null),
 });
 export type SlicePullRequestsResponse = z.infer<typeof SlicePullRequestsResponseSchema>;
 

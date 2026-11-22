@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { api } from './api';
 import { errorMessage, TableRegion, useLoad } from './load';
 import { useModules } from './modules';
+import { reviewLabel, reviewTotalsLine } from './review-label';
 
 /** The state in words. A draft is still open, but "open" would suggest it is ready to look at. */
 function stateLabel(pullRequest: SlicePullRequest): string {
@@ -50,50 +51,59 @@ export function SlicePullRequests({ sliceKey }: { sliceKey: string }) {
           {state.data.pullRequests.length === 0 ? (
             <p className="muted">No pull request mentions this slice or its tasks yet</p>
           ) : (
-            <TableRegion label="Pull requests">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Pull request</th>
-                    <th scope="col">Title</th>
-                    <th scope="col">State</th>
-                    <th scope="col">Mentions</th>
-                    {reviews && <th scope="col">Review</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {state.data.pullRequests.map((pullRequest) => {
-                    const name = `${pullRequest.repo} #${pullRequest.number}`;
-                    return (
-                      <tr key={name}>
-                        <td className="key">
-                          {pullRequest.url === null ? (
-                            name
-                          ) : (
-                            <a href={pullRequest.url} rel="noreferrer">
-                              {name}
-                            </a>
-                          )}
-                        </td>
-                        <td>{pullRequest.title}</td>
-                        <td>{stateLabel(pullRequest)}</td>
-                        <td>{pullRequest.mentions.join(', ')}</td>
-                        {reviews && (
-                          <td>
-                            <Link
-                              to={`/reviews/${pullRequest.repo.split('/').map(encodeURIComponent).join('/')}/${pullRequest.number}`}
-                              aria-label={`Review ${name}`}
-                            >
-                              Review
-                            </Link>
+            <>
+              {/* Plain text, no colour: it reports where the reviews stand, and people decide. */}
+              {reviews && state.data.reviewTotals && <p>{reviewTotalsLine(state.data.reviewTotals)}</p>}
+              <TableRegion label="Pull requests">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Pull request</th>
+                      <th scope="col">Title</th>
+                      <th scope="col">State</th>
+                      <th scope="col">Mentions</th>
+                      {reviews && <th scope="col">Review</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {state.data.pullRequests.map((pullRequest) => {
+                      const name = `${pullRequest.repo} #${pullRequest.number}`;
+                      return (
+                        <tr key={name}>
+                          <td className="key">
+                            {pullRequest.url === null ? (
+                              name
+                            ) : (
+                              <a href={pullRequest.url} rel="noreferrer">
+                                {name}
+                              </a>
+                            )}
                           </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </TableRegion>
+                          <td>{pullRequest.title}</td>
+                          <td>{stateLabel(pullRequest)}</td>
+                          <td>{pullRequest.mentions.join(', ')}</td>
+                          {reviews && (
+                            <td>
+                              <Link
+                                to={`/reviews/${pullRequest.repo.split('/').map(encodeURIComponent).join('/')}/${pullRequest.number}`}
+                                // The words on show come first, so the link is found by what it says.
+                                aria-label={
+                                  pullRequest.review
+                                    ? `${reviewLabel(pullRequest.review)}: review of ${name}`
+                                    : `Review ${name}`
+                                }
+                              >
+                                {pullRequest.review ? reviewLabel(pullRequest.review) : 'Review'}
+                              </Link>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </TableRegion>
+            </>
           )}
         </>
       )}

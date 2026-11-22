@@ -363,7 +363,7 @@ test('with no source control configured the answer says so and is empty', async 
   const config = loadConfig(DEMO);
   const deps = compose({ ...config, sourceControl: { kind: 'none' } });
   const body = SlicePullRequestsResponseSchema.parse(await (await pullsOf(deps, 'CLAIM-1')).json());
-  expect(body).toEqual({ configured: false, pullRequests: [], notes: [] });
+  expect(body).toEqual({ configured: false, pullRequests: [], notes: [], reviewTotals: null });
 });
 
 test('pull requests of an unknown slice are a 404', async () => {
@@ -383,6 +383,8 @@ test('a repo that source control may not see is named in a note, not silently sk
   const deps = demoDeps();
   const real = deps.sourceControl as InMemorySourceControl;
   deps.sourceControl = Object.assign(Object.create(real), {
+    // The stand-in keeps its state in private fields, so what is not replaced is bound to the real one.
+    listIssueComments: real.listIssueComments.bind(real),
     findPullRequests: async (repo: string, query: { mentions: readonly string[] }) =>
       repo === 'insurer/ios-app' ? null : real.findPullRequests(repo, query),
   });
@@ -394,6 +396,8 @@ test('a pull request address that is not https is not passed on as a link', asyn
   const deps = demoDeps();
   const real = deps.sourceControl as InMemorySourceControl;
   deps.sourceControl = Object.assign(Object.create(real), {
+    // The stand-in keeps its state in private fields, so what is not replaced is bound to the real one.
+    listIssueComments: real.listIssueComments.bind(real),
     findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
       const found = await real.findPullRequests(repo, query);
       for (const m of found?.matches ?? []) m.pullRequest.url = 'javascript:alert(1)';
@@ -471,6 +475,8 @@ function withStates(states: Record<string, 'open' | 'closed' | 'merged'>) {
   const real = deps.sourceControl as InMemorySourceControl;
   const searched: string[] = [];
   deps.sourceControl = Object.assign(Object.create(real), {
+    // The stand-in keeps its state in private fields, so what is not replaced is bound to the real one.
+    listIssueComments: real.listIssueComments.bind(real),
     findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
       searched.push(repo);
       const found = await real.findPullRequests(repo, query);
@@ -509,6 +515,8 @@ test('one pull request still open means the work may not be finished: no disagre
   const deps = demoDeps();
   const real = deps.sourceControl as InMemorySourceControl;
   deps.sourceControl = Object.assign(Object.create(real), {
+    // The stand-in keeps its state in private fields, so what is not replaced is bound to the real one.
+    listIssueComments: real.listIssueComments.bind(real),
     findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
       const found = await real.findPullRequests(repo, query);
       const first = found?.matches[0];
@@ -550,6 +558,8 @@ test('a repo with more pull requests than were searched is not judged: an older 
   const deps = demoDeps();
   const real = deps.sourceControl as InMemorySourceControl;
   deps.sourceControl = Object.assign(Object.create(real), {
+    // The stand-in keeps its state in private fields, so what is not replaced is bound to the real one.
+    listIssueComments: real.listIssueComments.bind(real),
     findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
       const found = await real.findPullRequests(repo, query);
       if (found && repo === 'insurer/ios-app') {
@@ -570,6 +580,8 @@ test('a repo source control may not read is named, not silently passed over', as
   const deps = demoDeps();
   const real = deps.sourceControl as InMemorySourceControl;
   deps.sourceControl = Object.assign(Object.create(real), {
+    // The stand-in keeps its state in private fields, so what is not replaced is bound to the real one.
+    listIssueComments: real.listIssueComments.bind(real),
     findPullRequests: async (repo: string, query: { mentions: readonly string[] }) =>
       repo === 'insurer/ios-app' ? null : real.findPullRequests(repo, query),
   });

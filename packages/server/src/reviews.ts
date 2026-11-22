@@ -96,7 +96,7 @@ function sourceControlOf(deps: Deps) {
  * counts only if this account wrote it AND it carries the marker: the record inside is believed for
  * that reason alone, since its text could be copied into a comment by anyone.
  */
-async function storedReview(
+export async function storedReview(
   deps: Deps,
   { repo, number }: ReviewTarget,
 ): Promise<{ summary: string; record: ReviewRecord } | null> {

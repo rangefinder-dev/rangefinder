@@ -117,3 +117,130 @@ describe('the way to the review screen', () => {
     expect(screen.queryByRole('link', { name: /^Review / })).not.toBeInTheDocument();
   });
 });
+
+describe('where each review stands', () => {
+  const review = (parts: Record<string, unknown>) => ({
+    state: 'current',
+    modelPass: 'ran',
+    findings: 0,
+    mustFix: 0,
+    undecidedHigh: 0,
+    dismissed: 0,
+    ...parts,
+  });
+  const pr = (number: number, standing: unknown) => ({ ...pulls.pullRequests[0], number, review: standing });
+  const answer = (rows: unknown[], reviewTotals: unknown) => ({
+    configured: true,
+    pullRequests: rows,
+    notes: [],
+    reviewTotals,
+  });
+  const show = (body: unknown, reviewModule = true) => {
+    mockFetch().mockImplementation(async (url) =>
+      String(url).endsWith('/pull-requests') ? jsonResponse(200, body) : jsonResponse(200, sliceDetail),
+    );
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: reviewModule, boardSummary: false }}>
+        <MemoryRouter initialEntries={['/slices/CLAIM-1']}>
+          <Routes>
+            <Route path="/slices/:key" element={<SlicePage />} />
+          </Routes>
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+  };
+  const linkFor = (number: number) =>
+    screen.findByRole('link', { name: new RegExp(`review of insurer/claims-service #${number}$`) });
+
+  it('says it in words on each pull request, and each links to the review screen', async () => {
+    show(
+      answer(
+        [
+          pr(41, review({ state: 'none', modelPass: null })),
+          pr(42, review({ state: 'out-of-date', findings: 4, mustFix: 1 })),
+          pr(43, review({ findings: 3, mustFix: 2, undecidedHigh: 1, dismissed: 1 })),
+          pr(44, review({})),
+          pr(45, review({ findings: 1 })),
+          pr(46, review({ findings: 2, undecidedHigh: 2 })),
+          pr(47, null),
+        ],
+        null,
+      ),
+    );
+    expect(await linkFor(41)).toHaveTextContent(/^Not reviewed$/);
+    expect(await linkFor(41)).toHaveAttribute('href', '/reviews/insurer/claims-service/41');
+    expect(await linkFor(42)).toHaveTextContent(/^Reviewed, out of date$/);
+    expect(await linkFor(43)).toHaveTextContent(/^3 findings: 2 must fix, 1 high undecided$/);
+    expect(await linkFor(43)).toHaveAttribute('href', '/reviews/insurer/claims-service/43');
+    expect(await linkFor(44)).toHaveTextContent(/^No findings$/);
+    expect(await linkFor(45)).toHaveTextContent(/^1 finding$/);
+    expect(await linkFor(46)).toHaveTextContent(/^2 findings: 2 high undecided$/);
+    // A review that could not be read: the way to the screen is still there, with nothing claimed.
+    expect(screen.getByRole('link', { name: 'Review insurer/claims-service #47' })).toHaveTextContent(
+      /^Review$/,
+    );
+  });
+
+  it('sums the slice up in one line above the table', async () => {
+    show(
+      answer([pr(41, review({ state: 'none', modelPass: null }))], {
+        pullRequests: 3,
+        reviewed: 2,
+        outOfDate: 1,
+        findings: 6,
+        mustFix: 2,
+        undecidedHigh: 1,
+      }),
+    );
+    expect(
+      await screen.findByText(
+        '3 pull requests: 2 reviewed, 1 out of date. 2 must fix, 1 high finding undecided.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('leaves out of the line what there is none of', async () => {
+    show(
+      answer([pr(41, review({ state: 'none', modelPass: null }))], {
+        pullRequests: 1,
+        reviewed: 0,
+        outOfDate: 0,
+        findings: 0,
+        mustFix: 0,
+        undecidedHigh: 0,
+      }),
+    );
+    expect(await screen.findByText('1 pull request: none reviewed.')).toBeVisible();
+  });
+
+  it('counts high findings in the plural', async () => {
+    show(
+      answer([pr(41, review({ findings: 2, undecidedHigh: 2 }))], {
+        pullRequests: 1,
+        reviewed: 1,
+        outOfDate: 0,
+        findings: 2,
+        mustFix: 0,
+        undecidedHigh: 2,
+      }),
+    );
+    expect(await screen.findByText('1 pull request: 1 reviewed. 2 high findings undecided.')).toBeVisible();
+  });
+
+  it('says nothing of reviews when the module is off', async () => {
+    show(
+      answer([pr(41, review({ findings: 3 }))], {
+        pullRequests: 1,
+        reviewed: 1,
+        outOfDate: 0,
+        findings: 3,
+        mustFix: 0,
+        undecidedHigh: 0,
+      }),
+      false,
+    );
+    await screen.findByText('Merged');
+    expect(screen.queryByText(/reviewed/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/findings/)).not.toBeInTheDocument();
+  });
+});
