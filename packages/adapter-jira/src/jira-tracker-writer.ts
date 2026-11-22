@@ -1,3 +1,4 @@
+import { type User, UserSchema } from '@rangefinder-dev/core';
 import {
   type CreateTasksResult,
   type NewTask,
@@ -5,10 +6,12 @@ import {
   type NoteInput,
   NoteInputSchema,
   type NoteResult,
+  noteAttribution,
   PortUnavailableError,
   plainText,
   type TaskRefKey,
   type TrackerWriter,
+  taskAttribution,
   taskRefLabel,
   taskTitle,
 } from '@rangefinder-dev/ports';
@@ -114,7 +117,7 @@ export class JiraTrackerWriter implements TrackerWriter {
   #accountId: string | undefined;
 
   async upsertNote(sliceKey: string, input: NoteInput): Promise<NoteResult | null> {
-    const { marker, text } = NoteInputSchema.parse(input);
+    const { marker, text, actor } = NoteInputSchema.parse(input);
     const key = this.#ownKey(sliceKey);
     if (!key || !(await this.#isSlice(key))) return null;
 
@@ -122,7 +125,10 @@ export class JiraTrackerWriter implements TrackerWriter {
     const found = await this.#findNote(comments, marker);
     if (found === 'gone') return null;
     // A blank line, then the marker: the note reads as written, and the marker is its last line.
-    const body = { body: textToAdf(`${plainText(text)}\n\n${noteMarkerLine(marker)}`) };
+    // Then who it was recorded for, and the marker last of all.
+    const body = {
+      body: textToAdf(`${plainText(text)}\n\n${noteAttribution(actor)}\n${noteMarkerLine(marker)}`),
+    };
     const written = parse(
       WrittenCommentSchema,
       found === null
@@ -135,13 +141,18 @@ export class JiraTrackerWriter implements TrackerWriter {
     };
   }
 
-  async createTasks(sliceKey: string, tasks: readonly NewTask[]): Promise<CreateTasksResult | null> {
+  async createTasks(
+    sliceKey: string,
+    tasks: readonly NewTask[],
+    actor: User,
+  ): Promise<CreateTasksResult | null> {
     const wanted = NewTasksSchema.parse(tasks);
+    const person = UserSchema.parse(actor);
     const key = this.#ownKey(sliceKey);
     if (!key) return null;
     // One at a time per slice: two calls at once would each find nothing there and both create.
     const before = this.#inFlight.get(key) ?? Promise.resolve();
-    const mine = before.catch(() => undefined).then(() => this.#createTasks(key, wanted));
+    const mine = before.catch(() => undefined).then(() => this.#createTasks(key, wanted, person));
     const settled = mine.catch(() => undefined);
     this.#inFlight.set(key, settled);
     try {
@@ -153,7 +164,11 @@ export class JiraTrackerWriter implements TrackerWriter {
 
   #inFlight = new Map<string, Promise<unknown>>();
 
-  async #createTasks(key: string, wanted: readonly NewTask[]): Promise<CreateTasksResult | null> {
+  async #createTasks(
+    key: string,
+    wanted: readonly NewTask[],
+    actor: User,
+  ): Promise<CreateTasksResult | null> {
     const subtasks = await this.#subtasksOfSlice(key);
     if (subtasks === null) return null;
     if (wanted.length === 0) return { created: [], existing: [] };
@@ -170,14 +185,15 @@ export class JiraTrackerWriter implements TrackerWriter {
         existing.push({ ref: task.ref, key: known });
         continue;
       }
-      const description = plainText(task.description);
+      const described = plainText(task.description).trim();
+      const description = `${described === '' ? '' : `${described}\n\n`}${taskAttribution(actor)}`;
       // Exactly these fields. No status, so the task starts wherever Jira starts a new issue; no assignee.
       const fields = {
         project: { key: projectKey },
         parent: { key },
         issuetype: { name: issueTypes.task },
         summary: taskTitle(task.title, task.ref),
-        ...(description.trim() === '' ? {} : { description: textToAdf(description) }),
+        description: textToAdf(description),
         labels: [taskRefLabel(task.ref), ...(task.repo === null ? [] : [`${repoLabelPrefix}${task.repo}`])],
       };
       // If this fails part of the way through, what was made stays, and the next run finds it by its label.

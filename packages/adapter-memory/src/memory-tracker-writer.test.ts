@@ -1,5 +1,5 @@
 import { PortUnavailableError } from '@rangefinder-dev/ports';
-import { trackerWriterContract } from '@rangefinder-dev/testing';
+import { CONTRACT_ACTOR as ACTOR, trackerWriterContract } from '@rangefinder-dev/testing';
 import { expect, test } from 'vitest';
 import { InMemoryTracker } from './memory-tracker.js';
 import { InMemoryTrackerWriter } from './memory-tracker-writer.js';
@@ -11,7 +11,12 @@ trackerWriterContract('InMemoryTrackerWriter', async (seed) => {
   return {
     writer,
     tracker,
-    notes: async (sliceKey) => writer.notes(sliceKey).map(({ marker, text }) => ({ marker, text })),
+    notes: async (sliceKey) =>
+      writer.notes(sliceKey).map(({ marker, text, attribution }) => ({
+        marker,
+        text,
+        by: attribution.match(/on behalf of (.*)\.$/)?.[1] ?? null,
+      })),
     failNext: () => writer.failNextCall(),
   };
 });
@@ -23,10 +28,14 @@ const make = () => {
 
 test("new tasks start in the backlog, with keys after the highest in the slice's project", async () => {
   const { tracker, writer } = make();
-  const result = await writer.createTasks('CLAIM-1', [
-    { ref: 'T1', title: 'One', description: '', repo: null },
-    { ref: 'T2', title: 'Two', description: '', repo: 'insurer/ios-app' },
-  ]);
+  const result = await writer.createTasks(
+    'CLAIM-1',
+    [
+      { ref: 'T1', title: 'One', description: '', repo: null },
+      { ref: 'T2', title: 'Two', description: '', repo: 'insurer/ios-app' },
+    ],
+    ACTOR,
+  );
   expect(result?.created).toEqual([
     { ref: 'T1', key: 'CLAIM-15' },
     { ref: 'T2', key: 'CLAIM-16' },
@@ -40,14 +49,16 @@ test("new tasks start in the backlog, with keys after the highest in the slice's
 
 test('two writers over one tracker share what was written; another tracker sees none of it', async () => {
   const { tracker, writer } = make();
-  await writer.createTasks('CLAIM-1', [{ ref: 'T1', title: 'One', description: '', repo: null }]);
-  await writer.upsertNote('CLAIM-1', { marker: 'plan-check', text: 'x' });
+  await writer.createTasks('CLAIM-1', [{ ref: 'T1', title: 'One', description: '', repo: null }], ACTOR);
+  await writer.upsertNote('CLAIM-1', { actor: ACTOR, marker: 'plan-check', text: 'x' });
   const again = new InMemoryTrackerWriter(tracker);
   expect(
-    (await again.createTasks('CLAIM-1', [{ ref: 'T1', title: 'One', description: '', repo: null }]))
+    (await again.createTasks('CLAIM-1', [{ ref: 'T1', title: 'One', description: '', repo: null }], ACTOR))
       ?.existing,
   ).toEqual([{ ref: 'T1', key: 'CLAIM-15' }]);
-  expect((await again.upsertNote('CLAIM-1', { marker: 'plan-check', text: 'y' }))?.created).toBe(false);
+  expect(
+    (await again.upsertNote('CLAIM-1', { actor: ACTOR, marker: 'plan-check', text: 'y' }))?.created,
+  ).toBe(false);
   expect(make().writer.notes('CLAIM-1')).toEqual([]);
 });
 
@@ -55,8 +66,8 @@ test("notes handed out are copies, and the caller's seed is never changed", asyn
   const seed = sampleData();
   const tracker = new InMemoryTracker(seed);
   const writer = new InMemoryTrackerWriter(tracker);
-  await writer.createTasks('CLAIM-1', [{ ref: 'T1', title: 'One', description: '', repo: null }]);
-  await writer.upsertNote('CLAIM-1', { marker: 'plan-check', text: 'kept' });
+  await writer.createTasks('CLAIM-1', [{ ref: 'T1', title: 'One', description: '', repo: null }], ACTOR);
+  await writer.upsertNote('CLAIM-1', { actor: ACTOR, marker: 'plan-check', text: 'kept' });
   expect(seed).toEqual(sampleData());
   const [note] = writer.notes('CLAIM-1');
   if (note) note.text = 'changed by caller';
@@ -66,11 +77,11 @@ test("notes handed out are copies, and the caller's seed is never changed", asyn
 test('failNextCall fails one call and writes nothing', async () => {
   const { writer } = make();
   writer.failNextCall();
-  await expect(writer.upsertNote('CLAIM-1', { marker: 'm', text: 'x' })).rejects.toBeInstanceOf(
+  await expect(writer.upsertNote('CLAIM-1', { actor: ACTOR, marker: 'm', text: 'x' })).rejects.toBeInstanceOf(
     PortUnavailableError,
   );
   expect(writer.notes('CLAIM-1')).toEqual([]);
-  expect((await writer.upsertNote('CLAIM-1', { marker: 'm', text: 'x' }))?.created).toBe(true);
+  expect((await writer.upsertNote('CLAIM-1', { actor: ACTOR, marker: 'm', text: 'x' }))?.created).toBe(true);
 });
 
 test('the writer has no method beyond the two writes and its test helpers', () => {

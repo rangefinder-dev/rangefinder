@@ -5,6 +5,8 @@ export interface MemoryNote {
   sliceKey: string;
   marker: string;
   text: string;
+  /** The last line a reader of the ticket would see: who the note was recorded for. */
+  attribution: string;
 }
 
 export interface MemoryStore {

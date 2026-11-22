@@ -14,7 +14,7 @@ import {
   renderSummaryComment,
   reviewDiff,
 } from '@rangefinder-dev/review';
-import { InputError, type Lines, readPlan } from './plan-commands.js';
+import { AUTOMATION, InputError, type Lines, readPlan } from './plan-commands.js';
 
 export interface ReviewOptions {
   /** The slice the change belongs to. Left out, it is looked for among the keys the pull request mentions. */
@@ -33,13 +33,6 @@ const GUIDANCE_DIR = '.rangefinder';
 const MAX_GUIDANCE_FILES = 20;
 const MAX_GUIDANCE_CHARS = 64_000;
 const MAX_KEYS_TRIED = 10;
-
-/** When nobody is signed in at the keyboard (a pipeline), what is written says so instead of naming a person. */
-const AUTOMATION: User = {
-  id: 'rangefinder',
-  name: 'an automated run',
-  email: 'rangefinder@localhost.invalid',
-};
 
 function parseTarget(target: string): { repo: string; number: number } {
   const at = target.lastIndexOf('#');

@@ -26,7 +26,6 @@ After the first release: per-user sign-in, then the later modules in design sect
 - "Findings verified before they are reported" is a one-pass instruction to the model plus code that drops any finding not anchored in the diff; there is no second verifying agent.
 - The model platform adapter is a generic "run this command" adapter, so no agent harness is named in the code.
 - The gate log (what each gate flagged and what people did) is not built.
-- The tracker's write methods do not take `actor` yet; the caller writes the person's name into the text. Source control's do.
 
 ## Decisions made while planning
 
