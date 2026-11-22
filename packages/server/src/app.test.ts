@@ -201,3 +201,45 @@ test('every response carries defensive headers', async () => {
     expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
   }
 });
+
+test('a missing asset or file is a 404, not the app page', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-web-'));
+  mkdirSync(join(dir, 'assets'));
+  writeFileSync(join(dir, 'index.html'), '<div id="root"></div>');
+  writeFileSync(join(dir, 'assets', 'app.js'), 'console.log(1)');
+  const app = createApp(demoDeps(), { staticDir: dir });
+  expect((await app.request('/assets/old-build.js')).status).toBe(404);
+  expect((await app.request('/favicon.ico')).status).toBe(404);
+  // A slice key may contain a dot; that is still a page.
+  expect(await (await app.request('/slices/REL-1.2')).text()).toContain('<div id="root">');
+});
+
+test('the app page is revalidated and hashed assets are cached for good', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-web-'));
+  mkdirSync(join(dir, 'assets'));
+  writeFileSync(join(dir, 'index.html'), '<div id="root"></div>');
+  writeFileSync(join(dir, 'assets', 'app.js'), 'console.log(1)');
+  const app = createApp(demoDeps(), { staticDir: dir });
+  expect((await app.request('/')).headers.get('cache-control')).toBe('no-cache');
+  expect((await app.request('/slices/CLAIM-1')).headers.get('cache-control')).toBe('no-cache');
+  expect((await app.request('/assets/app.js')).headers.get('cache-control')).toBe(
+    'public, max-age=31536000, immutable',
+  );
+});
+
+test("no transport-security header is sent: TLS is the deployment's decision", async () => {
+  expect(
+    (await createApp(demoDeps()).request('/api/me')).headers.get('strict-transport-security'),
+  ).toBeNull();
+});
+
+test("with a team configured, another team's slice is not found by key either", async () => {
+  const deps = demoDeps();
+  const app = createApp({ ...deps, config: { ...deps.config, owningTeam: 'sales' } });
+  const other = await app.request('/api/slices/CLAIM-1');
+  expect(other.status).toBe(404);
+  expect(await other.json()).toEqual({ error: 'slice_not_found', key: 'CLAIM-1' });
+  expect((await app.request('/api/slices/QUOTE-2')).status).toBe(200);
+  // A released slice of the same team is still readable by key.
+  expect((await app.request('/api/slices/QUOTE-1')).status).toBe(200);
+});

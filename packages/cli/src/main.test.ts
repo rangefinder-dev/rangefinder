@@ -49,6 +49,25 @@ test('bad config exits 1 naming the field', async () => {
   expect(t.out).toEqual([]);
 });
 
+test('slices says so when there are none', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'rf-')), 'c.json');
+  writeFileSync(
+    path,
+    JSON.stringify({
+      modules: { plan: false, review: false, boardSummary: false },
+      tracker: { kind: 'memory' },
+      identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
+      owningTeam: 'nobody',
+    }),
+  );
+  const t = io({});
+  expect(await run(['slices', '--config', path], t.value)).toBe(0);
+  expect(t.out).toEqual(['No slices in flight']);
+  const j = io({});
+  expect(await run(['slices', '--json', '--config', path], j.value)).toBe(0);
+  expect(JSON.parse(j.out.join('\n'))).toEqual({ slices: [] });
+});
+
 test('unknown command exits 2 with usage', async () => {
   const t = io();
   expect(await run(['frobnicate'], t.value)).toBe(2);

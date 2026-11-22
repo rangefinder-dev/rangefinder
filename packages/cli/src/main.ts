@@ -68,6 +68,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const slices = await listSliceSummaries(compose(loadConfig(given ?? DEMO_CONFIG)));
     if (values.json) {
       io.out(JSON.stringify({ slices } satisfies SlicesResponse, null, 2));
+    } else if (slices.length === 0) {
+      io.out('No slices in flight');
     } else {
       const keyWidth = Math.max(0, ...slices.map((s) => s.key.length));
       const stageWidth = Math.max(0, ...slices.map((s) => s.stage.length));

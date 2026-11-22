@@ -49,6 +49,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       },
       xFrameOptions: 'DENY',
       referrerPolicy: 'no-referrer',
+      // Whether and how TLS is used is the deployment's decision, not this app's.
+      strictTransportSecurity: false,
     }),
   );
 
@@ -89,7 +91,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/slices/:key', async (c) => {
     const key = c.req.param('key');
     const slice = await tracker.getSlice(key);
-    if (!slice) return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
+    // With a team configured, another team's slice does not exist as far as this instance is concerned.
+    if (!slice || (config.owningTeam && slice.owningTeam !== config.owningTeam)) {
+      return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
+    }
     const [tasks, feature] = await Promise.all([
       tracker.listTasks(slice.key),
       slice.featureKey ? tracker.getFeature(slice.featureKey) : null,
@@ -102,9 +107,23 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   const staticDir = options.staticDir;
   if (staticDir) {
     const indexHtml = readIndexHtml(staticDir);
+    app.use('*', async (c, next) => {
+      await next();
+      if (c.req.path.startsWith('/api/') || c.req.path === '/healthz' || !c.res.ok) return;
+      // Built assets carry a content hash in their name, so they never change. Pages are revalidated.
+      const hashed = c.req.path.startsWith('/assets/');
+      c.header('Cache-Control', hashed ? 'public, max-age=31536000, immutable' : 'no-cache');
+    });
     app.use('*', serveStatic({ root: staticDir }));
-    // Client-side routes: anything that is not a file is the app itself.
-    app.get('*', (c) => c.html(indexHtml));
+    // Client-side routes: anything that is not a file is the app itself. A missing asset is a 404,
+    // so a page left open across a deploy fails clearly instead of loading HTML as a script.
+    app.get('*', (c) => {
+      const path = c.req.path;
+      if (path.startsWith('/assets/') || (/\.[a-z0-9]{2,5}$/i.test(path) && !path.startsWith('/slices/'))) {
+        return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+      }
+      return c.html(indexHtml);
+    });
   }
 
   return app;
