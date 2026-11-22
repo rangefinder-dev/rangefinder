@@ -1,0 +1,122 @@
+import type { SliceDetailResponse } from '@rangefinder-dev/core/model';
+import { useCallback } from 'react';
+import { Link, useParams } from 'react-router';
+import { api } from './api';
+import { LoadError, StagePill, useLoad } from './load';
+
+function SliceDetail({ slice, feature, tasks }: SliceDetailResponse) {
+  return (
+    <article>
+      <h1>
+        {slice.title} <span className="heading-key">{slice.key}</span>
+      </h1>
+
+      <dl className="facts">
+        <div>
+          <dt>Feature</dt>
+          <dd>{feature ? feature.title : <span className="muted">No feature</span>}</dd>
+        </div>
+        <div>
+          <dt>Stage</dt>
+          <dd>
+            <StagePill stage={slice.stage} />
+          </dd>
+        </div>
+        <div>
+          <dt>Owning team</dt>
+          <dd>{slice.owningTeam ?? <span className="muted">Unassigned</span>}</dd>
+        </div>
+      </dl>
+
+      <section>
+        <h2>Intent</h2>
+        {slice.intent.trim() === '' ? (
+          <p className="muted">No intent recorded</p>
+        ) : (
+          <p className="intent">{slice.intent}</p>
+        )}
+      </section>
+
+      <section>
+        <h2>Examples</h2>
+        {slice.examples.length === 0 ? (
+          <p className="muted">No examples agreed yet</p>
+        ) : (
+          <ul className="examples">
+            {slice.examples.map((example) => (
+              <li key={example.id}>
+                <dl className="example">
+                  <dt>Given</dt>
+                  <dd>{example.given}</dd>
+                  <dt>When</dt>
+                  <dd>{example.when}</dd>
+                  <dt>Then</dt>
+                  <dd>{example.then}</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section>
+        <h2>Tasks</h2>
+        {tasks.length === 0 ? (
+          <p className="muted">No tasks yet</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Task</th>
+                  <th scope="col">Title</th>
+                  <th scope="col">Stage</th>
+                  <th scope="col">Repo</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tasks.map((task) => (
+                  <tr key={task.key}>
+                    <td className="key">{task.key}</td>
+                    <td>{task.title}</td>
+                    <td>
+                      <StagePill stage={task.stage} />
+                    </td>
+                    <td>{task.repo ?? <span className="muted">None</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </article>
+  );
+}
+
+export function SlicePage() {
+  const { key = '' } = useParams();
+  const load = useCallback(() => api.getSlice(key), [key]);
+  const { state, retry } = useLoad(load);
+
+  return (
+    <section>
+      <p className="back">
+        <Link to="/">All slices</Link>
+      </p>
+      {state.status === 'loading' && <p className="muted">Loading slice</p>}
+      {state.status === 'failed' &&
+        (state.error.code === 'slice_not_found' ? (
+          <div className="notice" role="alert">
+            <p>Slice not found</p>
+            <p>
+              <Link to="/">Back to the list of slices</Link>
+            </p>
+          </div>
+        ) : (
+          <LoadError error={state.error} onRetry={retry} />
+        ))}
+      {state.status === 'loaded' && <SliceDetail {...state.data} />}
+    </section>
+  );
+}

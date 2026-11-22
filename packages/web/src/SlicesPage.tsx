@@ -1,0 +1,59 @@
+import type { SliceSummary } from '@rangefinder-dev/core/model';
+import { Link } from 'react-router';
+import { api } from './api';
+import { LoadError, StagePill, useLoad } from './load';
+
+function progressText({ total, teamDone }: SliceSummary['progress']): string {
+  return total === 0 ? 'No tasks yet' : `${teamDone} of ${total} tasks done`;
+}
+
+function SlicesTable({ slices }: { slices: SliceSummary[] }) {
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Slice</th>
+            <th scope="col">Title</th>
+            <th scope="col">Feature</th>
+            <th scope="col">Stage</th>
+            <th scope="col">Progress</th>
+          </tr>
+        </thead>
+        <tbody>
+          {slices.map((slice) => (
+            <tr key={slice.key}>
+              <td className="key">
+                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>
+              </td>
+              <td>{slice.title}</td>
+              <td>{slice.feature ? slice.feature.title : <span className="muted">None</span>}</td>
+              <td>
+                <StagePill stage={slice.stage} />
+              </td>
+              <td className="nowrap">{progressText(slice.progress)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function SlicesPage() {
+  const { state, retry } = useLoad(api.listSlices);
+
+  return (
+    <section>
+      <h1>Slices in flight</h1>
+      {state.status === 'loading' && <p className="muted">Loading slices</p>}
+      {state.status === 'failed' && <LoadError error={state.error} onRetry={retry} />}
+      {state.status === 'loaded' &&
+        (state.data.slices.length === 0 ? (
+          <p className="notice">No slices in flight</p>
+        ) : (
+          <SlicesTable slices={state.data.slices} />
+        ))}
+    </section>
+  );
+}

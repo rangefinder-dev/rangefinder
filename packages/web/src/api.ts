@@ -1,0 +1,61 @@
+import {
+  type MeResponse,
+  MeResponseSchema,
+  type SliceDetailResponse,
+  SliceDetailResponseSchema,
+  type SlicesResponse,
+  SlicesResponseSchema,
+} from '@rangefinder-dev/core/model';
+
+/** A failed call to the server. Status 0 means the server could not be reached at all. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string) {
+    super(`API request failed: ${status} ${code}`);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+interface Parser<T> {
+  safeParse(value: unknown): { success: true; data: T } | { success: false };
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return undefined;
+  }
+}
+
+function errorCode(body: unknown): string {
+  if (typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string') {
+    return body.error;
+  }
+  return 'unknown';
+}
+
+async function get<T>(path: string, schema: Parser<T>): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { headers: { accept: 'application/json' } });
+  } catch {
+    throw new ApiError(0, 'network');
+  }
+  const body = await readJson(response);
+  if (!response.ok) throw new ApiError(response.status, errorCode(body));
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) throw new ApiError(response.status, 'bad_response');
+  return parsed.data;
+}
+
+export const api = {
+  me: (): Promise<MeResponse> => get('/api/me', MeResponseSchema),
+  listSlices: (): Promise<SlicesResponse> => get('/api/slices', SlicesResponseSchema),
+  getSlice: (key: string): Promise<SliceDetailResponse> =>
+    get(`/api/slices/${encodeURIComponent(key)}`, SliceDetailResponseSchema),
+};
