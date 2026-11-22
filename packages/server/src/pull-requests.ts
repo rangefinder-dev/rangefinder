@@ -60,6 +60,7 @@ export function reviewTotals(reviews: readonly (SlicePullRequestReview | null)[]
     pullRequests: reviews.length,
     reviewed: 0,
     outOfDate: 0,
+    rulesOnly: 0,
     findings: 0,
     mustFix: 0,
     undecidedHigh: 0,
@@ -68,6 +69,7 @@ export function reviewTotals(reviews: readonly (SlicePullRequestReview | null)[]
     if (!review || review.state === 'none') continue;
     totals.reviewed += 1;
     if (review.state === 'out-of-date') totals.outOfDate += 1;
+    else if (review.modelPass !== 'ran') totals.rulesOnly += 1;
     totals.findings += review.findings;
     totals.mustFix += review.mustFix;
     totals.undecidedHigh += review.undecidedHigh;
@@ -75,44 +77,58 @@ export function reviewTotals(reviews: readonly (SlicePullRequestReview | null)[]
   return totals;
 }
 
+/** A slice's page is opened often, and each review read is a request on the token reviews run on. */
+const MAX_REVIEWS_READ = 50;
+
+type Read = SlicePullRequestReview | 'failed' | 'not-tried' | 'not-read';
+
 /**
  * Reads the review of each pull request, a few at a time, and returns them in the same order. One
- * that cannot be read is null and never fails the list. If a whole round fails, source control has
- * stopped answering: the rest are not asked, so a slice with many pull requests does not wait out a
- * timeout for each of them.
+ * that cannot be read never fails the list. Once a repo fails to answer, the rest of that repo's are
+ * not asked, so a slice with many pull requests does not wait out a timeout for each; other repos
+ * still are. Only the most recently updated are read at all.
  */
 async function readReviews(
   deps: Deps,
-  heads: readonly { repo: string; number: number; headSha: string }[],
-): Promise<(SlicePullRequestReview | null)[]> {
-  const reviews: (SlicePullRequestReview | null)[] = heads.map(() => null);
-  for (let i = 0; i < heads.length; i += REVIEWS_AT_A_TIME) {
-    const batch = heads.slice(i, i + REVIEWS_AT_A_TIME);
-    const read = await Promise.all(
-      batch.map(async ({ repo, number, headSha }) => {
+  heads: readonly { repo: string; number: number; headSha: string; updatedAt: string }[],
+): Promise<Read[]> {
+  const reviews: Read[] = heads.map(() => 'not-read');
+  const wanted = heads
+    .map((head, index) => ({ ...head, index }))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_REVIEWS_READ);
+  const silent = new Set<string>();
+  for (let i = 0; i < wanted.length; i += REVIEWS_AT_A_TIME) {
+    await Promise.all(
+      wanted.slice(i, i + REVIEWS_AT_A_TIME).map(async ({ repo, number, headSha, index }) => {
+        if (silent.has(repo)) {
+          reviews[index] = 'not-tried';
+          return;
+        }
         try {
           const stored = await storedReview(deps, { repo, number });
-          return reviewStanding(stored?.record ?? null, headSha);
+          reviews[index] = reviewStanding(stored?.record ?? null, headSha);
         } catch (error) {
-          if (error instanceof PortUnavailableError) return null;
-          throw error;
+          if (!(error instanceof PortUnavailableError)) throw error;
+          reviews[index] = 'failed';
+          silent.add(repo);
         }
       }),
     );
-    read.forEach((review, index) => {
-      reviews[i + index] = review;
-    });
-    if (read.every((review) => review === null)) break;
   }
   return reviews;
 }
 
 /** One sentence for all the reviews that could not be read, however many there are. */
-function unreadNote(names: readonly string[]): string {
+function unreadNote(names: readonly string[], notTried: number): string {
   const one = names.length === 1;
   const more = names.length - MAX_NAMED;
   const named = names.slice(0, MAX_NAMED).join(', ') + (more > 0 ? ` and ${more} more` : '');
-  return `The ${one ? 'review' : 'reviews'} of ${names.length} pull ${one ? 'request' : 'requests'} could not be read (${named}), so ${one ? 'it is' : 'they are'} not counted.`;
+  const rest =
+    notTried > 0
+      ? ` ${notTried} more in the same ${notTried === 1 ? 'repo was' : 'repos were'} not tried after that.`
+      : '';
+  return `The ${one ? 'review' : 'reviews'} of ${names.length} pull ${one ? 'request' : 'requests'} could not be read (${named}), so ${one ? 'it is' : 'they are'} not counted.${rest}`;
 }
 
 /**
@@ -179,16 +195,35 @@ export async function listSlicePullRequests(
 
   // The review module off means no review is read at all, not that none was found.
   if (!deps.config.modules.review) return { configured: true, pullRequests, notes, reviewTotals: null };
-  const reviews = await readReviews(
+  const read = await readReviews(
     deps,
-    pullRequests.map(({ repo, number }, index) => ({ repo, number, headSha: heads[index] as string })),
+    pullRequests.map(({ repo, number, updatedAt }, index) => ({
+      repo,
+      number,
+      updatedAt,
+      headSha: heads[index] as string,
+    })),
   );
-  const unread: string[] = [];
-  pullRequests.forEach((pullRequest, index) => {
-    const review = reviews[index] ?? null;
-    pullRequest.review = review;
-    if (review === null) unread.push(`${pullRequest.repo} #${pullRequest.number}`);
+  const failed: string[] = [];
+  let notTried = 0;
+  let notRead = 0;
+  const reviews = read.map((review, index) => {
+    const pullRequest = pullRequests[index] as SlicePullRequest;
+    if (review === 'failed') failed.push(`${pullRequest.repo} #${pullRequest.number}`);
+    if (review === 'not-tried') notTried += 1;
+    if (review === 'not-read') notRead += 1;
+    pullRequest.review = typeof review === 'string' ? null : review;
+    return pullRequest.review;
   });
-  if (unread.length > 0) notes.push(unreadNote(unread));
+  if (failed.length > 0) notes.push(unreadNote(failed, notTried));
+  if (notRead > 0) {
+    notes.push(
+      `Reviews were read for the ${MAX_REVIEWS_READ} most recently updated pull requests only; ${notRead} older ${notRead === 1 ? 'one is' : 'ones are'} not counted.`,
+    );
+  }
+  // Totals over nothing would read as "none reviewed", which is not what is known.
+  if (reviews.length > 0 && reviews.every((review) => review === null)) {
+    return { configured: true, pullRequests, notes, reviewTotals: null };
+  }
   return { configured: true, pullRequests, notes, reviewTotals: reviewTotals(reviews) };
 }

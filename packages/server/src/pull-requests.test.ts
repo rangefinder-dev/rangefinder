@@ -109,11 +109,20 @@ test('totals count every pull request, and add up only the reviews that could be
       standing({ state: 'none', modelPass: null }),
       null,
     ]),
-  ).toEqual({ pullRequests: 4, reviewed: 2, outOfDate: 1, findings: 5, mustFix: 2, undecidedHigh: 1 });
+  ).toEqual({
+    pullRequests: 4,
+    reviewed: 2,
+    outOfDate: 1,
+    rulesOnly: 0,
+    findings: 5,
+    mustFix: 2,
+    undecidedHigh: 1,
+  });
   expect(reviewTotals([])).toEqual({
     pullRequests: 0,
     reviewed: 0,
     outOfDate: 0,
+    rulesOnly: 0,
     findings: 0,
     mustFix: 0,
     undecidedHigh: 0,
@@ -208,6 +217,7 @@ test('each pull request says where its review stands, and the slice has a total'
     pullRequests: after.pullRequests.length,
     reviewed: 1,
     outOfDate: 0,
+    rulesOnly: 0,
     findings: 1,
     mustFix: 0,
     undecidedHigh: 1,
@@ -274,24 +284,32 @@ test('one review that cannot be read is left out and named in a note; the list s
   );
 });
 
-test('reviews are read a few at a time, and reading stops when source control stops answering', async () => {
+function many(sourceControl: InMemorySourceControl, count: number) {
+  return async (repo: string, query: { mentions: readonly string[] }) => {
+    const found = await sourceControl.findPullRequests(repo, query);
+    const first = found?.matches[0];
+    if (!found || !first || repo !== 'insurer/claims-service') return found;
+    const matches = Array.from({ length: count }, (_, i) => ({
+      ...first,
+      pullRequest: {
+        ...first.pullRequest,
+        number: 100 + i,
+        updatedAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+      },
+    }));
+    return { ...found, matches };
+  };
+}
+
+test('reviews are read a few at a time; a repo that stops answering is not asked again, and that is said', async () => {
   const { list, deps, sourceControl } = setup();
   let open = 0;
   let most = 0;
   let reads = 0;
   deps.sourceControl = withOverrides(sourceControl, {
-    findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
-      const found = await sourceControl.findPullRequests(repo, query);
-      const first = found?.matches[0];
-      if (!found || !first || repo !== 'insurer/claims-service') return found;
-      // Many pull requests, so that there is more than one round of reading to do.
-      const matches = Array.from({ length: 30 }, (_, i) => ({
-        ...first,
-        pullRequest: { ...first.pullRequest, number: 100 + i },
-      }));
-      return { ...found, matches };
-    },
-    listIssueComments: async () => {
+    findPullRequests: many(sourceControl, 30),
+    listIssueComments: async (repo: string, number: number) => {
+      if (repo !== 'insurer/claims-service') return sourceControl.listIssueComments(repo, number);
       reads += 1;
       open += 1;
       most = Math.max(most, open);
@@ -301,11 +319,43 @@ test('reviews are read a few at a time, and reading stops when source control st
     },
   });
   const body = await list();
-  expect(body.pullRequests.length).toBeGreaterThanOrEqual(30);
   expect(most).toBeLessThanOrEqual(4);
-  // One round found nobody answering; the rest were not asked.
   expect(reads).toBeLessThanOrEqual(4);
-  expect(body.pullRequests.every((p) => p.review === null)).toBe(true);
-  expect(body.notes.some((note) => /could not be read/.test(note))).toBe(true);
+  const there = body.pullRequests.filter((p) => p.repo === 'insurer/claims-service');
+  expect(there).toHaveLength(30);
+  expect(there.every((p) => p.review === null)).toBe(true);
+  // Other repos are still asked: one repo failing says nothing about the rest.
+  expect(
+    body.pullRequests.filter((p) => p.repo !== 'insurer/claims-service').every((p) => p.review !== null),
+  ).toBe(true);
+  expect(body.notes.some((note) => /could not be read/.test(note) && /not tried/.test(note))).toBe(true);
   expect(JSON.stringify(body.notes).length).toBeLessThan(2_000);
+});
+
+test('when no review could be read there are no totals, so nothing reads as "none reviewed"', async () => {
+  const { list, deps, sourceControl } = setup();
+  deps.sourceControl = withOverrides(sourceControl, {
+    listIssueComments: async () => {
+      throw new PortUnavailableError('source-control', 'timed out');
+    },
+  });
+  expect((await list()).reviewTotals).toBeNull();
+});
+
+test('only the most recently updated pull requests have their reviews read, and the rest are said not to be', async () => {
+  const { list, deps, sourceControl } = setup();
+  const asked: number[] = [];
+  deps.sourceControl = withOverrides(sourceControl, {
+    findPullRequests: many(sourceControl, 60),
+    listIssueComments: async (repo: string, number: number) => {
+      if (repo === 'insurer/claims-service') asked.push(number);
+      return sourceControl.listIssueComments(repo, number);
+    },
+  });
+  const body = await list();
+  expect(asked.length).toBeLessThanOrEqual(50);
+  // The newest are the ones read.
+  expect(asked).toContain(159);
+  expect(asked).not.toContain(100);
+  expect(body.notes.some((note) => /50 most recently updated/.test(note))).toBe(true);
 });

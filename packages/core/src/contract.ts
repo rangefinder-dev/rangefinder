@@ -77,6 +77,8 @@ export const SliceReviewTotalsSchema = z.object({
   reviewed: z.number().int().min(0),
   /** Those of the reviewed whose pull request has had commits since. */
   outOfDate: z.number().int().min(0),
+  /** Those of the reviewed, and not out of date, in which the model did not run: the rules alone looked. */
+  rulesOnly: z.number().int().min(0).default(0),
   findings: z.number().int().min(0),
   mustFix: z.number().int().min(0),
   undecidedHigh: z.number().int().min(0),

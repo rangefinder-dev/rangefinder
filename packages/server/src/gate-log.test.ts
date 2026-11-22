@@ -4,7 +4,7 @@ import { GateLogResponseSchema } from '@rangefinder-dev/core';
 import { MAX_NOTE_CHARS, PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
-import { GATE_LOG_MARKER, readGateLog, recordGate } from './gate-log.js';
+import { GATE_LOG_MARKER, readGateLog, recordGate, recordReviewGate } from './gate-log.js';
 import { ReviewPageResponseSchema } from './reviews.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
@@ -297,4 +297,62 @@ test('the log is there whichever modules are switched off', async () => {
   const res = await createApp(deps, quiet).request('/api/slices/CLAIM-2/gate-log');
   expect(res.status).toBe(200);
   expect(GateLogResponseSchema.parse(await res.json()).entries.map((e) => e.what)).toEqual(['kept earlier']);
+});
+
+// --- after review ---
+
+test('a tracker that does not answer costs the person a short wait, not the act', async () => {
+  const { deps } = setup();
+  deps.tracker = new Proxy(deps.tracker, {
+    get(target, name) {
+      if (name === 'getNote') return () => new Promise(() => undefined);
+      const value = Reflect.get(target, name, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const started = Date.now();
+  expect(await recordGate(deps, 'CLAIM-2', 'Plan abc submitted', ana, { budgetMs: 30 })).toBe(false);
+  expect(Date.now() - started).toBeLessThan(2_000);
+});
+
+test('a review is logged on a slice only when the pull request is in a repo the slice works in', async () => {
+  const { deps, note } = setup();
+  // A pull request anywhere can name any key. That alone does not let it write to that slice's ticket.
+  expect(
+    await recordReviewGate(deps, 'CLAIM-1', 'someone/elsewhere', 'Review of someone/elsewhere#1', ana),
+  ).toBe(false);
+  expect(await note('CLAIM-1')).toBeNull();
+  expect(
+    await recordReviewGate(
+      deps,
+      'CLAIM-1',
+      'insurer/claims-service',
+      'Review of insurer/claims-service#42',
+      ana,
+    ),
+  ).toBe(true);
+  expect(await note('CLAIM-1')).toMatch(/Review of insurer\/claims-service#42$/);
+});
+
+test('the same thing said twice running is one line', async () => {
+  const { deps, note } = setup();
+  await recordGate(deps, 'CLAIM-2', 'Review of a/b#1 at abc1234: 0 findings (0 high)', ana);
+  expect(await recordGate(deps, 'CLAIM-2', 'Review of a/b#1 at abc1234: 0 findings (0 high)', ana)).toBe(
+    false,
+  );
+  expect((await note())?.split('\n')).toHaveLength(1);
+});
+
+test('a name cannot look as if it ends early, and a cut never leaves half a character', async () => {
+  const { deps, note } = setup();
+  await recordGate(deps, 'CLAIM-2', `${'x'.repeat(299)}😀 tail`, { ...ana, name: 'Ana：Lima꞉ x∶y﹕z' }, {});
+  const text = (await note()) ?? '';
+  expect(text).not.toMatch(/[：꞉∶﹕]/);
+  expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+});
+
+test('a review in which only the rules ran says so in the log', async () => {
+  const { post, log } = setup();
+  await post('/api/reviews/insurer/claims-service/42/run', { model: false });
+  expect((await log('CLAIM-1'))[0]?.what).toMatch(/\(rules only\)$/);
 });

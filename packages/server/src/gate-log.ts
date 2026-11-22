@@ -16,9 +16,15 @@ const MAX_WHAT_CHARS = 300;
 /** `YYYY-MM-DD HH:MM  <by>: <what>`. A name holds no colon, so the first one ends it. */
 const LINE = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) +([^:]{1,80}): (.+)$/;
 
+const LONE_HALF = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
 /** One bounded line of plain text: no line ends, control characters or invisible formatting. */
 const oneLine = (text: string, max: number): string =>
-  brief(text.replace(/[\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), max);
+  // A cut can fall inside a character made of two halves; half of one is not text a tracker will take.
+  brief(text.replace(/[\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), max).replace(LONE_HALF, '');
+
+/** How long the person whose act is being logged may be kept waiting for the log. */
+const DEFAULT_BUDGET_MS = 5_000;
 
 function parseLine(line: string): GateEntry | null {
   const match = LINE.exec(line.trim());
@@ -48,21 +54,47 @@ export async function recordGate(
   sliceKey: string | null | undefined,
   what: string,
   actor: User,
+  options: { budgetMs?: number } = {},
+): Promise<boolean> {
+  // The act is done and the person is waiting on it. A slow tracker costs them this long and no more;
+  // a line that lands after that is still a true line.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), options.budgetMs ?? DEFAULT_BUDGET_MS);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([write(deps, sliceKey, what, actor), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function write(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  sliceKey: string | null | undefined,
+  what: string,
+  actor: User,
 ): Promise<boolean> {
   try {
     if (!deps.trackerWriter || !sliceKey) return false;
     const said = oneLine(what, MAX_WHAT_CHARS);
     if (said === '') return false;
-    const by = oneLine(actor.name.replace(/:/g, ' '), MAX_BY_CHARS) || 'a signed-in person';
+    // Colons of every kind go: in the raw note, a look-alike would read as the end of the name.
+    const by =
+      oneLine(actor.name.replace(/[:\uFF1A\uA789\u2236\uFE55]/g, ' '), MAX_BY_CHARS) || 'a signed-in person';
     const at = deps.clock.now().toISOString();
     const line = `${at.slice(0, 10)} ${at.slice(11, 16)}  ${by}: ${said}`;
 
     const note = await deps.tracker.getNote(sliceKey, GATE_LOG_MARKER);
-    // Lines that are not entries are kept as they are: someone wrote them, and it is their ticket.
+    // Lines that are not entries stay until they are the oldest: someone wrote them, and it is their ticket.
     const lines = (note?.text ?? '')
       .split('\n')
       .map((kept) => kept.trimEnd())
       .filter((kept) => kept !== '');
+    // The same thing by the same person twice running adds nothing, and repeating it would push older lines out.
+    const last = parseLine(lines.at(-1) ?? '');
+    if (last && last.by === by && last.what === said) return false;
     let dropped = false;
     while (lines[0] === DROPPED_LINE) {
       lines.shift();
@@ -84,6 +116,41 @@ export async function recordGate(
 }
 
 /**
+ * Logs something about a pull request on a slice, but only when the pull request is in a repo one of
+ * the slice's tasks names: the same rule that decides which pull requests a slice's page lists. A
+ * pull request can mention any key it likes, and that alone must not let it write to that ticket.
+ */
+export async function recordReviewGate(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  sliceKey: string | null | undefined,
+  repo: string,
+  what: string,
+  actor: User,
+  options: { budgetMs?: number } = {},
+): Promise<boolean> {
+  if (!sliceKey || !deps.trackerWriter) return false;
+  const budget = options.budgetMs ?? DEFAULT_BUDGET_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), budget);
+    timer.unref?.();
+  });
+  let works: boolean | null;
+  try {
+    works = await Promise.race([
+      deps.tracker
+        .listTasks(sliceKey)
+        .then((found) => (found?.tasks ?? []).some((task) => task.repo?.toLowerCase() === repo.toLowerCase()))
+        .catch(() => false),
+      late,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+  return works === true ? recordGate(deps, sliceKey, what, actor, options) : false;
+}
+
+/**
  * The slice's gate log, newest first, at most MAX_GATE_ENTRIES. Lines that are not entries are
  * skipped. The note can be edited by anyone who may edit comments in the tracker, so this is what
  * the note says, not proof of what happened. Rejects as the tracker does when it cannot be reached.
@@ -94,7 +161,13 @@ export async function readGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string)
   const entries: GateEntry[] = [];
   for (const line of note.text.split('\n')) {
     const entry = parseLine(line);
-    if (entry) entries.push(entry);
+    // Whoever edited the note may have put anything on a line: what is handed on is bounded all the same.
+    if (entry)
+      entries.push({
+        at: entry.at,
+        by: oneLine(entry.by, MAX_BY_CHARS),
+        what: oneLine(entry.what, MAX_WHAT_CHARS),
+      });
   }
   return entries.slice(-MAX_GATE_ENTRIES).reverse();
 }

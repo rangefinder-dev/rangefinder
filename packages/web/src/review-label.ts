@@ -10,13 +10,15 @@ export function reviewLabel(review: SlicePullRequestReview): string {
   if (review.state === 'none') return 'Not reviewed';
   // Counts from a review of older commits would read as if they were about the code as it is now.
   if (review.state === 'out-of-date') return 'Reviewed, out of date';
-  if (review.findings === 0) return 'No findings';
+  // The rules alone finding nothing is not a review finding nothing, and must not read as one.
+  const rules = review.modelPass === 'ran' ? '' : 'Rules only: ';
+  if (review.findings === 0) return rules ? `${rules}no findings` : 'No findings';
   const parts = [
     review.mustFix > 0 ? `${review.mustFix} must fix` : null,
     review.undecidedHigh > 0 ? `${review.undecidedHigh} high undecided` : null,
   ].filter((part) => part !== null);
   const findings = count(review.findings, 'finding', 'findings');
-  return parts.length === 0 ? findings : `${findings}: ${parts.join(', ')}`;
+  return rules + (parts.length === 0 ? findings : `${findings}: ${parts.join(', ')}`);
 }
 
 /** The slice's reviews in one line. Parts with nothing to count are left out. */
@@ -24,6 +26,7 @@ export function reviewTotalsLine(totals: SliceReviewTotals): string {
   const reviewed = [
     totals.reviewed === 0 ? 'none reviewed' : `${totals.reviewed} reviewed`,
     totals.outOfDate > 0 ? `${totals.outOfDate} out of date` : null,
+    totals.rulesOnly > 0 ? `${totals.rulesOnly} rules only` : null,
   ].filter((part) => part !== null);
   const open = [
     totals.mustFix > 0 ? `${totals.mustFix} must fix` : null,

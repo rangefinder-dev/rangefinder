@@ -13,7 +13,7 @@ One line for each of these, once it has succeeded:
 | A review is left on a pull request of the slice | `Review of owner/repo#42 at <commit>: 3 findings (1 high)`                                                |
 | A reviewer decides on a finding                 | `owner/repo#42: finding "<title>" marked must fix`, `kept as a comment`, `dismissed` or `decision undone` |
 
-The plan's hash is cut to its first 12 characters and the commit to its first 7. A review is logged only when it found which slice the pull request belongs to. The counts on a review line are what that run found.
+The plan's hash is cut to its first 12 characters and the commit to its first 7. A review is logged only when it found which slice the pull request belongs to, and only when the pull request is in a repo one of that slice's tasks names: a pull request can mention any key, and that alone does not let it write to that slice's ticket. The counts on a review line are what that run found; when the model did not run the line ends `(rules only)`, and earlier findings may still stand on the pull request. The same thing by the same person twice running is one line.
 
 Nothing is recorded for an act that was refused or failed, and reading a page records nothing.
 
@@ -32,7 +32,8 @@ The log needs writing to the tracker to be switched on. Without it nothing is re
 ## What it is not
 
 - **It is best effort.** A line is written after the act it records. If the line cannot be written, the act still stands and nobody is told: a plan is never refused because its log line failed.
-- **Two acts at the same instant can lose one line.** The note is read, added to and written back. If two people act on one slice at the same moment, one line can overwrite the other.
+- **It never holds the person up for long.** Writing the line is given five seconds. After that the act is answered and the line may or may not land.
+- **Two acts close together can lose one line.** The note is read, added to and written back, which takes several requests to the tracker. If two people act on one slice within those seconds, one line can overwrite the other. Two first-ever lines at once can each create a note in Jira; only the oldest is then read and added to, and the other stays on the ticket.
 - **It is a record of convenience, not an audit trail.** The log is a note on a ticket. Anyone who may edit comments in the tracker can change or delete it, and the page shows whatever the note says. Lines that do not read as entries are left out of the page. For proof of who approved what, use the tracker's own history and the pull request.
 
 Names and descriptions in the log are shown as plain text and cut to one short line each.
