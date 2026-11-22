@@ -2,7 +2,6 @@
  * Control characters, plus the invisible and direction-changing characters that can hide or reorder
  * text in a chat message. Line and paragraph separators are here too: a title is one line.
  */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
 const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
 
 /**

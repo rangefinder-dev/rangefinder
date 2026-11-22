@@ -17,7 +17,6 @@ const MAX_NAME_LENGTH = 200;
  * empty here only so that an unsigned token is turned away for its algorithm, by name.
  */
 const COMPACT_JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is being refused
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 /** Why nobody was signed in. Fixed strings: nothing from the request is ever part of one. */

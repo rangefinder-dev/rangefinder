@@ -380,7 +380,6 @@ describe('rendering', () => {
       expect(message).not.toMatch(/[@<>[\]`|]/);
       expect(message).not.toContain('://');
       expect(message).not.toContain('](');
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: checking that none survive
       expect(message).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/);
       expect(message).not.toContain('# Heading\n');
       expect(message).toContain('BAD-1 (at)channel ‹!here›');

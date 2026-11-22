@@ -15,6 +15,19 @@ const agent = (script: string, extra: Record<string, unknown> = {}, args: string
       ...extra,
     }),
   );
+
+/** Waits until no process matches, or two seconds pass. Returns how many are left. */
+async function leftRunning(pattern: string): Promise<string> {
+  const { execSync } = await import('node:child_process');
+  let count = '';
+  for (let i = 0; i < 20; i += 1) {
+    count = execSync(`ps -eo args | grep -c "${pattern}" || true`).toString().trim();
+    if (count === '0') break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return count;
+}
+
 const cause = async (p: Promise<unknown>) => String(((await p.catch((e: unknown) => e)) as Error).cause);
 
 test('with no placeholder, the prompt is sent on standard input and the output returned', async () => {
@@ -138,10 +151,7 @@ test("the timeout stops the agent's own children too, and returns promptly", asy
   const started = Date.now();
   expect(await cause(shell.run({ prompt: 'x' }))).toContain('timed out');
   expect(Date.now() - started).toBeLessThan(3000);
-  await new Promise((r) => setTimeout(r, 200));
-  const { execSync } = await import('node:child_process');
-  const alive = execSync(`ps -eo args | grep -c "[s]leep 30" || true`).toString().trim();
-  expect(alive).toBe('0');
+  expect(await leftRunning(`[s]leep 30.*${marker}|${marker}.*[s]leep 30|[s]leep 30$`)).toBe('0');
 });
 
 test('an agent that floods output is stopped, not left running', async () => {
@@ -154,9 +164,7 @@ test('an agent that floods output is stopped, not left running', async () => {
     }),
   );
   expect(await cause(flood.run({ prompt: 'x' }))).toContain('more output than');
-  await new Promise((r) => setTimeout(r, 200));
-  const { execSync } = await import('node:child_process');
-  expect(execSync(`ps -eo comm | grep -c "^yes$" || true`).toString().trim()).toBe('0');
+  expect(await leftRunning('^[y]es$')).toBe('0');
 });
 
 test('a prompt with a NUL byte cannot crash the start: it is an ordinary failure or is cleaned', async () => {
