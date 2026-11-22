@@ -7,6 +7,7 @@ import type {
   MeResponse,
   SliceDetailResponse,
   SlicePullRequestsResponse,
+  PlanPageResponse,
   SlicesResponse,
   TeamsResponse,
   User,
@@ -17,6 +18,14 @@ import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
 import { listSlicePullRequests } from './pull-requests.js';
+import {
+  approveStoredPlan,
+  PlanApproveSchema,
+  PlanRequestError,
+  PlanSubmitSchema,
+  readPlanPage,
+  submitPlan,
+} from './plan-page.js';
 import { ReviewInputError } from './review-run.js';
 import {
   DecisionRequestSchema,
@@ -54,6 +63,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // What was asked for cannot be done as asked: also the caller's, and said in a word the app can show.
     if (error instanceof ReviewRequestError)
       return c.json<ErrorResponse>({ error: error.code }, error.status);
+    if (error instanceof PlanRequestError) {
+      return c.json<ErrorResponse>(
+        { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
+        error.status,
+      );
+    }
     if (error instanceof ReviewInputError)
       return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
     // The response says nothing about why; the log is where an operator finds out.
@@ -202,6 +217,39 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const request = DecisionRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<ReviewPageResponse>(await decideOnFinding(deps, target, request.data, c.get('user')));
+  });
+
+  // --- plans: kept on the slice's ticket, checked afresh on every read ---
+
+  app.all('/api/slices/:key/plan/*', async (c, next) => {
+    if (!config.modules.plan) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    await next();
+  });
+  app.all('/api/slices/:key/plan', async (c, next) => {
+    if (!config.modules.plan) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    await next();
+  });
+
+  app.get('/api/slices/:key/plan', async (c) =>
+    c.json<PlanPageResponse>(await readPlanPage(deps, c.req.param('key'))),
+  );
+
+  app.post('/api/slices/:key/plan', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = PlanSubmitSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<PlanPageResponse>(await submitPlan(deps, c.req.param('key'), request.data.text, c.get('user')));
+  });
+
+  app.post('/api/slices/:key/plan/approve', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = PlanApproveSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<PlanPageResponse>(
+      await approveStoredPlan(deps, c.req.param('key'), request.data.hash, c.get('user')),
+    );
   });
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));

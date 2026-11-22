@@ -5,3 +5,4 @@ export * from './reviews.js';
 export * from './schedule.js';
 export * from './slices.js';
 export * from './start.js';
+export * from './plan-page.js';

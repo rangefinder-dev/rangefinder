@@ -17,7 +17,8 @@
     "@hono/node-server": "^2.1.11",
     "@rangefinder-dev/board-summary": "workspace:*",
     "zod": "^4.6.7",
-    "@rangefinder-dev/review": "workspace:*"
+    "@rangefinder-dev/review": "workspace:*",
+    "@rangefinder-dev/plan": "workspace:*"
   },
   "devDependencies": {
     "@rangefinder-dev/adapter-memory": "workspace:*"
