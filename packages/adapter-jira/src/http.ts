@@ -1,4 +1,5 @@
 import { PortUnavailableError } from '@rangefinder-dev/ports';
+import type { z } from 'zod';
 
 /** No answer this adapter asks for comes near this size; anything larger is not read. */
 export const MAX_RESPONSE_BYTES = 16_000_000;
@@ -43,4 +44,11 @@ export function describeFailure(error: unknown): string {
   if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'the request timed out';
   const code = (error.cause as { code?: unknown } | undefined)?.code;
   return typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'the request failed';
+}
+
+/** Jira's answer in the shape we expect, or an outage: the message quotes none of what came back. */
+export function parseAnswer<T>(schema: z.ZodType<T>, body: unknown): T {
+  const result = schema.safeParse(body);
+  if (!result.success) throw unavailable('Jira answered in a shape this adapter does not understand');
+  return result.data;
 }

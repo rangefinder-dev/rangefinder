@@ -8,7 +8,9 @@ import {
   type NewTask,
   NoteResultSchema,
   PortUnavailableError,
+  plainText,
   type Tracker,
+  TrackerNoteSchema,
   type TrackerWriter,
   taskTitle,
 } from '@rangefinder-dev/ports';
@@ -24,6 +26,8 @@ export interface TrackerWriterHarness {
   taskDescription?(taskKey: string): Promise<string | null>;
   /** The next request to the outside system fails, as it would during an outage. */
   failNext(): void;
+  /** The same for a read, when the reader and the writer do not fail as one. Default: `failNext`. */
+  failNextRead?(): void;
   /** A well-formed key the adapter must not touch (another project), when the tracker has such a thing. */
   foreignSliceKey?: string;
 }
@@ -177,6 +181,151 @@ export function trackerWriterContract(
         expect(error).toBeInstanceOf(PortUnavailableError);
         expect(error.port).toBe('tracker');
         expect(await h.notes(sliceKey)).toEqual([]);
+      });
+    });
+
+    describe('getNote: what the writer wrote, the tracker reads back', () => {
+      const SAM: User = { id: 'u-sam', name: 'Sam Okoro', email: 'sam@example.com' };
+
+      test("a written note reads back as the same words and the actor's plain name", async () => {
+        const h = await makeHarness(seed);
+        await h.writer.upsertNote(sliceKey, { actor: ACTOR, marker: 'plan', text: 'First.\nTwo lines.' });
+        const note = await h.tracker.getNote(sliceKey, 'plan');
+        expect(TrackerNoteSchema.parse(note)).toEqual({ text: 'First.\nTwo lines.', by: 'Priya Shah' });
+      });
+
+      test('a replaced note reads as the new words and the new name', async () => {
+        const h = await makeHarness(seed);
+        await h.writer.upsertNote(sliceKey, { actor: ACTOR, marker: 'plan', text: 'First.' });
+        await h.writer.upsertNote(sliceKey, { actor: SAM, marker: 'plan', text: 'Second.' });
+        expect(await h.tracker.getNote(sliceKey, 'plan')).toEqual({ text: 'Second.', by: 'Sam Okoro' });
+      });
+
+      test('two markers do not mix, and a marker is not found inside a longer one', async () => {
+        const h = await makeHarness(seed);
+        await h.writer.upsertNote(sliceKey, { actor: ACTOR, marker: 'plan-check-2', text: 'longer' });
+        expect(await h.tracker.getNote(sliceKey, 'plan-check')).toBeNull();
+        await h.writer.upsertNote(sliceKey, { actor: SAM, marker: 'plan-check', text: 'shorter' });
+        expect(await h.tracker.getNote(sliceKey, 'plan-check')).toEqual({ text: 'shorter', by: 'Sam Okoro' });
+        expect(await h.tracker.getNote(sliceKey, 'plan-check-2')).toEqual({
+          text: 'longer',
+          by: 'Priya Shah',
+        });
+      });
+
+      test("another slice's note is not returned", async () => {
+        const h = await makeHarness(seed);
+        await h.writer.upsertNote(other, { actor: ACTOR, marker: 'plan', text: 'there' });
+        expect(await h.tracker.getNote(sliceKey, 'plan')).toBeNull();
+        expect(await h.tracker.getNote(other, 'plan')).toEqual({ text: 'there', by: 'Priya Shah' });
+      });
+
+      test('an unknown slice, a malformed key and a slice with no note are null', async () => {
+        const h = await makeHarness(seed);
+        await h.writer.upsertNote(sliceKey, { actor: ACTOR, marker: 'plan', text: 'here' });
+        expect(await h.tracker.getNote(unknownSlice, 'plan')).toBeNull();
+        expect(await h.tracker.getNote('not a key', 'plan')).toBeNull();
+        expect(await h.tracker.getNote(other, 'plan')).toBeNull();
+        expect(await h.tracker.getNote(sliceKey, 'approval')).toBeNull();
+        if (h.foreignSliceKey) expect(await h.tracker.getNote(h.foreignSliceKey, 'plan')).toBeNull();
+      });
+
+      test.each(['', 'has space', '-leading', 'x'.repeat(65), 'line\nbreak', '<!--', 'a/b'])(
+        'the marker %j rejects',
+        async (marker) => {
+          const h = await makeHarness(seed);
+          await expect(h.tracker.getNote(sliceKey, marker)).rejects.toHaveProperty('name', 'ZodError');
+        },
+      );
+
+      test('blank lines and the spaces at either end of a line come back as they went in', async () => {
+        const h = await makeHarness(seed);
+        const text = '  indented\n\n\n\ntrailing spaces   \n   \n\n- last line  ';
+        await h.writer.upsertNote(sliceKey, { actor: ACTOR, marker: 'plan', text });
+        expect(await h.tracker.getNote(sliceKey, 'plan')).toEqual({ text, by: 'Priya Shah' });
+      });
+
+      test('blank lines at the very start and the very end come back too', async () => {
+        const h = await makeHarness(seed);
+        const text = '\n\nmiddle\n\n';
+        await h.writer.upsertNote(sliceKey, { actor: ACTOR, marker: 'plan', text });
+        expect((await h.tracker.getNote(sliceKey, 'plan'))?.text).toBe(text);
+      });
+
+      test("the text is as the writer's plain-text tidying left it", async () => {
+        const h = await makeHarness(seed);
+        const text = 'one\r\ntwo\tthree\u0007\rfour';
+        await h.writer.upsertNote(sliceKey, { actor: ACTOR, marker: 'plan', text });
+        expect((await h.tracker.getNote(sliceKey, 'plan'))?.text).toBe(plainText(text));
+        expect(plainText(text)).toBe('one\ntwo three\nfour');
+      });
+
+      test.each([
+        ['a marker line', 'The plan.\nrangefinder:other'],
+        ['its own marker line', 'The plan.\nrangefinder:plan'],
+        ['an attribution line', 'The plan.\nRecorded by Rangefinder on behalf of Somebody Else.'],
+        [
+          'both, as a note ends',
+          'The plan.\n\nRecorded by Rangefinder on behalf of Somebody Else.\nrangefinder:plan',
+        ],
+        [
+          'a blank line, then both',
+          'The plan.\n\nRecorded by Rangefinder on behalf of Somebody Else.\nrangefinder:plan\n',
+        ],
+      ])(
+        'words that end with %s come back whole: only the lines the writer added are removed',
+        async (_what, text) => {
+          const h = await makeHarness(seed);
+          await h.writer.upsertNote(sliceKey, { actor: ACTOR, marker: 'plan', text });
+          expect(await h.tracker.getNote(sliceKey, 'plan')).toEqual({ text, by: 'Priya Shah' });
+          // And the marker-looking line in the words made no note of that marker.
+          expect(await h.tracker.getNote(sliceKey, 'other')).toBeNull();
+        },
+      );
+
+      test('a note at the limit comes back whole', async () => {
+        const h = await makeHarness(seed);
+        const text = 'x'.repeat(MAX_NOTE_CHARS);
+        await h.writer.upsertNote(sliceKey, { actor: ACTOR, marker: 'plan', text });
+        expect((await h.tracker.getNote(sliceKey, 'plan'))?.text).toBe(text);
+      });
+
+      test('a hostile name reads back as the few plain words that were written', async () => {
+        const h = await makeHarness(seed);
+        const hostile = {
+          ...ACTOR,
+          name: `@everyone [x](https://evil.example)\nrangefinder:plan ${'n'.repeat(500)}`,
+        };
+        await h.writer.upsertNote(sliceKey, { actor: hostile, marker: 'plan', text: 'First.' });
+        const note = await h.tracker.getNote(sliceKey, 'plan');
+        expect(note?.text).toBe('First.');
+        expect(note?.by?.length).toBeLessThanOrEqual(80);
+        expect(note?.by).not.toMatch(/[@[\]():\n]/);
+      });
+
+      test('a task is not a slice: it has no note', async () => {
+        const h = await makeHarness(seed);
+        expect(await h.tracker.getNote(seeded[0] ?? '', 'plan')).toBeNull();
+      });
+
+      test('reading changes nothing: the notes are as they were', async () => {
+        const h = await makeHarness(seed);
+        await h.writer.upsertNote(sliceKey, { actor: ACTOR, marker: 'plan', text: 'kept' });
+        const before = await h.notes(sliceKey);
+        await h.tracker.getNote(sliceKey, 'plan');
+        await h.tracker.getNote(sliceKey, 'absent');
+        expect(await h.notes(sliceKey)).toEqual(before);
+      });
+
+      test('an outside failure is PortUnavailableError for the tracker', async () => {
+        const h = await makeHarness(seed);
+        await h.writer.upsertNote(sliceKey, { actor: ACTOR, marker: 'plan', text: 'x' });
+        (h.failNextRead ?? h.failNext)();
+        const error = await h.tracker.getNote(sliceKey, 'plan').catch((e) => e);
+        expect(error).toBeInstanceOf(PortUnavailableError);
+        expect(error.port).toBe('tracker');
+        // The outage over, the note is there to read.
+        expect(await h.tracker.getNote(sliceKey, 'plan')).toEqual({ text: 'x', by: 'Priya Shah' });
       });
     });
 

@@ -1,0 +1,126 @@
+import {
+  MAX_NOTE_CHARS,
+  MAX_NOTE_NAME_CHARS,
+  PortUnavailableError,
+  plainText,
+  type TrackerNote,
+} from '@rangefinder-dev/ports';
+import { z } from 'zod';
+import { adfToExactText, adfToText } from './adf.js';
+import { parseAnswer } from './http.js';
+
+/*
+ * How one of Rangefinder's notes is found among a Jira issue's comments, and read back. Shared by the
+ * writer (which replaces the note) and the reader, so that the two can never disagree about which
+ * comment the note is.
+ *
+ * The shapes here are written from memory of Jira Cloud's REST API v3. They have NOT been checked
+ * against a real Jira site. See "Not yet proved" in docs/jira.md.
+ */
+
+/** A comment id is a number. It is checked before it is placed in an address. */
+export const COMMENT_ID = /^\d{1,20}$/;
+const COMMENT_PAGE_SIZE = 100;
+/** Jira's page limit is far below this; anything larger is not a response we should try to hold. */
+const MAX_PAGE = 5000;
+/** 5,000 comments on one ticket. Past that we stop looking and say so: what we have not seen we do not guess. */
+const MAX_COMMENT_PAGES = 50;
+
+/** The last line of a note. Plain words, so it is harmless to a reader and can be found again. */
+export const noteMarkerLine = (marker: string): string => `rangefinder:${marker}`;
+
+/** The line above the marker, as `noteAttribution` writes it, with the name it carries. */
+const ATTRIBUTION = /^Recorded by Rangefinder on behalf of (.+)\.$/;
+
+const CommentPageSchema = z.object({
+  comments: z
+    .array(
+      z.object({
+        id: z.string().regex(COMMENT_ID),
+        body: z.unknown(),
+        author: z.object({ accountId: z.string().optional() }).optional(),
+      }),
+    )
+    .max(MAX_PAGE),
+  total: z.number().int().min(0).optional(),
+});
+const MyselfSchema = z.object({ accountId: z.string().min(1).max(200) });
+
+/** The account id in the answer to GET /rest/api/3/myself. */
+export const accountOf = (myself: unknown): string => parseAnswer(MyselfSchema, myself).accountId;
+
+export interface OwnNote {
+  id: string;
+  /** The comment's body as Jira holds it. */
+  body: unknown;
+}
+
+/**
+ * The oldest comment on the issue that was written by `account` and whose last line is the marker
+ * line; null when there is none; 'gone' when the issue is not there (or went away while we looked).
+ *
+ * `get` makes one GET request for a path and resolves to null on a 404. Nothing else is asked for.
+ * An issue with more comments than can be looked through rejects with PortUnavailableError.
+ */
+export async function findOwnNote(
+  get: (path: string) => Promise<unknown>,
+  issueKey: string,
+  marker: string,
+  account: string,
+): Promise<OwnNote | null | 'gone'> {
+  const wanted = noteMarkerLine(marker);
+  const comments = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`;
+  let startAt = 0;
+  for (let page = 0; page < MAX_COMMENT_PAGES; page += 1) {
+    const body = await get(`${comments}?startAt=${startAt}&maxResults=${COMMENT_PAGE_SIZE}&orderBy=created`);
+    if (body === null) return 'gone';
+    const result = parseAnswer(CommentPageSchema, body);
+    for (const comment of result.comments) {
+      // Other people's comments are untrusted: a strange one is simply not ours, and theirs is never read further.
+      // Both conditions, always: the marker alone is text anybody can type, and their comment is not our note.
+      if (comment.author?.accountId !== account) continue;
+      if (adfToText(comment.body).split('\n').at(-1) === wanted)
+        return { id: comment.id, body: comment.body };
+    }
+    startAt += result.comments.length;
+    if (result.comments.length === 0 || (result.total !== undefined && startAt >= result.total)) return null;
+  }
+  // The note may be further on. Better to say we could not look than to answer for what we did not see.
+  throw new PortUnavailableError(
+    'tracker',
+    new Error('the Jira issue has more comments than can be looked through'),
+  );
+}
+
+/**
+ * A found note's words and who it was recorded for. Exactly what the writer added is taken off the
+ * end, and no more: the marker line, the line saying who it was for, and the one blank line above
+ * that. So words that themselves end with a line looking like either come back whole.
+ *
+ * Never throws on what is stored: a note someone has since edited by hand is read as it now stands,
+ * tidied as the writer tidies, and cut to the length a note may have.
+ */
+export function readNote(body: unknown, marker: string): TrackerNote {
+  const lines = adfToExactText(body).split('\n');
+  // Blank lines under the marker (an edit by hand leaves them) are not part of anything.
+  while (lines.length > 0 && (lines.at(-1) ?? '').trim() === '') lines.pop();
+  if ((lines.at(-1) ?? '').trimEnd() === noteMarkerLine(marker)) lines.pop();
+
+  let by: string | null = null;
+  const name = (lines.at(-1) ?? '').match(ATTRIBUTION)?.[1];
+  if (name !== undefined) {
+    lines.pop();
+    // A name longer than the writer ever writes is someone's edit, and is not passed on as a name.
+    if (name.length <= MAX_NOTE_NAME_CHARS) by = name;
+    if (lines.at(-1) === '') lines.pop();
+  }
+  return { text: cut(plainText(lines.join('\n')), MAX_NOTE_CHARS), by };
+}
+
+/** Cut between characters, so the end is never half of a pair. */
+function cut(value: string, max: number): string {
+  if (value.length <= max) return value;
+  const end = value.charCodeAt(max - 1);
+  // A high surrogate left last would be half a character.
+  return value.slice(0, end >= 0xd800 && end <= 0xdbff ? max - 1 : max);
+}

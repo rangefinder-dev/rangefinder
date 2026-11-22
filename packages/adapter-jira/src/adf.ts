@@ -11,7 +11,15 @@ const INLINE_CONTAINERS = new Set(['doc', 'listItem', 'bulletList', 'orderedList
 const MAX_DEPTH = 100;
 
 export function adfToText(value: unknown): string {
-  if (typeof value === 'string') return tidy(value);
+  return tidy(adfToExactText(value));
+}
+
+/**
+ * The same words with nothing tidied away: every line as it is stored, blank lines and the spaces at
+ * the ends of lines included. For text we wrote ourselves and must hand back as it was given.
+ */
+export function adfToExactText(value: unknown): string {
+  if (typeof value === 'string') return value.replace(/\r\n?/g, '\n');
   if (!isNode(value)) return '';
   const lines: string[] = [];
   let current = '';
@@ -54,7 +62,7 @@ export function adfToText(value: unknown): string {
 
   walk(value, 0);
   if (current !== '') flush();
-  return tidy(lines.join('\n'));
+  return lines.join('\n');
 }
 
 const isNode = (value: unknown): value is Node =>

@@ -93,6 +93,8 @@ Things to know:
 - **If Jira fails part of the way through creating tasks,** the ones made stay, and the next run creates only the rest.
 - A story with more than 5,000 comments cannot be given a note: Rangefinder stops looking and says so, so that it never adds a second one by mistake.
 
+**Reading a note back.** Rangefinder also reads its own notes, to show a slice's plan and who approved which version. This is part of reading, so it works with writes switched off, and it makes two kinds of request, both GET: which account it is (asked once) and the story's comments. The same rule decides which comment is the note: written by Rangefinder's account, with the marker line last; where there are several, the oldest. Anyone else's comment is ignored even if it ends with that line. What comes back is the note's words without the last two lines Rangefinder added (who it was recorded for, and the marker); if someone has edited the comment by hand it is read as it now stands, and cut at 30,000 characters. A story with more than 5,000 comments cannot be read for a note: Rangefinder says it could not look, and does not report that there is none. That Jira hands back a comment's blank lines and the spaces at the ends of its lines exactly as they were sent is an assumption, like the comment shapes themselves, not yet checked against a real site.
+
 The requests it makes, and no others: ask which account it is; read the story's type and its list of sub-tasks; read a sub-task's labels; list, add and edit comments on the story; search; create an issue.
 
 ## Not yet proved
