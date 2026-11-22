@@ -15,9 +15,9 @@ function canonical(value: unknown): unknown {
 }
 
 /** Identifies exactly this plan. An approval is recorded against it and lapses if the plan changes. */
+/** The whole digest: an approval rests on it, and the plan's author is the one who might want a collision. */
 export function planHash(plan: Plan): string {
   return createHash('sha256')
     .update(JSON.stringify(canonical(plan)))
-    .digest('hex')
-    .slice(0, 16);
+    .digest('hex');
 }

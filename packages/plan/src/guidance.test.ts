@@ -54,3 +54,35 @@ test('a link out of the repo is not followed', async () => {
   const { files } = await readGuidance([dir]);
   expect(files.map((f) => f.name)).toEqual(['real.md']);
 });
+
+test('a .rangefinder that is itself a link is not followed', async () => {
+  const outside = join(mkdtempSync(join(tmpdir(), 'rf-guidance-')), 'outside');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'secret.md'), 'top secret');
+  const dir = join(mkdtempSync(join(tmpdir(), 'rf-guidance-')), 'repo');
+  mkdirSync(dir);
+  symlinkSync(outside, join(dir, '.rangefinder'));
+  const { files, problems } = await readGuidance([dir]);
+  expect(files).toEqual([]);
+  expect(problems).toEqual(['repo has no .rangefinder guidance.']);
+});
+
+test('a huge file is read only as far as the limit, and the total across repos is capped', async () => {
+  const big = repo('big', { 'huge.md': 'y'.repeat(30_000_000) });
+  const before = process.memoryUsage().heapUsed;
+  const { files } = await readGuidance([big]);
+  expect(files[0]?.text.length).toBe(64_000);
+  expect(process.memoryUsage().heapUsed - before).toBeLessThan(20_000_000);
+
+  const many = Array.from({ length: 30 }, (_, i) => repo(`r${i}`, { 'a.md': 'z'.repeat(60_000) }));
+  const all = await readGuidance(many);
+  expect(all.files.reduce((n, f) => n + f.text.length, 0)).toBeLessThanOrEqual(1_000_000);
+  expect(all.problems.some((p) => p.includes('guidance limit'))).toBe(true);
+});
+
+test('odd characters in a folder name do not reach messages or labels raw', async () => {
+  const odd = join(mkdtempSync(join(tmpdir(), 'rf-guidance-')), 'bad\nname\u001b[2K');
+  mkdirSync(odd);
+  const { problems } = await readGuidance([odd]);
+  expect(problems[0]).not.toMatch(/[\n\u001b]/);
+});

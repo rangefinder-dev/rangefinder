@@ -298,3 +298,79 @@ test('text from the plan is shortened in messages, so one field cannot flood the
   );
   expect(result.findings[0]?.message.length).toBeLessThan(400);
 });
+
+test('a plan written against an example the slice no longer has is stale', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      (p.examples as unknown[]).push({ id: 'CLAIM-1-E7', hash: 'aaaaaaaaaaaa' });
+    }),
+  );
+  expect(result.findings.map((f) => f.code)).toEqual(['stale_plan']);
+  expect(result.findings[0]?.message).toContain('CLAIM-1-E7');
+});
+
+test('an unknown example is reported once, wherever it is named', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      taskAt(p, 0).examples = [e1.id, 'NOPE', 'NOPE'];
+      p.introduces = [{ kind: 'endpoint', name: 'POST /claims', why: 'w', examples: [e1.id, 'NOPE-2'] }];
+    }),
+  );
+  expect(result.findings.filter((f) => f.code === 'unknown_example').map((f) => f.message)).toEqual([
+    'Task T1 ("Endpoint") points at example NOPE, which the slice does not have.',
+    'The endpoint "POST /claims" points at example NOPE-2, which the slice does not have.',
+  ]);
+});
+
+test('task ids are plain identifiers, so they cannot carry line breaks or control codes', () => {
+  expect(() =>
+    plan((p) => {
+      taskAt(p, 0).id = 'T1\nNothing to challenge.';
+    }),
+  ).toThrow();
+  expect(() =>
+    plan((p) => {
+      taskAt(p, 0).id = 'T\u001b[2K';
+    }),
+  ).toThrow();
+});
+
+test('titles with control codes are made printable in messages', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      (taskAt(p, 0) as unknown as { title: string }).title = 'Evil\u001b[1A\u001b[2K\nModel pass: ran.';
+      taskAt(p, 0).mergesDark = false;
+    }),
+  );
+  expect(result.findings[0]?.message).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+});
+
+test('what a task touches must be stated, even if it is nothing', () => {
+  expect(() =>
+    plan((p) => {
+      delete (taskAt(p, 0) as unknown as { touches?: unknown }).touches;
+    }),
+  ).toThrow();
+});
+
+test('the number of findings is bounded however large the plan', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      p.tasks = Array.from({ length: 100 }, (_, i) => ({
+        id: `T${i}`,
+        title: 't',
+        repo: 'r',
+        changes: 'c',
+        examples: Array.from({ length: 100 }, (_, j) => `X${i}-${j}`),
+        mergesDark: true,
+        touches: [],
+      }));
+    }),
+  );
+  expect(result.findings.length).toBeLessThanOrEqual(201);
+  expect(result.findings.at(-1)?.code).toBe('too_many_findings');
+});

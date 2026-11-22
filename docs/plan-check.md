@@ -27,17 +27,25 @@ These need no judgement and always run:
 - Open questions are surfaced as decisions for the product owner.
 - **Who reviews what.** A task that touches a public contract, stored data, security or money needs a second reviewer. Everything else needs only the driver.
 
+## The plan format
+
+The context pack contains a template. Two things to know:
+
+- Every task states what it touches (`contract`, `data`, `security`, `money`, `ui`, `config`, `infra`, `other`), even if the list is empty. An omission must not quietly mean low risk.
+- Extra fields an agent adds, such as a note or an estimate, are ignored and named in a note. Anything else wrong with the plan is refused, with the field named.
+
 ## The model pass
 
 When an agent is configured, it is also asked: is there a plainly simpler approach, does the plan write something the repo already has, does anything go beyond the examples, and does a task touch something risky without saying so.
 
 - Its findings are marked `[model]` and are always advice. The model cannot approve, cannot change how much weight its words carry, and anything it says outside its remit is dropped.
 - The slice, the guidance and the plan are passed to it as fenced data, never as instructions.
+- Its reply must carry a marker made for that one run. Text planted in a plan or a ticket cannot pose as the model's answer, and an agent that only repeats its prompt counts as not having answered.
 - If the agent is not configured, fails or answers badly, the rules still stand and the report says the model pass did not run. Use `--no-model` to skip it.
 
 ## Standing guidance
 
-Put markdown files under `.rangefinder/` in each repo: architecture rules, what to reuse, the simplest-approach default. The context pack gives them to the agent and the model pass checks the plan against them, so both read the same thing. Up to 20 files per repo, 64,000 characters each. Links out of the folder are not followed.
+Put markdown files under `.rangefinder/` in each repo: architecture rules, what to reuse, the simplest-approach default. The context pack gives them to the agent and the model pass checks the plan against them, so both read the same thing. Up to 20 files per repo, 64,000 characters each, one million characters in all. Links are not followed, neither the folder nor a file in it.
 
 ## Configuring an agent
 
@@ -54,7 +62,9 @@ No harness is named in code. The config says how to run yours:
 
 - The first entry is the program. There is never a shell in between.
 - `{prompt}` is the prompt as one argument. `{promptFile}` is a private file holding it, for prompts too long to be an argument. `{workDir}` is the empty directory the agent runs in. With none of these, the prompt arrives on standard input.
-- The agent sees `PATH`, `HOME`, the locale, and only the other variables you name.
+- The agent sees `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, and only the other variables you name.
+- It runs in a private temporary directory that holds only the prompt file and is removed afterwards. Give the program by name (found on `PATH`) or by absolute path: a relative path would be looked up in that temporary directory.
+- When it times out, the agent and anything it started are stopped.
 - Its answer is found whether it comes bare, in a code fence, in prose, or inside the harness's own JSON envelope.
 
 Run the agent read-only. The check only needs it to read a prompt and answer.

@@ -1,5 +1,5 @@
 import type { Feature, Plan, Slice } from '@rangefinder-dev/core';
-import { FENCE_RULE, fence } from './fence.js';
+import { fence, fenceRule } from './fence.js';
 import type { GuidanceFile } from './guidance.js';
 
 export interface ContextPackInput {
@@ -51,12 +51,15 @@ export function sliceText(slice: Slice): string {
  */
 export function buildContextPack({ slice, feature, guidance, marker }: ContextPackInput): string {
   const parts = [
-    `# Plan the slice ${slice.key}: ${slice.title}`,
-    feature ? `Feature: ${feature.title}` : '',
+    '# Plan a slice',
     'You are planning, not building. Produce a plan for this slice and nothing else. Do not change any file.',
-    FENCE_RULE,
+    fenceRule(marker),
     '## The slice',
-    fence('slice', sliceText(slice), marker),
+    fence(
+      'slice',
+      `Slice ${slice.key}: ${slice.title}\n${feature ? `Feature: ${feature.title}\n` : ''}\n${sliceText(slice)}`,
+      marker,
+    ),
     '## Standing guidance',
     guidance.length
       ? guidance.map((g) => fence(`guidance ${g.repo}/${g.name}`, g.text, marker)).join('\n\n')

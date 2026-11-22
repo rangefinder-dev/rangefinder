@@ -14,8 +14,11 @@ export const TOUCHES = ['contract', 'data', 'security', 'money', 'ui', 'config',
 export const TouchSchema = z.enum(TOUCHES);
 export type Touch = z.infer<typeof TouchSchema>;
 
+/** A plain identifier: it is printed in reports and matched across the plan, so no spaces or control characters. */
+const taskId = z.string().regex(/^[A-Za-z0-9._-]{1,40}$/, 'must be a short identifier such as T1');
+
 export const PlanTaskSchema = z.strictObject({
-  id: z.string().min(1).max(40),
+  id: taskId,
   title: short,
   repo: short,
   changes: prose,
@@ -23,7 +26,8 @@ export const PlanTaskSchema = z.strictObject({
   examples: z.array(exampleId).max(100),
   /** Can it merge and deploy without a user seeing anything? */
   mergesDark: z.boolean(),
-  touches: z.array(TouchSchema).max(TOUCHES.length).default([]),
+  /** Always stated, even when it is nothing: an omission must not quietly mean "low risk". */
+  touches: z.array(TouchSchema).max(TOUCHES.length),
 });
 export type PlanTask = z.infer<typeof PlanTaskSchema>;
 
@@ -47,7 +51,7 @@ export const PlanSchema = z.strictObject({
     .array(
       z.strictObject({
         name: short,
-        between: z.array(z.string().min(1).max(40)).max(100),
+        between: z.array(taskId).max(100),
         description: prose,
       }),
     )

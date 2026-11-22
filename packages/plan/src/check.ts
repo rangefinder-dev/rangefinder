@@ -8,7 +8,7 @@ import {
 } from '@rangefinder-dev/core';
 import { type AgentRuntime, PortUnavailableError } from '@rangefinder-dev/ports';
 import { sliceText } from './context.js';
-import { FENCE_RULE, fence, newMarker } from './fence.js';
+import { fence, fenceRule, newMarker } from './fence.js';
 import type { GuidanceFile } from './guidance.js';
 
 export type ReportFinding = PlanFinding & { source: 'rule' | 'model' };
@@ -46,6 +46,11 @@ export async function checkPlan({ slice, plan, guidance, agent }: PlanCheckInput
   const rules = checkPlanRules(slice, plan);
   const findings: ReportFinding[] = rules.findings.map((f) => ({ ...f, source: 'rule' }));
   const base = { sliceKey: slice.key, planHash: planHash(plan), routes: rules.routes };
+  const failed = (reason: string): PlanCheckReport => ({
+    ...base,
+    findings,
+    modelPass: { status: 'failed', reason },
+  });
 
   if (plan.sliceKey !== slice.key) {
     return { ...base, findings, modelPass: { status: 'skipped', reason: 'The plan is not for this slice.' } };
@@ -53,39 +58,32 @@ export async function checkPlan({ slice, plan, guidance, agent }: PlanCheckInput
   if (!agent)
     return { ...base, findings, modelPass: { status: 'skipped', reason: 'No agent is configured.' } };
 
+  const marker = newMarker();
   let text: string;
   try {
-    text = (await agent.run({ prompt: buildPrompt(slice, plan, guidance) })).text;
+    text = (await agent.run({ prompt: buildPrompt(slice, plan, guidance, marker) })).text;
   } catch (error) {
     if (!(error instanceof PortUnavailableError)) throw error;
     const why = error.cause instanceof Error ? error.cause.message : 'no reason given';
-    return {
-      ...base,
-      findings,
-      modelPass: { status: 'failed', reason: `The agent could not be run: ${why}` },
-    };
+    return failed(`The agent could not be run: ${why}`);
   }
 
+  // Only an object carrying this run's marker is the agent's answer. The marker is stripped from every
+  // untrusted text in the prompt, so nothing planted in a plan or a ticket can pose as the answer, and
+  // an agent that merely repeats its prompt has not answered.
+  const isAnswer = (value: unknown): value is { findings: unknown[] } =>
+    typeof value === 'object' &&
+    value !== null &&
+    (value as { marker?: unknown }).marker === marker &&
+    Array.isArray((value as { findings?: unknown }).findings);
   const answer = extractJson(text, isAnswer);
-  if (!answer) {
-    return {
-      ...base,
-      findings,
-      modelPass: {
-        status: 'failed',
-        reason: 'The agent answered with nothing that could be read as findings.',
-      },
-    };
-  }
-  return {
-    ...base,
-    findings: [...findings, ...modelFindings(answer.findings, plan)],
-    modelPass: { status: 'ran' },
-  };
-}
+  if (!answer) return failed('The agent answered with nothing that could be read as findings.');
 
-const isAnswer = (value: unknown): value is { findings: unknown[] } =>
-  typeof value === 'object' && value !== null && Array.isArray((value as { findings?: unknown }).findings);
+  const kept = modelFindings(answer.findings, plan);
+  if (answer.findings.length > 0 && kept.length === 0)
+    return failed('Nothing the agent said was something it may say here.');
+  return { ...base, findings: [...findings, ...kept], modelPass: { status: 'ran' } };
+}
 
 /** Keeps only what the model is allowed to say, in the shape and size we allow. */
 function modelFindings(raw: unknown[], plan: Plan): ReportFinding[] {
@@ -96,36 +94,42 @@ function modelFindings(raw: unknown[], plan: Plan): ReportFinding[] {
     if (typeof item !== 'object' || item === null) continue;
     const { code, message, taskId } = item as { code?: unknown; message?: unknown; taskId?: unknown };
     if (typeof code !== 'string' || !(MODEL_CODES as readonly string[]).includes(code)) continue;
-    if (typeof message !== 'string' || message.trim() === '') continue;
+    if (typeof message !== 'string') continue;
+    const clean = message
+      .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ')
+      .trim()
+      .slice(0, MAX_MESSAGE);
+    if (clean === '') continue;
     kept.push({
       code,
       // Advice, always: the model cannot raise or lower how much weight its own words carry.
       severity: 'medium',
       source: 'model',
-      message: message.replace(/\s+/g, ' ').trim().slice(0, MAX_MESSAGE),
+      message: clean,
       ...(typeof taskId === 'string' && taskIds.has(taskId) ? { taskId } : {}),
     });
   }
   return kept;
 }
 
-function buildPrompt(slice: Slice, plan: Plan, guidance: readonly GuidanceFile[]): string {
-  const marker = newMarker();
+function buildPrompt(slice: Slice, plan: Plan, guidance: readonly GuidanceFile[], marker: string): string {
   const guidanceText = guidance.length
     ? guidance.map((g) => `--- ${g.repo}/${g.name} ---\n${g.text}`).join('\n\n')
     : '(no guidance files were supplied)';
   return [
     'You are reviewing a plan for a slice of software before anything is built. Do not change any file.',
-    FENCE_RULE,
+    fenceRule(marker),
     'Judge only these things, against the slice and the guidance:',
     '- not_simplest: is there a plainly simpler approach that satisfies the same examples?',
     '- reuse_available: does the plan write something the guidance says already exists, or add a dependency where one is already used?',
     '- unrequested: does any task or addition go beyond what the examples ask for?',
     '- risk_missed: does a task touch a public contract, stored data, security or money without saying so in "touches"?',
     '- other: anything else a careful engineer would challenge before building.',
-    'Say nothing about things that are fine. If there is nothing to challenge, return no findings.',
-    'Reply with one JSON object and nothing else:',
-    '{"findings":[{"code":"not_simplest|reuse_available|unrequested|risk_missed|other","message":"one or two sentences","taskId":"optional task id"}]}',
+    'Say nothing about things that are fine. If there is nothing to challenge, return an empty list of findings.',
+    // Described in words, not as JSON, so that this description can never be mistaken for an answer.
+    'Reply with one JSON object and nothing else. It has two properties:',
+    `  "marker": "${marker}"   (exactly this value; it shows the reply is yours)`,
+    '  "findings": a list of objects, each with "code" (one of the five codes above), "message" (one or two sentences) and, optionally, "taskId".',
     '## The slice',
     fence('slice', `${slice.key}: ${slice.title}\n\n${sliceText(slice)}`, marker),
     '## Standing guidance',
@@ -138,36 +142,50 @@ function buildPrompt(slice: Slice, plan: Plan, guidance: readonly GuidanceFile[]
 const MAX_TEXT = 2_000_000;
 const MAX_STARTS = 200;
 const MAX_DEPTH = 5;
+/** Characters looked at across the whole search, however the text is nested. */
+const WORK_BUDGET = 8_000_000;
 
 /**
  * Finds the first JSON value in an agent's output that `accept` approves of. Agents wrap answers in
  * prose, code fences and their own envelopes; this looks through all three without knowing the harness.
+ * The work is bounded: adversarial text makes it give up, not grind.
  */
-export function extractJson<T>(text: string, accept: (value: unknown) => value is T, depth = 0): T | null {
-  if (depth > MAX_DEPTH || text.length > MAX_TEXT) return null;
+export function extractJson<T>(text: string, accept: (value: unknown) => value is T): T | null {
+  const budget = { left: WORK_BUDGET };
+  return search(text, accept, 0, budget);
+}
+
+function search<T>(
+  text: string,
+  accept: (value: unknown) => value is T,
+  depth: number,
+  budget: { left: number },
+): T | null {
+  if (depth > MAX_DEPTH || text.length > MAX_TEXT || budget.left <= 0) return null;
   const tryValue = (value: unknown): T | null => {
     if (accept(value)) return value;
     // An envelope: the answer may be inside one of its strings.
     for (const inner of strings(value)) {
-      const found = extractJson(inner, accept, depth + 1);
+      const found = search(inner, accept, depth + 1, budget);
       if (found) return found;
     }
     return null;
   };
 
+  budget.left -= text.length;
   const whole = parse(text.trim());
-  if (whole !== undefined) {
-    const found = tryValue(whole);
-    if (found) return found;
-  }
+  // If the whole text is one JSON value, everything in it has now been looked at.
+  if (whole !== undefined) return tryValue(whole);
+
   let starts = 0;
   for (
     let i = text.indexOf('{');
-    i !== -1 && starts < MAX_STARTS;
+    i !== -1 && starts < MAX_STARTS && budget.left > 0;
     i = text.indexOf('{', i + 1), starts += 1
   ) {
     const end = matchingBrace(text, i);
-    if (end === -1) continue;
+    budget.left -= (end === -1 ? text.length : end) - i;
+    if (end === -1) break; // nothing after an unclosed brace can close either
     const value = parse(text.slice(i, end + 1));
     if (value === undefined) continue;
     const found = tryValue(value);

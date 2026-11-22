@@ -125,3 +125,57 @@ test('a prompt too long to be one argument is refused with advice, not passed to
   expect(why).toContain('{promptFile}');
   expect((await agent(show, {}, ['{promptFile}']).run({ prompt: 'x'.repeat(120_000) })).text).toBe('ran\n');
 });
+
+test("the timeout stops the agent's own children too, and returns promptly", async () => {
+  const marker = `rf-grandchild-${Date.now()}`;
+  const shell = new CommandAgent(
+    CommandAgentConfigSchema.parse({
+      kind: 'command',
+      command: ['sh', '-c', `sleep 30 & wait # ${marker}`],
+      timeoutMs: 300,
+    }),
+  );
+  const started = Date.now();
+  expect(await cause(shell.run({ prompt: 'x' }))).toContain('timed out');
+  expect(Date.now() - started).toBeLessThan(3000);
+  await new Promise((r) => setTimeout(r, 200));
+  const { execSync } = await import('node:child_process');
+  const alive = execSync(`ps -eo args | grep -c "[s]leep 30" || true`).toString().trim();
+  expect(alive).toBe('0');
+});
+
+test('an agent that floods output is stopped, not left running', async () => {
+  const flood = new CommandAgent(
+    CommandAgentConfigSchema.parse({
+      kind: 'command',
+      command: ['sh', '-c', 'yes'],
+      maxOutputBytes: 50_000,
+      timeoutMs: 5000,
+    }),
+  );
+  expect(await cause(flood.run({ prompt: 'x' }))).toContain('more output than');
+  await new Promise((r) => setTimeout(r, 200));
+  const { execSync } = await import('node:child_process');
+  expect(execSync(`ps -eo comm | grep -c "^yes$" || true`).toString().trim()).toBe('0');
+});
+
+test('a prompt with a NUL byte cannot crash the start: it is an ordinary failure or is cleaned', async () => {
+  const show = 'console.log(process.argv.slice(1).join("|").length)';
+  const result = await agent(show, {}, ['-p', '{prompt}'])
+    .run({ prompt: 'a\u0000b' })
+    .catch((e: unknown) => e);
+  if (result instanceof Error) expect(result).toBeInstanceOf(PortUnavailableError);
+  else expect(result.text).toBe('5\n');
+});
+
+test('an agent that leaves an unreadable folder behind still gets its answer through', async () => {
+  const messy =
+    "require('fs').mkdirSync('a/b',{recursive:true});require('fs').chmodSync('a',0);console.log('answer')";
+  expect((await agent(messy).run({ prompt: 'x' })).text).toBe('answer\n');
+});
+
+test('the output limit cannot be set beyond what an answer is read from', () => {
+  expect(() =>
+    CommandAgentConfigSchema.parse({ kind: 'command', command: ['agy'], maxOutputBytes: 3_000_000 }),
+  ).toThrow();
+});

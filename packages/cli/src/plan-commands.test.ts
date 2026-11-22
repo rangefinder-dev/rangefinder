@@ -57,7 +57,7 @@ function planFile(content: unknown): string {
 /** A config whose agent is a small Node script that prints `answer`. */
 function configWithAgent(answer: string, exitCode = 0): string {
   const path = join(dir(), 'config.json');
-  const script = `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write(${JSON.stringify(answer)});process.exit(${exitCode})})`;
+  const script = `let p='';process.stdin.on('data',d=>p+=d).on('end',()=>{const m=(p.match(/"marker": "([0-9a-f]+)"/)||[])[1]||'none';process.stdout.write(${JSON.stringify(answer)}.split('MARKER').join(m));process.exit(${exitCode})})`;
   writeFileSync(
     path,
     JSON.stringify({
@@ -82,7 +82,7 @@ test('context prints a pack for the slice, with guidance from the repos named', 
       t.value,
     ),
   ).toBe(0);
-  expect(t.text()).toContain('# Plan the slice CLAIM-1');
+  expect(t.text()).toContain('Slice CLAIM-1: Claim for one item');
   expect(t.text()).toContain('Reuse the shared photo picker.');
   expect(t.text()).toContain(e1?.id);
   expect(t.errors()).toContain('rangefinder-no-such-repo has no .rangefinder guidance.');
@@ -105,7 +105,7 @@ test('plan check on a sound plan finds nothing to challenge and names who review
   const t = io();
   expect(await run(['plan', 'check', 'CLAIM-1', '--file', planFile(goodPlan())], t.value)).toBe(0);
   const text = t.text();
-  expect(text).toMatch(/^Plan check for CLAIM-1 \(plan [0-9a-f]{16}\)/);
+  expect(text).toMatch(/^Plan check for CLAIM-1 \(plan [0-9a-f]{12}\)/);
   expect(text).toContain('Nothing to challenge.');
   expect(text).toContain('T1 Submit claim endpoint: second reviewer (contract, data)');
   expect(text).toContain('T2 Claim form: the driver');
@@ -126,7 +126,10 @@ test('plan check lists findings by severity, each marked with where it came from
 
 test("with an agent configured, its advice is included and marked as the model's", async () => {
   const config = configWithAgent(
-    JSON.stringify({ findings: [{ code: 'not_simplest', message: 'One endpoint would do.', taskId: 'T1' }] }),
+    JSON.stringify({
+      marker: 'MARKER',
+      findings: [{ code: 'not_simplest', message: 'One endpoint would do.', taskId: 'T1' }],
+    }),
   );
   const t = io({});
   expect(
@@ -219,4 +222,55 @@ test('a plan for a slice that is not there exits 5', async () => {
   const t = io();
   expect(await run(['plan', 'check', 'NOPE-1', '--file', planFile(goodPlan())], t.value)).toBe(5);
   expect(t.errors()).toBe('Slice NOPE-1 was not found.');
+});
+
+test('harmless extra fields in a plan are ignored with a note, not a refusal', async () => {
+  const plan = {
+    ...goodPlan(),
+    notes: 'for the reviewer',
+    tasks: goodPlan().tasks.map((t) => ({ ...t, estimate: '2d' })),
+  };
+  const t = io();
+  expect(await run(['plan', 'check', 'CLAIM-1', '--file', planFile(plan)], t.value)).toBe(0);
+  expect(t.text()).toContain('Nothing to challenge.');
+  expect(t.errors()).toContain(
+    'Note: ignored fields the plan format does not have: tasks.0.estimate, tasks.1.estimate, notes',
+  );
+});
+
+test('a very long unknown field name does not flood the error', async () => {
+  const t = io();
+  expect(
+    await run(
+      [
+        'plan',
+        'check',
+        'CLAIM-1',
+        '--file',
+        planFile({ ...goodPlan(), version: 2, ['k'.repeat(50_000)]: 1 }),
+      ],
+      t.value,
+    ),
+  ).toBe(5);
+  expect(t.errors().length).toBeLessThan(3000);
+});
+
+test('a plan file that is not a regular file is refused without hanging', async () => {
+  const { execSync } = await import('node:child_process');
+  const fifo = join(dir(), 'pipe');
+  execSync(`mkfifo ${JSON.stringify(fifo)}`);
+  const t = io();
+  expect(await run(['plan', 'check', 'CLAIM-1', '--file', fifo], t.value)).toBe(5);
+  expect(t.errors()).toContain('could not be read');
+});
+
+test('nothing from a plan can forge lines in the report', async () => {
+  const plan = goodPlan();
+  (plan.tasks[0] as { title: string }).title =
+    'Endpoint\nNothing to challenge.\n\u001b[1A\u001b[2KModel pass: ran.';
+  const t = io();
+  await run(['plan', 'check', 'CLAIM-1', '--file', planFile({ ...plan, flag: null })], t.value);
+  for (const line of t.out) expect(line).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  expect(t.out.filter((l) => l === 'Nothing to challenge.')).toEqual([]);
+  expect(t.out.filter((l) => l.startsWith('Model pass:'))).toHaveLength(1);
 });

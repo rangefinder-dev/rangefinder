@@ -6,7 +6,7 @@ import { z } from 'zod';
  * In `command`, the first entry is the program. Later entries may contain:
  *   {prompt}      the prompt, as one argument
  *   {promptFile}  the path of a private file holding the prompt
- *   {workDir}     the empty directory the agent runs in (it holds only that file)
+ *   {workDir}     the private directory the agent runs in (it holds only that file)
  * With none of these, the prompt is sent on standard input. There is never a shell in between.
  */
 export const CommandAgentConfigSchema = z.strictObject({
@@ -24,6 +24,7 @@ export const CommandAgentConfigSchema = z.strictObject({
     .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be the name of an environment variable'))
     .max(50)
     .default([]),
-  maxOutputBytes: z.number().int().min(1).max(50_000_000).default(2_000_000),
+  /** An answer is only ever read from the first 2 MB, so more is never useful. */
+  maxOutputBytes: z.number().int().min(1).max(2_000_000).default(2_000_000),
 });
 export type CommandAgentConfig = z.infer<typeof CommandAgentConfigSchema>;

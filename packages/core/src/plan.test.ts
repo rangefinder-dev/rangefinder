@@ -65,7 +65,7 @@ test('the hash is stable under key order and changes with content', () => {
   const a = PlanSchema.parse(validPlan());
   const reordered = PlanSchema.parse(Object.fromEntries(Object.entries(validPlan()).reverse()));
   const b = PlanSchema.parse({ ...validPlan(), approach: 'Something else.' });
-  expect(planHash(a)).toMatch(/^[0-9a-f]{16}$/);
+  expect(planHash(a)).toMatch(/^[0-9a-f]{64}$/);
   expect(planHash(reordered)).toBe(planHash(a));
   expect(planHash(b)).not.toBe(planHash(a));
 });
