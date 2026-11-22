@@ -14,6 +14,7 @@ import type {
 } from '@rangefinder-dev/core';
 import { isPullNumber, isRepo, PortUnavailableError } from '@rangefinder-dev/ports';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
@@ -37,6 +38,9 @@ import {
   runReviewPage,
 } from './reviews.js';
 import { listSliceSummaries, listTeams } from './slices.js';
+
+/** The largest thing sent is a pasted plan; this leaves room for one and no more. */
+const MAX_BODY_BYTES = 1_000_000;
 
 const RunRequestSchema = z.strictObject({ model: z.boolean() });
 
@@ -124,6 +128,15 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     c.set('user', user);
     await next();
   });
+
+  // Nothing this API takes is large. A body past this is refused before it is read.
+  app.use(
+    '/api/*',
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: (c) => c.json<ErrorResponse>({ error: 'too_large' }, 413),
+    }),
+  );
 
   app.get('/api/me', (c) => c.json<MeResponse>({ user: c.get('user'), modules: config.modules }));
 

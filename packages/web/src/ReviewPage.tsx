@@ -13,7 +13,7 @@ const DecisionSchema = z.object({
 const FindingSchema = z.object({
   fingerprint: z.string(),
   id: z.string(),
-  risk: z.enum(['high', 'medium', 'low', 'nit']),
+  risk: z.enum(['high', 'medium', 'low', 'design', 'nit']),
   lens: z.string(),
   file: z.string().nullable(),
   lines: z.object({ start: z.number(), end: z.number() }).nullable(),
@@ -34,6 +34,8 @@ const ReviewPageSchema = z.object({
   }),
   /** False when no agent is configured: a run then gives the rule-based part only. */
   canRunModel: z.boolean(),
+  /** What a run just done had to say for itself. */
+  notices: z.array(z.string()).default([]),
   review: z
     .object({
       /** False when the pull request has had commits since the review was left. */
@@ -72,11 +74,12 @@ async function call(path: string, body?: unknown): Promise<ReviewPageData> {
   return parsed.data;
 }
 
-const RISK_ORDER: Finding['risk'][] = ['high', 'medium', 'low', 'nit'];
+const RISK_ORDER: Finding['risk'][] = ['high', 'medium', 'low', 'design', 'nit'];
 const RISK_LABEL: Record<Finding['risk'], string> = {
   high: 'High',
   medium: 'Medium',
   low: 'Low',
+  design: 'Design',
   nit: 'Nit',
 };
 
@@ -291,7 +294,15 @@ export function ReviewPage() {
         </p>
       )}
 
-      {!review?.upToDate && (
+      {data.notices.length > 0 && (
+        <ul className="notice">
+          {data.notices.map((notice) => (
+            <li key={notice}>{notice}</li>
+          ))}
+        </ul>
+      )}
+
+      {(!review?.upToDate || review.modelPass !== 'ran') && (
         <p>
           <button type="button" className="button" disabled={running} onClick={() => run(data.canRunModel)}>
             {runLabel}

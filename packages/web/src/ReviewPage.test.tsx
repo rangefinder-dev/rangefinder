@@ -218,6 +218,44 @@ describe('the review screen', () => {
     expect(screen.getByText('Nothing to decide.')).toBeVisible();
   });
 
+  it('shows a design finding like any other', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        page(
+          {},
+          { findings: [finding({ risk: 'design', id: 'D1', title: 'Two modules now know the queue' })] },
+        ),
+      ),
+    );
+    expect(
+      await screen.findByRole('heading', { level: 3, name: /Design.*Two modules now know the queue/ }),
+    ).toBeVisible();
+  });
+
+  it('offers another run when the model did not answer, even though the pull request has not changed', async () => {
+    start(() => jsonResponse(200, page({}, { modelPass: 'failed', findings: [] })));
+    expect(await screen.findByRole('button', { name: 'Run the review again' })).toBeVisible();
+  });
+
+  it('shows what a run had to say for itself', async () => {
+    start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(
+            200,
+            page(
+              {
+                notices: ['The model did not answer, so the findings and decisions already there were kept.'],
+              },
+              { upToDate: false },
+            ),
+          )
+        : jsonResponse(200, page({}, { upToDate: false })),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Run the review again' }));
+    expect(await screen.findByText(/findings and decisions already there were kept/)).toBeVisible();
+  });
+
   it('says the module is off, or the pull request unknown, in words', async () => {
     start(() => jsonResponse(404, { error: 'not_found' }));
     expect(await screen.findByText('Review is not switched on for this deployment.')).toBeVisible();
