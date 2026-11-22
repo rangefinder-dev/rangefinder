@@ -2,4 +2,5 @@ export * from './agent.js';
 export * from './clock.js';
 export * from './errors.js';
 export * from './identity.js';
+export * from './notifier.js';
 export * from './tracker.js';

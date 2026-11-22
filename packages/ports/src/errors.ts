@@ -1,4 +1,4 @@
-export type PortName = 'tracker' | 'agent';
+export type PortName = 'tracker' | 'agent' | 'notifier';
 
 /** A system behind a port could not be reached or answered with a failure. */
 export class PortUnavailableError extends Error {
