@@ -214,3 +214,14 @@ test('the public address must be an https origin, and nothing else', () => {
     expect(() => withUrl(bad)).toThrow(/publicUrl/);
   }
 });
+
+test('the default team must be a team name: not "*", and with no stray spaces', () => {
+  for (const bad of ['*', ' Claims ', 'a\nb']) {
+    expect(() => RangefinderConfigSchema.parse({ ...loadConfig(DEMO), defaultTeam: bad })).toThrow(
+      /defaultTeam/,
+    );
+  }
+  expect(RangefinderConfigSchema.parse({ ...loadConfig(DEMO), defaultTeam: 'Claims' }).defaultTeam).toBe(
+    'Claims',
+  );
+});

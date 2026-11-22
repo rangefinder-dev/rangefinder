@@ -1,10 +1,7 @@
-import type { RangefinderConfig } from './config.js';
+import { type RangefinderConfig, TEAM_NAME } from './config.js';
 
 /** Asked for in place of a team name, it means every team. No team can be called this. */
 export const ALL_TEAMS = '*';
-
-/** A team name as a person could have typed it: one bounded line. */
-const TEAM = /^[^\p{Cc}]{1,200}$/u;
 
 export class BadTeamError extends Error {
   constructor() {
@@ -24,6 +21,6 @@ export function chooseTeam(
 ): string | null {
   if (asked === undefined) return config.defaultTeam;
   if (asked === ALL_TEAMS) return null;
-  if (!TEAM.test(asked) || asked.trim() !== asked) throw new BadTeamError();
+  if (!TEAM_NAME.test(asked) || asked.trim() !== asked) throw new BadTeamError();
   return asked;
 }

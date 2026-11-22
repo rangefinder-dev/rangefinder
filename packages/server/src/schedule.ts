@@ -28,8 +28,13 @@ function boardCard(board: BoardResponse, publicUrl: string | undefined): Notifie
   const sliceUrl = (key: string) =>
     publicUrl ? { url: `${publicUrl}/slices/${encodeURIComponent(key)}` } : {};
   const sections: NotifierCard['sections'] = [];
-  const add = (title: string, items: NotifierCard['sections'][number]['items']) => {
-    if (items.length > 0) sections.push({ title, items: items.slice(0, maxItems) });
+  /** A section holds only so many lines. What does not fit is counted in the last one, never just dropped. */
+  const add = (title: string, items: NotifierCard['sections'][number]['items'], more = 0) => {
+    if (items.length === 0) return;
+    const fits = items.length <= maxItems && more === 0;
+    const shown = fits ? items : items.slice(0, maxItems - 1);
+    const left = items.length - shown.length + more;
+    sections.push({ title, items: fits ? shown : [...shown, { text: `and ${left} more` }] });
   };
   add(
     'Start nothing new',
@@ -48,6 +53,7 @@ function boardCard(board: BoardResponse, publicUrl: string | undefined): Notifie
         ...sliceUrl(slice.key),
       };
     }),
+    summary.blockedMore,
   );
   add(
     'Nearly done: finish these first',

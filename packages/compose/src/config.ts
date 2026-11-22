@@ -12,6 +12,12 @@ import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
 
 /** Start-up configuration. Unknown keys are rejected so a typo never becomes a silent default. */
+/** A team name as a person could have typed it: one bounded line. */
+export const TEAM_NAME = /^[^\p{Cc}]{1,200}$/u;
+/** Kept in step with `chooseTeam`: what a person may ask for is what a config may name. */
+const isTeamName = (value: string): boolean =>
+  TEAM_NAME.test(value) && value.trim() === value && value !== '*';
+
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 export type Day = (typeof DAYS)[number];
 
@@ -110,7 +116,11 @@ export const RangefinderConfigSchema = z
      * The team shown when a person has not chosen one. A team is a way of looking, not a wall: anyone
      * signed in can choose another team, or all of them. Leave it out, or null, to show every team.
      */
-    defaultTeam: z.string().min(1).max(200).nullable().default(null),
+    defaultTeam: z
+      .string()
+      .refine(isTeamName, 'must be a team name: one line, no spaces at either end, and not "*"')
+      .nullable()
+      .default(null),
     /** Demo mode: sample data, and local identity allowed on any host. Never set this for real use. */
     demo: z.boolean().default(false),
   })
@@ -162,7 +172,7 @@ export class ConfigError extends Error {
 }
 
 /** A config file is small. Anything larger is a mistake, or something else entirely. */
-const MAX_CONFIG_BYTES = 1_000_000;
+const MAX_CONFIG_BYTES = 64_000;
 
 /** YAML as plain data only: one document, the YAML 1.2 core types, no custom tags, few aliases. */
 function parseYaml(text: string, path: string): unknown {

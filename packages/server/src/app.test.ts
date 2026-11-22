@@ -545,3 +545,39 @@ test('source control being down costs the evidence, not the board, and the board
     { code: 'evidence_unavailable', message: expect.stringMatching(/source control could not be reached/i) },
   ]);
 });
+
+test('a repo with more pull requests than were searched is not judged: an older open one could be out of sight', async () => {
+  const deps = demoDeps();
+  const real = deps.sourceControl as InMemorySourceControl;
+  deps.sourceControl = Object.assign(Object.create(real), {
+    findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
+      const found = await real.findPullRequests(repo, query);
+      if (found && repo === 'insurer/ios-app') {
+        for (const match of found.matches) match.pullRequest.state = 'merged';
+        found.truncated = true;
+      }
+      return found;
+    },
+  });
+  const board = await boardOf(deps);
+  expect(board.summary.statusDisagrees).toEqual([]);
+  expect(board.problems.map((p) => p.message).join(' ')).toMatch(
+    /insurer\/ios-app.*more pull requests than were searched/,
+  );
+});
+
+test('a repo source control may not read is named, not silently passed over', async () => {
+  const deps = demoDeps();
+  const real = deps.sourceControl as InMemorySourceControl;
+  deps.sourceControl = Object.assign(Object.create(real), {
+    findPullRequests: async (repo: string, query: { mentions: readonly string[] }) =>
+      repo === 'insurer/ios-app' ? null : real.findPullRequests(repo, query),
+  });
+  const board = await boardOf(deps);
+  expect(board.problems).toEqual([
+    {
+      code: 'evidence_unavailable',
+      message: expect.stringMatching(/insurer\/ios-app is not a repo Rangefinder is set up to read/),
+    },
+  ]);
+});

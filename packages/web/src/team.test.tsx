@@ -72,6 +72,20 @@ describe('choosing a team', () => {
     expect(screen.queryByRole('combobox', { name: 'Team' })).not.toBeInTheDocument();
   });
 
+  it('lets go of a remembered team when there are no teams to choose between, so the list is never stuck', async () => {
+    localStorage.setItem('rangefinder.team', 'sales');
+    const { sliceCalls } = start({ teams: [], defaultTeam: null });
+    await waitFor(() => expect(sliceCalls().at(-1)).toBe('/api/slices'));
+    expect(localStorage.getItem('rangefinder.team')).toBeNull();
+  });
+
+  it('ignores a remembered value that could not be a team name', async () => {
+    localStorage.setItem('rangefinder.team', 'Claims ');
+    const { sliceCalls } = start({ teams: ['claims'], defaultTeam: null });
+    await screen.findByRole('combobox', { name: 'Team' });
+    expect(sliceCalls().every((u) => u === '/api/slices')).toBe(true);
+  });
+
   it('works where the browser will not keep anything', async () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('denied');

@@ -241,3 +241,23 @@ describe('the message that is posted', () => {
     expect(urls.every((u) => u?.startsWith('https://rangefinder.example/slices/'))).toBe(true);
   });
 });
+
+test('a card that cannot hold every item says how many it left out', async () => {
+  const deps = compose(loadConfig(DEMO));
+  const board = await buildBoard(deps, null);
+  const stuck = Array.from({ length: 14 }, (_, i) => ({
+    key: `S-${i + 1}`,
+    title: `Slice ${i + 1}`,
+    stage: 'in-build' as const,
+    daysSinceUpdate: 9,
+  }));
+  const card = boardMessage(
+    { ...board, summary: { ...board.summary, stuck, blockedMore: 4 } },
+    deps.config,
+  ).card;
+  const section = card?.sections.find((s) => s.title.startsWith('Not updated'));
+  expect(section?.items).toHaveLength(10);
+  expect(section?.items.at(-1)?.text).toBe('and 5 more');
+  expect(card?.sections.find((s) => s.title === 'Blocked')?.items.at(-1)?.text).toBe('and 4 more');
+  expect(() => NotifierCardSchema.parse(card)).not.toThrow();
+});

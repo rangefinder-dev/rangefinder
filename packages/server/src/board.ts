@@ -15,6 +15,7 @@ export type BoardResponse = z.infer<typeof BoardResponseSchema>;
 /** A board whose tasks sit in more repos than this is searched in part, and says so. */
 const MAX_REPOS = 10;
 const AT_A_TIME = 3;
+const MAX_KEYS_PER_REPO = 200;
 
 type Merged = Map<string, Array<{ repo: string; number: number }>>;
 
@@ -40,22 +41,39 @@ async function mergedWork(
     });
     repos.length = MAX_REPOS;
   }
+  const note = (message: string) => notes.push({ code: 'evidence_unavailable', message });
+  const keysIn = (repo: string): string[] => {
+    const keys = open.filter((task) => task.repo === repo).map((task) => task.key);
+    if (keys.length > MAX_KEYS_PER_REPO) {
+      note(
+        `${repo} has ${keys.length} tasks in progress; only ${MAX_KEYS_PER_REPO} were checked against pull requests.`,
+      );
+    }
+    return keys.slice(0, MAX_KEYS_PER_REPO);
+  };
   const all = new Map<string, Array<{ repo: string; number: number; merged: boolean }>>();
   try {
     for (let i = 0; i < repos.length; i += AT_A_TIME) {
       const batch = repos.slice(i, i + AT_A_TIME);
       const found = await Promise.all(
-        batch.map((repo) =>
-          sourceControl.findPullRequests(repo, {
-            mentions: open
-              .filter((task) => task.repo === repo)
-              .map((task) => task.key)
-              .slice(0, 200),
-          }),
-        ),
+        batch.map((repo) => sourceControl.findPullRequests(repo, { mentions: keysIn(repo) })),
       );
-      for (const list of found) {
-        for (const { pullRequest, mentions } of list?.matches ?? []) {
+      found.forEach((list, index) => {
+        const repo = batch[index] as string;
+        if (list === null) {
+          note(
+            `${repo} is not a repo Rangefinder is set up to read, so its tasks were not checked against pull requests.`,
+          );
+          return;
+        }
+        if (list.truncated) {
+          // An older pull request that is still open could be out of sight, and "all merged" would be wrong.
+          note(
+            `${repo} has more pull requests than were searched, so its tasks were not checked against them.`,
+          );
+          return;
+        }
+        for (const { pullRequest, mentions } of list.matches) {
           // A pull request closed without merging is not evidence either way: it is left out.
           if (pullRequest.state === 'closed') continue;
           for (const key of mentions) {
@@ -68,7 +86,7 @@ async function mergedWork(
             all.set(key, held);
           }
         }
-      }
+      });
     }
   } catch (error) {
     if (!(error instanceof PortUnavailableError)) throw error;
