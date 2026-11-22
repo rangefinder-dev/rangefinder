@@ -34,7 +34,7 @@ test('healthz reports the version it was built as, so a deploy can be confirmed'
 test('me returns the local user and modules', async () => {
   const body = MeResponseSchema.parse(await (await createApp(demoDeps()).request('/api/me')).json());
   expect(body.user.name).toBe('Demo User');
-  expect(body.modules).toEqual({ plan: false, review: false, boardSummary: true });
+  expect(body.modules).toEqual({ plan: false, review: true, boardSummary: true });
 });
 
 test('slices excludes released and carries progress and feature', async () => {

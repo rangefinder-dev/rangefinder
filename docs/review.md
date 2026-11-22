@@ -60,7 +60,28 @@ A diff, a description and a ticket are all text someone else wrote, and may cont
 - No real agent has been run through this yet. The model part is tested with stand-in answers, so the quality of real findings is unknown until the first trial run.
 - Inline comment placement is tested against a stand-in for GitHub, not GitHub itself.
 
+## The review screen
+
+With `modules.review` on, each pull request listed on a slice's page has a **Review** link. The screen shows the findings most serious first, each with where it is, what is wrong and a suggested action, and asks for a decision on each one:
+
+- **Must fix:** the finding is marked "Must fix before merge" and counted. Nothing in the code host is blocked: your branch rules stay yours, and the person merging can see the count.
+- **Keep as a comment:** worth knowing, not worth holding the merge for.
+- **Dismiss:** needs a reason, which is kept and shown. A finding is never dismissed without one.
+
+There is no way to decide everything at once. A decision names who made it and can be taken back.
+
+If no review has been left on the pull request yet, or the pull request has moved on since, the screen offers to run it. A run from the screen is the same as `rangefinder review ... --publish`: it leaves the summary and inline comments on the pull request.
+
+### Where it is kept
+
+Rangefinder holds nothing itself. The findings and the decisions live in the one summary comment Rangefinder owns on the pull request: the decisions are listed there for anyone reading the pull request, and a hidden line in the same comment carries the record the screen reads back. So everyone sees the same state, and restarting or replacing Rangefinder loses nothing.
+
+- That record is believed only in a comment written by Rangefinder's own account. The same text pasted into a comment by anyone else is ignored.
+- When the review is run again, a decision is carried over to the same finding if it is still there (same lens, file and title). A decision whose finding has gone is listed under "Decided on an earlier version".
+- Two people deciding at the same moment: the later save wins for the whole record. Reload if someone else is working on the same pull request.
+- A review too long to fit its record in one comment is still left on the pull request, but cannot be decided on in the app; the run says so.
+
 ## Not built yet
 
-- A review screen in the web app, with block, comment or dismiss per finding and one publish.
+- The rule-based pre-scan on the review screen. The screen shows the model's findings and the decisions; the pre-scan is in the summary comment on the pull request.
 - The roll-up of findings across all of a slice's pull requests. The slice page lists the pull requests and their states today, not their findings.

@@ -291,7 +291,7 @@ export function ReviewPage() {
         </p>
       )}
 
-      {(!review || !review.upToDate) && (
+      {!review?.upToDate && (
         <p>
           <button type="button" className="button" disabled={running} onClick={() => run(data.canRunModel)}>
             {runLabel}
@@ -312,6 +312,10 @@ export function ReviewPage() {
       {review && (
         <>
           <Counts findings={findings} />
+          <p className="muted">
+            What the rules found (contracts touched, guards removed, tests that assert nothing, example
+            coverage) is in the summary comment on the pull request.
+          </p>
           <section aria-label="Findings">
             <h2>Findings, most serious first</h2>
             {findings.map((finding) => (

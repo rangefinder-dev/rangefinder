@@ -12,7 +12,6 @@ import {
   type GuidanceFile,
   type ReviewResult,
   renderInlineComments,
-  renderSummaryComment,
   reviewDiff,
 } from '@rangefinder-dev/review';
 
@@ -178,34 +177,20 @@ const SKIP_REASONS: Record<string, string> = {
   too_many: 'more than one review may carry',
 };
 
-/**
- * Leaves a review on its pull request: one summary comment, replaced on later runs, and the inline
- * findings. Comments only, ever. Returns what it did, as plain sentences.
- */
-export async function publishRun(deps: Deps, run: ReviewRun, actor: User): Promise<string[]> {
+/** Leaves the findings that name a line of the diff as inline comments. Returns what it did. */
+export async function publishInline(deps: Deps, run: ReviewRun, actor: User): Promise<string[]> {
   const { repo, number, pullRequest, result } = run;
   const sourceControl = deps.sourceControl;
   if (!sourceControl) throw new ConfigError('No source control is configured.');
-  const done: string[] = [];
-  const posted = await sourceControl.upsertSummaryComment(repo, number, {
-    marker: SUMMARY_MARKER,
-    body: renderSummaryComment(result),
-    actor,
-  });
-  if (!posted) throw new ReviewInputError(`Pull request ${repo}#${number} could not be commented on.`);
-  done.push(posted.created ? 'Left the summary comment.' : 'Replaced the earlier summary comment.');
   const comments = renderInlineComments(result).map(({ path, line, body }) => ({ path, line, body }));
-  if (comments.length === 0) {
-    done.push('Left 0 inline comments: no finding names a line of the diff.');
-    return done;
-  }
+  if (comments.length === 0) return ['Left 0 inline comments: no finding names a line of the diff.'];
   const review = await sourceControl.publishReview(repo, number, {
     headSha: pullRequest.headSha,
     comments,
     actor,
   });
   if (!review) throw new ReviewInputError(`Pull request ${repo}#${number} could not be commented on.`);
-  done.push(`Left ${review.posted} inline comment${review.posted === 1 ? '' : 's'}.`);
+  const done = [`Left ${review.posted} inline comment${review.posted === 1 ? '' : 's'}.`];
   const reasons = new Map<string, number>();
   for (const skipped of review.skipped) reasons.set(skipped.reason, (reasons.get(skipped.reason) ?? 0) + 1);
   for (const [reason, count] of reasons) {

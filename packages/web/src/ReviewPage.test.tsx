@@ -105,7 +105,7 @@ describe('the review screen', () => {
         ],
       },
     );
-    const { posts } = start((url, init) =>
+    const { posts } = start((_url, init) =>
       init?.method === 'POST' ? jsonResponse(200, decided) : jsonResponse(200, page()),
     );
     const card = (await screen.findByRole('heading', { level: 3, name: /never queued/ })).closest(
@@ -136,7 +136,7 @@ describe('the review screen', () => {
         ],
       },
     );
-    const { posts } = start((url, init) =>
+    const { posts } = start((_url, init) =>
       init?.method === 'POST' ? jsonResponse(200, dismissed) : jsonResponse(200, page()),
     );
     const card = (await screen.findByRole('heading', { level: 3, name: /never queued/ })).closest(
@@ -168,7 +168,7 @@ describe('the review screen', () => {
         ],
       },
     );
-    const { posts } = start((url, init) =>
+    const { posts } = start((_url, init) =>
       init?.method === 'POST'
         ? jsonResponse(200, page({}, { findings: [finding()] }))
         : jsonResponse(200, decided),
@@ -181,7 +181,7 @@ describe('the review screen', () => {
   });
 
   it('says when a decision could not be saved, and changes nothing', async () => {
-    start((url, init) =>
+    start((_url, init) =>
       init?.method === 'POST'
         ? jsonResponse(502, { error: 'source-control_unavailable' })
         : jsonResponse(200, page()),
@@ -196,7 +196,7 @@ describe('the review screen', () => {
 
   it('offers to run the review when none has been left on the pull request', async () => {
     let ran = false;
-    const { posts } = start((url, init) => {
+    const { posts } = start((_url, init) => {
       if (init?.method === 'POST') ran = true;
       return jsonResponse(200, ran ? page() : page({}, null));
     });

@@ -146,6 +146,13 @@ export const RangefinderConfigSchema = z
         message: 'a scheduled summary needs modules.boardSummary switched on',
       });
     }
+    if (config.modules.review && config.sourceControl.kind === 'none') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['modules', 'review'],
+        message: 'the review module needs source control: set "sourceControl"',
+      });
+    }
     if (config.defaultTeam && config.tracker.kind === 'none') {
       ctx.addIssue({
         code: 'custom',

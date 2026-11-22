@@ -44,6 +44,10 @@ export function errorMessage(error: ApiError): string {
   if (error.status === 0) return 'Rangefinder could not be reached';
   if (error.code === 'tracker_unavailable') return 'The tracker could not be reached';
   if (error.code === 'source-control_unavailable') return 'Source control could not be reached';
+  if (error.code === 'agent_unavailable') return 'The agent that runs the model could not be reached';
+  if (error.code === 'pull_request_not_found') return 'That pull request was not found';
+  if (error.code === 'no_review') return 'There is no review on the pull request to decide on: run it first';
+  if (error.code === 'finding_not_found') return 'That finding is no longer in the review: reload the page';
   return 'Something went wrong';
 }
 

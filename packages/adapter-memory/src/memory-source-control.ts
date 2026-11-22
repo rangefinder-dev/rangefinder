@@ -134,6 +134,22 @@ export class InMemorySourceControl implements SourceControl {
     this.#failNext = true;
   }
 
+  /** For tests: a comment in the conversation by someone else, with any body at all. */
+  addIssueComment(repo: string, number: number, comment: { author: string; body: string }): void {
+    this.#pull(repo, number)?.issueComments.push({
+      id: this.#id(),
+      author: comment.author,
+      body: comment.body,
+      createdAt: this.#now().toISOString(),
+    });
+  }
+
+  /** For tests: the pull request gains a commit, so its head is no longer the one a review saw. */
+  pushCommit(repo: string, number: number): void {
+    const pr = this.#pull(repo, number);
+    if (pr) pr.headSha = pr.headSha.replace(/^./, (c) => (c === 'f' ? '0' : 'f'));
+  }
+
   /** Every review written so far, so a test can see that none of them approves. */
   publishedReviews(): RecordedReview[] {
     return structuredClone(this.#reviews);

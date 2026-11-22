@@ -16,17 +16,17 @@ Rangefinder points things out. It never moves a ticket, approves, blocks or merg
 
 ## What is where
 
-| You want to                                      | In the web app             | On the command line                               |
-| :----------------------------------------------- | :------------------------- | :------------------------------------------------ |
-| See the slices in flight                         | **Slices** (the home page) | `rangefinder slices`                              |
-| Read one slice, its tasks and pull requests      | Click a slice              |                                                   |
-| Walk the board at stand-up                       | **Walk the board**         | `rangefinder board`                               |
-| Post the morning summary to chat                 |                            | `rangefinder board --send`                        |
-| Get what to hand your agent for a plan           |                            | `rangefinder context <slice>`                     |
-| Check the plan that came back                    |                            | `rangefinder plan check <slice> --file F`         |
-| Create the plan's tasks, recording your approval |                            | `rangefinder plan tasks <slice> --file F --apply` |
-| Review a pull request                            |                            | `rangefinder review owner/name#123`               |
-| Leave that review on the pull request            |                            | add `--publish`                                   |
+| You want to                                      | In the web app                                | On the command line                               |
+| :----------------------------------------------- | :-------------------------------------------- | :------------------------------------------------ |
+| See the slices in flight                         | **Slices** (the home page)                    | `rangefinder slices`                              |
+| Read one slice, its tasks and pull requests      | Click a slice                                 |                                                   |
+| Walk the board at stand-up                       | **Walk the board**                            | `rangefinder board`                               |
+| Post the morning summary to chat                 |                                               | `rangefinder board --send`                        |
+| Get what to hand your agent for a plan           |                                               | `rangefinder context <slice>`                     |
+| Check the plan that came back                    |                                               | `rangefinder plan check <slice> --file F`         |
+| Create the plan's tasks, recording your approval |                                               | `rangefinder plan tasks <slice> --file F --apply` |
+| Review a pull request                            | **Review** beside a pull request on its slice | `rangefinder review owner/name#123`               |
+| Leave that review on the pull request            |                                               | add `--publish`                                   |
 
 Every command takes `--config <file>` (or reads `RANGEFINDER_CONFIG`) and `--json` where it prints a report. With no config, every command except `serve` uses the sample data, so you can try each one safely.
 
@@ -107,7 +107,7 @@ To put the review where the reviewers are:
 rangefinder review insurer/claims-service#42 --publish
 ```
 
-That leaves one summary comment (replaced, not repeated, on later runs) and one inline comment per finding. It is always a comment, never an approval or a request for changes. The named reviewers then read the risky parts, not every line. Details: [review.md](review.md). To run it on every pull request automatically, see [the example workflow](examples/review-workflow.yml).
+That leaves one summary comment (replaced, not repeated, on later runs) and one inline comment per finding. It is always a comment, never an approval or a request for changes. The named reviewers then read the risky parts, not every line. In the web app, the **Review** link beside the pull request on its slice's page opens the findings, where each reviewer decides on each one: must fix, keep as a comment, or dismiss with a reason. Those decisions are kept on the pull request itself. Details: [review.md](review.md). To run it on every pull request automatically, see [the example workflow](examples/review-workflow.yml).
 
 ### 6. See the slice come together
 

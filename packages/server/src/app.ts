@@ -11,12 +11,25 @@ import type {
   TeamsResponse,
   User,
 } from '@rangefinder-dev/core';
-import { PortUnavailableError } from '@rangefinder-dev/ports';
+import { isPullNumber, isRepo, PortUnavailableError } from '@rangefinder-dev/ports';
 import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
+import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
 import { listSlicePullRequests } from './pull-requests.js';
+import { ReviewInputError } from './review-run.js';
+import {
+  DecisionRequestSchema,
+  decideOnFinding,
+  type ReviewPageResponse,
+  ReviewRequestError,
+  type ReviewTarget,
+  readReviewPage,
+  runReviewPage,
+} from './reviews.js';
 import { listSliceSummaries, listTeams } from './slices.js';
+
+const RunRequestSchema = z.strictObject({ model: z.boolean() });
 
 export interface AppOptions {
   /** Directory holding the built web app. When absent, only the API is served. */
@@ -38,6 +51,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.onError((error, c) => {
     // A team name that could not be one is the caller's mistake, not a fault to log.
     if (error instanceof BadTeamError) return c.json<ErrorResponse>({ error: 'bad_team' }, 400);
+    // What was asked for cannot be done as asked: also the caller's, and said in a word the app can show.
+    if (error instanceof ReviewRequestError)
+      return c.json<ErrorResponse>({ error: error.code }, error.status);
+    if (error instanceof ReviewInputError)
+      return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
     // The response says nothing about why; the log is where an operator finds out.
     logError(error);
     if (error instanceof PortUnavailableError) {
@@ -132,6 +150,58 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // A module that is switched off is simply not there.
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<BoardResponse>(await buildBoard(deps, chooseTeam(config, c.req.query('team'))));
+  });
+
+  // --- reviews: everything is read from, and written to, the pull request itself ---
+
+  /** The pull request an address names, or null when it is not one. */
+  const reviewTarget = (owner: string, name: string, digits: string): ReviewTarget | null => {
+    const repo = `${owner}/${name}`;
+    const number = /^[0-9]{1,10}$/.test(digits) ? Number(digits) : 0;
+    return isRepo(repo) && isPullNumber(number) ? { repo, number } : null;
+  };
+  /** A write must be JSON sent as JSON: a form posted from another site cannot say it is, so it is refused. */
+  const jsonBody = async (c: {
+    req: { header(name: string): string | undefined; json(): Promise<unknown> };
+  }) => {
+    if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) return { status: 415 as const };
+    try {
+      return { status: 200 as const, body: await c.req.json() };
+    } catch {
+      return { status: 400 as const };
+    }
+  };
+
+  app.all('/api/reviews/*', async (c, next) => {
+    // A module that is switched off is simply not there.
+    if (!config.modules.review) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    await next();
+  });
+
+  app.get('/api/reviews/:owner/:repo/:number', async (c) => {
+    const target = reviewTarget(c.req.param('owner'), c.req.param('repo'), c.req.param('number'));
+    if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
+    return c.json<ReviewPageResponse>(await readReviewPage(deps, target));
+  });
+
+  app.post('/api/reviews/:owner/:repo/:number/run', async (c) => {
+    const target = reviewTarget(c.req.param('owner'), c.req.param('repo'), c.req.param('number'));
+    if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = RunRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<ReviewPageResponse>(await runReviewPage(deps, target, request.data, c.get('user')));
+  });
+
+  app.post('/api/reviews/:owner/:repo/:number/decisions', async (c) => {
+    const target = reviewTarget(c.req.param('owner'), c.req.param('repo'), c.req.param('number'));
+    if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = DecisionRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<ReviewPageResponse>(await decideOnFinding(deps, target, request.data, c.get('user')));
   });
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));
