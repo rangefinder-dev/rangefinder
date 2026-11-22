@@ -147,3 +147,17 @@ test('without a static directory, the root path says so plainly', async () => {
   const res = await createApp(demoDeps()).request('/');
   expect(res.status).toBe(404);
 });
+
+test('every response carries defensive headers', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-web-'));
+  writeFileSync(join(dir, 'index.html'), '<div id="root"></div>');
+  const app = createApp(demoDeps(), { staticDir: dir });
+  for (const path of ['/', '/api/slices', '/healthz']) {
+    const res = await app.request(path);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(res.headers.get('content-security-policy')).toContain("default-src 'self'");
+    expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+  }
+});

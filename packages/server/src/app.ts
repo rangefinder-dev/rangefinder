@@ -11,6 +11,7 @@ import type {
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { Hono } from 'hono';
+import { secureHeaders } from 'hono/secure-headers';
 import { listSliceSummaries } from './slices.js';
 
 export interface AppOptions {
@@ -33,6 +34,22 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     logError(error);
     return c.json<ErrorResponse>({ error: 'internal' }, 500);
   });
+
+  // The app loads nothing from anywhere but itself, and may not be framed.
+  app.use(
+    '*',
+    secureHeaders({
+      contentSecurityPolicy: {
+        defaultSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+      xFrameOptions: 'DENY',
+      referrerPolicy: 'no-referrer',
+    }),
+  );
 
   app.get('/healthz', (c) => c.json({ status: 'ok' }));
 
