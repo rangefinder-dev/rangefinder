@@ -10,15 +10,15 @@ public keys as a JWKS over https. No proxy is named in the code: everything is c
 ```yaml
 identity:
   kind: trusted-proxy
-  header: cf-access-jwt-assertion        # lower-case; the header carrying the JWT
+  header: cf-access-jwt-assertion # lower-case; the header carrying the JWT
   jwksUrl: https://your-team.example/cdn-cgi/access/certs
   issuer: https://your-team.example
-  audience: your-application-audience    # a string or a list
+  audience: your-application-audience # a string or a list
   # Everything below is optional; the defaults are shown.
   algorithms: [ES256, RS256]
   claims: { id: sub, email: email, name: name }
-  allowedEmailDomains: [example.com]     # no default: unset means any email the proxy signs
-  clockToleranceSeconds: 30              # at most 300
+  allowedEmailDomains: [example.com] # no default: unset means any email the proxy signs
+  clockToleranceSeconds: 30 # at most 300
   jwksCacheSeconds: 600
   timeoutMs: 5000
 ```
