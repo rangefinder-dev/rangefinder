@@ -1,0 +1,360 @@
+import { useCallback, useId, useState } from 'react';
+import { useParams } from 'react-router';
+import { z } from 'zod';
+import { ApiError } from './api';
+import { errorMessage, LoadError, Loading, useLoad, usePageTitle } from './load';
+
+const DecisionSchema = z.object({
+  decision: z.enum(['must-fix', 'comment', 'dismissed']),
+  note: z.string(),
+  by: z.string(),
+  at: z.string(),
+});
+const FindingSchema = z.object({
+  fingerprint: z.string(),
+  id: z.string(),
+  risk: z.enum(['high', 'medium', 'low', 'design', 'nit']),
+  lens: z.string(),
+  file: z.string().nullable(),
+  lines: z.object({ start: z.number(), end: z.number() }).nullable(),
+  title: z.string(),
+  body: z.string(),
+  action: z.string(),
+  decision: DecisionSchema.nullable(),
+});
+/** What the server says about one pull request's review. Checked on arrival like every other response. */
+const ReviewPageSchema = z.object({
+  pullRequest: z.object({
+    repo: z.string(),
+    number: z.number(),
+    title: z.string(),
+    url: z.string().nullable(),
+    state: z.enum(['open', 'closed', 'merged']),
+    draft: z.boolean(),
+  }),
+  /** False when no agent is configured: a run then gives the rule-based part only. */
+  canRunModel: z.boolean(),
+  /** What a run just done had to say for itself. */
+  notices: z.array(z.string()).default([]),
+  review: z
+    .object({
+      /** False when the pull request has had commits since the review was left. */
+      upToDate: z.boolean(),
+      sliceKey: z.string().nullable(),
+      modelPass: z.enum(['ran', 'skipped', 'failed']),
+      findings: z.array(FindingSchema),
+      earlier: z.array(z.object({ title: z.string(), decision: DecisionSchema })),
+    })
+    .nullable(),
+});
+type ReviewPageData = z.infer<typeof ReviewPageSchema>;
+type Finding = z.infer<typeof FindingSchema>;
+type Decision = z.infer<typeof DecisionSchema>['decision'];
+
+async function call(path: string, body?: unknown): Promise<ReviewPageData> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      headers: {
+        accept: 'application/json',
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new ApiError(0, 'network');
+  }
+  const answer: unknown = await response.json().catch(() => undefined);
+  if (!response.ok) {
+    const code = (answer as { error?: unknown } | undefined)?.error;
+    throw new ApiError(response.status, typeof code === 'string' ? code : 'unknown');
+  }
+  const parsed = ReviewPageSchema.safeParse(answer);
+  if (!parsed.success) throw new ApiError(response.status, 'bad_response');
+  return parsed.data;
+}
+
+const RISK_ORDER: Finding['risk'][] = ['high', 'medium', 'low', 'design', 'nit'];
+const RISK_LABEL: Record<Finding['risk'], string> = {
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+  design: 'Design',
+  nit: 'Nit',
+};
+
+function where(finding: Finding): string | null {
+  if (!finding.file) return null;
+  if (!finding.lines) return finding.file;
+  const { start, end } = finding.lines;
+  return `${finding.file}:${start}${end > start ? `-${end}` : ''}`;
+}
+
+function decisionText(decision: z.infer<typeof DecisionSchema>): string {
+  if (decision.decision === 'must-fix') return `Must fix before merge, set by ${decision.by}`;
+  if (decision.decision === 'dismissed') return `Dismissed by ${decision.by}: ${decision.note}`;
+  return `Comment kept, by ${decision.by}${decision.note ? `: ${decision.note}` : ''}`;
+}
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+function FindingCard({
+  finding,
+  onDecide,
+}: {
+  finding: Finding;
+  onDecide: (decision: Decision | null, note: string) => Promise<void>;
+}) {
+  const [dismissing, setDismissing] = useState(false);
+  const [reason, setReason] = useState('');
+  const [missing, setMissing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const reasonId = useId();
+  const location = where(finding);
+
+  const decide = async (decision: Decision | null, note = '') => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await onDecide(decision, note);
+      setDismissing(false);
+      setReason('');
+    } catch (error) {
+      setFailure(error instanceof ApiError ? errorMessage(error) : 'Something went wrong');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <article className="finding">
+      <h3>
+        <span className="pill">{RISK_LABEL[finding.risk]}</span> {finding.title}
+      </h3>
+      <p className="muted">
+        <span>{finding.id}</span>, {finding.lens}
+        {location && (
+          <>
+            , <code>{location}</code>
+          </>
+        )}
+      </p>
+      {/* The words are a model's, about a diff anyone could have written: shown as text, never as markup. */}
+      <p className="finding-body">{finding.body}</p>
+      {finding.action && (
+        <p>
+          <strong>Suggested action:</strong> <span>{finding.action}</span>
+        </p>
+      )}
+
+      {finding.decision ? (
+        <p className="decision">
+          <strong>{decisionText(finding.decision)}</strong>{' '}
+          <button type="button" className="button" disabled={busy} onClick={() => decide(null)}>
+            Undo decision
+          </button>
+        </p>
+      ) : dismissing ? (
+        <form
+          className="decision"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (reason.trim() === '') {
+              setMissing(true);
+              return;
+            }
+            void decide('dismissed', reason.trim());
+          }}
+        >
+          <label htmlFor={reasonId}>Why this does not need fixing</label>
+          <textarea
+            id={reasonId}
+            value={reason}
+            maxLength={1000}
+            rows={2}
+            aria-invalid={missing}
+            onChange={(event) => {
+              setReason(event.target.value);
+              setMissing(false);
+            }}
+          />
+          {missing && <p className="field-error">Say why: a finding is never dismissed without a reason.</p>}
+          <button type="submit" className="button" disabled={busy}>
+            Dismiss with this reason
+          </button>{' '}
+          <button type="button" className="button" disabled={busy} onClick={() => setDismissing(false)}>
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <p className="decision">
+          <button type="button" className="button" disabled={busy} onClick={() => decide('must-fix')}>
+            Must fix
+          </button>{' '}
+          <button type="button" className="button" disabled={busy} onClick={() => decide('comment')}>
+            Keep as a comment
+          </button>{' '}
+          <button type="button" className="button" disabled={busy} onClick={() => setDismissing(true)}>
+            Dismiss
+          </button>
+        </p>
+      )}
+      {failure && (
+        <p role="alert" className="field-error">
+          {failure}
+        </p>
+      )}
+    </article>
+  );
+}
+
+function Counts({ findings }: { findings: Finding[] }) {
+  if (findings.length === 0) return <p className="headline">Nothing to decide.</p>;
+  const open = findings.filter((f) => f.decision === null).length;
+  const mustFix = findings.filter((f) => f.decision?.decision === 'must-fix').length;
+  return (
+    <p className="headline" aria-live="polite">
+      {plural(open, 'finding', 'findings')} to decide
+      {mustFix > 0 ? `, ${mustFix} must fix before merge` : ''}
+    </p>
+  );
+}
+
+export function ReviewPage() {
+  const { owner = '', repo = '', number = '' } = useParams();
+  const base = `/api/reviews/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(number)}`;
+  const load = useCallback(() => call(base), [base]);
+  const { state, retry } = useLoad(load);
+  const [fresh, setFresh] = useState<ReviewPageData | null>(null);
+  const [running, setRunning] = useState(false);
+  const [runFailure, setRunFailure] = useState<string | null>(null);
+  const data = fresh ?? (state.status === 'loaded' ? state.data : null);
+  usePageTitle(data ? `Review: ${data.pullRequest.title}` : 'Review');
+
+  const run = async (model: boolean) => {
+    setRunning(true);
+    setRunFailure(null);
+    try {
+      setFresh(await call(`${base}/run`, { model }));
+    } catch (error) {
+      setRunFailure(error instanceof ApiError ? errorMessage(error) : 'Something went wrong');
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  if (state.status === 'loading') return <Loading>Loading the review</Loading>;
+  if (state.status === 'failed' && !fresh) {
+    return state.error.status === 404 && state.error.code === 'not_found' ? (
+      <>
+        <h1>Review</h1>
+        <p className="muted">Review is not switched on for this deployment.</p>
+      </>
+    ) : (
+      <>
+        <h1>Review</h1>
+        <LoadError error={state.error} onRetry={retry} />
+      </>
+    );
+  }
+  if (!data) return null;
+
+  const { pullRequest, review } = data;
+  const name = `${pullRequest.repo} #${pullRequest.number}`;
+  const findings = review
+    ? [...review.findings].sort((a, b) => RISK_ORDER.indexOf(a.risk) - RISK_ORDER.indexOf(b.risk))
+    : [];
+  const runLabel = running ? 'Running the review' : review ? 'Run the review again' : 'Run the review';
+
+  return (
+    <article>
+      <h1>{pullRequest.title}</h1>
+      <p className="muted">
+        {pullRequest.url ? (
+          <a href={pullRequest.url} rel="noreferrer">
+            {name}
+          </a>
+        ) : (
+          name
+        )}
+        {review?.sliceKey ? `, for slice ${review.sliceKey}` : ''}
+      </p>
+
+      {!review && <p className="notice">No review has been left on this pull request yet.</p>}
+      {review && !review.upToDate && (
+        <p className="notice notice-warning">
+          The pull request has changed since this review. The findings below are about the earlier version.
+        </p>
+      )}
+      {review && review.modelPass !== 'ran' && (
+        <p className="notice">
+          Only the rule-based part ran{review.modelPass === 'failed' ? ': the model did not answer' : ''}.
+          There are no findings from a model here.
+        </p>
+      )}
+
+      {data.notices.length > 0 && (
+        <ul className="notice">
+          {data.notices.map((notice) => (
+            <li key={notice}>{notice}</li>
+          ))}
+        </ul>
+      )}
+
+      {(!review?.upToDate || review.modelPass !== 'ran') && (
+        <p>
+          <button type="button" className="button" disabled={running} onClick={() => run(data.canRunModel)}>
+            {runLabel}
+          </button>{' '}
+          <span className="muted">
+            {data.canRunModel
+              ? 'This can take a few minutes. It leaves the review on the pull request as comments.'
+              : 'No agent is configured, so only the rule-based part runs. It leaves comments on the pull request.'}
+          </span>
+        </p>
+      )}
+      {runFailure && (
+        <p role="alert" className="field-error">
+          {runFailure}
+        </p>
+      )}
+
+      {review && (
+        <>
+          <Counts findings={findings} />
+          <p className="muted">
+            What the rules found (contracts touched, guards removed, tests that assert nothing, example
+            coverage) is in the summary comment on the pull request.
+          </p>
+          <section aria-label="Findings">
+            <h2>Findings, most serious first</h2>
+            {findings.map((finding) => (
+              <FindingCard
+                key={finding.fingerprint}
+                finding={finding}
+                onDecide={async (decision, note) => {
+                  setFresh(
+                    await call(`${base}/decisions`, { fingerprint: finding.fingerprint, decision, note }),
+                  );
+                }}
+              />
+            ))}
+          </section>
+          {review.earlier.length > 0 && (
+            <section>
+              <h2>Decided on an earlier version</h2>
+              <ul>
+                {review.earlier.map((item) => (
+                  <li key={`${item.title}:${item.decision.at}`}>
+                    {item.title}: {decisionText(item.decision)}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
+      )}
+    </article>
+  );
+}

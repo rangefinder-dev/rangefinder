@@ -28,11 +28,11 @@ Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/
 
 ## `modules`
 
-| Module         | What it switches                                                                                       |
-| :------------- | :----------------------------------------------------------------------------------------------------- |
-| `boardSummary` | The Walk the board page and `/api/board`.                                                              |
-| `plan`         | Reserved for the plan screens in the web app. The `context` and `plan check` commands work regardless. |
-| `review`       | Reserved for the review screen in the web app. The `review` command works regardless.                  |
+| Module         | What it switches                                                                                                   |
+| :------------- | :----------------------------------------------------------------------------------------------------------------- |
+| `boardSummary` | The Walk the board page and `/api/board`.                                                                          |
+| `plan`         | Reserved for the plan screens in the web app. The `context` and `plan check` commands work regardless.             |
+| `review`       | The review screen in the web app and `/api/reviews`. Needs `sourceControl`. The `review` command works regardless. |
 
 ## `tracker`
 

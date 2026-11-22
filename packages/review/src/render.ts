@@ -105,6 +105,9 @@ const ZERO_WIDTH = '\u200b';
 export function neutralise(text: string): string {
   return (
     text
+      // A character reference (&commat; &#64;) is turned back into its character by the code host, after
+      // which it would be a mention or a reference like any other. Broken here, it stays as written.
+      .replace(/&(?=#|[A-Za-z][A-Za-z0-9]*;)/g, `&${ZERO_WIDTH}`)
       // A tag or a comment needs a name, a slash or a bang straight after the bracket. "a < b" is left alone.
       .replace(/<(?=[A-Za-z/!?])/g, `<${ZERO_WIDTH}`)
       .replace(/--(!?)>/g, `--${ZERO_WIDTH}$1>`)

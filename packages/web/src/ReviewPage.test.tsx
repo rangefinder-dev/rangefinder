@@ -1,0 +1,263 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { ReviewPage } from './ReviewPage';
+import { jsonResponse, mockFetch } from './test/fixtures';
+
+const finding = (over: Record<string, unknown> = {}) => ({
+  fingerprint: 'aaaaaaaaaaaaaaaa',
+  id: 'H1',
+  risk: 'high',
+  lens: 'correctness',
+  file: 'src/claims/submit.ts',
+  lines: { start: 3, end: 5 },
+  title: 'A claim can be saved and never queued',
+  body: 'If the queue is down after the insert, the claim is saved but nobody sees it.\n<b>not markup</b>',
+  action: 'Decide what happens when the queue refuses.',
+  decision: null,
+  ...over,
+});
+const low = finding({
+  fingerprint: 'bbbbbbbbbbbbbbbb',
+  id: 'L1',
+  risk: 'low',
+  lens: 'tests',
+  title: 'A test name is vague',
+  file: null,
+  lines: null,
+});
+const page = (over: Record<string, unknown> = {}, reviewOver: Record<string, unknown> | null = {}) => ({
+  pullRequest: {
+    repo: 'insurer/claims-service',
+    number: 42,
+    title: 'CLAIM-12 Backend change: submit claim endpoint',
+    url: 'https://git.insurer.example/insurer/claims-service/pull/42',
+    state: 'open',
+    draft: false,
+  },
+  canRunModel: true,
+  review:
+    reviewOver === null
+      ? null
+      : {
+          upToDate: true,
+          sliceKey: 'CLAIM-1',
+          modelPass: 'ran',
+          findings: [low, finding()],
+          earlier: [],
+          ...reviewOver,
+        },
+  ...over,
+});
+const BASE = '/api/reviews/insurer/claims-service/42';
+
+function start(handler: (url: string, init?: RequestInit) => Response) {
+  const fetchMock = mockFetch();
+  fetchMock.mockImplementation(async (input, init) => handler(String(input), init));
+  render(
+    <MemoryRouter initialEntries={['/reviews/insurer/claims-service/42']}>
+      <Routes>
+        <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  const posts = () =>
+    fetchMock.mock.calls
+      .filter((c) => (c[1] as RequestInit | undefined)?.method === 'POST')
+      .map((c) => ({ url: String(c[0]), body: JSON.parse(String((c[1] as RequestInit).body)) }));
+  return { posts };
+}
+
+describe('the review screen', () => {
+  it('shows the findings most serious first, each with where it is and what to do, as plain text', async () => {
+    start(() => jsonResponse(200, page()));
+    expect(await screen.findByRole('heading', { level: 1, name: /CLAIM-12 Backend change/ })).toBeVisible();
+    const titles = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(titles[0]).toContain('A claim can be saved and never queued');
+    expect(titles[1]).toContain('A test name is vague');
+    expect(screen.getByText('src/claims/submit.ts:3-5')).toBeVisible();
+    expect(screen.getAllByText(/<b>not markup<\/b>/)).toHaveLength(2);
+    expect(document.querySelector('b')).toBeNull();
+    expect(screen.getAllByText('Decide what happens when the queue refuses.')[0]).toBeVisible();
+    expect(screen.getByText('2 findings to decide')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'insurer/claims-service #42' })).toHaveAttribute(
+      'rel',
+      'noreferrer',
+    );
+  });
+
+  it('has no way to decide everything at once', async () => {
+    start(() => jsonResponse(200, page()));
+    await screen.findByText('2 findings to decide');
+    expect(screen.queryByRole('button', { name: /all/i })).not.toBeInTheDocument();
+  });
+
+  it('marks a finding as must fix, and shows who set it', async () => {
+    const decided = page(
+      {},
+      {
+        findings: [
+          low,
+          finding({
+            decision: { decision: 'must-fix', note: '', by: 'Demo User', at: '2026-11-23T00:00:00.000Z' },
+          }),
+        ],
+      },
+    );
+    const { posts } = start((_url, init) =>
+      init?.method === 'POST' ? jsonResponse(200, decided) : jsonResponse(200, page()),
+    );
+    const card = (await screen.findByRole('heading', { level: 3, name: /never queued/ })).closest(
+      'article',
+    ) as HTMLElement;
+    await userEvent.click(within(card).getByRole('button', { name: 'Must fix' }));
+    expect(await screen.findByText('Must fix before merge, set by Demo User')).toBeVisible();
+    expect(posts()).toEqual([
+      { url: `${BASE}/decisions`, body: { fingerprint: 'aaaaaaaaaaaaaaaa', decision: 'must-fix', note: '' } },
+    ]);
+    expect(screen.getByText('1 finding to decide, 1 must fix before merge')).toBeVisible();
+  });
+
+  it('will not dismiss a finding without a reason', async () => {
+    const dismissed = page(
+      {},
+      {
+        findings: [
+          low,
+          finding({
+            decision: {
+              decision: 'dismissed',
+              note: 'The queue retries for us.',
+              by: 'Demo User',
+              at: '2026-11-23T00:00:00.000Z',
+            },
+          }),
+        ],
+      },
+    );
+    const { posts } = start((_url, init) =>
+      init?.method === 'POST' ? jsonResponse(200, dismissed) : jsonResponse(200, page()),
+    );
+    const card = (await screen.findByRole('heading', { level: 3, name: /never queued/ })).closest(
+      'article',
+    ) as HTMLElement;
+    await userEvent.click(within(card).getByRole('button', { name: 'Dismiss' }));
+    const reason = within(card).getByRole('textbox', { name: 'Why this does not need fixing' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Dismiss with this reason' }));
+    expect(within(card).getByText('Say why: a finding is never dismissed without a reason.')).toBeVisible();
+    expect(posts()).toEqual([]);
+    await userEvent.type(reason, 'The queue retries for us.');
+    await userEvent.click(within(card).getByRole('button', { name: 'Dismiss with this reason' }));
+    expect(await screen.findByText(/Dismissed by Demo User: The queue retries for us\./)).toBeVisible();
+    expect(posts()[0]?.body).toEqual({
+      fingerprint: 'aaaaaaaaaaaaaaaa',
+      decision: 'dismissed',
+      note: 'The queue retries for us.',
+    });
+  });
+
+  it('lets a decision be taken back', async () => {
+    const decided = page(
+      {},
+      {
+        findings: [
+          finding({
+            decision: { decision: 'must-fix', note: '', by: 'Demo User', at: '2026-11-23T00:00:00.000Z' },
+          }),
+        ],
+      },
+    );
+    const { posts } = start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(200, page({}, { findings: [finding()] }))
+        : jsonResponse(200, decided),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo decision' }));
+    await waitFor(() =>
+      expect(posts()[0]?.body).toEqual({ fingerprint: 'aaaaaaaaaaaaaaaa', decision: null, note: '' }),
+    );
+    expect(await screen.findByText('1 finding to decide')).toBeVisible();
+  });
+
+  it('says when a decision could not be saved, and changes nothing', async () => {
+    start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(502, { error: 'source-control_unavailable' })
+        : jsonResponse(200, page()),
+    );
+    const card = (await screen.findByRole('heading', { level: 3, name: /never queued/ })).closest(
+      'article',
+    ) as HTMLElement;
+    await userEvent.click(within(card).getByRole('button', { name: 'Must fix' }));
+    expect(await within(card).findByRole('alert')).toHaveTextContent('Source control could not be reached');
+    expect(screen.getByText('2 findings to decide')).toBeVisible();
+  });
+
+  it('offers to run the review when none has been left on the pull request', async () => {
+    let ran = false;
+    const { posts } = start((_url, init) => {
+      if (init?.method === 'POST') ran = true;
+      return jsonResponse(200, ran ? page() : page({}, null));
+    });
+    expect(await screen.findByText('No review has been left on this pull request yet.')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Run the review' }));
+    expect(await screen.findByText('2 findings to decide')).toBeVisible();
+    expect(posts()).toEqual([{ url: `${BASE}/run`, body: { model: true } }]);
+  });
+
+  it('says when the pull request has moved on since the review', async () => {
+    start(() => jsonResponse(200, page({}, { upToDate: false })));
+    expect(await screen.findByText(/The pull request has changed since this review/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Run the review again' })).toBeVisible();
+  });
+
+  it('says when the model did not run, so nobody mistakes rules for a full review', async () => {
+    start(() => jsonResponse(200, page({ canRunModel: false }, { modelPass: 'skipped', findings: [] })));
+    expect(await screen.findByText(/Only the rule-based part ran/)).toBeVisible();
+    expect(screen.getByText('Nothing to decide.')).toBeVisible();
+  });
+
+  it('shows a design finding like any other', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        page(
+          {},
+          { findings: [finding({ risk: 'design', id: 'D1', title: 'Two modules now know the queue' })] },
+        ),
+      ),
+    );
+    expect(
+      await screen.findByRole('heading', { level: 3, name: /Design.*Two modules now know the queue/ }),
+    ).toBeVisible();
+  });
+
+  it('offers another run when the model did not answer, even though the pull request has not changed', async () => {
+    start(() => jsonResponse(200, page({}, { modelPass: 'failed', findings: [] })));
+    expect(await screen.findByRole('button', { name: 'Run the review again' })).toBeVisible();
+  });
+
+  it('shows what a run had to say for itself', async () => {
+    start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(
+            200,
+            page(
+              {
+                notices: ['The model did not answer, so the findings and decisions already there were kept.'],
+              },
+              { upToDate: false },
+            ),
+          )
+        : jsonResponse(200, page({}, { upToDate: false })),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Run the review again' }));
+    expect(await screen.findByText(/findings and decisions already there were kept/)).toBeVisible();
+  });
+
+  it('says the module is off, or the pull request unknown, in words', async () => {
+    start(() => jsonResponse(404, { error: 'not_found' }));
+    expect(await screen.findByText('Review is not switched on for this deployment.')).toBeVisible();
+  });
+});

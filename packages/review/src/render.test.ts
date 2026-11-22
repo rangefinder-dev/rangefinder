@@ -348,3 +348,19 @@ test('ordinary prose and code still read as written', () => {
   );
   expect(neutralise('a < b and c > d')).toBe('a < b and c > d');
 });
+
+test('a character reference cannot smuggle in a mention or an issue reference', () => {
+  for (const hostile of [
+    '&commat;everyone',
+    '&#64;everyone',
+    '&#x40;everyone',
+    '&num;12',
+    '&#35;12',
+    '&lt;a href=x&gt;',
+  ]) {
+    const safe = neutralise(hostile);
+    expect(safe).not.toMatch(/&(?:#\d+|#x[0-9a-f]+|[a-z]+);/i);
+    expect(safe.replace(/​/g, '')).toBe(hostile);
+  }
+  expect(neutralise('fish & chips; R&D')).toBe('fish & chips; R&D');
+});

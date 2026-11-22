@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router';
 import { api } from './api';
 import { BoardPage } from './BoardPage';
+import { ModulesContext } from './modules';
+import { ReviewPage } from './ReviewPage';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
 import { TeamPicker, TeamProvider } from './team';
@@ -49,33 +51,36 @@ export function App() {
   }, []);
 
   return (
-    <TeamProvider>
-      <header className="site-header">
-        <div className="site-header-inner">
-          <Link to="/" className="brand">
-            Rangefinder
-          </Link>
-          <nav aria-label="Main" className="site-nav">
-            <Link to="/">Slices</Link>
-            {modules?.boardSummary && <Link to="/board">Walk the board</Link>}
-          </nav>
-          <TeamPicker />
-          {userName !== null && (
-            <span className="user-name">
-              <span className="visually-hidden">Signed in as </span>
-              {userName}
-            </span>
-          )}
-        </div>
-      </header>
-      <main className="content" tabIndex={-1} ref={mainRef}>
-        <Routes>
-          <Route path="/" element={<SlicesPage />} />
-          <Route path="/slices/:key" element={<SlicePage />} />
-          <Route path="/board" element={<BoardPage />} />
-          <Route path="*" element={<NotFoundPage />} />
-        </Routes>
-      </main>
-    </TeamProvider>
+    <ModulesContext.Provider value={modules}>
+      <TeamProvider>
+        <header className="site-header">
+          <div className="site-header-inner">
+            <Link to="/" className="brand">
+              Rangefinder
+            </Link>
+            <nav aria-label="Main" className="site-nav">
+              <Link to="/">Slices</Link>
+              {modules?.boardSummary && <Link to="/board">Walk the board</Link>}
+            </nav>
+            <TeamPicker />
+            {userName !== null && (
+              <span className="user-name">
+                <span className="visually-hidden">Signed in as </span>
+                {userName}
+              </span>
+            )}
+          </div>
+        </header>
+        <main className="content" tabIndex={-1} ref={mainRef}>
+          <Routes>
+            <Route path="/" element={<SlicesPage />} />
+            <Route path="/slices/:key" element={<SlicePage />} />
+            <Route path="/board" element={<BoardPage />} />
+            <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </main>
+      </TeamProvider>
+    </ModulesContext.Provider>
   );
 }
