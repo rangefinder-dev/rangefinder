@@ -25,7 +25,7 @@ After the first release: per-user sign-in, then the later modules in design sect
 - The GitHub adapter moved from plan 2 to the review work, where it was first needed.
 - "Findings verified before they are reported" is a one-pass instruction to the model plus code that drops any finding not anchored in the diff; there is no second verifying agent.
 - The model platform adapter is a generic "run this command" adapter, so no agent harness is named in the code.
-- The gate log (what each gate flagged and what people did) is not built.
+- The gate log is one running note on the slice's ticket, shown on the slice's page: plans submitted and approved, reviews left and decisions on their findings. It is best effort and anyone who may edit the note can change it, so it is a record of convenience, not an audit trail. What each gate flagged is not in it, only the counts. See [gate-log.md](../gate-log.md).
 
 ## Decisions made while planning
 

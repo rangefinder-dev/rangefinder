@@ -149,6 +149,19 @@ export const PlanPageResponseSchema = z.object({
 });
 export type PlanPageResponse = z.infer<typeof PlanPageResponseSchema>;
 
+/** One thing that passed through one of Rangefinder's gates for a slice: when, for whom, and what. */
+export const GateEntrySchema = z.object({
+  /** To the minute, in UTC: that is all the log keeps. */
+  at: z.iso.datetime(),
+  by: z.string(),
+  what: z.string(),
+});
+export type GateEntry = z.infer<typeof GateEntrySchema>;
+
+/** A slice's gate log as its page needs it, newest first. */
+export const GateLogResponseSchema = z.object({ entries: z.array(GateEntrySchema) });
+export type GateLogResponse = z.infer<typeof GateLogResponseSchema>;
+
 /** `reason` is one plain sentence a page can show, for the few refusals that need explaining. */
 export const ErrorResponseSchema = z.object({
   error: z.string(),

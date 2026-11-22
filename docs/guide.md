@@ -153,4 +153,6 @@ It names work, never people. Details and settings: [board.md](board.md).
    - review: [review.md](review.md)
 6. **Deploy it** for the team behind your identity proxy: [deploy.md](deploy.md) and [sign-in.md](sign-in.md).
 
+What each slice's page keeps of the plans, reviews and decisions that went through Rangefinder: [gate-log.md](gate-log.md).
+
 How the code is laid out, and how to add an adapter for another system: [architecture.md](architecture.md).

@@ -35,9 +35,11 @@ const pulls = {
 
 function renderWith(pullAnswer: () => Response) {
   const fetchMock = mockFetch();
-  fetchMock.mockImplementation(async (url) =>
-    String(url).endsWith('/pull-requests') ? pullAnswer() : jsonResponse(200, sliceDetail),
-  );
+  fetchMock.mockImplementation(async (url) => {
+    // The gate log is another section with its own load; here it has nothing to say.
+    if (String(url).endsWith('/gate-log')) return jsonResponse(200, { entries: [] });
+    return String(url).endsWith('/pull-requests') ? pullAnswer() : jsonResponse(200, sliceDetail);
+  });
   render(
     <MemoryRouter initialEntries={['/slices/CLAIM-1']}>
       <Routes>
@@ -64,7 +66,8 @@ describe('pull requests on a slice', () => {
   it('is absent when no source control is configured', async () => {
     const fetchMock = renderWith(() => jsonResponse(200, { configured: false, pullRequests: [], notes: [] }));
     await screen.findByRole('heading', { name: 'Tasks' });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    // The slice, then its pull requests and its gate log.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByRole('heading', { name: 'Pull requests' })).not.toBeInTheDocument();
   });

@@ -18,6 +18,7 @@ import {
   type TaskRefKey,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
+import { recordGate } from './gate-log.js';
 
 /** The notes Rangefinder keeps on a slice's ticket for its plan. One of each, replaced in place. */
 export const PLAN_MARKER = 'plan';
@@ -119,6 +120,12 @@ export async function submitPlan(
     );
   }
   await keepPlan(deps, slice, read.plan, actor);
+  await recordGate(
+    deps,
+    slice.key,
+    `Plan ${planHash(read.plan).slice(0, 12)} submitted (${plural(read.plan.tasks.length)})`,
+    actor,
+  );
   const page = await pageOf(deps, slice);
   return read.ignored.length > 0
     ? {
@@ -260,6 +267,15 @@ export async function approvePlan(
       ].join('\n'),
     ),
   });
+  // Logged only when the approval itself was recorded: until then the person is asked to approve again.
+  if (approval !== null) {
+    await recordGate(
+      deps,
+      slice.key,
+      `Plan ${hash.slice(0, 12)} approved: ${plural(result.created.length)} created, ${result.existing.length} already there`,
+      person,
+    );
+  }
   return { hash, created: result.created, existing: result.existing, recorded: approval !== null };
 }
 
