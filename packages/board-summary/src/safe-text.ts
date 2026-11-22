@@ -31,11 +31,13 @@ export function safeText(value: string, max: number): string {
     .replace(/>/g, '›')
     .replace(/\[/g, '(')
     .replace(/\]/g, ')')
-    .replace(/:\/\//g, ':/ /')
-    .replace(/www\./gi, 'www .')
+    // Everything that removes or swaps a character comes first: done afterwards, it could join the
+    // two halves of an address that the lines below had just found nothing to break in.
     .replace(/[*~]/g, '')
     .replace(/`/g, "'")
     .replace(/\|/g, '/')
+    .replace(/:\/\//g, ':/ /')
+    .replace(/www\./gi, 'www .')
     .replace(/\s+/g, ' ')
     .trim();
   // By code point, so a cut never leaves half of a character behind.
