@@ -1,0 +1,38 @@
+# The gate log
+
+Each slice has a gate log: a running list of what passed through Rangefinder's gates for that slice, who did it and when. It is shown on the slice's page in the web app, under **Gate log**, newest first.
+
+## What is recorded
+
+One line for each of these, once it has succeeded:
+
+| Act                                             | Line                                                                                                      |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| A plan is submitted on the slice's page         | `Plan <hash> submitted (2 tasks)`                                                                         |
+| A plan is approved, in the app or by command    | `Plan <hash> approved: 2 tasks created, 0 already there`                                                  |
+| A review is left on a pull request of the slice | `Review of owner/repo#42 at <commit>: 3 findings (1 high)`                                                |
+| A reviewer decides on a finding                 | `owner/repo#42: finding "<title>" marked must fix`, `kept as a comment`, `dismissed` or `decision undone` |
+
+The plan's hash is cut to its first 12 characters and the commit to its first 7. A review is logged only when it found which slice the pull request belongs to. The counts on a review line are what that run found.
+
+Nothing is recorded for an act that was refused or failed, and reading a page records nothing.
+
+## Where it is kept
+
+In the tracker, as one note on the slice's ticket, beside the plan and its approval. Rangefinder keeps no database of its own. Each entry is one line of that note:
+
+```
+2026-11-23 09:05  Ana Lima: Plan 0123456789ab submitted (2 tasks)
+```
+
+The time is UTC, to the minute. New lines are added at the end. When the note is full, the oldest lines are dropped and the first line becomes `(earlier entries dropped)`. The page shows the newest 100 entries; the note may hold more.
+
+The log needs writing to the tracker to be switched on. Without it nothing is recorded, and entries recorded earlier can still be read.
+
+## What it is not
+
+- **It is best effort.** A line is written after the act it records. If the line cannot be written, the act still stands and nobody is told: a plan is never refused because its log line failed.
+- **Two acts at the same instant can lose one line.** The note is read, added to and written back. If two people act on one slice at the same moment, one line can overwrite the other.
+- **It is a record of convenience, not an audit trail.** The log is a note on a ticket. Anyone who may edit comments in the tracker can change or delete it, and the page shows whatever the note says. Lines that do not read as entries are left out of the page. For proof of who approved what, use the tracker's own history and the pull request.
+
+Names and descriptions in the log are shown as plain text and cut to one short line each.

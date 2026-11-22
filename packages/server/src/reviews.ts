@@ -1,5 +1,5 @@
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
-import type { User } from '@rangefinder-dev/core';
+import { brief, type User } from '@rangefinder-dev/core';
 import { hasMarker, MAX_COMMENT_CHARS, type PullRequest } from '@rangefinder-dev/ports';
 import {
   attachRecord,
@@ -15,6 +15,7 @@ import {
   splitRecordedComment,
 } from '@rangefinder-dev/review';
 import { z } from 'zod';
+import { recordGate } from './gate-log.js';
 import { publishInline, ReviewInputError, type ReviewRun, runReview, SUMMARY_MARKER } from './review-run.js';
 
 /** One pull request's review as the screen needs it. Everything in it was read back from the pull request. */
@@ -217,6 +218,14 @@ export async function publishRun(deps: Deps, run: ReviewRun, actor: User): Promi
   }
   done.unshift(created ? 'Left the summary comment.' : 'Replaced the earlier summary comment.');
   done.push(...(await publishInline(deps, run, actor)));
+  // What this run found, which is not always what is now on the pull request: see keepEarlier above.
+  const found = run.result.findings;
+  await recordGate(
+    deps,
+    run.result.sliceKey,
+    `Review of ${run.repo}#${run.number} at ${run.pullRequest.headSha.slice(0, 7)}: ${found.length} finding${found.length === 1 ? '' : 's'} (${found.filter((finding) => finding.risk === 'high').length} high)`,
+    actor,
+  );
   return done;
 }
 
@@ -236,6 +245,14 @@ export async function runReviewPage(
     notices: [...run.notes, ...said.filter((line) => /kept|too long|left as it is/.test(line))],
   };
 }
+
+/** A decision as the gate log says it. */
+const DECIDED = {
+  'must-fix': 'marked must fix',
+  comment: 'kept as a comment',
+  dismissed: 'dismissed',
+  undone: 'decision undone',
+} as const;
 
 /** Records one person's decision on one finding, in the summary comment, and says what is there now. */
 export async function decideOnFinding(
@@ -270,5 +287,12 @@ export async function decideOnFinding(
     if (error instanceof RecordError) throw new ReviewRequestError('record_full', 409);
     throw error;
   }
+  const title = stored.record.findings.find((finding) => finding.fingerprint === request.fingerprint)?.title;
+  await recordGate(
+    deps,
+    stored.record.sliceKey,
+    `${target.repo}#${target.number}: finding "${brief(title ?? '', 80)}" ${DECIDED[request.decision ?? 'undone']}`,
+    actor,
+  );
   return pageOf(deps, pullRequest, record);
 }
