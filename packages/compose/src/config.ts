@@ -18,8 +18,12 @@ export const RangefinderConfigSchema = z
       })
       .default({ host: '127.0.0.1', port: 4400 }),
     modules: ModulesSchema.strict(),
-    /** Where features, slices and tasks live. "memory" is the sample data. */
+    /**
+     * Where features, slices and tasks live. "memory" is the sample data. "none" is for a team that
+     * uses only the parts needing no tracker (the review): every list of slices is then empty.
+     */
     tracker: z.discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('none') }),
       z.strictObject({ kind: z.literal('memory') }),
       JiraTrackerConfigSchema,
     ]),
@@ -52,6 +56,13 @@ export const RangefinderConfigSchema = z
     demo: z.boolean().default(false),
   })
   .superRefine((config, ctx) => {
+    if (config.owningTeam && config.tracker.kind === 'none') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['owningTeam'],
+        message: 'owningTeam needs a tracker to ask about teams: set it to null, or configure a tracker',
+      });
+    }
     if (config.owningTeam && config.tracker.kind === 'jira' && !config.tracker.owningTeamField) {
       ctx.addIssue({
         code: 'custom',

@@ -35,6 +35,7 @@ Examples: `config/demo.json` (sample data), `config/example.jira.json`, `config/
 
 ## `tracker`
 
+- `{ "kind": "none" }`: no tracker. For a team using only the review: every list of slices is empty, nothing can be written, and `owningTeam` must be `null`.
 - `{ "kind": "memory" }`: the sample data.
 - `{ "kind": "jira", ... }`: a Jira Cloud project. Every setting is in [jira.md](jira.md).
 

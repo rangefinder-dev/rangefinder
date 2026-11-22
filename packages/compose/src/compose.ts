@@ -21,6 +21,7 @@ import type {
 } from '@rangefinder-dev/ports';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
+import { NoTracker } from './no-tracker.js';
 
 export interface Deps {
   config: RangefinderConfig;
@@ -63,6 +64,8 @@ function makeTracker(
 ): { tracker: Tracker; trackerWriter: TrackerWriter | null } {
   const tracker = config.tracker;
   switch (tracker.kind) {
+    case 'none':
+      return { tracker: new NoTracker(), trackerWriter: null };
     case 'memory': {
       const memory = new InMemoryTracker(sampleData());
       return { tracker: memory, trackerWriter: new InMemoryTrackerWriter(memory) };

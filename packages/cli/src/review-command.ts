@@ -1,5 +1,5 @@
 import { ConfigError, type Deps, visibleSlice } from '@rangefinder-dev/compose';
-import { brief, type Plan, type Slice, type User } from '@rangefinder-dev/core';
+import { brief, type Plan, type Slice } from '@rangefinder-dev/core';
 import {
   findMentions,
   isPullNumber,
@@ -118,7 +118,10 @@ export async function reviewCommand(deps: Deps, target: string, options: ReviewO
   if (!diff) throw new InputError(`Pull request ${repo}#${number} has no diff that could be read.`);
 
   let slice: Slice | null = null;
-  if (options.slice) {
+  if (deps.config.tracker.kind === 'none') {
+    // Nothing to look in. The change is reviewed on its own, and nobody is told to name a slice.
+    if (options.slice) throw new InputError('--slice needs a tracker, and no tracker is configured.');
+  } else if (options.slice) {
     slice = await visibleSlice(deps, options.slice);
     if (!slice) throw new InputError(`Slice ${brief(options.slice, 60)} was not found.`);
   } else {

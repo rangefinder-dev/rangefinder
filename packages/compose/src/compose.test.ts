@@ -6,7 +6,7 @@ import {
 import { JiraTracker, JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { expect, test } from 'vitest';
 import { assertSafeToServe, compose } from './compose.js';
-import { ConfigError, loadConfig } from './config.js';
+import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
 
@@ -118,4 +118,25 @@ test('no notifier by default; a webhook notifier reads its address from the name
 test("board limits come from config, with the book's defaults", () => {
   expect(loadConfig(DEMO).board.limits).toMatchObject({ ready: 6, 'in-build': 4, 'in-testing': 3 });
   expect(loadConfig(DEMO).board.staleAfterDays).toBe(3);
+});
+
+test('tracker "none" reads as an empty tracker and can never be written to', async () => {
+  const deps = compose({ ...loadConfig(DEMO), tracker: { kind: 'none' }, demo: false });
+  expect(await deps.tracker.listSlices({})).toEqual({ slices: [], problems: [] });
+  expect(await deps.tracker.getSlice('CLAIM-1')).toBeNull();
+  expect(await deps.tracker.getFeature('CLAIM-100')).toBeNull();
+  expect(await deps.tracker.listTasks('CLAIM-1')).toEqual({ tasks: [], problems: [] });
+  expect(await deps.tracker.listTasksFor(['CLAIM-1'])).toEqual({ tasks: [], problems: [] });
+  expect(deps.trackerWriter).toBeNull();
+});
+
+test('a team cannot be set with no tracker to ask about teams', () => {
+  expect(() =>
+    RangefinderConfigSchema.parse({
+      ...loadConfig(DEMO),
+      tracker: { kind: 'none' },
+      demo: false,
+      owningTeam: 'claims',
+    }),
+  ).toThrow(/owningTeam/);
 });

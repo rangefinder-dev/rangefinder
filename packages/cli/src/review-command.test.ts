@@ -141,3 +141,11 @@ test('the command line: review needs a target, and runs against the demo', async
   expect(out.join('\n')).toContain('## Rangefinder review');
   expect(await run(['review', 'insurer/claims-service#999'], io)).toBe(5);
 });
+
+test('with no tracker at all, a review runs on the change alone and does not ask for a slice', async () => {
+  const deps = compose({ ...loadConfig(DEMO), tracker: { kind: 'none' }, demo: false });
+  const lines = await reviewCommand(deps, PR, { ...base, json: true });
+  expect(JSON.parse(lines.out.join('\n')).sliceKey).toBeNull();
+  expect(lines.err.join('\n')).not.toContain('--slice');
+  await expect(reviewCommand(deps, PR, { ...base, slice: 'CLAIM-1' })).rejects.toThrow(/no tracker/i);
+});
