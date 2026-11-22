@@ -31,7 +31,7 @@ Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/
 | Module         | What it switches                                                                                                   |
 | :------------- | :----------------------------------------------------------------------------------------------------------------- |
 | `boardSummary` | The Walk the board page and `/api/board`.                                                                          |
-| `plan`         | Reserved for the plan screens in the web app. The `context` and `plan check` commands work regardless.             |
+| `plan`         | The plan on a slice's page and `/api/slices/:key/plan`. The `context` and `plan` commands work regardless.         |
 | `review`       | The review screen in the web app and `/api/reviews`. Needs `sourceControl`. The `review` command works regardless. |
 
 ## `tracker`

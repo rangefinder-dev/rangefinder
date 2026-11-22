@@ -72,7 +72,9 @@ async function pageOf(deps: Deps, slice: Slice): Promise<PlanPageResponse> {
       submittedBy: stored.by,
       findings,
       routes,
-      approval: approved ? { hash: approved, by: approvalNote?.by ?? null, current: approved === hash } : null,
+      approval: approved
+        ? { hash: approved, by: approvalNote?.by ?? null, current: approved === hash }
+        : null,
     },
   };
 }
@@ -83,25 +85,46 @@ export async function readPlanPage(deps: Deps, sliceKey: string): Promise<PlanPa
 }
 
 /** Keeps a plan on the slice's ticket, in place of any plan already there. */
-export async function submitPlan(deps: Deps, sliceKey: string, text: string, actor: User): Promise<PlanPageResponse> {
+export async function submitPlan(
+  deps: Deps,
+  sliceKey: string,
+  text: string,
+  actor: User,
+): Promise<PlanPageResponse> {
   const slice = await sliceOrFail(deps, sliceKey);
-  const writer = writerOrFail(deps);
+  writerOrFail(deps);
   const read = parsePlanText(text);
   if (!read.ok) throw new PlanRequestError('bad_plan', 400, read.reason);
   if (read.plan.sliceKey !== slice.key) {
-    throw new PlanRequestError('bad_plan', 400, `it is a plan for ${brief(read.plan.sliceKey, 60)}, not for this slice`);
+    throw new PlanRequestError(
+      'bad_plan',
+      400,
+      `it is a plan for ${brief(read.plan.sliceKey, 60)}, not for this slice`,
+    );
   }
-  const body = JSON.stringify(read.plan, null, 1);
-  if (body.length > MAX_NOTE_CHARS) {
-    throw new PlanRequestError('bad_plan', 400, 'it is too long to keep on the ticket: a plan this size wants splitting');
-  }
-  const kept = await writer.upsertNote(slice.key, { marker: PLAN_MARKER, text: body, actor });
-  if (!kept) throw new PlanRequestError('slice_not_found', 404);
+  await keepPlan(deps, slice, read.plan, actor);
   return pageOf(deps, slice);
 }
 
+/** Writes the plan to the slice's ticket as the one plan note there. */
+export async function keepPlan(deps: Deps, slice: Slice, plan: Plan, actor: User): Promise<void> {
+  const writer = writerOrFail(deps);
+  const body = JSON.stringify(plan, null, 1);
+  if (body.length > MAX_NOTE_CHARS) {
+    throw new PlanRequestError(
+      'bad_plan',
+      400,
+      'it is too long to keep on the ticket: a plan this size wants splitting',
+    );
+  }
+  const kept = await writer.upsertNote(slice.key, { marker: PLAN_MARKER, text: body, actor });
+  if (!kept) throw new PlanRequestError('slice_not_found', 404);
+}
+
 const clip = (text: string): string =>
-  text.length <= MAX_NOTE_CHARS ? text : `${text.slice(0, MAX_NOTE_CHARS - 40)}\n(cut: too long to keep whole)`;
+  text.length <= MAX_NOTE_CHARS
+    ? text
+    : `${text.slice(0, MAX_NOTE_CHARS - 40)}\n(cut: too long to keep whole)`;
 
 export interface ApprovalResult {
   hash: string;
@@ -117,7 +140,12 @@ export interface ApprovalResult {
  * now; every other finding is advice the person may overrule. Sets no status, assigns nobody, and
  * leaves alone any task already created for the plan.
  */
-export async function approvePlan(deps: Deps, slice: Slice, plan: Plan, person: User): Promise<ApprovalResult> {
+export async function approvePlan(
+  deps: Deps,
+  slice: Slice,
+  plan: Plan,
+  person: User,
+): Promise<ApprovalResult> {
   const writer = writerOrFail(deps);
   const blocking = checkPlanRules(slice, plan).findings.filter(
     (finding) => finding.code === 'wrong_slice' || finding.code === 'stale_plan',

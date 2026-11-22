@@ -246,6 +246,9 @@ importers:
       '@rangefinder-dev/core':
         specifier: workspace:*
         version: link:../core
+      '@rangefinder-dev/plan':
+        specifier: workspace:*
+        version: link:../plan
       '@rangefinder-dev/ports':
         specifier: workspace:*
         version: link:../ports

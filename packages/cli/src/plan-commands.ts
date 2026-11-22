@@ -11,7 +11,7 @@ import {
   readGuidance,
 } from '@rangefinder-dev/plan';
 import { MAX_NOTE_CHARS } from '@rangefinder-dev/ports';
-import { ZodError } from 'zod';
+import { type ApprovalResult, approvePlan, keepPlan, PlanRequestError } from '@rangefinder-dev/server';
 
 /** Something wrong with what the person gave us: a slice that is not there, a file that is not a plan. */
 export class InputError extends Error {
@@ -95,7 +95,6 @@ export async function planCheckCommand(
 }
 
 const CHECK_MARKER = 'plan-check';
-const APPROVAL_MARKER = 'plan-approval';
 
 function writerOrFail(deps: Deps) {
   if (!deps.trackerWriter) {
@@ -174,58 +173,28 @@ export async function planTasksCommand(
     };
   }
 
-  const writer = writerOrFail(deps);
+  writerOrFail(deps);
   const person = personAtKeyboard(deps);
   if (!person) {
     throw new ConfigError(
       'Approving a plan is a person\'s act: run this with a config whose identity is "local" and names you.',
     );
   }
-  let result: Awaited<ReturnType<typeof writer.createTasks>>;
+  // The same act as approving on the slice's page, so the page shows this plan and who approved it.
+  let result: ApprovalResult;
   try {
-    result = await writer.createTasks(
-      slice.key,
-      plan.tasks.map((t) => ({
-        ref: t.id,
-        title: t.title,
-        description: clip(
-          [
-            t.changes,
-            '',
-            `Serves: ${t.examples.join(', ') || 'no example'}`,
-            `Merges dark: ${t.mergesDark ? 'yes' : 'no'}`,
-            `From plan ${hash.slice(0, 12)}, task ${t.id}.`,
-          ].join('\n'),
-        ),
-        repo: t.repo,
-      })),
-      person,
-    );
+    await keepPlan(deps, slice, plan, person);
+    result = await approvePlan(deps, slice, plan, person);
   } catch (error) {
-    if (error instanceof ZodError) {
-      const issue = error.issues[0];
-      throw new InputError(
-        `The plan's tasks cannot be created as they are: ${brief(issue?.path.join('.') ?? '', 80)}: ${brief(issue?.message ?? '', 200)}`,
-      );
+    if (!(error instanceof PlanRequestError)) throw error;
+    if (error.code === 'slice_not_found') {
+      throw new InputError(`Slice ${brief(sliceKey, 60)} could not be written to.`);
     }
-    throw error;
+    throw new InputError(
+      `No tasks were created: the plan was refused because ${error.reason ?? error.code}.`,
+    );
   }
-  if (!result) throw new InputError(`Slice ${brief(sliceKey, 60)} could not be written to.`);
-
-  const approval = await writer.upsertNote(slice.key, {
-    marker: APPROVAL_MARKER,
-    actor: person,
-    text: clip(
-      [
-        `Plan ${hash} approved by ${brief(person.name, 80)} on ${today(deps)}.`,
-        'If the plan changes, this approval no longer covers it.',
-        '',
-        'Tasks:',
-        ...[...result.created, ...result.existing].map((t) => `  ${t.key} (${t.ref})`),
-      ].join('\n'),
-    ),
-  });
-  if (!approval)
+  if (!result.recorded)
     notes.push('Note: the tasks were created, but the approval could not be recorded on the slice.');
 
   return {

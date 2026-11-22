@@ -123,3 +123,16 @@ rangefinder plan tasks CLAIM-1 --file reply.md --apply
 - Approval is a person's act. `--apply` needs a config whose identity is `local` and names you, so it cannot be run by a pipeline.
 
 Not built yet: the plan and its check side by side in the web app.
+
+## The plan on the slice's page
+
+With `modules.plan` on, a slice's page in the web app has a "Plan" section.
+
+- **Submit.** Paste the plan, or the agent's whole reply. It is kept as one note on the slice's ticket, in place of any plan already there. What is not a plan, or is a plan for another slice, is refused with the reason.
+- **Read.** The page shows the approach, the tasks, and what the rules say of the plan now. The rules are run each time the page is opened, so a plan written against examples that have since been reworded says so. The model pass is not run from the page; use `plan check` for that.
+- **Approve.** Two steps: "Approve this plan", then confirm. This creates the plan's tasks under the slice and records on the ticket who approved which version. It is the same act as `plan tasks --apply`, which also keeps the plan on the ticket.
+- **Replace.** Submitting a different plan leaves the earlier approval on the ticket, shown as "approved an earlier version". It does not cover the new plan.
+
+Approval is refused when the plan is for another slice or was written against examples that have changed, and when the plan was replaced after you opened the page. Every other finding is advice you may overrule. Nothing is assigned and no status is set.
+
+Where it is kept: two notes on the slice's ticket, the plan and its approval, each written on your behalf and replaced in place. With Jira, a note is only read back when the account Rangefinder uses wrote it, so a comment someone else writes to look like a plan is ignored. With writes off, or no tracker, the section shows what is there and nothing can be submitted.

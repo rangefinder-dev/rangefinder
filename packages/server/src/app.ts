@@ -5,9 +5,9 @@ import { BadTeamError, ConfigError, chooseTeam, type Deps } from '@rangefinder-d
 import type {
   ErrorResponse,
   MeResponse,
+  PlanPageResponse,
   SliceDetailResponse,
   SlicePullRequestsResponse,
-  PlanPageResponse,
   SlicesResponse,
   TeamsResponse,
   User,
@@ -18,7 +18,6 @@ import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
-import { listSlicePullRequests } from './pull-requests.js';
 import {
   approveStoredPlan,
   PlanApproveSchema,
@@ -27,6 +26,7 @@ import {
   readPlanPage,
   submitPlan,
 } from './plan-page.js';
+import { listSlicePullRequests } from './pull-requests.js';
 import { ReviewInputError } from './review-run.js';
 import {
   DecisionRequestSchema,
@@ -252,7 +252,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
     const request = PlanSubmitSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
-    return c.json<PlanPageResponse>(await submitPlan(deps, c.req.param('key'), request.data.text, c.get('user')));
+    return c.json<PlanPageResponse>(
+      await submitPlan(deps, c.req.param('key'), request.data.text, c.get('user')),
+    );
   });
 
   app.post('/api/slices/:key/plan/approve', async (c) => {

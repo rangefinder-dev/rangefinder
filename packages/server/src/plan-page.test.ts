@@ -16,8 +16,24 @@ const plan = (over: Record<string, unknown> = {}) => ({
   approach: 'One endpoint and one screen.',
   examples: examples.map((e) => ({ id: e.id, hash: e.hash })),
   tasks: [
-    { id: 'T1', title: 'Claim status endpoint', repo: 'insurer/claims-service', changes: 'Adds GET /claims/:id/status.', examples: examples.map((e) => e.id), mergesDark: true, touches: ['contract'] },
-    { id: 'T2', title: 'Status screen', repo: 'insurer/ios-app', changes: 'Shows the status.', examples: examples.map((e) => e.id), mergesDark: true, touches: ['ui'] },
+    {
+      id: 'T1',
+      title: 'Claim status endpoint',
+      repo: 'insurer/claims-service',
+      changes: 'Adds GET /claims/:id/status.',
+      examples: examples.map((e) => e.id),
+      mergesDark: true,
+      touches: ['contract'],
+    },
+    {
+      id: 'T2',
+      title: 'Status screen',
+      repo: 'insurer/ios-app',
+      changes: 'Shows the status.',
+      examples: examples.map((e) => e.id),
+      mergesDark: true,
+      touches: ['ui'],
+    },
   ],
   flag: { name: 'claims.status', description: 'Hides the status screen' },
   ...over,
@@ -28,8 +44,11 @@ function setup(options: { plan?: boolean; writes?: boolean } = {}) {
   const deps: Deps = compose({ ...base, modules: { ...base.modules, plan: options.plan ?? true } });
   if (options.writes === false) deps.trackerWriter = null;
   const app = createApp(deps, quiet);
-  const post = async (path: string, body: unknown, headers: Record<string, string> = { 'content-type': 'application/json' }) =>
-    app.request(path, { method: 'POST', headers, body: JSON.stringify(body) });
+  const post = async (
+    path: string,
+    body: unknown,
+    headers: Record<string, string> = { 'content-type': 'application/json' },
+  ) => app.request(path, { method: 'POST', headers, body: JSON.stringify(body) });
   const page = async (res: Response) => PlanPageResponseSchema.parse(await res.json());
   const tasks = async () => (await deps.tracker.listTasks('CLAIM-2')).tasks;
   return { deps, app, post, page, tasks, get: (path = BASE) => app.request(path) };
@@ -67,7 +86,10 @@ test('what is not a plan, or is a plan for another slice, is refused with the re
   const { post, get, page } = setup();
   const none = await post(BASE, { text: 'no plan here' });
   expect(none.status).toBe(400);
-  expect(await none.json()).toEqual({ error: 'bad_plan', reason: 'no JSON object with "sliceKey" and "tasks" was found' });
+  expect(await none.json()).toEqual({
+    error: 'bad_plan',
+    reason: 'no JSON object with "sliceKey" and "tasks" was found',
+  });
   const other = await post(BASE, { text: JSON.stringify(plan({ sliceKey: 'CLAIM-1' })) });
   expect(other.status).toBe(400);
   expect((await other.json()).reason).toMatch(/CLAIM-1/);
@@ -127,7 +149,9 @@ test('nothing can be written where writing is off, the module is off, or the req
   expect((await noModule.post(BASE, { text: 'x' })).status).toBe(404);
 
   const { post, get, page } = setup();
-  expect((await post(BASE, { text: JSON.stringify(plan()) }, { 'content-type': 'text/plain' })).status).toBe(415);
+  expect((await post(BASE, { text: JSON.stringify(plan()) }, { 'content-type': 'text/plain' })).status).toBe(
+    415,
+  );
   expect((await post(BASE, { nope: 1 })).status).toBe(400);
   expect((await post(BASE, { text: 'x'.repeat(200_001) })).status).toBe(400);
   expect((await page(await get())).plan).toBeNull();

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type InMemoryTrackerWriter, sampleData } from '@rangefinder-dev/adapter-memory';
 import { ConfigError, compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
+import { readPlanPage } from '@rangefinder-dev/server';
 import { expect, test } from 'vitest';
 import { InputError, planCheckCommand, planTasksCommand } from './plan-commands.js';
 
@@ -95,6 +96,11 @@ test('plan tasks --apply creates the tasks, records who approved which plan, and
   const approval = writer.notes('CLAIM-2').find((n) => n.marker === 'plan-approval');
   expect(approval?.text).toMatch(/approved by Demo User/);
   expect(approval?.text).toMatch(/[0-9a-f]{12}/);
+
+  // The same approval the slice's page gives: the page shows this plan, and that it is approved.
+  const page = await readPlanPage(deps, 'CLAIM-2');
+  expect(page.plan?.plan.tasks.map((t) => t.id)).toEqual(['T1', 'T2']);
+  expect(page.plan?.approval).toMatchObject({ current: true, by: 'Demo User' });
 
   const second = await planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true });
   expect(second.out.join('\n')).toMatch(/Created 0 tasks/);
