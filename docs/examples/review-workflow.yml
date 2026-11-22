@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      CONFIG: .rangefinder/rangefinder.json
+      CONFIG: .rangefinder/rangefinder.yaml
       IMAGE: ghcr.io/rangefinder-dev/rangefinder:main
     steps:
       # Only the config file is needed, and it is taken from the base branch, not from the change.
@@ -58,8 +58,8 @@ jobs:
           TARGET: ${{ github.repository }}#${{ github.event.pull_request.number }}
         run: |
           docker run --rm \
-            -v "$PWD/$CONFIG:/config/rangefinder.json:ro" \
-            -e RANGEFINDER_CONFIG=/config/rangefinder.json \
+            -v "$PWD/$CONFIG:/config/rangefinder.yaml:ro" \
+            -e RANGEFINDER_CONFIG=/config/rangefinder.yaml \
             -e RANGEFINDER_GITHUB_TOKEN -e RANGEFINDER_JIRA_EMAIL -e RANGEFINDER_JIRA_TOKEN \
             "$IMAGE" review "$TARGET" --publish --no-model
         # --no-model: the image does not contain an agent. To run the model part, build an image

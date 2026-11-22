@@ -51,13 +51,17 @@ Put markdown files under `.rangefinder/` in each repo: architecture rules, what 
 
 No harness is named in code. The config says how to run yours:
 
-```json
-"agent": {
-  "kind": "command",
-  "command": ["your-agent", "--flags", "-p", "{prompt}"],
-  "timeoutMs": 180000,
-  "env": ["NAMES_OF_VARIABLES_IT_NEEDS"]
-}
+```yaml
+agent:
+  kind: command
+  command:
+    - your-agent
+    - --flags
+    - -p
+    - "{prompt}"
+  timeoutMs: 180000
+  env:
+    - NAMES_OF_VARIABLES_IT_NEEDS
 ```
 
 - The first entry is the program. There is never a shell in between.
@@ -71,12 +75,23 @@ Run the agent read-only. The check only needs it to read a prompt and answer.
 
 ### Antigravity
 
-`config/example.plan-check.json` has a working shape:
+`config/example.plan-check.yaml` has a working shape:
 
-```json
-"command": ["agy", "--add-dir", "{workDir}", "--mode", "plan", "--sandbox",
-            "--disable-slash-commands", "--output-format", "json",
-            "--print-timeout", "170s", "-p", "{prompt}"]
+```yaml
+command:
+  - agy
+  - --add-dir
+  - "{workDir}"
+  - --mode
+  - plan
+  - --sandbox
+  - --disable-slash-commands
+  - --output-format
+  - json
+  - --print-timeout
+  - 170s
+  - -p
+  - "{prompt}"
 ```
 
 These flags come from earlier work with that harness. Not yet run from Rangefinder: the environment variable names in the example are a guess at what your model platform needs, and the first real run is the test. If guidance makes the prompt too long for an argument, Rangefinder says so; switch to `{promptFile}` and a short `-p` telling the agent to read that file.

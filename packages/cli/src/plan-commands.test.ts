@@ -7,7 +7,7 @@ import { PlanSchema } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { type Io, run } from './main.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const dir = () => mkdtempSync(join(tmpdir(), 'rf-plan-'));
 const claim = sampleData().slices.find((s) => s.key === 'CLAIM-1');
 const [e1, e2] = claim?.examples ?? [];

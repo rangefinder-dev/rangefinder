@@ -1,6 +1,6 @@
 # Configuration
 
-One JSON file, named by `--config` or the `RANGEFINDER_CONFIG` environment variable. It lives outside this repository, with your other settings.
+One file, named by `--config` or the `RANGEFINDER_CONFIG` environment variable. It is YAML (`.yaml` or `.yml`), which allows comments, or JSON (`.json`); the extension decides. It lives outside this repository, with your other settings.
 
 Three rules hold everywhere:
 
@@ -8,7 +8,7 @@ Three rules hold everywhere:
 - **Secrets never go in the file.** Where a secret is needed, the file gives the **name** of an environment variable that holds it. A value that does not look like a variable name is refused without being echoed, so a secret pasted in by mistake is not printed.
 - **Nothing is guessed.** A tracker status with no mapping is hidden and reported, not put in a likely stage.
 
-Examples: `config/demo.json` (sample data), `config/example.jira.json`, `config/example.plan-check.json`.
+Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`.
 
 ## Top level
 
@@ -53,14 +53,17 @@ Examples: `config/demo.json` (sample data), `config/example.jira.json`, `config/
 
 ## `agent`
 
-```json
-"agent": {
-  "kind": "command",
-  "command": ["your-agent", "--print", "{prompt}"],
-  "timeoutMs": 180000,
-  "env": ["NAME_OF_A_VARIABLE_THE_AGENT_NEEDS"],
-  "maxOutputBytes": 1000000
-}
+```yaml
+agent:
+  kind: command
+  command:
+    - your-agent
+    - --print
+    - "{prompt}"
+  timeoutMs: 180000
+  env:
+    - NAME_OF_A_VARIABLE_THE_AGENT_NEEDS
+  maxOutputBytes: 1000000
 ```
 
 Any headless agent that takes a prompt and prints an answer. No harness is named in the code.
@@ -72,7 +75,7 @@ Any headless agent that takes a prompt and prints an answer. No harness is named
 | `env`            | The **names** of the environment variables passed through to the agent. It gets no others.                                                                                                           |
 | `maxOutputBytes` | Output beyond this is refused. At most 2,000,000.                                                                                                                                                    |
 
-Run the agent read-only and sandboxed, using its own flags for that. A prompt over about 100 KB cannot be passed as an argument; use `{promptFile}`. `config/example.plan-check.json` shows one harness's flags; they are taken from earlier work and not yet tried against that harness.
+Run the agent read-only and sandboxed, using its own flags for that. A prompt over about 100 KB cannot be passed as an argument; use `{promptFile}`. `config/example.plan-check.yaml` shows one harness's flags; they are taken from earlier work and not yet tried against that harness.
 
 ## `board`, `notifier` and `schedule`
 
@@ -89,39 +92,45 @@ See [board.md](board.md).
 
 ## A whole file
 
-```json
-{
-  "server": { "host": "0.0.0.0", "port": 4400 },
-  "modules": { "plan": true, "review": true, "boardSummary": true },
-  "tracker": {
-    "kind": "jira",
-    "baseUrl": "https://your-site.atlassian.net",
-    "projectKey": "CLAIM",
-    "auth": { "emailEnv": "RANGEFINDER_JIRA_EMAIL", "tokenEnv": "RANGEFINDER_JIRA_TOKEN" },
-    "statusMap": {
-      "To Do": "ready",
-      "In Dev": "in-build",
-      "Code Review": "in-review",
-      "In QA": "in-testing",
-      "Ready for Release": "ready-for-release",
-      "Done": "released"
-    },
-    "owningTeamField": "customfield_10001"
-  },
-  "identity": {
-    "kind": "trusted-proxy",
-    "header": "x-your-proxy-jwt",
-    "jwksUrl": "https://your-proxy.example/keys",
-    "issuer": "https://your-proxy.example",
-    "audience": "rangefinder"
-  },
-  "sourceControl": {
-    "kind": "github",
-    "tokenEnv": "RANGEFINDER_GITHUB_TOKEN",
-    "repos": ["your-org/claims-service"]
-  },
-  "notifier": { "kind": "webhook", "urlEnv": "RANGEFINDER_CHAT_WEBHOOK", "format": "slack" },
-  "board": { "staleAfterDays": 3 },
-  "owningTeam": "Claims"
-}
+```yaml
+server:
+  host: 0.0.0.0
+  port: 4400
+modules:
+  plan: true
+  review: true
+  boardSummary: true
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  statusMap:
+    To Do: ready
+    In Dev: in-build
+    Code Review: in-review
+    In QA: in-testing
+    Ready for Release: ready-for-release
+    Done: released
+  owningTeamField: customfield_10001
+identity:
+  kind: trusted-proxy
+  header: x-your-proxy-jwt
+  jwksUrl: https://your-proxy.example/keys
+  issuer: https://your-proxy.example
+  audience: rangefinder
+sourceControl:
+  kind: github
+  tokenEnv: RANGEFINDER_GITHUB_TOKEN
+  repos:
+    - your-org/claims-service
+notifier:
+  kind: webhook
+  urlEnv: RANGEFINDER_CHAT_WEBHOOK
+  format: slack
+board:
+  staleAfterDays: 3
+owningTeam: Claims
 ```

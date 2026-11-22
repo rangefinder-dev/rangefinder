@@ -7,7 +7,7 @@ import { ConfigError, compose, type Deps, loadConfig } from '@rangefinder-dev/co
 import { expect, test } from 'vitest';
 import { InputError, planCheckCommand, planTasksCommand } from './plan-commands.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const claim = sampleData().slices.find((s) => s.key === 'CLAIM-2');
 const examples = claim?.examples ?? [];
 

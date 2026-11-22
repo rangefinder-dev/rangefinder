@@ -142,7 +142,7 @@ It names work, never people. Details and settings: [board.md](board.md).
 ## Set it up
 
 1. **Try it** with sample data: `docker compose up --build`, then open http://127.0.0.1:4400.
-2. **Write a config file** outside this repository. Start from `config/example.jira.json`. Every setting is in [configuration.md](configuration.md).
+2. **Write a config file** outside this repository. Start from `config/example.jira.yaml`. Every setting is in [configuration.md](configuration.md).
 3. **Connect the tracker:** [jira.md](jira.md). Run `rangefinder slices` until the list looks like your board.
 4. **Connect source control:** [github.md](github.md).
 5. **Choose the modules** your team wants. Each works without the others:

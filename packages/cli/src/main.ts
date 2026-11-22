@@ -32,7 +32,7 @@ Commands:
 
 Options:
   --config <path>    Config file (default: $RANGEFINDER_CONFIG). "serve" requires one;
-                     the others fall back to the demo in config/demo.json
+                     the others fall back to the demo in config/demo.yaml
   --guidance <dir>   A checked-out repo whose .rangefinder/ guidance to include. Repeatable
   --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
   --slice <key>      With "review": the slice the change belongs to, when it cannot be found
@@ -46,7 +46,7 @@ Options:
   --version          Show the version`;
 
 const EXIT = { ok: 0, config: 1, usage: 2, unavailable: 3, startup: 4, input: 5 } as const;
-const DEMO_CONFIG = 'config/demo.json';
+const DEMO_CONFIG = 'config/demo.yaml';
 
 /** Runs one command. Returns the exit code; "serve" resolves once the server is listening. */
 export async function run(argv: string[], io: Io): Promise<number> {

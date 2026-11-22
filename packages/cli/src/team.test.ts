@@ -7,7 +7,7 @@ import { expect, test } from 'vitest';
 import { contextCommand, InputError, planCheckCommand, planTasksCommand } from './plan-commands.js';
 import { reviewCommand } from './review-command.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 /** An instance set up for a team that owns none of the sample slices. */
 const otherTeam = (): Deps => compose({ ...loadConfig(DEMO), owningTeam: 'Some Other Team' });
 const planFile = (): string => {

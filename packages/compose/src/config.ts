@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import { extname } from 'node:path';
 import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
@@ -6,6 +7,7 @@ import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
 import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
 import { ModulesSchema, UserSchema } from '@rangefinder-dev/core';
+import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
 
 /** Start-up configuration. Unknown keys are rejected so a typo never becomes a silent default. */
@@ -124,18 +126,57 @@ export class ConfigError extends Error {
   }
 }
 
+/** A config file is small. Anything larger is a mistake, or something else entirely. */
+const MAX_CONFIG_BYTES = 1_000_000;
+
+/** YAML as plain data only: one document, the YAML 1.2 core types, no custom tags, few aliases. */
+function parseYaml(text: string, path: string): unknown {
+  const documents = parseAllDocuments(text, {
+    version: '1.2',
+    schema: 'core',
+    uniqueKeys: true,
+    customTags: [],
+  });
+  if (documents.length > 1) throw new ConfigError(`Config file ${path} must hold one document, not several`);
+  const document = documents[0];
+  if (!document) return null;
+  const problem = [...document.errors, ...document.warnings][0];
+  if (problem) {
+    // Where, never what: the line could hold a secret someone pasted in by mistake.
+    const line = problem.linePos?.[0].line;
+    throw new ConfigError(`Config file ${path} is not valid YAML${line ? ` (line ${line})` : ''}`);
+  }
+  try {
+    // A config has no need of aliases beyond a handful; many is how a small file becomes a huge value.
+    return document.toJS({ maxAliasCount: 20 });
+  } catch {
+    throw new ConfigError(`Config file ${path} is not valid YAML: it repeats itself too many times over`);
+  }
+}
+
+/** Reads a config file: YAML (`.yaml`, `.yml`) or JSON (`.json`), chosen by its extension. */
 export function loadConfig(path: string): RangefinderConfig {
+  const extension = extname(path).toLowerCase();
+  if (!['.yaml', '.yml', '.json'].includes(extension)) {
+    throw new ConfigError(`Config file ${path} must end in .yaml, .yml or .json`);
+  }
   let text: string;
   try {
+    if (statSync(path).size > MAX_CONFIG_BYTES) throw new ConfigError(`Config file ${path} is too large`);
     text = readFileSync(path, 'utf8');
-  } catch {
+  } catch (error) {
+    if (error instanceof ConfigError) throw error;
     throw new ConfigError(`Cannot read config file ${path}`);
   }
   let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    throw new ConfigError(`Config file ${path} is not valid JSON`);
+  if (extension === '.json') {
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new ConfigError(`Config file ${path} is not valid JSON`);
+    }
+  } else {
+    raw = parseYaml(text, path);
   }
   const parsed = RangefinderConfigSchema.safeParse(raw);
   if (!parsed.success) {

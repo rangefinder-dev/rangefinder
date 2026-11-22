@@ -51,7 +51,7 @@ describe('when the next run is', () => {
   });
 });
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 
 /** A clock and timers the test moves by hand. */
 function world(startIso: string) {

@@ -11,12 +11,13 @@ For a fine-grained token: read access to **Contents** and **Metadata**, and read
 
 ## Config
 
-```json
-"sourceControl": {
-  "kind": "github",
-  "tokenEnv": "RANGEFINDER_GITHUB_TOKEN",
-  "repos": ["your-org/claims-service", "your-org/ios-app"]
-}
+```yaml
+sourceControl:
+  kind: github
+  tokenEnv: RANGEFINDER_GITHUB_TOKEN
+  repos:
+    - your-org/claims-service
+    - your-org/ios-app
 ```
 
 | Setting                  | Meaning                                                                                                                                |

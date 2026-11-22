@@ -15,7 +15,7 @@ import { expect, test, vi } from 'vitest';
 import { createApp } from './app.js';
 import { BoardResponseSchema } from './board.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const demoDeps = (): Deps => compose(loadConfig(DEMO));
 const quiet = { logError: () => {} };
 

@@ -6,7 +6,7 @@ import { SlicesResponseSchema } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { type Io, run } from './main.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 
 function io(env: Record<string, string | undefined> = { RANGEFINDER_CONFIG: DEMO }) {
   const out: string[] = [];
@@ -60,7 +60,7 @@ test('slices prints tracker problems on stderr, leaving stdout clean', async () 
 });
 
 test('slices against Jira without credentials exits 1 naming the variable', async () => {
-  const example = fileURLToPath(new URL('../../../config/example.jira.json', import.meta.url));
+  const example = fileURLToPath(new URL('../../../config/example.jira.yaml', import.meta.url));
   const t = io({ RANGEFINDER_JIRA_EMAIL: 'bot@example.com' });
   expect(await run(['slices', '--config', example], t.value)).toBe(1);
   expect(t.err.join('\n')).toMatch(/RANGEFINDER_JIRA_TOKEN/);

@@ -8,7 +8,7 @@ import { expect, test } from 'vitest';
 import { assertSafeToServe, compose } from './compose.js';
 import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 
 test('compose wires the memory tracker with sample data', async () => {
   const deps = compose(loadConfig(DEMO));

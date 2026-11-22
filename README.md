@@ -42,7 +42,7 @@ pnpm test          # all packages
 pnpm lint
 pnpm build
 node packages/cli/dist/bin.js slices
-RANGEFINDER_CONFIG=config/demo.json RANGEFINDER_STATIC_DIR=packages/web/dist node packages/cli/dist/bin.js serve
+RANGEFINDER_CONFIG=config/demo.yaml RANGEFINDER_STATIC_DIR=packages/web/dist node packages/cli/dist/bin.js serve
 scripts/smoke.sh http://127.0.0.1:4400
 ```
 
@@ -54,4 +54,4 @@ Ports and adapters: `core` (the model and pure rules), `ports` (interfaces), mod
 
 ## Configuration
 
-A JSON file, named by `--config` or `RANGEFINDER_CONFIG`. See [docs/configuration.md](docs/configuration.md) and `config/demo.json`. Unknown settings are rejected, and start-up fails with the name of any setting that is wrong. Client settings live outside this repository.
+A YAML or JSON file, named by `--config` or `RANGEFINDER_CONFIG`. See [docs/configuration.md](docs/configuration.md) and `config/demo.yaml`. Unknown settings are rejected, and start-up fails with the name of any setting that is wrong. Client settings live outside this repository.

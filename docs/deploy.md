@@ -28,8 +28,8 @@ With no settings the image runs the demo: sample data, everyone signed in as one
 
 ```bash
 docker run -d -p 127.0.0.1:4400:4400 \
-  -v /etc/rangefinder/config.json:/config/rangefinder.json:ro \
-  -e RANGEFINDER_CONFIG=/config/rangefinder.json \
+  -v /etc/rangefinder/config.yaml:/config/rangefinder.yaml:ro \
+  -e RANGEFINDER_CONFIG=/config/rangefinder.yaml \
   ghcr.io/rangefinder-dev/rangefinder:sha-abc1234
 ```
 
@@ -50,8 +50,8 @@ A shared deployment needs three things beyond the above:
 The same image is the web app, the API and the command line, so there is one thing to deploy:
 
 ```bash
-docker run --rm -v /etc/rangefinder/config.json:/config/rangefinder.json:ro \
-  -e RANGEFINDER_CONFIG=/config/rangefinder.json -e RANGEFINDER_JIRA_EMAIL -e RANGEFINDER_JIRA_TOKEN \
+docker run --rm -v /etc/rangefinder/config.yaml:/config/rangefinder.yaml:ro \
+  -e RANGEFINDER_CONFIG=/config/rangefinder.yaml -e RANGEFINDER_JIRA_EMAIL -e RANGEFINDER_JIRA_TOKEN \
   ghcr.io/rangefinder-dev/rangefinder:sha-abc1234 board --send
 ```
 

@@ -1,0 +1,22 @@
+# Sample data only: an in-memory tracker and source control, so everything can be tried safely.
+# "demo: true" switches safety checks off. Never use it with a real tracker.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: true
+tracker:
+  kind: memory
+identity:
+  kind: local
+  user:
+    id: demo
+    name: Demo User
+    email: demo@example.com
+owningTeam: null
+demo: true
+sourceControl:
+  kind: memory

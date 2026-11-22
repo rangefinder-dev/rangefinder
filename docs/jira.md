@@ -11,7 +11,7 @@ Rangefinder reads one Jira Cloud project as features, slices and tasks. It never
 
 ## Config
 
-Copy `config/example.jira.json` and change it. It lives outside this repository, with your other settings.
+Copy `config/example.jira.yaml` and change it. It lives outside this repository, with your other settings.
 
 | Setting                                          | Meaning                                                                                                                |
 | :----------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
@@ -33,7 +33,7 @@ The stages are the book's: `backlog`, `ready`, `in-build`, `in-review`, `handove
 ```bash
 export RANGEFINDER_JIRA_EMAIL=...        # the names your config gives
 export RANGEFINDER_JIRA_TOKEN=...
-node packages/cli/dist/bin.js slices --config /path/to/your-config.json
+node packages/cli/dist/bin.js slices --config /path/to/your-config.yaml
 ```
 
 This lists the slices in flight. What Rangefinder had to hide or cut is printed as a warning, and shown in the web app as "This view is incomplete":

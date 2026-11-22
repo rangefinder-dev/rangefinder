@@ -3,7 +3,7 @@ import { loadConfig } from '@rangefinder-dev/compose';
 import { expect, test } from 'vitest';
 import { StartupError, startServer } from './start.js';
 
-const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url));
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 
 test('serves over real HTTP on a free port and closes cleanly', async () => {
   const base = loadConfig(DEMO);

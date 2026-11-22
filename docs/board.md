@@ -6,8 +6,11 @@ It points things out. It never moves a ticket, and it never names or ranks a per
 
 ## Turn it on
 
-```json
-"modules": { "plan": false, "review": false, "boardSummary": true }
+```yaml
+modules:
+  plan: false
+  review: false
+  boardSummary: true
 ```
 
 With the module off, `/api/board` does not exist, the page is not in the navigation and says it is switched off if opened directly. The `board` command works regardless of this switch.
@@ -28,20 +31,25 @@ With the module off, `/api/board` does not exist, the page is not in the navigat
 
 ## Settings
 
-```json
-"board": {
-  "limits": { "ready": 6, "in-build": 4, "in-testing": 3 },
-  "staleAfterDays": 3,
-  "countBy": "task"
-}
+```yaml
+board:
+  limits:
+    ready: 6
+    in-build: 4
+    in-testing: 3
+  staleAfterDays: 3
+  countBy: task
 ```
 
 All optional; those are the defaults, and they are the book's. The columns are `ready`, `in-build`, `in-review`, `handover` and `in-testing`; review and handover have no limit unless you give one. A column left out keeps its default; set it to `null` to lift its limit. `countBy` is `task` (the team board holds the tasks of the slices in build) or `slice`.
 
 ## Post it to chat
 
-```json
-"notifier": { "kind": "webhook", "urlEnv": "RANGEFINDER_CHAT_WEBHOOK", "format": "slack" }
+```yaml
+notifier:
+  kind: webhook
+  urlEnv: RANGEFINDER_CHAT_WEBHOOK
+  format: slack
 ```
 
 `urlEnv` is the **name** of the environment variable holding an incoming-webhook address. Anyone with the address can post to the channel, so it is a secret and never goes in the file. `format` is `slack`, `teams` or `plain-json`.
@@ -55,10 +63,17 @@ rangefinder board --send     # print it and post it
 
 The server can post it by itself:
 
-```json
-"schedule": {
-  "boardSummary": { "at": "08:45", "days": ["mon", "tue", "wed", "thu", "fri"], "timeZone": "Australia/Melbourne" }
-}
+```yaml
+schedule:
+  boardSummary:
+    at: 08:45
+    days:
+      - mon
+      - tue
+      - wed
+      - thu
+      - fri
+    timeZone: Australia/Melbourne
 ```
 
 `at` is a 24-hour time in `timeZone`, which is required (a server's own zone is rarely the team's) and keeps the time fixed when the clocks change. `days` defaults to Monday to Friday. It needs `notifier` set and the module on, and start-up fails if either is missing. The server's log says when the next one is due.

@@ -13,16 +13,18 @@ Proxies that work this way include Cloudflare Access, Google's Identity-Aware Pr
 
 ## Config
 
-```json
-"server": { "host": "0.0.0.0", "port": 4400 },
-"identity": {
-  "kind": "trusted-proxy",
-  "header": "cf-access-jwt-assertion",
-  "jwksUrl": "https://your-team.example/cdn-cgi/access/certs",
-  "issuer": "https://your-team.example",
-  "audience": "your-application-audience",
-  "allowedEmailDomains": ["example.com"]
-}
+```yaml
+server:
+  host: 0.0.0.0
+  port: 4400
+identity:
+  kind: trusted-proxy
+  header: cf-access-jwt-assertion
+  jwksUrl: https://your-team.example/cdn-cgi/access/certs
+  issuer: https://your-team.example
+  audience: your-application-audience
+  allowedEmailDomains:
+    - example.com
 ```
 
 Take the header name, key address, issuer and audience from your proxy's documentation. The remaining settings (`algorithms`, `claims`, `clockToleranceSeconds`, `jwksCacheSeconds`, `timeoutMs`) and exactly what is checked are described in [the adapter's README](../packages/adapter-identity-proxy/README.md).
