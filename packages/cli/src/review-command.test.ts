@@ -18,7 +18,9 @@ function demo(agentText?: string) {
     const agent: AgentRuntime = {
       run: async ({ prompt }) => {
         prompts.push(prompt);
-        return { text: agentText };
+        return {
+          text: agentText.split('__MARKER__').join(prompt.match(/"marker":"([0-9a-f]{24})"/)?.[1] ?? 'none'),
+        };
       },
     };
     deps.agent = agent;
@@ -27,6 +29,7 @@ function demo(agentText?: string) {
 }
 
 const finding = JSON.stringify({
+  marker: '__MARKER__',
   findings: [
     {
       risk: 'high',
@@ -82,7 +85,7 @@ test('the tracker being down does not stop the review', async () => {
 });
 
 test('guidance comes from the base branch, so a pull request cannot rewrite the rules it is judged by', async () => {
-  const { deps, prompts } = demo('{"findings":[]}');
+  const { deps, prompts } = demo('{"marker":"__MARKER__","findings":[]}');
   await reviewCommand(deps, PR, base);
   expect(prompts).toHaveLength(1);
   expect(prompts[0]).toContain('Every endpoint goes through the route table');

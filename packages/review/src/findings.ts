@@ -78,6 +78,12 @@ export interface ParseContext {
   exampleIds?: readonly string[];
   /** Task ids of the plan, if one was supplied. */
   planTaskIds?: readonly string[];
+  /**
+   * This run's marker. Only an object carrying it is the agent's answer: the marker is stripped from
+   * every piece of outside text before the agent sees it, so nothing planted in a diff, a description
+   * or a file can carry it, however the agent quotes or echoes what it was given.
+   */
+  marker: string;
 }
 
 export type ParsedAnswer =
@@ -115,7 +121,7 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
   if (text.length > MAX_ANSWER_CHARS) {
     return { ok: false, reason: `The agent's answer was longer than ${MAX_ANSWER_CHARS} characters.` };
   }
-  const answer = findAnswer(text);
+  const answer = findAnswer(text, context.marker);
   if (!answer)
     return { ok: false, reason: 'The agent answered with nothing that could be read as findings.' };
 
@@ -376,7 +382,10 @@ interface Answer {
   examples?: unknown;
 }
 
-const isAnswer = (value: unknown): value is Answer => isRecord(value) && Array.isArray(value.findings);
+const isAnswerFor =
+  (marker: string) =>
+  (value: unknown): value is Answer =>
+    isRecord(value) && Array.isArray(value.findings) && marker.length > 0 && value.marker === marker;
 
 /** Keys under which agent harnesses are known to put the final answer. Tried before any other key. */
 const WRAPPER_KEYS = [
@@ -399,7 +408,8 @@ const WRAPPER_KEYS = [
  * JSON in the middle of prose, a JSON envelope with the answer in one of its strings, or a stream of
  * JSON events, one per line. Every loop is bounded and the number of parse attempts is capped.
  */
-function findAnswer(text: string): Answer | null {
+function findAnswer(text: string, marker: string): Answer | null {
+  const isAnswer = isAnswerFor(marker);
   const budget = { parses: MAX_PARSES };
   const parse = (candidate: string): unknown => {
     if (budget.parses <= 0) return undefined;

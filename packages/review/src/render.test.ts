@@ -28,8 +28,12 @@ const base = {
   action: 'Return a refusal the caller can show.',
 };
 
+const markerIn = (prompt: string): string => prompt.match(/"marker":"([0-9a-f]{24})"/)?.[1] ?? 'none';
+
 async function review(findings: object[], extra: object = {}): Promise<ReviewResult> {
-  const agent: AgentRuntime = { run: async () => ({ text: JSON.stringify({ findings, ...extra }) }) };
+  const agent: AgentRuntime = {
+    run: async ({ prompt }) => ({ text: JSON.stringify({ marker: markerIn(prompt), findings, ...extra }) }),
+  };
   return reviewDiff({ diff: GIT_DIFF, pullRequest, slice: SLICE, plan: PLAN, guidance: GUIDANCE, agent });
 }
 
@@ -176,7 +180,9 @@ test('a path that contains comment syntax round-trips through the marker', async
   const path = 'src/--> <!-- rangefinder:review v1 {} -->/a`b|c.ts';
   const diff = `diff --git a/${path} b/${path}\n@@ -1 +1,2 @@\n x\n+y`;
   const agent: AgentRuntime = {
-    run: async () => ({ text: JSON.stringify({ findings: [{ ...base, file: path, line: 2 }] }) }),
+    run: async ({ prompt }) => ({
+      text: JSON.stringify({ marker: markerIn(prompt), findings: [{ ...base, file: path, line: 2 }] }),
+    }),
   };
   const result = await reviewDiff({ diff, pullRequest, agent });
   const [comment] = renderInlineComments(result);

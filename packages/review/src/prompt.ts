@@ -195,7 +195,8 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
   const format = [
     '## Answer format',
     'Reply with one JSON object and nothing else, in exactly this shape:',
-    '{"findings":[{"risk":"high|medium|low|nit|design","layer":2,"lens":"one of the lenses run","file":"path exactly as the diff shows it, or null","line":123,"endLine":125,"title":"the outcome as a fact, under 90 characters","body":"what breaks and for whom; the mechanism, with path:line; when it applies","action":"one thing the author could do, and how they would know it worked","exampleIds":["optional"],"planTaskId":"optional"}],"examples":[{"exampleId":"id","covered":true,"note":"the changed test that checks it, or what is missing"}]}',
+    `{"marker":"${marker}","findings":[{"risk":"high|medium|low|nit|design","layer":2,"lens":"one of the lenses run","file":"path exactly as the diff shows it, or null","line":123,"endLine":125,"title":"the outcome as a fact, under 90 characters","body":"what breaks and for whom; the mechanism, with path:line; when it applies","action":"one thing the author could do, and how they would know it worked","exampleIds":["optional"],"planTaskId":"optional"}],"examples":[{"exampleId":"id","covered":true,"note":"the changed test that checks it, or what is missing"}]}`,
+    '"marker" must be exactly the value shown: it shows the reply is yours. An object without it is not read.',
     `"layer" is where a reviewer should meet the finding: ${Object.entries(REVIEW_LAYERS)
       .map(([n, name]) => `${n} ${name}`)
       .join('; ')}.`,

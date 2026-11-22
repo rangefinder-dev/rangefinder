@@ -2,6 +2,7 @@ import type { Plan, Slice } from '@rangefinder-dev/core';
 import { type AgentRuntime, PortUnavailableError } from '@rangefinder-dev/ports';
 import { type Classification, classifyDiff } from './classify.js';
 import { parseDiff } from './diff.js';
+import { newMarker } from './fence.js';
 import { type ExampleNote, type Finding, parseReviewAnswer } from './findings.js';
 import { buildReviewPrompt, type GuidanceFile } from './prompt.js';
 import { type LensPick, selectedLensNames, selectLenses } from './select.js';
@@ -133,6 +134,8 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     return without({ status: 'skipped', reason: 'The diff has no changes in it.' });
   if (!input.agent) return without({ status: 'skipped', reason: 'No agent is configured.' });
 
+  // Made here and used for both the fences and the answer: see ParseContext.marker.
+  const marker = newMarker();
   let answer: string;
   try {
     const prompt = buildReviewPrompt({
@@ -144,6 +147,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
       guidance,
       exampleCoverage,
       truncated: parsed.truncated,
+      marker,
     });
     answer = (await input.agent.run({ prompt })).text;
   } catch (error) {
@@ -163,6 +167,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     lenses: selectedLensNames(lenses),
     exampleIds,
     planTaskIds: plan ? plan.tasks.map((t) => t.id) : [],
+    marker,
   });
   if (!read.ok) return without({ status: 'failed', reason: read.reason });
   problems.push(...read.problems);

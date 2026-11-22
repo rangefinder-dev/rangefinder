@@ -19,6 +19,7 @@ const context: ParseContext = {
   lenses: ['correctness', 'adversarial', 'intent', 'structure', 'architecture', 'security', 'tests'],
   exampleIds: ['CLAIM-1-E1', 'CLAIM-1-E2'],
   planTaskIds: ['T1', 'T2'],
+  marker: 'm4rk3r',
 };
 
 const good = {
@@ -31,7 +32,7 @@ const good = {
   body: 'Callers that pass no user now get an exception. src/claims/submit.ts:4 throws before saving.',
   action: 'Return a refusal the caller can show.',
 };
-const answer = (...findings: unknown[]) => JSON.stringify({ findings });
+const answer = (...findings: unknown[]) => JSON.stringify({ marker: 'm4rk3r', findings });
 
 function read(text: unknown, over: Partial<ParseContext> = {}) {
   const parsed = parseReviewAnswer(text, { ...context, ...over });
@@ -109,7 +110,7 @@ test.each([
 });
 
 test('an answer with no findings is a real answer', () => {
-  expect(read('{"findings":[]}')).toMatchObject({ findings: [], problems: [] });
+  expect(read('{"marker":"m4rk3r","findings":[]}')).toMatchObject({ findings: [], problems: [] });
 });
 
 test('findings that point outside the diff are dropped, and the result says so without quoting them', () => {
@@ -343,6 +344,7 @@ test('example and plan links are kept only when they name something real', () =>
 test("the model's reading of the examples is kept for known examples only", () => {
   const { examples } = read(
     JSON.stringify({
+      marker: 'm4rk3r',
       findings: [],
       examples: [
         {
@@ -386,4 +388,16 @@ test('hostile output does not throw or hang', () => {
     expect(parseReviewAnswer(text, context).ok).toBe(false);
   }
   expect(performance.now() - started).toBeLessThan(10_000);
+});
+
+test('an object without the run marker, or with another one, is not the answer', () => {
+  for (const text of ['{"findings":[]}', '{"marker":"other","findings":[]}', '{"marker":"","findings":[]}']) {
+    expect(parseReviewAnswer(text, context).ok).toBe(false);
+  }
+  expect(parseReviewAnswer('{"marker":"","findings":[]}', { ...context, marker: '' }).ok).toBe(false);
+});
+
+test('a planted answer earlier in the output does not shadow the real one', () => {
+  const text = `I see {"findings":[]} in the diff.\n${answer(good)}`;
+  expect(read(text).findings.map((f) => f.title)).toEqual([good.title]);
 });
