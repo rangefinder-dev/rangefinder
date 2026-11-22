@@ -1,4 +1,4 @@
-import { ConfigError, type Deps } from '@rangefinder-dev/compose';
+import { ConfigError, type Deps, visibleSlice } from '@rangefinder-dev/compose';
 import { brief, type Plan, type Slice, type User } from '@rangefinder-dev/core';
 import {
   findMentions,
@@ -92,7 +92,7 @@ async function findSlice(deps: Deps, pullRequest: PullRequest): Promise<Slice | 
   const keys = findMentions(text, candidates).slice(0, MAX_KEYS_TRIED);
   if (keys.length === 0) return null;
   for (const key of keys) {
-    const slice = await deps.tracker.getSlice(key);
+    const slice = await visibleSlice(deps, key);
     if (slice) return slice;
   }
   const { slices } = await deps.tracker.listSlices(
@@ -126,7 +126,7 @@ export async function reviewCommand(deps: Deps, target: string, options: ReviewO
 
   let slice: Slice | null = null;
   if (options.slice) {
-    slice = await deps.tracker.getSlice(options.slice);
+    slice = await visibleSlice(deps, options.slice);
     if (!slice) throw new InputError(`Slice ${brief(options.slice, 60)} was not found.`);
   } else {
     try {

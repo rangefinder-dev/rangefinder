@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { ConfigError, type Deps } from '@rangefinder-dev/compose';
+import { ConfigError, type Deps, visibleSlice } from '@rangefinder-dev/compose';
 import type {
   ErrorResponse,
   MeResponse,
@@ -97,9 +97,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   app.get('/api/slices/:key', async (c) => {
     const key = c.req.param('key');
-    const slice = await tracker.getSlice(key);
-    // With a team configured, another team's slice does not exist as far as this instance is concerned.
-    if (!slice || (config.owningTeam && slice.owningTeam !== config.owningTeam)) {
+    const slice = await visibleSlice(deps, key);
+    if (!slice) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
     const [taskList, feature] = await Promise.all([
@@ -116,8 +115,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   app.get('/api/slices/:key/pull-requests', async (c) => {
     const key = c.req.param('key');
-    const slice = await tracker.getSlice(key);
-    if (!slice || (config.owningTeam && slice.owningTeam !== config.owningTeam)) {
+    const slice = await visibleSlice(deps, key);
+    if (!slice) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
     const { tasks } = await tracker.listTasks(slice.key);
