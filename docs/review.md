@@ -79,7 +79,8 @@ Rangefinder holds nothing itself. The findings and the decisions live in the one
 - That record is believed only in a comment written by Rangefinder's own account. The same text pasted into a comment by anyone else is ignored.
 - When the review is run again, a decision is carried over to the same finding if it is still there (same lens, file and title). A decision whose finding has gone is listed under "Decided on an earlier version".
 - Two people deciding at the same moment: the later save wins for the whole record. Reload if someone else is working on the same pull request.
-- A review too long to fit its record in one comment is still left on the pull request, but cannot be decided on in the app; the run says so.
+- Decisions are never given up to make room. A decision whose note would not fit in the comment is refused, and nothing already decided is touched. A run in which the model did not answer keeps the findings and decisions already there. If a new review could not be kept alongside existing decisions, the earlier review is left as it is and the run says so.
+- A review too long to fit its record in one comment, on a pull request with no decisions yet, is still left there but cannot be decided on in the app; the run says so.
 
 ## Not built yet
 

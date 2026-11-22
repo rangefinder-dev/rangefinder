@@ -15,7 +15,7 @@ import {
   splitRecordedComment,
 } from '@rangefinder-dev/review';
 import { z } from 'zod';
-import { publishInline, type ReviewRun, runReview, SUMMARY_MARKER } from './review-run.js';
+import { publishInline, ReviewInputError, type ReviewRun, runReview, SUMMARY_MARKER } from './review-run.js';
 
 /** One pull request's review as the screen needs it. Everything in it was read back from the pull request. */
 export const ReviewPageResponseSchema = z.object({
@@ -30,6 +30,8 @@ export const ReviewPageResponseSchema = z.object({
   }),
   /** False when no agent is configured: a run then gives the rule-based part only. */
   canRunModel: z.boolean(),
+  /** What a run just done had to say for itself, as plain sentences. Empty on a plain read. */
+  notices: z.array(z.string()).default([]),
   /** Null when no review has been left on the pull request. */
   review: z
     .object({
@@ -54,7 +56,12 @@ export type DecisionRequest = z.infer<typeof DecisionRequestSchema>;
 /** Why a request about a review could not be carried out. `code` is what the API answers with. */
 export class ReviewRequestError extends Error {
   constructor(
-    readonly code: 'pull_request_not_found' | 'no_review' | 'finding_not_found' | 'reason_needed',
+    readonly code:
+      | 'pull_request_not_found'
+      | 'no_review'
+      | 'finding_not_found'
+      | 'reason_needed'
+      | 'record_full',
     readonly status: 404 | 409 | 400,
   ) {
     super(code);
@@ -113,6 +120,7 @@ function pageOf(deps: Deps, pullRequest: PullRequest, record: ReviewRecord | nul
       draft: pullRequest.draft,
     },
     canRunModel: deps.agent !== null,
+    notices: [],
     review: record && {
       upToDate: record.headSha === pullRequest.headSha,
       sliceKey: record.sliceKey,
@@ -139,49 +147,75 @@ export async function readReviewPage(deps: Deps, target: ReviewTarget): Promise<
   return pageOf(deps, pullRequest, stored?.record ?? null);
 }
 
-/** Writes the summary with its record as the one comment Rangefinder owns on the pull request. */
+/**
+ * Writes the summary with its record as the one comment Rangefinder owns on the pull request.
+ * Throws RecordError when the two cannot fit in one comment: what to give up is the caller's call,
+ * and never made here, because giving up the record gives up every decision in it.
+ */
 async function saveSummary(
   deps: Deps,
   { repo, number }: ReviewTarget,
   summary: string,
-  record: ReviewRecord,
+  record: ReviewRecord | null,
   actor: User,
-): Promise<{ created: boolean; recorded: boolean }> {
-  let body: string;
-  let recorded = true;
-  try {
-    // The adapter cuts anything longer, and the record is the last line: it must fit whole.
-    body = attachRecord(summary, record, MAX_COMMENT_CHARS);
-  } catch (error) {
-    if (!(error instanceof RecordError)) throw error;
-    // Too much to keep on one comment. The review is still worth leaving; it just cannot be decided on.
-    body = summary;
-    recorded = false;
-  }
+): Promise<{ created: boolean }> {
+  // The adapter cuts anything longer, and the record is the last line: it must fit whole.
+  const body = record ? attachRecord(summary, record, MAX_COMMENT_CHARS) : summary;
   const posted = await sourceControlOf(deps).upsertSummaryComment(repo, number, {
     marker: SUMMARY_MARKER,
     body,
     actor,
   });
-  if (!posted) throw new ReviewRequestError('pull_request_not_found', 404);
-  return { created: posted.created, recorded };
+  if (!posted) throw new ReviewInputError(`Pull request ${repo}#${number} could not be commented on.`);
+  return { created: posted.created };
 }
+
+const hasDecisions = (record: ReviewRecord | null | undefined): boolean =>
+  record !== null && record !== undefined && Object.keys(record.decisions).length > 0;
 
 /**
  * Leaves a review on its pull request: the summary with its record, and the inline findings.
- * Decisions already made are carried over to findings that are still there. Comments only, ever.
+ * Decisions already made are never given up to do so: they are carried to findings that are still
+ * there, kept whole when the model did not answer this time, and if the new review cannot be kept
+ * alongside them, the earlier review is left as it is. Comments only, ever.
  */
 export async function publishRun(deps: Deps, run: ReviewRun, actor: User): Promise<string[]> {
   const target = { repo: run.repo, number: run.number };
-  const earlier = await storedReview(deps, target);
-  const record = recordOf(run.result, earlier?.record ?? null);
-  const saved = await saveSummary(deps, target, renderSummaryComment(run.result), record, actor);
-  const done = [saved.created ? 'Left the summary comment.' : 'Replaced the earlier summary comment.'];
-  if (!saved.recorded) {
+  const earlier = (await storedReview(deps, target))?.record ?? null;
+  const summary = renderSummaryComment(run.result);
+  const done: string[] = [];
+
+  // No model answer means no findings this time, which is not the same as the findings having gone.
+  // The ones already there, and what people decided about them, stay as they are.
+  const keepEarlier =
+    run.result.modelPass.status !== 'ran' && earlier !== null && earlier.findings.length > 0;
+  const record = keepEarlier ? earlier : recordOf(run.result, earlier);
+  if (keepEarlier) {
+    done.push(
+      run.result.modelPass.status === 'failed'
+        ? 'The model did not answer, so the findings and decisions already there were kept.'
+        : 'Only the rules ran, so the findings and decisions already there were kept.',
+    );
+  }
+
+  let created: boolean;
+  try {
+    ({ created } = await saveSummary(deps, target, summary, record, actor));
+  } catch (error) {
+    if (!(error instanceof RecordError)) throw error;
+    if (hasDecisions(earlier)) {
+      // Leaving the new review would cost the decisions people have made. Theirs come first.
+      return [
+        ...done,
+        'The new review is too long to keep alongside the decisions already made, so the earlier review was left as it is.',
+      ];
+    }
+    ({ created } = await saveSummary(deps, target, summary, null, actor));
     done.push(
       'The review was too long to keep its record on the pull request, so it cannot be decided on in the app.',
     );
   }
+  done.unshift(created ? 'Left the summary comment.' : 'Replaced the earlier summary comment.');
   done.push(...(await publishInline(deps, run, actor)));
   return done;
 }
@@ -194,8 +228,13 @@ export async function runReviewPage(
   actor: User,
 ): Promise<ReviewPageResponse> {
   const run = await runReview(deps, target, { useModel: options.model });
-  await publishRun(deps, run, actor);
-  return readReviewPage(deps, target);
+  const said = await publishRun(deps, run, actor);
+  const page = await readReviewPage(deps, target);
+  // Only what a person needs to know: what was kept or could not be, not the count of comments left.
+  return {
+    ...page,
+    notices: [...run.notes, ...said.filter((line) => /kept|too long|left as it is/.test(line))],
+  };
 }
 
 /** Records one person's decision on one finding, in the summary comment, and says what is there now. */
@@ -216,8 +255,20 @@ export async function decideOnFinding(
   const decision: ReviewDecision | null =
     request.decision === null
       ? null
-      : { decision: request.decision, note, by: actor.name.slice(0, 80), at: deps.clock.now().toISOString() };
+      : {
+          decision: request.decision,
+          note,
+          // A name of nothing but spaces is no name; the decision is still theirs to make.
+          by: actor.name.trim().slice(0, 80) || 'a signed-in person',
+          at: deps.clock.now().toISOString(),
+        };
   const record = decide(stored.record, request.fingerprint, decision);
-  await saveSummary(deps, target, stored.summary, record, actor);
+  try {
+    await saveSummary(deps, target, stored.summary, record, actor);
+  } catch (error) {
+    // No room for one more: say so and touch nothing. Dropping the record would drop every decision.
+    if (error instanceof RecordError) throw new ReviewRequestError('record_full', 409);
+    throw error;
+  }
   return pageOf(deps, pullRequest, record);
 }

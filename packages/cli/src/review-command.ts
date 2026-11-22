@@ -1,7 +1,13 @@
 import type { Deps } from '@rangefinder-dev/compose';
-import type { Plan } from '@rangefinder-dev/core';
+import { brief, type Plan } from '@rangefinder-dev/core';
 import { renderSummaryComment } from '@rangefinder-dev/review';
-import { parseReviewTarget, publishRun, ReviewInputError, runReview } from '@rangefinder-dev/server';
+import {
+  parseReviewTarget,
+  publishRun,
+  ReviewInputError,
+  ReviewRequestError,
+  runReview,
+} from '@rangefinder-dev/server';
 import { AUTOMATION, InputError, type Lines, readPlan } from './plan-commands.js';
 
 export interface ReviewOptions {
@@ -45,6 +51,11 @@ export async function reviewCommand(deps: Deps, target: string, options: ReviewO
     };
   } catch (error) {
     if (error instanceof ReviewInputError) throw new InputError(error.message);
+    if (error instanceof ReviewRequestError) {
+      throw new InputError(
+        `The pull request ${brief(target, 80)} could not be reviewed: ${error.code.replace(/_/g, ' ')}.`,
+      );
+    }
     throw error;
   }
 }

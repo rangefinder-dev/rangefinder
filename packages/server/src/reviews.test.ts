@@ -186,3 +186,105 @@ test('a pull request that is not there, or an address that is not one, is a 404'
   expect((await get('/api/reviews/insurer/claims-service/abc')).status).toBe(404);
   expect((await get('/api/reviews/insurer/nope/1')).status).toBe(404);
 });
+
+// --- decisions are never lost to make room ---
+
+const many = JSON.stringify({
+  marker: '__MARKER__',
+  findings: Array.from({ length: 12 }, (_, i) => ({
+    risk: 'medium',
+    layer: 2,
+    lens: 'correctness',
+    file: 'src/claims/submit.ts',
+    line: 3,
+    title: `Finding number ${i + 1} about the queue`,
+    body: 'The claim is saved but nobody sees it. src/claims/submit.ts:3',
+    action: 'Decide what happens.',
+  })),
+});
+
+function setupWith(agentText: string | (() => string)) {
+  const s = setup();
+  s.deps.agent = {
+    run: async ({ prompt }) => ({
+      text: (typeof agentText === 'string' ? agentText : agentText())
+        .split('__MARKER__')
+        .join(prompt.match(/"marker":"([0-9a-f]{24})"/)?.[1] ?? 'none'),
+    }),
+  };
+  return s;
+}
+
+test('a decision that would not fit is refused, and every decision already made is still there', async () => {
+  const { post, page, get, own } = setupWith(many);
+  const ran = await page(await post(`${BASE}/run`, { model: true }));
+  const prints = ran.review?.findings.map((f) => f.fingerprint) ?? [];
+  expect(prints).toHaveLength(12);
+  const note = '<'.repeat(1000);
+  let refusedAt = -1;
+  for (const [i, fingerprint] of prints.entries()) {
+    const res = await post(`${BASE}/decisions`, { fingerprint, decision: 'comment', note });
+    if (res.status !== 200) {
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: 'record_full' });
+      refusedAt = i;
+      break;
+    }
+  }
+  expect(refusedAt).toBeGreaterThan(0);
+  const now = await page(await get());
+  expect(now.review?.findings.filter((f) => f.decision !== null)).toHaveLength(refusedAt);
+  expect((await own())[0]?.body).toContain('rangefinder:record');
+});
+
+test('a run in which the model did not answer keeps the findings and decisions already there', async () => {
+  let fail = false;
+  const { post, page } = setupWith(() => (fail ? 'I could not do it' : answer));
+  const ran = await page(await post(`${BASE}/run`, { model: true }));
+  const fingerprint = ran.review?.findings[0]?.fingerprint ?? '';
+  await post(`${BASE}/decisions`, { fingerprint, decision: 'must-fix', note: '' });
+
+  fail = true;
+  const failed = await page(await post(`${BASE}/run`, { model: true }));
+  expect(failed.review?.findings[0]?.decision?.decision).toBe('must-fix');
+  expect(failed.notices.join(' ')).toMatch(/model did not answer.*kept/i);
+  const rulesOnly = await page(await post(`${BASE}/run`, { model: false }));
+  expect(rulesOnly.review?.findings[0]?.decision?.decision).toBe('must-fix');
+
+  fail = false;
+  const again = await page(await post(`${BASE}/run`, { model: true }));
+  expect(again.review?.findings[0]?.decision?.decision).toBe('must-fix');
+  expect(again.review?.modelPass).toBe('ran');
+});
+
+test('a person whose name is blank can still decide, and is named as a signed-in person', async () => {
+  const { deps, post, page } = setup();
+  deps.identity = { identify: async () => ({ id: 'u', name: ' ', email: 'u@example.com' }) };
+  const app = createApp(deps, quiet);
+  const send = (path: string, body: unknown) =>
+    app.request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  void post;
+  const ran = await page(await send(`${BASE}/run`, { model: true }));
+  const res = await send(`${BASE}/decisions`, {
+    fingerprint: ran.review?.findings[0]?.fingerprint,
+    decision: 'must-fix',
+    note: '',
+  });
+  expect(res.status).toBe(200);
+  expect((await page(res)).review?.findings[0]?.decision?.by).toBe('a signed-in person');
+});
+
+test('a body far larger than any request needs is refused before it is read', async () => {
+  const { app, own } = setup();
+  const res = await app.request(`${BASE}/run`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: `{"model":false,"pad":"${'x'.repeat(2_000_000)}"}`,
+  });
+  expect(res.status).toBe(413);
+  expect(await own()).toEqual([]);
+});

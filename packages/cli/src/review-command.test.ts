@@ -149,3 +149,18 @@ test('with no tracker at all, a review runs on the change alone and does not ask
   expect(lines.err.join('\n')).not.toContain('--slice');
   await expect(reviewCommand(deps, PR, { ...base, slice: 'CLAIM-1' })).rejects.toThrow(/no tracker/i);
 });
+
+test('a pull request that cannot be commented on is an input error, not a crash', async () => {
+  const { deps } = demo();
+  const real = deps.sourceControl as InMemorySourceControl;
+  deps.sourceControl = new Proxy(real, {
+    get(target, property) {
+      if (property === 'upsertSummaryComment') return async () => null;
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  await expect(reviewCommand(deps, PR, { ...base, useModel: false, publish: true })).rejects.toThrow(
+    InputError,
+  );
+});
