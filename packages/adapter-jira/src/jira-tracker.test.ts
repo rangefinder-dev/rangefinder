@@ -101,7 +101,9 @@ describe('what it sends', () => {
     const map = Object.fromEntries(Object.entries(rest).map(([stage, status]) => [status, stage]));
     const { jira, tracker } = make({}, { statusMap: map });
     await tracker.listSlices({});
-    expect(jira.calls[0]?.body.jql).toBe('project = "CLAIM" AND issuetype = "Story" ORDER BY updated DESC, key ASC');
+    expect(jira.calls[0]?.body.jql).toBe(
+      'project = "CLAIM" AND issuetype = "Story" ORDER BY updated DESC, key ASC',
+    );
   });
 
   test('tasks for many slices are fetched with one query', async () => {

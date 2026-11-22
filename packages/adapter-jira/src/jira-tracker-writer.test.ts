@@ -121,6 +121,9 @@ function configInput() {
 describe('what it may ask of Jira', () => {
   const ALLOWED = [
     /^GET \/rest\/api\/3\/issue\/CLAIM-\d+\?fields=issuetype$/,
+    // The slice with its own list of sub-tasks, and a sub-task search has not shown yet.
+    /^GET \/rest\/api\/3\/issue\/CLAIM-\d+\?fields=issuetype,subtasks$/,
+    /^GET \/rest\/api\/3\/issue\/CLAIM-\d+\?fields=labels$/,
     /^GET \/rest\/api\/3\/issue\/CLAIM-\d+\/comment\?startAt=\d+&maxResults=100&orderBy=created$/,
     /^POST \/rest\/api\/3\/issue\/CLAIM-\d+\/comment$/,
     /^PUT \/rest\/api\/3\/issue\/CLAIM-\d+\/comment\/\d+$/,
@@ -458,8 +461,9 @@ describe('when Jira fails', () => {
             },
           });
           const outcome = await call(writer).catch((e) => e);
-          // A 404 for the issue itself is "not found", as for the reader; anywhere else it is a failure.
-          if (status === 404 && outcome === null) continue;
+          // A 404 for the issue itself is "not found", as for the reader, and a sub-task that has gone
+          // since it was listed is passed over; anywhere else a 404 is a failure.
+          if (status === 404 && !(outcome instanceof Error)) continue;
           expect(outcome).toBeInstanceOf(PortUnavailableError);
           expect(outcome.port).toBe('tracker');
           expect((outcome.cause as Error).message).toBe(`Jira answered ${status}`);
@@ -569,5 +573,38 @@ describe('when Jira fails', () => {
     });
     await expect(writer.createTasks(SLICE, [task('T1')])).rejects.toBeInstanceOf(PortUnavailableError);
     expect(jira.calls.filter((call) => call.method === 'POST')).toEqual([]);
+  });
+});
+
+describe('creating tasks twice', () => {
+  test('search running behind does not make a second run create the tasks again', async () => {
+    // Jira's search index can trail its data by seconds. The slice's own list of sub-tasks does not.
+    const { jira, writer, tracker } = make({ searchLag: true });
+    const before = (await tracker.listTasks(SLICE)).tasks.length;
+    const first = await writer.createTasks(SLICE, [task('T1'), task('T2')]);
+    expect(first?.created).toHaveLength(2);
+    const second = await writer.createTasks(SLICE, [task('T1'), task('T2'), task('T3')]);
+    expect(second?.created.map((t) => t.ref)).toEqual(['T3']);
+    expect(second?.existing.map((t) => t.ref).sort()).toEqual(['T1', 'T2']);
+    expect(second?.existing.map((t) => t.key).sort()).toEqual(first?.created.map((t) => t.key).sort());
+    expect(jira.calls.filter((c) => c.method === 'POST' && c.path === '/rest/api/3/issue')).toHaveLength(3);
+    void before;
+  });
+
+  test('two calls at once for one slice create each task once', async () => {
+    const { jira, writer } = make({ searchLag: true });
+    const [a, b] = await Promise.all([
+      writer.createTasks(SLICE, [task('T1'), task('T2')]),
+      writer.createTasks(SLICE, [task('T1'), task('T2')]),
+    ]);
+    expect((a?.created.length ?? 0) + (b?.created.length ?? 0)).toBe(2);
+    expect(jira.calls.filter((c) => c.method === 'POST' && c.path === '/rest/api/3/issue')).toHaveLength(2);
+  });
+
+  test('a failed call does not hold up the next one for the same slice', async () => {
+    const { jira, writer } = make();
+    jira.failNext(500);
+    await expect(writer.createTasks(SLICE, [task('T1')])).rejects.toBeInstanceOf(PortUnavailableError);
+    expect((await writer.createTasks(SLICE, [task('T1')]))?.created).toHaveLength(1);
   });
 });
