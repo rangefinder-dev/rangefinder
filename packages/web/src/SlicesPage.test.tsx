@@ -15,7 +15,7 @@ function renderPage() {
 
 describe('SlicesPage', () => {
   it('lists slices with stage label and progress', async () => {
-    const fetchMock = mockFetch(jsonResponse(200, { slices: [sliceSummary] }));
+    const fetchMock = mockFetch(jsonResponse(200, { slices: [sliceSummary], problems: [] }));
     renderPage();
 
     expect(screen.getByText('Loading slices')).toBeVisible();
@@ -32,7 +32,7 @@ describe('SlicesPage', () => {
   });
 
   it('shows "No slices in flight" and no table when the list is empty', async () => {
-    mockFetch(jsonResponse(200, { slices: [] }));
+    mockFetch(jsonResponse(200, { slices: [], problems: [] }));
     renderPage();
 
     expect(await screen.findByText('No slices in flight')).toBeVisible();
@@ -42,7 +42,7 @@ describe('SlicesPage', () => {
   it('offers a retry when the tracker is unavailable, then shows the row', async () => {
     const fetchMock = mockFetch(
       jsonResponse(502, { error: 'tracker_unavailable' }),
-      jsonResponse(200, { slices: [sliceSummary] }),
+      jsonResponse(200, { slices: [sliceSummary], problems: [] }),
     );
     renderPage();
 
@@ -68,6 +68,7 @@ describe('SlicesPage', () => {
     mockFetch(
       jsonResponse(200, {
         slices: [{ ...sliceSummary, featureKey: null, feature: null, progress: { total: 0, teamDone: 0 } }],
+        problems: [],
       }),
     );
     renderPage();

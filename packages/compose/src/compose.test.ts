@@ -7,7 +7,7 @@ const DEMO = fileURLToPath(new URL('../../../config/demo.json', import.meta.url)
 
 test('compose wires the memory tracker with sample data', async () => {
   const deps = compose(loadConfig(DEMO));
-  expect((await deps.tracker.listSlices({})).length).toBeGreaterThan(0);
+  expect((await deps.tracker.listSlices({})).slices.length).toBeGreaterThan(0);
   expect(deps.clock.now()).toBeInstanceOf(Date);
 });
 test('local identity returns the configured user for every request', async () => {

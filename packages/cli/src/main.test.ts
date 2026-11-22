@@ -49,6 +49,16 @@ test('bad config exits 1 naming the field', async () => {
   expect(t.out).toEqual([]);
 });
 
+test('slices prints tracker problems on stderr, leaving stdout clean', async () => {
+  const { formatSlices } = await import('./main.js');
+  const lines = formatSlices({
+    slices: [],
+    problems: [{ code: 'unmapped_status', message: '2 slices are hidden: status "In UAT" is not mapped.' }],
+  });
+  expect(lines.out).toEqual(['No slices in flight']);
+  expect(lines.err).toEqual(['Warning: 2 slices are hidden: status "In UAT" is not mapped.']);
+});
+
 test('slices says so when there are none', async () => {
   const path = join(mkdtempSync(join(tmpdir(), 'rf-')), 'c.json');
   writeFileSync(
@@ -65,7 +75,7 @@ test('slices says so when there are none', async () => {
   expect(t.out).toEqual(['No slices in flight']);
   const j = io({});
   expect(await run(['slices', '--json', '--config', path], j.value)).toBe(0);
-  expect(JSON.parse(j.out.join('\n'))).toEqual({ slices: [] });
+  expect(JSON.parse(j.out.join('\n'))).toEqual({ slices: [], problems: [] });
 });
 
 test('unknown command exits 2 with usage', async () => {

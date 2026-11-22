@@ -58,6 +58,7 @@ describe('SlicePage', () => {
         slice: { ...sliceDetail.slice, featureKey: null, intent: '', examples: [], owningTeam: null },
         feature: null,
         tasks: [],
+        problems: [],
       }),
     );
     renderPage();

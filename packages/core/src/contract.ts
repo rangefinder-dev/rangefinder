@@ -25,13 +25,27 @@ export const SliceSummarySchema = SliceSchema.extend({
 });
 export type SliceSummary = z.infer<typeof SliceSummarySchema>;
 
-export const SlicesResponseSchema = z.object({ slices: z.array(SliceSummarySchema) });
+/**
+ * Something about the tracker's data that hides work or makes a view incomplete.
+ * Shown to people as it is: the message names what is wrong and how many items it affects.
+ */
+export const TrackerProblemSchema = z.object({
+  code: z.enum(['unmapped_status', 'too_many_slices']),
+  message: z.string().min(1),
+});
+export type TrackerProblem = z.infer<typeof TrackerProblemSchema>;
+
+export const SlicesResponseSchema = z.object({
+  slices: z.array(SliceSummarySchema),
+  problems: z.array(TrackerProblemSchema),
+});
 export type SlicesResponse = z.infer<typeof SlicesResponseSchema>;
 
 export const SliceDetailResponseSchema = z.object({
   slice: SliceSchema,
   feature: FeatureSchema.nullable(),
   tasks: z.array(TaskSchema),
+  problems: z.array(TrackerProblemSchema),
 });
 export type SliceDetailResponse = z.infer<typeof SliceDetailResponseSchema>;
 

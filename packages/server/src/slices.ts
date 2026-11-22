@@ -1,26 +1,51 @@
 import type { Deps } from '@rangefinder-dev/compose';
-import { type SliceSummary, sliceProgress, stageIndex } from '@rangefinder-dev/core';
+import {
+  type Feature,
+  type SliceSummary,
+  type SlicesResponse,
+  sliceProgress,
+  stageIndex,
+  type TrackerProblem,
+} from '@rangefinder-dev/core';
 
 /** CLAIM-2 comes before CLAIM-10, whatever the machine's locale. */
 export function compareSliceKeys(a: string, b: string): number {
   return a.localeCompare(b, 'en', { numeric: true });
 }
 
-/** The slices in flight for the configured team, nearest to done first: a board is read from the right. */
+/** The same problem can be reported by several calls; people should read it once. */
+export function uniqueProblems(problems: readonly TrackerProblem[]): TrackerProblem[] {
+  const seen = new Set<string>();
+  return problems.filter((p) => {
+    const id = `${p.code}\u0001${p.message}`;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+/**
+ * The slices in flight for the configured team, nearest to done first: a board is read from the right.
+ * Three tracker calls however many slices there are, plus one per distinct feature.
+ */
 export async function listSliceSummaries({
   tracker,
   config,
-}: Pick<Deps, 'tracker' | 'config'>): Promise<SliceSummary[]> {
-  const slices = await tracker.listSlices(config.owningTeam ? { owningTeam: config.owningTeam } : {});
-  const summaries: SliceSummary[] = await Promise.all(
-    slices.map(async (slice) => {
-      const [tasks, feature] = await Promise.all([
-        tracker.listTasks(slice.key),
-        slice.featureKey ? tracker.getFeature(slice.featureKey) : null,
-      ]);
-      return { ...slice, progress: sliceProgress(tasks), feature };
-    }),
-  );
-  summaries.sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.key, b.key));
-  return summaries;
+}: Pick<Deps, 'tracker' | 'config'>): Promise<SlicesResponse> {
+  const list = await tracker.listSlices(config.owningTeam ? { owningTeam: config.owningTeam } : {});
+  const featureKeys = [...new Set(list.slices.flatMap((s) => (s.featureKey ? [s.featureKey] : [])))];
+  const [taskList, features] = await Promise.all([
+    tracker.listTasksFor(list.slices.map((s) => s.key)),
+    Promise.all(featureKeys.map((key) => tracker.getFeature(key))),
+  ]);
+  const featureByKey = new Map<string, Feature>();
+  for (const feature of features) if (feature) featureByKey.set(feature.key, feature);
+
+  const slices: SliceSummary[] = list.slices.map((slice) => ({
+    ...slice,
+    progress: sliceProgress(taskList.tasks.filter((t) => t.sliceKey === slice.key)),
+    feature: (slice.featureKey && featureByKey.get(slice.featureKey)) || null,
+  }));
+  slices.sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.key, b.key));
+  return { slices, problems: uniqueProblems([...list.problems, ...taskList.problems]) };
 }

@@ -63,18 +63,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
       return EXIT.ok;
     }
     if (!given) io.err(`No config given; showing the demo data from ${DEMO_CONFIG}.`);
-    const slices = await listSliceSummaries(compose(loadConfig(given ?? DEMO_CONFIG)));
+    const response = await listSliceSummaries(compose(loadConfig(given ?? DEMO_CONFIG)));
     if (values.json) {
-      io.out(JSON.stringify({ slices } satisfies SlicesResponse, null, 2));
-    } else if (slices.length === 0) {
-      io.out('No slices in flight');
+      io.out(JSON.stringify(response, null, 2));
+      for (const line of formatSlices(response).err) io.err(line);
     } else {
-      const keyWidth = Math.max(0, ...slices.map((s) => s.key.length));
-      const stageWidth = Math.max(0, ...slices.map((s) => s.stage.length));
-      for (const s of slices) {
-        const progress = `${s.progress.teamDone}/${s.progress.total}`;
-        io.out(`${s.key.padEnd(keyWidth)}  ${s.stage.padEnd(stageWidth)}  ${progress.padEnd(5)}  ${s.title}`);
-      }
+      const lines = formatSlices(response);
+      for (const line of lines.out) io.out(line);
+      for (const line of lines.err) io.err(line);
     }
     return EXIT.ok;
   } catch (error) {
@@ -110,6 +106,19 @@ async function startWithStatic(
     }
     throw error;
   }
+}
+
+/** The list as lines of text. Problems go to stderr so stdout stays clean for piping. */
+export function formatSlices({ slices, problems }: SlicesResponse): { out: string[]; err: string[] } {
+  const err = problems.map((p) => `Warning: ${p.message}`);
+  if (slices.length === 0) return { out: ['No slices in flight'], err };
+  const keyWidth = Math.max(0, ...slices.map((s) => s.key.length));
+  const stageWidth = Math.max(0, ...slices.map((s) => s.stage.length));
+  const out = slices.map((s) => {
+    const progress = `${s.progress.teamDone}/${s.progress.total}`;
+    return `${s.key.padEnd(keyWidth)}  ${s.stage.padEnd(stageWidth)}  ${progress.padEnd(5)}  ${s.title}`;
+  });
+  return { out, err };
 }
 
 function parse(argv: string[]) {

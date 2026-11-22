@@ -1,4 +1,4 @@
-import type { Stage } from '@rangefinder-dev/core/model';
+import type { Stage, TrackerProblem } from '@rangefinder-dev/core/model';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { ApiError } from './api';
 import { stageLabel } from './stage-label';
@@ -92,4 +92,19 @@ export function LoadError({ error, onRetry }: { error: ApiError; onRetry: () => 
 
 export function StagePill({ stage }: { stage: Stage }) {
   return <span className="pill">{stageLabel(stage)}</span>;
+}
+
+/** What the tracker says is hidden or cut short. A view that is missing work must say so. */
+export function Problems({ problems }: { problems: TrackerProblem[] }) {
+  if (problems.length === 0) return null;
+  return (
+    <section className="notice notice-warning" aria-labelledby="problems-heading">
+      <h2 id="problems-heading">This view is incomplete</h2>
+      <ul>
+        {problems.map((problem) => (
+          <li key={`${problem.code}:${problem.message}`}>{problem.message}</li>
+        ))}
+      </ul>
+    </section>
+  );
 }

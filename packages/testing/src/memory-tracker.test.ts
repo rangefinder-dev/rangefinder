@@ -9,7 +9,7 @@ test('failNextCall makes the next call reject with PortUnavailableError, once', 
   const t = new InMemoryTracker(sampleData());
   t.failNextCall();
   await expect(t.listSlices({})).rejects.toBeInstanceOf(PortUnavailableError);
-  await expect(t.listSlices({})).resolves.toBeInstanceOf(Array);
+  await expect(t.listSlices({})).resolves.toHaveProperty('slices');
 });
 
 test('sample data is the insurer example', () => {

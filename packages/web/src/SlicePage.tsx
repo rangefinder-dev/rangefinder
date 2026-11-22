@@ -2,9 +2,9 @@ import type { SliceDetailResponse } from '@rangefinder-dev/core/model';
 import { useCallback } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from './api';
-import { LoadError, Loading, StagePill, TableRegion, useLoad, usePageTitle } from './load';
+import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
 
-function SliceDetail({ slice, feature, tasks }: SliceDetailResponse) {
+function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
   return (
     <article>
       <h1>
@@ -61,6 +61,7 @@ function SliceDetail({ slice, feature, tasks }: SliceDetailResponse) {
 
       <section>
         <h2>Tasks</h2>
+        <Problems problems={problems} />
         {tasks.length === 0 ? (
           <p className="muted">No tasks yet</p>
         ) : (
