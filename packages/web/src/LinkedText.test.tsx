@@ -160,4 +160,14 @@ describe('LinkedText', () => {
     show('');
     expect(screen.getByTestId('p').textContent).toBe('');
   });
+
+  it('never shortens the host: what is read always names where the link goes', () => {
+    const long =
+      'https://accounts.google.com.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.evil.example/pppppppppp/signin/v2/identifier/and/more/and/more';
+    render(<LinkedText text={long} />);
+    const link = screen.getByRole('link');
+    expect(link).toHaveAttribute('href', long);
+    expect(link.textContent).toContain('accounts.google.com.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.evil.example');
+    expect(link.textContent?.length).toBeLessThan(long.length);
+  });
 });

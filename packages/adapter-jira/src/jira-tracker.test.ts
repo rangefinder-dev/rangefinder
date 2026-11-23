@@ -405,10 +405,16 @@ describe('what it reports instead of guessing', () => {
       {
         code: 'unmapped_status',
         message: '2 slices are hidden: the Jira status "In UAT" is not mapped to a stage.',
+        status: 'In UAT',
+        count: 2,
+        of: 'slice',
       },
       {
         code: 'unmapped_status',
         message: '1 slice is hidden: the Jira status "Parked" is not mapped to a stage.',
+        status: 'Parked',
+        count: 1,
+        of: 'slice',
       },
     ]);
   });
@@ -424,6 +430,9 @@ describe('what it reports instead of guessing', () => {
       {
         code: 'unmapped_status',
         message: '1 slice is hidden: the Jira status "In UAT" is not mapped to a stage.',
+        status: 'In UAT',
+        count: 1,
+        of: 'slice',
       },
     ]);
   });
@@ -436,6 +445,9 @@ describe('what it reports instead of guessing', () => {
       {
         code: 'unmapped_status',
         message: '1 task is hidden: the Jira status "Blocked" is not mapped to a stage.',
+        status: 'Blocked',
+        count: 1,
+        of: 'task',
       },
     ]);
   });

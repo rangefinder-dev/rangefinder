@@ -210,10 +210,11 @@ function trackerFailure(config: RangefinderConfig, cause: string, doing: string)
   if (/answered 400\b/.test(cause)) {
     return {
       message: `${doing} failed: the tracker rejected the query${said}.`,
-      fix:
-        config.tracker.kind === 'jira' && config.tracker.scope?.jql
+      fix: /tracker\.ignoreStatuses/.test(cause)
+        ? 'Check the names in tracker.ignoreStatuses, and the statuses mapped to "released" in tracker.statusMap: each must be a status the site really has, spelled as Jira spells it.'
+        : config.tracker.kind === 'jira' && config.tracker.scope?.jql
           ? 'Check the clause in tracker.scope.jql first: it is the one part of the query you wrote. Then tracker.projectKey, tracker.issueTypes and tracker.owningTeamField.'
-          : 'Check tracker.projectKey, tracker.issueTypes and tracker.owningTeamField against what the site really has.',
+          : 'Check tracker.projectKey, tracker.issueTypes, tracker.owningTeamField and the status names in tracker.ignoreStatuses against what the site really has.',
     };
   }
   if (/timed out|took too long/.test(cause)) {
@@ -255,13 +256,6 @@ function trackerProblemFix(problem: TrackerProblem): string {
   }
 }
 
-/**
- * The words the Jira adapter reports an unmapped status in. They are read back here because a
- * tracker problem carries words only; one said in any other words is passed on untouched.
- */
-const UNMAPPED =
-  /^(\d{1,9}) (slice|task)s? (?:is|are) hidden: the Jira status "([\s\S]{1,300})" is not mapped to a stage\.$/;
-
 /** The unmapped statuses among the problems, most work hidden first, and the problems that are not that. */
 function unmappedStatuses(problems: readonly TrackerProblem[]): {
   statuses: UnmappedStatus[];
@@ -270,14 +264,14 @@ function unmappedStatuses(problems: readonly TrackerProblem[]): {
   const byName = new Map<string, UnmappedStatus>();
   const rest: TrackerProblem[] = [];
   for (const problem of problems) {
-    const match = problem.code === 'unmapped_status' ? UNMAPPED.exec(problem.message) : null;
-    if (!match) {
+    // What the problem carries, never its words: a reworded message must not undo the grouping.
+    if (problem.code !== 'unmapped_status' || !problem.status || problem.count === undefined) {
       rest.push(problem);
       continue;
     }
-    const name = match[3] ?? '';
+    const name = problem.status;
     const status = byName.get(name) ?? { name, slices: 0, tasks: 0 };
-    status[match[2] === 'task' ? 'tasks' : 'slices'] += Number(match[1]);
+    status[problem.of === 'task' ? 'tasks' : 'slices'] += problem.count;
     byName.set(name, status);
   }
   // A sort keeps the order they were met in where the counts are equal.

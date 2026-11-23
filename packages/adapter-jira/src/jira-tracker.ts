@@ -125,7 +125,7 @@ export class JiraTracker implements Tracker {
     try {
       await this.#search(jql, this.#sliceFields(), MAX_SCAN, visit);
     } catch (error) {
-      throw scope?.jql !== undefined ? blamingScope(error) : error;
+      throw scope?.jql !== undefined ? blamingScope(error) : blamingStatus(error);
     }
 
     // If the list must be cut, what is left out is the work longest untouched, never the newest slices.
@@ -503,10 +503,28 @@ class JiraAnswer extends Error {
  * The same failure, saying where to look when Jira refused the query that lists slices (a 400) and
  * a scope clause is set: that clause is the one part of the query the adapter did not write.
  */
+const STATUS_REFUSED = /field ['"]?status['"]?/i;
+
+/** The same failure, saying where to look when Jira refused a status name: the query names only ours. */
+function blamingStatus(error: unknown): unknown {
+  if (!(error instanceof PortUnavailableError)) return error;
+  const cause = error.cause;
+  if (!(cause instanceof JiraAnswer) || cause.status !== 400 || !STATUS_REFUSED.test(cause.message))
+    return error;
+  return new PortUnavailableError(
+    'tracker',
+    new Error(
+      `A status name in tracker.ignoreStatuses or tracker.statusMap that the site does not have is the likely cause: ${cause.message}`,
+    ),
+  );
+}
+
 function blamingScope(error: unknown): unknown {
   if (!(error instanceof PortUnavailableError)) return error;
   const cause = error.cause;
   if (!(cause instanceof JiraAnswer) || cause.status !== 400) return error;
+  // Jira names the field it choked on. A status it does not have is one of ours, not the scope's.
+  if (STATUS_REFUSED.test(cause.message)) return blamingStatus(error);
   return new PortUnavailableError(
     'tracker',
     // First, so that no later cut of a long answer can lose it.
@@ -578,7 +596,13 @@ function utc(value: unknown): string | null {
 function unmapped(count: number, what: 'slice' | 'task', status: string): TrackerProblem {
   const subject = count === 1 ? `1 ${what} is` : `${count} ${what}s are`;
   const named = status ? `the Jira status "${status}" is` : 'its Jira status is missing and so';
-  return { code: 'unmapped_status', message: `${subject} hidden: ${named} not mapped to a stage.` };
+  return {
+    code: 'unmapped_status',
+    message: `${subject} hidden: ${named} not mapped to a stage.`,
+    ...(status ? { status: status.slice(0, 300) } : {}),
+    count,
+    of: what,
+  };
 }
 
 /** Counts by name, remembering first-seen order. */

@@ -3,6 +3,7 @@ import {
   BlockerSchema,
   FeatureSchema,
   IntentBlockSchema,
+  isLinkUrl,
   LinkUrlSchema,
   MAX_INTENT_BLOCK_TEXT,
   MAX_INTENT_BLOCKS,
@@ -195,4 +196,27 @@ describe('the intent in blocks', () => {
       SliceSchema.safeParse({ ...slice, intentBlocks: [...full, { type: 'paragraph', text: 'x' }] }).success,
     ).toBe(false);
   });
+});
+
+test('an address is a link only when the host a person reads is the host it goes to', () => {
+  for (const good of [
+    'https://example.com/a?b=1#c',
+    'https://sub.example.com:8443/x',
+    'https://xn--pple-43d.com/',
+  ]) {
+    expect(isLinkUrl(good)).toBe(true);
+  }
+  for (const bad of [
+    'https://good.example∕login.evil.example/x', // a look-alike slash: really a host under evil.example
+    'https://аpple.com/login', // a Cyrillic letter in the host
+    'https://good。example/',
+    'https://good.exa​mple/',
+    'https://@evil.example/x',
+    'https://:@evil.example/x',
+    'https://good.example\\@evil.example/x',
+    'https://evil.example/‮moc.elpmaxe.doog', // a direction override, anywhere in it
+    `https://${'a'.repeat(80)}.example/`, // a host too long to be shown whole
+  ]) {
+    expect(isLinkUrl(bad)).toBe(false);
+  }
 });

@@ -175,6 +175,9 @@ function stubTracker(): Tracker {
 const hidden = (count: number, status: string, what = 'slice') => ({
   code: 'unmapped_status' as const,
   message: `${count === 1 ? `1 ${what} is` : `${count} ${what}s are`} hidden: the Jira status "${status}" is not mapped to a stage.`,
+  status,
+  count,
+  of: what as 'slice' | 'task',
 });
 const reporting = (
   slices: Array<{ code: 'unmapped_status' | 'too_many_slices'; message: string }>,
@@ -970,4 +973,23 @@ test('no secret is ever printed: not the token, the email or the webhook address
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test('unmapped statuses are grouped from what the problem carries, whatever its words', async () => {
+  const tracker: Tracker = {
+    ...stubTracker(),
+    listSlices: async () => ({
+      slices: [],
+      problems: [
+        { code: 'unmapped_status', message: 'worded some other way', status: 'Bin', count: 26, of: 'slice' },
+        { code: 'unmapped_status', message: 'and another', status: 'Preparing', count: 19, of: 'slice' },
+      ],
+    }),
+  };
+  const report = await checkSetup(parts(config(), { tracker: () => ({ tracker, trackerWriter: null }) }));
+  const section_ = section(report, 'tracker');
+  expect(section_.problems).toHaveLength(1);
+  expect(section_.problems[0]?.message).toMatch(
+    /45 slices are hidden because 2 Jira statuses.*Bin \(26\), Preparing \(19\)/,
+  );
 });

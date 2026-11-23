@@ -7,17 +7,32 @@ export const MAX_LINK_URL = 2000;
 /**
  * Whether an address may be put in an href: absolute, https, and nothing a URL parser would have to
  * repair. A scheme that runs script, a relative address, or one carrying a user name is refused here,
- * so no page has to decide for itself.
+ * so no page has to decide for itself. The host must also be exactly what is written, so that what a
+ * person reads is where the address goes.
  */
 export function isLinkUrl(value: string): boolean {
   if (value.length > MAX_LINK_URL || !/^https:\/\/[^\s\u0000-\u0020\u007f]+$/i.test(value)) return false;
+  // Nothing invisible and nothing that turns the text round: either could make it read as another address.
+  if (/[\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) return false;
+  // The host as written: plain letters, digits, dots and hyphens, short enough to be shown whole, and
+  // an optional port. A look-alike slash, a letter from another alphabet or an "@" would make the host
+  // a person reads differ from the host the address goes to. One written as punycode still passes.
+  const written = /^https:\/\/([a-z0-9.-]{1,70}(?::\d{1,5})?)(?=[/?#]|$)/i.exec(value)?.[1];
+  if (written === undefined) return false;
   let url: URL;
   try {
     url = new URL(value);
   } catch {
     return false;
   }
-  return url.protocol === 'https:' && url.hostname !== '' && url.username === '' && url.password === '';
+  return (
+    url.protocol === 'https:' &&
+    url.hostname !== '' &&
+    url.username === '' &&
+    url.password === '' &&
+    // And the parser agrees that is the host: nothing was repaired on the way.
+    url.host === written.toLowerCase()
+  );
 }
 
 /**

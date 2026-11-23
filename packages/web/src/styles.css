@@ -478,5 +478,7 @@ main:focus {
 
 /* An address is one long word: it may break anywhere, so it never pushes a page or a table wide. */
 .linked-text {
+  unicode-bidi: isolate;
+  direction: ltr;
   overflow-wrap: anywhere;
 }

@@ -131,6 +131,15 @@ function countUnmatched(run: string): Record<string, number> {
 /** The address as shown: whole when short, otherwise its start and its end with the middle left out. */
 function shorten(address: string): string {
   if (address.length <= MAX_SHOWN) return address;
+  // The host is never cut: it is the part that says where the link goes. Only what follows it is.
+  const origin = /^https:\/\/[^/?#]*/i.exec(address)?.[0] ?? '';
+  const rest = address.slice(origin.length);
+  if (origin.length + 12 > SHOWN_HEAD) {
+    if (rest.length <= SHOWN_TAIL + 12) return address;
+    let end = rest.slice(rest.length - SHOWN_TAIL);
+    if (isLow(end.charCodeAt(0))) end = end.slice(1);
+    return `${origin}${rest.slice(0, 1)}${ELLIPSIS}${end}`;
+  }
   let head = address.slice(0, SHOWN_HEAD);
   let tail = address.slice(address.length - SHOWN_TAIL);
   // Half of a pair at either cut: the character it belongs to is dropped whole.
