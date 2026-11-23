@@ -80,6 +80,8 @@ export interface FakeGitHub {
   }>;
   /** Every installation token handed out, in order. */
   minted: Array<{ installationId: number; token: string; expiresAt: string }>;
+  /** When set, what the fake SAYS a new token's expiry is, whatever it really is. */
+  expiresAt?: string;
   /** Every installation token handed out so far stops working, as when an app's access is suspended and restored. */
   revokeTokens(): void;
   /** Make the next request fail in this way. */
@@ -196,7 +198,11 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
       live.set(token, { installationId, expiresAt });
       const entry = { installationId, token, expiresAt: ghTime(new Date(expiresAt).toISOString()) };
       minted.push(entry);
-      return json(201, { token, expires_at: entry.expiresAt, permissions: { contents: 'read' } });
+      return json(201, {
+        token,
+        expires_at: self.expiresAt ?? entry.expiresAt,
+        permissions: { contents: 'read' },
+      });
     }
     throw new Error(`fake GitHub: unsupported ${method} ${path}`);
   }
@@ -485,7 +491,7 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
     return route(method, url, headers.accept ?? '', body);
   };
 
-  return {
+  const self: FakeGitHub = {
     fetch: fetchImpl as typeof fetch,
     calls,
     reviews,
@@ -500,4 +506,5 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
       refuseAll = true;
     },
   };
+  return self;
 }

@@ -355,10 +355,10 @@ test('source control says a token is in use, and which variable holds it', async
 });
 
 const appRepos = ['insurer/claims-service', 'Partner/ios-app', 'insurer/android-app'];
-const githubApp = (app: Record<string, unknown> = {}) => ({
+const githubApp = (app: Record<string, unknown> = {}, repos: string[] = appRepos) => ({
   kind: 'github',
   app: { appId: '123456', privateKeyEnv: 'GH_APP_KEY', ...app },
-  repos: appRepos,
+  repos,
 });
 type Installations = (repo: string) => Promise<{ owner: string; installationId: string } | null>;
 function stubApp(installationFor: Installations, overrides: Partial<SourceControl> = {}): SourceControl {
@@ -394,6 +394,26 @@ test('for a GitHub App it names the app, says a token could be minted, and for w
   expect(text).toContain('The app acts as rangefinder-lens[bot].');
   // One question per owner, not per repository.
   expect(asked).toEqual(['insurer/claims-service', 'Partner/ios-app']);
+});
+
+test('repositories refused for the same reason are all named, not only the first', async () => {
+  const refused = async () => {
+    throw down('source-control', 'GitHub answered 403');
+  };
+  const sourceControl = stubApp(async () => ({ owner: 'insurer', installationId: '77' }), {
+    checkRepo: refused,
+  });
+  const given = config({
+    sourceControl: githubApp({}, ['insurer/claims-service', 'insurer/ios-app', 'insurer/android-app']),
+  });
+  const sc = section(
+    await checkSetup(parts(given, { sourceControl: () => sourceControl })),
+    'source-control',
+  );
+  const said = sc.problems.map((p) => p.message).join(' ');
+  expect(said).toContain('insurer/claims-service');
+  expect(said).toContain('insurer/ios-app');
+  expect(said).toContain('insurer/android-app');
 });
 
 test('a key kept in a file is said to be read from the file a variable names', async () => {

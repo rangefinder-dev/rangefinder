@@ -18,6 +18,9 @@ const JWT_LIFETIME_SECONDS = 9 * 60;
 const JWT_BACKDATE_SECONDS = 60;
 /** An installation token is replaced this long before it runs out, so no request sets off with one about to die. */
 const RENEW_BEFORE_MS = 5 * 60_000;
+/** GitHub gives an installation token one hour. */
+const MAX_TOKEN_MS = 60 * 60_000;
+const MIN_HOLD_MS = 60_000;
 /** The answers to the app's own questions are a few hundred bytes; an installation's details a few thousand. */
 const MAX_APP_JSON_BYTES = 200_000;
 
@@ -174,7 +177,12 @@ export class AppAuth {
         }
         if (status !== 201 && status !== 200) throw unavailable(`GitHub answered ${status}`);
         const minted = parse(GhAccessToken, value);
-        state.held = { token: minted.token, expiresAt: new Date(minted.expires_at).getTime() };
+        // What GitHub says, held to sense: never believed past the hour a token is given, and kept a
+        // minute at least, so a wrong clock or a strange answer cannot mean a new token for every call.
+        const now = this.#now().getTime();
+        const said = new Date(minted.expires_at).getTime();
+        const expiresAt = Math.min(Math.max(said, now + RENEW_BEFORE_MS + MIN_HOLD_MS), now + MAX_TOKEN_MS);
+        state.held = { token: minted.token, expiresAt };
         return state.held;
       })
       .finally(() => {

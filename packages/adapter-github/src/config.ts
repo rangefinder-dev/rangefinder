@@ -128,6 +128,26 @@ export const GitHubConfigSchema = z
     if (config.tokenEnv === undefined && config.app === undefined) {
       ctx.addIssue({ code: 'custom', path: ['tokenEnv'], message: `${ONE_CREDENTIAL}; neither is set` });
     }
+    // The login decides whose comments are trusted as Rangefinder's own. An app can always say who it
+    // is, so with an app a written login could only be wrong, and wrong here means trusting someone else.
+    if (config.app !== undefined && config.login !== null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['login'],
+        message: 'must be left out when "app" is set: the app says who it is',
+      });
+    }
+    if (config.app?.installationId) {
+      const owners = new Set(config.repos.map((repo) => (repo.split('/')[0] ?? '').toLowerCase()));
+      if (owners.size > 1) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['app', 'installationId'],
+          message:
+            'must be left out when "repos" has more than one owner: each owner has its own installation',
+        });
+      }
+    }
   });
 export type GitHubConfig = z.infer<typeof GitHubConfigSchema>;
 
@@ -175,7 +195,11 @@ export function readGitHubCredentials(
   const { name, setting } = appKeySource(config.app);
   const value = need(name, setting);
   // A PEM pasted into a one-line setting has its line breaks written out as \n.
-  if (config.app.privateKeyEnv !== undefined) return { privateKey: value.replace(/\\n/g, '\n') };
+  if (config.app.privateKeyEnv !== undefined) {
+    // Pasted on one line, sometimes with the quotes it was copied in.
+    const text = value.trim().replace(/^(["'])([\s\S]*)\1$/, '$2');
+    return { privateKey: text.replace(/\\r\\n|\\n/g, '\n') };
+  }
   return { privateKey: readKeyFile(value, name, setting) };
 }
 

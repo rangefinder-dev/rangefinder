@@ -67,12 +67,12 @@ sourceControl:
     - your-org/claims-service
 ```
 
-| Setting                 | Meaning                                                                                                                                                                                                                          |
-| :---------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.appId`             | The app's number ("App ID"), or its client ID. Not the client secret.                                                                                                                                                            |
-| `app.installationId`    | Which installation to act as: the number at the end of the installation's settings address. Leave it out and GitHub is asked which installation covers each owner in `repos`. Leave it out when `repos` has more than one owner. |
-| `app.privateKeyEnv`     | The **name** of the environment variable holding the key: the whole text of the `.pem` file. Where a variable can only hold one line, write each line break as `\n`.                                                             |
-| `app.privateKeyFileEnv` | Instead of `privateKeyEnv`: the **name** of an environment variable holding the **path** of the `.pem` file, for where a file is easier to mount than a long variable. Give one of the two.                                      |
+| Setting                 | Meaning                                                                                                                                                                                                                                                                                                           |
+| :---------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.appId`             | The app's number ("App ID"), or its client ID. Not the client secret.                                                                                                                                                                                                                                             |
+| `app.installationId`    | Which installation to act as: the number at the end of the installation's settings address. Leave it out and GitHub is asked which installation covers each owner in `repos`. It must be left out when `repos` has more than one owner: each owner has its own installation, and the config is refused otherwise. |
+| `app.privateKeyEnv`     | The **name** of the environment variable holding the key: the whole text of the `.pem` file. Where a variable can only hold one line, write each line break as `\n`.                                                                                                                                              |
+| `app.privateKeyFileEnv` | Instead of `privateKeyEnv`: the **name** of an environment variable holding the **path** of the `.pem` file, for where a file is easier to mount than a long variable. Give one of the two.                                                                                                                       |
 
 ```bash
 export RANGEFINDER_GITHUB_APP_KEY="$(cat /path/to/your-app.private-key.pem)"
@@ -87,6 +87,12 @@ export RANGEFINDER_GITHUB_APP_KEY_FILE=/run/secrets/github-app.pem
 - Where `repos` names more than one owner, each owner has its own installation of the app, and Rangefinder keeps a token for each.
 - If GitHub refuses a token it was happy with a moment ago, Rangefinder makes one new token and tries once more, then reports the refusal.
 - A token is asked for with everything the installation allows. What Rangefinder may see is bounded by the repositories you chose when installing the app, and again by `repos`.
+
+Three things to know:
+
+- `login` must be left out when `app` is set. The app says who it is, and that account is the one whose comments Rangefinder trusts as its own.
+- Whatever `apiUrl` names receives the app's signed claim and the tokens made from it. Leave it at GitHub's own address unless you run your own.
+- The lookup of an owner's installation asks about the first repo listed for that owner. If the app is installed on selected repositories only, list one of those first.
 
 ## Check it
 

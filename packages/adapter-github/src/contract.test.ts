@@ -40,13 +40,14 @@ sourceControlContract('GitHubSourceControl (fake GitHub, as a GitHub App)', asyn
       installations: Object.fromEntries(owners.map((owner, index) => [owner, 70 + index])),
     },
   });
-  const config = GitHubConfigSchema.parse({
+  const parsed = GitHubConfigSchema.parse({
     kind: 'github',
     app: { appId: '123456', privateKeyEnv: 'GH_APP_KEY' },
-    // The contract's seeds name their own account; an app's would be its slug with [bot].
-    login: seed.account,
     repos: seed.repos.map((r) => r.repo),
   });
+  // The contract's seeds name their own account, where an app's would be its slug with [bot]. A real
+  // config may not set a login beside an app; it is set past the schema here, for the contract only.
+  const config = { ...parsed, login: seed.account };
   const privateKey = appKeys.privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
   return {
     sourceControl: new GitHubSourceControl(config, { privateKey }, { fetch: github.fetch }),

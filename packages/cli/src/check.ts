@@ -64,6 +64,7 @@ const DEFAULT_SECTION_TIMEOUT_MS = 60_000;
 const NOTE_MARKER = 'plan';
 // Longer than any cause an adapter writes, so nothing is cut here: a cut made before secrets are
 // taken out could leave part of one behind.
+const MAX_ALSO_NAMED = 20;
 const MAX_CAUSE_CHARS = 1_000;
 
 const TITLES: Record<CheckSectionName, string> = {
@@ -488,15 +489,31 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
 
   // With an app, one refusal (a wrong key, an owner it is not installed for) meets every question that
   // needs a token. It is said for the first question that met it and not again for each repository.
-  const told = new Set<string>();
+  // It is said once, and everything else that met the same answer is named with it: left out, those
+  // would read as fine.
+  const told = new Map<string, { problem: CheckProblem; also: string[] }>();
   const fail = (error: unknown, doing: string): void => {
     const other = otherFailure(error, doing, seconds);
     const cause = causeOf(error);
     if (!other && app && cause) {
-      if (told.has(cause)) return;
-      told.add(cause);
+      const before = told.get(cause);
+      if (before) {
+        before.also.push(doing);
+        return;
+      }
+      const problem = sourceControlFailure(config, cause, doing);
+      told.set(cause, { problem, also: [] });
+      problems.push(problem);
+      return;
     }
     problems.push(other ?? sourceControlFailure(config, cause, doing));
+  };
+  const nameTheRest = (): void => {
+    for (const { problem, also } of told.values()) {
+      if (also.length === 0) continue;
+      const more = also.length - MAX_ALSO_NAMED;
+      problem.message += ` The same answer met: ${also.slice(0, MAX_ALSO_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`;
+    }
   };
 
   for (const one of await minting) {
@@ -545,6 +562,7 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
     );
   }
   if (kind === 'github') lines.push('This check only read: it left no comment anywhere.');
+  nameTheRest();
   return section('source-control', lines, problems);
 }
 

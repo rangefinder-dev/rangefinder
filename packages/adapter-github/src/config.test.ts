@@ -142,3 +142,29 @@ test('a secret pasted into the app settings is refused without being echoed', ()
   }
   expect(messages({ ...noToken, app: { ...app, clientSecret: 'x' } }).join()).toMatch(/Unrecognized key/);
 });
+
+test('with an app, the login is always the app’s own: one written in the config is refused', () => {
+  const result = GitHubConfigSchema.safeParse({ ...noToken, app, login: 'some-human' });
+  expect(result.success).toBe(false);
+  expect(JSON.stringify(result.error?.issues)).toMatch(/"path":\["login"\]/);
+  // With a token it is still allowed: an installation token cannot say who it is.
+  expect(GitHubConfigSchema.safeParse({ ...base, login: 'my-app[bot]' }).success).toBe(true);
+});
+
+test('one installation id cannot serve repos under several owners', () => {
+  const result = GitHubConfigSchema.safeParse({
+    ...noToken,
+    app: { ...app, installationId: '77' },
+    repos: ['insurer/claims-service', 'Partner/ios-app'],
+  });
+  expect(result.success).toBe(false);
+  expect(JSON.stringify(result.error?.issues)).toMatch(/"path":\["app","installationId"\]/);
+  // The same owner in another letter case is one owner.
+  expect(
+    GitHubConfigSchema.safeParse({
+      ...noToken,
+      app: { ...app, installationId: '77' },
+      repos: ['insurer/claims-service', 'Insurer/ios-app'],
+    }).success,
+  ).toBe(true);
+});

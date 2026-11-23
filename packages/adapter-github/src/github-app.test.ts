@@ -165,6 +165,26 @@ describe('acting as a GitHub App', () => {
     expect(github.calls.filter((c) => c.path.endsWith('/installation'))).toHaveLength(1);
   });
 
+  test.each([
+    ['already past', '2020-01-01T00:00:00Z'],
+    ['absurdly far off', '9999-12-31T00:00:00Z'],
+  ])(
+    'an expiry that is %s neither mints on every call nor keeps the token for ever',
+    async (_name, expires) => {
+      const { github, sourceControl, clock } = make();
+      github.expiresAt = expires;
+      await sourceControl.getPullRequest(REPO, 42);
+      await sourceControl.getPullRequest(REPO, 42);
+      await sourceControl.getPullRequest(REPO, 42);
+      // Kept for a short while whatever it says, so a wrong clock costs a mint a minute, not one a call.
+      expect(github.minted).toHaveLength(1);
+      // And never believed past the hour GitHub gives a token.
+      clock.at = START.getTime() + 61 * MINUTE;
+      await sourceControl.getPullRequest(REPO, 42);
+      expect(github.minted).toHaveLength(2);
+    },
+  );
+
   test('a kept token that GitHub refuses is replaced once and the call tried again', async () => {
     const { github, sourceControl } = make();
     await sourceControl.getPullRequest(REPO, 42);
@@ -227,10 +247,8 @@ describe('the login comments are written as', () => {
     expect(paths()).toEqual(['GET /app']);
   });
 
-  test('a configured login is used and GitHub is not asked', async () => {
-    const { github, sourceControl } = make({ config: { login: 'other[bot]' } });
-    expect(await sourceControl.whoAmI()).toBe('other[bot]');
-    expect(github.calls).toHaveLength(0);
+  test('a login cannot be written beside an app: the app is asked who it is', () => {
+    expect(() => make({ config: { login: 'other[bot]' } })).toThrow();
   });
 
   test('its own comments are recognised by that login', async () => {
@@ -389,7 +407,12 @@ describe('reading the credentials', () => {
 
   test('the key comes from the variable named, with \\n written out accepted as line breaks', () => {
     const config = appConfig({ privateKeyEnv: 'GH_APP_KEY' });
-    expect(readGitHubCredentials(config, { GH_APP_KEY: PEM })).toEqual({ privateKey: PEM });
+    expect(readGitHubCredentials(config, { GH_APP_KEY: PEM })).toEqual({ privateKey: PEM.trim() });
+    // As it tends to arrive: in the quotes it was copied in, or with Windows line ends written out.
+    for (const pasted of [`"${PEM.trim().split('\n').join('\\n')}"`, PEM.trim().split('\n').join('\\r\\n')]) {
+      const key = readGitHubCredentials(config, { GH_APP_KEY: pasted });
+      expect(() => new GitHubSourceControl(config, key)).not.toThrow();
+    }
     const oneLine = PEM.trim().split('\n').join('\\n');
     expect(oneLine).not.toContain('\n');
     const read = readGitHubCredentials(config, { GH_APP_KEY: oneLine });
