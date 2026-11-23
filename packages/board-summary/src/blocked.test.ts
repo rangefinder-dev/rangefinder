@@ -462,9 +462,12 @@ describe('the sample board', () => {
     const { slices, tasks } = sampleData();
     const summary = summariseBoard({ slices, tasks, now: NOW });
     expect(summary.blocked.map((b) => [b.key, b.blockers.map((x) => `${x.on}<-${x.key}`)])).toEqual([
+      ['QUOTE-4', ['QUOTE-4<-LEGAL-4']],
+      ['CLAIM-5', ['CLAIM-10<-TEST-12']],
       ['CLAIM-1', ['CLAIM-14<-PLAT-88']],
       ['CLAIM-2', ['CLAIM-2<-OPS-7']],
     ]);
-    expect(summary.headline).toMatch(/^CLAIM-1 \(in build\) is blocked by PLAT-88/);
+    // The blocked slice nearest to done is the one named.
+    expect(summary.headline).toMatch(/^QUOTE-4 \(ready for release\) is blocked by LEGAL-4/);
   });
 });

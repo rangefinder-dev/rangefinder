@@ -804,3 +804,34 @@ td .blockers {
     min-width: 34rem;
   }
 }
+
+/* The slices list: one set of column widths for every group's table. */
+.slices-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.slices-table .col-key {
+  width: 8rem;
+}
+
+.slices-table .col-feature {
+  width: 16rem;
+}
+
+.slices-table .col-stage {
+  width: 11rem;
+}
+
+.slices-table .col-progress {
+  width: 11rem;
+}
+
+.slices-table td {
+  overflow-wrap: anywhere;
+}
+
+/* A ticket key or a pull request's name is one word: it never breaks at its hyphen. */
+td.key {
+  white-space: nowrap;
+}

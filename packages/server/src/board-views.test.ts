@@ -1,0 +1,506 @@
+import { fileURLToPath } from 'node:url';
+import { InMemoryTracker, InMemoryTrackerWriter, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
+import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
+import {
+  type Blocker,
+  BoardColumnsResponseSchema,
+  makeExample,
+  ReleaseResponseSchema,
+  type Slice,
+  type Stage,
+  type Task,
+} from '@rangefinder-dev/core';
+import { PortUnavailableError, type Tracker } from '@rangefinder-dev/ports';
+import { expect, test } from 'vitest';
+import { createApp } from './app.js';
+import { MAX_PLAN_READS } from './board-views.js';
+import { keepPlan } from './plan-page.js';
+
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
+const quiet = { logError: () => undefined };
+const NOW = '2026-11-23T00:00:00.000Z';
+const actor = { id: 'u', name: 'Ada', email: 'ada@example.com' };
+
+const slice = (key: string, stage: Stage, over: Partial<Slice> = {}): Slice => ({
+  key,
+  title: `Slice ${key}`,
+  featureKey: 'CLAIM',
+  stage,
+  intent: '',
+  intentBlocks: [],
+  examples: [makeExample(`${key}-E1`, 'a policy holder', 'they claim', 'it is recorded')],
+  owningTeam: 'claims',
+  updatedAt: '2026-11-22T00:00:00.000Z',
+  blockers: [],
+  url: null,
+  ...over,
+});
+const task = (key: string, sliceKey: string, stage: Stage, over: Partial<Task> = {}): Task => ({
+  key,
+  sliceKey,
+  title: `Task ${key}`,
+  stage,
+  repo: 'insurer/claims-service',
+  blockers: [],
+  url: null,
+  ...over,
+});
+const blocker = (key: string | null, title = 'In the way'): Blocker => ({ key, title, url: null });
+
+const seed = (): TrackerSeed => ({
+  features: [{ key: 'CLAIM', title: 'Make a claim', url: 'https://tracker.example/browse/CLAIM' }],
+  slices: [
+    slice('CLAIM-1', 'in-build', { url: 'https://tracker.example/browse/CLAIM-1' }),
+    slice('CLAIM-2', 'in-build', { updatedAt: '2026-11-18T00:00:00.000Z', owningTeam: 'sales' }),
+    slice('CLAIM-3', 'ready', { featureKey: null }),
+    slice('CLAIM-4', 'backlog', { updatedAt: '2026-01-01T00:00:00.000Z' }),
+    slice('CLAIM-5', 'ready-for-release'),
+    slice('CLAIM-6', 'in-testing'),
+    slice('CLAIM-7', 'handover', { blockers: [blocker('OPS-1', 'Test data')] }),
+    slice('CLAIM-8', 'released'),
+  ],
+  tasks: [
+    task('T-1', 'CLAIM-1', 'ready-for-release'),
+    task('T-2', 'CLAIM-1', 'in-build', {
+      repo: 'insurer/android-app',
+      blockers: [blocker('PLAT-88', 'Signing certificate'), blocker(null, 'Flagged')],
+    }),
+    task('T-3', 'CLAIM-1', 'in-review', { repo: null, blockers: [blocker('PLAT-90', 'Another')] }),
+    task('T-4', 'CLAIM-2', 'in-build'),
+    task('T-5', 'CLAIM-5', 'ready-for-release', { repo: 'insurer/ios-app' }),
+    task('T-6', 'CLAIM-5', 'ready-for-release'),
+    task('T-7', 'CLAIM-6', 'in-testing'),
+  ],
+});
+
+function setup(
+  options: {
+    seed?: TrackerSeed;
+    plan?: boolean;
+    boardSummary?: boolean;
+    board?: Record<string, unknown>;
+    defaultTeam?: string | null;
+  } = {},
+) {
+  const base = loadConfig(DEMO);
+  const composed = compose(base);
+  const tracker = new InMemoryTracker(options.seed ?? seed());
+  const deps: Deps = {
+    ...composed,
+    tracker,
+    trackerWriter: new InMemoryTrackerWriter(tracker),
+    clock: { now: () => new Date(NOW) },
+    config: {
+      ...composed.config,
+      defaultTeam: options.defaultTeam ?? null,
+      modules: {
+        ...composed.config.modules,
+        plan: options.plan ?? true,
+        boardSummary: options.boardSummary ?? true,
+      },
+      board: { ...composed.config.board, ...options.board } as Deps['config']['board'],
+    },
+  };
+  const app = createApp(deps, quiet);
+  const columns = async (query = '') => {
+    const res = await app.request(`/api/board/columns${query}`);
+    expect(res.status).toBe(200);
+    return BoardColumnsResponseSchema.parse(await res.json());
+  };
+  const release = async (query = '') => {
+    const res = await app.request(`/api/release${query}`);
+    expect(res.status).toBe(200);
+    return ReleaseResponseSchema.parse(await res.json());
+  };
+  return { deps, app, tracker, columns, release };
+}
+
+const planFor = (sliceKey: string, example: { id: string; hash: string }, over = {}) => ({
+  version: 1 as const,
+  sliceKey,
+  approach: 'One endpoint.',
+  examples: [{ id: example.id, hash: example.hash }],
+  tasks: [
+    {
+      id: 'T1',
+      title: 'Endpoint',
+      repo: 'insurer/claims-service',
+      changes: 'Adds it.',
+      examples: [example.id],
+      mergesDark: true,
+      touches: ['contract' as const],
+    },
+    {
+      id: 'T2',
+      title: 'Screen',
+      repo: 'insurer/ios-app',
+      changes: 'Shows it.',
+      examples: [example.id],
+      mergesDark: true,
+      touches: ['ui' as const],
+    },
+  ],
+  interfaces: [],
+  reuses: [],
+  introduces: [],
+  flag: { name: 'claims.photo', description: 'Hides the photo claim' },
+  openQuestions: [],
+  ...over,
+});
+
+async function keep(deps: Deps, key: string, over = {}) {
+  const found = await deps.tracker.getSlice(key);
+  if (!found) throw new Error(`no slice ${key}`);
+  const example = found.examples[0];
+  if (!example) throw new Error('no example');
+  await keepPlan(deps, found, planFor(key, example, over), actor);
+}
+
+/** The tracker with some of its methods replaced. Every other call goes to the real one. */
+function over(real: Tracker, methods: Partial<Tracker>): Tracker {
+  return {
+    listSlices: (query) => real.listSlices(query),
+    getSlice: (key) => real.getSlice(key),
+    getFeature: (key) => real.getFeature(key),
+    listTasks: (key) => real.listTasks(key),
+    listTasksFor: (keys) => real.listTasksFor(keys),
+    getNote: (key, marker) => real.getNote(key, marker),
+    ...methods,
+  };
+}
+
+// --- the column board ---
+
+test('the column board has every stage but released, in workflow order, and a card per slice in flight', async () => {
+  const body = await setup().columns();
+  expect(body.columns.map((c) => c.stage)).toEqual([
+    'backlog',
+    'ready',
+    'in-build',
+    'in-review',
+    'handover',
+    'in-testing',
+    'ready-for-release',
+  ]);
+  expect(body.cards.map((c) => c.key)).toEqual([
+    'CLAIM-4',
+    'CLAIM-3',
+    'CLAIM-1',
+    'CLAIM-2',
+    'CLAIM-7',
+    'CLAIM-6',
+    'CLAIM-5',
+  ]);
+  expect(body.asOf).toBe(NOW);
+  expect(body.problems).toEqual([]);
+});
+
+test('a card carries its feature, its progress and where it is in the tracker, and never its intent', async () => {
+  const body = await setup().columns();
+  const card = body.cards.find((c) => c.key === 'CLAIM-1');
+  expect(card).toMatchObject({
+    title: 'Slice CLAIM-1',
+    stage: 'in-build',
+    url: 'https://tracker.example/browse/CLAIM-1',
+    featureKey: 'CLAIM',
+    feature: { key: 'CLAIM', title: 'Make a claim', url: 'https://tracker.example/browse/CLAIM' },
+    progress: { total: 3, teamDone: 1 },
+  });
+  expect(card).not.toHaveProperty('intent');
+  expect(body.cards.find((c) => c.key === 'CLAIM-3')).toMatchObject({ featureKey: null, feature: null });
+});
+
+test('a column counts what the board config counts, against its limit, and says when it is over', async () => {
+  const tasks = await setup({
+    board: { limits: { ready: 6, 'in-build': 1, 'in-review': 1, handover: null, 'in-testing': 3 } },
+  }).columns();
+  expect(tasks.countBy).toBe('task');
+  const of = (stage: Stage, body = tasks) => body.columns.find((c) => c.stage === stage);
+  expect(of('in-build')).toEqual({ stage: 'in-build', count: 2, limit: 1, state: 'over' });
+  expect(of('in-review')).toEqual({ stage: 'in-review', count: 1, limit: 1, state: 'at' });
+  expect(of('in-testing')).toEqual({ stage: 'in-testing', count: 1, limit: 3, state: 'under' });
+  expect(of('handover')).toEqual({ stage: 'handover', count: 0, limit: null, state: 'under' });
+  // Backlog and "ready for release" are not columns the team limits.
+  expect(of('backlog')?.limit).toBeNull();
+  expect(of('ready-for-release')).toEqual({
+    stage: 'ready-for-release',
+    count: 3,
+    limit: null,
+    state: 'under',
+  });
+
+  const slices = await setup({
+    board: {
+      countBy: 'slice',
+      limits: { ready: 6, 'in-build': 1, 'in-review': null, handover: null, 'in-testing': 3 },
+    },
+  }).columns();
+  expect(slices.countBy).toBe('slice');
+  expect(of('in-build', slices)).toEqual({ stage: 'in-build', count: 2, limit: 1, state: 'over' });
+  expect(of('handover', slices)?.count).toBe(1);
+});
+
+test("a card is stale by the board's own threshold, in whole days, and never in backlog or when done for the team", async () => {
+  const body = await setup({ board: { staleAfterDays: 5 } }).columns();
+  expect(body.staleAfterDays).toBe(5);
+  const days = (key: string) => body.cards.find((c) => c.key === key)?.staleDays;
+  expect(days('CLAIM-2')).toBe(5);
+  expect(days('CLAIM-1')).toBeNull();
+  expect(days('CLAIM-4')).toBeNull();
+  const tighter = await setup({ board: { staleAfterDays: 1 } }).columns();
+  expect(tighter.cards.find((c) => c.key === 'CLAIM-1')?.staleDays).toBe(1);
+  expect(tighter.cards.find((c) => c.key === 'CLAIM-5')?.staleDays).toBeNull();
+});
+
+test('a slice whose update time is unknown is never called stale', async () => {
+  const data = seed();
+  (data.slices[0] as Slice).updatedAt = null;
+  const body = await setup({ seed: data, board: { staleAfterDays: 1 } }).columns();
+  expect(body.cards.find((c) => c.key === 'CLAIM-1')?.staleDays).toBeNull();
+});
+
+test("blockers come from the slice and from its tasks, the slice's own first, with a count of them all", async () => {
+  const body = await setup().columns();
+  const own = body.cards.find((c) => c.key === 'CLAIM-7');
+  expect(own?.blockers).toEqual([{ on: 'CLAIM-7', key: 'OPS-1', title: 'Test data' }]);
+  expect(own?.blockerCount).toBe(1);
+  const fromTasks = body.cards.find((c) => c.key === 'CLAIM-1');
+  // The task nearest to done first.
+  expect(fromTasks?.blockers.map((b) => [b.on, b.key])).toEqual([
+    ['T-3', 'PLAT-90'],
+    ['T-2', 'PLAT-88'],
+    ['T-2', null],
+  ]);
+  expect(fromTasks?.blockerCount).toBe(3);
+  expect(body.cards.find((c) => c.key === 'CLAIM-2')).toMatchObject({ blockers: [], blockerCount: 0 });
+});
+
+test('a slice with many blockers lists a few and counts the rest', async () => {
+  const data = seed();
+  (data.slices[0] as Slice).blockers = Array.from({ length: 20 }, (_, i) => blocker(`OPS-${i}`));
+  const card = (await setup({ seed: data }).columns()).cards.find((c) => c.key === 'CLAIM-1');
+  expect(card?.blockers).toHaveLength(5);
+  expect(card?.blockerCount).toBe(23);
+});
+
+test('the column board is for the team asked for, the default otherwise, and refuses a name that could not be one', async () => {
+  const { columns, app } = setup({ defaultTeam: 'sales' });
+  expect((await columns()).cards.map((c) => c.key)).toEqual(['CLAIM-2']);
+  expect((await columns('?team=claims')).cards.map((c) => c.key)).not.toContain('CLAIM-2');
+  expect((await columns('?team=*')).cards).toHaveLength(7);
+  // The count is of the team's work too.
+  expect((await columns()).columns.find((c) => c.stage === 'in-build')?.count).toBe(1);
+  const bad = await app.request('/api/board/columns?team=');
+  expect(bad.status).toBe(400);
+  expect(await bad.json()).toEqual({ error: 'bad_team' });
+});
+
+test('the board views are not there when the module is off', async () => {
+  const { app } = setup({ boardSummary: false });
+  for (const path of ['/api/board/columns', '/api/release']) {
+    const res = await app.request(path);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'not_found' });
+  }
+});
+
+test('what the tracker hid or cut short is carried, once', async () => {
+  const { deps } = setup();
+  const problem = { code: 'too_many_slices' as const, message: 'Only the first 500 slices are shown.' };
+  const real = deps.tracker;
+  const tracker = over(real, {
+    listSlices: async (query) => ({ ...(await real.listSlices(query)), problems: [problem] }),
+    listTasksFor: async (keys: readonly string[]) => ({
+      ...(await real.listTasksFor(keys)),
+      problems: [problem],
+    }),
+  });
+  const app = createApp({ ...deps, tracker }, quiet);
+  const columns = BoardColumnsResponseSchema.parse(await (await app.request('/api/board/columns')).json());
+  expect(columns.problems).toEqual([problem]);
+  const release = ReleaseResponseSchema.parse(await (await app.request('/api/release')).json());
+  expect(release.problems).toEqual([problem]);
+});
+
+test('a feature that cannot be read leaves its title blank and the board standing', async () => {
+  const { deps } = setup();
+  const real = deps.tracker;
+  const tracker = over(real, {
+    getFeature: async () => {
+      throw new PortUnavailableError('tracker');
+    },
+  });
+  const res = await createApp({ ...deps, tracker }, quiet).request('/api/board/columns');
+  const body = BoardColumnsResponseSchema.parse(await res.json());
+  expect(body.cards.find((c) => c.key === 'CLAIM-1')).toMatchObject({ featureKey: 'CLAIM', feature: null });
+});
+
+test('the tracker being down is said as such', async () => {
+  for (const path of ['/api/board/columns', '/api/release']) {
+    const { app, tracker } = setup();
+    tracker.failNextCall();
+    const res = await app.request(path);
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'tracker_unavailable' });
+  }
+});
+
+// --- the release view ---
+
+test('the release view holds the three stages nearest to release, nearest first, and nothing else', async () => {
+  const body = await setup().release();
+  expect(body.slices.map((s) => [s.key, s.stage])).toEqual([
+    ['CLAIM-5', 'ready-for-release'],
+    ['CLAIM-6', 'in-testing'],
+    ['CLAIM-7', 'handover'],
+  ]);
+  expect(body.slices[0]).toMatchObject({
+    title: 'Slice CLAIM-5',
+    featureKey: 'CLAIM',
+    feature: { title: 'Make a claim' },
+  });
+});
+
+test("a slice's tasks are grouped by repo, in repo order, those with no repo last, each with its stage", async () => {
+  const data = seed();
+  data.tasks.push(
+    task('T-8', 'CLAIM-5', 'in-testing', { repo: null, blockers: [blocker('OPS-9', 'Waiting')] }),
+  );
+  const body = await setup({ seed: data }).release();
+  const first = body.slices[0];
+  expect(first?.repos).toEqual([
+    {
+      repo: 'insurer/claims-service',
+      tasks: [{ key: 'T-6', title: 'Task T-6', stage: 'ready-for-release', url: null }],
+    },
+    {
+      repo: 'insurer/ios-app',
+      tasks: [{ key: 'T-5', title: 'Task T-5', stage: 'ready-for-release', url: null }],
+    },
+    { repo: null, tasks: [{ key: 'T-8', title: 'Task T-8', stage: 'in-testing', url: null }] },
+  ]);
+  expect(first?.blockers).toEqual([{ on: 'T-8', key: 'OPS-9', title: 'Waiting' }]);
+  expect(first?.blockerCount).toBe(1);
+  expect(body.slices.find((s) => s.key === 'CLAIM-7')?.blockerCount).toBe(1);
+  expect(body.slices.find((s) => s.key === 'CLAIM-7')?.repos).toEqual([]);
+});
+
+test('a plan kept on the slice gives its flag and whether every task says it merges dark', async () => {
+  const { deps, release } = setup();
+  await keep(deps, 'CLAIM-5');
+  await keep(deps, 'CLAIM-6', {
+    flag: null,
+    tasks: planFor('CLAIM-6', { id: 'CLAIM-6-E1', hash: '0'.repeat(12) }).tasks.map((t, i) => ({
+      ...t,
+      examples: ['CLAIM-6-E1'],
+      mergesDark: i === 0,
+    })),
+  });
+  const body = await release();
+  expect(body.plans).toEqual({ read: true, notRead: 0 });
+  expect(body.slices.find((s) => s.key === 'CLAIM-5')?.plan).toEqual({
+    state: 'kept',
+    flag: { name: 'claims.photo', description: 'Hides the photo claim' },
+    tasks: 2,
+    mergeDark: 2,
+  });
+  expect(body.slices.find((s) => s.key === 'CLAIM-6')?.plan).toEqual({
+    state: 'kept',
+    flag: null,
+    tasks: 2,
+    mergeDark: 1,
+  });
+  expect(body.slices.find((s) => s.key === 'CLAIM-7')?.plan).toEqual({ state: 'none' });
+});
+
+test('a long flag description is cut, not sent whole', async () => {
+  const { deps, release } = setup();
+  await keep(deps, 'CLAIM-5', { flag: { name: 'claims.photo', description: 'x'.repeat(5000) } });
+  const plan = (await release()).slices[0]?.plan;
+  expect(plan?.state === 'kept' && plan.flag?.description.length).toBeLessThanOrEqual(300);
+});
+
+test('a plan that cannot be read leaves that slice without flag detail and never fails the page', async () => {
+  const { deps } = setup();
+  await keep(deps, 'CLAIM-5');
+  const real = deps.tracker;
+  const tracker = over(real, {
+    getNote: async (key: string, marker: string) => {
+      if (key === 'CLAIM-6') throw new PortUnavailableError('tracker');
+      return real.getNote(key, marker);
+    },
+  });
+  const res = await createApp({ ...deps, tracker }, quiet).request('/api/release');
+  expect(res.status).toBe(200);
+  const body = ReleaseResponseSchema.parse(await res.json());
+  expect(body.slices.find((s) => s.key === 'CLAIM-6')?.plan).toEqual({ state: 'unreadable' });
+  expect(body.slices.find((s) => s.key === 'CLAIM-5')?.plan).toMatchObject({ state: 'kept' });
+});
+
+test('with the plan module off no plan is read at all', async () => {
+  const { deps } = setup({ plan: false });
+  let reads = 0;
+  const real = deps.tracker;
+  const tracker = over(real, {
+    getNote: async (key: string, marker: string) => {
+      reads += 1;
+      return real.getNote(key, marker);
+    },
+  });
+  const body = ReleaseResponseSchema.parse(
+    await (await createApp({ ...deps, tracker }, quiet).request('/api/release')).json(),
+  );
+  expect(reads).toBe(0);
+  expect(body.plans).toEqual({ read: false, notRead: 0 });
+  expect(body.slices.every((s) => s.plan === null)).toBe(true);
+});
+
+test('plans are read for at most thirty slices, four at a time, nearest to release first, and the rest are said', async () => {
+  const data = seed();
+  data.slices = [
+    ...Array.from({ length: 28 }, (_, i) => slice(`H-${i + 1}`, 'handover')),
+    ...Array.from({ length: 4 }, (_, i) => slice(`R-${i + 1}`, 'ready-for-release')),
+    slice('T-1', 'in-testing'),
+  ];
+  data.tasks = [];
+  const { deps } = setup({ seed: data });
+  let running = 0;
+  let most = 0;
+  const read: string[] = [];
+  const real = deps.tracker;
+  const tracker = over(real, {
+    getNote: async (key: string, marker: string) => {
+      read.push(key);
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      running -= 1;
+      return real.getNote(key, marker);
+    },
+  });
+  const body = ReleaseResponseSchema.parse(
+    await (await createApp({ ...deps, tracker }, quiet).request('/api/release')).json(),
+  );
+  expect(MAX_PLAN_READS).toBe(30);
+  expect(read).toHaveLength(30);
+  expect(read.slice(0, 5)).toEqual(['R-1', 'R-2', 'R-3', 'R-4', 'T-1']);
+  expect(most).toBeLessThanOrEqual(4);
+  expect(most).toBeGreaterThan(1);
+  expect(body.slices).toHaveLength(33);
+  expect(body.plans).toEqual({ read: true, notRead: 3 });
+  expect(body.slices.filter((s) => s.plan?.state === 'not-read').map((s) => s.key)).toEqual([
+    'H-26',
+    'H-27',
+    'H-28',
+  ]);
+});
+
+test('the release view is for the team asked for', async () => {
+  const data = seed();
+  data.slices.push(slice('QUOTE-9', 'in-testing', { owningTeam: 'sales' }));
+  const { release, app } = setup({ seed: data, defaultTeam: 'sales' });
+  expect((await release()).slices.map((s) => s.key)).toEqual(['QUOTE-9']);
+  expect((await release('?team=claims')).slices.map((s) => s.key)).toEqual(['CLAIM-5', 'CLAIM-6', 'CLAIM-7']);
+  expect((await release('?team=*')).slices).toHaveLength(4);
+  expect((await app.request('/api/release?team=')).status).toBe(400);
+});

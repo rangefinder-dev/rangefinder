@@ -62,7 +62,10 @@ function writerOrFail(deps: Deps) {
 }
 
 /** The plan kept on the slice, or null when there is none or the note no longer holds one. */
-async function storedPlan(deps: Deps, slice: Slice): Promise<{ plan: Plan; by: string | null } | null> {
+export async function storedPlan(
+  deps: Pick<Deps, 'tracker'>,
+  slice: Pick<Slice, 'key'>,
+): Promise<{ plan: Plan; by: string | null } | null> {
   const note = await deps.tracker.getNote(slice.key, PLAN_MARKER);
   if (!note) return null;
   const read = parsePlanText(note.text);

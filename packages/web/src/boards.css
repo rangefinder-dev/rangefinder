@@ -1,0 +1,546 @@
+/*
+ * The three board views. Written only with the shared design tokens, each with its light value as a
+ * fallback, so the views look right before and after the restyle of the rest of the app lands.
+ * State is always said in words; colour and form only back the words up.
+ */
+
+.board-page {
+  font-family: var(--font-body, inherit);
+  font-size: var(--fs, 13px);
+  color: var(--text, #161a22);
+}
+
+.board-page h1 {
+  margin-bottom: var(--gap, 8px);
+}
+
+.board-lede {
+  margin: 0 0 var(--gap, 8px);
+  color: var(--muted, #586172);
+}
+
+.board-note {
+  margin: var(--gap, 8px) 0;
+  color: var(--muted, #586172);
+}
+
+.board-key {
+  font-family: var(--font-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.board-feature {
+  font-size: 11px;
+  color: var(--muted, #586172);
+}
+
+.board-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted, #586172);
+}
+
+/* Something in the way, or a limit reached. The words say which; this only makes them easy to find. */
+.board-flagged {
+  margin: 0;
+  padding: 4px var(--gap, 8px);
+  border-radius: var(--radius, 6px);
+  background: var(--warn-bg, #fff1d6);
+  color: var(--warn, #7a4a00);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.board-stage {
+  padding: 1px var(--gap, 8px);
+  border-radius: 999px;
+  background: var(--chip, #edf0f5);
+  color: var(--muted, #586172);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* --- controls --- */
+
+.board-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap, 8px) 16px;
+  margin: 12px 0;
+}
+
+.board-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.board-control input[type="search"] {
+  font: inherit;
+  min-height: 32px;
+  padding: 4px var(--gap, 8px);
+  border: 1px solid var(--border, #dde1e7);
+  border-radius: var(--radius, 6px);
+  background: var(--surface, #ffffff);
+  color: var(--text, #161a22);
+}
+
+.board-shown {
+  color: var(--muted, #586172);
+}
+
+/* --- the scrolling container: wider than the page's text, and it scrolls instead of the page --- */
+
+.board-scroll {
+  position: relative;
+  left: 50%;
+  width: min(1400px, calc(100vw - 4rem));
+  transform: translateX(-50%);
+  overflow-x: auto;
+  padding: 2px 2px var(--gap, 8px);
+}
+
+/* --- the column board --- */
+
+.board-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(190px, 1fr);
+  /* Every column's heading sits in the first row, so the cards start level whatever a heading wraps to. */
+  grid-template-rows: auto 1fr;
+  gap: var(--gap, 8px) 14px;
+}
+
+.board-column {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+
+.board-column-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  align-content: end;
+  gap: 4px var(--gap, 8px);
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--border, #dde1e7);
+}
+
+.board-column[data-limit="over"] .board-column-head,
+.board-column[data-limit="at"] .board-column-head {
+  border-bottom-color: var(--warn, #7a4a00);
+}
+
+.board-column-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.board-fold {
+  font: inherit;
+  color: inherit;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.board-fold::before {
+  content: "\25BE";
+  display: inline-block;
+  width: 1.2em;
+  color: var(--muted, #586172);
+}
+
+.board-fold[aria-expanded="false"]::before {
+  content: "\25B8";
+}
+
+.board-count {
+  padding: 2px var(--gap, 8px);
+  border-radius: 999px;
+  background: var(--chip, #edf0f5);
+  color: var(--muted, #586172);
+  font-family: var(--font-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace);
+  font-size: 12px;
+}
+
+.board-count-warn {
+  background: var(--warn-bg, #fff1d6);
+  color: var(--warn, #7a4a00);
+}
+
+.board-column-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap, 8px);
+}
+
+.board-column-body[hidden] {
+  display: none;
+}
+
+.board-group h3 {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #586172);
+}
+
+.board-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap, 8px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.board-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border, #dde1e7);
+  border-radius: var(--radius, 6px);
+  background: var(--surface, #ffffff);
+}
+
+.board-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--gap, 8px);
+}
+
+.board-card-top .board-feature {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-card-title {
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.board-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--chip, #edf0f5);
+}
+
+.board-progress-done {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent, #2456c9);
+}
+
+.board-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px var(--gap, 8px);
+  font-size: 11px;
+  color: var(--muted, #586172);
+}
+
+/* --- the feature board --- */
+
+.feature-board {
+  min-width: 1080px;
+}
+
+.feature-stages,
+.feature-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.5fr) repeat(7, minmax(110px, 1fr));
+  gap: var(--gap, 8px);
+}
+
+.feature-stages {
+  padding: 0 10px 6px;
+  border-bottom: 2px solid var(--border, #dde1e7);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #586172);
+}
+
+.feature-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feature-row {
+  align-items: start;
+  padding: 10px;
+  border-bottom: 1px solid var(--border, #dde1e7);
+  background: var(--surface, #ffffff);
+}
+
+.feature-head h2 {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.feature-summary {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted, #586172);
+}
+
+.feature-cell {
+  min-width: 0;
+}
+
+/* On a wide screen the shared headings above say the stage; the label is for the stacked layout. */
+.feature-cell-label {
+  display: none;
+}
+
+.feature-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feature-chip {
+  display: block;
+  padding: 4px 6px;
+  border: 1px solid var(--border, #dde1e7);
+  border-radius: var(--radius, 6px);
+  background: var(--bg, #f6f7f9);
+  color: var(--text, #161a22);
+  font-size: 12px;
+  line-height: 1.3;
+  text-decoration: none;
+}
+
+.feature-chip:hover {
+  border-color: var(--accent, #2456c9);
+}
+
+.feature-chip .board-key {
+  display: block;
+  color: var(--accent, #2456c9);
+  font-size: 11px;
+}
+
+.feature-chip-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.feature-chip-note {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--warn-bg, #fff1d6);
+  color: var(--warn, #7a4a00);
+  font-size: 11px;
+}
+
+/* --- the release view --- */
+
+.release-section h2 {
+  margin: 20px 0 var(--gap, 8px);
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--border, #dde1e7);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.release-slices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap, 8px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.release-slice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border, #dde1e7);
+  border-radius: var(--radius, 6px);
+  background: var(--surface, #ffffff);
+}
+
+.release-slice-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--gap, 8px);
+}
+
+.release-slice-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.release-out {
+  margin-left: auto;
+  font-size: 11px;
+}
+
+.release-plan {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted, #586172);
+  overflow-wrap: anywhere;
+}
+
+.release-plan code {
+  padding: 1px 4px;
+  border-radius: var(--radius, 6px);
+  background: var(--chip, #edf0f5);
+  color: var(--text, #161a22);
+  white-space: normal;
+}
+
+.release-repos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: var(--gap, 8px) 16px;
+}
+
+.release-repo-name {
+  margin-bottom: 2px;
+  font-family: var(--font-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace);
+  font-size: 11px;
+  color: var(--muted, #586172);
+  overflow-wrap: anywhere;
+}
+
+.release-tasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.release-tasks li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap, 8px);
+  padding: 3px 0;
+  border-top: 1px solid var(--border, #dde1e7);
+  font-size: 12px;
+}
+
+.release-task-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* --- a phone: everything stacks, and nothing needs to scroll sideways --- */
+
+@media (max-width: 640px) {
+  /*
+   * Five links do not fit beside the team picker on a phone. Until the restyle of the header lands,
+   * give them a row of their own instead of letting them push the page wider than the screen.
+   */
+  .site-header-inner {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-top: var(--gap, 8px);
+    padding-bottom: var(--gap, 8px);
+  }
+
+  .site-nav {
+    order: 1;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .board-scroll {
+    position: static;
+    width: auto;
+    transform: none;
+    overflow-x: visible;
+    padding: 0;
+  }
+
+  .board-grid {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    gap: 16px;
+  }
+
+  .board-column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap, 8px);
+    grid-row: auto;
+  }
+
+  .feature-board {
+    min-width: 0;
+  }
+
+  .feature-stages {
+    display: none;
+  }
+
+  .feature-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: var(--gap, 8px);
+    border: 1px solid var(--border, #dde1e7);
+    border-radius: var(--radius, 6px);
+  }
+
+  .feature-cell {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    gap: var(--gap, 8px);
+    align-items: start;
+  }
+
+  .feature-cell-empty {
+    display: none;
+  }
+
+  .feature-cell-label {
+    display: block;
+    padding-top: 4px;
+    font-size: 12px;
+    color: var(--muted, #586172);
+  }
+
+  .release-out {
+    margin-left: 0;
+  }
+
+  .release-repos {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,0 +1,134 @@
+import type {
+  BoardCard,
+  BoardColumnsResponse,
+  ReleaseResponse,
+  ReleaseSlice,
+  Stage,
+} from '@rangefinder-dev/core/model';
+
+export const claim = { key: 'CLAIM', title: 'Make a claim', url: 'https://tracker.example/browse/CLAIM' };
+export const quote = { key: 'QUOTE', title: 'Get a quote and buy', url: null };
+
+export function card(key: string, stage: Stage, over: Partial<BoardCard> = {}): BoardCard {
+  return {
+    key,
+    title: `Slice ${key}`,
+    stage,
+    url: null,
+    featureKey: 'CLAIM',
+    feature: claim,
+    progress: { total: 4, teamDone: 1 },
+    blockers: [],
+    blockerCount: 0,
+    staleDays: null,
+    ...over,
+  };
+}
+
+/** A board with something in every state the page has words for. */
+export const boardColumns = (): BoardColumnsResponse => ({
+  asOf: '2026-11-23T00:00:00.000Z',
+  countBy: 'task',
+  staleAfterDays: 3,
+  columns: [
+    { stage: 'backlog', count: 0, limit: null, state: 'under' },
+    { stage: 'ready', count: 2, limit: 6, state: 'under' },
+    { stage: 'in-build', count: 5, limit: 4, state: 'over' },
+    { stage: 'in-review', count: 1, limit: null, state: 'under' },
+    { stage: 'handover', count: 0, limit: null, state: 'under' },
+    { stage: 'in-testing', count: 3, limit: 3, state: 'at' },
+    { stage: 'ready-for-release', count: 2, limit: null, state: 'under' },
+  ],
+  cards: [
+    card('OPS-7', 'backlog', { featureKey: null, feature: null, title: 'Look into the old export' }),
+    card('QUOTE-2', 'ready', {
+      featureKey: 'QUOTE',
+      feature: quote,
+      title: 'Pay monthly',
+      progress: { total: 0, teamDone: 0 },
+    }),
+    card('CLAIM-1', 'in-build', {
+      title: 'Claim with a photo',
+      url: 'https://tracker.example/browse/CLAIM-1',
+      blockers: [
+        { on: 'CLAIM-14', key: 'PLAT-88', title: 'Android signing certificate' },
+        { on: 'CLAIM-1', key: null, title: 'Flagged' },
+        { on: 'CLAIM-13', key: 'PLAT-90', title: 'Another' },
+      ],
+      blockerCount: 3,
+    }),
+    card('CLAIM-5', 'in-build', { title: 'Save a claim for later', staleDays: 5 }),
+    card('QUOTE-4', 'in-build', { featureKey: 'QUOTE', feature: quote, title: 'Quote for a second address' }),
+    card('CLAIM-3', 'in-testing', { title: 'Claim status', progress: { total: 3, teamDone: 2 } }),
+    card('CLAIM-4', 'ready-for-release', { title: 'Claim receipt', progress: { total: 2, teamDone: 2 } }),
+  ],
+  problems: [],
+});
+
+export function releaseSlice(
+  key: string,
+  stage: ReleaseSlice['stage'],
+  over: Partial<ReleaseSlice> = {},
+): ReleaseSlice {
+  return {
+    key,
+    title: `Slice ${key}`,
+    stage,
+    url: null,
+    featureKey: 'CLAIM',
+    feature: claim,
+    repos: [],
+    blockers: [],
+    blockerCount: 0,
+    plan: null,
+    ...over,
+  };
+}
+
+const releaseTask = (key: string, stage: Stage, url: string | null = null) => ({
+  key,
+  title: `Task ${key}`,
+  stage,
+  url,
+});
+
+export const release = (): ReleaseResponse => ({
+  slices: [
+    releaseSlice('CLAIM-4', 'ready-for-release', {
+      title: 'Claim receipt',
+      url: 'https://tracker.example/browse/CLAIM-4',
+      repos: [
+        { repo: 'insurer/claims-service', tasks: [releaseTask('CLAIM-41', 'ready-for-release')] },
+        {
+          repo: 'insurer/ios-app',
+          tasks: [releaseTask('CLAIM-42', 'ready-for-release', 'https://tracker.example/browse/CLAIM-42')],
+        },
+      ],
+      plan: {
+        state: 'kept',
+        flag: { name: 'claims.receipt', description: 'Hides the receipt screen' },
+        tasks: 2,
+        mergeDark: 2,
+      },
+    }),
+    releaseSlice('CLAIM-6', 'ready-for-release', {
+      repos: [{ repo: 'insurer/claims-service', tasks: [releaseTask('CLAIM-61', 'ready-for-release')] }],
+      blockers: [{ on: 'CLAIM-6', key: 'OPS-3', title: 'Release window' }],
+      blockerCount: 2,
+      plan: { state: 'kept', flag: null, tasks: 3, mergeDark: 1 },
+    }),
+    releaseSlice('CLAIM-8', 'ready-for-release', { plan: { state: 'none' } }),
+    releaseSlice('CLAIM-3', 'in-testing', {
+      title: 'Claim status',
+      repos: [{ repo: null, tasks: [releaseTask('CLAIM-31', 'in-testing')] }],
+      plan: { state: 'unreadable' },
+    }),
+    releaseSlice('QUOTE-5', 'handover', {
+      featureKey: null,
+      feature: null,
+      plan: { state: 'not-read' },
+    }),
+  ],
+  plans: { read: true, notRead: 1 },
+  problems: [],
+});

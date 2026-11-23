@@ -1,10 +1,12 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   type Feature,
+  type Slice,
   type SliceSummary,
   type SlicesResponse,
   sliceProgress,
   stageIndex,
+  type Task,
   type TeamsResponse,
   type TrackerProblem,
 } from '@rangefinder-dev/core';
@@ -17,7 +19,7 @@ export function compareSliceKeys(a: string, b: string): number {
 const FEATURE_LOOKUPS_AT_ONCE = 5;
 
 /** Runs `work` over the items, at most `size` at a time, keeping their order. */
-async function inBatches<T, R>(
+export async function inBatches<T, R>(
   items: readonly T[],
   size: number,
   work: (item: T) => Promise<R>,
@@ -40,14 +42,24 @@ export function uniqueProblems(problems: readonly TrackerProblem[]): TrackerProb
   });
 }
 
+/** What every board and list starts from: the slices in flight, their tasks and their features. */
+export interface FlightData {
+  /** In key order, as the tracker lists them. */
+  slices: Slice[];
+  tasksBySlice: Map<string, Task[]>;
+  tasks: Task[];
+  featureByKey: Map<string, Feature>;
+  problems: TrackerProblem[];
+}
+
 /**
- * The slices in flight for one team, or for every team when `team` is null, nearest to done first: a board is read from the right.
+ * The slices in flight for one team, or for every team when `team` is null, with their tasks and features.
  * Three tracker calls however many slices there are, plus one per distinct feature.
  */
-export async function listSliceSummaries(
+export async function readFlight(
   { tracker }: Pick<Deps, 'tracker'>,
   team: string | null,
-): Promise<SlicesResponse> {
+): Promise<FlightData> {
   const list = await tracker.listSlices(team === null ? {} : { owningTeam: team });
   const featureKeys = [...new Set(list.slices.flatMap((s) => (s.featureKey ? [s.featureKey] : [])))];
   const [taskList, features] = await Promise.all([
@@ -57,16 +69,36 @@ export async function listSliceSummaries(
   ]);
   const featureByKey = new Map<string, Feature>();
   for (const feature of features) if (feature) featureByKey.set(feature.key, feature);
+  const tasksBySlice = new Map<string, Task[]>();
+  for (const task of taskList.tasks) {
+    const held = tasksBySlice.get(task.sliceKey);
+    if (held) held.push(task);
+    else tasksBySlice.set(task.sliceKey, [task]);
+  }
+  return {
+    slices: list.slices,
+    tasksBySlice,
+    tasks: taskList.tasks,
+    featureByKey,
+    problems: uniqueProblems([...list.problems, ...taskList.problems]),
+  };
+}
 
-  const slices: SliceSummary[] = list.slices.map((slice) => ({
+/** The slices in flight, nearest to done first: a board is read from the right. */
+export async function listSliceSummaries(
+  deps: Pick<Deps, 'tracker'>,
+  team: string | null,
+): Promise<SlicesResponse> {
+  const flight = await readFlight(deps, team);
+  const slices: SliceSummary[] = flight.slices.map((slice) => ({
     ...slice,
     // A list needs titles and stages. The formatted intent is for the slice's own page, and can be large.
     intentBlocks: [],
-    progress: sliceProgress(taskList.tasks.filter((t) => t.sliceKey === slice.key)),
-    feature: (slice.featureKey && featureByKey.get(slice.featureKey)) || null,
+    progress: sliceProgress(flight.tasksBySlice.get(slice.key) ?? []),
+    feature: (slice.featureKey && flight.featureByKey.get(slice.featureKey)) || null,
   }));
   slices.sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.key, b.key));
-  return { slices, problems: uniqueProblems([...list.problems, ...taskList.problems]) };
+  return { slices, problems: flight.problems };
 }
 
 /** The teams that own a slice in flight: what a person can choose between. */
