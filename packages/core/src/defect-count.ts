@@ -1,0 +1,103 @@
+import type { Defect } from './defect.js';
+import { STAGES, type Stage, stageIndex } from './stage.js';
+
+/**
+ * Whether a defect at this stage is on the Team board, backlog included. Past ready for release it
+ * is the release owner's, and on no board.
+ */
+export const defectOnTeamBoard = (stage: Stage): boolean =>
+  stageIndex(stage) <= stageIndex('ready-for-release');
+
+/** Every defect at one stage of the Team board, whether or not a list names each of them. */
+export interface DefectStageCount {
+  stage: Stage;
+  count: number;
+  /** How many of `count` are to be fixed first. */
+  urgent: number;
+  /** How many of `count` no team owns. */
+  noTeam: number;
+}
+
+/** How many defects there are in all, for a list that may not name every one. */
+export interface DefectTally {
+  /** In board order; only stages of the Team board that hold a defect. */
+  byStage: DefectStageCount[];
+  /** Past ready for release and not yet released: on no board, with the release owner. */
+  pastBoard: number;
+}
+
+/** The tally of a list that names every defect. A released defect is counted nowhere. */
+export function tallyDefects(
+  defects: readonly Pick<Defect, 'stage' | 'urgent' | 'owningTeam'>[],
+): DefectTally {
+  const held = new Map<Stage, DefectStageCount>();
+  let pastBoard = 0;
+  for (const defect of defects) {
+    if (defect.stage === 'released') continue;
+    if (!defectOnTeamBoard(defect.stage)) {
+      pastBoard += 1;
+      continue;
+    }
+    const at = held.get(defect.stage) ?? { stage: defect.stage, count: 0, urgent: 0, noTeam: 0 };
+    at.count += 1;
+    if (defect.urgent) at.urgent += 1;
+    if (defect.owningTeam === null) at.noTeam += 1;
+    held.set(defect.stage, at);
+  }
+  return { byStage: STAGES.flatMap((stage) => held.get(stage) ?? []), pastBoard };
+}
+
+export interface LimitCountInput {
+  /** What a limit counts, apart from defects. */
+  countBy: 'task' | 'slice';
+  tasks: readonly { stage: Stage }[];
+  slices: readonly { stage: Stage }[];
+  /** Left out by a tracker that reads no defects. */
+  defects?: {
+    byStage: readonly DefectStageCount[];
+    /** The team the board is shown for, or null for every team. */
+    team: string | null;
+    /** False when the tracker has no way to say who owns a defect: none is then "unrouted". */
+    teamsKnown: boolean;
+  };
+}
+
+export interface StageCount {
+  /** What the limit is held against: the tasks or slices at the stage, and the defects counted there. */
+  count: number;
+  /** How many of `count` are defects. */
+  defects: number;
+  /** Defects at the stage that are shown and not counted: those with no team, on one team's board. */
+  defectsNotCounted: number;
+}
+
+/**
+ * What a column's limit is held against. The one place that decides it: the Team board and the
+ * morning summary both ask here, so the two cannot count differently.
+ *
+ * A defect is work in the column like any other, so it counts once at its own stage, whatever else
+ * the limit counts. On one team's board a defect that no team owns is shown, since someone must
+ * route it, and is not counted: it is not that team's work yet, and every team is shown the same one.
+ */
+export function countAgainstLimits(input: LimitCountInput): (stage: Stage) => StageCount {
+  const work = new Map<Stage, number>();
+  for (const item of input.countBy === 'task' ? input.tasks : input.slices) {
+    work.set(item.stage, (work.get(item.stage) ?? 0) + 1);
+  }
+  const leaveOutUnrouted =
+    input.defects !== undefined && input.defects.team !== null && input.defects.teamsKnown;
+  const defects = new Map<Stage, { counted: number; not: number }>();
+  for (const at of input.defects?.byStage ?? []) {
+    const not = leaveOutUnrouted ? Math.min(at.noTeam, at.count) : 0;
+    const held = defects.get(at.stage) ?? { counted: 0, not: 0 };
+    defects.set(at.stage, { counted: held.counted + at.count - not, not: held.not + not });
+  }
+  return (stage) => {
+    const here = defects.get(stage) ?? { counted: 0, not: 0 };
+    return {
+      count: (work.get(stage) ?? 0) + here.counted,
+      defects: here.counted,
+      defectsNotCounted: here.not,
+    };
+  };
+}

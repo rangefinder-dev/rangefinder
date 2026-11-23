@@ -1859,7 +1859,7 @@ test('unmapped defect statuses are reported with the others, as one problem, and
   ]);
   expect(tracker.problems[1]).toEqual({
     message: 'Only the 200 most recently updated defects are shown.',
-    fix: expect.stringMatching(/cap of their own.*tracker\.ignoreStatuses/),
+    fix: expect.stringMatching(/200 are listed.*tracker\.ignoreStatuses/),
   });
 });
 
@@ -1887,4 +1887,99 @@ test('defects that cannot be read are a problem that names the setting, and the 
   expect(tracker.problems[0]?.fix).toMatch(/tracker\.defects\.issueType.*Bug/);
   expect(tracker.lines.some((line) => line.startsWith('Rank:'))).toBe(true);
   expect(tracker.lines.some((line) => /^Read \d+ slices? in flight/.test(line))).toBe(true);
+});
+
+test('the defect counts are on the tracker section as fields, for --json, and not only in a sentence', async () => {
+  const report = await checkSetup(parts(withDefects()));
+  expect(section(report, 'tracker').defects).toEqual({ onBoard: 3, urgent: 1, listed: 3, pastBoard: 0 });
+  const forTeam = await checkSetup(parts(withDefects({ defaultTeam: 'sales' })));
+  expect(section(forTeam, 'tracker').defects).toEqual({ onBoard: 2, urgent: 0, listed: 2, pastBoard: 0 });
+  // They survive the second lock on secrets, which rebuilds each section.
+  expect(section(withoutSecrets(report, ['a-secret']), 'tracker').defects).toEqual(
+    section(report, 'tracker').defects,
+  );
+  expect(JSON.parse(JSON.stringify(report)).sections[1].defects.urgent).toBe(1);
+  // A tracker that reads none has no such field: absent is not the same as zero.
+  expect(section(await checkSetup(parts(config())), 'tracker').defects).toBeUndefined();
+});
+
+test('the counts are of every defect, listed or not, and say how many are past the board', async () => {
+  const real = new InMemoryTracker(sampleData());
+  const report = await checkSetup(
+    parts(withDefects(), {
+      tracker: () => ({
+        tracker: {
+          ...stubTracker(),
+          listDefects: async (query) => ({
+            defects: (await real.listDefects(query)).defects,
+            problems: [],
+            tally: {
+              byStage: [
+                { stage: 'ready' as const, count: 150, urgent: 4, noTeam: 0 },
+                { stage: 'in-build' as const, count: 55, urgent: 1, noTeam: 0 },
+              ],
+              pastBoard: 2,
+            },
+          }),
+        },
+        trackerWriter: null,
+      }),
+    }),
+  );
+  const tracker = section(report, 'tracker');
+  expect(tracker.defects).toEqual({ onBoard: 205, urgent: 5, listed: 3, pastBoard: 2 });
+  expect(tracker.lines).toContain(
+    'Read 207 defects that are not released: 5 urgent. 3 of them are listed. 2 are past ready for release, which no board shows.',
+  );
+});
+
+test('each way a list of defects is cut has a fix of its own', async () => {
+  const fixFor = async (cut: 'listed' | 'scanned' | 'partial') => {
+    const report = await checkSetup(
+      parts(withDefects(), {
+        tracker: () => ({
+          tracker: {
+            ...stubTracker(),
+            listDefects: async () => ({
+              defects: [],
+              problems: [{ code: 'too_many_defects' as const, cut, message: `Cut: ${cut}.` }],
+            }),
+          },
+          trackerWriter: null,
+        }),
+      }),
+    );
+    return section(report, 'tracker').problems.find((p) => p.message === `Cut: ${cut}.`)?.fix ?? '';
+  };
+  expect(await fixFor('listed')).toMatch(/200 are listed.*every one is still counted/);
+  // The scan limit is not the cap: nothing past it is counted, and no status setting is the cure.
+  expect(await fixFor('scanned')).toMatch(/2,000.*neither shown nor counted/);
+  expect(await fixFor('scanned')).not.toMatch(/200 are listed/);
+  expect(await fixFor('partial')).toMatch(/tracker\.timeoutMs/);
+});
+
+test('a defect type that is a sub-task type is a problem with a fix that names the setting', async () => {
+  const report = await checkSetup(
+    parts(withDefects(), {
+      tracker: () => ({
+        tracker: {
+          ...stubTracker(),
+          listDefects: async () => ({
+            defects: [],
+            problems: [
+              {
+                code: 'defects_unavailable' as const,
+                count: 2,
+                message: 'No defects are shown: the issue type "Bug" is a sub-task type on this Jira site.',
+              },
+            ],
+          }),
+        },
+        trackerWriter: null,
+      }),
+    }),
+  );
+  const tracker = section(report, 'tracker');
+  expect(tracker.status).toBe('problem');
+  expect(tracker.problems[0]?.fix).toMatch(/tracker\.defects\.issueType/);
 });

@@ -200,14 +200,16 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/board', async (c) => {
     // A module that is switched off is simply not there.
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
-    return c.json<BoardResponse>(await buildBoard(deps, chooseTeam(config, c.req.query('team'))));
+    return c.json<BoardResponse>(
+      await buildBoard(deps, chooseTeam(config, c.req.query('team')), { logError }),
+    );
   });
 
   // The boards to look across. Read-only, and part of the same module as the summary.
   app.get('/api/board/columns', async (c) => {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<BoardColumnsResponse>(
-      await buildBoardColumns(deps, chooseTeam(config, c.req.query('team'))),
+      await buildBoardColumns(deps, chooseTeam(config, c.req.query('team')), { logError }),
     );
   });
 

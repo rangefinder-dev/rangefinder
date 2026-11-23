@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import { BoardColumnSchema, BoardColumnsResponseSchema, TrackerProblemSchema } from './contract.js';
+import { countAgainstLimits, defectOnTeamBoard, tallyDefects } from './defect-count.js';
+import type { Stage } from './stage.js';
+
+const defect = (stage: Stage, urgent = false, owningTeam: string | null = 'claims') => ({
+  stage,
+  urgent,
+  owningTeam,
+});
+
+describe('which defects a board holds', () => {
+  it('is every stage up to ready for release, backlog included, and nothing past it', () => {
+    expect(defectOnTeamBoard('backlog')).toBe(true);
+    expect(defectOnTeamBoard('ready-for-release')).toBe(true);
+    expect(defectOnTeamBoard('in-release-testing')).toBe(false);
+    expect(defectOnTeamBoard('released')).toBe(false);
+  });
+
+  it('tallies them by stage, with how many are urgent and how many have no team, and counts those past the board apart', () => {
+    const tally = tallyDefects([
+      defect('backlog', true),
+      defect('in-build'),
+      defect('in-build', true, null),
+      defect('in-release-testing'),
+      defect('in-release-testing', true),
+      // Released work is on no board and with nobody: it is not counted anywhere.
+      defect('released'),
+    ]);
+    expect(tally).toEqual({
+      byStage: [
+        { stage: 'backlog', count: 1, urgent: 1, noTeam: 0 },
+        { stage: 'in-build', count: 2, urgent: 1, noTeam: 1 },
+      ],
+      pastBoard: 2,
+    });
+  });
+});
+
+describe('what counts against a limit', () => {
+  const tasks = [{ stage: 'in-build' as const }, { stage: 'in-build' as const }, { stage: 'ready' as const }];
+  const slices = [{ stage: 'in-build' as const }];
+  const byStage = [{ stage: 'in-build' as const, count: 3, urgent: 1, noTeam: 2 }];
+
+  it('is the tasks or the slices by their own stage, when there are no defects', () => {
+    const byTask = countAgainstLimits({ countBy: 'task', tasks, slices });
+    expect(byTask('in-build')).toEqual({ count: 2, defects: 0, defectsNotCounted: 0 });
+    expect(byTask('ready')).toEqual({ count: 1, defects: 0, defectsNotCounted: 0 });
+    expect(countAgainstLimits({ countBy: 'slice', tasks, slices })('in-build').count).toBe(1);
+  });
+
+  it('adds every defect once at its stage when all teams are shown', () => {
+    const count = countAgainstLimits({
+      countBy: 'task',
+      tasks,
+      slices,
+      defects: { byStage, team: null, teamsKnown: true },
+    });
+    expect(count('in-build')).toEqual({ count: 5, defects: 3, defectsNotCounted: 0 });
+    expect(count('ready')).toEqual({ count: 1, defects: 0, defectsNotCounted: 0 });
+  });
+
+  it('leaves the defects with no team out of one team’s count, and says how many', () => {
+    const count = countAgainstLimits({
+      countBy: 'slice',
+      tasks,
+      slices,
+      defects: { byStage, team: 'claims', teamsKnown: true },
+    });
+    expect(count('in-build')).toEqual({ count: 2, defects: 1, defectsNotCounted: 2 });
+  });
+
+  it('counts them all where the tracker knows no teams: none of them is unrouted', () => {
+    const count = countAgainstLimits({
+      countBy: 'slice',
+      tasks,
+      slices,
+      defects: { byStage, team: 'claims', teamsKnown: false },
+    });
+    expect(count('in-build')).toEqual({ count: 4, defects: 3, defectsNotCounted: 0 });
+  });
+});
+
+describe('the board answer', () => {
+  it('reads an answer from before these fields: no defects uncounted or past the board, and teams known', () => {
+    const column = BoardColumnSchema.parse({ stage: 'ready', count: 2, limit: 2, state: 'at' });
+    expect(column.defectsNotCounted).toBe(0);
+    const board = BoardColumnsResponseSchema.parse({
+      asOf: '2026-11-23T00:00:00.000Z',
+      countBy: 'task',
+      staleAfterDays: 3,
+      columns: [],
+      cards: [],
+      problems: [],
+    });
+    expect(board.defectsPastBoard).toBe(0);
+    expect(board.teamsKnown).toBe(true);
+  });
+
+  it('lets a cut list of defects say what cut it', () => {
+    for (const cut of ['listed', 'scanned', 'partial']) {
+      expect(TrackerProblemSchema.parse({ code: 'too_many_defects', message: 'x', cut }).cut).toBe(cut);
+    }
+    expect(
+      TrackerProblemSchema.safeParse({ code: 'too_many_defects', message: 'x', cut: 'other' }).success,
+    ).toBe(false);
+  });
+});

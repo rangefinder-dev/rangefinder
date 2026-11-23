@@ -27,6 +27,12 @@ function boardCard(board: BoardResponse, publicUrl: string | undefined): Notifie
   const { facts: maxFacts, items: maxItems, itemText, factValue } = NOTIFIER_CARD_LIMITS;
   const sliceUrl = (key: string) =>
     publicUrl ? { url: `${publicUrl}/slices/${encodeURIComponent(key)}` } : {};
+  type Listed = { key: string; defect?: { urgent: boolean; url: string | null } | undefined };
+  /** A defect has no page here: its link is its ticket, and its line says that it is a defect. */
+  const linkOf = (work: Listed) =>
+    work.defect ? (work.defect.url ? { url: work.defect.url } : {}) : sliceUrl(work.key);
+  const nameOf = (work: Listed) =>
+    work.defect ? `${work.defect.urgent ? 'Urgent defect' : 'Defect'} ${work.key}` : work.key;
   const sections: NotifierCard['sections'] = [];
   /** A section holds only so many lines. What does not fit is counted in the last one, never just dropped. */
   const add = (title: string, items: NotifierCard['sections'][number]['items'], more = 0) => {
@@ -49,8 +55,11 @@ function boardCard(board: BoardResponse, publicUrl: string | undefined): Notifie
         : 'blocked';
       const more = slice.blockers.length - 1 + slice.blockersMore;
       return {
-        text: clip(`${slice.key} ${slice.title}: ${what}${more > 0 ? `, and ${more} more` : ''}`, itemText),
-        ...sliceUrl(slice.key),
+        text: clip(
+          `${nameOf(slice)} ${slice.title}: ${what}${more > 0 ? `, and ${more} more` : ''}`,
+          itemText,
+        ),
+        ...linkOf(slice),
       };
     }),
     summary.blockedMore,
@@ -69,10 +78,10 @@ function boardCard(board: BoardResponse, publicUrl: string | undefined): Notifie
     `Not updated in ${days(summary.staleAfterDays)} or more`,
     summary.stuck.map((s) => ({
       text: clip(
-        `${s.key} ${s.title} (${label(s.stage).toLowerCase()}, ${days(s.daysSinceUpdate)})`,
+        `${nameOf(s)} ${s.title} (${label(s.stage).toLowerCase()}, ${days(s.daysSinceUpdate)})`,
         itemText,
       ),
-      ...sliceUrl(s.key),
+      ...linkOf(s),
     })),
   );
   add(
@@ -100,14 +109,27 @@ function boardCard(board: BoardResponse, publicUrl: string | undefined): Notifie
         label: label(column.stage),
         value: clip(
           column.limit === null
-            ? `${column.count}`
-            : `${column.count} of ${column.limit}${column.state === 'over' ? ', over the limit' : column.state === 'at' ? ', at the limit' : ''}`,
+            ? `${column.count}${countedDefects(column)}`
+            : `${column.count} of ${column.limit}${column.state === 'over' ? ', over the limit' : column.state === 'at' ? ', at the limit' : ''}${countedDefects(column)}`,
           factValue,
         ),
       })),
     sections,
     ...(publicUrl ? { link: { text: 'Open the summary', url: `${publicUrl}/walk` } } : {}),
   };
+}
+
+/** Said beside a column's count when defects are in it or left out of it, so the number is not a riddle. */
+function countedDefects(column: {
+  defects?: number | undefined;
+  defectsNotCounted?: number | undefined;
+}): string {
+  const counted = column.defects
+    ? `${column.defects} of them ${column.defects === 1 ? 'a defect' : 'defects'}`
+    : '';
+  const not = column.defectsNotCounted ? `${column.defectsNotCounted} with no team not counted` : '';
+  const said = [counted, not].filter((part) => part !== '').join(', ');
+  return said === '' ? '' : ` (${said})`;
 }
 
 /** The summary as it is posted. One place, so the scheduled message and the command's are the same. */
@@ -256,7 +278,11 @@ export function startSchedule(deps: Deps, options: ScheduleOptions = {}): { stop
 
   const post = async (): Promise<void> => {
     try {
-      await notifier.send(boardMessage(await buildBoard(deps), deps.config));
+      // Why the defects could not be read stays out of the log line: a cause can carry an address.
+      const logError = () => log('Scheduled board summary: the defects could not be read, so it has none.');
+      await notifier.send(
+        boardMessage(await buildBoard(deps, deps.config.defaultTeam, { logError }), deps.config),
+      );
       log('Scheduled board summary sent.');
     } catch (error) {
       // The name of the failure only: an error's message can carry the address it was sent to.

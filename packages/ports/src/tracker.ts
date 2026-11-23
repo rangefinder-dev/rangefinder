@@ -1,4 +1,4 @@
-import type { Defect, Feature, Slice, Task, TrackerProblem } from '@rangefinder-dev/core';
+import type { Defect, DefectTally, Feature, Slice, Task, TrackerProblem } from '@rangefinder-dev/core';
 import { z } from 'zod';
 import { MAX_NOTE_CHARS } from './tracker-writer.js';
 
@@ -52,10 +52,24 @@ export interface DefectQuery {
 }
 
 export interface DefectList {
-  /** In key order, numbers compared as numbers. */
+  /**
+   * In key order, numbers compared as numbers. A tracker that has to cut its list leaves out the
+   * defects past ready for release first, which no board shows, then keeps the urgent ones, and
+   * after them the most recently updated.
+   */
   defects: Defect[];
   /** Anything that hid a defect or cut the list short. Never guessed around. */
   problems: TrackerProblem[];
+  /**
+   * How many defects there were in all, from a tracker whose list may not name every one: a count
+   * must be of every defect, listed or not. Left out, the list is every defect and is its own tally.
+   */
+  tally?: DefectTally;
+  /**
+   * False when the tracker has no way to say which team owns a defect, so that `owningTeam: null`
+   * means "cannot be known" and not "needs routing". Left out, teams are known.
+   */
+  teamsKnown?: boolean;
 }
 
 /** The longest name a note is read as recorded for: the writer never writes a longer one. */

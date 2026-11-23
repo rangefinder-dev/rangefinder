@@ -81,6 +81,13 @@ describe('the tracker.defects setting', () => {
     expect(names(['']).success).toBe(false);
     expect(names(['a\nb']).success).toBe(false);
     expect(names(['x'.repeat(101)]).success).toBe(false);
+    // The issue type is compared with what Jira sends too, so it is held to the same rule.
+    const type = (issueType: unknown) =>
+      JiraTrackerConfigSchema.safeParse({ ...base, defects: { issueType } });
+    expect(type('Production\nBug').success).toBe(false);
+    expect(type('Bug\u2028x').success).toBe(false);
+    expect(type('x'.repeat(101)).success).toBe(false);
+    expect(type(' Production Bug ').data?.defects?.issueType).toBe('Production Bug');
     expect(
       config({ defects: { urgentPriorities: [' High ', 'HIGH', 'P1'] } }).defects?.urgentPriorities,
     ).toEqual(['High', 'P1']);
@@ -334,30 +341,94 @@ describe('listing defects', () => {
     ]);
   });
 
-  test('keeps the 200 most recently updated when there are more, in key order, and says it cut', async () => {
-    const issues = Array.from({ length: 205 }, (_, i) =>
-      // The five with the lowest numbers are the most recently updated; the next five the oldest.
-      bug(`CLAIM-${i + 1}`, 'Ready for Dev', {
-        updated:
-          i < 5
-            ? '2026-11-22T10:00:00.000+1100'
-            : i < 10
-              ? '2026-01-01T10:00:00.000+1100'
-              : '2026-11-20T10:00:00.000+1100',
-      }),
-    );
+  test('leaves out defects past ready for release before any cut, and counts them apart', async () => {
+    const { tracker } = over([
+      bug('CLAIM-1', 'Ready for Release'),
+      bug('CLAIM-2', 'Release Testing'),
+      bug('CLAIM-3', 'Release Testing', { priority: { name: 'Highest' } }),
+      bug('CLAIM-4', 'In Dev'),
+    ]);
+    const list = await tracker.listDefects({});
+    expect(list.defects.map((d) => d.key)).toEqual(['CLAIM-1', 'CLAIM-4']);
+    expect(list.tally).toEqual({
+      byStage: [
+        { stage: 'in-build', count: 1, urgent: 0, noTeam: 1 },
+        { stage: 'ready-for-release', count: 1, urgent: 0, noTeam: 1 },
+      ],
+      pastBoard: 2,
+    });
+    expect(list.problems).toEqual([]);
+  });
+
+  test('when there are more than 200, keeps every urgent one first and then the most recently updated, and counts them all', async () => {
+    const issues = [
+      // Past the board: never shown, so they must not use up any of the 200.
+      ...Array.from({ length: 30 }, (_, i) =>
+        bug(`CLAIM-${i + 1000}`, 'Release Testing', { updated: '2026-11-23T10:00:00.000+1100' }),
+      ),
+      ...Array.from({ length: 205 }, (_, i) =>
+        bug(`CLAIM-${i + 1}`, i < 100 ? 'Ready for Dev' : 'In Dev', {
+          // The first three are urgent and the oldest of all; the next five are the newest; the five
+          // after those are old and not urgent, and are the ones cut.
+          priority: { name: i < 3 ? 'High' : 'Medium' },
+          updated:
+            i < 3
+              ? '2025-01-01T10:00:00.000+1100'
+              : i < 8
+                ? '2026-11-22T10:00:00.000+1100'
+                : i < 13
+                  ? '2026-01-01T10:00:00.000+1100'
+                  : '2026-11-20T10:00:00.000+1100',
+        }),
+      ),
+    ];
     const { jira, tracker } = over(issues);
     const list = await tracker.listDefects({});
     expect(list.defects).toHaveLength(200);
     const keys = list.defects.map((d) => d.key);
-    expect(keys.slice(0, 6)).toEqual(['CLAIM-1', 'CLAIM-2', 'CLAIM-3', 'CLAIM-4', 'CLAIM-5', 'CLAIM-11']);
+    expect(keys.slice(0, 9)).toEqual([
+      'CLAIM-1',
+      'CLAIM-2',
+      'CLAIM-3',
+      'CLAIM-4',
+      'CLAIM-5',
+      'CLAIM-6',
+      'CLAIM-7',
+      'CLAIM-8',
+      'CLAIM-14',
+    ]);
+    expect(keys.some((key) => Number(key.slice(6)) >= 1000)).toBe(false);
+    // Every defect on the board is counted, listed or not.
+    expect(list.tally).toEqual({
+      byStage: [
+        { stage: 'ready', count: 100, urgent: 3, noTeam: 100 },
+        { stage: 'in-build', count: 105, urgent: 0, noTeam: 105 },
+      ],
+      pastBoard: 30,
+    });
     expect(list.problems).toEqual([
       {
         code: 'too_many_defects',
-        message: 'Only the 200 most recently updated defects are shown: Jira has more that are not released.',
+        cut: 'listed',
+        count: 5,
+        message:
+          'Only 200 of the 205 defects are listed: all 3 urgent ones, and the 197 most recently updated of the others. The 5 not listed are still counted.',
       },
     ]);
     expect(searches(jira)).toHaveLength(3);
+  });
+
+  test('says so when even the urgent ones do not all fit, and when none is urgent', async () => {
+    const urgent = Array.from({ length: 203 }, (_, i) =>
+      bug(`CLAIM-${i + 1}`, 'In Dev', { priority: { name: i < 202 ? 'Highest' : 'Low' } }),
+    );
+    expect((await over(urgent).tracker.listDefects({})).problems[0]?.message).toBe(
+      'Only 200 of the 203 defects are listed, every one of them urgent: the most recently updated of the 202 urgent ones. 2 urgent and 1 other are not listed, and are still counted.',
+    );
+    const none = Array.from({ length: 201 }, (_, i) => bug(`CLAIM-${i + 1}`, 'In Dev'));
+    expect((await over(none).tracker.listDefects({})).problems[0]?.message).toBe(
+      'Only 200 of the 201 defects are listed: the most recently updated. The 1 not listed is still counted.',
+    );
   });
 
   test('exactly 200 is not a cut', async () => {
@@ -365,7 +436,7 @@ describe('listing defects', () => {
     expect((await over(issues).tracker.listDefects({})).problems).toEqual([]);
   });
 
-  test('looks through no more than 2,000 defects, and says so when Jira has more', async () => {
+  test('looks through no more than 2,000 defects, keeps what it found, and says the rest are neither shown nor counted', async () => {
     const issues = Array.from({ length: 2003 }, (_, i) =>
       bug(`CLAIM-${i + 1}`, 'Ready for Dev', { [TEAM_FIELD]: { name: i % 100 === 0 ? 'claims' : 'sales' } }),
     );
@@ -374,11 +445,80 @@ describe('listing defects', () => {
     // From the highest number down: CLAIM-1 is past the 2,000 looked through.
     expect(list.defects.map((d) => d.key)).not.toContain('CLAIM-1');
     expect(list.defects.map((d) => d.key)).toContain('CLAIM-2001');
-    expect(list.problems.map((p) => p.code)).toEqual(['too_many_defects']);
-    expect(list.problems[0]?.message).toMatch(
-      /^Only the 2000 defects with the highest issue numbers were looked through/,
-    );
+    expect(list.problems).toEqual([
+      {
+        code: 'too_many_defects',
+        cut: 'scanned',
+        message:
+          'The list of defects is partial: only the 2000 with the highest issue numbers were looked through. Jira has more that are not released, and those are neither shown nor counted.',
+      },
+    ]);
+    expect(list.tally?.byStage).toEqual([{ stage: 'ready', count: 20, urgent: 0, noTeam: 0 }]);
     expect(searches(jira).length).toBeLessThanOrEqual(21);
+  });
+
+  test('a search that runs out of time keeps the defects already read, and says the list is partial', async () => {
+    const issues = Array.from({ length: 250 }, (_, i) => bug(`CLAIM-${i + 1}`, 'In Dev'));
+    const jira = fakeJira({ features: [], slices: [], tasks: [] }, { extraIssues: issues, pageSize: 100 });
+    // Each page takes longer than the whole search is allowed.
+    let now = 0;
+    const slow: typeof fetch = async (input, init) => {
+      const answer = await jira.fetch(input, init);
+      now += 10 * 60 * 1000;
+      return answer;
+    };
+    const tracker = new JiraTracker(config(), credentials, { fetch: slow, now: () => now });
+    const list = await tracker.listDefects({});
+    expect(list.defects).toHaveLength(100);
+    expect(list.defects[0]?.key).toBe('CLAIM-151');
+    expect(list.tally).toEqual({
+      byStage: [{ stage: 'in-build', count: 100, urgent: 0, noTeam: 100 }],
+      pastBoard: 0,
+    });
+    expect(list.problems).toEqual([
+      {
+        code: 'too_many_defects',
+        cut: 'partial',
+        message:
+          'The list of defects is partial: Jira took too long, and only the 100 looked through before the time ran out are shown and counted.',
+      },
+    ]);
+  });
+
+  test('a search that runs out of time before anything was read is still a failure', async () => {
+    const jira = fakeJira({ features: [], slices: [], tasks: [] }, { extraIssues: [] });
+    const tracker = new JiraTracker(config(), credentials, { fetch: jira.fetch });
+    jira.failNext('network');
+    await expect(tracker.listDefects({})).rejects.toBeInstanceOf(PortUnavailableError);
+  });
+
+  test('a defect type that is a sub-task type on the site is a problem, not an empty list', async () => {
+    const sub = (key: string) =>
+      bug(key, 'In Dev', {
+        issuetype: { name: 'Bug', subtask: true },
+        parent: { key: 'CLAIM-50', fields: { issuetype: { name: 'Story' } } },
+      });
+    const list = await over([sub('CLAIM-1'), sub('CLAIM-2')]).tracker.listDefects({});
+    expect(list.defects).toEqual([]);
+    expect(list.problems).toEqual([
+      {
+        code: 'defects_unavailable',
+        count: 2,
+        message:
+          'No defects are shown: the issue type "Bug" (tracker.defects.issueType) is a sub-task type on this Jira site, so its 2 tickets are tasks of their stories. Set tracker.defects.issueType to the type defects are raised as on their own.',
+      },
+    ]);
+    // Where the site has defects of that name standing on their own as well, the sub-tasks are left
+    // as tasks of their stories, as they always were, and nothing is wrong.
+    const mixed = await over([sub('CLAIM-1'), bug('CLAIM-2', 'In Dev')]).tracker.listDefects({});
+    expect(mixed.defects.map((d) => d.key)).toEqual(['CLAIM-2']);
+    expect(mixed.problems).toEqual([]);
+  });
+
+  test('says whether teams are known: only with a team field can a defect be called unrouted', async () => {
+    expect((await over([bug('CLAIM-1', 'In Dev')]).tracker.listDefects({})).teamsKnown).toBe(true);
+    const without = over([bug('CLAIM-1', 'In Dev')], { owningTeamField: null });
+    expect((await without.tracker.listDefects({})).teamsKnown).toBe(false);
   });
 
   test('does not trust an answer looser than the question: another project, another type, an ignored or released status', async () => {

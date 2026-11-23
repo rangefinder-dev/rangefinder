@@ -1,6 +1,7 @@
 import {
   type Blocker,
   type Defect,
+  defectOnTeamBoard,
   type Feature,
   isLinkUrl,
   MAX_BLOCKER_TITLE,
@@ -17,6 +18,7 @@ import {
   stageIndex,
   type Task,
   type TrackerProblem,
+  tallyDefects,
 } from '@rangefinder-dev/core';
 import {
   type DefectList,
@@ -60,7 +62,7 @@ const MAX_RELEASED_DAYS = 36_500;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How far this host's clock and Jira's may differ before a released ticket Jira sent is doubted. */
 const RELEASED_CLOCK_MARGIN_MS = DAY_MS;
-/** The most defects one list holds: the most recently updated are kept. */
+/** The most defects one list holds: the urgent ones are kept first, then the most recently updated. */
 const MAX_DEFECTS = 200;
 /** How many defects one list looks through for them: a team's may be few among many. */
 const MAX_DEFECT_SCAN = 2000;
@@ -425,9 +427,14 @@ export class JiraTracker implements Tracker {
    * scope would hide, and it is the one that must not vanish. A team is shown its own defects and
    * those with no team, which need routing.
    *
-   * Looked through from the highest issue number down, which no edit can disturb, and the most
-   * recently updated are kept. A defect raised as a sub-task of a story is not of this type's
-   * standing: it stays a task of that story, where it is today.
+   * Looked through from the highest issue number down, which no edit can disturb. A defect past
+   * ready for release is on no board, so it is counted and never listed, and takes no room from one
+   * that is shown. Where there are more than the list holds, the urgent ones are kept first and then
+   * the most recently updated, and the tally still counts every one. A search that the scan limit
+   * or the time allowed ends keeps what it had read, and says the list is partial.
+   *
+   * A defect raised as a sub-task of a story is not of this type's standing: it stays a task of
+   * that story, where it is today.
    */
   async listDefects(query: DefectQuery): Promise<DefectList> {
     const setting = this.#config.defects;
@@ -446,11 +453,16 @@ export class JiraTracker implements Tracker {
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
 
-    const found: Issue[] = [];
+    const found: Defect[] = [];
+    const updated = new Map<string, number>();
     const seen = new Set<string>();
     const hidden = new Counter();
     let looked = 0;
     let beyond = false;
+    let slow = false;
+    let pastBoard = 0;
+    /** Tickets of the type that stand on their own, and those that are sub-tasks of something. */
+    const ofType = { standing: 0, subtasks: 0 };
     try {
       await this.#search(
         `${clauses.join(' AND ')} ORDER BY key DESC`,
@@ -468,41 +480,86 @@ export class JiraTracker implements Tracker {
           // Checked again here, so that an answer looser than the question cannot list a ticket
           // that is not a defect of this project, is ignored, or has been released.
           if (this.#ownKey(issue.key) !== issue.key || !same(typeName(issue), setting.issueType)) return true;
-          if (record(issue.fields.issuetype)?.subtask === true) return true;
+          if (record(issue.fields.issuetype)?.subtask === true) {
+            ofType.subtasks += 1;
+            return true;
+          }
+          ofType.standing += 1;
           if (this.#isIgnored(issue)) return true;
           const team = this.#team(issue);
           if (query.owningTeam !== undefined && team !== null && team !== query.owningTeam) return true;
           const stage = this.#stage(issue);
           if (stage === 'released') return true;
           // In a status that is not mapped it has no stage to stand at: hidden, and counted.
-          if (!stage) hidden.add(statusName(issue));
-          else found.push(issue);
+          if (!stage) {
+            hidden.add(statusName(issue));
+            return true;
+          }
+          // Before any cut: what no board shows must not use up the room of what one does.
+          if (!defectOnTeamBoard(stage)) {
+            pastBoard += 1;
+            return true;
+          }
+          const defect = this.#toDefect(issue);
+          if (defect) {
+            found.push(defect);
+            updated.set(defect.key, updatedMs(issue));
+          }
           return true;
         },
       );
     } catch (error) {
-      throw blamingDefects(error);
+      // Out of time between two pages: what the pages before it held was read, and is kept. With
+      // nothing read there is nothing to keep, and it is the failure it always was.
+      const outOfTime = error instanceof PortUnavailableError && error.cause instanceof TookTooLong;
+      if (!outOfTime || looked === 0) throw blamingDefects(error);
+      slow = true;
     }
 
-    const kept = mostRecent(found, updatedMs, (issue) => issue.key, MAX_DEFECTS);
-    const defects = kept.flatMap((issue) => this.#toDefect(issue) ?? []);
+    const tally = { byStage: tallyDefects(found).byStage, pastBoard };
+    const at = (defect: Defect): number => updated.get(defect.key) ?? 0;
+    const urgentInAll = found.filter((defect) => defect.urgent).length;
+    const defects =
+      found.length <= MAX_DEFECTS
+        ? found
+        : [...found]
+            .sort((a, b) => Number(b.urgent) - Number(a.urgent) || at(b) - at(a) || compareKeys(a.key, b.key))
+            .slice(0, MAX_DEFECTS);
     defects.sort((a, b) => compareKeys(a.key, b.key));
     const problems: TrackerProblem[] = [...hidden].map(([status, count]) =>
       unmapped(count, 'defect', status),
     );
+    if (ofType.subtasks > 0 && ofType.standing === 0) {
+      problems.push({
+        code: 'defects_unavailable',
+        count: ofType.subtasks,
+        message: `No defects are shown: the issue type "${setting.issueType}" (tracker.defects.issueType) is a sub-task type on this Jira site, so its ${ofType.subtasks === 1 ? '1 ticket is a task of its story' : `${ofType.subtasks} tickets are tasks of their stories`}. Set tracker.defects.issueType to the type defects are raised as on their own.`,
+      });
+    }
     if (found.length > MAX_DEFECTS) {
+      const cut = found.length - MAX_DEFECTS;
       problems.push({
         code: 'too_many_defects',
-        message: `Only the ${MAX_DEFECTS} most recently updated defects are shown: Jira has more that are not released.`,
+        cut: 'listed',
+        count: cut,
+        message: cutMessage(found.length, urgentInAll),
       });
     }
     if (beyond) {
       problems.push({
         code: 'too_many_defects',
-        message: `Only the ${MAX_DEFECT_SCAN} defects with the highest issue numbers were looked through: Jira has more that are not released, and those are not shown.`,
+        cut: 'scanned',
+        message: `The list of defects is partial: only the ${MAX_DEFECT_SCAN} with the highest issue numbers were looked through. Jira has more that are not released, and those are neither shown nor counted.`,
       });
     }
-    return { defects, problems };
+    if (slow) {
+      problems.push({
+        code: 'too_many_defects',
+        cut: 'partial',
+        message: `The list of defects is partial: Jira took too long, and only the ${looked} looked through before the time ran out are shown and counted.`,
+      });
+    }
+    return { defects, problems, tally, teamsKnown: this.#config.owningTeamField !== null };
   }
 
   #toDefect(issue: Issue): Defect | null {
@@ -1541,15 +1598,12 @@ function releasedDays(query: SliceQuery): number | null {
   return days === null ? null : Math.min(days, MAX_RELEASED_DAYS);
 }
 
-/** The most recently updated of them, up to `max` (the cap on released slices unless said); the lowest keys among equals. */
-function mostRecent<T>(
-  items: readonly T[],
-  updated: (item: T) => number,
-  key: (item: T) => string,
-  max = MAX_RELEASED,
-): T[] {
-  if (items.length <= max) return [...items];
-  return [...items].sort((a, b) => updated(b) - updated(a) || compareKeys(key(a), key(b))).slice(0, max);
+/** The most recently updated of them, up to the cap on released slices; the lowest keys among equals. */
+function mostRecent<T>(items: readonly T[], updated: (item: T) => number, key: (item: T) => string): T[] {
+  if (items.length <= MAX_RELEASED) return [...items];
+  return [...items]
+    .sort((a, b) => updated(b) - updated(a) || compareKeys(key(a), key(b)))
+    .slice(0, MAX_RELEASED);
 }
 
 const inDays = (days: number): string => (days === 1 ? 'day' : `${days} days`);
@@ -1639,6 +1693,31 @@ function blamingStatus(error: unknown): unknown {
       `A status name in tracker.ignoreStatuses or tracker.statusMap that the site does not have is the likely cause: ${cause.message}`,
     ),
   );
+}
+
+/**
+ * What a cut list of defects kept and what it left out, in the numbers of this cut: which of them
+ * are listed depends on how many are urgent, and the words must be true of that.
+ */
+function cutMessage(all: number, urgent: number): string {
+  const cut = all - MAX_DEFECTS;
+  const only = `Only ${MAX_DEFECTS} of the ${all} defects are listed`;
+  if (urgent > MAX_DEFECTS) {
+    const others = all - urgent;
+    const urgentCut = urgent - MAX_DEFECTS;
+    const left =
+      others > 0
+        ? `${urgentCut} urgent and ${others} ${others === 1 ? 'other' : 'others'}`
+        : `${urgentCut} urgent`;
+    return `${only}, every one of them urgent: the most recently updated of the ${urgent} urgent ones. ${left} are not listed, and are still counted.`;
+  }
+  const kept =
+    urgent === 0
+      ? 'the most recently updated'
+      : urgent === MAX_DEFECTS
+        ? `all ${urgent} urgent ones`
+        : `${urgent === 1 ? 'the 1 urgent one' : `all ${urgent} urgent ones`}, and the ${MAX_DEFECTS - urgent} most recently updated of the others`;
+  return `${only}: ${kept}. The ${cut} not listed ${cut === 1 ? 'is' : 'are'} still counted.`;
 }
 
 /**

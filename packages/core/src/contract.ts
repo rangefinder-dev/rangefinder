@@ -72,6 +72,12 @@ export const TrackerProblemSchema = z.object({
   count: z.number().int().min(0).optional(),
   of: z.enum(['slice', 'task', 'defect']).optional(),
   /**
+   * For `too_many_defects`: what cut the list. `listed`: every defect was read and counted, and not
+   * all are listed. `scanned`: there were more than are looked through, and the rest are neither
+   * listed nor counted. `partial`: the reading ran out of time, and what was read by then is kept.
+   */
+  cut: z.enum(['listed', 'scanned', 'partial']).optional(),
+  /**
    * For `unmapped_status` of tasks: the slices that had a task hidden. Left out when the tracker
    * cannot say or there are too many to name, which must be read as "any slice".
    */
@@ -264,6 +270,11 @@ export const BoardColumnSchema = z.object({
   count: z.number().int().min(0),
   /** How many of `count` are defects. Zero from a server that reads none. */
   defects: z.number().int().min(0).default(0),
+  /**
+   * Defects at this stage that are shown and are not in `count`: those with no owning team, on one
+   * team's board. Zero when every team is shown, and where the tracker knows no teams.
+   */
+  defectsNotCounted: z.number().int().min(0).default(0),
   /** Null when the column has no limit. */
   limit: z.number().int().min(1).nullable(),
   /** An unlimited column is always 'under'. */
@@ -286,6 +297,13 @@ export const BoardColumnsResponseSchema = z.object({
    * past ready for release, and none from a tracker that reads no defects.
    */
   defects: z.array(BoardDefectSchema).max(MAX_BOARD_DEFECTS).default([]),
+  /** Defects past ready for release and not yet released: on no board, and so said in words. */
+  defectsPastBoard: z.number().int().min(0).default(0),
+  /**
+   * False when the tracker has no way to say which team owns a defect. A defect with no team is
+   * then nothing to remark on: nobody could have routed it.
+   */
+  teamsKnown: z.boolean().default(true),
   problems: z.array(TrackerProblemSchema),
 });
 export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;

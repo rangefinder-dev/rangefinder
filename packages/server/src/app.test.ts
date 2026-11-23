@@ -352,7 +352,8 @@ test('the board uses the configured clock, team and limits', async () => {
     board: {
       ...deps.config.board,
       staleAfterDays: 1,
-      limits: { ...deps.config.board.limits, 'in-build': 1 },
+      // One task in build for the team, and the sample's urgent defect: defects count as the board counts them.
+      limits: { ...deps.config.board.limits, 'in-build': 2 },
     },
   };
   const app = createApp({ ...deps, config, clock: { now: () => new Date('2026-11-30T00:00:00.000Z') } });
@@ -360,7 +361,7 @@ test('the board uses the configured clock, team and limits', async () => {
   expect(body.summary.asOf).toBe('2026-11-30T00:00:00.000Z');
   expect(body.summary.stuck.map((s) => s.key)).toContain('CLAIM-1');
   expect(body.summary.stuck.every((s) => s.key.startsWith('CLAIM'))).toBe(true);
-  expect(body.summary.columns.find((c) => c.stage === 'in-build')?.state).toBe('at');
+  expect(body.summary.columns.find((c) => c.stage === 'in-build')).toMatchObject({ state: 'at', defects: 1 });
 });
 
 // --- pull requests for a slice ---
@@ -473,13 +474,20 @@ test('the board is for the team asked for', async () => {
   const app = createApp(deps, quiet);
   const count = async (query: string) => {
     const body = BoardResponseSchema.parse(await (await app.request(`/api/board${query}`)).json());
-    return body.summary.columns.reduce((sum, column) => sum + column.count, 0);
+    return {
+      counted: body.summary.columns.reduce((sum, column) => sum + column.count, 0),
+      unrouted: body.summary.columns.reduce((sum, column) => sum + (column.defectsNotCounted ?? 0), 0),
+    };
   };
   const all = await count('');
   const claims = await count('?team=claims');
   const sales = await count('?team=sales');
-  expect(claims).toBeGreaterThan(0);
-  expect(claims + sales).toBe(all);
+  expect(claims.counted).toBeGreaterThan(0);
+  // A defect no team owns is shown to each team and counted against neither: only all teams count it.
+  expect(claims.unrouted).toBe(1);
+  expect(sales.unrouted).toBe(1);
+  expect(all.unrouted).toBe(0);
+  expect(claims.counted + sales.counted + claims.unrouted).toBe(all.counted);
 });
 
 test('a team name that could not be one is refused, not searched for', async () => {

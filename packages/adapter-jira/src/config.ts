@@ -224,13 +224,15 @@ const PlatformStoriesSchema = z
   });
 export type JiraPlatformStories = z.infer<typeof PlatformStoriesSchema>;
 
-/** A priority's name as Jira shows it. It is compared with what Jira sends, so it is one short line. */
-const PriorityNameSchema = z
-  .string()
-  .trim()
-  .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]*$/, 'a priority name must be one line')
-  .min(1, 'a priority name must be 1 to 100 characters')
-  .max(100, 'a priority name must be 1 to 100 characters');
+/** A name as Jira shows it. It is compared with what Jira sends, so it is one short line. */
+const jiraName = (what: string) =>
+  z
+    .string()
+    .trim()
+    .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]*$/, `${what} must be one line`)
+    .min(1, `${what} must be 1 to 100 characters`)
+    .max(100, `${what} must be 1 to 100 characters`);
+const PriorityNameSchema = jiraName('a priority name');
 
 /**
  * Defects, for the Team board's rows of them. Absent, defects are not read at all. Nothing in
@@ -238,7 +240,7 @@ const PriorityNameSchema = z
  */
 const DefectsSchema = z.strictObject({
   /** The issue type that is a defect. */
-  issueType: z.string().trim().min(1).max(100).default('Bug'),
+  issueType: jiraName('an issue type').default('Bug'),
   /**
    * The priority names that mean "fix first". Names ignore letter case, so one given twice is kept
    * once. An empty list means no defect is urgent.

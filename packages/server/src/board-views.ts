@@ -6,6 +6,7 @@ import {
   type BoardColumnsResponse,
   type BoardDefect,
   type BoardTask,
+  countAgainstLimits,
   type Defect,
   MAX_BOARD_DEFECTS,
   MAX_BOARD_TASKS,
@@ -17,9 +18,8 @@ import {
   sliceProgress,
   stageIndex,
   type Task,
-  type TrackerProblem,
 } from '@rangefinder-dev/core';
-import { PortUnavailableError } from '@rangefinder-dev/ports';
+import { type ReadDefectsOptions, readBoardDefects } from './defects.js';
 import { compareSliceKeys, type FlightData, readFlight, uniqueProblems } from './slices.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -96,40 +96,6 @@ export function staleDays(
 export const featureOf = (slice: Slice, flight: FlightData) =>
   (slice.featureKey && flight.featureByKey.get(slice.featureKey)) || null;
 
-/** The Team board's own stages and backlog: a defect anywhere past them is the release owner's. */
-const onTeamBoard = (stage: Stage): boolean => stageIndex(stage) <= stageIndex('ready-for-release');
-const MAX_CAUSE = 300;
-
-/**
- * The defects for the Team board: none from a tracker that reads none. Their failing to be read
- * costs the board its defects and nothing else, and the board says so: a board that silently showed
- * no defects would be the vanishing the rows are there to prevent.
- */
-async function readDefects(
-  tracker: Deps['tracker'],
-  team: string | null,
-): Promise<{ defects: Defect[]; problems: TrackerProblem[] }> {
-  if (!tracker.listDefects) return { defects: [], problems: [] };
-  try {
-    const list = await tracker.listDefects(team === null ? {} : { owningTeam: team });
-    return { defects: list.defects.filter((defect) => onTeamBoard(defect.stage)), problems: list.problems };
-  } catch (error) {
-    if (!(error instanceof PortUnavailableError)) throw error;
-    // The adapter's own short cause, which holds no secret; on one line and cut.
-    const cause =
-      error.cause instanceof Error ? error.cause.message.replace(/\s+/g, ' ').slice(0, MAX_CAUSE) : '';
-    return {
-      defects: [],
-      problems: [
-        {
-          code: 'defects_unavailable',
-          message: `The defects could not be read, so the board is shown without them${cause ? `: ${cause}` : ''}. The slices and tasks are whole.`,
-        },
-      ],
-    };
-  }
-}
-
 const updatedMs = (defect: Defect): number => {
   const at = defect.updatedAt === null ? Number.NaN : Date.parse(defect.updatedAt);
   return Number.isNaN(at) ? 0 : at;
@@ -142,28 +108,30 @@ const updatedMs = (defect: Defect): number => {
 export async function buildBoardColumns(
   { tracker, config, clock }: Pick<Deps, 'tracker' | 'config' | 'clock'>,
   team: string | null,
+  options: ReadDefectsOptions = {},
 ): Promise<BoardColumnsResponse> {
-  const flight = await readFlight({ tracker }, team);
-  const read = await readDefects(tracker, team);
+  // Side by side: the defects are one more search, and need not wait for the slices and their tasks.
+  const [flight, read] = await Promise.all([
+    readFlight({ tracker }, team),
+    readBoardDefects(tracker, team, options),
+  ]);
   const now = clock.now();
   const { limits, staleAfterDays, countBy } = config.board;
 
-  const counted: readonly { stage: Stage }[] = countBy === 'task' ? flight.tasks : flight.slices;
-  const counts = new Map<Stage, number>();
-  for (const item of counted) counts.set(item.stage, (counts.get(item.stage) ?? 0) + 1);
-  // A defect is work in the column like any other, so it counts against the limit: once, at its own
-  // stage, whatever else the limit counts. Every defect on the board counts, listed below or not.
-  const defectCounts = new Map<Stage, number>();
-  for (const defect of read.defects)
-    defectCounts.set(defect.stage, (defectCounts.get(defect.stage) ?? 0) + 1);
+  // What a limit is held against is decided in one place, which the morning summary asks too.
+  const countAt = countAgainstLimits({
+    countBy,
+    tasks: flight.tasks,
+    slices: flight.slices,
+    defects: { byStage: read.byStage, team, teamsKnown: read.teamsKnown },
+  });
   const columns: BoardColumn[] = COLUMN_STAGES.map((stage) => {
-    const defects = defectCounts.get(stage) ?? 0;
-    const count = (counts.get(stage) ?? 0) + defects;
+    const { count, defects, defectsNotCounted } = countAt(stage);
     // Only the columns a team works in can be limited; backlog, "ready for release" and "in release
     // testing" never are.
     const limit = (limits as Partial<Record<Stage, number | null>>)[stage] ?? null;
     const state = limit === null || count < limit ? 'under' : count === limit ? 'at' : 'over';
-    return { stage, count, defects, limit, state };
+    return { stage, count, defects, defectsNotCounted, limit, state };
   });
 
   // The whole answer is bounded, not only each card: the slices nearest to done list their tasks
@@ -198,7 +166,7 @@ export async function buildBoardColumns(
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));
 
   // Urgent first, so that a cut never loses what is to be fixed first; then the latest touched.
-  const ordered = [...read.defects].sort(
+  const ordered = [...read.listed].sort(
     (a, b) =>
       Number(b.urgent) - Number(a.urgent) || updatedMs(b) - updatedMs(a) || compareSliceKeys(a.key, b.key),
   );
@@ -226,7 +194,9 @@ export async function buildBoardColumns(
     const more = ordered.length - defects.length;
     problems.push({
       code: 'too_many_defects',
-      message: `Only ${MAX_BOARD_DEFECTS} defects are listed on the board, urgent first: ${more.toLocaleString('en')} more ${more === 1 ? 'is' : 'are'} counted but not listed.`,
+      cut: 'listed',
+      count: more,
+      message: `Only ${MAX_BOARD_DEFECTS} of the ${ordered.length.toLocaleString('en')} defects are listed on the board, urgent ones first and then the most recently updated: the other ${more.toLocaleString('en')} ${more === 1 ? 'is' : 'are'} counted but not listed.`,
     });
   }
   if (leftOut.tasks > 0) {
@@ -237,5 +207,15 @@ export async function buildBoardColumns(
     });
   }
 
-  return { asOf: now.toISOString(), countBy, staleAfterDays, columns, cards, defects, problems };
+  return {
+    asOf: now.toISOString(),
+    countBy,
+    staleAfterDays,
+    columns,
+    cards,
+    defects,
+    defectsPastBoard: read.pastBoard,
+    teamsKnown: read.teamsKnown,
+    problems,
+  };
 }
