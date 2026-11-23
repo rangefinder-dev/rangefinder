@@ -3,6 +3,7 @@ import { type ReactNode, useCallback, useId } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { ApiError } from './api';
+import { remembered } from './cache';
 import { LinkedText } from './LinkedText';
 import { LoadError, Loading, Problems, TableRegion, useLoad, usePageTitle } from './load';
 import { stageLabel } from './stage-label';
@@ -69,7 +70,12 @@ const BoardResponseSchema = z.object({
 type BoardResponse = z.infer<typeof BoardResponseSchema>;
 type Column = BoardResponse['summary']['columns'][number];
 
-async function loadBoard(teamQuery: string): Promise<BoardResponse> {
+/** Kept while moving between pages, and read again on Refresh, like everything else the boards show. */
+function loadBoard(teamQuery: string): Promise<BoardResponse> {
+  return remembered(`/api/board${teamQuery}`, () => readBoard(teamQuery));
+}
+
+async function readBoard(teamQuery: string): Promise<BoardResponse> {
   let response: Response;
   try {
     response = await fetch(`/api/board${teamQuery}`, { headers: { Accept: 'application/json' } });

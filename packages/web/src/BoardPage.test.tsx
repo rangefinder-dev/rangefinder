@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { BoardPage } from './BoardPage';
+import { forgetEverything } from './cache';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
 const board = {
@@ -160,6 +161,8 @@ describe('walk the board', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Blocked' })).not.toBeInTheDocument();
     first.unmount();
+    // A new visit in a new tab: nothing is held from the last one.
+    forgetEverything();
     mockFetch(jsonResponse(200, { ...board, summary: { ...board.summary, statusDisagrees: [] } }));
     renderBoard();
     expect(await screen.findByText('Every status agrees with its pull requests.')).toBeVisible();

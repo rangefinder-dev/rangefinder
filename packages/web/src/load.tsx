@@ -1,6 +1,7 @@
 import type { Stage, TrackerProblem } from '@rangefinder-dev/core/model';
-import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ApiError } from './api';
+import { askingAfresh, inHand, useCacheStatus } from './cache';
 import { LinkedText } from './LinkedText';
 import { stageLabel } from './stage-label';
 
@@ -9,16 +10,42 @@ export type LoadState<T> =
   | { status: 'loaded'; data: T }
   | { status: 'failed'; error: ApiError };
 
-/** Runs `load` on mount and whenever it changes; `retry` runs it again. */
+/**
+ * Runs `load` on mount and whenever it changes; `retry` runs it again, from the server.
+ * What this tab already holds is shown at once, with no loading state. When the person asks for
+ * everything again (Refresh), what is shown stays in view until the new answer arrives.
+ */
 export function useLoad<T>(load: () => Promise<T>): { state: LoadState<T>; retry: () => void } {
-  const [state, setState] = useState<LoadState<T>>({ status: 'loading' });
+  // Asked for while drawing, so that an answer already in hand is in the first frame.
+  const begun = useRef<{ load: () => Promise<T>; promise: Promise<T> } | null>(null);
+  const [state, setState] = useState<LoadState<T>>(() => {
+    const promise = load();
+    begun.current = { load, promise };
+    const held = inHand(promise);
+    return held ? { status: 'loaded', data: held.data } : { status: 'loading' };
+  });
   const [attempt, setAttempt] = useState(0);
+  const { refreshes } = useCacheStatus();
+  const last = useRef({ attempt, refreshes });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the retry trigger
   useEffect(() => {
     let current = true;
-    setState({ status: 'loading' });
-    load().then(
+    const retried = attempt !== last.current.attempt;
+    const refreshed = refreshes !== last.current.refreshes;
+    last.current = { attempt, refreshes };
+    const first = begun.current;
+    begun.current = null;
+    const promise =
+      first && first.load === load && !retried && !refreshed
+        ? first.promise
+        : retried
+          ? askingAfresh(load)
+          : load();
+    const held = inHand(promise);
+    if (held) setState({ status: 'loaded', data: held.data });
+    // On Refresh what is shown stays until it is replaced; otherwise the page says it is loading.
+    else setState((shown) => (refreshed && shown.status === 'loaded' ? shown : { status: 'loading' }));
+    promise.then(
       (data) => {
         if (current) setState({ status: 'loaded', data });
       },
@@ -34,7 +61,7 @@ export function useLoad<T>(load: () => Promise<T>): { state: LoadState<T>; retry
     return () => {
       current = false;
     };
-  }, [load, attempt]);
+  }, [load, attempt, refreshes]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   return { state, retry };

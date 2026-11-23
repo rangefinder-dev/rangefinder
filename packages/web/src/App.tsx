@@ -4,6 +4,7 @@ import { Link, Route, Routes, useLocation } from 'react-router';
 import { ApiError, api } from './api';
 import { BoardPage } from './BoardPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
+import { newView, refreshEverything, useCacheStatus } from './cache';
 import { FeatureBoardPage } from './FeatureBoardPage';
 import { ModulesContext } from './modules';
 import { ReleasePage } from './ReleasePage';
@@ -44,6 +45,29 @@ function whyMeFailed(error: unknown): string {
   return `the server answered ${error.status} (${error.code})`;
 }
 
+/** When what is on the page was read, and a button to read it all again. */
+function RefreshControl() {
+  const { asOf, busy } = useCacheStatus();
+  const time =
+    asOf === null ? null : new Date(asOf).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return (
+    <span className="refresh-control">
+      {time !== null && <span className="refresh-as-of">As of {time}</span>}
+      <button
+        type="button"
+        className="button"
+        aria-disabled={busy}
+        onClick={() => !busy && refreshEverything()}
+      >
+        Refresh
+      </button>
+      <span className="visually-hidden" role="status">
+        {busy ? 'Loading' : ''}
+      </span>
+    </span>
+  );
+}
+
 export function App() {
   const [userName, setUserName] = useState<string | null>(null);
   const [modules, setModules] = useState<Modules | null>(null);
@@ -52,6 +76,12 @@ export function App() {
   const mainRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   const firstPath = useRef(pathname);
+  // Before the new page asks for anything: how old the last page's answers were says nothing about it.
+  const viewed = useRef(pathname);
+  if (viewed.current !== pathname) {
+    viewed.current = pathname;
+    newView();
+  }
 
   // After moving between pages, put keyboard and screen-reader focus at the start of the new one.
   useEffect(() => {
@@ -104,6 +134,7 @@ export function App() {
                 ))}
             </nav>
             <TeamPicker />
+            <RefreshControl />
             <ThemeControl />
             {userName !== null && (
               <span className="user-name">

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ColumnBoardPage } from './ColumnBoardPage';
+import { forgetEverything } from './cache';
 import { boardColumns, boardTask, card } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
@@ -430,6 +431,8 @@ describe('the Team board: walk the board beside it', () => {
     expect(screen.getByText('CLAIM-12')).toBeVisible();
     expect(stored().walkOpen).toBe(true);
     first.unmount();
+    // A new visit in a new tab: nothing is held from the last one.
+    forgetEverything();
     const again = await renderBoard();
     expect(await screen.findByRole('complementary', { name: 'Walk the board' })).toBeVisible();
     await waitFor(() => expect(asked(again.fetchMock)).toContain('/api/board'));
