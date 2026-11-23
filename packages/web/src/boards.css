@@ -711,3 +711,27 @@
     background: var(--surface, #ffffff);
   }
 }
+
+/* --- the Team board: rows of defects, above every slice --- */
+
+/*
+ * A defect is marked by a rule down its edge, in the rows and in the columns alike, so it is told
+ * from a task at a glance. The row's name and the words on the card say what it is: the rule and
+ * its colour say nothing on their own.
+ */
+.board-defect {
+  border-left: 3px solid var(--muted, #586172);
+}
+
+.board-defect[data-urgent="true"] {
+  border-left-color: var(--warn, #7a4a00);
+}
+
+.board-defect-lane {
+  border-left: 3px solid var(--muted, #586172);
+}
+
+.board-defect-group {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border, #dde1e7);
+}

@@ -13,6 +13,7 @@ import {
 import { hasNoTasks } from './board-counts';
 import { blockedText, compareKeys, plural, progressText, stageInWords } from './board-shared';
 import { stageLabel } from './stage-label';
+import { DefectGroups, type DefectKind, DefectLanes, defectsIn } from './TeamBoardDefects';
 import { TrackerLink } from './TrackerLink';
 
 /** A slice as a row of the board: the slice, and those of its tasks the filter lets through. */
@@ -238,12 +239,15 @@ function SliceLane({
 export function TaskLanes({
   columns,
   lanes,
+  defects,
   countBy,
   folded,
   onFold,
 }: {
   columns: readonly ShownColumn[];
   lanes: readonly TaskLane[];
+  /** The rows of defects, which come before every slice. */
+  defects: readonly DefectKind[];
   countBy: 'task' | 'slice';
   /** Whether the lane of this slice is folded away. */
   folded: (key: string) => boolean;
@@ -251,19 +255,18 @@ export function TaskLanes({
 }) {
   return (
     <LaneBoard columns={columns} countBy={countBy} min={180}>
-      {lanes.length === 0 ? (
-        <p className="board-empty">Nothing here</p>
-      ) : (
-        lanes.map((lane) => (
-          <SliceLane
-            key={lane.card.key}
-            lane={lane}
-            columns={columns}
-            folded={folded(lane.card.key)}
-            onFold={(folded) => onFold(lane.card.key, folded)}
-          />
-        ))
-      )}
+      <DefectLanes kinds={defects} columns={columns} folded={folded} onFold={onFold} />
+      {lanes.length === 0
+        ? defects.length === 0 && <p className="board-empty">Nothing here</p>
+        : lanes.map((lane) => (
+            <SliceLane
+              key={lane.card.key}
+              lane={lane}
+              columns={columns}
+              folded={folded(lane.card.key)}
+              onFold={(folded) => onFold(lane.card.key, folded)}
+            />
+          ))}
     </LaneBoard>
   );
 }
@@ -281,12 +284,15 @@ export const laneHasCardIn = ({ card, tasks }: TaskLane, stage: Stage): boolean 
 export function TaskColumn({
   shown,
   lanes,
+  defects,
   countBy,
   showBacklog,
   notesIn,
 }: {
   shown: ShownColumn;
   lanes: readonly TaskLane[];
+  /** The rows of defects: those at this stage come first, under a sub-heading for each kind. */
+  defects: readonly DefectKind[];
   countBy: 'task' | 'slice';
   showBacklog: boolean;
   /** For each slice key, the column that carries its blocked and not-updated notes. */
@@ -302,32 +308,33 @@ export function TaskColumn({
       <ColumnHead shown={{ ...shown, fold }} countBy={countBy} headingId={headingId} />
       <div id={bodyId} className="board-column-body" hidden={isFolded(shown)}>
         {/* Folded, its cards are not rendered at all. */}
-        {isFolded(shown) ? null : here.length === 0 ? (
-          <p className="board-empty">Nothing here</p>
-        ) : (
-          here.map((lane) => {
-            const feature = featureName(lane.card);
-            return (
-              <div key={lane.card.key} className="board-group">
-                <h3>
-                  <Link className="board-key" to={slicePath(lane.card.key)}>
-                    {lane.card.key}
-                  </Link>{' '}
-                  <span>{lane.card.title}</span>
-                </h3>
-                <p className="board-group-facts">
-                  {feature !== null && <span className="board-feature">{feature}</span>}
-                  {/* A slice with no tasks says so on its one card, just below. */}
-                  {!hasNoTasks(lane.card) && (
-                    <span className="board-lane-summary">{laneSummary(lane, showBacklog)}</span>
-                  )}
-                  <SliceFacts card={lane.card} notes={notesIn.get(lane.card.key) === stage} />
-                </p>
-                <Cell lane={lane} stage={stage} />
-              </div>
-            );
-          })
-        )}
+        {!isFolded(shown) && <DefectGroups kinds={defects} stage={stage} />}
+        {isFolded(shown)
+          ? null
+          : here.length === 0
+            ? defectsIn(defects, stage) === 0 && <p className="board-empty">Nothing here</p>
+            : here.map((lane) => {
+                const feature = featureName(lane.card);
+                return (
+                  <div key={lane.card.key} className="board-group">
+                    <h3>
+                      <Link className="board-key" to={slicePath(lane.card.key)}>
+                        {lane.card.key}
+                      </Link>{' '}
+                      <span>{lane.card.title}</span>
+                    </h3>
+                    <p className="board-group-facts">
+                      {feature !== null && <span className="board-feature">{feature}</span>}
+                      {/* A slice with no tasks says so on its one card, just below. */}
+                      {!hasNoTasks(lane.card) && (
+                        <span className="board-lane-summary">{laneSummary(lane, showBacklog)}</span>
+                      )}
+                      <SliceFacts card={lane.card} notes={notesIn.get(lane.card.key) === stage} />
+                    </p>
+                    <Cell lane={lane} stage={stage} />
+                  </div>
+                );
+              })}
       </div>
     </section>
   );

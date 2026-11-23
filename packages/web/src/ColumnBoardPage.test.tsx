@@ -122,7 +122,10 @@ describe('the Team board with a card for each slice', () => {
   it('leaves a slice that is past ready for release off the board altogether', async () => {
     await renderBoard({
       ...boardColumns(),
-      columns: [...boardColumns().columns, { stage: 'released', count: 1, limit: null, state: 'under' }],
+      columns: [
+        ...boardColumns().columns,
+        { stage: 'released', count: 1, defects: 0, limit: null, state: 'under' },
+      ],
       cards: [...boardColumns().cards, card('CLAIM-9', 'released')],
     });
     expect(screen.queryByRole('link', { name: 'CLAIM-9' })).not.toBeInTheDocument();

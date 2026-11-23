@@ -1770,3 +1770,121 @@ test('the sample tracker says nothing of Jira statuses', async () => {
   const lines = section(await checkSetup(parts(config({ tracker: { kind: 'memory' } }))), 'tracker').lines;
   expect(lines.join('\n')).not.toMatch(/Jira status mapped/);
 });
+
+// --- defects ---
+
+const withDefects = (extra: Record<string, unknown> = {}) =>
+  config({ tracker: { ...jira, owningTeamField: 'customfield_10001', defects: {} }, ...extra });
+
+test('a Jira tracker with no tracker.defects says defects are not read, names the setting, and asks for none', async () => {
+  let asked = 0;
+  const real = new InMemoryTracker(sampleData());
+  const report = await checkSetup(
+    parts(config(), {
+      tracker: () => ({
+        tracker: {
+          ...stubTracker(),
+          listSlices: (query) => real.listSlices(query),
+          listDefects: async () => {
+            asked += 1;
+            return { defects: [], problems: [] };
+          },
+        },
+        trackerWriter: null,
+      }),
+    }),
+  );
+  expect(section(report, 'tracker').lines).toContain(
+    'Defects are not read: set tracker.defects to show them in rows of their own on the Team board. docs/jira.md, "Defects", says how.',
+  );
+  expect(section(report, 'tracker').status).toBe('ok');
+  expect(asked).toBe(0);
+});
+
+test('with tracker.defects, the check says how many defects were read and how many are urgent', async () => {
+  const report = await checkSetup(parts(withDefects()));
+  expect(section(report, 'tracker').lines).toContain('Read 3 defects that are not released: 1 urgent.');
+  expect(section(report, 'tracker').status).toBe('ok');
+  const sample = await checkSetup(parts(loadConfig(DEMO)));
+  expect(section(sample, 'tracker').lines).toContain('Read 3 defects that are not released: 1 urgent.');
+});
+
+test('defects are read for the default team, which is shown its own and those no team owns', async () => {
+  const report = await checkSetup(parts(withDefects({ defaultTeam: 'sales' })));
+  expect(section(report, 'tracker').lines).toContain(
+    'Read 2 defects that are not released, for the default team "sales" (its own and those with no team): none urgent.',
+  );
+});
+
+test('a tracker that has no defects to give says so', async () => {
+  const report = await checkSetup(
+    parts(withDefects(), { tracker: () => ({ tracker: stubTracker(), trackerWriter: null }) }),
+  );
+  expect(section(report, 'tracker').lines).toContain('Defects are not read: this tracker lists none.');
+});
+
+test('unmapped defect statuses are reported with the others, as one problem, and counted as defects', async () => {
+  const real = new InMemoryTracker(sampleData());
+  const report = await checkSetup(
+    parts(withDefects(), {
+      tracker: () => ({
+        tracker: {
+          ...stubTracker(),
+          listSlices: async () => ({ slices: [], problems: [hidden(4, 'Bin')] }),
+          listDefects: async (query) => ({
+            defects: (await real.listDefects(query)).defects,
+            problems: [
+              { ...hidden(2, 'Triage'), of: 'defect' as const },
+              { ...hidden(1, 'Bin'), of: 'defect' as const },
+              {
+                code: 'too_many_defects' as const,
+                message: 'Only the 200 most recently updated defects are shown.',
+              },
+            ],
+          }),
+        },
+        trackerWriter: null,
+      }),
+    }),
+  );
+  const tracker = section(report, 'tracker');
+  expect(tracker.problems).toHaveLength(2);
+  expect(tracker.problems[0]?.message).toBe(
+    '4 slices and 3 defects are hidden because 2 Jira statuses are not mapped to a stage: Bin (4, and 1 defect), Triage (2 defects).',
+  );
+  expect(tracker.problems[0]?.fix).toContain('  Triage: <stage>');
+  expect(tracker.unmappedStatuses).toEqual([
+    { name: 'Bin', slices: 4, tasks: 0, defects: 1 },
+    { name: 'Triage', slices: 0, tasks: 0, defects: 2 },
+  ]);
+  expect(tracker.problems[1]).toEqual({
+    message: 'Only the 200 most recently updated defects are shown.',
+    fix: expect.stringMatching(/cap of their own.*tracker\.ignoreStatuses/),
+  });
+});
+
+test('defects that cannot be read are a problem that names the setting, and the rest of the tracker check still runs', async () => {
+  const report = await checkSetup(
+    parts(withDefects(), {
+      tracker: () => ({
+        tracker: {
+          ...stubTracker(),
+          listDefects: async () => {
+            throw down(
+              'tracker',
+              "The issue type in tracker.defects.issueType, if the site has no type of that name, is the likely cause: Jira answered 400: The value 'Bug' does not exist for the field 'issuetype'.",
+            );
+          },
+        },
+        trackerWriter: null,
+      }),
+    }),
+  );
+  const tracker = section(report, 'tracker');
+  expect(tracker.status).toBe('problem');
+  expect(tracker.problems).toHaveLength(1);
+  expect(tracker.problems[0]?.message).toMatch(/^Listing the defects failed: .*tracker\.defects\.issueType/);
+  expect(tracker.problems[0]?.fix).toMatch(/tracker\.defects\.issueType.*Bug/);
+  expect(tracker.lines.some((line) => line.startsWith('Rank:'))).toBe(true);
+  expect(tracker.lines.some((line) => /^Read \d+ slices? in flight/.test(line))).toBe(true);
+});

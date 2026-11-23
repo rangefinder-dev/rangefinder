@@ -45,6 +45,8 @@ export interface UnmappedStatus {
   name: string;
   slices: number;
   tasks: number;
+  /** Present only when the status hides defects. */
+  defects?: number;
 }
 
 export interface CheckSection {
@@ -313,6 +315,8 @@ function trackerProblemFix(problem: TrackerProblem): string {
       return 'Work is listed only from the board\'s active and future sprints and the closed sprints that ended last. If that leaves too little: start or plan a sprint on the board, raise tracker.scope.sprints.closed (10 at most), or add tracker.scope.sprints.orJql for work to show whatever its sprint. See docs/jira.md, "Scope by sprints".';
     case 'sprint_scope_cut':
       return 'The board has more sprints than Rangefinder reads (1,000 active and future, 1,000 closed), and no setting raises that: starting a sprint or a higher tracker.scope.sprints.closed does not help. Point tracker.scope.sprints.board at a board with fewer sprints, or have old sprints removed in Jira; until then, add tracker.scope.sprints.orJql for the work that is missing. See docs/jira.md, "Scope by sprints".';
+    case 'too_many_defects':
+      return 'Defects have a cap of their own (the 200 most recently updated), which no setting raises. Release or close the defects that are done with, or give the abandoned ones a status named in tracker.ignoreStatuses. See docs/jira.md, "Defects".';
     case 'too_many_tasks':
       return 'Some tasks were left out because there are too many; fewer slices in flight would bring them back.';
     default:
@@ -335,11 +339,13 @@ function unmappedStatuses(problems: readonly TrackerProblem[]): {
     }
     const name = problem.status;
     const status = byName.get(name) ?? { name, slices: 0, tasks: 0 };
-    status[problem.of === 'task' ? 'tasks' : 'slices'] += problem.count;
+    if (problem.of === 'defect') status.defects = (status.defects ?? 0) + problem.count;
+    else status[problem.of === 'task' ? 'tasks' : 'slices'] += problem.count;
     byName.set(name, status);
   }
   // A sort keeps the order they were met in where the counts are equal.
-  const statuses = [...byName.values()].sort((a, b) => b.slices + b.tasks - (a.slices + a.tasks));
+  const hides = (s: UnmappedStatus): number => s.slices + s.tasks + (s.defects ?? 0);
+  const statuses = [...byName.values()].sort((a, b) => hides(b) - hides(a));
   return { statuses, rest };
 }
 
@@ -371,21 +377,25 @@ function yamlKey(name: string): string {
 function unmappedProblem(statuses: readonly UnmappedStatus[]): CheckProblem {
   const slices = statuses.reduce((sum, s) => sum + s.slices, 0);
   const tasks = statuses.reduce((sum, s) => sum + s.tasks, 0);
+  const defects = statuses.reduce((sum, s) => sum + (s.defects ?? 0), 0);
   const counted = [
     ...(slices > 0 ? [plural(slices, 'slice')] : []),
     ...(tasks > 0 ? [plural(tasks, 'task')] : []),
+    ...(defects > 0 ? [plural(defects, 'defect')] : []),
   ].join(' and ');
-  const count = (s: UnmappedStatus): string =>
-    s.slices === 0
-      ? plural(s.tasks, 'task')
-      : s.tasks === 0
-        ? String(s.slices)
-        : `${s.slices}, and ${plural(s.tasks, 'task')}`;
+  // Slices as a bare number, which is what the paste block is mostly about; anything else by name.
+  const count = (s: UnmappedStatus): string => {
+    const others = [
+      ...(s.tasks > 0 ? [plural(s.tasks, 'task')] : []),
+      ...((s.defects ?? 0) > 0 ? [plural(s.defects ?? 0, 'defect')] : []),
+    ].join(' and ');
+    return s.slices === 0 ? others : others === '' ? String(s.slices) : `${s.slices}, and ${others}`;
+  };
   const named = statuses.slice(0, MAX_STATUSES_NAMED);
   const more = statuses.length - named.length;
   return {
     message:
-      `${counted} ${slices + tasks === 1 ? 'is' : 'are'} hidden because ` +
+      `${counted} ${slices + tasks + defects === 1 ? 'is' : 'are'} hidden because ` +
       `${plural(statuses.length, 'Jira status is', 'Jira statuses are')} not mapped to a stage: ` +
       `${named.map((s) => `${shown(s.name)} (${count(s)})`).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
     fix: [
@@ -431,6 +441,55 @@ function rankLine(source: RankSource | null, slices: readonly { rank: string | n
     return `Rank: not available: ${why}. No setting changes this: run the check again later, and see docs/jira.md, "Rank".`;
   }
   return `Rank: not available: ${why}. The Upstream board is in key order until it is. ${RANK_FIX}`;
+}
+
+/**
+ * How many defects the Team board would be given, and how many of them are urgent, asked as the
+ * board asks: for the default team, which is given its own and those no team owns. A tracker set
+ * not to read defects says so, and is asked nothing. A failure here is a problem of its own and
+ * stops nothing else: the slices have been read.
+ */
+async function checkDefects(
+  { config }: CheckParts,
+  tracker: Tracker,
+  deadline: number,
+  seconds: number,
+  lines: string[],
+): Promise<{ problems: TrackerProblem[]; failures: CheckProblem[] }> {
+  const none = { problems: [], failures: [] };
+  if (config.tracker.kind === 'jira' && !config.tracker.defects) {
+    lines.push(
+      'Defects are not read: set tracker.defects to show them in rows of their own on the Team board. docs/jira.md, "Defects", says how.',
+    );
+    return none;
+  }
+  if (!tracker.listDefects) {
+    lines.push('Defects are not read: this tracker lists none.');
+    return none;
+  }
+  const team = config.defaultTeam;
+  try {
+    const list = await before(deadline, tracker.listDefects(team === null ? {} : { owningTeam: team }));
+    const urgent = list.defects.filter((defect) => defect.urgent).length;
+    lines.push(
+      `Read ${plural(list.defects.length, 'defect')} that ${list.defects.length === 1 ? 'is' : 'are'} not released` +
+        `${team === null ? '' : `, for the default team "${team}" (its own and those with no team)`}` +
+        `: ${urgent === 0 ? 'none' : urgent} urgent.`,
+    );
+    return { problems: list.problems, failures: [] };
+  } catch (error) {
+    const doing = 'Listing the defects';
+    const cause = causeOf(error);
+    const failure =
+      otherFailure(error, doing, seconds) ??
+      (/tracker\.defects\.issueType/.test(cause)
+        ? {
+            message: `${doing} failed: ${cause}.`,
+            fix: 'Set tracker.defects.issueType to the name of the issue type the site raises defects as (Jira\'s own is "Bug"), spelled as Jira spells it; or remove tracker.defects to leave defects unread.',
+          }
+        : trackerFailure(config, cause, doing));
+    return { problems: [], failures: [failure] };
+  }
 }
 
 async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
@@ -485,7 +544,9 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
         `Read ${plural(listed.slices.length - inFlight.length, 'slice')} released in the last ${days === 1 ? 'day' : `${days} days`}.`,
       );
     }
-    const { statuses, rest } = unmappedStatuses(listed.problems);
+    const defects = await checkDefects(parts, tracker, deadline, seconds, lines);
+    problems.push(...defects.failures);
+    const { statuses, rest } = unmappedStatuses([...listed.problems, ...defects.problems]);
     unmapped = statuses;
     // One status or thirty, the fix is one edit to one setting, so it is one problem.
     if (statuses.length > 0) problems.push(unmappedProblem(statuses));
