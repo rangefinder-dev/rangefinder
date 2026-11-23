@@ -169,4 +169,22 @@ describe('what is switched on', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/the server answered 500 \(internal\)/);
     expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
   });
+
+  it('marks Slices as the page being shown on the list and on a slice', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/me')
+        ? jsonResponse(200, me)
+        : jsonResponse(200, { slices: [], problems: [] }),
+    );
+    for (const at of ['/', '/slices/CLAIM-1']) {
+      const view = render(
+        <MemoryRouter initialEntries={[at]}>
+          <App />
+        </MemoryRouter>,
+      );
+      expect(await screen.findByRole('link', { name: 'Slices' })).toHaveAttribute('aria-current', 'page');
+      view.unmount();
+    }
+  });
 });

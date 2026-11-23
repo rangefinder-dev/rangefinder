@@ -81,9 +81,9 @@ export function SlicePullRequests({ sliceKey }: { sliceKey: string }) {
                           </td>
                           <td>{pullRequest.title}</td>
                           <td>{stateLabel(pullRequest)}</td>
-                          <td>{pullRequest.mentions.join(', ')}</td>
+                          <td className="key">{pullRequest.mentions.join(', ')}</td>
                           {reviews && (
-                            <td>
+                            <td className="nowrap">
                               <Link
                                 to={`/reviews/${pullRequest.repo.split('/').map(encodeURIComponent).join('/')}/${pullRequest.number}`}
                                 // The words on show come first, so the link is found by what it says.

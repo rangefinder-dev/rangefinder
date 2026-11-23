@@ -3,10 +3,12 @@ import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { BadTeamError, ConfigError, chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import type {
+  BoardColumnsResponse,
   ErrorResponse,
   GateLogResponse,
   MeResponse,
   PlanPageResponse,
+  ReleaseResponse,
   SliceDetailResponse,
   SlicePullRequestsResponse,
   SlicesResponse,
@@ -19,6 +21,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
+import { buildBoardColumns, buildReleaseView } from './board-views.js';
 import { readGateLog } from './gate-log.js';
 import {
   approveStoredPlan,
@@ -195,6 +198,19 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // A module that is switched off is simply not there.
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<BoardResponse>(await buildBoard(deps, chooseTeam(config, c.req.query('team'))));
+  });
+
+  // The boards to look across. Read-only, and part of the same module as the summary.
+  app.get('/api/board/columns', async (c) => {
+    if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<BoardColumnsResponse>(
+      await buildBoardColumns(deps, chooseTeam(config, c.req.query('team'))),
+    );
+  });
+
+  app.get('/api/release', async (c) => {
+    if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<ReleaseResponse>(await buildReleaseView(deps, chooseTeam(config, c.req.query('team'))));
   });
 
   // --- reviews: everything is read from, and written to, the pull request itself ---

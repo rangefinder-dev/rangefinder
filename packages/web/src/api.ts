@@ -1,8 +1,12 @@
 import {
+  type BoardColumnsResponse,
+  BoardColumnsResponseSchema,
   type GateLogResponse,
   GateLogResponseSchema,
   type MeResponse,
   MeResponseSchema,
+  type ReleaseResponse,
+  ReleaseResponseSchema,
   type SliceDetailResponse,
   SliceDetailResponseSchema,
   type SlicePullRequestsResponse,
@@ -68,4 +72,9 @@ export const api = {
     get(`/api/slices/${encodeURIComponent(key)}/pull-requests`, SlicePullRequestsResponseSchema),
   getSliceGateLog: (key: string): Promise<GateLogResponse> =>
     get(`/api/slices/${encodeURIComponent(key)}/gate-log`, GateLogResponseSchema),
+  /** The board to look across: the column board and the feature board are two readings of it. */
+  getBoardColumns: (teamQuery = ''): Promise<BoardColumnsResponse> =>
+    get(`/api/board/columns${teamQuery}`, BoardColumnsResponseSchema),
+  getRelease: (teamQuery = ''): Promise<ReleaseResponse> =>
+    get(`/api/release${teamQuery}`, ReleaseResponseSchema),
 };

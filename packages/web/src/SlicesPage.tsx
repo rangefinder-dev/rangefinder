@@ -120,14 +120,27 @@ function SlicesTable({
 }) {
   return (
     <TableRegion label={label}>
-      <table>
+      {/* Fixed column widths, so the same column starts at the same place in every group's table. */}
+      <table className="slices-table">
         <thead>
           <tr>
-            <th scope="col">Slice</th>
+            <th scope="col" className="col-key">
+              Slice
+            </th>
             <th scope="col">Title</th>
-            {without !== 'feature' && <th scope="col">Feature</th>}
-            {without !== 'stage' && <th scope="col">Stage</th>}
-            <th scope="col">Progress</th>
+            {without !== 'feature' && (
+              <th scope="col" className="col-feature">
+                Feature
+              </th>
+            )}
+            {without !== 'stage' && (
+              <th scope="col" className="col-stage">
+                Stage
+              </th>
+            )}
+            <th scope="col" className="col-progress">
+              Progress
+            </th>
           </tr>
         </thead>
         <tbody>

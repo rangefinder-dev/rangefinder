@@ -17,5 +17,8 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    // Never folded into the stylesheet as data: addresses, which the server's Content-Security-Policy
+    // (default-src 'self') would refuse: every font and image is a file served by the app itself.
+    assetsInlineLimit: 0,
   },
 });

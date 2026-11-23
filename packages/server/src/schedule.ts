@@ -106,7 +106,7 @@ function boardCard(board: BoardResponse, publicUrl: string | undefined): Notifie
         ),
       })),
     sections,
-    ...(publicUrl ? { link: { text: 'Open the board', url: `${publicUrl}/board` } } : {}),
+    ...(publicUrl ? { link: { text: 'Open the summary', url: `${publicUrl}/walk` } } : {}),
   };
 }
 

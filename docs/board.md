@@ -15,6 +15,8 @@ modules:
 
 With the module off, `/api/board` does not exist, the page is not in the navigation and says it is switched off if opened directly. The `board` command works regardless of this switch.
 
+The same switch turns on three views to look across the work, described under [The three board views](#the-three-board-views). The morning summary is at `/walk` in the app; `/board`, where it used to be, is now the column board, which links to it.
+
 ## What it says
 
 - **Headline.** One sentence, chosen by fixed rules; the first that applies wins:
@@ -39,6 +41,44 @@ Neither moves anything. A blocker is a ticket or a flag, never a person, and a t
 "Updated" is the tracker's last-updated time, the best signal available today. Any edit resets it, including a comment, so a slice can look fresher than it is. If the tracker gives no time for a slice, it is never called stuck.
 
 Where blockers come from depends on the tracker: for Jira, see "Blockers" in [jira.md](jira.md). Only blockers that are still open are shown.
+
+## The three board views
+
+The summary above is a reading for the stand-up. These are the boards themselves, for looking across the work at any time. All three are **read-only**: a card or chip opens the slice's page in Rangefinder, or its ticket in the tracker, and nothing on them moves a ticket, approves anything or releases anything. They follow the team chosen in the header, and each says so when the tracker hid work or cut a list short.
+
+### Board (`/board`)
+
+A column for each stage in workflow order: ready, in build, in review, handover, in testing, ready for release. "Show backlog" adds backlog on the left. Released slices are not in the tracker's list of work in flight, so there is no column for them.
+
+- **A column's heading** carries its count against its work-in-progress limit, from `board.limits`. The count is of what the limit counts (`board.countBy`: tasks by default, each counted at its own stage, or slices), which is why it can differ from the number of cards under it; the cards are always slices. A column with no limit says how many slices it holds.
+- **"Over limit"** means the count is more than the limit, as in "5 of 4 tasks over limit"; "at limit" means it is exactly the limit. Both are said in words. Backlog and ready for release have no limit.
+- **A card** is a slice: its key (the link to its page), title, feature, a thin bar for "n of m tasks done", and "open in tracker" when the tracker gave an address.
+- **"Blocked by ..."** appears when the slice or any of its tasks has an open blocker. The first is named (the slice's own before its tasks', then the task nearest to done) and the rest are counted, as in "+2 more".
+- **"Not updated in N days"**, or stale, means the tracker has recorded no change to the slice for `board.staleAfterDays` whole days or more: the same rule, and the same caveat about what "updated" means, as "stuck" in the summary. Slices in backlog or ready for release are never called stale, nor is one whose update time the tracker does not give.
+- **Controls:** a text filter over key, title and feature; "Group cards by feature", which puts sub-headings inside each column; "Show backlog". They are remembered in the browser, per person. The filter narrows the cards, never the counts against the limits.
+
+On a wide screen every column shows; when they do not fit, the board scrolls sideways inside itself. On a phone the columns stack and each can be folded away.
+
+### Features (`/features`)
+
+One row per feature, in key order, with slices that have no feature last. Each row opens with the feature's title (a link to the tracker when it has an address) and its shape in words, nearest to done first: "5 slices: 1 in testing, 2 in build, 2 ready". Its slices are then laid out left to right under the stage headings, as chips that link to the slice; a blocked slice says "blocked".
+
+Released slices are not shown, because the tracker lists only work in flight. A feature with nothing on the right may still have released slices.
+
+### Release (`/release`)
+
+What is on its way out, in three sections: ready for release; in testing; handed over, waiting for testing. It opens with one line, such as "3 slices ready for release across 2 repos; 1 is blocked", which counts only the slices that are ready for release.
+
+For each slice: its key, title and feature; its blockers; and its tasks grouped by repo, each with its stage, so it is plain what would deploy from where.
+
+When `modules.plan` is on and a plan is kept on the slice, the row also gives the plan's flag ("Dark behind claims.photo", with its description) and whether every task in the plan says it merges dark. That is what the plan says, not a check of the code or of the flag.
+
+Its limits:
+
+- Reading a plan costs at least one tracker read per slice (more on a ticket with many comments), and none after the tracker stops answering, so plans are read only for the slices in these three sections, for at most 30 of them, nearest to release first, four at a time. Past 30 the page says how many were not read.
+- A plan that cannot be read leaves that one slice without flag detail ("The plan could not be read"); it never fails the page.
+- A flag's description is cut at 300 characters.
+- With `modules.plan` off no plan is looked for and the page says nothing about flags.
 
 ## Settings
 

@@ -1,0 +1,343 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import { ColumnBoardPage } from './ColumnBoardPage';
+import { boardColumns, card } from './test/board-fixtures';
+import { jsonResponse, mockFetch } from './test/fixtures';
+
+const VIEW_KEY = 'rangefinder.board-view';
+const renderPage = () =>
+  render(
+    <MemoryRouter>
+      <ColumnBoardPage />
+    </MemoryRouter>,
+  );
+async function renderBoard(body = boardColumns()) {
+  const fetchMock = mockFetch(jsonResponse(200, body));
+  const view = renderPage();
+  await screen.findByRole('heading', { level: 2, name: 'In build' });
+  return { ...view, fetchMock };
+}
+const column = (name: string) => screen.getByRole('region', { name });
+const keysIn = (element: HTMLElement) =>
+  within(element)
+    .queryAllByRole('link')
+    .map((link) => link.textContent)
+    .filter((text) => /^[A-Z]+-\d+$/.test(text ?? ''));
+const stored = (): Record<string, unknown> => JSON.parse(localStorage.getItem(VIEW_KEY) ?? 'null');
+/** Makes the page believe it is on a phone, or not. */
+function narrow(matches: boolean) {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+describe('the column board', () => {
+  it('asks once, and shows the stages in workflow order without backlog or released', async () => {
+    const { fetchMock } = await renderBoard();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/board/columns');
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Ready',
+      'In build',
+      'In review',
+      'Handover',
+      'In testing',
+      'Ready for release',
+    ]);
+    await waitFor(() => expect(document.title).toBe('Board - Rangefinder'));
+  });
+
+  it('makes each column a labelled region holding a list, with a card per slice as a list item', async () => {
+    await renderBoard();
+    const build = column('In build');
+    expect(within(build).getAllByRole('listitem')).toHaveLength(3);
+    expect(keysIn(build)).toEqual(['CLAIM-1', 'CLAIM-5', 'QUOTE-4']);
+    expect(within(column('Handover')).getByText('Nothing here')).toBeVisible();
+  });
+
+  it('says each count against its limit in words, and "over limit" in words', async () => {
+    await renderBoard();
+    expect(within(column('In build')).getByText(/· 5 of 4 tasks, over limit$/)).toBeVisible();
+    expect(within(column('In testing')).getByText(/· 3 of 3 tasks, at limit$/)).toBeVisible();
+    expect(within(column('Ready')).getByText(/· 2 of 6 tasks$/)).toBeVisible();
+    expect(within(column('In review')).getByText('0 slices')).toBeVisible();
+    expect(within(column('Ready for release')).getByText('1 slice')).toBeVisible();
+    expect(screen.getByText(/In build is over its limit/)).toBeVisible();
+  });
+
+  it('counts slices in the same words when the board counts slices', async () => {
+    await renderBoard({ ...boardColumns(), countBy: 'slice' });
+    expect(within(column('In build')).getByText(/· 5 of 4 slices, over limit$/)).toBeVisible();
+  });
+
+  it('shows on a card its key linking to the slice, its title, feature and progress', async () => {
+    await renderBoard();
+    const item = within(column('In build')).getAllByRole('listitem')[0] as HTMLElement;
+    expect(within(item).getByRole('link', { name: 'CLAIM-1' })).toHaveAttribute('href', '/slices/CLAIM-1');
+    expect(within(item).getByText('Claim with a photo')).toBeVisible();
+    expect(within(item).getByText('Make a claim')).toBeVisible();
+    expect(within(item).getByRole('img', { name: '1 of 4 tasks done' })).toBeInTheDocument();
+    expect(within(column('Ready')).getByRole('img', { name: 'No tasks yet' })).toBeInTheDocument();
+  });
+
+  it('names the first blocker and counts the rest', async () => {
+    await renderBoard();
+    const item = within(column('In build')).getAllByRole('listitem')[0] as HTMLElement;
+    expect(within(item).getByText(/locked by PLAT-88 Android signing certificate, \+2 more$/)).toBeVisible();
+    expect(within(column('In testing')).queryByText(/locked by/)).not.toBeInTheDocument();
+  });
+
+  it('says how long a stale slice has gone without an update', async () => {
+    await renderBoard();
+    expect(within(column('In build')).getByText('not updated in 5 days')).toBeVisible();
+    expect(screen.getAllByText(/not updated in/)).toHaveLength(1);
+  });
+
+  it('links out to the tracker only when the slice has an address', async () => {
+    await renderBoard();
+    const out = screen.getByRole('link', { name: 'Open CLAIM-1 in the tracker (opens in a new tab)' });
+    expect(out).toHaveAttribute('href', 'https://tracker.example/browse/CLAIM-1');
+    expect(out).toHaveTextContent('open in tracker');
+    expect(screen.getAllByRole('link', { name: /in the tracker/ })).toHaveLength(1);
+  });
+
+  it('links to the morning summary, which used to live at this address', async () => {
+    await renderBoard();
+    expect(screen.getByRole('link', { name: 'Walk the board: the morning summary' })).toHaveAttribute(
+      'href',
+      '/walk',
+    );
+  });
+
+  it('adds backlog when asked, and remembers', async () => {
+    const first = await renderBoard();
+    expect(screen.queryByRole('region', { name: 'Backlog' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show backlog' }));
+    expect(keysIn(column('Backlog'))).toEqual(['OPS-7']);
+    expect(stored().showBacklog).toBe(true);
+    first.unmount();
+    await renderBoard();
+    expect(column('Backlog')).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'Show backlog' })).toBeChecked();
+  });
+
+  it('groups cards by feature inside a column, under sub-headings, "No feature" last', async () => {
+    await renderBoard({
+      ...boardColumns(),
+      cards: [...boardColumns().cards, card('OPS-9', 'in-build', { featureKey: null, feature: null })],
+    });
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Group cards by feature' }));
+    const build = column('In build');
+    expect(
+      within(build)
+        .getAllByRole('heading', { level: 3 })
+        .map((h) => h.textContent),
+    ).toEqual(['Make a claim', 'Get a quote and buy', 'No feature']);
+    expect(keysIn(within(build).getByRole('list', { name: 'In build: Get a quote and buy' }))).toEqual([
+      'QUOTE-4',
+    ]);
+    expect(stored().groupByFeature).toBe(true);
+  });
+
+  it('filters cards by key, title or feature, says how many match, and remembers', async () => {
+    const first = await renderBoard();
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'quote');
+    expect(keysIn(column('In build'))).toEqual(['QUOTE-4']);
+    expect(keysIn(column('Ready'))).toEqual(['QUOTE-2']);
+    expect(screen.getByText('Showing 2 of 6 slices')).toBeVisible();
+    // The count against the limit is of the board, not of the filter.
+    expect(within(column('In build')).getByText(/· 5 of 4 tasks, over limit$/)).toBeVisible();
+    expect(stored().filter).toBe('quote');
+    first.unmount();
+    await renderBoard();
+    expect(screen.getByRole('searchbox', { name: 'Filter' })).toHaveValue('quote');
+    expect(keysIn(column('In build'))).toEqual(['QUOTE-4']);
+  });
+
+  it('reads what the browser remembered defensively: one bad value does not throw the rest away', async () => {
+    localStorage.setItem(VIEW_KEY, JSON.stringify({ showBacklog: 'yes', groupByFeature: true, filter: 7 }));
+    await renderBoard();
+    expect(screen.getByRole('checkbox', { name: 'Group cards by feature' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Show backlog' })).not.toBeChecked();
+    expect(screen.getByRole('searchbox', { name: 'Filter' })).toHaveValue('');
+  });
+
+  it('survives rubbish in storage', async () => {
+    localStorage.setItem(VIEW_KEY, '{not json');
+    await renderBoard();
+    expect(column('In build')).toBeVisible();
+  });
+
+  it('reaches every card from the keyboard', async () => {
+    await renderBoard();
+    const wanted = screen.getByRole('link', { name: 'CLAIM-5' });
+    for (let i = 0; i < 40 && document.activeElement !== wanted; i += 1) await userEvent.tab();
+    expect(document.activeElement).toBe(wanted);
+  });
+
+  it('lets a keyboard scroll the board sideways: the scrolling container is focusable and named', async () => {
+    await renderBoard();
+    expect(screen.getByRole('group', { name: 'Board columns' })).toHaveAttribute('tabindex', '0');
+  });
+
+  it('carries no pass or fail colouring', async () => {
+    const { container } = await renderBoard();
+    const classes = [...container.querySelectorAll('[class]')].map((el) => el.getAttribute('class'));
+    expect(classes.join(' ')).not.toMatch(/pass|fail|success|danger|error|green|red\b|good|bad/);
+  });
+
+  it('on a phone, stacks the columns as sections that fold, and remembers which are folded', async () => {
+    narrow(true);
+    const first = await renderBoard();
+    const toggle = screen.getByRole('button', { name: 'In build' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: 'CLAIM-1' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'CLAIM-3' })).toBeVisible();
+    expect(stored().collapsed).toEqual(['in-build']);
+    first.unmount();
+    await renderBoard();
+    expect(screen.getByRole('button', { name: 'In build' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('on a wide screen there is nothing to fold, whatever was folded on a phone', async () => {
+    localStorage.setItem(VIEW_KEY, JSON.stringify({ collapsed: ['in-build'] }));
+    narrow(false);
+    await renderBoard();
+    expect(screen.queryByRole('button', { name: 'In build' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'CLAIM-1' })).toBeVisible();
+  });
+});
+
+describe('the column board when there is little or nothing to show', () => {
+  it('says so when no slice is in flight', async () => {
+    mockFetch(jsonResponse(200, { ...boardColumns(), cards: [] }));
+    renderPage();
+    expect(await screen.findByText('No slices in flight')).toBeVisible();
+  });
+
+  it('says so when the filter matches nothing', async () => {
+    await renderBoard();
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'zzz');
+    expect(screen.getByText('Showing 0 of 6 slices')).toBeVisible();
+  });
+
+  it('shows what the tracker hid', async () => {
+    await renderBoard({
+      ...boardColumns(),
+      problems: [{ code: 'unmapped_status', message: '2 slices are hidden.' }],
+    });
+    expect(screen.getByText('2 slices are hidden.')).toBeVisible();
+  });
+
+  it('fails on its own, with a Retry that asks again', async () => {
+    const fetchMock = mockFetch(
+      jsonResponse(502, { error: 'tracker_unavailable' }),
+      jsonResponse(200, boardColumns()),
+    );
+    renderPage();
+    expect(await screen.findByText('The tracker could not be reached')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'In build' })).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('says the module is switched off, with no retry', async () => {
+    mockFetch(jsonResponse(404, { error: 'not_found' }));
+    renderPage();
+    expect(await screen.findByText('The boards are not switched on for this deployment.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('refuses an answer that is not a board', async () => {
+    mockFetch(jsonResponse(200, { slices: [] }));
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeVisible();
+  });
+});
+
+describe('the boards in the shell', () => {
+  const me = (boardSummary: boolean) => ({
+    user: { id: 'u', name: 'Demo User', email: 'demo@example.com' },
+    modules: { plan: false, review: false, boardSummary },
+  });
+  const answer = (boardSummary: boolean) => async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === '/api/me') return jsonResponse(200, me(boardSummary));
+    if (url === '/api/teams') return jsonResponse(200, { teams: ['claims'], defaultTeam: null });
+    if (url.startsWith('/api/board/columns')) return jsonResponse(200, boardColumns());
+    if (url.startsWith('/api/release'))
+      return jsonResponse(200, { slices: [], plans: { read: false, notRead: 0 }, problems: [] });
+    if (url.startsWith('/api/board')) return jsonResponse(404, { error: 'not_found' });
+    return jsonResponse(200, { slices: [], problems: [] });
+  };
+  const renderApp = (path: string) =>
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+  it('has the links in order, each at its address, with the current one marked', async () => {
+    mockFetch().mockImplementation(answer(true));
+    renderApp('/board');
+    const nav = await screen.findByRole('navigation', { name: 'Main' });
+    await within(nav).findByRole('link', { name: 'Board' });
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map((a) => [a.textContent, a.getAttribute('href')]),
+    ).toEqual([
+      ['Slices', '/'],
+      ['Board', '/board'],
+      ['Features', '/features'],
+      ['Release', '/release'],
+      ['Walk the board', '/walk'],
+    ]);
+    expect(within(nav).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('link', { name: 'Features' })).not.toHaveAttribute('aria-current');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
+  });
+
+  it.each([
+    ['/features', 'Features', 'Features'],
+    ['/release', 'Release', 'Release'],
+    ['/walk', 'Walk the board', 'Walk the board'],
+  ])('serves %s and marks its link', async (path, link, heading) => {
+    mockFetch().mockImplementation(answer(true));
+    renderApp(path);
+    expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeVisible();
+    expect(await screen.findByRole('link', { name: link })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Board' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('shows none of the board links when the module is off', async () => {
+    mockFetch().mockImplementation(answer(false));
+    renderApp('/');
+    await screen.findByText('Signed in as', { exact: false });
+    for (const name of ['Board', 'Features', 'Release', 'Walk the board']) {
+      expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it('asks for the team chosen in the header', async () => {
+    localStorage.setItem('rangefinder.team', 'claims');
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(answer(true));
+    renderApp('/board');
+    await screen.findByRole('heading', { level: 2, name: 'In build' });
+    expect(fetchMock.mock.calls.map((call) => String(call[0]))).toContain('/api/board/columns?team=claims');
+  });
+});

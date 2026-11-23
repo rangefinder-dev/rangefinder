@@ -3,11 +3,23 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router';
 import { ApiError, api } from './api';
 import { BoardPage } from './BoardPage';
+import { ColumnBoardPage } from './ColumnBoardPage';
+import { FeatureBoardPage } from './FeatureBoardPage';
 import { ModulesContext } from './modules';
+import { ReleasePage } from './ReleasePage';
 import { ReviewPage } from './ReviewPage';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
 import { TeamPicker, TeamProvider } from './team';
+import { ThemeControl } from './theme';
+
+/** The views of the board, in the order they are read. All of them are part of the board module. */
+const BOARD_LINKS = [
+  ['/board', 'Board'],
+  ['/features', 'Features'],
+  ['/release', 'Release'],
+  ['/walk', 'Walk the board'],
+] as const;
 
 function NotFoundPage() {
   return (
@@ -75,10 +87,22 @@ export function App() {
               Rangefinder
             </Link>
             <nav aria-label="Main" className="site-nav">
-              <Link to="/">Slices</Link>
-              {modules?.boardSummary && <Link to="/board">Walk the board</Link>}
+              {/* The page being shown is marked aria-current="page"; the stylesheet fills it in. */}
+              <Link
+                to="/"
+                aria-current={pathname === '/' || pathname.startsWith('/slices/') ? 'page' : undefined}
+              >
+                Slices
+              </Link>
+              {modules?.boardSummary &&
+                BOARD_LINKS.map(([to, label]) => (
+                  <Link key={to} to={to} aria-current={pathname === to ? 'page' : undefined}>
+                    {label}
+                  </Link>
+                ))}
             </nav>
             <TeamPicker />
+            <ThemeControl />
             {userName !== null && (
               <span className="user-name">
                 <span className="visually-hidden">Signed in as </span>
@@ -100,7 +124,10 @@ export function App() {
           <Routes>
             <Route path="/" element={<SlicesPage />} />
             <Route path="/slices/:key" element={<SlicePage />} />
-            <Route path="/board" element={<BoardPage />} />
+            <Route path="/board" element={<ColumnBoardPage />} />
+            <Route path="/features" element={<FeatureBoardPage />} />
+            <Route path="/release" element={<ReleasePage />} />
+            <Route path="/walk" element={<BoardPage />} />
             <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>

@@ -119,7 +119,7 @@ test('config says which file was loaded and which modules are on', async () => {
   );
   expect(text).toContain('/etc/rangefinder/config.yaml');
   expect(text).toMatch(/Modules on: plan, review/);
-  expect(text).toMatch(/modules\.boardSummary is off.*Walk the board tab is hidden/);
+  expect(text).toMatch(/modules\.boardSummary is off.*Walk the board tabs are hidden/);
 });
 
 test('config points out a plan module that cannot write', async () => {

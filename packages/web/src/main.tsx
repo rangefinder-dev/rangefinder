@@ -2,7 +2,18 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from './App';
+import { applyTheme, rememberedTheme } from './theme';
+// Only the latin subsets, and only the weights the stylesheet uses. They are bundled and served by
+// the app itself: the server's Content-Security-Policy allows nothing from anywhere else.
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/latin-500.css';
+import '@fontsource/ibm-plex-sans/latin-600.css';
+import '@fontsource/ibm-plex-mono/latin-400.css';
+import '@fontsource/ibm-plex-mono/latin-500.css';
 import './styles.css';
+
+// Before the first paint, so a remembered theme does not flash the other one.
+applyTheme(rememberedTheme());
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');

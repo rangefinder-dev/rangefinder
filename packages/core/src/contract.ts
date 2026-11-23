@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema } from './plan.js';
-import { FeatureSchema, SliceSchema, TaskSchema } from './slice.js';
+import { FeatureSchema, LinkUrlSchema, SliceSchema, TaskSchema } from './slice.js';
+import { StageSchema } from './stage.js';
 import { UserSchema } from './user.js';
 
 /** The HTTP contract between the server and its clients. */
@@ -120,6 +121,129 @@ export const SlicePullRequestsResponseSchema = z.object({
   reviewTotals: SliceReviewTotalsSchema.nullable().default(null),
 });
 export type SlicePullRequestsResponse = z.infer<typeof SlicePullRequestsResponseSchema>;
+
+/** The most blockers a board card or a release row lists; the rest are counted. */
+export const MAX_CARD_BLOCKERS = 5;
+/** A flag's description is prose of any length in a plan; a release row shows this much of it. */
+export const MAX_FLAG_DESCRIPTION = 300;
+
+/** One thing in the way, and what it is in the way of. */
+export const BoardBlockerSchema = z.object({
+  /** What is blocked: the slice's own key, or the key of one of its tasks. */
+  on: z.string().min(1),
+  /** The ticket in the way, or null when the tracker only says "blocked". */
+  key: z.string().min(1).nullable(),
+  /** As the tracker gave it: untrusted text. */
+  title: z.string(),
+});
+export type BoardBlocker = z.infer<typeof BoardBlockerSchema>;
+
+/** A slice as a card on a board: enough to find it and see how it stands, never its intent. */
+export const BoardCardSchema = z.object({
+  key: z.string().min(1),
+  title: z.string(),
+  stage: StageSchema,
+  /** The slice's ticket in the tracker. Null when there is nowhere to open it. */
+  url: LinkUrlSchema.nullable(),
+  featureKey: z.string().min(1).nullable(),
+  /** Null when the slice has no feature, or the feature could not be read. */
+  feature: FeatureSchema.nullable(),
+  progress: SliceProgressSchema,
+  /** The slice's own blockers first, then its tasks', the task nearest to done first. */
+  blockers: z.array(BoardBlockerSchema).max(MAX_CARD_BLOCKERS),
+  /** Every blocker the slice and its tasks have, listed or not. */
+  blockerCount: z.number().int().min(0),
+  /**
+   * Whole days since the tracker last recorded a change, when that is the board's threshold or more.
+   * Null when it is not stale, when the time is unknown, and where nothing can be stuck (backlog,
+   * and work that is done for the team).
+   */
+  staleDays: z.number().int().min(0).nullable(),
+});
+export type BoardCard = z.infer<typeof BoardCardSchema>;
+
+export const BoardColumnSchema = z.object({
+  stage: StageSchema,
+  /** How many tasks or slices (by `countBy`) are at this stage: what a limit is held against. */
+  count: z.number().int().min(0),
+  /** Null when the column has no limit. */
+  limit: z.number().int().min(1).nullable(),
+  /** An unlimited column is always 'under'. */
+  state: z.enum(['under', 'at', 'over']),
+});
+export type BoardColumn = z.infer<typeof BoardColumnSchema>;
+
+/** The board to look across: its columns in workflow order and a card for every slice in flight. */
+export const BoardColumnsResponseSchema = z.object({
+  asOf: z.iso.datetime(),
+  /** What the limits count. Cards are always slices. */
+  countBy: z.enum(['task', 'slice']),
+  staleAfterDays: z.number().int().min(1),
+  /** Every stage but released, left to right. */
+  columns: z.array(BoardColumnSchema),
+  /** By stage, left to right, then by key. */
+  cards: z.array(BoardCardSchema),
+  problems: z.array(TrackerProblemSchema),
+});
+export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;
+
+/**
+ * What the plan kept on a slice says about releasing it. `none`: no plan is kept there. `unreadable`:
+ * the tracker could not be asked. `not-read`: the view reads only so many plans, and this was past them.
+ */
+export const ReleasePlanSchema = z.discriminatedUnion('state', [
+  z.object({
+    state: z.literal('kept'),
+    /** The flag the plan says keeps the slice dark. Null when the plan names none. */
+    flag: z
+      .object({ name: z.string().max(300), description: z.string().max(MAX_FLAG_DESCRIPTION) })
+      .nullable(),
+    /** The tasks in the plan, and how many of them say they merge dark. */
+    tasks: z.number().int().min(0),
+    mergeDark: z.number().int().min(0),
+  }),
+  z.object({ state: z.literal('none') }),
+  z.object({ state: z.literal('unreadable') }),
+  z.object({ state: z.literal('not-read') }),
+]);
+export type ReleasePlan = z.infer<typeof ReleasePlanSchema>;
+
+export const ReleaseTaskSchema = z.object({
+  key: z.string().min(1),
+  title: z.string(),
+  stage: StageSchema,
+  url: LinkUrlSchema.nullable(),
+});
+
+export const ReleaseSliceSchema = z.object({
+  key: z.string().min(1),
+  title: z.string(),
+  stage: z.enum(['ready-for-release', 'in-testing', 'handover']),
+  url: LinkUrlSchema.nullable(),
+  featureKey: z.string().min(1).nullable(),
+  feature: FeatureSchema.nullable(),
+  /** The slice's tasks by repo, in repo order; tasks that name no repo come last, under null. */
+  repos: z.array(z.object({ repo: z.string().min(1).nullable(), tasks: z.array(ReleaseTaskSchema) })),
+  blockers: z.array(BoardBlockerSchema).max(MAX_CARD_BLOCKERS),
+  blockerCount: z.number().int().min(0),
+  /** Null when the plan module is off: then no plan is looked for. */
+  plan: ReleasePlanSchema.nullable(),
+});
+export type ReleaseSlice = z.infer<typeof ReleaseSliceSchema>;
+
+/** What is on its way out: ready for release, in testing, and handed over. Nothing here releases anything. */
+export const ReleaseResponseSchema = z.object({
+  /** Nearest to release first, then by key. */
+  slices: z.array(ReleaseSliceSchema),
+  plans: z.object({
+    /** False when the plan module is off. */
+    read: z.boolean(),
+    /** How many slices were past the number of plans this view reads. */
+    notRead: z.number().int().min(0),
+  }),
+  problems: z.array(TrackerProblemSchema),
+});
+export type ReleaseResponse = z.infer<typeof ReleaseResponseSchema>;
 
 /** The teams a person can choose between, and the one shown when they have not chosen. */
 export const TeamsResponseSchema = z.object({

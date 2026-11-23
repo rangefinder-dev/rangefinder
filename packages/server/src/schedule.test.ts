@@ -235,7 +235,7 @@ describe('the message that is posted', () => {
     expect(without.card?.sections.flatMap((s) => s.items).every((i) => i.url === undefined)).toBe(true);
 
     const withUrl = await boardOf('https://rangefinder.example');
-    expect(withUrl.card?.link).toEqual({ text: 'Open the board', url: 'https://rangefinder.example/board' });
+    expect(withUrl.card?.link).toEqual({ text: 'Open the summary', url: 'https://rangefinder.example/walk' });
     const urls = withUrl.card?.sections.flatMap((s) => s.items).map((i) => i.url) ?? [];
     expect(urls.length).toBeGreaterThan(0);
     expect(urls.every((u) => u?.startsWith('https://rangefinder.example/slices/'))).toBe(true);

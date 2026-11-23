@@ -20,6 +20,9 @@ Rangefinder points things out. It never moves a ticket, approves, blocks or merg
 | :----------------------------------------------- | :-------------------------------------------- | :------------------------------------------------ |
 | See the slices in flight                         | **Slices** (the home page)                    | `rangefinder slices`                              |
 | Read one slice, its tasks and pull requests      | Click a slice                                 |                                                   |
+| Look across the board, column by column          | **Board**                                     |                                                   |
+| See each feature's slices by stage               | **Features**                                  |                                                   |
+| See what is ready for release or nearly so       | **Release**                                   |                                                   |
 | Walk the board at stand-up                       | **Walk the board**                            | `rangefinder board`                               |
 | Post the morning summary to chat                 |                                               | `rangefinder board --send`                        |
 | Get what to hand your agent for a plan           |                                               | `rangefinder context <slice>`                     |
@@ -42,6 +45,8 @@ docker run --rm ghcr.io/rangefinder-dev/rangefinder:main <command>    # from the
 ### 1. Find the slice
 
 Open the web app and choose your team from the **Team** menu in the header (or "All teams"); the choice is remembered. **Slices** lists everything not yet released, with how many of each slice's tasks are done for the team. If the page says "This view is incomplete", read why: usually a tracker status nobody has mapped to a stage, which hides the work in it. Fix the mapping; Rangefinder will not guess.
+
+The **Theme** menu beside it switches the app between light and dark. "System", the default, follows your device; a choice of "Light" or "Dark" is remembered in your browser and changes nothing for anyone else.
 
 The row of controls above the list is yours alone: what you choose is remembered in your browser and changes nothing for anyone else.
 

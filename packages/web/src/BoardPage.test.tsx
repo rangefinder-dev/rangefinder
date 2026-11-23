@@ -186,7 +186,7 @@ describe('walk the board', () => {
         <App />
       </MemoryRouter>,
     );
-    expect(await screen.findByRole('link', { name: 'Walk the board' })).toHaveAttribute('href', '/board');
+    expect(await screen.findByRole('link', { name: 'Walk the board' })).toHaveAttribute('href', '/walk');
     on.unmount();
     mockFetch().mockImplementation(async (url) =>
       url === '/api/me' ? jsonResponse(200, me(false)) : jsonResponse(200, { slices: [], problems: [] }),
