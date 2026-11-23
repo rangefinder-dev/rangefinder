@@ -75,6 +75,7 @@ One row per feature, in key order, with slices that have no feature last. The sl
 | In release testing    | with the release owner                                                                |
 | Released, last N days | slices released within `board.releasedWithinDays`                                     |
 
+- **Filter** narrows the chips by key, title or feature and says how many match; a row with nothing matching is left out. It never narrows the counts in the headings. It is remembered in the browser.
 - **A column's heading** counts the slices in it across every feature. The Released heading says the window, as in "Released, last 14 days".
 - **A feature's row** opens with its title, its shape in words, left to right, as in "6 slices: 2 in backlog, 1 in delivery, 3 released", then how many are blocked when any are, and "open in tracker" when the tracker gave the feature an address. A feature whose every slice has been released keeps its row for as long as one of them is inside the window.
 - **A chip** is a slice: its key and title, linking to its page. It says "blocked" when the slice or one of its tasks has an open blocker, and "not updated in N days" by the same rule as the team board.

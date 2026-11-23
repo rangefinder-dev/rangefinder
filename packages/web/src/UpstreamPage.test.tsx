@@ -22,6 +22,12 @@ async function renderUpstream(body = upstream()) {
   await screen.findByRole('heading', { level: 3, name: 'Make a claim' });
   return { ...view, fetchMock };
 }
+async function renderUpstreamAt(heading: string, body = upstream()) {
+  mockFetch(jsonResponse(200, body));
+  const view = renderPage();
+  await screen.findByRole('heading', { level: 3, name: heading });
+  return view;
+}
 const row = (name: RegExp | string) => {
   const section = screen.getByRole('heading', { level: 3, name }).closest('section');
   if (!section) throw new Error(`no row ${name}`);
@@ -47,6 +53,29 @@ describe('the upstream board', () => {
       'No feature',
     ]);
     await waitFor(() => expect(document.title).toBe('Upstream - Rangefinder'));
+  });
+
+  it('filters slices by key, title or feature, says how many match, leaves out rows with none, and remembers', async () => {
+    const first = await renderUpstream();
+    const all = screen.getAllByRole('heading', { level: 3 }).length;
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'quote');
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Get a quote and buy',
+    ]);
+    expect(screen.getByRole('status')).toHaveTextContent(/^Showing \d+ of \d+ slices$/);
+    // The headings still count everything: the filter narrows what is drawn, never the counts.
+    expect(all).toBeGreaterThan(1);
+    expect(JSON.parse(localStorage.getItem('rangefinder.upstream-view') ?? '{}').filter).toBe('quote');
+    first.unmount();
+    await renderUpstreamAt('Get a quote and buy');
+    expect(screen.getByRole('searchbox', { name: 'Filter' })).toHaveValue('quote');
+  });
+
+  it('says so when the filter matches nothing', async () => {
+    await renderUpstream();
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'zzzz');
+    expect(screen.queryAllByRole('heading', { level: 3 })).toEqual([]);
+    expect(screen.getByText('Nothing matches the filter')).toBeVisible();
   });
 
   it('heads its columns once, in order, each with its count; Released says its window', async () => {

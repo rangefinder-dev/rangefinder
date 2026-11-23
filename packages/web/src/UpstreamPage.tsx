@@ -47,9 +47,12 @@ const MAX_ROW_KEY = 200;
  * How one person looks at this board. Each setting falls back on its own, so one bad value (an
  * older version's, or a hand edit) does not throw the rest away.
  */
+const MAX_FILTER = 200;
+
 const ViewSchema = z.object({
   showBacklog: z.boolean().catch(true),
   showReleased: z.boolean().catch(true),
+  filter: z.string().max(MAX_FILTER).catch(''),
   /** The rows folded away, by feature key; the row of slices with no feature is ''. */
   collapsed: z.array(z.string().max(MAX_ROW_KEY)).max(MAX_ROWS).catch([]),
 });
@@ -225,7 +228,19 @@ function Board({ board }: { board: UpstreamResponse }) {
   const [view, setView] = useState<View>(rememberedView);
   useEffect(() => rememberView(view), [view]);
 
-  const rows = rowsOf(board.cards);
+  const filterId = useId();
+  const needle = view.filter.trim().toLowerCase();
+  const shown =
+    needle === ''
+      ? board.cards
+      : board.cards.filter((card) =>
+          [card.key, card.title, card.feature?.title ?? card.featureKey ?? ''].some((text) =>
+            text.toLowerCase().includes(needle),
+          ),
+        );
+  // Rows with nothing matching are left out; the counts in the headings stay those of the whole board.
+  const rows = rowsOf(shown);
+  const allRows = rowsOf(board.cards);
   const columns = COLUMNS.filter(
     (column) =>
       (view.showBacklog || column.id !== 'backlog') && (view.showReleased || column.id !== 'released'),
@@ -246,10 +261,20 @@ function Board({ board }: { board: UpstreamResponse }) {
   return (
     <>
       <p className="board-lede">
-        {plural(rows.length, 'feature')}, {plural(board.cards.length, 'slice')}: {lede}.
+        {plural(allRows.length, 'feature')}, {plural(board.cards.length, 'slice')}: {lede}.
       </p>
       <Problems problems={board.problems} />
       <div className="board-controls">
+        <span className="board-control">
+          <label htmlFor={filterId}>Filter</label>
+          <input
+            id={filterId}
+            type="search"
+            maxLength={MAX_FILTER}
+            value={view.filter}
+            onChange={(event) => setView({ ...view, filter: event.target.value })}
+          />
+        </span>
         <span className="board-control">
           <button
             type="button"
@@ -278,6 +303,11 @@ function Board({ board }: { board: UpstreamResponse }) {
           />
           Show released
         </label>
+        {needle !== '' && (
+          <span className="board-control board-shown" role="status">
+            Showing {shown.length} of {plural(board.cards.length, 'slice')}
+          </span>
+        )}
       </div>
       <ScrollRegion label="Upstream board">
         <div className="upstream-board" style={{ '--upstream-columns': columns.length } as CSSProperties}>
@@ -294,6 +324,7 @@ function Board({ board }: { board: UpstreamResponse }) {
               </div>
             ))}
           </div>
+          {rows.length === 0 && <p className="board-empty">Nothing matches the filter</p>}
           {rows.map((row) => (
             <FeatureRow
               key={row.key}
