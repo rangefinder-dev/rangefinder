@@ -786,7 +786,7 @@ function agentFix(agent: Exclude<AgentConfig, { kind: 'none' }>, failure: AgentF
       const signIn = NOT_SIGNED_IN.some((phrase) => phrase.test(failure.said ?? ''))
         ? ' If it is not signed in: sign in to it as the user Rangefinder runs as, or name the variable holding its key in agent.env.'
         : '';
-      return `The harness ran and reported a failure of its own. ${byHand}${signIn}`;
+      return `The harness ran and reported a failure of its own. ${byHand}${signIn} If it works by hand but not here, the difference is the environment: the agent is given only PATH, HOME, who it runs as, the proxy and certificate variables, and what agent.env names, so name there any other variable the harness needs.`;
     }
     case 'http_401':
     case 'http_403':
