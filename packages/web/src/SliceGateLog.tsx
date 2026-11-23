@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { api } from './api';
 import { LinkedText } from './LinkedText';
 import { errorMessage, TableRegion, useLoad } from './load';
@@ -12,9 +12,21 @@ const when = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC
  * note on the ticket that people can edit. An https address in what was recorded is a link that
  * shows that address.
  */
-export function SliceGateLog({ sliceKey }: { sliceKey: string }) {
-  const load = useCallback(() => api.getSliceGateLog(sliceKey), [sliceKey]);
-  const { state, retry } = useLoad(load);
+export function SliceGateLog({
+  sliceKey,
+  version = 0,
+}: {
+  sliceKey: string;
+  /** Goes up when something on the page has just been recorded for the slice: the log is read again. */
+  version?: number;
+}) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version is a reason to read again
+  const load = useCallback(() => api.getSliceGateLog(sliceKey), [sliceKey, version]);
+  const { state: now, retry } = useLoad(load);
+  /** What was last shown for this slice: it stays while the log is read again, so the page does not jump. */
+  const shown = useRef<{ sliceKey: string; state: typeof now } | null>(null);
+  if (now.status !== 'loading') shown.current = { sliceKey, state: now };
+  const state = now.status === 'loading' && shown.current?.sliceKey === sliceKey ? shown.current.state : now;
 
   // Nothing until the answer is in, so the section does not flash a state it is about to leave.
   if (state.status === 'loading') return null;

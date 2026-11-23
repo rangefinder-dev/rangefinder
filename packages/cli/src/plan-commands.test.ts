@@ -316,8 +316,9 @@ test('plan draft has the agent read the slice’s checkouts and prints the plan,
   expect(await run(['plan', 'draft', 'CLAIM-1'], value)).toBe(0);
   const plan = PlanSchema.parse(JSON.parse(text()));
   const [cwd, dirs, toldToRead, guidance] = plan.approach.split('|');
-  // CLAIM-1's tasks name three repos: it runs in the first, and is told all three.
-  expect(Object.values(checkouts).map((p) => realpathSync(p))).toContain(cwd);
+  // CLAIM-1's tasks name three repos: it is told all three, and starts in none of them.
+  expect(Object.values(checkouts).map((p) => realpathSync(p))).not.toContain(cwd);
+  expect(cwd).toContain('rangefinder-explore-');
   expect(dirs).toBe('3');
   expect(toldToRead).toBe('true');
   expect(guidance).toBe('true');

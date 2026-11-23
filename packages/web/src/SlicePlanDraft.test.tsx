@@ -1,9 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ModulesContext } from './modules';
+import { SlicePage } from './SlicePage';
 import { SlicePlan } from './SlicePlan';
-import { jsonResponse, mockFetch } from './test/fixtures';
+import { jsonResponse, mockFetch, sliceDetail } from './test/fixtures';
 
 const BASE = '/api/slices/CLAIM-2/plan';
 const available = {
@@ -12,6 +14,7 @@ const available = {
   repos: ['insurer/claims-service', 'insurer/ios-app'],
   allCheckouts: false,
   reason: null,
+  readOnlyBy: 'preset',
 };
 const unavailable = {
   available: false,
@@ -276,5 +279,265 @@ describe('drafting a plan on a slice', () => {
     await screen.findByText('No plan has been kept on this slice yet.');
     expect(screen.queryByRole('button', { name: 'Draft a plan' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Copy the context pack' })).not.toBeInTheDocument();
+  });
+});
+
+const HASH = 'b'.repeat(64);
+const checked = (over: Record<string, unknown> = {}) => ({
+  plan: {
+    version: 1,
+    sliceKey: 'CLAIM-2',
+    approach: 'One endpoint.',
+    examples: [],
+    tasks: [],
+    interfaces: [],
+    reuses: [],
+    introduces: [],
+    flag: null,
+    openQuestions: [],
+  },
+  hash: HASH,
+  submittedBy: null,
+  findings: [{ code: 'no_tasks', severity: 'high', message: 'The plan has no tasks.' }],
+  routes: [],
+  approval: null,
+  ...over,
+});
+const failure = () =>
+  jsonResponse(502, {
+    error: 'draft_failed',
+    reason: 'The agent did not produce a draft: the agent exited with an error.',
+  });
+
+describe('drafting a plan, after review', () => {
+  it('Retry asks before it replaces what was typed since the failure, and keeps the text', async () => {
+    let calls = 0;
+    const { user, posts } = start((_url, init) => {
+      if (init?.method !== 'POST') return jsonResponse(200, page(available));
+      calls += 1;
+      return calls === 1 ? failure() : jsonResponse(200, drafted());
+    });
+    await user.click(await screen.findByRole('button', { name: 'Draft a plan' }));
+    await screen.findByRole('alert');
+    await user.type(box(), 'what I wrote after it failed');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    // The same question the main button asks: nothing is sent, and nothing typed is lost.
+    expect(screen.getByText(/This replaces what is in the box with a new draft/)).toBeVisible();
+    expect(box()).toHaveValue('what I wrote after it failed');
+    expect(posts()).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(box()).toHaveValue('what I wrote after it failed');
+    expect(posts()).toHaveLength(1);
+  });
+
+  it('keeps the focus somewhere sensible when a button that was pressed goes away', async () => {
+    let calls = 0;
+    const second = held();
+    const { user } = start((_url, init) => {
+      if (init?.method !== 'POST') return jsonResponse(200, page(available));
+      calls += 1;
+      return calls === 1 ? failure() : calls === 2 ? jsonResponse(200, drafted()) : second.response;
+    });
+    await user.click(await screen.findByRole('button', { name: 'Draft a plan' }));
+    await screen.findByRole('alert');
+    // Retry goes away once pressed: the focus is on the button that stays.
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(draftButton()).toHaveFocus();
+    await waitFor(() => expect(box()).toHaveValue('{\n  "sliceKey": "CLAIM-2"\n}'));
+
+    // "Yes, replace it with a draft" goes away too.
+    await user.click(draftButton());
+    await user.click(screen.getByRole('button', { name: 'Yes, replace it with a draft' }));
+    expect(draftButton()).toHaveFocus();
+
+    // The box changes while it runs; putting the draft in takes the person to the box it went into.
+    await user.type(box(), ' and more');
+    second.release(jsonResponse(200, drafted({ plan: 'the second draft' })));
+    const replace = await screen.findByRole('button', { name: 'Replace what is in the box with the draft' });
+    // What is announced holds words only: a button inside it would be read out as part of them.
+    for (const status of screen.getAllByRole('status')) {
+      expect(within(status).queryByRole('button')).not.toBeInTheDocument();
+    }
+    expect(
+      screen.getByText(/the box has changed since you asked for it/).closest('[role="status"]'),
+    ).not.toBeNull();
+    await user.click(replace);
+    expect(box()).toHaveValue('the second draft');
+    expect(box()).toHaveFocus();
+  });
+
+  it('says so when a draft comes back after the person kept a plan, and puts it nowhere', async () => {
+    const draft = held();
+    const { user } = start((url, init) => {
+      if (init?.method !== 'POST') return jsonResponse(200, page(available));
+      if (url === `${BASE}/draft`) return draft.response;
+      return jsonResponse(200, page(available, { plan: checked({ submittedBy: 'Demo User' }) }));
+    });
+    await user.click(await screen.findByRole('button', { name: 'Draft a plan' }));
+    await user.type(box(), 'my own plan');
+    await user.click(screen.getByRole('button', { name: 'Keep this plan on the slice' }));
+    await screen.findByText('One endpoint.');
+    draft.release(jsonResponse(200, drafted({ plan: 'a late draft' })));
+    expect(
+      await screen.findByText(
+        /A draft from claude-code came back after you kept a plan on the slice\. It was put nowhere/,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByDisplayValue('a late draft')).not.toBeInTheDocument();
+  });
+
+  it('says before the press that every configured checkout will be read when no task names a repo', async () => {
+    start(() => jsonResponse(200, page({ ...available, allCheckouts: true })));
+    await screen.findByRole('button', { name: 'Draft a plan' });
+    expect(
+      screen.getByText(
+        /No task on this slice names a repo yet, so the agent is given every configured checkout: insurer\/claims-service, insurer\/ios-app\./,
+      ),
+    ).toBeVisible();
+  });
+
+  it('says "read-only" of the preset only, no more than is known, and that a written-out command is vouched for', async () => {
+    start(() => jsonResponse(200, page(available)));
+    await screen.findByRole('button', { name: 'Draft a plan' });
+    const said = screen.getByText(/three read-only tools/);
+    expect(said).toHaveTextContent('not proven');
+    expect(said).toHaveTextContent('read the draft before you keep it');
+    expect(said).not.toHaveTextContent('and nothing else');
+  });
+
+  it('for a command written out in the config, says who vouches that it only reads', async () => {
+    start(() => jsonResponse(200, page({ ...available, agent: 'my-agent', readOnlyBy: 'config' })));
+    await screen.findByRole('button', { name: 'Draft a plan' });
+    expect(screen.getByText(/whoever wrote the config vouches that it only reads/)).toBeVisible();
+    expect(screen.queryByText(/read-only/)).not.toBeInTheDocument();
+  });
+});
+
+describe('the plan section where writing to the tracker is off', () => {
+  it('with drafting available: the box, Draft a plan and the check are there, and only keeping is not', async () => {
+    const { user, posts } = start((url, init) => {
+      if (init?.method !== 'POST') return jsonResponse(200, page(available, { canWrite: false }));
+      if (url === `${BASE}/draft`) return jsonResponse(200, drafted());
+      if (url === `${BASE}/check`)
+        return jsonResponse(200, { notices: ['Left out: extra.'], plan: checked() });
+      throw new Error(`unexpected write to ${url}`);
+    });
+    await user.click(await screen.findByRole('button', { name: 'Draft a plan' }));
+    await waitFor(() => expect(box()).toHaveValue('{\n  "sliceKey": "CLAIM-2"\n}'));
+    expect(screen.getByText(MARK)).toBeVisible();
+    // Where Keep would be, the page says why it is not.
+    expect(screen.queryByRole('button', { name: /Keep this plan/ })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Writing to the tracker is switched off here, so a plan cannot be kept on the slice/),
+    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Check this plan' }));
+    expect(await screen.findByText(/The plan has no tasks\./)).toBeVisible();
+    expect(screen.getByText(/Checked, not kept/)).toBeVisible();
+    expect(screen.getByText('Left out: extra.')).toBeVisible();
+    // Checking is what ends the draft's mark.
+    expect(screen.queryByText(MARK)).not.toBeInTheDocument();
+    expect(posts().map((post) => post.url)).toEqual([`${BASE}/draft`, `${BASE}/check`]);
+    expect(posts()[1]?.body).toEqual({ text: '{\n  "sliceKey": "CLAIM-2"\n}' });
+    // An edit means what was checked is no longer what is in the box.
+    await user.type(box(), ' ');
+    expect(screen.queryByText(/Checked, not kept/)).not.toBeInTheDocument();
+  });
+
+  it('with drafting not available: the reason, the context pack and the check, and the box they speak of', async () => {
+    const { user } = start((url, init) => {
+      if (url.endsWith('/context')) return jsonResponse(200, { text: 'the pack', repos: [], notices: [] });
+      if (init?.method === 'POST' && url === `${BASE}/check`) {
+        return jsonResponse(400, { error: 'bad_plan', reason: 'no JSON object was found in it' });
+      }
+      return jsonResponse(200, page(unavailable, { canWrite: false }));
+    });
+    expect(await screen.findAllByText(/Drafting a plan is not set up here/)).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Copy the context pack' })).toBeVisible();
+    expect(box()).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Draft a plan' })).not.toBeInTheDocument();
+    await user.type(box(), 'not a plan');
+    await user.click(screen.getByRole('button', { name: 'Check this plan' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That is not a plan: no JSON object was found in it',
+    );
+  });
+
+  it('never speaks of a box that is not on the page', async () => {
+    // A plan is kept and the box is closed: with writes on or off, nothing says "paste it here".
+    for (const canWrite of [true, false]) {
+      const { user } = start(() =>
+        jsonResponse(200, page(unavailable, { canWrite, plan: checked({ submittedBy: 'Demo User' }) })),
+      );
+      await screen.findByText('One endpoint.');
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+      expect(screen.queryByText(/paste its reply/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/in the box/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Copy the context pack' })).not.toBeInTheDocument();
+      // Opening the box brings what speaks of it.
+      await user.click(
+        screen.getByRole('button', { name: canWrite ? 'Replace with a new plan' : 'Check another plan' }),
+      );
+      expect(box()).toBeVisible();
+      expect(screen.getByText(/paste its reply in the box below/)).toBeVisible();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('says what cannot be done to a kept plan, without mention of a box', async () => {
+    start(() =>
+      jsonResponse(200, page(available, { canWrite: false, plan: checked({ submittedBy: 'Demo User' }) })),
+    );
+    await screen.findByText('One endpoint.');
+    expect(
+      screen.getByText(
+        'Writing to the tracker is switched off here, so this plan cannot be approved or replaced from this page.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Draft or check another plan' })).toBeVisible();
+  });
+});
+
+describe('the gate log beside a draft', () => {
+  it('is read again after a draft, so its line is there without loading the page again', async () => {
+    const fetchMock = mockFetch();
+    let logs = 0;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/gate-log')) {
+        logs += 1;
+        return jsonResponse(200, {
+          entries:
+            logs === 1
+              ? []
+              : [
+                  {
+                    at: '2026-11-24T09:05:00.000Z',
+                    by: 'Demo User',
+                    what: 'Plan drafted by claude-code, at the request of Demo User',
+                  },
+                ],
+        });
+      }
+      if (url.endsWith('/pull-requests')) {
+        return jsonResponse(200, { configured: false, pullRequests: [], notes: [] });
+      }
+      if (url.endsWith('/plan/draft')) return jsonResponse(200, drafted());
+      if (url.endsWith('/plan')) return jsonResponse(200, page(available));
+      return jsonResponse(200, init?.method === 'POST' ? {} : sliceDetail);
+    });
+    const user = userEvent.setup();
+    render(
+      <ModulesContext.Provider value={{ plan: true, review: false, boardSummary: false }}>
+        <MemoryRouter initialEntries={['/slices/CLAIM-1']}>
+          <Routes>
+            <Route path="/slices/:key" element={<SlicePage />} />
+          </Routes>
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    expect(await screen.findByText('Nothing has been recorded for this slice yet.')).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: 'Draft a plan' }));
+    expect(await screen.findByText('Plan drafted by claude-code, at the request of Demo User')).toBeVisible();
+    expect(logs).toBe(2);
   });
 });

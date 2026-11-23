@@ -1,7 +1,9 @@
-import { realpath, stat } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   apiBaseUrl,
   apiTokenLimitField,
+  assertSafeToServe,
   CLAUDE_CODE_FLAGS_READ_FROM,
   ConfigError,
   type RangefinderConfig,
@@ -28,7 +30,7 @@ import {
   type Tracker,
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
-import { listSliceSummaries } from '@rangefinder-dev/server';
+import { listSliceSummaries, resolveCheckout } from '@rangefinder-dev/server';
 
 /**
  * "Is my setup working?", answered one integration at a time.
@@ -114,6 +116,8 @@ export const AGENT_TEST_PROMPT = 'Reply with the single word: ready';
 /** Checking twenty repos answers the question; a list of hundreds would only use up the token's allowance. */
 export const MAX_REPOS_CHECKED = 20;
 const DEFAULT_SECTION_TIMEOUT_MS = 60_000;
+/** About how long a browser can be counted on to wait for one answer. Not a limit any browser documents. */
+const BROWSER_WAITS_SECONDS = 300;
 /** The marker of the plan note: reading it proves comments can be read, whether or not there is one. */
 const NOTE_MARKER = 'plan';
 // Longer than any cause an adapter writes, so nothing is cut here: a cut made before secrets are
@@ -1120,25 +1124,73 @@ async function describeDrafting(
   const lines: string[] = [];
   const problems: CheckProblem[] = [];
   const shown = (text: string) => shownLine(text).slice(0, 300);
-  for (const [repo, path] of Object.entries(draft.checkouts)) {
-    let found = false;
-    try {
-      found = (await stat(await realpath(path))).isDirectory();
-    } catch {
-      found = false;
-    }
-    if (found) lines.push(`Drafting: ${shown(repo)} is checked out at ${shown(path)}.`);
-    else {
+  // What `rangefinder serve` would refuse this config for, said here so it is not first met there.
+  try {
+    assertSafeToServe(parts.config);
+  } catch (error) {
+    if (error instanceof ConfigError && error.message.includes('plan.draft')) {
       problems.push({
-        message: `Drafting: the checkout for ${shown(repo)} is missing. ${shown(path)} is not a directory on this machine.`,
-        fix: 'Correct its path in plan.draft.checkouts, or check the repo out there. A slice whose tasks name this repo cannot have a plan drafted until then.',
+        message: `Drafting: rangefinder serve will not start with this config. ${error.message}`,
+        fix: 'Drafting a plan is for your own machine only: identity.kind local, server.host a loopback address, demo off. docs/plan-check.md, "Drafting a plan from the slice\'s page".',
       });
     }
   }
+  const missing: { repo: string; path: string }[] = [];
+  const entries = Object.entries(draft.checkouts);
+  for (const [repo, path] of entries) {
+    const state = await resolveCheckout(path);
+    if (state.ok) {
+      lines.push(`Drafting: ${shown(repo)} is checked out at ${shown(path)}.`);
+      // A folder, not a file: a worktree's .git is a file, and that is a checkout too.
+      const hasGit = await lstat(join(state.dir, '.git')).then(
+        () => true,
+        () => false,
+      );
+      if (!hasGit) {
+        lines.push(
+          `Warning: Drafting: ${shown(path)} (${shown(repo)}) has no .git, so it may not be a checked-out repo. Check the path in plan.draft.checkouts: the agent is given whatever is there to read.`,
+        );
+      }
+    } else if (state.why === 'missing') {
+      missing.push({ repo: shown(repo), path: shown(path) });
+    } else {
+      problems.push({
+        message: `Drafting: the checkout for ${shown(repo)} is ${state.why === 'root' ? 'the whole filesystem' : 'your home directory'}, not a repo. No agent is given it.`,
+        fix: 'Point its entry in plan.draft.checkouts at the checked-out repo itself.',
+      });
+    }
+  }
+  if (missing.length > 0 && missing.length === entries.length) {
+    // Nothing can be drafted at all.
+    problems.push({
+      message: `Drafting: none of the configured checkouts is there. ${missing
+        .map(({ repo, path }) => `${repo}: ${path} is not a directory on this machine.`)
+        .join(' ')}`,
+      fix: 'Correct the paths in plan.draft.checkouts, or check the repos out there. No plan can be drafted until one is.',
+    });
+  } else {
+    // Some are there: slices whose tasks name those can be drafted, so this is worth knowing and
+    // no more. A team does not check out every repo on every machine.
+    for (const { repo, path } of missing) {
+      lines.push(
+        `Warning: Drafting: the checkout for ${repo} is missing. ${path} is not a directory on this machine. A slice whose tasks name this repo cannot have a plan drafted until it is there: correct plan.draft.checkouts, or check the repo out.`,
+      );
+    }
+  }
   if (typeof runtime?.explore === 'function') {
+    const agent = parts.config.agent;
+    const limit = `One draft may take ${draft.timeoutSeconds} seconds. It was not run for this.`;
     lines.push(
-      `Drafting: the configured agent can read repos, read-only, with a time limit of ${draft.timeoutSeconds} seconds for one draft. It was not run for this.`,
+      agent.kind === 'command' && agent.preset !== undefined
+        ? // Said of the preset only, whose command Rangefinder keeps; and no further than is known.
+          `Drafting: the ${agent.preset} preset gives the agent three read-only tools (Read, Grep, Glob) and these checkouts. Whether the harness keeps its reading to them is not proven, so a draft can hold anything you can read: read it before you keep it. docs/plan-check.md, "Prove it before you trust it". ${limit}`
+        : `Drafting: the agent reads the checkouts with the exploreCommand written out in the config. Rangefinder cannot check what that command can do: whoever wrote the config vouches that it only reads. ${limit}`,
     );
+    if (draft.timeoutSeconds > BROWSER_WAITS_SECONDS) {
+      lines.push(
+        `Note: plan.draft.timeoutSeconds is ${draft.timeoutSeconds}. From the slice's page, a browser may give up on an answer it has waited about five minutes for; the agent is then stopped and nothing is drafted. For drafts that take longer, use "rangefinder plan draft <slice>", which waits the whole time.`,
+      );
+    }
   } else {
     problems.push({
       message:

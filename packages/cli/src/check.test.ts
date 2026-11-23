@@ -1,5 +1,5 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -2072,6 +2072,7 @@ test('drafting says which checkouts are found and which are missing, by repo nam
       return { text: '' };
     },
   };
+  mkdirSync(join(here, '.git'));
   const given = config({
     agent: { kind: 'command', preset: 'claude-code' },
     plan: { draft: { checkouts: { 'insurer/api': here, 'insurer/ios': '/no/such/checkout' } } },
@@ -2081,14 +2082,13 @@ test('drafting says which checkouts are found and which are missing, by repo nam
     const section_ = section(await checkSetup(parts(given, { agent: () => run, testAgent })), 'agent');
     const text = section_.lines.join('\n');
     expect(text).toContain(`Drafting: insurer/api is checked out at ${here}.`);
-    expect(text).toMatch(
-      /Drafting: the configured agent can read repos, read-only, with a time limit of 300 seconds/,
+    // One of two is missing: a warning, since slices that name the other repo can still be drafted.
+    expect(section_.status).toBe('ok');
+    expect(section_.problems).toEqual([]);
+    expect(text).toContain(
+      'Warning: Drafting: the checkout for insurer/ios is missing. /no/such/checkout is not a directory on this machine.',
     );
-    expect(section_.status).toBe('problem');
-    expect(section_.problems.map((p) => p.message).join('\n')).toContain(
-      'Drafting: the checkout for insurer/ios is missing. /no/such/checkout is not a directory on this machine.',
-    );
-    expect(section_.problems[0]?.fix).toMatch(/plan\.draft\.checkouts/);
+    expect(text).toMatch(/plan\.draft\.checkouts/);
   }
   expect(explored).toBe(0);
   expect(prompts).toHaveLength(0);
@@ -2108,4 +2108,111 @@ test('drafting with an agent that cannot explore, or none, is a problem that say
   expect(cannot.problems[0]?.fix).toMatch(/claude-code preset.*exploreCommand/);
   const none = section(await checkSetup(parts(config({ plan: draft }))), 'agent');
   expect(none.problems[0]?.message).toMatch(/no agent is configured to draft with/);
+});
+
+/** The agent section of a check with drafting configured, the agent a stand-in that is never run. */
+async function draftingSection(given: ReturnType<typeof config>) {
+  const { agent } = standIn(async () => ({ text: 'ready' }));
+  const explorer = { ...agent, explore: async () => ({ text: '' }) };
+  return section(await checkSetup(parts(given, { agent: () => explorer })), 'agent');
+}
+const repoDir = () => {
+  const dir = draftDir();
+  mkdirSync(join(dir, '.git'));
+  return dir;
+};
+
+test('a missing checkout is a problem only when every checkout is missing', async () => {
+  const all = await draftingSection(
+    config({
+      agent: { kind: 'command', preset: 'claude-code' },
+      plan: { draft: { checkouts: { 'insurer/api': '/no/such/a', 'insurer/ios': '/no/such/b' } } },
+    }),
+  );
+  expect(all.status).toBe('problem');
+  expect(all.problems.map((p) => p.message)).toEqual([
+    'Drafting: none of the configured checkouts is there. insurer/api: /no/such/a is not a directory on this machine. insurer/ios: /no/such/b is not a directory on this machine.',
+  ]);
+  expect(all.problems[0]?.fix).toMatch(/plan\.draft\.checkouts/);
+});
+
+test('a checkout with no .git is warned about, and one that is the root or the home directory is a problem', async () => {
+  const bare = draftDir();
+  const warned = await draftingSection(
+    config({
+      agent: { kind: 'command', preset: 'claude-code' },
+      plan: { draft: { checkouts: { 'insurer/api': bare, 'insurer/ios': repoDir() } } },
+    }),
+  );
+  expect(warned.status).toBe('ok');
+  const text = warned.lines.join('\n');
+  expect(text).toContain(`Warning: Drafting: ${bare} (insurer/api) has no .git`);
+  expect(text.match(/has no \.git/g)).toHaveLength(1);
+
+  for (const path of ['/', homedir()]) {
+    const wide = await draftingSection(
+      config({
+        agent: { kind: 'command', preset: 'claude-code' },
+        plan: { draft: { checkouts: { 'insurer/api': path, 'insurer/ios': repoDir() } } },
+      }),
+    );
+    expect(wide.status).toBe('problem');
+    expect(wide.problems[0]?.message).toMatch(
+      /Drafting: the checkout for insurer\/api is (the whole filesystem|your home directory), not a repo/,
+    );
+  }
+});
+
+test('"read-only" is said only of the preset; a command written out is vouched for by whoever wrote the config', async () => {
+  const draft = { draft: { checkouts: { 'insurer/api': repoDir() } } };
+  const preset = (
+    await draftingSection(config({ agent: { kind: 'command', preset: 'claude-code' }, plan: draft }))
+  ).lines.join('\n');
+  expect(preset).toMatch(/the claude-code preset gives the agent three read-only tools/);
+  expect(preset).toMatch(/not proven/);
+  expect(preset).toMatch(/Prove it before you trust it/);
+  expect(preset).toMatch(/It was not run for this/);
+
+  const written = (
+    await draftingSection(
+      config({
+        agent: { kind: 'command', command: ['my-agent'], exploreCommand: ['my-agent', '{dirs}'] },
+        plan: draft,
+      }),
+    )
+  ).lines.join('\n');
+  expect(written).not.toMatch(/read-only/);
+  expect(written).toMatch(/whoever wrote the config vouches that it only reads/);
+  expect(written).toMatch(/It was not run for this/);
+});
+
+test('a time limit a browser may not wait for is said plainly, and so is a config that serve would refuse', async () => {
+  const dir = repoDir();
+  const long = await draftingSection(
+    config({
+      agent: { kind: 'command', preset: 'claude-code' },
+      plan: { draft: { checkouts: { 'insurer/api': dir }, timeoutSeconds: 900 } },
+    }),
+  );
+  expect(long.lines.join('\n')).toMatch(
+    /Note: plan\.draft\.timeoutSeconds is 900.*browser may give up.*about five minutes.*rangefinder plan draft/s,
+  );
+  const short = await draftingSection(
+    config({
+      agent: { kind: 'command', preset: 'claude-code' },
+      plan: { draft: { checkouts: { 'insurer/api': dir } } },
+    }),
+  );
+  expect(short.lines.join('\n')).not.toMatch(/browser may give up/);
+
+  const demo = await draftingSection(
+    config({
+      demo: true,
+      tracker: { kind: 'memory' },
+      agent: { kind: 'command', preset: 'claude-code' },
+      plan: { draft: { checkouts: { 'insurer/api': dir } } },
+    }),
+  );
+  expect(demo.status).toBe('problem');
+  expect(demo.problems[0]?.message).toMatch(/rangefinder serve will not start.*demo is on/is);
 });
