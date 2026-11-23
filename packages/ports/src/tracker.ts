@@ -5,6 +5,12 @@ import { MAX_NOTE_CHARS } from './tracker-writer.js';
 export interface SliceQuery {
   /** Exact match on the single routing field. Omitted means every team. */
   owningTeam?: string;
+  /**
+   * Which slices to keep when there are more than the tracker will return. `newest` (the default)
+   * keeps the most recently updated, as a board wants; `oldest` keeps the least recently updated, for
+   * a caller looking for forgotten work. A tracker that never cuts its list ignores this.
+   */
+  keep?: 'newest' | 'oldest';
 }
 
 export interface SliceList {
