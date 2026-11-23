@@ -189,6 +189,74 @@
   color: var(--muted, #586172);
 }
 
+/*
+ * Swim lanes: one row per feature across every column. The stage names sit once across the top, and
+ * the lanes below share their column widths, so a feature reads left to right.
+ */
+.board-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap, 8px);
+  min-width: calc(var(--board-columns, 4) * 210px + (var(--board-columns, 4) - 1) * 14px);
+}
+
+.board-lane-heads,
+.board-lane-cells {
+  display: grid;
+  grid-template-columns: repeat(var(--board-columns, 4), minmax(0, 1fr));
+  gap: var(--gap, 8px) 14px;
+}
+
+.board-lane-heads .board-column-head[data-limit="over"],
+.board-lane-heads .board-column-head[data-limit="at"] {
+  border-bottom-color: var(--warn, #7a4a00);
+}
+
+.board-lane {
+  border: 1px solid var(--border, #dde1e7);
+  border-radius: var(--radius, 6px);
+  background: var(--chip, #edf0f5);
+}
+
+.board-lane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 6px var(--gap, 8px);
+  min-width: 0;
+  /* When the board is scrolled sideways the lane still says which feature it is. */
+  position: sticky;
+  left: 0;
+  width: fit-content;
+  max-width: min(100%, 90vw);
+}
+
+.board-lane-head h3 {
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.board-lane-summary {
+  font-size: 12px;
+  color: var(--muted, #586172);
+}
+
+.board-lane-cells {
+  padding: 0 var(--gap, 8px) var(--gap, 8px);
+}
+
+.board-lane-cells[hidden] {
+  display: none;
+}
+
+.board-lane-cell {
+  min-width: 0;
+}
+
 .board-cards {
   display: flex;
   flex-direction: column;
