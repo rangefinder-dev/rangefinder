@@ -1,6 +1,6 @@
 import type { Modules } from '@rangefinder-dev/core/model';
 import { useEffect, useRef, useState } from 'react';
-import { Link, Route, Routes, useLocation } from 'react-router';
+import { Link, NavLink, Route, Routes, useLocation } from 'react-router';
 import { ApiError, api } from './api';
 import { BoardPage } from './BoardPage';
 import { ModulesContext } from './modules';
@@ -8,6 +8,7 @@ import { ReviewPage } from './ReviewPage';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
 import { TeamPicker, TeamProvider } from './team';
+import { ThemeControl } from './theme';
 
 function NotFoundPage() {
   return (
@@ -75,10 +76,14 @@ export function App() {
               Rangefinder
             </Link>
             <nav aria-label="Main" className="site-nav">
-              <Link to="/">Slices</Link>
-              {modules?.boardSummary && <Link to="/board">Walk the board</Link>}
+              {/* NavLink marks the page being shown with aria-current="page"; the stylesheet fills it in. */}
+              <NavLink to="/" end>
+                Slices
+              </NavLink>
+              {modules?.boardSummary && <NavLink to="/board">Walk the board</NavLink>}
             </nav>
             <TeamPicker />
+            <ThemeControl />
             {userName !== null && (
               <span className="user-name">
                 <span className="visually-hidden">Signed in as </span>

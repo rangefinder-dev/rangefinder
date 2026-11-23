@@ -43,6 +43,8 @@ docker run --rm ghcr.io/rangefinder-dev/rangefinder:main <command>    # from the
 
 Open the web app and choose your team from the **Team** menu in the header (or "All teams"); the choice is remembered. **Slices** lists everything not yet released, with how many of each slice's tasks are done for the team. If the page says "This view is incomplete", read why: usually a tracker status nobody has mapped to a stage, which hides the work in it. Fix the mapping; Rangefinder will not guess.
 
+The **Theme** menu beside it switches the app between light and dark. "System", the default, follows your device; a choice of "Light" or "Dark" is remembered in your browser and changes nothing for anyone else.
+
 The row of controls above the list is yours alone: what you choose is remembered in your browser and changes nothing for anyone else.
 
 - **Group by** Feature (the default), Stage or None. Each group is a section you can close and open by its heading, which gives the group's name and how many slices are in it; **Expand all** and **Collapse all** do the lot. Inside a group the slices run in stage order, then by key. Which groups you closed is remembered.

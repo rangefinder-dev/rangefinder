@@ -81,90 +81,99 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
         )}
       </dl>
 
-      <section>
-        <h2>Intent</h2>
-        <SliceIntent intent={slice.intent} blocks={slice.intentBlocks} />
-      </section>
+      {/*
+        Two columns on a wide screen, one on a narrow one: what the slice is for on the left, the
+        work on it on the right.
+      */}
+      <div className="slice-columns">
+        <div className="slice-column">
+          <section>
+            <h2>Intent</h2>
+            <SliceIntent intent={slice.intent} blocks={slice.intentBlocks} />
+          </section>
 
-      <section>
-        <h2>Examples</h2>
-        {slice.examples.length === 0 ? (
-          <p className="muted">No examples agreed yet</p>
-        ) : (
-          <ul className="examples">
-            {slice.examples.map((example) => (
-              <li key={example.id}>
-                <dl className="example">
-                  <dt>Given</dt>
-                  <dd>
-                    <LinkedText text={example.given} />
-                  </dd>
-                  <dt>When</dt>
-                  <dd>
-                    <LinkedText text={example.when} />
-                  </dd>
-                  <dt>Then</dt>
-                  <dd>
-                    <LinkedText text={example.then} />
-                  </dd>
-                </dl>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section>
-        <h2>Tasks</h2>
-        <Problems problems={problems} headingLevel={3} />
-        {tasks.length === 0 ? (
-          <p className="muted">No tasks yet</p>
-        ) : (
-          <TableRegion label="Tasks">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Task</th>
-                  <th scope="col">Title</th>
-                  <th scope="col">Stage</th>
-                  <th scope="col">Repo</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tasks.map((task) => (
-                  <tr key={task.key}>
-                    <td className="key">
-                      <TrackerLink url={task.url} name={task.key}>
-                        {task.key}
-                      </TrackerLink>
-                    </td>
-                    <td>
-                      <LinkedText text={task.title} />
-                      {task.blockers.length > 0 && (
-                        <Blockers
-                          blockers={task.blockers}
-                          label={`What is in the way of ${task.key}`}
-                          lead="Blocked by"
-                        />
-                      )}
-                    </td>
-                    <td>
-                      <StagePill stage={task.stage} />
-                    </td>
-                    <td>{task.repo ?? <span className="muted">None</span>}</td>
-                  </tr>
+          <section>
+            <h2>Examples</h2>
+            {slice.examples.length === 0 ? (
+              <p className="muted">No examples agreed yet</p>
+            ) : (
+              <ul className="examples">
+                {slice.examples.map((example) => (
+                  <li key={example.id}>
+                    <dl className="example">
+                      <dt>Given</dt>
+                      <dd>
+                        <LinkedText text={example.given} />
+                      </dd>
+                      <dt>When</dt>
+                      <dd>
+                        <LinkedText text={example.when} />
+                      </dd>
+                      <dt>Then</dt>
+                      <dd>
+                        <LinkedText text={example.then} />
+                      </dd>
+                    </dl>
+                  </li>
                 ))}
-              </tbody>
-            </table>
-          </TableRegion>
-        )}
-      </section>
+              </ul>
+            )}
+          </section>
 
-      <SlicePlan sliceKey={slice.key} />
+          <SliceGateLog sliceKey={slice.key} />
+        </div>
+        <div className="slice-column">
+          <section>
+            <h2>Tasks</h2>
+            <Problems problems={problems} headingLevel={3} />
+            {tasks.length === 0 ? (
+              <p className="muted">No tasks yet</p>
+            ) : (
+              <TableRegion label="Tasks">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Task</th>
+                      <th scope="col">Title</th>
+                      <th scope="col">Stage</th>
+                      <th scope="col">Repo</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tasks.map((task) => (
+                      <tr key={task.key}>
+                        <td className="key">
+                          <TrackerLink url={task.url} name={task.key}>
+                            {task.key}
+                          </TrackerLink>
+                        </td>
+                        <td>
+                          <LinkedText text={task.title} />
+                          {task.blockers.length > 0 && (
+                            <Blockers
+                              blockers={task.blockers}
+                              label={`What is in the way of ${task.key}`}
+                              lead="Blocked by"
+                            />
+                          )}
+                        </td>
+                        <td>
+                          <StagePill stage={task.stage} />
+                        </td>
+                        <td>{task.repo ?? <span className="muted">None</span>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableRegion>
+            )}
+          </section>
 
-      <SlicePullRequests sliceKey={slice.key} />
+          <SlicePullRequests sliceKey={slice.key} />
 
-      <SliceGateLog sliceKey={slice.key} />
+          <SlicePlan sliceKey={slice.key} />
+        </div>
+      </div>
     </article>
   );
 }

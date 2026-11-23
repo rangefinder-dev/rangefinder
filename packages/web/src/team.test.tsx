@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,7 +40,12 @@ describe('choosing a team', () => {
     start({ teams: ['claims', 'sales'], defaultTeam: 'sales' });
     const picker = await screen.findByRole('combobox', { name: 'Team' });
     expect(picker).toHaveValue('sales');
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['All teams', 'claims', 'sales']);
+    // The picker's own options: the header also holds the theme control, which has its own.
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['All teams', 'claims', 'sales']);
   });
 
   it('starts on "All teams" when there is no default', async () => {
