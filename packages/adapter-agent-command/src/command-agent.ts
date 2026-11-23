@@ -16,7 +16,29 @@ import {
 import type { CommandAgentConfig } from './config.js';
 import { resolveCommand } from './presets.js';
 
-const ALWAYS_PASSED = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'SystemRoot'];
+/**
+ * What every agent is given besides the variables the config names. None of it is a secret of
+ * Rangefinder's: it is who the agent runs as and where that person keeps things (a harness that
+ * stores its sign-in in the system keychain looks it up by user name), and how to reach the network
+ * from here (a sign-in is renewed over it, through the company's proxy and with its certificates).
+ * Without these, a harness that works when run by hand reports an expired sign-in when run from here.
+ */
+const WHO = ['USER', 'LOGNAME', 'USERNAME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'];
+const WHERE = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR'];
+/** A proxy's address can hold a password, so these values are also taken out of anything shown. */
+const PROXIES = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'https_proxy', 'http_proxy', 'all_proxy'];
+const NETWORK = [...PROXIES, 'NO_PROXY', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR'];
+const ALWAYS_PASSED = [
+  'PATH',
+  'HOME',
+  'LANG',
+  'LC_ALL',
+  'TMPDIR',
+  'SystemRoot',
+  ...WHO,
+  ...WHERE,
+  ...NETWORK,
+];
 const PLACEHOLDER = /\{(prompt|promptFile|workDir)\}/g;
 const MAX_REASON = 300;
 /**
@@ -51,7 +73,7 @@ export class CommandAgent implements AgentRuntime {
   constructor(config: CommandAgentConfig, env: Record<string, string | undefined> = process.env) {
     this.#config = config;
     this.#env = env;
-    this.#secrets = config.env
+    this.#secrets = [...config.env, ...PROXIES]
       .map((name) => env[name])
       .filter((value): value is string => value !== undefined && value.length >= MIN_SECRET_CHARS);
   }

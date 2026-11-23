@@ -352,3 +352,29 @@ test('a prompt too long for a preset says what someone using a preset can do', a
   expect(found.message).toContain('{promptFile}');
   expect(found.message).not.toContain('instead of {prompt}');
 });
+
+test('the agent is told who it runs as and how to reach the network, so a sign-in that works by hand works here', async () => {
+  // Found the hard way: a harness that keeps its sign-in in the system keychain looks it up by user
+  // name, and renews it over the network. Without these it reported an expired sign-in.
+  process.env.USER = 'someone';
+  process.env.HTTPS_PROXY = 'http://proxy.example:8080';
+  process.env.NODE_EXTRA_CA_CERTS = '/etc/ssl/company.pem';
+  const seen = JSON.parse(
+    (
+      await agent(
+        'console.log(JSON.stringify([process.env.USER,process.env.HTTPS_PROXY,process.env.NODE_EXTRA_CA_CERTS]))',
+      ).run({ prompt: '' })
+    ).text,
+  );
+  expect(seen).toEqual(['someone', 'http://proxy.example:8080', '/etc/ssl/company.pem']);
+});
+
+test('a proxy address that holds a password is taken out of anything the agent says', async () => {
+  process.env.HTTPS_PROXY = 'http://user:hunter2hunter2@proxy.example:8080';
+  const fail = "console.error('could not reach '+process.env.HTTPS_PROXY);process.exit(1)";
+  const error = await agent(fail)
+    .run({ prompt: 'x' })
+    .catch((e: unknown) => e);
+  expect(String((error as Error).cause)).not.toContain('hunter2');
+  delete process.env.HTTPS_PROXY;
+});
