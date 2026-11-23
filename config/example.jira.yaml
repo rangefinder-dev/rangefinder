@@ -44,7 +44,8 @@ tracker:
   # blockedStage: in-build
   owningTeamField: customfield_10001
   # The order of the Upstream board is Jira Software's rank (docs/jira.md, "Rank"). The rank field
-  # is looked for once at start-up; name it here to skip the search, or when the site has several.
+  # is looked for once, when the first list of slices is read (not at start-up); name it here to
+  # skip the search, or when the site has several.
   # The id below is a placeholder: yours differs.
   # rankField: customfield_NNNNN
   repoLabelPrefix: "repo:"

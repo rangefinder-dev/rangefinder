@@ -274,8 +274,6 @@ function trackerProblemFix(problem: TrackerProblem): string {
       return 'Only the query for released slices failed: the work in flight was read with the same credentials, scope and status names, so those are not the cause. The cause is given above; if it is an outage, run the check again. If Jira refused the query, see docs/jira.md, "Recently released slices", and report it with the cause. Until then the boards show work in flight without what was released lately.';
     case 'too_many_tasks':
       return 'Some tasks were left out because there are too many; fewer slices in flight would bring them back.';
-    case 'rank_unavailable':
-      return RANK_FIX;
     default:
       return 'See docs/jira.md, "How things are read".';
   }
@@ -364,7 +362,9 @@ const RANK_FIX =
 /**
  * Whether the tracker's order of priority was read, in one line. No rank is not a failure: nothing
  * is hidden by it, and a site that keeps no rank has nothing to fix. The Upstream board is then in
- * key order, and the line says why and what to set where there is something to set.
+ * key order, and the line says why and what to set where there is something to set. This line is
+ * all the check says of rank: the tracker's own `rank_unavailable` line never reaches it, because
+ * the list of slices it reads is one that claims no order of priority.
  */
 function rankLine(source: RankSource | null, slices: readonly { rank: string | null }[]): string {
   const ranked = slices.some((slice) => slice.rank !== null);
@@ -381,6 +381,10 @@ function rankLine(source: RankSource | null, slices: readonly { rank: string | n
         ? `none of the ${slices.length} slices read holds a rank in ${shown(source.from)}`
         : null;
   if (why === null) return `Rank: read from ${shown(source.from ?? '')}.`;
+  // The tracker is reordering its own ranks, or they cannot be compared: nothing here is to be set.
+  if (source.from === null && source.settable === false) {
+    return `Rank: not available: ${why}. No setting changes this: run the check again later, and see docs/jira.md, "Rank".`;
+  }
   return `Rank: not available: ${why}. The Upstream board is in key order until it is. ${RANK_FIX}`;
 }
 

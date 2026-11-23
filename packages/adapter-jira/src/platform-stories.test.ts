@@ -59,8 +59,8 @@ const story = (
     updated: '2026-11-20T10:00:00.000+1100',
     labels: [],
     description: null,
-    // Jira Software ranks every issue. Any token will do here: the order is not what these tests are about.
-    [RANK_FIELD]: `0|r${key}:`,
+    // Jira Software ranks every issue. Any rank will do here: the order is not what these tests are about.
+    [RANK_FIELD]: `0|r${key.replace(/\D/g, '').padStart(5, '0')}:`,
     ...extra,
   },
 });

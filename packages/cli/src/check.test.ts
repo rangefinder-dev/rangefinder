@@ -1497,6 +1497,29 @@ test('a rank field that holds a rank on no slice read is said too', async () => 
   expect(lines[0]).toContain('tracker.rankField');
 });
 
+test('where no setting would bring the rank back, none is named', async () => {
+  const why = 'Jira is rebalancing its ranks, so the board is in key order for now';
+  const { found, lines } = await rankLines(rankedTracker({ from: null, why, settable: false }, () => null));
+  expect(lines).toEqual([
+    `Rank: not available: ${why}. No setting changes this: run the check again later, and see docs/jira.md, "Rank".`,
+  ]);
+  expect(found.status).toBe('ok');
+});
+
+test('the line the tracker adds to its list about rank is not reported as a problem as well', async () => {
+  const tracker = rankedTracker({ from: null, why: 'Jira lists no rank field on this site' }, () => null);
+  const listSlices = tracker.listSlices.bind(tracker);
+  tracker.listSlices = async (query) => {
+    const list = await listSlices(query);
+    const said = { code: 'rank_unavailable' as const, message: "The tracker's rank is not available." };
+    return { ...list, problems: [...list.problems, said] };
+  };
+  const { found, lines } = await rankLines(tracker);
+  expect(lines).toHaveLength(1);
+  expect(found.problems).toEqual([]);
+  expect(found.status).toBe('ok');
+});
+
 test('a tracker that does not say where its rank comes from is taken at its slices', async () => {
   expect((await rankLines(rankedTracker(undefined, () => '0|a:'))).lines).toEqual([
     'Rank: read from the tracker.',

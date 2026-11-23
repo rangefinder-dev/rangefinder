@@ -59,8 +59,12 @@ export const TrackerNoteSchema = z.strictObject({
 });
 export type TrackerNote = z.infer<typeof TrackerNoteSchema>;
 
-/** Where the rank on slices is read from (a field's id, or a few words), or why there is none. */
-export type RankSource = { from: string } | { from: null; why: string };
+/**
+ * Where the rank on slices is read from (a field's id, or a few words), or why the slices last
+ * listed carry none. `settable: false` says that no setting would change it (the tracker is
+ * reordering its own ranks, say), so a check names none.
+ */
+export type RankSource = { from: string } | { from: null; why: string; settable?: false };
 
 /**
  * The system of record for features, slices and tasks (Jira, Trello, ...).

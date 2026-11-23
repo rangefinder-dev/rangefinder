@@ -54,8 +54,8 @@ const story = (key: string, status: string, extra: Record<string, unknown> = {})
     status: { name: status },
     updated: '2026-11-20T10:00:00.000+1100',
     labels: [],
-    // Jira Software ranks every issue. Any token will do here: the order is not what these tests are about.
-    [RANK_FIELD]: `0|r${key}:`,
+    // Jira Software ranks every issue. Any rank will do here: the order is not what these tests are about.
+    [RANK_FIELD]: `0|r${key.replace(/\D/g, '').padStart(5, '0')}:`,
     ...extra,
   },
 });
@@ -71,9 +71,14 @@ const subtask = (key: string, parent: string, status: string): JiraIssue => ({
 });
 
 // The same behaviour as the in-memory tracker, through Jira's API shape and with paging forced.
+// The rank field is not named here: every tracker of this suite finds it in the fields list, as a
+// site set up from the example config does.
 trackerContract(
-  'JiraTracker (fake Jira, page size 2)',
-  async (given) => new JiraTracker(config(), credentials, { fetch: fakeJira(given, { pageSize: 2 }).fetch }),
+  'JiraTracker (fake Jira, page size 2, the rank field found)',
+  async (given) =>
+    new JiraTracker(config({ rankField: null }), credentials, {
+      fetch: fakeJira(given, { pageSize: 2 }).fetch,
+    }),
   seed(),
 );
 

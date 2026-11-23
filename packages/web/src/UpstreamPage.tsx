@@ -113,24 +113,28 @@ const byRankThenKey = (a: UpstreamCard, b: UpstreamCard): number =>
 const byKey = (a: UpstreamCard, b: UpstreamCard): number => compareKeys(a.key, b.key);
 
 /**
- * How high a feature stands: the best rank among its slices that have not gone out. What is
- * released is done, however high it once ranked, so it says nothing about what comes next. Null
- * when no slice in flight has a rank.
+ * How high a feature stands: the best rank among its slices that have not gone out and are in a
+ * column on the page. What is released is done, however high it once ranked, so it says nothing
+ * about what comes next; and a slice in a hidden column lifts no feature, or a row would stand
+ * first for a reason nobody can see. Null when no such slice has a rank.
  */
-function bestRankInFlight(cards: readonly UpstreamCard[]): string | null {
+function bestRankInFlight(
+  cards: readonly UpstreamCard[],
+  onPage: (card: UpstreamCard) => boolean,
+): string | null {
   let best: string | null = null;
   for (const card of cards) {
-    if (card.stage !== 'released' && compareRank(card.rank, best) < 0) best = card.rank;
+    if (card.stage !== 'released' && onPage(card) && compareRank(card.rank, best) < 0) best = card.rank;
   }
   return best;
 }
 
 /**
  * One row per feature; slices with no feature share a last row. By rank, the features are in the
- * order of their best slice in flight, those with none after them; in key order otherwise, and
- * between features that rank the same.
+ * order of their best slice in flight in the columns shown (`onPage`, null for key order), those
+ * with none after them; in key order otherwise, and between features that rank the same.
  */
-function rowsOf(cards: readonly UpstreamCard[], byRank: boolean): Row[] {
+function rowsOf(cards: readonly UpstreamCard[], onPage: ((card: UpstreamCard) => boolean) | null): Row[] {
   const rows = new Map<string, Row>();
   const none: Row = { key: '', name: 'No feature', feature: null, cards: [] };
   for (const card of cards) {
@@ -149,7 +153,7 @@ function rowsOf(cards: readonly UpstreamCard[], byRank: boolean): Row[] {
     rows.set(card.featureKey, row);
   }
   const ordered = [...rows.entries()]
-    .map(([key, row]) => ({ key, row, best: byRank ? bestRankInFlight(row.cards) : null }))
+    .map(([key, row]) => ({ key, row, best: onPage ? bestRankInFlight(row.cards, onPage) : null }))
     .sort((a, b) => compareRank(a.best, b.best) || compareKeys(a.key, b.key))
     .map(({ row }) => row);
   return none.cards.length > 0 ? [...ordered, none] : ordered;
@@ -366,7 +370,10 @@ function Board({ board }: { board: UpstreamResponse }) {
     (filtered ? onPage.filter((card) => matches(card, needle)) : onPage).map((c) => c.key),
   );
   const isShown = (card: UpstreamCard) => shown.has(card.key);
-  const allRows = rowsOf(board.cards, byRank);
+  const inColumnShown = (card: UpstreamCard) => columns.some((column) => column.id === columnOf(card.stage));
+  const allRows = rowsOf(board.cards, byRank ? inColumnShown : null);
+  // Of the slices drawn: those are the ones a reader sees placed after the ranked ones.
+  const unranked = byRank ? board.cards.filter((card) => isShown(card) && card.rank === null).length : 0;
   // Under a filter, rows with nothing matching are left out. With none, every feature keeps its row,
   // even one whose slices are all in hidden columns: its summary still says what it holds.
   const rows = filtered ? allRows.filter((row) => row.cards.some(isShown)) : allRows;
@@ -469,10 +476,17 @@ function Board({ board }: { board: UpstreamResponse }) {
           </span>
         )}
       </div>
-      {/* Always said, in words: a board that looks ordered must not be read as a priority it is not. */}
-      <p className="upstream-order">
+      {/* Always said, in words: a board that looks ordered must not be read as a priority it is not.
+          A status, so that a change of order is announced to someone who cannot see the rows move. */}
+      <p className="upstream-order" role="status">
         {byRank
-          ? "In the tracker's rank order"
+          ? `In the tracker's rank order${
+              unranked === 0
+                ? ''
+                : unranked === 1
+                  ? '. 1 slice has no rank and comes last'
+                  : `. ${unranked} slices have no rank and come last`
+            }`
           : ranked
             ? 'In key order'
             : 'In key order: the tracker gave no rank'}
@@ -515,7 +529,7 @@ function Board({ board }: { board: UpstreamResponse }) {
       <p className="board-note">
         Read-only: a chip opens the slice here, and nothing on this page moves a ticket.{' '}
         {byRank
-          ? 'Features are in the order of their highest-ranked slice that is not yet released, and the slices in a cell are in rank order, any with no rank last.'
+          ? 'Features are in the order of their highest-ranked slice that is not yet released and is in a column that is shown, and the slices in a cell are in rank order, any with no rank last.'
           : `Features and the slices in a cell are in key order, which is not an order of priority${ranked ? '' : ': the tracker gave no rank'}.`}{' '}
         A slice is called not updated after {plural(board.staleAfterDays, 'day')} without a change in the
         tracker.

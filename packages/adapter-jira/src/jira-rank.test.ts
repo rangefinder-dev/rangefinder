@@ -1,4 +1,5 @@
 import { sampleData } from '@rangefinder-dev/adapter-memory';
+import { compareRank } from '@rangefinder-dev/core';
 import { describe, expect, test } from 'vitest';
 import { JiraTrackerConfigSchema } from './config.js';
 import { JiraTracker } from './jira-tracker.js';
@@ -32,11 +33,18 @@ const seed = () => singleProjectSeed(sampleData());
 const NOW = Date.parse('2026-11-23T00:00:00.000Z');
 
 function make(options: FakeJiraOptions = {}, overrides: Record<string, unknown> = {}, given = seed()) {
-  const jira = fakeJira(given, { now: () => NOW, ...options });
-  const tracker = new JiraTracker(config(overrides), credentials, { fetch: jira.fetch, now: () => NOW });
+  const clock = { now: NOW };
+  const jira = fakeJira(given, { now: () => clock.now, ...options });
+  /** What a test puts here is run on each request before Jira answers it. */
+  const hooks: { before: ((path: string) => Promise<void>) | null } = { before: null };
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    await hooks.before?.(new URL(String(input)).pathname);
+    return jira.fetch(input, init);
+  }) as typeof globalThis.fetch;
+  const tracker = new JiraTracker(config(overrides), credentials, { fetch, now: () => clock.now });
   const fieldLists = () => jira.calls.filter((call) => call.path === '/rest/api/3/field');
   const searches = () => jira.calls.filter((call) => call.path === '/rest/api/3/search/jql');
-  return { jira, tracker, fieldLists, searches };
+  return { jira, tracker, fieldLists, searches, clock, hooks };
 }
 const ranksOf = (list: { slices: Array<{ key: string; rank: string | null }> }) =>
   Object.fromEntries(list.slices.map((slice) => [slice.key, slice.rank]));
@@ -170,15 +178,28 @@ describe('reading rank', () => {
       story('CLAIM-903', 'Two lines', 'In Dev', { [RANK_FIELD]: '0|a:\n0|b:' }),
       story('CLAIM-904', 'Nothing', 'In Dev', { [RANK_FIELD]: null }),
       story('CLAIM-905', 'Not there', 'In Dev'),
-      story('CLAIM-906', 'A rank', 'In Dev', { [RANK_FIELD]: '0|zzz:' }),
+      story('CLAIM-907', 'Words', 'In Dev', { [RANK_FIELD]: 'High' }),
+      story('CLAIM-908', 'A bucket Jira has none of', 'In Dev', { [RANK_FIELD]: '3|i0007b:' }),
+      story('CLAIM-909', 'Upper case', 'In Dev', { [RANK_FIELD]: '0|I0007B:' }),
+      story('CLAIM-906', 'A rank', 'In Dev', { [RANK_FIELD]: '0|zzzzzz:' }),
     ];
     const { tracker } = make({ extraIssues: odd });
     const list = await tracker.listSlices({});
     const ranks = ranksOf(list);
-    for (const key of ['CLAIM-900', 'CLAIM-901', 'CLAIM-902', 'CLAIM-903', 'CLAIM-904', 'CLAIM-905']) {
+    for (const key of [
+      'CLAIM-900',
+      'CLAIM-901',
+      'CLAIM-902',
+      'CLAIM-903',
+      'CLAIM-904',
+      'CLAIM-905',
+      'CLAIM-907',
+      'CLAIM-908',
+      'CLAIM-909',
+    ]) {
       expect(ranks[key]).toBeNull();
     }
-    expect(ranks['CLAIM-906']).toBe('0|zzz:');
+    expect(ranks['CLAIM-906']).toBe('0|zzzzzz:');
     expect(rankProblems(list)).toEqual([]);
   });
 });
@@ -223,6 +244,8 @@ describe('when rank cannot be had', () => {
   });
 
   test.each([
+    // A 400 is the one answer whose own words the adapter repeats elsewhere. Never here.
+    [400, 'the list of fields could not be read (Jira answered 400)'],
     [403, 'the list of fields could not be read (Jira answered 403)'],
     [500, 'the list of fields could not be read (Jira answered 500)'],
     [
@@ -248,11 +271,67 @@ describe('when rank cannot be had', () => {
     expect(made.fieldLists()).toHaveLength(1);
   });
 
-  test('an answer that is no list of fields is the same', async () => {
-    const { list } = await unranked({ fieldList: { message: 'a secret thing' } });
+  test('an answer that is no list of fields is the same, and is asked for again after a minute', async () => {
+    const { list, tracker, fieldLists, clock } = await unranked({ fieldList: { message: 'a secret thing' } });
     expect(list.slices.length).toBeGreaterThan(0);
     expect(rankProblems(list)[0]?.message).toContain('in a shape this adapter does not understand');
     expect(JSON.stringify(list.problems)).not.toContain('secret');
+    await tracker.listSlices({});
+    expect(fieldLists()).toHaveLength(1);
+    clock.now += 60_000;
+    await tracker.listSlices({});
+    expect(fieldLists()).toHaveLength(2);
+  });
+
+  test('"no rank field" is held for good: the site is not asked again however long it runs', async () => {
+    const { tracker, fieldLists, clock } = await unranked({ fieldList: [] });
+    clock.now += 3_600_000;
+    await tracker.listSlices({});
+    expect(fieldLists()).toHaveLength(1);
+  });
+
+  test('a field found while a list is being read does not rank half of it', async () => {
+    const made = make();
+    made.jira.failNext(500);
+    let searches = 0;
+    made.hooks.before = async (path) => {
+      if (path !== '/rest/api/3/search/jql') return;
+      searches += 1;
+      if (searches !== 1) return;
+      // While the work in flight is being read, the minute passes and someone else finds the field.
+      made.clock.now += 60_000;
+      expect(await made.tracker.rankSource()).toEqual({ from: RANK_FIELD });
+    };
+    const list = await made.tracker.listSlices({ released: { withinDays: 30 } });
+    expect(list.slices.some((slice) => slice.stage === 'released')).toBe(true);
+    expect(list.slices.every((slice) => slice.rank === null)).toBe(true);
+    expect(rankProblems(list)).toHaveLength(1);
+    for (const call of made.searches()) expect(call.body.fields).not.toContain(RANK_FIELD);
+    // The next list is read with the field, whole.
+    const next = await made.tracker.listSlices({ released: { withinDays: 30 } });
+    expect(next.slices.every((slice) => slice.rank !== null)).toBe(true);
+    expect(rankProblems(next)).toEqual([]);
+  });
+
+  test('a field that holds something other than ranks is said, and the setting is named', async () => {
+    const words: JiraIssue[] = [
+      story('CLAIM-900', 'One', 'In Dev', { customfield_404: 'High' }),
+      story('CLAIM-901', 'Two', 'In Dev', { customfield_404: { value: 'Low' } }),
+    ];
+    const { list, tracker } = await unranked({ extraIssues: words }, { rankField: 'customfield_404' });
+    expect(list.slices.every((slice) => slice.rank === null)).toBe(true);
+    expect(rankProblems(list)).toEqual([
+      {
+        code: 'rank_unavailable',
+        message:
+          "The tracker's rank is not available: the field customfield_404 does not hold ranks (what it holds does not look like one): tracker.rankField must name the field Jira Software ranks its boards in. Slices are shown without an order of priority.",
+      },
+    ]);
+    expect(JSON.stringify(list.problems)).not.toContain('High');
+    expect(await tracker.rankSource()).toMatchObject({
+      from: null,
+      why: expect.stringContaining('tracker.rankField'),
+    });
   });
 
   test('a configured field that holds no rank on any slice is said, once', async () => {
@@ -271,6 +350,84 @@ describe('when rank cannot be had', () => {
     const { tracker } = make({ fieldList: [] });
     const wanted = seed().slices[0];
     expect(await tracker.getSlice(wanted?.key ?? '')).toMatchObject({ key: wanted?.key, rank: null });
+  });
+});
+
+describe('when Jira is rebalancing its ranks', () => {
+  const REBALANCING = {
+    code: 'rank_unavailable',
+    message:
+      "The tracker's rank is not available: Jira is rebalancing its ranks, so the board is in key order for now.",
+  };
+  const moved = (key: string, status: string) =>
+    story(key, 'Already in the next bucket', status, { [RANK_FIELD]: '1|i0000b:' });
+
+  test.each([
+    ['in flight', 'In Dev'],
+    ['released', 'Released'],
+  ])(
+    'ranks in two buckets (the other one %s): every slice loses its rank, and one line says why',
+    async (_, status) => {
+      const { tracker } = make({ extraIssues: [moved('CLAIM-900', status)] });
+      const list = await tracker.listSlices({ released: { withinDays: 30 } });
+      expect(list.slices.map((slice) => slice.key)).toContain('CLAIM-900');
+      expect(list.slices.every((slice) => slice.rank === null)).toBe(true);
+      expect(rankProblems(list)).toEqual([REBALANCING]);
+      // A slice opened by its key says the same as the list it was opened from, whichever bucket it is in.
+      expect((await tracker.getSlice('CLAIM-900'))?.rank).toBeNull();
+      expect((await tracker.getSlice(seed().slices[0]?.key ?? ''))?.rank).toBeNull();
+      expect(await tracker.rankSource()).toEqual({
+        from: null,
+        why: 'Jira is rebalancing its ranks, so the board is in key order for now',
+        settable: false,
+      });
+    },
+  );
+
+  test('once every rank is in one bucket again, the order is back', async () => {
+    const { tracker, jira } = make({ extraIssues: [moved('CLAIM-900', 'In Dev')] });
+    expect(rankProblems(await tracker.listSlices({}))).toEqual([REBALANCING]);
+    const issue = jira.issue('CLAIM-900');
+    if (issue) issue.fields[RANK_FIELD] = '0|i0000b:';
+    const list = await tracker.listSlices({});
+    expect(rankProblems(list)).toEqual([]);
+    expect(list.slices.every((slice) => slice.rank !== null)).toBe(true);
+    expect((await tracker.getSlice('CLAIM-900'))?.rank).toBe('0|i0000b:');
+    expect(await tracker.rankSource()).toEqual({ from: RANK_FIELD });
+  });
+
+  test('a list that does not hold the other bucket is still ranked', async () => {
+    const { tracker } = make({ extraIssues: [moved('CLAIM-900', 'Released')] });
+    const list = await tracker.listSlices({});
+    expect(rankProblems(list)).toEqual([]);
+    expect(list.slices.every((slice) => slice.rank !== null)).toBe(true);
+  });
+
+  test('ranks with a sub-rank are ranks, and sort after the rank they extend', async () => {
+    const first = seed().slices.find((slice) => slice.stage === 'in-build');
+    const extra = story('CLAIM-900', 'Dropped between two others', 'In Dev', {
+      [RANK_FIELD]: `${first?.rank}i`,
+    });
+    const { tracker } = make({ extraIssues: [extra] });
+    const list = await tracker.listSlices({});
+    expect(rankProblems(list)).toEqual([]);
+    expect(ranksOf(list)['CLAIM-900']).toBe(`${first?.rank}i`);
+    const byRank = [...list.slices].sort((a, b) => compareRank(a.rank, b.rank)).map((slice) => slice.key);
+    expect(byRank[byRank.indexOf(first?.key ?? '') + 1]).toBe('CLAIM-900');
+  });
+
+  test('ranks whose rank part differs in length are not compared: key order, with the reason', async () => {
+    const { tracker } = make({
+      extraIssues: [story('CLAIM-900', 'Short', 'In Dev', { [RANK_FIELD]: '0|i:' })],
+    });
+    const list = await tracker.listSlices({});
+    expect(list.slices.every((slice) => slice.rank === null)).toBe(true);
+    expect(rankProblems(list)).toEqual([
+      {
+        code: 'rank_unavailable',
+        message: `The tracker's rank is not available: the ranks in the field ${RANK_FIELD} are not all of one length, so they cannot be compared as text and the board is in key order.`,
+      },
+    ]);
   });
 });
 
@@ -337,6 +494,50 @@ describe('platform stories shown as one slice', () => {
       ]);
     }
     for (const call of byKey) expect(call.body.fields).not.toContain(RANK_FIELD);
+  });
+
+  test('a slice with a story already released takes the rank of the stories still to go out', async () => {
+    const half: JiraIssue[] = [
+      story('CLAIM-21', '[iOS] Half out', 'Released', rank('0|h0001:')),
+      story('CLAIM-22', '[And] Half out', 'In Dev', rank('0|i0009:')),
+      story('CLAIM-23', '[iOS] Out, and the rest has no rank', 'Released', rank('0|h0002:')),
+      story('CLAIM-24', '[And] Out, and the rest has no rank', 'Backlog'),
+    ];
+    const { tracker } = grouped({ extraIssues: [...stories, ...half] });
+    const list = await tracker.listSlices({ released: { withinDays: 30 } });
+    // Not 0|h0001:, which is where the released story stood: that would put work still to do above everything.
+    expect(ranksOf(list)).toMatchObject({ 'CLAIM-21': '0|i0009:', 'CLAIM-23': null, 'CLAIM-16': '0|i0000:' });
+    expect(rankProblems(list)).toEqual([]);
+    expect((await tracker.getSlice('CLAIM-21'))?.rank).toBe('0|i0009:');
+    expect((await tracker.getSlice('CLAIM-22'))?.rank).toBe('0|i0009:');
+  });
+
+  test('stories in two buckets: Jira is rebalancing, and no slice has a rank, in the list or by key', async () => {
+    const moved = story('CLAIM-22', '[And] Photo of the receipt, again', 'In Dev', rank('1|i0002:'));
+    const { tracker } = grouped({ extraIssues: [...stories, moved] });
+    const list = await tracker.listSlices({});
+    expect(list.slices.length).toBeGreaterThan(1);
+    expect(list.slices.every((slice) => slice.rank === null)).toBe(true);
+    expect(rankProblems(list)).toEqual([
+      {
+        code: 'rank_unavailable',
+        message:
+          "The tracker's rank is not available: Jira is rebalancing its ranks, so the board is in key order for now.",
+      },
+    ]);
+    expect((await tracker.getSlice('CLAIM-12'))?.rank).toBeNull();
+    expect((await tracker.getSlice('CLAIM-13'))?.rank).toBeNull();
+  });
+
+  test('a released story of a slice in flight, in the other bucket, is rebalancing too', async () => {
+    const half: JiraIssue[] = [
+      story('CLAIM-21', '[iOS] Half out', 'Released', rank('1|h0001:')),
+      story('CLAIM-22', '[And] Half out', 'In Dev', rank('0|i0009:')),
+    ];
+    const { tracker } = grouped({ extraIssues: [...stories, ...half] });
+    const list = await tracker.listSlices({});
+    expect(list.slices.every((slice) => slice.rank === null)).toBe(true);
+    expect(rankProblems(list)).toHaveLength(1);
   });
 
   test('the slice opened by key carries the same rank as in the list', async () => {
