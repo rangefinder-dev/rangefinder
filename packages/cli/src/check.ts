@@ -32,6 +32,7 @@ import {
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
 import { listSliceSummaries, resolveCheckout } from '@rangefinder-dev/server';
+import { describeSettings, type SettingsCheck } from './check-settings.js';
 
 /**
  * "Is my setup working?", answered one integration at a time.
@@ -42,7 +43,14 @@ import { listSliceSummaries, resolveCheckout } from '@rangefinder-dev/server';
  */
 
 export type CheckStatus = 'ok' | 'problem' | 'not configured';
-export type CheckSectionName = 'config' | 'tracker' | 'source-control' | 'agent' | 'notifier' | 'identity';
+export type CheckSectionName =
+  | 'config'
+  | 'tracker'
+  | 'source-control'
+  | 'agent'
+  | 'notifier'
+  | 'identity'
+  | 'settings';
 
 export interface CheckProblem {
   /** What went wrong, in words, with the adapter's own short cause where there is one. */
@@ -107,6 +115,12 @@ export interface CheckParts {
   sourceControl(): SourceControl | null;
   agent(): AgentRuntime | null;
   notifier(): Notifier | null;
+  /**
+   * What the store holds, read without changing it. `config` above is the config in use (the
+   * file's with what was changed in the app); this is told the file's own. Left out, the store
+   * named by `config` is described with no key to hand.
+   */
+  settings?(): SettingsCheck;
   /** How long one section's calls may take in all. The adapters' own timeouts apply to each call as well. */
   sectionTimeoutMs?: number;
   /** Send the agent one small prompt. Off unless asked for: it costs money and time. */
@@ -143,6 +157,7 @@ const TITLES: Record<CheckSectionName, string> = {
   agent: 'Agent',
   notifier: 'Notifier',
   identity: 'Identity',
+  settings: 'Settings and store',
 };
 
 class GaveUp extends Error {}
@@ -1336,6 +1351,11 @@ function checkIdentity({ config }: CheckParts): CheckSection {
   return section('identity', lines, []);
 }
 
+function checkSettings(parts: CheckParts): CheckSection {
+  const found = parts.settings ? parts.settings() : describeSettings(parts.config, {});
+  return section('settings', found.lines, found.problems, found.configured);
+}
+
 /** A section that failed in a way nobody planned for is still a section, so the others are still read. */
 async function guarded(
   name: CheckSectionName,
@@ -1360,6 +1380,7 @@ export async function checkSetup(parts: CheckParts): Promise<CheckReport> {
     guarded('agent', () => checkAgent(parts)),
     guarded('notifier', () => checkNotifier(parts)),
     guarded('identity', () => checkIdentity(parts)),
+    guarded('settings', () => checkSettings(parts)),
   ]);
   return { ok: sections.every((s) => s.status !== 'problem'), sections };
 }

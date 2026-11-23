@@ -102,6 +102,7 @@ test('a working setup is ok in every configured section, in a fixed order', asyn
     'agent',
     'notifier',
     'identity',
+    'settings',
   ]);
   expect(report.sections.map((s) => s.status)).toEqual([
     'ok',
@@ -110,6 +111,7 @@ test('a working setup is ok in every configured section, in a fixed order', asyn
     'not configured',
     'not configured',
     'ok',
+    'not configured',
   ]);
   expect(report.ok).toBe(true);
 });

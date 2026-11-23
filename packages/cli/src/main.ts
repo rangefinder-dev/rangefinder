@@ -5,8 +5,11 @@ import {
   ConfigError,
   chooseTeam,
   compose,
+  composeLive,
+  effectiveConfig,
   loadConfig as loadConfigFile,
   loadConfigText,
+  openConfiguredStore,
   type RangefinderConfig,
 } from '@rangefinder-dev/compose';
 import type { SlicesResponse } from '@rangefinder-dev/core';
@@ -19,6 +22,7 @@ import {
   StartupError,
   startServer,
 } from '@rangefinder-dev/server';
+import { newKey } from '@rangefinder-dev/store';
 import { auditCommand } from './audit-command.js';
 import {
   type CheckParts,
@@ -28,6 +32,7 @@ import {
   formatCheck,
   withoutSecrets,
 } from './check.js';
+import { describeSettings, exportSettings } from './check-settings.js';
 import {
   contextCommand,
   InputError,
@@ -56,6 +61,10 @@ Commands:
   review <owner/name#N>        Review a pull request. Advises; --publish leaves comments, nothing more
   board                        Print the walk-the-board summary; --send posts it to the team's chat
   audit                        Point out tickets that may not need to be open. Reads only; changes nothing
+  settings export              Print the settings that can be changed in the app, as in use now, as YAML
+                               that could be pasted into the config file. Never a secret
+  store new-key                Print a fresh key for the store (docs/settings.md). Keep it somewhere safe:
+                               without it the secrets in the store cannot be read
   serve                        Start the web app and API
 
 Options:
@@ -123,10 +132,26 @@ export async function run(argv: string[], io: Io): Promise<number> {
       inline !== undefined && path === `$${CONFIG_TEXT_ENV}`
         ? loadConfigText(inline, `The config in ${CONFIG_TEXT_ENV}`)
         : loadConfigFile(path);
+    // A command reads the settings as the server would serve them: the file's, with what was
+    // changed in the app. The store is only read, so no key is needed and nothing is made; one
+    // that cannot be read stops the command, as it stops the server.
+    const liveFor = (config: RangefinderConfig) => composeLive(config, io.env, { mode: 'read' });
     const demoDeps = () => {
       if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
-      return compose(loadConfig(given ?? DEMO_CONFIG), io.env);
+      return liveFor(loadConfig(given ?? DEMO_CONFIG)).deps();
     };
+
+    if (command === 'store') {
+      // Needs no config: the key is made before there is a store to configure.
+      if (rest.length !== 1 || rest[0] !== 'new-key') return usage('store has one sub-command: new-key.');
+      io.out(newKey());
+      return EXIT.ok;
+    }
+    if (command === 'settings') {
+      if (rest.length !== 1 || rest[0] !== 'export') return usage('settings has one sub-command: export.');
+      if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
+      return emit(exportSettings(liveFor(loadConfig(given ?? DEMO_CONFIG)).settings()));
+    }
 
     if (command === 'context') {
       const [sliceKey, ...extra] = rest;
@@ -177,7 +202,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
       try {
         const config = loadConfig(path);
         report = withoutSecrets(
-          await checkSetup({ ...checkParts(config, path, io.env), testAgent: values.agent }),
+          await checkSetup({
+            ...checkParts(inUse(config, io.env), path, io.env),
+            // Told the file's own config: it works out for itself what the store changes, and why not.
+            settings: () => describeSettings(config, io.env),
+            testAgent: values.agent,
+          }),
           secretsOf(config, io.env),
         );
       } catch (error) {
@@ -276,6 +306,25 @@ export async function run(argv: string[], io: Io): Promise<number> {
 }
 
 /**
+ * The config the server would serve with: the file's, with what was changed in the app. A store
+ * that cannot be read is the settings section's to report, so here it simply changes nothing and
+ * every other section is still checked.
+ */
+function inUse(config: RangefinderConfig, env: Io['env']): RangefinderConfig {
+  try {
+    const store = openConfiguredStore(config, env, { mode: 'read' });
+    if (!store) return config;
+    try {
+      return effectiveConfig(config, store.settings.all()).config;
+    } finally {
+      store.close();
+    }
+  } catch {
+    return config;
+  }
+}
+
+/**
  * Each integration built on its own, with the others left out, so that a secret missing for one
  * does not stop the rest from being tried.
  */
@@ -307,6 +356,8 @@ function secretsOf(config: RangefinderConfig, env: Io['env']): string[] {
   }
   if (config.notifier.kind !== 'none') names.push(config.notifier.urlEnv);
   if (config.agent.kind === 'api') names.push(config.agent.apiKeyEnv);
+  // The store's key is never printed by anything; this is the second lock, as for the others.
+  if (config.store) names.push(config.store.keyEnv);
   const values = names.flatMap((name) => (env[name] ? [env[name].trim()] : []));
   // What a harness is allowed to see is often its key, and a harness may print what it was given.
   // Short values (a region, a flag) are left alone: removing them would only spoil the words.
