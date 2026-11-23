@@ -54,7 +54,7 @@ The web app keeps what it has read from the server in memory, for that browser t
 - **Refresh** in the header reads everything on the page again; what is shown stays in view until the new answer arrives.
 - What is held is dropped when it is five minutes old, when anything is written from that tab (a plan approved, a review decision recorded), and when the tab is reloaded.
 - Failures are never kept, and a Retry always asks the server.
-- Kept: the slice list, a slice, its pull requests and gate log, the boards and the release view. Not kept: who is signed in, the teams menu, the morning summary, the plan and review pages, which each ask every time.
+- Kept: the slice list, a slice, its pull requests and gate log, the boards, the morning summary and the release view. Not kept: who is signed in, the teams menu, the plan and review pages, which each ask every time.
 
 The server keeps nothing of its own beyond what each adapter documents (the Jira adapter holds its story scan for ten seconds when platform stories are grouped).
 

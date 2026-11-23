@@ -14,12 +14,14 @@ import { SlicesPage } from './SlicesPage';
 import { TeamPicker, TeamProvider } from './team';
 import { ThemeControl } from './theme';
 
-/** The views of the board, in the order they are read. All of them are part of the board module. */
+/**
+ * The views of the board, in the order they are read. All of them are part of the board module.
+ * The morning summary is a panel on the Team board; its page at /walk still answers, without a tab.
+ */
 const BOARD_LINKS = [
-  ['/board', 'Board'],
+  ['/board', 'Team board'],
   ['/features', 'Features'],
   ['/release', 'Release'],
-  ['/walk', 'Walk the board'],
 ] as const;
 
 function NotFoundPage() {

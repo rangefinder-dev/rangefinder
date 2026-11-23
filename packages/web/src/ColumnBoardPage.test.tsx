@@ -42,7 +42,13 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('the column board', () => {
+/** These tests are of the board with a card per slice: as it was before tasks became the default. */
+const showSlices = (view: Record<string, unknown> = {}) =>
+  localStorage.setItem(VIEW_KEY, JSON.stringify({ cards: 'slices', ...view }));
+
+describe('the Team board with a card for each slice', () => {
+  beforeEach(() => showSlices());
+
   it('asks once, and shows the stages in workflow order without backlog or released', async () => {
     const { fetchMock } = await renderBoard();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -55,7 +61,8 @@ describe('the column board', () => {
       'In testing',
       'Ready for release',
     ]);
-    await waitFor(() => expect(document.title).toBe('Board - Rangefinder'));
+    await waitFor(() => expect(document.title).toBe('Team board - Rangefinder'));
+    expect(screen.getByRole('heading', { level: 1, name: 'Team board' })).toBeVisible();
   });
 
   it('makes each column a labelled region holding a list, with a card per slice as a list item', async () => {
@@ -112,12 +119,18 @@ describe('the column board', () => {
     expect(screen.getAllByRole('link', { name: /in the tracker/ })).toHaveLength(1);
   });
 
-  it('links to the morning summary, which used to live at this address', async () => {
-    await renderBoard();
-    expect(screen.getByRole('link', { name: 'Walk the board: the morning summary' })).toHaveAttribute(
-      'href',
-      '/walk',
-    );
+  it('leaves a slice that is past ready for release off the board altogether', async () => {
+    await renderBoard({
+      ...boardColumns(),
+      columns: [...boardColumns().columns, { stage: 'released', count: 1, limit: null, state: 'under' }],
+      cards: [...boardColumns().cards, card('CLAIM-9', 'released')],
+    });
+    expect(screen.queryByRole('link', { name: 'CLAIM-9' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Released' })).not.toBeInTheDocument();
+    expect(screen.getByText(/^6 slices in flight\./)).toBeVisible();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show backlog' }));
+    expect(screen.queryByRole('link', { name: 'CLAIM-9' })).not.toBeInTheDocument();
+    expect(screen.getByText(/^7 slices in flight\./)).toBeVisible();
   });
 
   it('adds backlog when asked, and remembers', async () => {
@@ -182,7 +195,7 @@ describe('the column board', () => {
     expect(screen.queryByRole('link', { name: 'QUOTE-4' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'OPS-9' })).toBeVisible();
     expect(within(lane('Get a quote and buy')).getByText(/^\d+ slices?: /)).toBeVisible();
-    expect(stored().collapsedLanes).toEqual(['QUOTE']);
+    expect(stored().collapsedLanes).toEqual({ all: false, except: ['QUOTE'] });
     first.unmount();
     await renderBoard(withLoose());
     expect(screen.getByRole('button', { name: 'Get a quote and buy' })).toHaveAttribute(
@@ -196,14 +209,14 @@ describe('the column board', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Swim lanes by feature' }));
     await userEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
     expect(keysIn(screen.getByRole('group', { name: 'Board columns' }))).toEqual([]);
-    expect(stored().collapsedLanes).toEqual(['CLAIM', 'QUOTE', '']);
+    expect(stored().collapsedLanes).toEqual({ all: true, except: [] });
     await userEvent.click(screen.getByRole('button', { name: 'Make a claim' }));
     expect(
       keysIn(screen.getByRole('group', { name: 'Board columns' })).every((k) => k?.startsWith('CLAIM-')),
     ).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: 'Expand all' }));
     expect(screen.getByRole('link', { name: 'OPS-9' })).toBeVisible();
-    expect(stored().collapsedLanes).toEqual([]);
+    expect(stored().collapsedLanes).toEqual({ all: false, except: [] });
   });
 
   it('offers nothing to fold lanes with until lanes are on', async () => {
@@ -247,7 +260,7 @@ describe('the column board', () => {
   });
 
   it('reads what the browser remembered defensively: one bad value does not throw the rest away', async () => {
-    localStorage.setItem(VIEW_KEY, JSON.stringify({ showBacklog: 'yes', groupByFeature: true, filter: 7 }));
+    showSlices({ showBacklog: 'yes', groupByFeature: true, filter: 7 });
     await renderBoard();
     expect(screen.getByRole('checkbox', { name: 'Swim lanes by feature' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Show backlog' })).not.toBeChecked();
@@ -257,7 +270,7 @@ describe('the column board', () => {
   it('survives rubbish in storage', async () => {
     localStorage.setItem(VIEW_KEY, '{not json');
     await renderBoard();
-    expect(column('In build')).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: 'In build' })).toBeVisible();
   });
 
   it('reaches every card from the keyboard', async () => {
@@ -294,7 +307,7 @@ describe('the column board', () => {
   });
 
   it('on a wide screen there is nothing to fold, whatever was folded on a phone', async () => {
-    localStorage.setItem(VIEW_KEY, JSON.stringify({ collapsed: ['in-build'] }));
+    showSlices({ collapsed: ['in-build'] });
     narrow(false);
     await renderBoard();
     expect(screen.queryByRole('button', { name: 'In build' })).not.toBeInTheDocument();
@@ -302,11 +315,15 @@ describe('the column board', () => {
   });
 });
 
-describe('the column board when there is little or nothing to show', () => {
-  it('says so when no slice is in flight', async () => {
+describe('the Team board when there is little or nothing to show', () => {
+  it('says so when no slice is in flight, and still offers the morning summary as a page', async () => {
     mockFetch(jsonResponse(200, { ...boardColumns(), cards: [] }));
     renderPage();
     expect(await screen.findByText('No slices in flight')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Walk the board: the morning summary' })).toHaveAttribute(
+      'href',
+      '/walk',
+    );
   });
 
   it('says so when the filter matches nothing', async () => {
@@ -346,6 +363,10 @@ describe('the column board when there is little or nothing to show', () => {
     mockFetch(jsonResponse(200, { slices: [] }));
     renderPage();
     expect(await screen.findByRole('button', { name: 'Retry' })).toBeVisible();
+    // Not "something went wrong": the likely cause, and what to do about it.
+    expect(
+      screen.getByText('The page and the server are different versions: rebuild, restart and reload'),
+    ).toBeVisible();
   });
 });
 
@@ -375,40 +396,48 @@ describe('the boards in the shell', () => {
     mockFetch().mockImplementation(answer(true));
     renderApp('/board');
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    await within(nav).findByRole('link', { name: 'Board' });
+    await within(nav).findByRole('link', { name: 'Team board' });
     expect(
       within(nav)
         .getAllByRole('link')
         .map((a) => [a.textContent, a.getAttribute('href')]),
     ).toEqual([
       ['Slices', '/'],
-      ['Board', '/board'],
+      ['Team board', '/board'],
       ['Features', '/features'],
       ['Release', '/release'],
-      ['Walk the board', '/walk'],
     ]);
-    expect(within(nav).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('link', { name: 'Team board' })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('link', { name: 'Features' })).not.toHaveAttribute('aria-current');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Team board' })).toBeVisible();
+  });
+
+  it('still serves the morning summary as a page at /walk, though no tab leads there', async () => {
+    mockFetch().mockImplementation(answer(true));
+    renderApp('/walk');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Walk the board' })).toBeVisible();
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    await within(nav).findByRole('link', { name: 'Team board' });
+    expect(within(nav).queryByRole('link', { name: 'Walk the board' })).not.toBeInTheDocument();
+    expect(nav.querySelector('[aria-current]')).toBeNull();
   });
 
   it.each([
     ['/features', 'Features', 'Features'],
     ['/release', 'Release', 'Release'],
-    ['/walk', 'Walk the board', 'Walk the board'],
   ])('serves %s and marks its link', async (path, link, heading) => {
     mockFetch().mockImplementation(answer(true));
     renderApp(path);
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeVisible();
     expect(await screen.findByRole('link', { name: link })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: 'Board' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('link', { name: 'Team board' })).not.toHaveAttribute('aria-current');
   });
 
   it('shows none of the board links when the module is off', async () => {
     mockFetch().mockImplementation(answer(false));
     renderApp('/');
     await screen.findByText('Signed in as', { exact: false });
-    for (const name of ['Board', 'Features', 'Release', 'Walk the board']) {
+    for (const name of ['Team board', 'Features', 'Release', 'Walk the board']) {
       expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
     }
   });

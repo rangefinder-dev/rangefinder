@@ -139,7 +139,7 @@ describe('the Refresh button in the header', () => {
     await screen.findByRole('heading', { level: 2, name: 'In build' });
     await userEvent.click(screen.getByRole('link', { name: 'Slices' }));
     await screen.findByRole('heading', { level: 1, name: 'Slices in flight' });
-    await userEvent.click(screen.getByRole('link', { name: 'Board' }));
+    await userEvent.click(screen.getByRole('link', { name: 'Team board' }));
     expect(screen.getByRole('heading', { level: 2, name: 'In build' })).toBeVisible();
     expect(times('/api/board/columns')).toBe(1);
     expect(times('/api/slices')).toBe(1);

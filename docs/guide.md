@@ -20,10 +20,10 @@ Rangefinder points things out. It never moves a ticket, approves, blocks or merg
 | :----------------------------------------------- | :-------------------------------------------- | :------------------------------------------------ |
 | See the slices in flight                         | **Slices** (the home page)                    | `rangefinder slices`                              |
 | Read one slice, its tasks and pull requests      | Click a slice                                 |                                                   |
-| Look across the board, column by column          | **Board**                                     |                                                   |
+| Look across the board, column by column          | **Team board**                                |                                                   |
 | See each feature's slices by stage               | **Features**                                  |                                                   |
 | See what is ready for release or nearly so       | **Release**                                   |                                                   |
-| Walk the board at stand-up                       | **Walk the board**                            | `rangefinder board`                               |
+| Walk the board at stand-up                       | **Team board**, then **Walk the board**       | `rangefinder board`                               |
 | Post the morning summary to chat                 |                                               | `rangefinder board --send`                        |
 | Get what to hand your agent for a plan           |                                               | `rangefinder context <slice>`                     |
 | Check the plan that came back                    |                                               | `rangefinder plan check <slice> --file F`         |
@@ -137,7 +137,7 @@ The slice's page lists every pull request that mentions the slice or one of its 
 
 ## Every morning: walk the board
 
-Open **Walk the board**, or have the summary posted to the team's chat before stand-up (`rangefinder board --send`, on a schedule).
+Open **Team board** and press **Walk the board**, or have the summary posted to the team's chat before stand-up (`rangefinder board --send`, on a schedule).
 
 It reads the board the way the ritual should, from the right:
 

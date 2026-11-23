@@ -4,7 +4,10 @@ import {
   type BoardCard,
   type BoardColumn,
   type BoardColumnsResponse,
+  type BoardTask,
+  MAX_BOARD_TASKS,
   MAX_CARD_BLOCKERS,
+  MAX_CARD_TASKS,
   MAX_FLAG_DESCRIPTION,
   type ReleasePlan,
   type ReleaseResponse,
@@ -61,6 +64,30 @@ function blockersOf(
 }
 
 /**
+ * A slice's tasks for its card, by key, from the tasks already read for its progress: no more is
+ * asked of the tracker. Bounded, so one slice with hundreds of tasks cannot swell the answer, and by
+ * `room`, what the whole answer may still list.
+ */
+function tasksOf(tasks: readonly Task[], room: number): { tasks: BoardTask[]; tasksMore: number } {
+  const ordered = [...tasks].sort((a, b) => compareSliceKeys(a.key, b.key));
+  const listed = ordered.slice(0, Math.max(0, Math.min(MAX_CARD_TASKS, room))).map((task) => {
+    const blockers = task.blockers ?? [];
+    return {
+      key: task.key,
+      title: task.title,
+      stage: task.stage,
+      repo: task.repo,
+      url: task.url,
+      blockers: blockers
+        .slice(0, MAX_CARD_BLOCKERS)
+        .map((blocker) => ({ on: task.key, key: blocker.key, title: blocker.title })),
+      blockerCount: blockers.length,
+    };
+  });
+  return { tasks: listed, tasksMore: ordered.length - listed.length };
+}
+
+/**
  * Whole days since the last recorded change, rounded down, when that is the threshold or more: the
  * same rule the morning summary uses for "stuck", so the two never disagree about one slice.
  */
@@ -100,25 +127,47 @@ export async function buildBoardColumns(
     return { stage, count, limit, state };
   });
 
-  const cards: BoardCard[] = flight.slices
+  // The whole answer is bounded, not only each card: the slices nearest to done list their tasks
+  // first, then by key, and a slice the bound reaches has the rest of its tasks counted, not listed.
+  const nearestDoneFirst = flight.slices
     .filter((slice) => slice.stage !== 'released')
-    .map((slice) => {
-      const tasks = flight.tasksBySlice.get(slice.key) ?? [];
-      return {
-        key: slice.key,
-        title: slice.title,
-        stage: slice.stage,
-        url: slice.url,
-        featureKey: slice.featureKey,
-        feature: featureOf(slice, flight),
-        progress: sliceProgress(tasks),
-        ...blockersOf(slice, tasks),
-        staleDays: staleDays(slice, now.getTime(), staleAfterDays),
-      };
-    });
+    .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.key, b.key));
+  let room = MAX_BOARD_TASKS;
+  const leftOut = { tasks: 0, slices: 0 };
+  const cards: BoardCard[] = nearestDoneFirst.map((slice) => {
+    const tasks = flight.tasksBySlice.get(slice.key) ?? [];
+    const listed = tasksOf(tasks, room);
+    const cut = Math.min(MAX_CARD_TASKS, tasks.length) - listed.tasks.length;
+    if (cut > 0) {
+      leftOut.tasks += cut;
+      leftOut.slices += 1;
+    }
+    room -= listed.tasks.length;
+    return {
+      key: slice.key,
+      title: slice.title,
+      stage: slice.stage,
+      url: slice.url,
+      featureKey: slice.featureKey,
+      feature: featureOf(slice, flight),
+      progress: sliceProgress(tasks),
+      ...blockersOf(slice, tasks),
+      staleDays: staleDays(slice, now.getTime(), staleAfterDays),
+      ...listed,
+    };
+  });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));
 
-  return { asOf: now.toISOString(), countBy, staleAfterDays, columns, cards, problems: flight.problems };
+  const problems = [...flight.problems];
+  if (leftOut.tasks > 0) {
+    const count = (n: number, noun: string) => `${n.toLocaleString('en')} ${noun}${n === 1 ? '' : 's'}`;
+    problems.push({
+      code: 'too_many_tasks',
+      message: `Only ${MAX_BOARD_TASKS.toLocaleString('en')} tasks are listed on the board, for the slices nearest to done first: ${count(leftOut.tasks, 'task')} of ${count(leftOut.slices, 'slice')} are counted but not listed.`,
+    });
+  }
+
+  return { asOf: now.toISOString(), countBy, staleAfterDays, columns, cards, problems };
 }
 
 /** What the plan kept on one slice says about releasing it. Never rejects: a failed read is an answer. */
