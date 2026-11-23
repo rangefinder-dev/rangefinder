@@ -10,6 +10,12 @@ import { PRESET_NAMES, presetTakesModel } from './presets.js';
  *   {promptFile}  the path of a private file holding the prompt
  *   {workDir}     the private directory the agent runs in (it holds only that file)
  * With none of these, the prompt is sent on standard input. There is never a shell in between.
+ *
+ * `exploreCommand`, beside `command`, is how the same harness is run to read checked-out repos and
+ * answer (drafting a plan needs this). It starts in the first directory; every entry holding {dirs}
+ * is repeated once per directory; the prompt always arrives on standard input. Writing one is a
+ * promise that the command can only read: Rangefinder cannot check that, so without it a
+ * hand-written command is never asked to explore.
  */
 export const CommandAgentConfigSchema = z
   .strictObject({
@@ -20,6 +26,20 @@ export const CommandAgentConfigSchema = z
       .max(64)
       .refine((command) => !/\{(prompt|promptFile|workDir)\}/.test(command[0] ?? ''), {
         message: 'the first entry is the program to run and cannot be a placeholder',
+      })
+      .optional(),
+    exploreCommand: z
+      .array(z.string().min(1))
+      .min(2)
+      .max(64)
+      .refine((command) => !(command[0] ?? '').includes('{'), {
+        message: 'the first entry is the program to run and cannot be a placeholder',
+      })
+      .refine((command) => !command.some((entry) => /\{(prompt|promptFile|workDir)\}/.test(entry)), {
+        message: 'takes only the {dirs} placeholder: the prompt is always sent on standard input',
+      })
+      .refine((command) => command.some((entry) => entry.includes('{dirs}')), {
+        message: 'needs {dirs} where the directories to read go',
       })
       .optional(),
     /** A known harness, in place of `command`. */
@@ -49,6 +69,13 @@ export const CommandAgentConfigSchema = z
       ctx.addIssue({
         code: 'custom',
         message: 'give exactly one of "preset" or "command"',
+      });
+    }
+    if (config.exploreCommand !== undefined && config.command === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['exploreCommand'],
+        message: 'is used only beside "command": a preset knows its own, where it has one',
       });
     }
     if (config.model === undefined) return;

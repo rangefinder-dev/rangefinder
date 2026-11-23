@@ -1,5 +1,6 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { type AgentFailure, agentFailureOf, PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { CommandAgent, reportedError } from './command-agent.js';
@@ -377,4 +378,96 @@ test('a proxy address that holds a password is taken out of anything the agent s
     .catch((e: unknown) => e);
   expect(String((error as Error).cause)).not.toContain('hunter2');
   delete process.env.HTTPS_PROXY;
+});
+
+/** A stand-in agent that can explore: the same tiny Node script, told the directories. */
+const explorer = (script: string, extra: Record<string, unknown> = {}) =>
+  new CommandAgent(
+    CommandAgentConfigSchema.parse({
+      kind: 'command',
+      command: [node, '-e', 'process.exit(9)'],
+      exploreCommand: [node, '-e', script, '--', '{dirs}'],
+      ...extra,
+    }),
+  );
+const checkout = () => realpathSync(mkdtempSync(join(tmpdir(), 'rf-checkout-')));
+
+test('an agent offers to explore only when its config has a command for it', () => {
+  expect(agent('1').explore).toBeUndefined();
+  expect(explorer('1').explore).toBeTypeOf('function');
+  const preset = (name: string) =>
+    new CommandAgent(CommandAgentConfigSchema.parse({ kind: 'command', preset: name }));
+  expect(preset('claude-code').explore).toBeTypeOf('function');
+  expect(preset('antigravity').explore).toBeUndefined();
+});
+
+test('exploring runs in the first directory, is told the others, and gets the prompt on standard input', async () => {
+  const [a, b] = [checkout(), checkout()];
+  writeFileSync(join(a, 'here.txt'), 'x');
+  const look = `let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.stringify(
+    {cwd:process.cwd(),args:process.argv.slice(1),prompt:s,files:require('fs').readdirSync('.')})))`;
+  const result = await explorer(look).explore?.({
+    prompt: 'read $(touch /tmp/rf-pwned-2) these',
+    dirs: [a, b],
+  });
+  expect(JSON.parse(result?.text ?? '')).toEqual({
+    cwd: a,
+    args: [a, b],
+    prompt: 'read $(touch /tmp/rf-pwned-2) these',
+    files: ['here.txt'],
+  });
+  expect(existsSync('/tmp/rf-pwned-2')).toBe(false);
+  // Nothing of ours is left in the checkout: no prompt file, no working directory.
+  expect(readdirSync(a)).toEqual(['here.txt']);
+});
+
+test('exploring gives back the model’s words from a harness envelope, and reads a reported failure as one', async () => {
+  const dir = checkout();
+  const say = (value: unknown) => `console.log(${JSON.stringify(JSON.stringify(value))})`;
+  const ok = await explorer(say({ type: 'result', is_error: false, result: 'the plan' })).explore?.({
+    prompt: 'x',
+    dirs: [dir],
+  });
+  expect(ok?.text).toBe('the plan');
+  const plain = await explorer("console.log('just words')").explore?.({ prompt: 'x', dirs: [dir] });
+  expect(plain?.text).toBe('just words\n');
+  const failed = await explorer(say({ type: 'result', is_error: true, result: 'Not logged in' }))
+    .explore?.({ prompt: 'x', dirs: [dir] })
+    .catch((e: unknown) => e);
+  expect((agentFailureOf(failed) as AgentFailure).code).toBe('reported');
+});
+
+test('exploring keeps the named environment, the timeout it is given, and the removal of secrets', async () => {
+  const dir = checkout();
+  process.env.RF_TEST_EXPLORE_KEY = 'sk-explore-secret-value';
+  process.env.RF_TEST_SECRET = 'no';
+  const env = 'console.log(JSON.stringify(Object.keys(process.env)))';
+  const keys = JSON.parse(
+    (await explorer(env, { env: ['RF_TEST_EXPLORE_KEY'] }).explore?.({ prompt: '', dirs: [dir] }))?.text ??
+      '',
+  );
+  expect(keys).toContain('RF_TEST_EXPLORE_KEY');
+  expect(keys).not.toContain('RF_TEST_SECRET');
+
+  const slow = await explorer('setTimeout(()=>{},60000)')
+    .explore?.({ prompt: 'x', dirs: [dir], timeoutMs: 200 })
+    .catch((e: unknown) => e);
+  expect((agentFailureOf(slow) as AgentFailure).code).toBe('timeout');
+
+  const leak = "console.error('key is '+process.env.RF_TEST_EXPLORE_KEY);process.exit(2)";
+  const leaked = await explorer(leak, { env: ['RF_TEST_EXPLORE_KEY'] })
+    .explore?.({ prompt: 'x', dirs: [dir] })
+    .catch((e: unknown) => e);
+  expect(String((leaked as Error).cause)).toContain('[removed]');
+  expect(String((leaked as Error).cause)).not.toContain('sk-explore-secret-value');
+});
+
+test('exploring refuses directories that are not absolute paths, or none, or too many', async () => {
+  const run = (dirs: string[]) =>
+    explorer("console.log('ran')")
+      .explore?.({ prompt: 'x', dirs })
+      .catch((e: unknown) => e);
+  for (const dirs of [[], ['relative/dir'], ['--flag'], Array.from({ length: 21 }, () => '/tmp')]) {
+    expect(await run(dirs)).toBeInstanceOf(PortUnavailableError);
+  }
 });
