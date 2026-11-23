@@ -51,6 +51,8 @@ const MAX_RELEASED_SCAN = 1000;
 /** The longest window asked of Jira, in days: a century is already "ever". */
 const MAX_RELEASED_DAYS = 36_500;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** How far this host's clock and Jira's may differ before a released ticket Jira sent is doubted. */
+const RELEASED_CLOCK_MARGIN_MS = DAY_MS;
 const PARENTS_PER_QUERY = 100;
 /** A whole search may take this many times the single-request timeout. */
 const SEARCH_BUDGET = 4;
@@ -174,7 +176,15 @@ export class JiraTracker implements Tracker {
     if (days === null) return list;
     // Read after the work in flight, with a query and a cap of their own, so that neither list can
     // crowd out the other. A ticket released between the two readings is listed once, as first read.
-    const recent = await this.#listReleased(query, days);
+    // That second reading failing must not lose the first: the board still has its work in flight,
+    // and is told the released work is missing and why.
+    let recent: SliceList;
+    try {
+      recent = await this.#listReleased(query, days);
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      return { slices: list.slices, problems: [...list.problems, releasedUnavailable(error)] };
+    }
     const listed = new Set(list.slices.map((slice) => slice.key));
     const slices = [...list.slices, ...recent.slices.filter((slice) => !listed.has(slice.key))];
     slices.sort((a, b) => compareKeys(a.key, b.key));
@@ -186,9 +196,12 @@ export class JiraTracker implements Tracker {
    * within the days. Jira does not say when a ticket was released in any way that can be read
    * reliably, so "updated" stands in for it: an edit to an old released ticket brings it back for
    * a while. One bounded search in key order, highest first; the team is checked as issues arrive.
+   *
+   * A failure is thrown as it is, with no guess at a setting to blame: the work in flight has just
+   * been read with the same scope and the same status names, so neither is the likely cause.
    */
   async #listReleased(query: SliceQuery, days: number): Promise<SliceList> {
-    const { projectKey, issueTypes, scope } = this.#config;
+    const { projectKey, issueTypes } = this.#config;
     const statuses = Object.entries(this.#config.statusMap)
       .filter(([, stage]) => stage === 'released')
       .map(([name]) => jqlString(name));
@@ -202,37 +215,42 @@ export class JiraTracker implements Tracker {
       `updated >= "-${days}d"`,
       ...this.#scopeClauses(),
     ];
-    const since = this.#now() - days * DAY_MS;
+    // Jira decides the window by its own clock. Checking it again by this host's, a day is allowed
+    // for the two clocks differing, so that a ticket Jira rightly sent is not dropped at the edge.
+    const since = this.#now() - days * DAY_MS - RELEASED_CLOCK_MARGIN_MS;
     const found: Issue[] = [];
     const seen = new Set<string>();
     let looked = 0;
-    try {
-      await this.#search(
-        `${clauses.join(' AND ')} ORDER BY key DESC`,
-        this.#sliceFields(),
-        MAX_RELEASED_SCAN,
-        (issue) => {
-          looked += 1;
-          if (seen.has(issue.key)) return true;
-          seen.add(issue.key);
-          // Checked again here, so that an answer looser than the question cannot list a ticket that
-          // is not released, is not a story of this project, or was last touched long ago. A time
-          // that is missing or cannot be read is not evidence that the release was recent.
-          if (this.#ownKey(issue.key) !== issue.key || !same(typeName(issue), issueTypes.slice)) return true;
-          if (this.#stage(issue) !== 'released' || updatedMs(issue) < since) return true;
-          if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
-          found.push(issue);
-          return true;
-        },
-      );
-    } catch (error) {
-      throw scope?.jql !== undefined ? blamingScope(error) : blamingStatus(error);
-    }
+    let beyond = false;
+    await this.#search(
+      `${clauses.join(' AND ')} ORDER BY key DESC`,
+      this.#sliceFields(),
+      // One past the limit, and that one only counted: it is how "exactly the limit" is told from "more".
+      MAX_RELEASED_SCAN + 1,
+      (issue) => {
+        if (looked >= MAX_RELEASED_SCAN) {
+          beyond = true;
+          return false;
+        }
+        looked += 1;
+        if (seen.has(issue.key)) return true;
+        seen.add(issue.key);
+        // Checked again here, so that an answer looser than the question cannot list a ticket that
+        // is not released, is not a story of this project, or was last touched long ago. A time
+        // that is missing or cannot be read is not evidence that the release was recent.
+        if (this.#ownKey(issue.key) !== issue.key || !same(typeName(issue), issueTypes.slice)) return true;
+        if (this.#stage(issue) !== 'released' || updatedMs(issue) < since) return true;
+        if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
+        found.push(issue);
+        return true;
+      },
+    );
     const kept = mostRecent(found, updatedMs, (issue) => issue.key);
     const slices = kept.flatMap((issue) => this.#toSlice(issue) ?? []);
+    // Two different cuts, and each is said when it was made: one does not stand for the other.
     const problems: TrackerProblem[] = [];
     if (found.length > MAX_RELEASED) problems.push(tooManyReleased(days));
-    else if (looked >= MAX_RELEASED_SCAN) {
+    if (beyond) {
       problems.push({
         code: 'too_many_released',
         message: `Only the ${MAX_RELEASED_SCAN} released tickets with the highest issue numbers were looked through: Jira has more that were updated in the last ${inDays(days)}, and any released slices among the rest are not shown.`,
@@ -454,21 +472,26 @@ export class JiraTracker implements Tracker {
     // own, after the work in flight, so neither takes the other's room.
     const days = releasedDays(query);
     const released = days === null ? [] : this.#releasedEntries(scan, query, days);
-    const keptReleased = mostRecent(
+    let keptReleased = mostRecent(
       released,
       (entry) => entry.updated,
       (entry) => entry.key,
     );
-    const kept = [...this.#kept(entries, oldest), ...keptReleased];
-
-    const withWords: string[] = [];
-    const withLinks: string[] = [];
-    for (const entry of kept) {
-      withWords.push(entry.key);
-      if (entry.group) for (const member of entry.group.members.slice(1)) withLinks.push(member.issue.key);
+    const inFlight = this.#kept(entries, oldest);
+    const details = await this.#entryDetails(inFlight);
+    // The released slices' words are read on their own, after the work in flight's, so that a
+    // failure there loses only them: the list is then the work in flight, and says what is missing.
+    let unavailable: TrackerProblem | null = null;
+    if (keptReleased.length > 0) {
+      try {
+        for (const [key, issue] of await this.#entryDetails(keptReleased)) details.set(key, issue);
+      } catch (error) {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        keptReleased = [];
+        unavailable = releasedUnavailable(error);
+      }
     }
-    const details = await this.#details(withWords, true);
-    for (const [key, issue] of await this.#details(withLinks, false)) details.set(key, issue);
+    const kept = [...inFlight, ...keptReleased];
 
     const slices: Slice[] = [];
     const hiddenSlices = new Counter();
@@ -513,9 +536,23 @@ export class JiraTracker implements Tracker {
           : `Only the ${maxSlices} most recently updated slices are shown: Jira has more in flight than the configured limit.`,
       });
     }
-    if (days !== null && released.length > MAX_RELEASED) problems.push(tooManyReleased(days));
+    if (unavailable) problems.push(unavailable);
+    else if (days !== null && released.length > MAX_RELEASED) problems.push(tooManyReleased(days));
     slices.sort((a, b) => compareKeys(a.key, b.key));
     return { slices, problems };
+  }
+
+  /** The words and links of the stories these lines of the list are shown from, read by key. */
+  async #entryDetails(entries: readonly Entry[]): Promise<Map<string, Issue>> {
+    const withWords: string[] = [];
+    const withLinks: string[] = [];
+    for (const entry of entries) {
+      withWords.push(entry.key);
+      if (entry.group) for (const member of entry.group.members.slice(1)) withLinks.push(member.issue.key);
+    }
+    const details = await this.#details(withWords, true);
+    for (const [key, issue] of await this.#details(withLinks, false)) details.set(key, issue);
+    return details;
   }
 
   /**
@@ -1240,6 +1277,24 @@ function tooManyReleased(days: number): TrackerProblem {
   return {
     code: 'too_many_released',
     message: `Only the ${MAX_RELEASED} most recently updated released slices are shown: Jira has more that were updated in the last ${inDays(days)}.`,
+  };
+}
+
+/**
+ * Released work was asked for and could not be read, though the work in flight was. It names the
+ * query that failed and gives the adapter's own short cause, so nobody goes looking in a setting
+ * that the list of work in flight has just shown to be sound.
+ */
+function releasedUnavailable(error: PortUnavailableError): TrackerProblem {
+  const cause = error.cause;
+  const said = cause instanceof Error ? cause.message.replace(/\s+/g, ' ').trim() : '';
+  const what =
+    cause instanceof JiraAnswer && cause.status === 400
+      ? 'Jira refused the query for released slices'
+      : 'the query for released slices failed';
+  return {
+    code: 'released_unavailable',
+    message: `Recently released slices are not shown: ${what}${said ? ` (${said})` : ''}. Work in flight was read and is shown.`,
   };
 }
 

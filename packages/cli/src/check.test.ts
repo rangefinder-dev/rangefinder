@@ -184,6 +184,75 @@ test('the tracker section reports every problem the tracker reported, and is the
   expect(report.ok).toBe(false);
 });
 
+test('the tracker section asks once for the slices, released ones within board.releasedWithinDays among them', async () => {
+  // The sample's own today, so that what counts as recent does not move with the real date.
+  const memory = new InMemoryTracker(sampleData(), { now: () => Date.parse('2026-11-23T00:00:00.000Z') });
+  const asked: unknown[] = [];
+  const counting: Tracker = {
+    listSlices: (query) => {
+      asked.push(query);
+      return memory.listSlices(query);
+    },
+    getSlice: (key) => memory.getSlice(key),
+    getFeature: (key) => memory.getFeature(key),
+    listTasks: (key) => memory.listTasks(key),
+    listTasksFor: (keys) => memory.listTasksFor(keys),
+    getNote: (key, marker) => memory.getNote(key, marker),
+  };
+  const given = (board: Record<string, unknown> = {}) =>
+    parts(config({ board }), { tracker: () => ({ tracker: counting, trackerWriter: null }) });
+  const inFlight = sampleData().slices.filter((s) => s.stage !== 'released');
+
+  const tracker = section(await checkSetup(given()), 'tracker');
+  expect(asked).toEqual([{ released: { withinDays: 14 } }]);
+  expect(tracker.lines).toContain(
+    `Read ${inFlight.length} slices in flight, across ${new Set(inFlight.flatMap((s) => s.featureKey ?? [])).size} features.`,
+  );
+  expect(tracker.lines).toContain('Read 1 slice released in the last 14 days.');
+  expect(tracker.status).toBe('ok');
+  // Comments are tried on work in flight, as before released work was read.
+  expect(inFlight.map((s) => s.key)).toContain(tracker.lines.join('\n').match(/tried on ([A-Z]+-\d+)/)?.[1]);
+
+  asked.length = 0;
+  const wider = section(await checkSetup(given({ releasedWithinDays: 30 })), 'tracker');
+  expect(asked).toEqual([{ released: { withinDays: 30 } }]);
+  expect(wider.lines).toContain('Read 2 slices released in the last 30 days.');
+
+  const day = section(await checkSetup(given({ releasedWithinDays: 1 })), 'tracker');
+  expect(day.lines).toContain('Read 0 slices released in the last day.');
+});
+
+test('released slices that could not be read are a problem with the cause, and the work in flight is still counted', async () => {
+  const memory = new InMemoryTracker(sampleData());
+  const message =
+    'Recently released slices are not shown: Jira refused the query for released slices (Jira answered 400: Error in the JQL Query.). Work in flight was read and is shown.';
+  const stub: Tracker = {
+    ...stubTracker(),
+    listSlices: async (query) => {
+      const list = await memory.listSlices({ ...query, released: undefined });
+      return { slices: list.slices, problems: [{ code: 'released_unavailable', message }] };
+    },
+    getFeature: (key) => memory.getFeature(key),
+  };
+  const report = await checkSetup(
+    parts(config({ tracker: { ...jira, scope: { jql: 'sprint in openSprints()' } } }), {
+      tracker: () => ({ tracker: stub, trackerWriter: null }),
+    }),
+  );
+  const tracker = section(report, 'tracker');
+  expect(tracker.status).toBe('problem');
+  expect(tracker.lines.join('\n')).toMatch(/Read \d+ slices in flight/);
+  // Nothing is said to have been read of what was not.
+  expect(tracker.lines.join('\n')).not.toMatch(/released in the last/);
+  expect(tracker.problems).toHaveLength(1);
+  expect(tracker.problems[0]?.message).toBe(message);
+  // The fix sends nobody to the scope clause: the list of work in flight has just used it.
+  expect(tracker.problems[0]?.fix).toMatch(/query for released slices/);
+  expect(tracker.problems[0]?.fix).not.toContain('tracker.scope');
+  expect(tracker.problems[0]?.fix).toContain('docs/jira.md');
+  expect(report.ok).toBe(false);
+});
+
 function stubTracker(): Tracker {
   return {
     listSlices: async () => ({ slices: [], problems: [] }),

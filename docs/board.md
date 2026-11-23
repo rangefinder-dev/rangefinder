@@ -96,7 +96,7 @@ board:
 
 All optional; those are the defaults, and they are the book's. The columns are `ready`, `in-build`, `in-review`, `handover` and `in-testing`; review and handover have no limit unless you give one. A column left out keeps its default; set it to `null` to lift its limit. `countBy` is `task` (the team board holds the tasks of the slices in build) or `slice`. `in-release-testing`, like `ready-for-release`, is not a column a limit can be set on.
 
-`releasedWithinDays` is how long a released slice stays listed for the boards that show released work (upstream and release, which are being built; no page shows released slices yet): a whole number of days from 1 to 90. The morning summary does not use it. What "released within" means depends on the tracker: for Jira it is the ticket's last update, see "Recently released slices" in [jira.md](jira.md).
+`releasedWithinDays` is how long a released slice stays listed for the boards that show released work (upstream and release, which are being built; no page shows released slices yet): a whole number of days from 1 to 90. The morning summary does not use it. What "released within" means depends on the tracker: for Jira it is the ticket's last update, see "Recently released slices" in [jira.md](jira.md). The tasks of released slices count towards the same task cap as the tasks of work in flight. `rangefinder check` reads the released slices once with this setting and says how many it found.
 
 ## Post it to chat
 

@@ -17,7 +17,9 @@ export interface SliceQuery {
    * that cannot tell when a slice was released goes by when it was last updated, and leaves out a
    * released slice with no such time. A window that is not a number of days of 1 or more lists none.
    * Released slices have a cap of their own and never use up the room of work in flight; when they
-   * are cut, the list says so with a `too_many_released` problem.
+   * are cut, the list says so with a `too_many_released` problem. A tracker that reads them apart
+   * from the work in flight, and fails at it, still lists the work in flight, with a
+   * `released_unavailable` problem that says why the released slices are missing.
    */
   released?: { withinDays: number };
 }

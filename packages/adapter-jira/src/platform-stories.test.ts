@@ -1120,7 +1120,7 @@ describe('the one reading of the stories', () => {
 
   describe('when there are more stories than are read', () => {
     /** A Jira with no end of stories, newest first: two for one piece of work, then plain ones. */
-    const endless = () => {
+    const endless = (releasedAt: (n: number) => boolean = () => false, now?: number) => {
       const scanned: Array<Record<string, unknown>> = [];
       const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
       const fetchImpl: typeof fetch = async (_input, init) => {
@@ -1131,11 +1131,14 @@ describe('the one reading of the stories', () => {
         const page = Array.from({ length: body.maxResults }, (_, i) => {
           const n = start + i;
           const summary = n === 0 ? '[iOS] Newest' : n === 1 ? '[And] Newest' : `Plain ${n}`;
-          return story(`CLAIM-${50_000 - n}`, summary);
+          return story(`CLAIM-${50_000 - n}`, summary, releasedAt(n) ? 'Released' : 'In Dev');
         });
         return answer({ issues: page, nextPageToken: String(start + page.length) });
       };
-      const tracker = new JiraTracker(config({ maxSlices: 5 }), credentials, { fetch: fetchImpl });
+      const tracker = new JiraTracker(config({ maxSlices: 5 }), credentials, {
+        fetch: fetchImpl,
+        ...(now === undefined ? {} : { now: () => now }),
+      });
       return { tracker, scanned };
     };
     const tooMany = {
@@ -1163,6 +1166,29 @@ describe('the one reading of the stories', () => {
       const board = await tracker.listTasksFor(['CLAIM-49999', 'CLAIM-49998', 'CLAIM-49997', 'CLAIM-3']);
       expect(board.problems).toEqual([tooMany]);
       expect(scanned).toHaveLength(100);
+    });
+
+    test('the released slices that were read are listed, and the cut is said once, as the one it is', async () => {
+      // Every story was updated on the 20th. Two plain ones near the top are out, and so is one
+      // far down that the reading still reaches; whatever is past the limit is not known about.
+      const out = new Set([2, 3, 9_999]);
+      const { tracker, scanned } = endless((n) => out.has(n), Date.parse('2026-11-23T00:00:00.000Z'));
+      const list = await tracker.listSlices({ released: { withinDays: 14 } });
+      expect(scanned).toHaveLength(100);
+      expect(list.slices.filter((s) => s.stage === 'released').map((s) => s.key)).toEqual([
+        'CLAIM-40001',
+        'CLAIM-49997',
+        'CLAIM-49998',
+      ]);
+      expect(list.slices.filter((s) => s.stage !== 'released')).toHaveLength(5);
+      // One problem, which says released stories are among what was not read: nothing claims the
+      // released list is whole, and nothing blames a cap that was not reached.
+      expect(list.problems).toEqual([tooMany]);
+      expect(tooMany.message).toContain('released ones among them');
+
+      const outside = await tracker.listSlices({ released: { withinDays: 2 } });
+      expect(outside.slices.filter((s) => s.stage === 'released')).toEqual([]);
+      expect(outside.problems).toEqual([tooMany]);
     });
   });
 
@@ -1409,6 +1435,57 @@ describe('recently released slices, with platform stories shown as one', () => {
       ['CLAIM-11', 'CLAIM-10', 'released'],
       ['CLAIM-30', 'CLAIM-10', 'released'],
     ]);
+  });
+
+  describe('when the released slices cannot be read and the work in flight can', () => {
+    /** Fails every read by key that asks for CLAIM-16, which only the released slices' reading does. */
+    function failingReleased(status: number, body: unknown = {}) {
+      const jira = fakeJira({ features: [], slices: [], tasks: [] }, { extraIssues: issues, pageSize: 100 });
+      const failing: typeof fetch = async (input, init) => {
+        const jql = String(JSON.parse(String(init?.body ?? '{}')).jql ?? '');
+        if (jql.includes('key IN (') && jql.includes('"CLAIM-16"')) {
+          return new Response(JSON.stringify(body), { status });
+        }
+        return jira.fetch(input, init);
+      };
+      return new JiraTracker(config(), credentials, { fetch: failing, now: () => NOW });
+    }
+
+    test('the work in flight is listed whole, with a problem that names the released query', async () => {
+      const tracker = failingReleased(503);
+      const list = await tracker.listSlices(within(14));
+      const inFlight = await given(issues).tracker.listSlices({});
+      expect(list.slices).toEqual(inFlight.slices);
+      expect(list.problems).toEqual([
+        ...inFlight.problems,
+        {
+          code: 'released_unavailable',
+          message:
+            'Recently released slices are not shown: the query for released slices failed (Jira answered 503). Work in flight was read and is shown.',
+        },
+      ]);
+      // What would have been said of a released group is not said of one that is not shown.
+      expect(list.problems.some((p) => p.code === 'platform_stories')).toBe(false);
+    });
+
+    test('a refusal names the released query and not a setting', async () => {
+      const tracker = failingReleased(400, { errorMessages: ['Error in the JQL Query.'] });
+      const list = await tracker.listSlices(within(14));
+      expect(list.slices.map((s) => s.key)).toEqual(['CLAIM-12', 'CLAIM-18']);
+      expect(list.problems.map((p) => p.message)).toEqual([
+        'Recently released slices are not shown: Jira refused the query for released slices (Jira answered 400: Error in the JQL Query.). Work in flight was read and is shown.',
+      ]);
+    });
+
+    test('the work in flight not being read still fails the list', async () => {
+      const jira = fakeJira({ features: [], slices: [], tasks: [] }, { extraIssues: issues, pageSize: 100 });
+      const failing: typeof fetch = async (input, init) =>
+        String(init?.body).includes('\\"CLAIM-18\\"') && String(init?.body).includes('key IN (')
+          ? new Response('{}', { status: 503 })
+          : jira.fetch(input, init);
+      const tracker = new JiraTracker(config(), credentials, { fetch: failing, now: () => NOW });
+      await expect(tracker.listSlices(within(14))).rejects.toBeInstanceOf(PortUnavailableError);
+    });
   });
 
   test('they have a cap of their own, keep the most recent, and never use up tracker.maxSlices', async () => {

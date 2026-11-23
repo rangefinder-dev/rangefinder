@@ -162,6 +162,14 @@ test('every other view asks for work in flight only, exactly as before', async (
   ).toBe(false);
 });
 
+test('the list of summaries includes released slices only for a caller that asks, nearest to done first', async () => {
+  const { tracker, asked } = sample();
+  const listed = await listSliceSummaries({ tracker }, 'sales', { withinDays: 14 });
+  expect(asked).toEqual([{ owningTeam: 'sales', released: { withinDays: 14 } }]);
+  expect(listed.slices[0]).toMatchObject({ key: 'QUOTE-6', stage: 'released', progress: { total: 1 } });
+  expect(listed.slices.filter((s) => s.stage === 'released')).toHaveLength(1);
+});
+
 test('a problem with the released list is carried with the rest, once', async () => {
   const { tracker, config } = sample();
   const cut = { code: 'too_many_released' as const, message: 'Only some released slices are shown.' };

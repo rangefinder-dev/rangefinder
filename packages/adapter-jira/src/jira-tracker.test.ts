@@ -1298,6 +1298,12 @@ describe('recently released slices', () => {
       ...extra,
     });
 
+  const scanCut = {
+    code: 'too_many_released',
+    message:
+      'Only the 1000 released tickets with the highest issue numbers were looked through: Jira has more that were updated in the last 14 days, and any released slices among the rest are not shown.',
+  };
+
   test('not asked for, nothing more is requested than before', async () => {
     const plain = at();
     await plain.tracker.listSlices({});
@@ -1418,18 +1424,75 @@ describe('recently released slices', () => {
     const { tracker, jira } = at({ extraIssues: [mine, ...theirs], pageSize: 100 });
     const before = jira.calls.length;
     const list = await tracker.listSlices({ owningTeam: 'night-shift', released: { withinDays: 14 } });
-    // Ten pages of a hundred, highest numbers first, and no more: CLAIM-1500 was never reached.
-    expect(jira.calls.slice(before).filter((c) => String(c.body?.jql).includes('status IN'))).toHaveLength(
-      10,
-    );
+    // Ten pages of a hundred, highest numbers first, then one ticket more to learn that there is
+    // more. That one is only counted: CLAIM-1500 is not shown on the strength of it.
+    const asked = jira.calls.slice(before).filter((c) => String(c.body?.jql).includes('status IN'));
+    expect(asked.map((c) => c.body.maxResults)).toEqual([...Array.from({ length: 10 }, () => 100), 1]);
     expect(list.slices).toEqual([]);
+    expect(list.problems).toEqual([scanCut]);
+  });
+
+  test('exactly as many as are looked through, and none beyond, is not a cut list', async () => {
+    const theirs = Array.from({ length: 999 }, (_, i) =>
+      released(2000 + i, 20, { [TEAM_FIELD]: { name: 'sales' } }),
+    );
+    const mine = released(1500, 20, { [TEAM_FIELD]: { name: 'night-shift' } });
+    // The sample's own released story inside the window is one of the thousand.
+    const { tracker } = at({ extraIssues: [mine, ...theirs.slice(1)], pageSize: 100 });
+    const all = await tracker.listSlices({ released: { withinDays: 14 } });
+    expect(releasedKeys(all)).toHaveLength(100);
+    const list = await at({ extraIssues: [mine, ...theirs.slice(1)], pageSize: 100 }).tracker.listSlices({
+      owningTeam: 'night-shift',
+      released: { withinDays: 14 },
+    });
+    expect(list.slices.map((s) => s.key)).toEqual(['CLAIM-1500']);
+    expect(list.problems).toEqual([]);
+  });
+
+  test('when the cap and the limit on what is looked through both cut the list, both are said', async () => {
+    const many = Array.from({ length: 1001 }, (_, i) => released(2000 + i, 20));
+    const { tracker } = at({ extraIssues: many, pageSize: 100 });
+    const list = await tracker.listSlices({ released: { withinDays: 14 } });
+    expect(releasedKeys(list)).toHaveLength(100);
     expect(list.problems).toEqual([
       {
         code: 'too_many_released',
         message:
-          'Only the 1000 released tickets with the highest issue numbers were looked through: Jira has more that were updated in the last 14 days, and any released slices among the rest are not shown.',
+          'Only the 100 most recently updated released slices are shown: Jira has more that were updated in the last 14 days.',
       },
+      scanCut,
     ]);
+  });
+
+  describe('when this host and Jira disagree about the time', () => {
+    const HOUR = 3600_000;
+    const stamp = (ms: number) => new Date(ms).toISOString().replace('Z', '+0000');
+    /** Jira's clock stands `jiraAhead` ms ahead of this host's, which says it is NOW. */
+    function clocks(jiraAhead: number, extraIssues: ReturnType<typeof released>[]) {
+      const jira = fakeJira(seed(), { now: () => NOW + jiraAhead, extraIssues, pageSize: 50 });
+      return new JiraTracker(config(), credentials, { fetch: jira.fetch, now: () => NOW });
+    }
+
+    test('this host ahead: a ticket Jira counts inside the window is not dropped at its edge', async () => {
+      // Three hours outside fourteen days by this clock; three hours inside by Jira's, six behind.
+      const edge = released(960, 1, { updated: stamp(NOW - 14 * DAY - 3 * HOUR) });
+      const list = await clocks(-6 * HOUR, [edge]).listSlices({ released: { withinDays: 14 } });
+      expect(releasedKeys(list)).toEqual([key('QUOTE-6'), 'CLAIM-960']);
+    });
+
+    test('this host behind: a ticket updated later than this clock says it is now is still listed', async () => {
+      const ahead = released(960, 1, { updated: stamp(NOW + 2 * HOUR) });
+      const list = await clocks(6 * HOUR, [ahead]).listSlices({ released: { withinDays: 14 } });
+      expect(releasedKeys(list)).toEqual([key('QUOTE-6'), 'CLAIM-960']);
+    });
+
+    test('the allowance is one day: a looser answer still cannot list a ticket older than that', async () => {
+      const inside = released(960, 1, { updated: stamp(NOW - 15 * DAY + HOUR) });
+      const outside = released(961, 1, { updated: stamp(NOW - 15 * DAY - HOUR) });
+      // Jira two days behind sends both.
+      const list = await clocks(-2 * DAY, [inside, outside]).listSlices({ released: { withinDays: 14 } });
+      expect(releasedKeys(list)).toEqual([key('QUOTE-6'), 'CLAIM-960']);
+    });
   });
 
   test('what Jira returns beyond what was asked is left out: too old, not released, another project', async () => {
@@ -1463,38 +1526,80 @@ describe('recently released slices', () => {
     ]);
   });
 
-  test('Jira failing on the released query fails the list: half a list is not shown as whole', async () => {
-    const jira = fakeJira(seed(), { now: () => NOW, pageSize: 50 });
-    const failing: typeof fetch = async (input, init) => {
-      if (String(init?.body).includes('status IN')) {
-        return new Response('{}', { status: 503, headers: { 'content-type': 'application/json' } });
-      }
-      return jira.fetch(input, init);
-    };
-    const tracker = new JiraTracker(config(), credentials, { fetch: failing, now: () => NOW });
-    await expect(tracker.listSlices({ released: { withinDays: 14 } })).rejects.toBeInstanceOf(
-      PortUnavailableError,
-    );
-    await expect(tracker.listSlices({})).resolves.toHaveProperty('slices');
-  });
+  describe('when the released query fails and the one for work in flight does not', () => {
+    /** Answers the released query with this, and everything else as the fake does. */
+    function failingReleased(answer: () => Response | Promise<Response>, overrides = {}, options = {}) {
+      const jira = fakeJira(seed(), { now: () => NOW, pageSize: 50, ...options });
+      const failing: typeof fetch = async (input, init) =>
+        String(init?.body).includes('status IN') ? answer() : jira.fetch(input, init);
+      return new JiraTracker(config(overrides), credentials, { fetch: failing, now: () => NOW });
+    }
+    const json = (status: number, body: unknown = {}) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-  test('a clause Jira refuses there is blamed on tracker.scope.jql, as in the list of work in flight', async () => {
-    const clause = 'sprint in openSprints()';
-    const jira = fakeJira(seed(), { now: () => NOW, scopeClauses: { [clause]: () => true } });
-    const refusing: typeof fetch = async (input, init) => {
-      if (String(init?.body).includes('status IN')) {
-        return new Response(JSON.stringify({ errorMessages: ['Error in the JQL Query.'] }), {
-          status: 400,
-          headers: { 'content-type': 'application/json' },
-        });
-      }
-      return jira.fetch(input, init);
-    };
-    const tracker = new JiraTracker(config({ scope: { jql: clause } }), credentials, {
-      fetch: refusing,
-      now: () => NOW,
+    test('the work in flight is listed whole, with a problem that names the released query and the cause', async () => {
+      const tracker = failingReleased(() => json(503));
+      const inFlight = await tracker.listSlices({});
+      const list = await tracker.listSlices({ released: { withinDays: 14 } });
+      expect(list.slices).toEqual(inFlight.slices);
+      expect(list.problems).toEqual([
+        ...inFlight.problems,
+        {
+          code: 'released_unavailable',
+          message:
+            'Recently released slices are not shown: the query for released slices failed (Jira answered 503). Work in flight was read and is shown.',
+        },
+      ]);
     });
-    const error = await tracker.listSlices({ released: { withinDays: 14 } }).catch((e: unknown) => e);
-    expect(String((error as PortUnavailableError).cause)).toContain('tracker.scope.jql');
+
+    test('Jira not answering at all is the same', async () => {
+      const tracker = failingReleased(() => {
+        throw Object.assign(new Error('getaddrinfo'), { code: 'ENOTFOUND' });
+      });
+      const list = await tracker.listSlices({ owningTeam: 'sales', released: { withinDays: 14 } });
+      expect(list.slices.length).toBeGreaterThan(0);
+      expect(releasedKeys(list)).toEqual([]);
+      expect(list.problems.at(-1)).toMatchObject({
+        code: 'released_unavailable',
+        message: expect.stringMatching(/the query for released slices failed \(Jira could not be reached/),
+      });
+    });
+
+    test('a refusal names the released query, never tracker.scope.jql: that clause has just been accepted', async () => {
+      const clause = 'sprint in openSprints()';
+      const tracker = failingReleased(
+        () => json(400, { errorMessages: ['Error in the\n JQL Query.'] }),
+        { scope: { jql: clause } },
+        { scopeClauses: { [clause]: () => true } },
+      );
+      const list = await tracker.listSlices({ released: { withinDays: 14 } });
+      expect(list.slices).toEqual((await tracker.listSlices({})).slices);
+      expect(list.problems).toEqual([
+        {
+          code: 'released_unavailable',
+          message:
+            'Recently released slices are not shown: Jira refused the query for released slices (Jira answered 400: Error in the JQL Query.). Work in flight was read and is shown.',
+        },
+      ]);
+      expect(JSON.stringify(list.problems)).not.toContain('tracker.scope');
+    });
+
+    test('a refusal that names a status does not send anyone to the status settings either', async () => {
+      const tracker = failingReleased(() =>
+        json(400, { errorMessages: ["The value 'Released' does not exist for the field 'status'."] }),
+      );
+      const [problem] = (await tracker.listSlices({ released: { withinDays: 14 } })).problems;
+      expect(problem?.code).toBe('released_unavailable');
+      expect(problem?.message).not.toMatch(/tracker\.(ignoreStatuses|statusMap)/);
+    });
+
+    test('work in flight failing still fails the list', async () => {
+      const jira = fakeJira(seed(), { now: () => NOW, pageSize: 50 });
+      const tracker = new JiraTracker(config(), credentials, { fetch: jira.fetch, now: () => NOW });
+      jira.failNext(503);
+      await expect(tracker.listSlices({ released: { withinDays: 14 } })).rejects.toBeInstanceOf(
+        PortUnavailableError,
+      );
+    });
   });
 });

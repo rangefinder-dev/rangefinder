@@ -1,6 +1,6 @@
 import { sampleData, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
 import { FeatureSchema, SliceSchema, TaskSchema } from '@rangefinder-dev/core';
-import type { Tracker } from '@rangefinder-dev/ports';
+import type { SliceQuery, Tracker } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
 
 const byKey = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
@@ -99,6 +99,32 @@ export function trackerContract(
           .map((s) => s.key)
           .sort(byKey),
       );
+    });
+
+    test('a released slice is listed while its last update is inside the days asked for, and left out once it is not', async () => {
+      const DAY = 24 * 60 * 60 * 1000;
+      // Dated from the real clock, which is the one an adapter made here goes by. Well clear of
+      // the edge both ways, so an adapter that allows for clocks differing gives the same answer.
+      const dated = (daysAgo: number): TrackerSeed => ({
+        ...seed,
+        slices: seed.slices.map((s) =>
+          s.key === released?.key
+            ? { ...s, updatedAt: new Date(Date.now() - daysAgo * DAY).toISOString() }
+            : s,
+        ),
+      });
+      const keys = async (daysAgo: number, query: SliceQuery) =>
+        (await (await make(dated(daysAgo))).listSlices(query)).slices.map((s) => s.key);
+      const key = released?.key ?? '';
+      expect(await keys(1, { released: { withinDays: 5 } })).toContain(key);
+      expect(await keys(10, { released: { withinDays: 5 } })).not.toContain(key);
+      // Outside the days asked for, it is neither work in flight nor recent: only a wider window finds it.
+      expect(await keys(10, {})).not.toContain(key);
+      expect(await keys(10, { released: { withinDays: 30 } })).toContain(key);
+      // Leaving it out is not a problem to report, and costs the work in flight nothing.
+      const without = await (await make(dated(10))).listSlices({ released: { withinDays: 5 } });
+      expect(without.slices.map((s) => s.key)).toEqual(expect.arrayContaining(inFlight.map((s) => s.key)));
+      expect(without.problems).toEqual([]);
     });
 
     test("the tasks of a released slice are read like any slice's", async () => {

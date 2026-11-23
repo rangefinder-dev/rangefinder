@@ -109,12 +109,17 @@ export function readFlightWithReleased(
   return readFlight({ tracker }, team, undefined, { withinDays: config.board.releasedWithinDays });
 }
 
-/** The slices in flight, nearest to done first: a board is read from the right. */
+/**
+ * The slices in flight, nearest to done first: a board is read from the right. With `released`,
+ * the slices released within so many days come first: only `rangefinder check` asks, so that the
+ * query a board would make for them is one a team can try.
+ */
 export async function listSliceSummaries(
   deps: Pick<Deps, 'tracker'>,
   team: string | null,
+  released?: SliceQuery['released'],
 ): Promise<SlicesResponse> {
-  const flight = await readFlight(deps, team);
+  const flight = await readFlight(deps, team, undefined, released);
   const slices: SliceSummary[] = flight.slices.map((slice) => ({
     ...slice,
     // A list needs titles and stages. The formatted intent is for the slice's own page, and can be large.
