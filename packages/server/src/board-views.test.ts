@@ -4,6 +4,7 @@ import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
 import {
   type Blocker,
   BoardColumnsResponseSchema,
+  MAX_BOARD_TASKS,
   makeExample,
   ReleaseResponseSchema,
   type Slice,
@@ -633,4 +634,119 @@ test('once the tracker stops answering, the rest of the plans are not asked for'
   // The first few at once find it down; nobody else is made to wait for the same answer.
   expect(asked).toBeLessThanOrEqual(4);
   expect(body.slices.every((s) => s.plan?.state === 'unreadable')).toBe(true);
+});
+
+// --- tasks on the column board ---
+
+test("a card lists its slice's tasks by key, each with its stage, repo, address and what blocks it", async () => {
+  const data = seed();
+  (data.tasks[1] as Task).url = 'https://tracker.example/browse/T-2';
+  const body = await setup({ seed: data }).columns();
+  const card = body.cards.find((c) => c.key === 'CLAIM-1');
+  expect(card?.tasksMore).toBe(0);
+  expect(card?.tasks).toEqual([
+    {
+      key: 'T-1',
+      title: 'Task T-1',
+      stage: 'ready-for-release',
+      repo: 'insurer/claims-service',
+      url: null,
+      blockers: [],
+      blockerCount: 0,
+    },
+    {
+      key: 'T-2',
+      title: 'Task T-2',
+      stage: 'in-build',
+      repo: 'insurer/android-app',
+      url: 'https://tracker.example/browse/T-2',
+      blockers: [
+        { on: 'T-2', key: 'PLAT-88', title: 'Signing certificate' },
+        { on: 'T-2', key: null, title: 'Flagged' },
+      ],
+      blockerCount: 2,
+    },
+    {
+      key: 'T-3',
+      title: 'Task T-3',
+      stage: 'in-review',
+      repo: null,
+      url: null,
+      blockers: [{ on: 'T-3', key: 'PLAT-90', title: 'Another' }],
+      blockerCount: 1,
+    },
+  ]);
+  expect(body.cards.find((c) => c.key === 'CLAIM-7')).toMatchObject({ tasks: [], tasksMore: 0 });
+});
+
+test('a slice with very many tasks lists fifty and counts the rest, and a task lists a few blockers', async () => {
+  const data = seed();
+  data.tasks = [
+    ...Array.from({ length: 57 }, (_, i) => task(`T-${i + 100}`, 'CLAIM-1', 'in-build')),
+    task('T-1', 'CLAIM-1', 'ready', { blockers: Array.from({ length: 9 }, (_, i) => blocker(`OPS-${i}`)) }),
+  ];
+  const card = (await setup({ seed: data }).columns()).cards.find((c) => c.key === 'CLAIM-1');
+  expect(card?.tasks).toHaveLength(50);
+  expect(card?.tasksMore).toBe(8);
+  // Progress still counts every task, listed or not.
+  expect(card?.progress.total).toBe(58);
+  expect(card?.tasks[0]).toMatchObject({ key: 'T-1', blockerCount: 9 });
+  expect(card?.tasks[0]?.blockers).toHaveLength(5);
+});
+
+test('listing the tasks asks the tracker for nothing more: one read of the slices and one of their tasks', async () => {
+  const { deps } = setup();
+  const real = deps.tracker;
+  const asked: string[] = [];
+  const tracker = over(real, {
+    listSlices: (query) => {
+      asked.push('listSlices');
+      return real.listSlices(query);
+    },
+    listTasksFor: (keys) => {
+      asked.push('listTasksFor');
+      return real.listTasksFor(keys);
+    },
+    listTasks: (key) => {
+      asked.push('listTasks');
+      return real.listTasks(key);
+    },
+  });
+  const res = await createApp({ ...deps, tracker }, quiet).request('/api/board/columns');
+  expect(res.status).toBe(200);
+  expect(asked).toEqual(['listSlices', 'listTasksFor']);
+});
+
+test('the whole answer lists at most two thousand tasks: slices nearest to done keep theirs, the rest are counted, and it says so', async () => {
+  const data = seed();
+  // 45 slices of 50 tasks each: 2,250 tasks, 250 more than the answer may list.
+  const stages: Stage[] = ['ready-for-release', 'in-testing', 'in-build'];
+  data.slices = Array.from({ length: 45 }, (_, i) =>
+    slice(`BIG-${i + 1}`, stages[Math.floor(i / 15)] ?? 'ready'),
+  );
+  data.tasks = data.slices.flatMap((s) =>
+    Array.from({ length: 50 }, (_, i) => task(`${s.key}-T${i + 1}`, s.key, 'in-build')),
+  );
+  const body = await setup({ seed: data }).columns();
+  expect(MAX_BOARD_TASKS).toBe(2000);
+  const listed = body.cards.reduce((sum, c) => sum + c.tasks.length, 0);
+  expect(listed).toBe(2000);
+  // Every task is still counted, listed or not, on its card and in the column.
+  expect(body.cards.every((c) => c.tasks.length + c.tasksMore === 50 && c.progress.total === 50)).toBe(true);
+  expect(body.columns.find((c) => c.stage === 'in-build')?.count).toBe(2250);
+  // Nearest to done first, then by key: the last five in build, by key, go without.
+  const without = body.cards.filter((c) => c.tasks.length === 0).map((c) => c.key);
+  expect(without).toEqual(['BIG-41', 'BIG-42', 'BIG-43', 'BIG-44', 'BIG-45']);
+  expect(body.cards.filter((c) => c.stage !== 'in-build').every((c) => c.tasks.length === 50)).toBe(true);
+  expect(body.problems).toContainEqual({
+    code: 'too_many_tasks',
+    message:
+      'Only 2,000 tasks are listed on the board, for the slices nearest to done first: 250 tasks of 5 slices are counted but not listed.',
+  });
+  expect(BoardColumnsResponseSchema.safeParse(body).success).toBe(true);
+});
+
+test('an answer within the bound says nothing about tasks left out', async () => {
+  const body = await setup().columns();
+  expect(body.problems.filter((p) => p.code === 'too_many_tasks')).toEqual([]);
 });

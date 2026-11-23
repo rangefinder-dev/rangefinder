@@ -160,6 +160,31 @@ export const BoardBlockerSchema = z.object({
 });
 export type BoardBlocker = z.infer<typeof BoardBlockerSchema>;
 
+/** The most tasks a board card lists; the rest are counted. */
+export const MAX_CARD_TASKS = 50;
+/**
+ * The most tasks listed across every card of one board answer. Slices nearest to done keep theirs;
+ * past this the rest are counted on their cards and the answer says tasks were left out.
+ */
+export const MAX_BOARD_TASKS = 2000;
+
+/** One task of a slice, as the Team board shows it in the column of its own stage. */
+export const BoardTaskSchema = z.object({
+  key: z.string().min(1),
+  /** As the tracker gave it: untrusted text. */
+  title: z.string(),
+  stage: StageSchema,
+  /** Null when the task names no repo. */
+  repo: z.string().min(1).nullable(),
+  /** The task's ticket in the tracker. Null when there is nowhere to open it. */
+  url: LinkUrlSchema.nullable(),
+  /** The task's own blockers, the first few of them. */
+  blockers: z.array(BoardBlockerSchema).max(MAX_CARD_BLOCKERS),
+  /** Every blocker the task has, listed or not. */
+  blockerCount: z.number().int().min(0),
+});
+export type BoardTask = z.infer<typeof BoardTaskSchema>;
+
 /** A slice as a card on a board: enough to find it and see how it stands, never its intent. */
 export const BoardCardSchema = z.object({
   key: z.string().min(1),
@@ -181,6 +206,13 @@ export const BoardCardSchema = z.object({
    * and work that is done for the team).
    */
   staleDays: z.number().int().min(0).nullable(),
+  /**
+   * The slice's tasks, by key: the first of them, as many as a card lists. Fewer, or none, when the
+   * whole answer has reached `MAX_BOARD_TASKS`.
+   */
+  tasks: z.array(BoardTaskSchema).max(MAX_CARD_TASKS),
+  /** How many more tasks the slice has than are listed. Progress counts them all. */
+  tasksMore: z.number().int().min(0),
 });
 export type BoardCard = z.infer<typeof BoardCardSchema>;
 
@@ -214,13 +246,17 @@ export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;
  * slice released within `releasedWithinDays`, as many as the tracker's own limits allow; when the
  * tracker cut either list, `problems` says so.
  */
+/** A slice on the upstream board: the board card without its tasks, which that board does not draw. */
+export const UpstreamCardSchema = BoardCardSchema.omit({ tasks: true, tasksMore: true });
+export type UpstreamCard = z.infer<typeof UpstreamCardSchema>;
+
 export const UpstreamResponseSchema = z.object({
   asOf: z.iso.datetime(),
   staleAfterDays: z.number().int().min(1),
   /** How far back the released slices go: the setting `board.releasedWithinDays`. */
   releasedWithinDays: z.number().int().min(1).max(90),
   /** By stage, left to right, then by key. The tracker's rank is not read, so this is not an order of priority. */
-  cards: z.array(BoardCardSchema),
+  cards: z.array(UpstreamCardSchema),
   problems: z.array(TrackerProblemSchema),
 });
 export type UpstreamResponse = z.infer<typeof UpstreamResponseSchema>;

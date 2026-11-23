@@ -1,4 +1,4 @@
-import type { BoardCard, Feature, Stage, UpstreamResponse } from '@rangefinder-dev/core/model';
+import type { Feature, Stage, UpstreamCard, UpstreamResponse } from '@rangefinder-dev/core/model';
 import { type CSSProperties, useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
@@ -82,11 +82,11 @@ interface Row {
   key: string;
   name: string;
   feature: Feature | null;
-  cards: BoardCard[];
+  cards: UpstreamCard[];
 }
 
 /** One row per feature, in key order; slices with no feature share a last row. */
-function rowsOf(cards: readonly BoardCard[]): Row[] {
+function rowsOf(cards: readonly UpstreamCard[]): Row[] {
   const rows = new Map<string, Row>();
   const none: Row = { key: '', name: 'No feature', feature: null, cards: [] };
   for (const card of cards) {
@@ -108,11 +108,11 @@ function rowsOf(cards: readonly BoardCard[]): Row[] {
   return none.cards.length > 0 ? [...ordered, none] : ordered;
 }
 
-const inColumn = (cards: readonly BoardCard[], id: ColumnId): BoardCard[] =>
+const inColumn = (cards: readonly UpstreamCard[], id: ColumnId): UpstreamCard[] =>
   cards.filter((card) => columnOf(card.stage) === id);
 
 /** "2 in backlog, 1 in delivery, 3 released": where the slices are, left to right. */
-function whereInWords(cards: readonly BoardCard[]): string[] {
+function whereInWords(cards: readonly UpstreamCard[]): string[] {
   return COLUMNS.flatMap((column) => {
     const count = inColumn(cards, column.id).length;
     return count === 0 ? [] : [`${count} ${column.words}`];
@@ -120,7 +120,7 @@ function whereInWords(cards: readonly BoardCard[]): string[] {
 }
 
 /** What a row holds, in words that still say something when it is folded. */
-function summary(cards: readonly BoardCard[]): string {
+function summary(cards: readonly UpstreamCard[]): string {
   const blocked = cards.filter((card) => card.blockerCount > 0).length;
   const parts = blocked > 0 ? [...whereInWords(cards), `${blocked} blocked`] : whereInWords(cards);
   return `${plural(cards.length, 'slice')}: ${parts.join(', ')}`;
@@ -132,7 +132,7 @@ const windowInWords = (days: number): string => `last ${plural(days, 'day')}`;
 const heading = (column: ColumnSpec, releasedWithinDays: number): string =>
   column.id === 'released' ? `${column.name}, ${windowInWords(releasedWithinDays)}` : column.name;
 
-function Chip({ card, sayStage }: { card: BoardCard; sayStage: boolean }) {
+function Chip({ card, sayStage }: { card: UpstreamCard; sayStage: boolean }) {
   return (
     <li>
       {/* Ticket text is rendered as text: React escapes it, and nothing here reads it as markup. */}

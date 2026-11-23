@@ -1,5 +1,5 @@
 import type { Deps } from '@rangefinder-dev/compose';
-import { type BoardCard, sliceProgress, stageIndex, type UpstreamResponse } from '@rangefinder-dev/core';
+import { sliceProgress, stageIndex, type UpstreamCard, type UpstreamResponse } from '@rangefinder-dev/core';
 import { blockersOf, featureOf, staleDays } from './board-views.js';
 import { compareSliceKeys, readFlightWithReleased } from './slices.js';
 
@@ -20,7 +20,7 @@ export async function buildUpstream(
   const now = clock.now();
   const { staleAfterDays, releasedWithinDays } = config.board;
 
-  const cards: BoardCard[] = flight.slices.map((slice) => {
+  const cards: UpstreamCard[] = flight.slices.map((slice) => {
     const tasks = flight.tasksBySlice.get(slice.key) ?? [];
     return {
       key: slice.key,
