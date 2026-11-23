@@ -2,6 +2,7 @@ import { useCallback, useId, useState } from 'react';
 import { useParams } from 'react-router';
 import { z } from 'zod';
 import { ApiError } from './api';
+import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { errorMessage, LoadError, Loading, useLoad, usePageTitle } from './load';
 
@@ -66,6 +67,8 @@ async function call(path: string, body?: unknown): Promise<ReviewPageData> {
     throw new ApiError(0, 'network');
   }
   const answer: unknown = await response.json().catch(() => undefined);
+  // Something may have been written: what other pages hold about this slice may now be wrong.
+  if (body !== undefined) forgetAfterWrite();
   if (!response.ok) {
     const code = (answer as { error?: unknown } | undefined)?.error;
     throw new ApiError(response.status, typeof code === 'string' ? code : 'unknown');
