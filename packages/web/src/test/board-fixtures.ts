@@ -21,6 +21,8 @@ export function card(key: string, stage: Stage, over: Partial<BoardCard> = {}): 
     blockers: [],
     blockerCount: 0,
     staleDays: null,
+    tasks: [],
+    tasksMore: 0,
     ...over,
   };
 }

@@ -4,7 +4,9 @@ import {
   type BoardCard,
   type BoardColumn,
   type BoardColumnsResponse,
+  type BoardTask,
   MAX_CARD_BLOCKERS,
+  MAX_CARD_TASKS,
   MAX_FLAG_DESCRIPTION,
   type ReleasePlan,
   type ReleaseResponse,
@@ -61,6 +63,29 @@ function blockersOf(
 }
 
 /**
+ * A slice's tasks for its card, by key, from the tasks already read for its progress: no more is
+ * asked of the tracker. Bounded, so one slice with hundreds of tasks cannot swell the answer.
+ */
+function tasksOf(tasks: readonly Task[]): { tasks: BoardTask[]; tasksMore: number } {
+  const ordered = [...tasks].sort((a, b) => compareSliceKeys(a.key, b.key));
+  const listed = ordered.slice(0, MAX_CARD_TASKS).map((task) => {
+    const blockers = task.blockers ?? [];
+    return {
+      key: task.key,
+      title: task.title,
+      stage: task.stage,
+      repo: task.repo,
+      url: task.url,
+      blockers: blockers
+        .slice(0, MAX_CARD_BLOCKERS)
+        .map((blocker) => ({ on: task.key, key: blocker.key, title: blocker.title })),
+      blockerCount: blockers.length,
+    };
+  });
+  return { tasks: listed, tasksMore: ordered.length - listed.length };
+}
+
+/**
  * Whole days since the last recorded change, rounded down, when that is the threshold or more: the
  * same rule the morning summary uses for "stuck", so the two never disagree about one slice.
  */
@@ -113,6 +138,7 @@ export async function buildBoardColumns(
         progress: sliceProgress(tasks),
         ...blockersOf(slice, tasks),
         staleDays: staleDays(slice, now.getTime(), staleAfterDays),
+        ...tasksOf(tasks),
       };
     });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));

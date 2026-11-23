@@ -524,3 +524,84 @@ test('once the tracker stops answering, the rest of the plans are not asked for'
   expect(asked).toBeLessThanOrEqual(4);
   expect(body.slices.every((s) => s.plan?.state === 'unreadable')).toBe(true);
 });
+
+// --- tasks on the column board ---
+
+test("a card lists its slice's tasks by key, each with its stage, repo, address and what blocks it", async () => {
+  const data = seed();
+  (data.tasks[1] as Task).url = 'https://tracker.example/browse/T-2';
+  const body = await setup({ seed: data }).columns();
+  const card = body.cards.find((c) => c.key === 'CLAIM-1');
+  expect(card?.tasksMore).toBe(0);
+  expect(card?.tasks).toEqual([
+    {
+      key: 'T-1',
+      title: 'Task T-1',
+      stage: 'ready-for-release',
+      repo: 'insurer/claims-service',
+      url: null,
+      blockers: [],
+      blockerCount: 0,
+    },
+    {
+      key: 'T-2',
+      title: 'Task T-2',
+      stage: 'in-build',
+      repo: 'insurer/android-app',
+      url: 'https://tracker.example/browse/T-2',
+      blockers: [
+        { on: 'T-2', key: 'PLAT-88', title: 'Signing certificate' },
+        { on: 'T-2', key: null, title: 'Flagged' },
+      ],
+      blockerCount: 2,
+    },
+    {
+      key: 'T-3',
+      title: 'Task T-3',
+      stage: 'in-review',
+      repo: null,
+      url: null,
+      blockers: [{ on: 'T-3', key: 'PLAT-90', title: 'Another' }],
+      blockerCount: 1,
+    },
+  ]);
+  expect(body.cards.find((c) => c.key === 'CLAIM-7')).toMatchObject({ tasks: [], tasksMore: 0 });
+});
+
+test('a slice with very many tasks lists fifty and counts the rest, and a task lists a few blockers', async () => {
+  const data = seed();
+  data.tasks = [
+    ...Array.from({ length: 57 }, (_, i) => task(`T-${i + 100}`, 'CLAIM-1', 'in-build')),
+    task('T-1', 'CLAIM-1', 'ready', { blockers: Array.from({ length: 9 }, (_, i) => blocker(`OPS-${i}`)) }),
+  ];
+  const card = (await setup({ seed: data }).columns()).cards.find((c) => c.key === 'CLAIM-1');
+  expect(card?.tasks).toHaveLength(50);
+  expect(card?.tasksMore).toBe(8);
+  // Progress still counts every task, listed or not.
+  expect(card?.progress.total).toBe(58);
+  expect(card?.tasks[0]).toMatchObject({ key: 'T-1', blockerCount: 9 });
+  expect(card?.tasks[0]?.blockers).toHaveLength(5);
+});
+
+test('listing the tasks asks the tracker for nothing more: one read of the slices and one of their tasks', async () => {
+  const { deps } = setup();
+  const real = deps.tracker;
+  const asked: string[] = [];
+  const tracker = over(real, {
+    listSlices: (query) => {
+      asked.push('listSlices');
+      return real.listSlices(query);
+    },
+    listTasksFor: (keys) => {
+      asked.push('listTasksFor');
+      return real.listTasksFor(keys);
+    },
+    listTasks: (key) => {
+      asked.push('listTasks');
+      return real.listTasks(key);
+    },
+  });
+  const res = await createApp({ ...deps, tracker }, quiet).request('/api/board/columns');
+  expect(res.status).toBe(200);
+  expect(asked).toEqual(['listSlices', 'listTasksFor']);
+});
