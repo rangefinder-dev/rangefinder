@@ -1,33 +1,113 @@
 import type { ReleasePlan, ReleaseResponse, ReleaseSlice } from '@rangefinder-dev/core/model';
-import { useCallback, useId } from 'react';
+import { type CSSProperties, useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router';
+import { z } from 'zod';
 import { api } from './api';
-import { BoardLoadError, blockedText, plural } from './board-shared';
+import {
+  BoardLoadError,
+  blockedText,
+  ProgressBar,
+  plural,
+  progressText,
+  ScrollRegion,
+  stageInWords,
+  useNarrow,
+} from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
+import './release-board.css';
 
-const SECTIONS: ReadonlyArray<{ stage: ReleaseSlice['stage']; name: string }> = [
-  { stage: 'in-release-testing', name: 'In release testing' },
-  { stage: 'ready-for-release', name: 'Ready for release' },
-  { stage: 'in-testing', name: 'In testing' },
-  { stage: 'handover', name: 'Handed over, waiting for testing' },
-];
+type ReleaseStage = ReleaseSlice['stage'];
+/** Left to right, as work moves: what could go, what is being tested to go, what has gone. */
+const COLUMN_STAGES = ['ready-for-release', 'in-release-testing', 'released'] as const;
 
-/** The line the page opens with: what could go out, how widely it reaches, and what is in its way. */
-export function releaseLine(slices: readonly ReleaseSlice[]): string {
-  // What is already being tested for release is said after what could go next, and only when there is some.
-  const testing = slices.filter((slice) => slice.stage === 'in-release-testing').length;
-  const inTesting = testing === 0 ? '' : ` ${plural(testing, 'slice')} in release testing.`;
-  const ready = slices.filter((slice) => slice.stage === 'ready-for-release');
-  if (ready.length === 0) return `No slice is ready for release.${inTesting}`;
+const STORAGE_KEY = 'rangefinder.release-view';
+const MAX_FILTER = 200;
+const MAX_LANES = 500;
+const MAX_LANE_KEY = 200;
+/** The other repos a card in a lane names; past this they are counted. */
+const MAX_ALSO_IN = 3;
+
+/**
+ * How one person looks at the release board. Each setting falls back on its own, so one bad value (an
+ * older version's, or a hand edit) does not throw the rest away.
+ */
+const ViewSchema = z.object({
+  groupByRepo: z.boolean().catch(false),
+  showReleased: z.boolean().catch(true),
+  filter: z.string().max(MAX_FILTER).catch(''),
+  /** The columns folded away on a phone. */
+  collapsed: z.array(z.enum(COLUMN_STAGES)).max(COLUMN_STAGES.length).catch([]),
+  /** The repo lanes folded away, by repo name; the lane of slices with no repo is ''. */
+  collapsedLanes: z.array(z.string().max(MAX_LANE_KEY)).max(MAX_LANES).catch([]),
+});
+type View = z.infer<typeof ViewSchema>;
+const DEFAULT_VIEW: View = ViewSchema.parse({});
+
+/** What the browser remembered, if it will remember anything at all. */
+function rememberedView(): View {
+  try {
+    const parsed = ViewSchema.safeParse(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'));
+    return parsed.success ? parsed.data : DEFAULT_VIEW;
+  } catch {
+    return DEFAULT_VIEW;
+  }
+}
+
+function rememberView(view: View): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(view));
+  } catch {
+    // Private browsing, or storage switched off: the view lasts for this visit only.
+  }
+}
+
+interface ColumnInfo {
+  stage: ReleaseStage;
+  name: string;
+  /** Every slice at this stage, whatever the filter lets through. */
+  count: number;
+}
+
+const inDays = (days: number): string => (days === 1 ? 'the last day' : `the last ${days} days`);
+
+function columnName(stage: ReleaseStage, withinDays: number): string {
+  // The window is in the heading: an empty column then says "none lately", not "none ever".
+  return stage === 'released' ? `Released, last ${plural(withinDays, 'day')}` : stageLabel(stage);
+}
+
+/** The line the board opens with: what could go out and what is in its way, what is being tested, what went. */
+export function releaseLine(data: ReleaseResponse): string {
+  const at = (stage: ReleaseStage) => data.slices.filter((slice) => slice.stage === stage);
+  const testing = at('in-release-testing').length;
+  // Those past the list's end were released all the same.
+  const released = at('released').length + data.released.notListed;
+  const after = [
+    testing === 0 ? '' : ` ${plural(testing, 'slice')} in release testing.`,
+    released === 0 ? '' : ` ${plural(released, 'slice')} released in ${inDays(data.released.withinDays)}.`,
+  ].join('');
+  const ready = at('ready-for-release');
+  if (ready.length === 0) return `No slice is ready for release.${after}`;
   const repos = new Set(ready.flatMap((slice) => slice.repos.flatMap(({ repo }) => (repo ? [repo] : []))));
   const blocked = ready.filter((slice) => slice.blockerCount > 0).length;
   const across = repos.size === 0 ? '' : ` across ${plural(repos.size, 'repo')}`;
   const inTheWay =
     blocked === 0 ? 'none is blocked' : blocked === 1 ? '1 is blocked' : `${blocked} are blocked`;
-  return `${plural(ready.length, 'slice')} ready for release${across}; ${inTheWay}.${inTesting}`;
+  return `${plural(ready.length, 'slice')} ready for release${across}; ${inTheWay}.${after}`;
+}
+
+/**
+ * When the tracker last recorded a change, as a day. For a released slice it is the nearest thing
+ * there is to its release date, and is worded as what it is. Null when there is no time to show.
+ */
+export function lastUpdatedText(updatedAt: string | null): string | null {
+  if (updatedAt === null) return null;
+  const when = new Date(updatedAt);
+  if (Number.isNaN(when.getTime())) return null;
+  // One fixed form, so the day never reads as a month.
+  return `last updated ${when.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
 }
 
 /** Whether every task in the plan says it merges dark, as a sentence. It is what the plan says, not a check. */
@@ -61,90 +141,402 @@ function PlanLine({ plan }: { plan: ReleasePlan }) {
   );
 }
 
-function Slice({ slice }: { slice: ReleaseSlice }) {
+/** A lane's key: the repo's name, or '' for work that names no repo. Bounded, as it is remembered. */
+const laneKey = (repo: string | null): string => (repo ?? '').slice(0, MAX_LANE_KEY);
+const repoName = (repo: string | null): string => repo ?? 'No repo';
+/** The repos a slice is in. One with no tasks at all is in none, which is the "No repo" lane. */
+const reposOf = (slice: ReleaseSlice): Array<string | null> =>
+  slice.repos.length === 0 ? [null] : slice.repos.map(({ repo }) => repo);
+
+/** The other repos a card in a lane has tasks in, in words. Null when it is in this one alone. */
+function alsoInText(slice: ReleaseSlice, lane: string | null): string | null {
+  const others = reposOf(slice).filter((repo) => repo !== lane);
+  if (others.length === 0) return null;
+  const named = others.slice(0, MAX_ALSO_IN).map(repoName).join(', ');
+  const more = others.length > MAX_ALSO_IN ? `, +${others.length - MAX_ALSO_IN} more` : '';
+  return `Also in ${named}${more}`;
+}
+
+/**
+ * A slice on the board. In a repo's lane (`lane` given) it lists that repo's tasks only, and says
+ * where its others are: the lane is "what would deploy from here".
+ */
+function Card({ slice, lane }: { slice: ReleaseSlice; lane?: string | null }) {
   const blocked = blockedText(slice.blockers, slice.blockerCount, slice.key);
+  const repos = lane === undefined ? slice.repos : slice.repos.filter(({ repo }) => repo === lane);
+  const alsoIn = lane === undefined ? null : alsoInText(slice, lane);
+  const updated = slice.stage === 'released' ? lastUpdatedText(slice.updatedAt) : null;
   return (
-    <li className="release-slice">
-      <div className="release-slice-top">
+    <li className="board-card release-card">
+      <div className="release-card-top">
         <Link className="board-key" to={`/slices/${encodeURIComponent(slice.key)}`}>
           {slice.key}
         </Link>
-        <span className="release-slice-title">{slice.title}</span>
         <span className="board-feature">{slice.feature?.title ?? slice.featureKey ?? 'No feature'}</span>
-        {slice.url !== null && (
-          <span className="release-out">
-            <TrackerLink url={slice.url} name={`Open ${slice.key}`}>
-              open in tracker
-            </TrackerLink>
-          </span>
-        )}
       </div>
+      <div className="release-card-title">{slice.title}</div>
       {blocked && <div className="board-flagged">{blocked}</div>}
       {slice.plan && <PlanLine plan={slice.plan} />}
-      {slice.repos.length === 0 ? (
-        <p className="board-empty">No tasks recorded.</p>
-      ) : (
-        <div className="release-repos">
-          {slice.repos.map(({ repo, tasks }) => (
-            <div key={repo ?? ''} className="release-repo">
-              <div className="release-repo-name">{repo ?? 'No repo'}</div>
-              <ul className="release-tasks" aria-label={repo ? `Tasks in ${repo}` : 'Tasks with no repo'}>
-                {tasks.map((task) => (
-                  <li key={task.key}>
-                    <span className="board-key">
-                      <TrackerLink url={task.url} name={task.key}>
-                        {task.key}
-                      </TrackerLink>
-                    </span>
-                    <span className="release-task-title">{task.title}</span>
-                    <span className="board-stage">{stageLabel(task.stage)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+      {alsoIn && <p className="release-also">{alsoIn}</p>}
+      <ProgressBar progress={slice.progress} />
+      <div className="release-card-foot">
+        <span>{progressText(slice.progress)}</span>
+        {updated && <span>{updated}</span>}
+        {slice.url !== null && (
+          <TrackerLink url={slice.url} name={`Open ${slice.key}`}>
+            open in tracker
+          </TrackerLink>
+        )}
+      </div>
+      {/* A slice with no tasks has nothing to list: the line above already says "No tasks yet". */}
+      {repos.map(({ repo, tasks }) => (
+        <div key={repo ?? ''} className="release-repo">
+          <div className="release-repo-name">{repoName(repo)}</div>
+          <ul className="release-tasks" aria-label={repo ? `Tasks in ${repo}` : 'Tasks with no repo'}>
+            {tasks.map((task) => (
+              <li key={task.key}>
+                <span className="board-key">
+                  <TrackerLink url={task.url} name={task.key}>
+                    {task.key}
+                  </TrackerLink>
+                </span>
+                <span className="release-task-title">{task.title}</span>
+                <span className="board-stage">{stageLabel(task.stage)}</span>
+              </li>
+            ))}
+          </ul>
         </div>
-      )}
+      ))}
     </li>
   );
 }
 
-function Section({ name, slices }: { name: string; slices: ReleaseSlice[] }) {
+interface RepoGroup {
+  /** The repo, or null for work that names none. */
+  repo: string | null;
+  slices: ReleaseSlice[];
+}
+
+/** Slices under their repos, in repo-name order, those with no repo last. One in two repos is in both. */
+function byRepo(slices: readonly ReleaseSlice[]): RepoGroup[] {
+  const groups = new Map<string | null, RepoGroup>();
+  for (const slice of slices) {
+    for (const repo of new Set(reposOf(slice))) {
+      const group = groups.get(repo) ?? { repo, slices: [] };
+      group.slices.push(slice);
+      groups.set(repo, group);
+    }
+  }
+  return [...groups.values()].sort((a, b) =>
+    a.repo === null ? 1 : b.repo === null ? -1 : a.repo.localeCompare(b.repo, 'en'),
+  );
+}
+
+function Column({
+  column,
+  shown,
+  grouped,
+  foldable,
+  folded,
+  onFold,
+}: {
+  column: ColumnInfo;
+  /** The slices at this stage that the filter lets through. */
+  shown: ReleaseSlice[];
+  grouped: boolean;
+  foldable: boolean;
+  folded: boolean;
+  onFold: (folded: boolean) => void;
+}) {
   const headingId = useId();
+  const bodyId = useId();
   return (
-    <section className="release-section" aria-labelledby={headingId}>
-      <h2 id={headingId}>
-        {name} · {plural(slices.length, 'slice')}
-      </h2>
-      {slices.length === 0 ? (
-        <p className="board-empty">Nothing here.</p>
-      ) : (
-        <ul className="release-slices">
-          {slices.map((slice) => (
-            <Slice key={slice.key} slice={slice} />
-          ))}
-        </ul>
-      )}
+    <section className="release-column" aria-labelledby={headingId}>
+      <div className="release-column-head">
+        <h2 id={headingId}>
+          {foldable ? (
+            <button
+              type="button"
+              className="board-fold"
+              aria-expanded={!folded}
+              aria-controls={bodyId}
+              onClick={() => onFold(!folded)}
+            >
+              {column.name}
+            </button>
+          ) : (
+            column.name
+          )}
+        </h2>
+        <span className="board-count">{plural(column.count, 'slice')}</span>
+      </div>
+      <div id={bodyId} className="release-column-body" hidden={foldable && folded}>
+        {foldable && folded ? null : shown.length === 0 ? (
+          <p className="board-empty">Nothing here</p>
+        ) : grouped ? (
+          byRepo(shown).map((group) => (
+            <div key={laneKey(group.repo)} className="release-group">
+              <h3>{repoName(group.repo)}</h3>
+              <ul className="board-cards" aria-label={`${column.name}: ${repoName(group.repo)}`}>
+                {group.slices.map((slice) => (
+                  <Card key={slice.key} slice={slice} lane={group.repo} />
+                ))}
+              </ul>
+            </div>
+          ))
+        ) : (
+          <ul className="board-cards" aria-label={`${column.name}: ${plural(shown.length, 'slice')}`}>
+            {shown.map((slice) => (
+              <Card key={slice.key} slice={slice} />
+            ))}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }
 
+/** What a lane holds, in words that still say something when it is folded: "3 slices: 2 ready for release, 1 released". */
+function laneSummary(slices: readonly ReleaseSlice[], columns: readonly ColumnInfo[]): string {
+  const where = columns
+    .map(({ stage }) => ({ stage, count: slices.filter((slice) => slice.stage === stage).length }))
+    .filter((at) => at.count > 0)
+    .map((at) => `${at.count} ${stageInWords(at.stage)}`);
+  const blocked = slices.filter((slice) => slice.blockerCount > 0).length;
+  const parts = blocked > 0 ? [...where, `${blocked} blocked`] : where;
+  return `${plural(slices.length, 'slice')}: ${parts.join(', ')}`;
+}
+
+function Lane({
+  group,
+  columns,
+  folded,
+  onFold,
+}: {
+  group: RepoGroup;
+  columns: readonly ColumnInfo[];
+  folded: boolean;
+  onFold: (folded: boolean) => void;
+}) {
+  const headingId = useId();
+  const bodyId = useId();
+  const name = repoName(group.repo);
+  return (
+    <section className="release-lane" aria-labelledby={headingId}>
+      <div className="release-lane-head">
+        <h3 id={headingId}>
+          <button
+            type="button"
+            className="board-fold"
+            aria-expanded={!folded}
+            aria-controls={bodyId}
+            onClick={() => onFold(!folded)}
+          >
+            {name}
+          </button>
+        </h3>
+        <span className="release-lane-summary">{laneSummary(group.slices, columns)}</span>
+      </div>
+      <div id={bodyId} className="release-lane-cells" hidden={folded}>
+        {!folded &&
+          columns.map((column) => {
+            const slices = group.slices.filter((slice) => slice.stage === column.stage);
+            return (
+              <div key={column.stage} className="release-lane-cell">
+                {slices.length > 0 && (
+                  <ul className="board-cards" aria-label={`${column.name}: ${name}`}>
+                    {slices.map((slice) => (
+                      <Card key={slice.key} slice={slice} lane={group.repo} />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+      </div>
+    </section>
+  );
+}
+
+/** The board as rows: one lane per repo across the columns, so what would deploy from a repo reads left to right. */
+function Lanes({
+  columns,
+  groups,
+  collapsed,
+  onFold,
+}: {
+  columns: readonly ColumnInfo[];
+  groups: readonly RepoGroup[];
+  collapsed: readonly string[];
+  onFold: (key: string, folded: boolean) => void;
+}) {
+  return (
+    <div className="release-lanes" style={{ '--release-columns': columns.length } as CSSProperties}>
+      <div className="release-lane-heads">
+        {columns.map((column) => (
+          <div key={column.stage} className="release-column-head">
+            <h2>{column.name}</h2>
+            <span className="board-count">{plural(column.count, 'slice')}</span>
+          </div>
+        ))}
+      </div>
+      {groups.length === 0 ? (
+        <p className="board-empty">Nothing here</p>
+      ) : (
+        groups.map((group) => (
+          <Lane
+            key={laneKey(group.repo)}
+            group={group}
+            columns={columns}
+            folded={collapsed.includes(laneKey(group.repo))}
+            onFold={(folded) => onFold(laneKey(group.repo), folded)}
+          />
+        ))
+      )}
+    </div>
+  );
+}
+
+function matches(slice: ReleaseSlice, needle: string): boolean {
+  return [slice.key, slice.title, slice.feature?.title ?? slice.featureKey ?? ''].some((text) =>
+    text.toLowerCase().includes(needle),
+  );
+}
+
 function Release({ data }: { data: ReleaseResponse }) {
-  const read = data.slices.length - data.plans.notRead;
+  const [view, setView] = useState<View>(rememberedView);
+  const narrow = useNarrow();
+  const filterId = useId();
+  useEffect(() => rememberView(view), [view]);
+
+  const columns: ColumnInfo[] = COLUMN_STAGES.filter(
+    (stage) => view.showReleased || stage !== 'released',
+  ).map((stage) => ({
+    stage,
+    name: columnName(stage, data.released.withinDays),
+    count: data.slices.filter((slice) => slice.stage === stage).length,
+  }));
+  const onBoard = data.slices.filter((slice) => view.showReleased || slice.stage !== 'released');
+  const needle = view.filter.trim().toLowerCase();
+  const shown = needle === '' ? onBoard : onBoard.filter((slice) => matches(slice, needle));
+  // Lanes need the width: on a phone the columns stack, and repos are sub-headings inside each.
+  const inLanes = view.groupByRepo && !narrow;
+  const groups = inLanes ? byRepo(shown) : [];
+  const fold = (stage: ReleaseStage, folded: boolean) =>
+    setView((current) => ({
+      ...current,
+      collapsed: folded
+        ? [...new Set([...current.collapsed, stage])]
+        : current.collapsed.filter((held) => held !== stage),
+    }));
+  const foldLane = (key: string, folded: boolean) =>
+    setView((current) => ({
+      ...current,
+      collapsedLanes: folded
+        ? [...new Set([...current.collapsedLanes, key])].slice(-MAX_LANES)
+        : current.collapsedLanes.filter((held) => held !== key),
+    }));
+  const waiting = data.slices.filter((slice) => slice.stage !== 'released').length;
+
   return (
     <>
-      <p className="board-lede">{releaseLine(data.slices)}</p>
+      <p className="board-lede">{releaseLine(data)}</p>
+      {data.comingNext.inTesting > 0 && (
+        <p className="board-note">
+          Coming next: {plural(data.comingNext.inTesting, 'slice')} in testing, on{' '}
+          <Link to="/board">the Team board</Link>.
+        </p>
+      )}
       <Problems problems={data.problems} />
       {data.plans.notRead > 0 && (
         <p className="board-flagged">
-          Plans were read for {plural(read, 'slice')}, nearest to release first; {data.plans.notRead} more{' '}
-          {data.plans.notRead === 1 ? 'was' : 'were'} not read.
+          Plans were read for {plural(waiting - data.plans.notRead, 'slice')}, nearest to release first;{' '}
+          {data.plans.notRead} more {data.plans.notRead === 1 ? 'was' : 'were'} not read.
         </p>
       )}
-      {SECTIONS.map(({ stage, name }) => (
-        <Section key={stage} name={name} slices={data.slices.filter((slice) => slice.stage === stage)} />
-      ))}
-      <p className="board-note">Read-only: nothing on this page releases anything or moves a ticket.</p>
+      {data.released.notListed > 0 && (
+        <p className="board-flagged">
+          Only the most recently updated released slices are listed; {data.released.notListed} more{' '}
+          {data.released.notListed === 1 ? 'is' : 'are'} not.
+        </p>
+      )}
+      <div className="board-controls">
+        <span className="board-control">
+          <label htmlFor={filterId}>Filter</label>
+          <input
+            id={filterId}
+            type="search"
+            maxLength={MAX_FILTER}
+            value={view.filter}
+            onChange={(event) => setView({ ...view, filter: event.target.value })}
+          />
+        </span>
+        <label className="board-control">
+          <input
+            type="checkbox"
+            checked={view.groupByRepo}
+            onChange={(event) => setView({ ...view, groupByRepo: event.target.checked })}
+          />
+          Group by repo
+        </label>
+        {inLanes && (
+          <span className="board-control">
+            <button
+              type="button"
+              className="button"
+              onClick={() =>
+                setView({
+                  ...view,
+                  collapsedLanes: groups.map((group) => laneKey(group.repo)).slice(0, MAX_LANES),
+                })
+              }
+            >
+              Collapse all
+            </button>
+            <button type="button" className="button" onClick={() => setView({ ...view, collapsedLanes: [] })}>
+              Expand all
+            </button>
+          </span>
+        )}
+        <label className="board-control">
+          <input
+            type="checkbox"
+            checked={view.showReleased}
+            onChange={(event) => setView({ ...view, showReleased: event.target.checked })}
+          />
+          Show released
+        </label>
+        {needle !== '' && (
+          <span className="board-control board-shown" role="status">
+            Showing {shown.length} of {plural(onBoard.length, 'slice')}
+          </span>
+        )}
+      </div>
+      <ScrollRegion label="Release columns">
+        {inLanes ? (
+          <Lanes columns={columns} groups={groups} collapsed={view.collapsedLanes} onFold={foldLane} />
+        ) : (
+          <div className="release-grid">
+            {columns.map((column) => (
+              <Column
+                key={column.stage}
+                column={column}
+                shown={shown.filter((slice) => slice.stage === column.stage)}
+                grouped={view.groupByRepo}
+                foldable={narrow}
+                folded={view.collapsed.includes(column.stage)}
+                onFold={(folded) => fold(column.stage, folded)}
+              />
+            ))}
+          </div>
+        )}
+      </ScrollRegion>
+      <p className="board-note">
+        Read-only: a card opens the slice here, or its ticket in the tracker, and nothing on this page
+        releases anything or moves a ticket. A slice counts as released within{' '}
+        {inDays(data.released.withinDays)} by when the tracker last recorded a change to it, which is not
+        always the day it went out.
+      </p>
     </>
   );
 }
@@ -157,7 +549,7 @@ export function ReleasePage() {
   return (
     <section className="board-page">
       <h1>Release</h1>
-      {state.status === 'loading' && <Loading>Loading the release view</Loading>}
+      {state.status === 'loading' && <Loading>Loading the release board</Loading>}
       {state.status === 'failed' && <BoardLoadError error={state.error} onRetry={retry} />}
       {state.status === 'loaded' && <Release data={state.data} />}
     </section>

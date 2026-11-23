@@ -424,102 +424,6 @@
   font-size: 11px;
 }
 
-/* --- the release view --- */
-
-.release-section h2 {
-  margin: 20px 0 var(--gap, 8px);
-  padding-bottom: 6px;
-  border-bottom: 2px solid var(--border, #dde1e7);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.release-slices {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap, 8px);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.release-slice {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px;
-  border: 1px solid var(--border, #dde1e7);
-  border-radius: var(--radius, 6px);
-  background: var(--surface, #ffffff);
-}
-
-.release-slice-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px var(--gap, 8px);
-}
-
-.release-slice-title {
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.release-out {
-  margin-left: auto;
-  font-size: 11px;
-}
-
-.release-plan {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted, #586172);
-  overflow-wrap: anywhere;
-}
-
-.release-plan code {
-  padding: 1px 4px;
-  border-radius: var(--radius, 6px);
-  background: var(--chip, #edf0f5);
-  color: var(--text, #161a22);
-  white-space: normal;
-}
-
-.release-repos {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-  gap: var(--gap, 8px) 16px;
-}
-
-.release-repo-name {
-  margin-bottom: 2px;
-  font-family: var(--font-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace);
-  font-size: 11px;
-  color: var(--muted, #586172);
-  overflow-wrap: anywhere;
-}
-
-.release-tasks {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.release-tasks li {
-  display: flex;
-  align-items: baseline;
-  gap: var(--gap, 8px);
-  padding: 3px 0;
-  border-top: 1px solid var(--border, #dde1e7);
-  font-size: 12px;
-}
-
-.release-task-title {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 /* --- a phone: everything stacks, and nothing needs to scroll sideways --- */
 
 @media (max-width: 640px) {
@@ -587,14 +491,6 @@
     padding-top: 4px;
     font-size: 12px;
     color: var(--muted, #586172);
-  }
-
-  .release-out {
-    margin-left: 0;
-  }
-
-  .release-repos {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 
