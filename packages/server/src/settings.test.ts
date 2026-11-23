@@ -612,3 +612,29 @@ test('a server whose store cannot be used does not start, and says why without t
   writeFileSync(path, 'garbage '.repeat(1000));
   await expect(startServer(fileConfig, { env: { RF_STORE_KEY: newKey() } })).rejects.toThrow(/damaged/);
 });
+
+// --- the page and the server agree ---
+
+test("every answer is the shape the web page checks for: the page's own schemas parse them", async () => {
+  // The page's schemas live with the page; importing them here is what keeps the two from drifting.
+  const { AuditResponseSchema, SecretsResponseSchema, SettingsErrorSchema, SettingsResponseSchema } =
+    await import('../../web/src/settings-contract.js');
+  const h = harness();
+  await h.as(ADA).send('PUT', '/api/settings/board.limits', { value: { ready: 2 } });
+  await h.as(ADA).send('PUT', '/api/secrets/A_SECRET', { value: MARKER });
+  h.store?.settings.set('tracker.stageLabels', { committed: 'x' }, { name: 'Old', email: 'old@example.com' });
+  const strict = <T>(schema: { strict(): { parse(value: unknown): T } }, value: unknown): T =>
+    schema.strict().parse(value);
+  const read = strict(SettingsResponseSchema, (await h.as(ADA).get('/api/settings')).body);
+  expect(read.settings).toHaveLength(5);
+  expect(read.problems).toHaveLength(1);
+  strict(SettingsResponseSchema, (await h.as(ADA).send('DELETE', '/api/settings/board.limits')).body);
+  expect(strict(SecretsResponseSchema, (await h.as(ADA).get('/api/secrets')).body).secrets).toHaveLength(1);
+  expect(
+    strict(AuditResponseSchema, (await h.as(ADA).get('/api/audit')).body).entries.length,
+  ).toBeGreaterThan(2);
+  const refused = await h.as(ADA).send('PUT', '/api/settings/board.limits', { value: { ready: 0 } });
+  expect(strict(SettingsErrorSchema, refused.body).issues).toHaveLength(1);
+  // Every hint the registry gives is one the page has a form for.
+  for (const setting of read.settings) expect(setting.hint.kind).not.toBe('json');
+});

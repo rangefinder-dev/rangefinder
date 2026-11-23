@@ -417,6 +417,7 @@ describe('the boards in the shell', () => {
       ['Upstream', '/upstream'],
       ['Team board', '/board'],
       ['Release', '/release'],
+      ['Settings', '/settings'],
     ]);
     expect(within(nav).getByRole('link', { name: 'Team board' })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('link', { name: 'Upstream' })).not.toHaveAttribute('aria-current');

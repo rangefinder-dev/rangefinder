@@ -8,6 +8,7 @@ import { newView, refreshEverything, useCacheStatus } from './cache';
 import { ModulesContext } from './modules';
 import { ReleasePage } from './ReleasePage';
 import { ReviewPage } from './ReviewPage';
+import { SettingsPage } from './SettingsPage';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
 import { TeamPicker, TeamProvider } from './team';
@@ -132,6 +133,10 @@ export function App() {
                     {label}
                   </Link>
                 ))}
+              {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
+              <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
+                Settings
+              </Link>
             </nav>
             <TeamPicker />
             <RefreshControl />
@@ -164,6 +169,7 @@ export function App() {
             <Route path="/release" element={<ReleasePage />} />
             <Route path="/walk" element={<BoardPage />} />
             <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </main>
