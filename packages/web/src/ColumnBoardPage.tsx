@@ -6,7 +6,7 @@ import {
   type Stage,
   StageSchema,
 } from '@rangefinder-dev/core/model';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { api } from './api';
@@ -18,6 +18,7 @@ import {
   plural,
   progressText,
   ScrollRegion,
+  stageInWords,
   useNarrow,
 } from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
@@ -27,6 +28,8 @@ import { useTeam } from './team';
 
 const STORAGE_KEY = 'rangefinder.board-view';
 const MAX_FILTER = 200;
+const MAX_LANES = 500;
+const MAX_LANE_KEY = 200;
 
 /**
  * How one person looks at the board. Each setting falls back on its own, so one bad value (an older
@@ -38,6 +41,8 @@ const ViewSchema = z.object({
   filter: z.string().max(MAX_FILTER).catch(''),
   /** The columns folded away on a phone. */
   collapsed: z.array(StageSchema).max(STAGES.length).catch([]),
+  /** The swim lanes folded away, by feature key; the lane of slices with no feature is ''. */
+  collapsedLanes: z.array(z.string().max(MAX_LANE_KEY)).max(MAX_LANES).catch([]),
 });
 type View = z.infer<typeof ViewSchema>;
 const DEFAULT_VIEW: View = ViewSchema.parse({});
@@ -92,7 +97,7 @@ function lede(columns: readonly BoardColumn[], slices: number): string {
   return inFlight;
 }
 
-function Card({ card }: { card: BoardCard }) {
+function Card({ card, inLane = false }: { card: BoardCard; inLane?: boolean }) {
   const blocked = blockedText(card.blockers, card.blockerCount, card.key);
   return (
     <li className="board-card">
@@ -100,7 +105,8 @@ function Card({ card }: { card: BoardCard }) {
         <Link className="board-key" to={`/slices/${encodeURIComponent(card.key)}`}>
           {card.key}
         </Link>
-        {(card.feature || card.featureKey) && (
+        {/* Inside a lane the lane says which feature: once is enough. */}
+        {!inLane && (card.feature || card.featureKey) && (
           <span className="board-feature">{card.feature?.title ?? card.featureKey}</span>
         )}
       </div>
@@ -126,7 +132,7 @@ interface FeatureGroup {
   cards: BoardCard[];
 }
 
-/** A column's cards under their features, in feature-key order, those with no feature last. */
+/** Cards under their features, in feature-key order, those with no feature last. */
 function byFeature(cards: readonly BoardCard[]): FeatureGroup[] {
   const groups = new Map<string, FeatureGroup>();
   const none: FeatureGroup = { key: '', name: 'No feature', cards: [] };
@@ -220,6 +226,137 @@ function Column({
   );
 }
 
+/** A column's name and its count against its limit: the top of a column, or of the lanes. */
+function ColumnHead({
+  column,
+  cards,
+  countBy,
+}: {
+  column: BoardColumn;
+  cards: number;
+  countBy: 'task' | 'slice';
+}) {
+  const warn = column.state === 'over' || column.state === 'at';
+  return (
+    <div className="board-column-head" data-limit={column.state}>
+      <h2>{stageLabel(column.stage)}</h2>
+      <span className={warn ? 'board-count board-count-warn' : 'board-count'}>
+        {countText(column, cards, countBy)}
+      </span>
+    </div>
+  );
+}
+
+/** What a lane holds, in words that still say something when it is folded: "3 slices: 2 in build, 1 ready". */
+function laneSummary(cards: readonly BoardCard[], columns: readonly BoardColumn[]): string {
+  const where = columns
+    .map((column) => ({
+      stage: column.stage,
+      count: cards.filter((card) => card.stage === column.stage).length,
+    }))
+    .filter((at) => at.count > 0)
+    .map((at) => `${at.count} ${stageInWords(at.stage)}`);
+  const blocked = cards.filter((card) => card.blockerCount > 0).length;
+  const parts = blocked > 0 ? [...where, `${blocked} blocked`] : where;
+  return `${plural(cards.length, 'slice')}: ${parts.join(', ')}`;
+}
+
+function Lane({
+  group,
+  columns,
+  folded,
+  onFold,
+}: {
+  group: FeatureGroup;
+  columns: readonly BoardColumn[];
+  folded: boolean;
+  onFold: (folded: boolean) => void;
+}) {
+  const headingId = useId();
+  const bodyId = useId();
+  return (
+    <section className="board-lane" aria-labelledby={headingId}>
+      <div className="board-lane-head">
+        <h3 id={headingId}>
+          <button
+            type="button"
+            className="board-fold"
+            aria-expanded={!folded}
+            aria-controls={bodyId}
+            onClick={() => onFold(!folded)}
+          >
+            {group.name}
+          </button>
+        </h3>
+        <span className="board-lane-summary">{laneSummary(group.cards, columns)}</span>
+      </div>
+      <div id={bodyId} className="board-lane-cells" hidden={folded}>
+        {!folded &&
+          columns.map((column) => {
+            const cards = group.cards.filter((card) => card.stage === column.stage);
+            return (
+              <div key={column.stage} className="board-lane-cell">
+                {cards.length > 0 && (
+                  <ul className="board-cards" aria-label={`${stageLabel(column.stage)}: ${group.name}`}>
+                    {cards.map((card) => (
+                      <Card key={card.key} card={card} inLane />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+      </div>
+    </section>
+  );
+}
+
+/** The board as rows: one lane per feature across every column, so a feature reads left to right. */
+function Lanes({
+  columns,
+  onBoard,
+  shown,
+  countBy,
+  collapsed,
+  onFold,
+}: {
+  columns: readonly BoardColumn[];
+  onBoard: readonly BoardCard[];
+  shown: readonly BoardCard[];
+  countBy: 'task' | 'slice';
+  collapsed: readonly string[];
+  onFold: (key: string, folded: boolean) => void;
+}) {
+  const groups = byFeature(shown);
+  return (
+    <div className="board-lanes" style={{ '--board-columns': columns.length } as CSSProperties}>
+      <div className="board-lane-heads">
+        {columns.map((column) => (
+          <ColumnHead
+            key={column.stage}
+            column={column}
+            cards={onBoard.filter((card) => card.stage === column.stage).length}
+            countBy={countBy}
+          />
+        ))}
+      </div>
+      {groups.length === 0 ? (
+        <p className="board-empty">Nothing here</p>
+      ) : (
+        groups.map((group) => (
+          <Lane
+            key={group.key}
+            group={group}
+            columns={columns}
+            folded={collapsed.includes(group.key)}
+            onFold={(folded) => onFold(group.key, folded)}
+          />
+        ))
+      )}
+    </div>
+  );
+}
+
 function Board({ board }: { board: BoardColumnsResponse }) {
   const [view, setView] = useState<View>(rememberedView);
   const narrow = useNarrow();
@@ -237,6 +374,16 @@ function Board({ board }: { board: BoardColumnsResponse }) {
       collapsed: folded
         ? [...new Set([...current.collapsed, stage])]
         : current.collapsed.filter((held) => held !== stage),
+    }));
+  // Lanes need the width: on a phone the columns stack, and features are sub-headings inside each.
+  const inLanes = view.groupByFeature && !narrow;
+  const laneKeys = inLanes ? byFeature(shown).map((group) => group.key.slice(0, MAX_LANE_KEY)) : [];
+  const foldLane = (key: string, folded: boolean) =>
+    setView((current) => ({
+      ...current,
+      collapsedLanes: folded
+        ? [...new Set([...current.collapsedLanes, key])].slice(-MAX_LANES)
+        : current.collapsedLanes.filter((held) => held !== key),
     }));
 
   return (
@@ -263,8 +410,22 @@ function Board({ board }: { board: BoardColumnsResponse }) {
             checked={view.groupByFeature}
             onChange={(event) => setView({ ...view, groupByFeature: event.target.checked })}
           />
-          Group cards by feature
+          Swim lanes by feature
         </label>
+        {inLanes && (
+          <span className="board-control">
+            <button
+              type="button"
+              className="button"
+              onClick={() => setView({ ...view, collapsedLanes: laneKeys.slice(0, MAX_LANES) })}
+            >
+              Collapse all
+            </button>
+            <button type="button" className="button" onClick={() => setView({ ...view, collapsedLanes: [] })}>
+              Expand all
+            </button>
+          </span>
+        )}
         <label className="board-control">
           <input
             type="checkbox"
@@ -280,21 +441,32 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         )}
       </div>
       <ScrollRegion label="Board columns">
-        <div className="board-grid">
-          {columns.map((column) => (
-            <Column
-              key={column.stage}
-              column={column}
-              cards={onBoard.filter((card) => card.stage === column.stage).length}
-              shown={shown.filter((card) => card.stage === column.stage)}
-              countBy={board.countBy}
-              grouped={view.groupByFeature}
-              foldable={narrow}
-              folded={view.collapsed.includes(column.stage)}
-              onFold={(folded) => fold(column.stage, folded)}
-            />
-          ))}
-        </div>
+        {inLanes ? (
+          <Lanes
+            columns={columns}
+            onBoard={onBoard}
+            shown={shown}
+            countBy={board.countBy}
+            collapsed={view.collapsedLanes}
+            onFold={foldLane}
+          />
+        ) : (
+          <div className="board-grid">
+            {columns.map((column) => (
+              <Column
+                key={column.stage}
+                column={column}
+                cards={onBoard.filter((card) => card.stage === column.stage).length}
+                shown={shown.filter((card) => card.stage === column.stage)}
+                countBy={board.countBy}
+                grouped={view.groupByFeature}
+                foldable={narrow}
+                folded={view.collapsed.includes(column.stage)}
+                onFold={(folded) => fold(column.stage, folded)}
+              />
+            ))}
+          </div>
+        )}
       </ScrollRegion>
       <p className="board-note">
         Read-only: a card opens the slice here, or its ticket in the tracker, and nothing on this page moves a
