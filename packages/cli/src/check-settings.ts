@@ -41,9 +41,14 @@ function adminsLine(config: RangefinderConfig): string {
     return 'Identity is local: the one local person is the admin, whatever "admins" lists.';
   }
   const count = (config.admins ?? []).length;
-  return count === 0
-    ? 'No admins are listed (admins), so nobody can change settings or secrets from the app.'
-    : `${plural(count, 'admin is', 'admins are')} listed (admins).`;
+  if (count === 0) {
+    return 'No admins are listed (admins), so nobody can change settings or secrets from the app.';
+  }
+  const listed = `${plural(count, 'admin is', 'admins are')} listed (admins).`;
+  // Not tested here: that needs a real assertion. What is said is what the config asks for.
+  return config.identity.adminsNeedVerifiedEmail === false
+    ? `${listed} A listed address is enough to be one: identity.adminsNeedVerifiedEmail is off.`
+    : `${listed} To be one, the proxy's assertion must say the email address is verified, with email_verified: true (identity.adminsNeedVerifiedEmail). If your identity provider does not send that claim, nobody is an admin until it is switched off.`;
 }
 
 /** The store opened to read, or why not. A key that does not fit is said, and the store read without it. */

@@ -163,7 +163,13 @@ export class TrustedProxyIdentity implements Identity {
     const rawName = claim(payload, this.#config.claims.name);
     const name = typeof rawName === 'string' ? rawName.trim() : '';
     const usableName = name !== '' && name.length <= MAX_NAME_LENGTH && !CONTROL.test(name);
-    const user = UserSchema.safeParse({ id, email, name: usableName ? name : email });
+    const user = UserSchema.safeParse({
+      id,
+      email,
+      name: usableName ? name : email,
+      // Only the provider's own outright "true": absent, or anything else, vouches for nothing.
+      ...(emailVerified === true ? { emailVerified: true } : {}),
+    });
     return user.success ? user.data : 'email claim unusable';
   }
 

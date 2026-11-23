@@ -73,7 +73,11 @@ test('settings export prints the values in use as YAML that fits the config file
   const s = setup();
   const store = s.open();
   store.settings.set('board.upstreamLimit', 4, ada);
-  store.settings.set('board.limits', { ready: 2 }, ada);
+  store.settings.set(
+    'board.limits',
+    { ready: 2, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
+    ada,
+  );
   store.vault.set('A_SECRET', MARKER, ada);
   store.close();
   const t = io(s.env);
@@ -125,7 +129,11 @@ test('settings with anything but export is a usage error', async () => {
 test('a command that reads the board uses what was changed in the app', async () => {
   const s = setup();
   const store = s.open();
-  store.settings.set('board.limits', { ready: 1, 'in-build': 1, 'in-testing': 1 }, ada);
+  store.settings.set(
+    'board.limits',
+    { ready: 1, 'in-build': 1, 'in-review': null, handover: null, 'in-testing': 1 },
+    ada,
+  );
   store.close();
   const t = io(s.env);
   expect(await run(['board', '--json'], t.value)).toBe(0);
@@ -163,6 +171,14 @@ test('check says there is no store when none is configured, and how many admins 
   expect(block).toMatch(/Settings and store: not configured/);
   expect(block).toMatch(/No store is configured/);
   expect(block).toMatch(/2 admins are listed/);
+  expect(block).toMatch(/must say the email address is verified.*identity\.adminsNeedVerifiedEmail/);
+  const off = setup(
+    { identity: { ...proxy, adminsNeedVerifiedEmail: false }, admins: ['a@example.com'] },
+    false,
+  );
+  expect(settingsBlock((await checkText(off.env)).text)).toMatch(
+    /1 admin is listed.*identity\.adminsNeedVerifiedEmail is off/,
+  );
 });
 
 test('check says nobody can change settings when no admin is listed, and that a local person can', async () => {

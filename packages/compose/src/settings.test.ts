@@ -316,14 +316,14 @@ test('behind a proxy only the listed people are admins, and an empty list means 
   const nobody = base({ identity: proxy });
   expect(isAdmin(nobody, { email: 'ada@example.com' })).toBe(false);
   const config = base({ identity: proxy, admins: ['ada@example.com'] });
-  expect(isAdmin(config, { email: 'ada@example.com' })).toBe(true);
-  expect(isAdmin(config, { email: 'bob@example.com' })).toBe(false);
+  expect(isAdmin(config, { email: 'ada@example.com', emailVerified: true })).toBe(true);
+  expect(isAdmin(config, { email: 'bob@example.com', emailVerified: true })).toBe(false);
 });
 
 test('an address that differs only by letter case is the same person', () => {
   const config = base({ identity: proxy, admins: ['Ada.Admin@Example.com'] });
-  expect(isAdmin(config, { email: 'ADA.ADMIN@EXAMPLE.COM' })).toBe(true);
-  expect(isAdmin(config, { email: 'ada.admin@example.com' })).toBe(true);
+  expect(isAdmin(config, { email: 'ADA.ADMIN@EXAMPLE.COM', emailVerified: true })).toBe(true);
+  expect(isAdmin(config, { email: 'ada.admin@example.com', emailVerified: true })).toBe(true);
 });
 
 test('a look-alike address is somebody else', () => {
@@ -345,7 +345,42 @@ test('a look-alike address is somebody else', () => {
     'ad́a@example.com',
     '',
   ]) {
-    expect(isAdmin(config, { email: other })).toBe(false);
+    expect(isAdmin(config, { email: other, emailVerified: true })).toBe(false);
   }
   expect(isAdmin(config, { email: undefined as unknown as string })).toBe(false);
+});
+
+// --- after review ---
+
+test('the limits are saved whole: every column is given, so what was sent is what is stored', () => {
+  const schema = settingSchemas().get('board.limits');
+  const whole = { ready: 2, 'in-build': null, 'in-review': 9, handover: null, 'in-testing': 5 };
+  expect(schema?.parse(whole)).toEqual(whole);
+  for (const partial of [{}, { ready: 2 }, { ...whole, 'in-testing': undefined }]) {
+    expect(schema?.safeParse(partial).success).toBe(false);
+  }
+  expect(schema?.safeParse({ ...whole, extra: 1 }).success).toBe(false);
+  // The config file may still leave columns out: they take the book's defaults there.
+  expect(base({ board: { limits: { ready: 2 } } }).board.limits.ready).toBe(2);
+});
+
+test('behind a proxy an admin must have signed in with an address the provider says is verified', () => {
+  const config = base({ identity: proxy, admins: ['ada@example.com'] });
+  expect(config.identity).toMatchObject({ adminsNeedVerifiedEmail: true });
+  expect(isAdmin(config, { email: 'ada@example.com', emailVerified: true })).toBe(true);
+  expect(isAdmin(config, { email: 'ada@example.com', emailVerified: false })).toBe(false);
+  expect(isAdmin(config, { email: 'ada@example.com' })).toBe(false);
+  expect(isAdmin(config, { email: 'ada@example.com', emailVerified: 'true' as unknown as boolean })).toBe(
+    false,
+  );
+});
+
+test('for a provider that does not say, the check can be switched off, deliberately and only in the file', () => {
+  const config = base({
+    identity: { ...proxy, adminsNeedVerifiedEmail: false },
+    admins: ['ada@example.com'],
+  });
+  expect(isAdmin(config, { email: 'ada@example.com' })).toBe(true);
+  expect(isAdmin(config, { email: 'bob@example.com', emailVerified: true })).toBe(false);
+  expect(SETTING_KEYS.some((key) => key.startsWith('identity'))).toBe(false);
 });

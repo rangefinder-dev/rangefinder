@@ -11,6 +11,7 @@ import {
 import { UpstreamResponseSchema } from '@rangefinder-dev/core';
 import { newKey, openMemoryStore, openStore, readKey, type Store } from '@rangefinder-dev/store';
 import { expect, test } from 'vitest';
+import { z } from 'zod';
 import { createApp } from './app.js';
 import { startServer } from './start.js';
 
@@ -45,7 +46,11 @@ interface Harness {
   logged: string[];
   /** Every response body the harness has seen, as text. */
   seen: string[];
-  as(email: string | null): {
+  /** `verified`: what the provider said of the address. True unless a test says otherwise. */
+  as(
+    email: string | null,
+    verified?: 'true' | 'false' | 'absent',
+  ): {
     get(path: string): Promise<{ status: number; body: Body; headers: Headers }>;
     send(
       method: string,
@@ -68,7 +73,13 @@ function harness(over: Record<string, unknown> = {}, store: Store | null = memor
       const email = headers['x-test-email'];
       if (!email) return null;
       const address = decodeURIComponent(email);
-      return { id: address, name: `Name of ${address}`, email: address };
+      const verified = headers['x-test-verified'];
+      return {
+        id: address,
+        name: `Name of ${address}`,
+        email: address,
+        ...(verified === 'absent' ? {} : { emailVerified: verified !== 'false' }),
+      };
     },
   };
   const app = createApp(
@@ -81,9 +92,11 @@ function harness(over: Record<string, unknown> = {}, store: Store | null = memor
         ),
     },
   );
-  const call = async (email: string | null, path: string, init: RequestInit = {}) => {
+  const call = async (who: [string | null, string], path: string, init: RequestInit = {}) => {
+    const [email, verified] = who;
     const headers = new Headers(init.headers);
     if (email !== null) headers.set('x-test-email', encodeURIComponent(email));
+    headers.set('x-test-verified', verified);
     const res = await app.request(path, { ...init, headers });
     const raw = await res.text();
     seen.push(`${res.status} ${JSON.stringify([...res.headers])} ${raw}`);
@@ -100,10 +113,10 @@ function harness(over: Record<string, unknown> = {}, store: Store | null = memor
     store,
     logged,
     seen,
-    as: (email) => ({
-      get: (path) => call(email, path),
+    as: (address, verified = 'true') => ({
+      get: (path) => call([address, verified], path),
       send: async (method, path, body, headers = JSON_HEADERS) => {
-        const answer = await call(email, path, {
+        const answer = await call([address, verified], path, {
           method,
           headers,
           ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
@@ -115,6 +128,7 @@ function harness(over: Record<string, unknown> = {}, store: Store | null = memor
 }
 const ADA = 'ada.admin@example.com';
 const BOB = 'bob@example.com';
+const LIMITS = { ready: 6, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 };
 const settingIn = (body: Body, key: string) => body.settings.find((s: { key: string }) => s.key === key);
 
 // --- reading ---
@@ -191,7 +205,9 @@ test('an admin changes a setting, and the very next request is served with it', 
 
 test('the limits of the Team board follow the setting', async () => {
   const h = harness();
-  await h.as(ADA).send('PUT', '/api/settings/board.limits', { value: { ready: 1, 'in-build': null } });
+  await h
+    .as(ADA)
+    .send('PUT', '/api/settings/board.limits', { value: { ...LIMITS, ready: 1, 'in-build': null } });
   const columns = (await h.as(BOB).get('/api/board/columns')).body;
   expect(JSON.stringify(columns)).toContain('"limit":1');
   expect(h.live.deps().config.board.limits).toEqual({
@@ -358,21 +374,28 @@ test("nothing but the registry's own settings can be set, whatever the address o
     expect((await h.as(ADA).send('DELETE', `/api/settings/${encodeURIComponent(name)}`)).status).toBe(404);
   }
   // A real key, with a body that tries to reach further than its own value.
+  const whole = JSON.stringify(LIMITS).slice(1, -1);
   const bodies = [
-    '{"value":{"ready":1,"__proto__":{"polluted":true}}}',
-    '{"value":{"ready":1,"constructor":{"prototype":{"polluted":true}}}}',
-    '{"value":{"ready":1,"server.port":1}}',
-    '{"value":{"ready":1},"__proto__":{"admin":true}}',
-    '{"__proto__":{"value":{"ready":1}}}',
-    '{"value":{"ready":1},"board":{"staleAfterDays":1},"demo":true,"admins":["mallory@example.com"]}',
+    `{"value":{${whole},"__proto__":{"polluted":true}}}`,
+    `{"value":{${whole},"constructor":{"prototype":{"polluted":true}}}}`,
+    `{"value":{${whole},"server.port":1}}`,
+    `{"value":{${whole}},"__proto__":{"admin":true}}`,
+    `{"__proto__":{"value":{${whole}}}}`,
+    `{"value":{${whole}},"board":{"staleAfterDays":1},"demo":true,"admins":["mallory@example.com"]}`,
   ];
+  // The same value with nothing riding along is accepted: it is the extras that are refused.
+  expect((await h.as(ADA).send('PUT', '/api/settings/board.limits', `{"value":{${whole}}}`)).status).toBe(
+    200,
+  );
+  expect((await h.as(ADA).send('DELETE', '/api/settings/board.limits')).status).toBe(200);
+  const before = h.store?.audit.list().length;
   for (const body of bodies) {
     expect((await h.as(ADA).send('PUT', '/api/settings/board.limits', body)).status).toBe(400);
   }
   expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   expect(({} as Record<string, unknown>).admin).toBeUndefined();
   expect(h.live.deps().config).toEqual(file);
-  expect(h.store?.audit.list()).toEqual([]);
+  expect(h.store?.audit.list()).toHaveLength(before ?? -1);
   expect(h.store?.settings.all().overrides).toEqual([]);
 });
 
@@ -449,7 +472,17 @@ test('a person who is not an admin can neither see nor change the vault or the h
 
 test("a secret's name and value are checked, and a refusal repeats neither", async () => {
   const h = harness();
-  for (const name of ['1ABC', 'a-b', 'a.b', 'has space', 'A'.repeat(101), MARKER]) {
+  for (const name of [
+    '1ABC',
+    'A-B',
+    'A.B',
+    'has space',
+    'A'.repeat(101),
+    MARKER,
+    'lower_case',
+    'Model_Key',
+    '_X',
+  ]) {
     const put = await h.as(ADA).send('PUT', `/api/secrets/${encodeURIComponent(name)}`, { value: 'v' });
     expect(put).toEqual({ status: 400, body: { error: 'bad_secret_name' } });
   }
@@ -620,7 +653,7 @@ test("every answer is the shape the web page checks for: the page's own schemas 
   const { AuditResponseSchema, SecretsResponseSchema, SettingsErrorSchema, SettingsResponseSchema } =
     await import('../../web/src/settings-contract.js');
   const h = harness();
-  await h.as(ADA).send('PUT', '/api/settings/board.limits', { value: { ready: 2 } });
+  await h.as(ADA).send('PUT', '/api/settings/board.limits', { value: { ...LIMITS, ready: 2 } });
   await h.as(ADA).send('PUT', '/api/secrets/A_SECRET', { value: MARKER });
   h.store?.settings.set('tracker.stageLabels', { committed: 'x' }, { name: 'Old', email: 'old@example.com' });
   const strict = <T>(schema: { strict(): { parse(value: unknown): T } }, value: unknown): T =>
@@ -633,8 +666,103 @@ test("every answer is the shape the web page checks for: the page's own schemas 
   expect(
     strict(AuditResponseSchema, (await h.as(ADA).get('/api/audit')).body).entries.length,
   ).toBeGreaterThan(2);
-  const refused = await h.as(ADA).send('PUT', '/api/settings/board.limits', { value: { ready: 0 } });
+  const refused = await h
+    .as(ADA)
+    .send('PUT', '/api/settings/board.limits', { value: { ...LIMITS, ready: 0 } });
   expect(strict(SettingsErrorSchema, refused.body).issues).toHaveLength(1);
   // Every hint the registry gives is one the page has a form for.
   for (const setting of read.settings) expect(setting.hint.kind).not.toBe('json');
+});
+
+// --- after review ---
+
+test('the limits are saved whole or not at all: a column left out is refused, and what is stored is what was sent', async () => {
+  const h = harness();
+  const partial = await h.as(ADA).send('PUT', '/api/settings/board.limits', { value: { ready: 2 } });
+  expect(partial.status).toBe(400);
+  expect(partial.body.issues.map((issue: { path: string }) => issue.path).sort()).toEqual([
+    'handover',
+    'in-build',
+    'in-review',
+    'in-testing',
+  ]);
+  expect(h.store?.settings.all().overrides).toEqual([]);
+  const sent = { ready: 2, 'in-build': null, 'in-review': 7, handover: null, 'in-testing': 1 };
+  expect((await h.as(ADA).send('PUT', '/api/settings/board.limits', { value: sent })).status).toBe(200);
+  expect(h.store?.settings.all().overrides[0]?.value).toEqual(sent);
+  expect(JSON.parse(h.store?.audit.list()[0]?.after ?? 'null')).toEqual(sent);
+});
+
+test('a field that is not part of a setting is refused without its name being sent back', async () => {
+  const h = harness();
+  const put = await h
+    .as(ADA)
+    .send('PUT', '/api/settings/board.limits', { value: { ...LIMITS, [`field_${MARKER}`]: 1 } });
+  expect(put.status).toBe(400);
+  expect(put.body.issues).toEqual([{ path: '', message: expect.stringMatching(/a field that is not part/) }]);
+  expect(h.seen.join('\n')).not.toContain(MARKER);
+});
+
+test('a stored value for something that is no longer a setting can be cleared by an admin, and only that', async () => {
+  // As a store looks after an upgrade that dropped a setting: the row is still there.
+  const store = openMemoryStore({
+    key: readKey(newKey(), 'K'),
+    schemas: new Map([...settingSchemas(), ['board.oldSetting', z.number()]]),
+  });
+  store.settings.set('board.oldSetting', 7, { name: 'Old', email: 'old@example.com' });
+  const h = harness({}, store);
+  expect((await h.as(BOB).get('/api/settings')).body.problems).toMatchObject([{ key: 'board.oldSetting' }]);
+  // It cannot be set, by anyone.
+  expect((await h.as(ADA).send('PUT', '/api/settings/board.oldSetting', { value: 8 })).status).toBe(404);
+  expect((await h.as(BOB).send('DELETE', '/api/settings/board.oldSetting')).status).toBe(403);
+  const cleared = await h.as(ADA).send('DELETE', '/api/settings/board.oldSetting');
+  expect(cleared.status).toBe(200);
+  expect(cleared.body.problems).toEqual([]);
+  expect(store.audit.list()[0]).toMatchObject({
+    target: 'board.oldSetting',
+    action: 'remove',
+    before: '7',
+    by: { email: ADA },
+  });
+  // Gone now: neither a setting nor a stored row, so there is nothing by that name.
+  expect((await h.as(ADA).send('DELETE', '/api/settings/board.oldSetting')).status).toBe(404);
+  expect((await h.as(ADA).send('DELETE', `/api/settings/${'x'.repeat(500)}`)).status).toBe(404);
+});
+
+test('an admin whose address the provider has not said is verified is not an admin', async () => {
+  const h = harness();
+  for (const verified of ['false', 'absent'] as const) {
+    expect((await h.as(ADA, verified).get('/api/settings')).body.admin).toBe(false);
+    expect(
+      (await h.as(ADA, verified).send('PUT', '/api/settings/board.upstreamLimit', { value: 2 })).status,
+    ).toBe(403);
+    expect((await h.as(ADA, verified).send('PUT', '/api/secrets/A_SECRET', { value: 'v' })).status).toBe(403);
+    expect((await h.as(ADA, verified).get('/api/secrets')).status).toBe(403);
+    expect((await h.as(ADA, verified).get('/api/audit')).status).toBe(403);
+    // Signed in all the same.
+    expect((await h.as(ADA, verified).get('/api/me')).status).toBe(200);
+  }
+  expect(
+    (await h.as(ADA, 'true').send('PUT', '/api/settings/board.upstreamLimit', { value: 2 })).status,
+  ).toBe(200);
+  expect(h.store?.audit.list()).toHaveLength(1);
+});
+
+test('where the file says the provider does not send the claim, a listed address is enough', async () => {
+  const h = harness({ identity: { ...proxy, adminsNeedVerifiedEmail: false } });
+  expect(
+    (await h.as(ADA, 'absent').send('PUT', '/api/settings/board.upstreamLimit', { value: 2 })).status,
+  ).toBe(200);
+  expect(
+    (await h.as(BOB, 'true').send('PUT', '/api/settings/board.upstreamLimit', { value: 3 })).status,
+  ).toBe(403);
+});
+
+test('a demo says that it is one, so the page can say a demo has no store', async () => {
+  const demo = harness({ identity: local, admins: [], demo: true }, null);
+  expect((await demo.as(null).get('/api/settings')).body).toMatchObject({
+    demo: true,
+    store: { configured: false },
+  });
+  expect((await harness().as(BOB).get('/api/settings')).body.demo).toBe(false);
 });

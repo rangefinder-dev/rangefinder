@@ -40,6 +40,17 @@ function define<S extends z.ZodType>(entry: {
 const board = RangefinderConfigSchema.shape.board.unwrap().shape;
 const jira = RangefinderConfigSchema.shape.tracker.options[2].shape;
 
+/**
+ * Every column, each a number or null. The file may leave columns out and take the book's
+ * defaults; a change from the app may not, so that what was sent is exactly what is stored and
+ * what the history shows, and never a value the sender did not see.
+ */
+const wholeLimits = z.strictObject(
+  Object.fromEntries(
+    Object.entries(board.limits.unwrap().shape).map(([column, limit]) => [column, limit.unwrap()]),
+  ),
+) as unknown as z.ZodType<RangefinderConfig['board']['limits']>;
+
 const NOT_JIRA = 'It is a setting of the Jira tracker, and the tracker here is not Jira.';
 
 export const SETTINGS: readonly SettingDefinition[] = [
@@ -47,7 +58,7 @@ export const SETTINGS: readonly SettingDefinition[] = [
     key: 'board.limits',
     label: 'Work-in-progress limits',
     description: 'The most work each column of the Team board may hold; empty means no limit.',
-    schema: board.limits.unwrap(),
+    schema: wholeLimits,
     read: (config) => ({ value: config.board.limits }),
     write: (config, limits) => ({ ...config, board: { ...config.board, limits } }),
   }),

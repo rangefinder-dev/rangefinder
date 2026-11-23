@@ -41,6 +41,7 @@ export type Setting = z.infer<typeof SettingSchema>;
 
 export const SettingsResponseSchema = z.object({
   admin: z.boolean(),
+  demo: z.boolean(),
   store: z.object({ configured: z.boolean(), problem: z.string().nullable() }),
   settings: z.array(SettingSchema),
   problems: z.array(z.object({ key: z.string(), message: z.string() })),

@@ -63,10 +63,13 @@ export function openConfiguredStore(
  * neither has it. A vault row that cannot be read is an error and not a reason to use the
  * environment's value: quietly using an older secret is worse than saying so.
  */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 export function secretResolver(store: Store | null, env: Env): (name: string) => string | undefined {
   return (name) => {
-    if (!isSecretName(name)) return undefined;
-    if (store?.hasKey) {
+    if (typeof name !== 'string' || name.length > 100 || !ENV_NAME.test(name)) return undefined;
+    // The vault's names are upper case only; a variable's name in the environment need not be.
+    if (store?.hasKey && isSecretName(name)) {
       let held: string | null;
       try {
         held = store.vault.reveal(name);
@@ -86,6 +89,8 @@ export interface LiveOptions extends OpenStoreChoice {
   store?: Store | null;
   /** Where it is said, once per outage, that the store stopped answering. */
   logError?: (line: string) => void;
+  /** Milliseconds since the epoch. For tests. */
+  now?: () => number;
 }
 
 /** The composition as it stands now: the file's config with what the store overrides, read afresh each time. */
@@ -111,12 +116,19 @@ export interface Live {
 
 const STORE_UNREADABLE =
   "The store could not be read, so the config file's values are in use until it can be.";
+const STORE_LOCKED =
+  'The store is locked by another program, so the values last read are in use until it is free.';
+/**
+ * After a read fails the store is left alone for this long. A file locked from outside then costs
+ * one short wait every few seconds, and not one on every request.
+ */
+const HOLD_AFTER_FAILURE_MS = 5000;
 
 /**
  * Composes the adapters and keeps their config in step with the store.
  *
  * Reading the store is one small query in the same process, so it is asked on every call and not
- * held for a while. Only the Jira tracker is ever rebuilt, and only when a setting it was built
+ * held for a while; only after a read has failed is it left alone for a few seconds. Only the Jira tracker is ever rebuilt, and only when a setting it was built
  * with has changed: identity, source control, the agent, the notifier and the sample tracker are
  * made once, from the file.
  */
@@ -140,17 +152,26 @@ export function composeLive(
   let trackerBuiltFrom = JSON.stringify(config.tracker);
   let tracker = { tracker: base.tracker, trackerWriter: base.trackerWriter };
   let problem: string | null = null;
+  let askAgainAt = 0;
+  const now = options.now ?? Date.now;
 
   const current = (): { effective: Effective; deps: Deps } => {
     if (!store) return held;
+    if (problem !== null && now() < askAgainAt) return held;
     let stored: ReturnType<Store['settings']['all']>;
     try {
       stored = store.settings.all();
       problem = null;
-    } catch {
+    } catch (error) {
+      const locked = error instanceof StoreError && error.reason === 'busy';
+      const words = locked ? STORE_LOCKED : STORE_UNREADABLE;
       // Said once per outage, in fixed words: what the failure itself holds is not known.
-      if (problem === null) logError(STORE_UNREADABLE);
-      problem = STORE_UNREADABLE;
+      if (problem === null) logError(words);
+      problem = words;
+      askAgainAt = now() + HOLD_AFTER_FAILURE_MS;
+      // Only locked: the file is whole and someone else has it for a moment. What was last read
+      // is still the best answer, and falling back to the file's values would flap the boards.
+      if (locked) return held;
       stored = { overrides: [], problems: [] };
     }
     const signature = JSON.stringify(stored);

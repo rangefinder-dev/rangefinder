@@ -25,6 +25,8 @@ import { z } from 'zod';
 export interface SettingsResponse {
   /** Whether the person asking may change anything. The server checks again on every write. */
   admin: boolean;
+  /** True in demo mode, which cannot have a store: the page says so in place of how to turn one on. */
+  demo: boolean;
   store: {
     /** False when the config names no store: nothing can be changed from the app. */
     configured: boolean;
@@ -69,6 +71,7 @@ const SecretBodySchema = z.strictObject({ value: z.string() });
  */
 const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_BODY_DEPTH = 8;
+const MAX_SETTING_KEY_CHARS = 200;
 
 function isPlain(value: unknown, depth = 0): boolean {
   if (value === null || typeof value !== 'object') return true;
@@ -104,6 +107,7 @@ export function readSettings(live: Live, user: User): SettingsResponse {
   const { settings, problems } = live.settings();
   return {
     admin: isAdmin(live.file, user),
+    demo: live.file.demo === true,
     store: { configured: live.store !== null, problem: live.storeProblem() },
     settings,
     problems,
@@ -135,9 +139,22 @@ export function putSetting(live: Live, user: User, key: string, body: unknown): 
 
 export function deleteSetting(live: Live, user: User, key: string): SettingsResponse {
   const store = storeFor(live, user);
-  const setting = settingOf(key);
-  if (!setting) throw new SettingsRequestError(404, 'unknown_setting');
-  guarded(() => store.settings.remove(setting.key, actor(user)));
+  // A setting returns to the file's value. A name that is no longer a setting but still has a row
+  // in the store (left by an older version) can be cleared too, and is recorded like any change;
+  // a name that is neither is not there at all.
+  if (typeof key !== 'string' || key.length > MAX_SETTING_KEY_CHARS) {
+    throw new SettingsRequestError(404, 'unknown_setting');
+  }
+  guarded(() => {
+    try {
+      const known = settingOf(key);
+      const removed = store.settings.remove(known?.key ?? key, actor(user));
+      if (!known && !removed) throw new SettingsRequestError(404, 'unknown_setting');
+    } catch (error) {
+      if (error instanceof SettingRejectedError) throw new SettingsRequestError(404, 'unknown_setting');
+      throw error;
+    }
+  });
   return readSettings(live, user);
 }
 

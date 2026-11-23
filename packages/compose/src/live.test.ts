@@ -110,7 +110,11 @@ test('the sample tracker is never rebuilt: what was written to it in memory is k
   const store = memoryStore();
   const live = composeLive(base(), {}, { store });
   const first = live.deps();
-  store.settings.set('board.limits', { ready: 1 }, ada);
+  store.settings.set(
+    'board.limits',
+    { ready: 1, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
+    ada,
+  );
   expect(live.deps().tracker).toBe(first.tracker);
   expect(live.deps().trackerWriter).toBe(first.trackerWriter);
 });
@@ -138,7 +142,8 @@ test("a store that stops answering leaves the file's values in use, says so once
       },
     },
   };
-  const live = composeLive(base(), {}, { store, logError: (line) => errors.push(line) });
+  let at = 1_000_000;
+  const live = composeLive(base(), {}, { store, logError: (line) => errors.push(line), now: () => at });
   real.settings.set('board.releasedWithinDays', 3, ada);
   expect(live.deps().config.board.releasedWithinDays).toBe(3);
   broken = true;
@@ -148,6 +153,9 @@ test("a store that stops answering leaves the file's values in use, says so once
   expect(errors).toHaveLength(1);
   expect(errors.join()).not.toContain(MARKER);
   broken = false;
+  // It is not asked again straight away: a store in trouble is given a few seconds.
+  expect(live.deps().config.board.releasedWithinDays).toBe(14);
+  at += 6000;
   expect(live.deps().config.board.releasedWithinDays).toBe(3);
   expect(live.storeProblem()).toBeNull();
 });
@@ -231,10 +239,27 @@ test('a secret is looked for in the vault first and then in the environment', ()
 
 test("only a name shaped like a variable's is ever looked up", () => {
   const secretOf = secretResolver(memoryStore(), { 'has space': 'x', PATH: '/bin' });
-  for (const name of ['has space', '', 'a-b', '__proto__', 'constructor', 'toString', '1X']) {
+  for (const name of [
+    'has space',
+    '',
+    'a-b',
+    '__proto__',
+    'constructor',
+    'toString',
+    '1X',
+    'hasOwnProperty',
+  ]) {
     expect(secretOf(name)).toBeUndefined();
   }
   expect(secretOf('PATH')).toBe('/bin');
+});
+
+test('a variable with a lower-case name is still read from the environment: only the vault needs upper case', () => {
+  const store = memoryStore();
+  const secretOf = secretResolver(store, { jira_token: 'env-value', _private: 'p' });
+  expect(secretOf('jira_token')).toBe('env-value');
+  expect(secretOf('_private')).toBe('p');
+  expect(() => store.vault.set('jira_token', 'v', ada)).toThrow();
 });
 
 test('with no store, or a store without its key, the environment alone answers', () => {
@@ -295,4 +320,44 @@ test("another program's database, or a store from a newer version, stops start-u
   expect(configError(() => composeLive(base(withStore(newer)), {}, { mode: 'read' }))).toMatch(
     /newer version/,
   );
+});
+
+test('a store locked from outside costs one short wait, not one per request, and the last values read stay in use', () => {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const path = tmpPath();
+  const config = base(withStore(path));
+  const env = { RF_STORE_KEY: newKey() };
+  const errors: string[] = [];
+  let at = 1_000_000;
+  const live = composeLive(config, env, { logError: (line) => errors.push(line), now: () => at });
+  live.store?.settings.set('board.releasedWithinDays', 3, ada);
+  expect(live.deps().config.board.releasedWithinDays).toBe(3);
+
+  const other = new DatabaseSync(path);
+  other.exec('BEGIN EXCLUSIVE');
+  try {
+    const first = Date.now();
+    // Not the file's 14: what was last read is still the best answer while the file is only locked.
+    expect(live.deps().config.board.releasedWithinDays).toBe(3);
+    expect(Date.now() - first).toBeLessThan(900);
+    const next = Date.now();
+    for (let n = 0; n < 20; n += 1) expect(live.deps().config.board.releasedWithinDays).toBe(3);
+    expect(Date.now() - next).toBeLessThan(100);
+    expect(live.storeProblem()).toMatch(/locked/);
+    expect(errors).toHaveLength(1);
+    // A few seconds on it is asked again, once.
+    at += 6000;
+    const again = Date.now();
+    live.deps();
+    live.deps();
+    expect(Date.now() - again).toBeLessThan(900);
+    expect(errors).toHaveLength(1);
+  } finally {
+    other.exec('ROLLBACK');
+    other.close();
+  }
+  at += 6000;
+  expect(live.deps().config.board.releasedWithinDays).toBe(3);
+  expect(live.storeProblem()).toBeNull();
+  live.close();
 });
