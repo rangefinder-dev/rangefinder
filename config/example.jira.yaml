@@ -122,3 +122,12 @@ defaultTeam: null
 # may be in delivery at once. Left out, there is no limit and the board says nothing about one.
 # board:
 #   upstreamLimit: 4
+# Changing some settings from the app, and a vault for secrets (docs/settings.md). Both are left
+# out by default: nothing can then be changed from the app. The board settings above, and
+# tracker.stageLabels and tracker.defects.urgentPriorities, are the ones an admin can override on
+# the Settings page; this file still gives their defaults, and everything else stays here only.
+# admins:
+#   - you@your-domain.example             # the address you sign in with; letter case is ignored
+# store:
+#   path: /data/rangefinder-store.db      # absolute; made on first start; its directory must exist
+#   keyEnv: RANGEFINDER_STORE_KEY         # a NAME: the key itself is "rangefinder store new-key"

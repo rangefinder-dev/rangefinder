@@ -270,3 +270,29 @@ test('a vault row that cannot be read is an error naming the secret, never a qui
   expect(message).not.toContain(MARKER);
   live.close();
 });
+
+test("another program's database, or a store from a newer version, stops start-up and is left untouched", () => {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const env = { RF_STORE_KEY: newKey() };
+  const foreign = tmpPath();
+  const theirs = new DatabaseSync(foreign);
+  theirs.exec('CREATE TABLE notes (body TEXT)');
+  theirs.close();
+  expect(configError(() => composeLive(base(withStore(foreign)), env))).toMatch(/did not make/);
+  const still = new DatabaseSync(foreign);
+  expect(still.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).toEqual([
+    { name: 'notes' },
+  ]);
+  still.close();
+
+  const newer = tmpPath();
+  openConfiguredStore(base(withStore(newer)), env)?.close();
+  const raw = new DatabaseSync(newer);
+  raw.exec("INSERT INTO migrations (version, applied_at) VALUES (99, '2030-01-01T00:00:00.000Z')");
+  raw.close();
+  expect(configError(() => composeLive(base(withStore(newer)), env))).toMatch(/newer version/);
+  // A command that only reads stops for the same reason.
+  expect(configError(() => composeLive(base(withStore(newer)), {}, { mode: 'read' }))).toMatch(
+    /newer version/,
+  );
+});

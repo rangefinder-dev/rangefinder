@@ -1,4 +1,5 @@
-# One image: server, web app and command line. Holds no data and no secrets.
+# One image: server, web app and command line. Holds no data and no secrets: the store, when one is
+# configured, lives on a volume mounted at /data.
 ARG NODE_VERSION=26
 
 FROM node:${NODE_VERSION}-slim AS build
@@ -25,6 +26,9 @@ ARG RANGEFINDER_VERSION=0.0.0-dev
 ENV RANGEFINDER_VERSION=${RANGEFINDER_VERSION} \
     RANGEFINDER_CONFIG=/app/config/demo.docker.yaml \
     RANGEFINDER_STATIC_DIR=/app/packages/web/dist
+# A named volume takes its owner from the directory it is mounted over: made here, for the user the
+# app runs as, so that the store (docs/settings.md) can be made there.
+RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 EXPOSE 4400
 USER node
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \

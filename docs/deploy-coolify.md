@@ -46,6 +46,18 @@ identity:
     - your-domain.example
 ```
 
+To let admins change some settings from the app, and to keep secrets in a vault, also add ([settings.md](settings.md)):
+
+```yaml
+admins:
+  - you@your-domain.example
+store:
+  path: /data/rangefinder-store.db
+  keyEnv: RANGEFINDER_STORE_KEY
+```
+
+`/data` is the named volume `rangefinder-data` in `compose.coolify.yaml`, so the store outlives a redeploy. Leave `store` out and there is no store; the volume is then simply empty.
+
 `demo` must be absent or `false`. With `identity.kind: local` the server refuses to start on anything but a loopback address, so a deployment without this section does not come up.
 
 ## 3. Coolify
@@ -53,12 +65,13 @@ identity:
 1. **New resource > from your Git repository**, build pack **Docker Compose**, compose location `/compose.coolify.yaml`. The repo is private, so use Coolify's GitHub app or a deploy key.
 2. **Environment variables.** Coolify lists the ones the compose file names:
 
-   | Variable                                           | Value                                                                                                                                                                                                 |
-   | :------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | `RANGEFINDER_CONFIG_YAML`                          | The whole config file, pasted in. Mark it multiline. It holds no secrets: it names the variables below.                                                                                               |
-   | `CLOUDFLARE_TUNNEL_TOKEN`                          | The tunnel's token.                                                                                                                                                                                   |
-   | `RANGEFINDER_JIRA_EMAIL`, `RANGEFINDER_JIRA_TOKEN` | The tracker account, if your config names these.                                                                                                                                                      |
-   | others                                             | Whatever else your config names (`RANGEFINDER_GITHUB_TOKEN`, `RANGEFINDER_MODEL_KEY`, ...). A name that is not in the compose file must be added to the `rangefinder` service's `environment:` there. |
+   | Variable                                           | Value                                                                                                                                                                                                                                                                  |
+   | :------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `RANGEFINDER_CONFIG_YAML`                          | The whole config file, pasted in. Mark it multiline. It holds no secrets: it names the variables below.                                                                                                                                                                |
+   | `CLOUDFLARE_TUNNEL_TOKEN`                          | The tunnel's token.                                                                                                                                                                                                                                                    |
+   | `RANGEFINDER_STORE_KEY`                            | The store's master key. Required by the compose file. Make it once, on any machine with Rangefinder: `rangefinder store new-key`. Mark it a secret in Coolify, and keep a copy in your password manager: without it the secrets in the store cannot be read by anyone. |
+   | `RANGEFINDER_JIRA_EMAIL`, `RANGEFINDER_JIRA_TOKEN` | The tracker account, if your config names these.                                                                                                                                                                                                                       |
+   | others                                             | Whatever else your config names (`RANGEFINDER_GITHUB_TOKEN`, `RANGEFINDER_MODEL_KEY`, ...). A name that is not in the compose file must be added to the `rangefinder` service's `environment:` there.                                                                  |
 
 3. **Do not give either service a domain in Coolify, and do not publish a port.** The tunnel is the way in.
 4. Deploy. `rangefinder` is healthy when `/healthz` answers inside the container; `cloudflared` starts after it.
@@ -77,8 +90,10 @@ identity:
 - **The model.** The image contains no agent command line. For the plan check and the review to use a model on a server, use the API kind of agent ([agents.md](agents.md)) and pass its key as a variable.
 - **Drafting a plan is not available here yet.** It starts an agent on the machine Rangefinder runs on, as the user it runs as, reading repos checked out there ([plan-check.md](plan-check.md)). A container has no checkouts and no harness, and one agent run as the deployment on behalf of everyone is not something this has been designed for. The server refuses to start with `plan.draft` set behind a sign-in or on a network address. Leave `plan.draft` out: the slice's page then offers the context pack to copy, for each person's own agent. Drafting works today on a person's own machine.
 - **One instance.** If `schedule.boardSummary` is set, run one container, or the summary is posted more than once.
+- **The store is the one thing to back up.** It is the file at `store.path`, on the `rangefinder-data` volume. The file and the key restore it; losing the key loses the secrets, though not the settings or their history ([settings.md](settings.md), "Backup and restore"). The compose file asks for the key even when your config has no `store`: any value satisfies it then, but a real key now saves a redeploy later.
+- **A store that cannot be used stops the container from starting**, with one line in its log saying why (the key is missing or is not the store's, the file is damaged). Run `node /app/packages/cli/dist/bin.js check` from Coolify's terminal: its "Settings and store" section says the same and what to do.
 - **Without a tunnel.** You can instead give `rangefinder` a domain in Coolify and put Cloudflare's proxy and Access in front of that. Remove the `cloudflared` service. The container is then reachable at the server's own address too; Rangefinder still refuses requests without Cloudflare's signature, but the tunnel is the tighter arrangement.
 
 ## Not yet proved
 
-This file has not been deployed to a real Coolify or run behind a real Cloudflare Access. The Cloudflare header, key address and issuer above are Cloudflare's documented ones; Coolify's handling of a multiline variable passed through a compose file is from its documentation, not from a run. If the config does not arrive whole, mount it as a file instead and set `RANGEFINDER_CONFIG` ([deploy.md](deploy.md)).
+This file has not been deployed to a real Coolify or run behind a real Cloudflare Access. The `rangefinder-data` volume and the image's `/data` directory, owned by the user the app runs as, have not been run either: if the store "cannot be made", the volume's directory is not writable by that user. The Cloudflare header, key address and issuer above are Cloudflare's documented ones; Coolify's handling of a multiline variable passed through a compose file is from its documentation, not from a run. If the config does not arrive whole, mount it as a file instead and set `RANGEFINDER_CONFIG` ([deploy.md](deploy.md)).

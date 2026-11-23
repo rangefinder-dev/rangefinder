@@ -22,7 +22,10 @@ packages/
   adapter-notifier-webhook/  Notifier over an incoming webhook
   adapter-identity-proxy/    Identity from an identity-aware proxy's signed assertion
 
-  compose/   the config schema, and the ONE place that knows which adapters are in use
+  store/     what Rangefinder keeps of its own: settings changed from the app, the vault of
+             secrets and the history of both, in one SQLite file. Depends on nothing else here.
+  compose/   the config schema, the registry of settings the app may change, and the ONE place
+             that knows which adapters are in use
   server/    the HTTP API; serves the web app
   cli/       the `rangefinder` command
   web/       the web app
