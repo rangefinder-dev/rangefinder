@@ -103,4 +103,10 @@ export interface Tracker {
    * nothing either way. It never rejects for want of a rank: that is an answer, with its reason.
    */
   rankSource?(): Promise<RankSource>;
+  /**
+   * What the tracker's own narrowing of the list currently lets through, as a few short lines of
+   * plain text for `rangefinder check`: for a tracker scoped to sprints, which sprints. Empty when
+   * there is nothing to say. A tracker without this has nothing to say.
+   */
+  scopeNotes?(): Promise<string[]>;
 }

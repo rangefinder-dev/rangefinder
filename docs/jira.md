@@ -13,25 +13,25 @@ Rangefinder reads one Jira Cloud project as features, slices and tasks. It never
 
 Copy `config/example.jira.yaml` and change it. It lives outside this repository, with your other settings.
 
-| Setting                                           | Meaning                                                                                                                              |
-| :------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------- |
-| `tracker.baseUrl`                                 | The site address. Must be https, with no path.                                                                                       |
-| `tracker.projectKey`                              | The project to read.                                                                                                                 |
-| `tracker.auth.emailEnv`, `tracker.auth.tokenEnv`  | The **names** of the environment variables holding the account's email and API token. The values never go in the file.               |
-| `tracker.issueTypes`                              | Which issue types are a feature, a slice and a task. Default: Epic, Story, Sub-task.                                                 |
-| `tracker.statusMap`                               | Each Jira status name and the stage it means. Letter case is ignored.                                                                |
-| `tracker.ignoreStatuses`                          | Statuses whose tickets are left out altogether, such as a bin. Optional. See "Statuses that are not stages".                         |
-| `tracker.blockedStatuses`, `tracker.blockedStage` | Statuses that mean "blocked", and the stage their tickets are shown in (default `in-build`). Optional. Same section.                 |
-| `tracker.owningTeamField`                         | The field id of the team field, such as `customfield_10001`. Leave it out for no team filter.                                        |
-| `tracker.blockedByLinkName`                       | The name of the link that means "blocked", as shown on the blocked issue. Default `is blocked by`. See "Blockers".                   |
-| `tracker.flaggedField`                            | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                                   |
-| `tracker.rankField`                               | The field id of Jira Software's rank field, such as `customfield_10019`. Leave it out and it is looked for. See "Rank".              |
-| `tracker.repoLabelPrefix`                         | A task's repo is read from a label such as `repo:org/name`.                                                                          |
-| `tracker.maxSlices`                               | The most slices in flight listed. Default 500. Recently released slices have a cap of their own: see "Recently released slices".     |
-| `tracker.scope`                                   | Which slices are listed at all: a JQL clause, a label, a list of features. Optional. See "Which tickets are listed".                 |
-| `tracker.platformStories`                         | For a project with one story per platform for the same work: shows them as one slice. Optional. See "Stories that are really tasks". |
-| `tracker.writes.enabled`                          | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                                         |
-| `defaultTeam` (top level)                         | The team shown until a person chooses another. Exact match against the team field.                                                   |
+| Setting                                           | Meaning                                                                                                                                 |
+| :------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------- |
+| `tracker.baseUrl`                                 | The site address. Must be https, with no path.                                                                                          |
+| `tracker.projectKey`                              | The project to read.                                                                                                                    |
+| `tracker.auth.emailEnv`, `tracker.auth.tokenEnv`  | The **names** of the environment variables holding the account's email and API token. The values never go in the file.                  |
+| `tracker.issueTypes`                              | Which issue types are a feature, a slice and a task. Default: Epic, Story, Sub-task.                                                    |
+| `tracker.statusMap`                               | Each Jira status name and the stage it means. Letter case is ignored.                                                                   |
+| `tracker.ignoreStatuses`                          | Statuses whose tickets are left out altogether, such as a bin. Optional. See "Statuses that are not stages".                            |
+| `tracker.blockedStatuses`, `tracker.blockedStage` | Statuses that mean "blocked", and the stage their tickets are shown in (default `in-build`). Optional. Same section.                    |
+| `tracker.owningTeamField`                         | The field id of the team field, such as `customfield_10001`. Leave it out for no team filter.                                           |
+| `tracker.blockedByLinkName`                       | The name of the link that means "blocked", as shown on the blocked issue. Default `is blocked by`. See "Blockers".                      |
+| `tracker.flaggedField`                            | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                                      |
+| `tracker.rankField`                               | The field id of Jira Software's rank field, such as `customfield_10019`. Leave it out and it is looked for. See "Rank".                 |
+| `tracker.repoLabelPrefix`                         | A task's repo is read from a label such as `repo:org/name`.                                                                             |
+| `tracker.maxSlices`                               | The most slices in flight listed. Default 500. Recently released slices have a cap of their own: see "Recently released slices".        |
+| `tracker.scope`                                   | Which slices are listed at all: a JQL clause, a label, a list of features, a board's sprints. Optional. See "Which tickets are listed". |
+| `tracker.platformStories`                         | For a project with one story per platform for the same work: shows them as one slice. Optional. See "Stories that are really tasks".    |
+| `tracker.writes.enabled`                          | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                                            |
+| `defaultTeam` (top level)                         | The team shown until a person chooses another. Exact match against the team field.                                                      |
 
 The stages are the book's: `backlog`, `ready`, `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `in-release-testing`, `released`. Map "ready for release" to `ready-for-release`, not to `released`: it is done for the team, and the wait for a release should not count against them. `in-release-testing` is for a status that means the release owner is testing the slice for release (a "Release Testing", "UAT" or "Staging" column): the slice is still done for the team, it is never called stuck or stale there, and the column has no limit. A workflow with no such status simply maps nothing to it.
 
@@ -65,6 +65,7 @@ A long-lived project fills up with tickets from old sprints and backlogs nobody 
 | `tracker.scope.jql`      | One more JQL condition, in your own words. Rangefinder adds it to its query as `AND (your clause)`. One line, up to 1,000 characters. |
 | `tracker.scope.label`    | Only slices carrying this label. One label, with no spaces (a Jira label cannot hold one).                                            |
 | `tracker.scope.features` | Only slices whose parent is one of these features (Epics), by issue key. Between 1 and 200 keys.                                      |
+| `tracker.scope.sprints`  | Only slices in a board's active and future sprints and the few that closed last. See "Scope by sprints" below.                        |
 
 ```yaml
 tracker:
@@ -86,6 +87,43 @@ What to know:
 - **The scope applies to the list of slices,** and so to everything built on it: the Slices page, the board, the teams menu, the board summary. It does **not** apply to one slice opened by its key: a link to a ticket outside the scope still opens, with its tasks. Tasks are never filtered by the scope. (With `tracker.platformStories`, a story outside the scope is never put together with others, and the scope decides which story a slice is known by: see "Stories that are really tasks".)
 - **It is applied before `maxSlices`.** A scope that fits your team is the better cure for "Only the 500 most recently updated slices are shown" than a higher limit.
 - The web app has its own, per-person controls for what is left (hide stale slices, filter, group): see the [guide](guide.md). The scope is for what nobody on the team should have to look at.
+
+### Scope by sprints
+
+A team with years of stale tickets usually wants to see the work in the current sprint, the sprints coming up, and the last few that closed. JQL can say "open sprints" (`sprint in openSprints()`) and cannot say "the last two closed sprints", so with `tracker.scope.sprints` Rangefinder asks the board for its sprints, works out which are in scope, and names them in its query by id.
+
+```yaml
+tracker:
+  scope:
+    sprints:
+      board: 12 # the number in the board's address in Jira, after /boards/
+      closed: 2 # how many of the most recently closed sprints to keep; 0 to 10, default 2
+      # Optional: work to show whatever its sprint. One line, same rules as scope.jql.
+      orJql: status changed after -30d
+```
+
+| Setting                        | Meaning                                                                                                              |
+| :----------------------------- | :------------------------------------------------------------------------------------------------------------------- |
+| `tracker.scope.sprints.board`  | The board's id, a positive whole number: open the board in Jira and read the number after `/boards/` in its address. |
+| `tracker.scope.sprints.closed` | How many of the most recently closed sprints stay in scope. 0 to 10, default 2. With 0, closed sprints are not read. |
+| `tracker.scope.sprints.orJql`  | Optional. One more JQL condition for work that is in scope whatever its sprint. One line, up to 1,000 characters.    |
+
+- **Which sprints.** Every active sprint of the board, every future sprint, and the `closed` closed sprints that ended last. A closed sprint is dated by when it was completed, or by its planned end if Jira gives no completion time (a planned end still to come counts as now: the sprint is closed, whatever its plan said); a date given as a number is read as milliseconds; a sprint with no date counts as the oldest; sprints with the same time are told apart by id, the higher being the later. The query then carries `sprint in (41, 42, 43)`: ids only, never a sprint's name.
+- **Sprints from other boards.** A board also lists sprints made on other boards when they hold some of its work, and Jira says which board each was made on (`originBoardId`). Active and future ones stay in scope: the work in them is this board's. The last `closed` closed sprints are chosen among the board's own only, so another team's cadence cannot push this team's sprints out; a closed sprint that does not say where it was made is then not counted as this board's. If no sprint the board lists says where it was made, all closed sprints are chosen among. `check` marks the ones from elsewhere: "Sprint 9" (active, from board 31).
+- **Sprints left out that might belong are reported.** If the last closed sprints leave out one that has no date at all, the list says how many: it was taken for the oldest and may not be. A sprint in a state that is not active, future or closed is left out and counted the same way.
+- **`orJql` widens the sprints and nothing else.** The query carries `(sprint in (41, 42, 43) OR (status changed after -30d))`: work in those sprints, or anything whose status changed in the last 30 days. It is held to the same rules as `tracker.scope.jql` (one line, no `ORDER BY`, parentheses and quotes closed), and a config that breaks them is refused at start-up, naming `tracker.scope.sprints.orJql`. If Jira rejects the query, the list fails with Jira's explanation, naming the clause as the likely cause.
+- **It combines with the other parts by AND,** as they combine with each other: with a label too, a slice must carry the label and be in one of the sprints (or match `orJql`).
+- **It applies wherever the scope applies:** the list of work in flight, recently released slices, and the reading of the stories for `tracker.platformStories`. As with the rest of the scope, tasks are never filtered, and a slice outside the sprints can still be opened by its key: its slice page, its review and its plan all work from a link or a typed key. It is only absent from the lists.
+- **The audit sees only what is in scope.** [`rangefinder audit`](audit.md) reads the same list, so stale tickets outside the sprints are not reported by it. That is usually the wish (the stale tickets are why the setting is on), but it is not a clean bill for the project: to audit everything, run it with a config that has no `tracker.scope.sprints`.
+- **A ticket outside these sprints is not shown, even if somebody is working on it.** That is the point of the setting, and the cure is in Jira: put the ticket in the sprint. If the team works on things outside sprints as a matter of course, say which with `orJql`.
+- **No sprint to go by lists nothing.** A board with no active sprint, no future sprint and no closed sprint among those asked for gives an empty list and says why: "No slices are listed: board 12 (tracker.scope.sprints.board) has no active, future or recent closed sprint, and only work in those sprints is in scope." Rangefinder never falls back to showing everything. With `orJql` set, that clause alone is then the scope, and nothing is reported.
+- **The answer is held for five minutes.** The board is asked once and the answer serves every list for five minutes, so a sprint started or closed in Jira can take that long to show. A failed reading is not held: the next list asks again. One list is always made from one answer: if the five minutes run out between two of its queries, the later ones and the problems reported still go by the answer it started with.
+- **A sprint deleted within those five minutes** is still named in the query, and Jira refuses a query that names a sprint it does not have. When a query that named sprints is refused, Rangefinder drops the held answer, reads the board again and sends the query once more, and the list is made without the deleted sprint. If Jira refuses that too, the list fails and the cause names `tracker.scope.sprints` among the likely causes, beside `tracker.scope.jql` and `orJql` when they are set: "The likely cause is the clause in tracker.scope.sprints.orJql, or a sprint named from tracker.scope.sprints that Jira no longer has: Jira answered 400: ...".
+- **If the board cannot be read, nothing is listed.** The list fails, as it does for a scope clause Jira rejects, with a cause that names the setting: "The sprints of board 12 (tracker.scope.sprints.board) could not be read: Jira answered 404, so no board with that id was found. The id is the number in the board's address in Jira, after /boards/". A 403 says the account is not allowed to see the board; a timeout or a refused connection says so. Work is never shown unscoped because the sprints could not be read. `check` reports it with what to do.
+- **At most 1,000 sprints are read of each kind** (20 requests of 50). If the board has more active and future sprints than that, those read are used and the list says the rest are missing. If it has more closed sprints than that, which of them closed last cannot be known from a part, so no closed sprint is in scope and the list says so; active and future sprints are not affected. Rangefinder does not guess. Neither is cured by starting a sprint or raising `closed`, and `check` says so: name a board with fewer sprints, or cover the missing work with `orJql`.
+- **With `tracker.platformStories`,** what is said there about rolling scopes holds here in full: a story finished in a sprint that has since dropped out of the last few closed ones is no longer read, while its sibling on another platform is still in flight. If it was the lead, the slice changes key, and the slice loses a story that was released. Keep finished siblings in scope for longer than a piece of work takes, with a higher `closed` or an `orJql` such as `updated >= -365d`.
+- **What it costs.** Two requests to Jira's agile API every five minutes (one for active and future sprints, one for closed), more for a board with over 50 of either. Without `tracker.scope.sprints` the agile API is never called.
+- **`rangefinder check`** names the board (with its name, when Jira gives it) and the sprints in scope with their state: `Sprints in scope: "Sprint 41" (closed), "Sprint 42" (active), "Sprint 43" (future).` Names are quoted, cut at 60 characters and stripped of anything that cannot be seen. At most 30 are named, fewer when the names are long (the line is kept under 1,600 characters), and the rest are counted: "and 12 more".
 
 ## Recently released slices
 

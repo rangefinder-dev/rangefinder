@@ -122,7 +122,8 @@ const ScopeJqlSchema = z.string().transform((value, ctx) => {
         ? 'must be one line'
         : clauseProblem(clause);
   if (problem === null) return clause;
-  // The issue's path names the setting (tracker.scope.jql, once the config loader has joined it).
+  // The issue's path names the setting (tracker.scope.jql or tracker.scope.sprints.orJql, once the
+  // config loader has joined it).
   ctx.addIssue({ code: 'custom', message: problem });
   return z.NEVER;
 });
@@ -154,6 +155,21 @@ const ScopeSchema = z.strictObject({
     .min(1)
     .max(200)
     .transform((keys) => [...new Set(keys)])
+    .optional(),
+  /**
+   * Only slices in a board's sprints that matter now: every active and future one, and the few
+   * that closed last. JQL cannot say "the last two closed sprints", so the adapter asks the board
+   * and names the sprints by id. See docs/jira.md, "Scope by sprints".
+   */
+  sprints: z
+    .strictObject({
+      /** The board's id: the number in the board's address in Jira. */
+      board: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+      /** How many of the most recently closed sprints stay in scope. */
+      closed: z.number().int().min(0).max(10).default(2),
+      /** Work that is in scope whatever its sprint. Sent as `(sprint in (...) OR (<clause>))`. */
+      orJql: ScopeJqlSchema.optional(),
+    })
     .optional(),
 });
 export type JiraScope = z.infer<typeof ScopeSchema>;

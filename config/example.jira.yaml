@@ -55,6 +55,12 @@ tracker:
   #   jql: sprint in openSprints() OR updated >= -30d
   #   label: in-flight
   #   features: [CLAIM-100, CLAIM-140]
+  #   # Only work in a board's sprints: every active and future one, and the last few closed
+  #   # (docs/jira.md, "Scope by sprints"). A ticket outside them is not shown: put it in the sprint.
+  #   sprints:
+  #     board: 12                          # the number in the board's address, after /boards/
+  #     closed: 2                          # most recently closed sprints to keep: 0 to 10
+  #     orJql: status changed after -30d   # optional: also show this, whatever its sprint
   # One story per platform for the same work, told apart by a title prefix ("[iOS] Status polling",
   # "[And] - Status polling")? Show them as one slice whose tasks are the stories (docs/jira.md,
   # "Stories that are really tasks"). Jira is not changed; remove the setting to turn it off.
