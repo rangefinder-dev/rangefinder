@@ -2,6 +2,7 @@ import {
   type Blocker,
   type Feature,
   isLinkUrl,
+  isReleased,
   MAX_BLOCKER_TITLE,
   MAX_BLOCKERS,
   MAX_GROUPED_FROM,
@@ -37,6 +38,7 @@ import { accountOf, findOwnNote, readNote } from './notes.js';
 import { listed, sharedFeature } from './platform-stories.js';
 import { listFields, RankFinder, type RankReading } from './rank-field.js';
 import { type SprintCall, SprintScope } from './sprint-scope.js';
+import { refineStage } from './stage-labels.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
 const KEY = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/;
@@ -246,7 +248,7 @@ export class JiraTracker implements Tracker {
   }
 
   /**
-   * Slices released lately: stories in a status mapped to released that Jira says were updated
+   * Slices released lately: stories in a status mapped to released or to closed that Jira says were updated
    * within the days. Jira does not say when a ticket was released in any way that can be read
    * reliably, so "updated" stands in for it: an edit to an old released ticket brings it back for
    * a while. One bounded search in key order, highest first; the team is checked as issues arrive.
@@ -262,7 +264,7 @@ export class JiraTracker implements Tracker {
   ): Promise<SliceList> {
     const { projectKey, issueTypes } = this.#config;
     const statuses = Object.entries(this.#config.statusMap)
-      .filter(([, stage]) => stage === 'released')
+      .filter(([, stage]) => isReleased(stage))
       .map(([name]) => jqlString(name));
     // Nothing says "released" on this site, so there is nothing to ask for.
     if (statuses.length === 0) return { slices: [], problems: [] };
@@ -299,7 +301,7 @@ export class JiraTracker implements Tracker {
         // is not released, is not a story of this project, or was last touched long ago. A time
         // that is missing or cannot be read is not evidence that the release was recent.
         if (this.#ownKey(issue.key) !== issue.key || !same(typeName(issue), issueTypes.slice)) return true;
-        if (this.#stage(issue) !== 'released' || updatedMs(issue) < since) return true;
+        if (!this.#isReleased(issue) || updatedMs(issue) < since) return true;
         if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
         found.push(issue);
         return true;
@@ -326,7 +328,7 @@ export class JiraTracker implements Tracker {
     // Released work and ignored statuses are left out by Jira itself, so neither costs a page.
     const excluded = [
       ...Object.entries(this.#config.statusMap)
-        .filter(([, stage]) => stage === 'released')
+        .filter(([, stage]) => isReleased(stage))
         .map(([name]) => name),
       ...this.#config.ignoreStatuses,
     ].map(jqlString);
@@ -439,7 +441,7 @@ export class JiraTracker implements Tracker {
     if (scan && !scan.degraded) {
       for (const entry of this.#kept(this.#entries(scan, {}))) {
         if (entry.group) for (const team of this.#teams(entry.group)) teams.add(team);
-        else if (this.#stage(entry.issue)) teams.add(this.#team(entry.issue) ?? '');
+        else if (this.#sliceStage(entry.issue)) teams.add(this.#team(entry.issue) ?? '');
       }
     } else {
       for (const slice of (await this.listSlices({})).slices) teams.add(slice.owningTeam ?? '');
@@ -641,11 +643,11 @@ export class JiraTracker implements Tracker {
     for (const issue of scan.plain) {
       if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) continue;
       const updated = updatedMs(issue);
-      if (this.#stage(issue) !== 'released' || updated < since) continue;
+      if (!this.#isReleased(issue) || updated < since) continue;
       entries.push({ key: issue.key, updated, group: null, issue });
     }
     for (const group of scan.groups) {
-      if (group.stage !== 'released' || !this.#wanted(group, query)) continue;
+      if (group.stage === null || !isReleased(group.stage) || !this.#wanted(group, query)) continue;
       const lead = group.all[0].issue;
       const updated = group.all.reduce((latest, member) => Math.max(latest, updatedMs(member.issue)), 0);
       if (updated < since) continue;
@@ -665,12 +667,16 @@ export class JiraTracker implements Tracker {
     for (const issue of scan.plain) {
       if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) continue;
       // The query no longer leaves released work out, so it is left out here.
-      if (this.#stage(issue) === 'released') continue;
+      if (this.#isReleased(issue)) continue;
       entries.push({ key: issue.key, updated: updatedMs(issue), group: null, issue });
     }
     for (const group of scan.groups) {
       if (group.stage === null || !this.#wanted(group, query)) continue;
-      if (group.hidden.length === 0 && group.all.every((member) => member.stage === 'released')) continue;
+      if (
+        group.hidden.length === 0 &&
+        group.all.every((member) => member.stage !== null && isReleased(member.stage))
+      )
+        continue;
       const lead = group.all[0].issue;
       const updated = group.all.reduce((latest, member) => Math.max(latest, updatedMs(member.issue)), 0);
       entries.push({ key: lead.key, updated, group, issue: lead });
@@ -756,6 +762,8 @@ export class JiraTracker implements Tracker {
     const fields = ['summary', 'status', 'issuetype', 'parent', 'updated'];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     if (rankField) fields.push(rankField);
+    // Only when a label can say a stage: where a story stands is decided from this reading alone.
+    if (this.#config.stageLabels) fields.push('labels');
     const issues: Issue[] = [];
     const seen = new Set<string>();
     let looked = 0;
@@ -884,7 +892,7 @@ export class JiraTracker implements Tracker {
         scan.plain.push(issue);
         continue;
       }
-      const member: Member = { ...found, issue, stage: this.#stage(issue) ?? null };
+      const member: Member = { ...found, issue, stage: this.#sliceStage(issue) ?? null };
       const held = byTitle.get(found.groupKey);
       if (held) held.push(member);
       else byTitle.set(found.groupKey, [member]);
@@ -936,7 +944,7 @@ export class JiraTracker implements Tracker {
     }
     // Every story that can be placed is released, and one cannot be placed. Whether the work is done
     // is then not known, and "released" would say it is: it is shown one stage short, with the reason.
-    if (stage === 'released' && hidden.length > 0) stage = 'ready-for-release';
+    if (stage !== null && isReleased(stage) && hidden.length > 0) stage = 'ready-for-release';
     if (all.length > members.length) {
       const extra = all.length - members.length;
       problems.push(
@@ -1030,7 +1038,9 @@ export class JiraTracker implements Tracker {
       updatedAt: updated === 0 ? null : new Date(updated).toISOString(),
       blockers,
       // The work is as urgent as the most urgent of its stories still to go out, over every story read.
-      rank: rank.best(group.all.map((m) => ({ fields: m.issue.fields, released: m.stage === 'released' }))),
+      rank: rank.best(
+        group.all.map((m) => ({ fields: m.issue.fields, released: m.stage !== null && isReleased(m.stage) })),
+      ),
       grouped: { from: members.map((m) => m.issue.key) },
     };
   }
@@ -1264,7 +1274,26 @@ export class JiraTracker implements Tracker {
     return this.#stages.get(status) ?? (this.#blocked.has(status) ? this.#config.blockedStage : undefined);
   }
 
-  #toSlice(issue: Issue, rank: RankReading, stage: Stage | undefined = this.#stage(issue)): Slice | null {
+  /**
+   * The stage of a story: what its status stands for, refined by a label where `tracker.stageLabels`
+   * names one. For stories only: a task's stage is its status and nothing else.
+   */
+  #sliceStage(issue: Issue): Stage | undefined {
+    const stage = this.#stage(issue);
+    return stage && refineStage(stage, issue.fields.labels, this.#config.stageLabels);
+  }
+
+  /** Whether a story is out to users: released, or closed. */
+  #isReleased(issue: Issue): boolean {
+    const stage = this.#sliceStage(issue);
+    return stage !== undefined && isReleased(stage);
+  }
+
+  #toSlice(
+    issue: Issue,
+    rank: RankReading,
+    stage: Stage | undefined = this.#sliceStage(issue),
+  ): Slice | null {
     if (!stage) return null;
     const { intent, examples } = splitDescription(issue.key, adfToText(issue.fields.description));
     return {

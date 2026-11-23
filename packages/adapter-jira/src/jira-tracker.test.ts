@@ -127,12 +127,12 @@ describe('what it sends', () => {
     const { jira, tracker } = make();
     await tracker.listSlices({});
     expect(jira.calls[0]?.body.jql).toBe(
-      'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released") ORDER BY key ASC',
+      'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released", "Closed") ORDER BY key ASC',
     );
   });
 
-  test('with no status mapped to released, nothing is excluded', async () => {
-    const { released: _dropped, ...rest } = STAGE_TO_STATUS;
+  test('with no status mapped to released or closed, nothing is excluded', async () => {
+    const { released: _dropped, closed: _too, ...rest } = STAGE_TO_STATUS;
     const map = Object.fromEntries(Object.entries(rest).map(([stage, status]) => [status, stage]));
     const { jira, tracker } = make({}, { statusMap: map });
     await tracker.listSlices({});
@@ -174,7 +174,7 @@ describe('what it sends', () => {
 });
 
 describe('scope: which tickets are relevant', () => {
-  const BASE = 'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released")';
+  const BASE = 'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released", "Closed")';
   const sent = async (scope: unknown, options: Parameters<typeof fakeJira>[1] = {}) => {
     const { jira, tracker } = make(options, { scope });
     const list = await tracker.listSlices({});
@@ -522,7 +522,7 @@ describe('statuses that are not stages', () => {
     );
     const { slices, problems } = await tracker.listSlices({});
     expect(jira.calls[0]?.body.jql).toBe(
-      'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released", "Bin", "Won\'t do") ORDER BY key ASC',
+      'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released", "Closed", "Bin", "Won\'t do") ORDER BY key ASC',
     );
     expect(slices.some((s) => s.key === 'CLAIM-80' || s.key === 'CLAIM-81')).toBe(false);
     expect(problems).toEqual([]);
@@ -546,7 +546,9 @@ describe('statuses that are not stages', () => {
   test('an ignored status is quoted safely in JQL', async () => {
     const { jira, tracker } = make({}, { ignoreStatuses: ['The "Bin" \\ one'] });
     await tracker.listSlices({});
-    expect(jira.calls[0]?.body.jql).toContain('status NOT IN ("Released", "The \\"Bin\\" \\\\ one")');
+    expect(jira.calls[0]?.body.jql).toContain(
+      'status NOT IN ("Released", "Closed", "The \\"Bin\\" \\\\ one")',
+    );
   });
 
   test('a ticket in an ignored status that Jira returns anyway is still left out, and not counted', async () => {
@@ -1284,7 +1286,7 @@ describe('recently released slices', () => {
   /** The sample's today. QUOTE-1 (CLAIM-301) was released 21 days before it, QUOTE-6 six days before. */
   const NOW = Date.parse('2026-11-23T00:00:00.000Z');
   const RELEASED =
-    'project = "CLAIM" AND issuetype = "Story" AND status IN ("Released") AND updated >= "-14d"';
+    'project = "CLAIM" AND issuetype = "Story" AND status IN ("Released", "Closed") AND updated >= "-14d"';
   const key = (sample: string) => {
     const index = sampleData().slices.findIndex((s) => s.key === sample);
     const found = seed().slices[index]?.key;
@@ -1330,13 +1332,15 @@ describe('recently released slices', () => {
     expect(jqls().at(-1)).toBe(`${RELEASED} ORDER BY key DESC`);
     expect(jira.calls.at(-1)?.body.fields).toEqual(jira.calls[0]?.body.fields);
     expect(releasedKeys(list)).toEqual([key('QUOTE-6')]);
+    // The sample's closed slice is released work too, and is listed at its own stage.
+    expect(list.slices.filter((s) => s.stage === 'closed').map((s) => s.key)).toEqual([key('QUOTE-7')]);
     expect(list.problems).toEqual([]);
     const wider = await at().tracker.listSlices({ released: { withinDays: 90 } });
     expect(releasedKeys(wider)).toEqual([key('QUOTE-1'), key('QUOTE-6')]);
     // Everything in flight is still there, and the whole list is in key order.
     const inFlight = (await at().tracker.listSlices({})).slices.map((s) => s.key);
     expect(list.slices.map((s) => s.key).filter((k) => inFlight.includes(k))).toEqual(inFlight);
-    expect(SliceSchema.array().parse(list.slices)).toHaveLength(inFlight.length + 1);
+    expect(SliceSchema.array().parse(list.slices)).toHaveLength(inFlight.length + 2);
   });
 
   test('every status mapped to released is asked for, quoted safely', async () => {
@@ -1350,12 +1354,12 @@ describe('recently released slices', () => {
       { statusMap: { ...statusMap, 'Live "prod"': 'released' } },
     );
     const list = await tracker.listSlices({ released: { withinDays: 14 } });
-    expect(jqls().at(-1)).toContain('status IN ("Released", "Live \\"prod\\"")');
+    expect(jqls().at(-1)).toContain('status IN ("Released", "Closed", "Live \\"prod\\"")');
     expect(releasedKeys(list)).toEqual([key('QUOTE-6'), 'CLAIM-960', 'CLAIM-961']);
   });
 
-  test('with no status mapped to released there is nothing to ask for', async () => {
-    const { released: _dropped, ...rest } = STAGE_TO_STATUS;
+  test('with no status mapped to released or closed there is nothing to ask for', async () => {
+    const { released: _dropped, closed: _too, ...rest } = STAGE_TO_STATUS;
     const map = Object.fromEntries(Object.entries(rest).map(([stage, status]) => [status, stage]));
     const { tracker, jqls } = at({}, { statusMap: map });
     await tracker.listSlices({ released: { withinDays: 14 } });
@@ -1448,11 +1452,11 @@ describe('recently released slices', () => {
       released(2000 + i, 20, { [TEAM_FIELD]: { name: 'sales' } }),
     );
     const mine = released(1500, 20, { [TEAM_FIELD]: { name: 'night-shift' } });
-    // The sample's own released story inside the window is one of the thousand.
-    const { tracker } = at({ extraIssues: [mine, ...theirs.slice(1)], pageSize: 100 });
+    // The sample's own two inside the window (one released, one closed) are among the thousand.
+    const { tracker } = at({ extraIssues: [mine, ...theirs.slice(2)], pageSize: 100 });
     const all = await tracker.listSlices({ released: { withinDays: 14 } });
     expect(releasedKeys(all)).toHaveLength(100);
-    const list = await at({ extraIssues: [mine, ...theirs.slice(1)], pageSize: 100 }).tracker.listSlices({
+    const list = await at({ extraIssues: [mine, ...theirs.slice(2)], pageSize: 100 }).tracker.listSlices({
       owningTeam: 'night-shift',
       released: { withinDays: 14 },
     });
@@ -1524,7 +1528,9 @@ describe('recently released slices', () => {
     expect(releasedKeys(list)).toEqual([key('QUOTE-6'), 'CLAIM-960']);
     const inFlight = (await at().tracker.listSlices({})).slices.map((s) => s.key);
     expect(list.slices.map((s) => s.key)).toEqual(
-      [...inFlight, key('QUOTE-6'), 'CLAIM-960'].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })),
+      [...inFlight, key('QUOTE-6'), key('QUOTE-7'), 'CLAIM-960'].sort((a, b) =>
+        a.localeCompare(b, 'en', { numeric: true }),
+      ),
     );
   });
 

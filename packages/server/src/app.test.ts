@@ -60,6 +60,9 @@ test('slices are ordered nearest-to-done first, then by key', async () => {
     'CLAIM-2',
     'QUOTE-2',
     'RENEW-1',
+    'CLAIM-20',
+    'RENEW-3',
+    'RENEW-4',
     'OPS-7',
     'RENEW-2',
   ]);
@@ -77,6 +80,8 @@ test('the default team in config filters the list when no team is asked for', as
     'QUOTE-4',
     'QUOTE-2',
     'RENEW-1',
+    'RENEW-3',
+    'RENEW-4',
     'RENEW-2',
   ]);
 });
@@ -452,13 +457,24 @@ test('?team= shows that team, whatever the default; ?team=* shows every team', a
   const deps = demoDeps();
   const app = createApp({ ...deps, config: { ...deps.config, defaultTeam: 'sales' } }, quiet);
   const everything = await keysOf(createApp(deps, quiet), '');
-  expect(await keysOf(app, '')).toEqual(['QUOTE-5', 'QUOTE-3', 'QUOTE-4', 'QUOTE-2', 'RENEW-1', 'RENEW-2']);
+  expect(await keysOf(app, '')).toEqual([
+    'QUOTE-5',
+    'QUOTE-3',
+    'QUOTE-4',
+    'QUOTE-2',
+    'RENEW-1',
+    'RENEW-3',
+    'RENEW-4',
+    'RENEW-2',
+  ]);
   expect(await keysOf(app, '?team=sales')).toEqual([
     'QUOTE-5',
     'QUOTE-3',
     'QUOTE-4',
     'QUOTE-2',
     'RENEW-1',
+    'RENEW-3',
+    'RENEW-4',
     'RENEW-2',
   ]);
   const claims = await keysOf(app, '?team=claims');

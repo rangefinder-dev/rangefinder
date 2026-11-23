@@ -1,5 +1,6 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  isReleased,
   MAX_FLAG_DESCRIPTION,
   MAX_RELEASE_SLICES,
   MAX_RELEASED_LISTED,
@@ -95,7 +96,8 @@ export async function buildReleaseView(
     .filter((slice) => slice.stage === 'in-release-testing' || slice.stage === 'ready-for-release')
     .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.key, b.key));
   const everyReleased = flight.slices
-    .filter((slice) => slice.stage === 'released')
+    // Closed is released and since reviewed: it stays in Released, and its card says so.
+    .filter((slice) => isReleased(slice.stage))
     .sort((a, b) => updatedMs(b) - updatedMs(a) || compareSliceKeys(a.key, b.key));
   const released = everyReleased.slice(0, MAX_RELEASED_LISTED);
   // A tracker with no limit of its own could hand over any number: those furthest from release give way.
@@ -125,7 +127,7 @@ export async function buildReleaseView(
     return {
       key: slice.key,
       title: slice.title,
-      // Only the three stages above reach here.
+      // Only the release board's stages reach here: the two waiting, released and closed.
       stage: slice.stage as ReleaseSlice['stage'],
       url: slice.url,
       featureKey: slice.featureKey,

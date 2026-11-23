@@ -205,14 +205,15 @@ test('the tracker section asks once for the slices, released ones within board.r
   };
   const given = (board: Record<string, unknown> = {}) =>
     parts(config({ board }), { tracker: () => ({ tracker: counting, trackerWriter: null }) });
-  const inFlight = sampleData().slices.filter((s) => s.stage !== 'released');
+  const inFlight = sampleData().slices.filter((s) => s.stage !== 'released' && s.stage !== 'closed');
 
   const tracker = section(await checkSetup(given()), 'tracker');
   expect(asked).toEqual([{ released: { withinDays: 14 } }]);
   expect(tracker.lines).toContain(
     `Read ${inFlight.length} slices in flight, across ${new Set(inFlight.flatMap((s) => s.featureKey ?? [])).size} features.`,
   );
-  expect(tracker.lines).toContain('Read 1 slice released in the last 14 days.');
+  // One released and one closed: closed work is released work that has since been reviewed.
+  expect(tracker.lines).toContain('Read 2 slices released in the last 14 days.');
   expect(tracker.status).toBe('ok');
   // Comments are tried on work in flight, as before released work was read.
   expect(inFlight.map((s) => s.key)).toContain(tracker.lines.join('\n').match(/tried on ([A-Z]+-\d+)/)?.[1]);
@@ -220,7 +221,7 @@ test('the tracker section asks once for the slices, released ones within board.r
   asked.length = 0;
   const wider = section(await checkSetup(given({ releasedWithinDays: 30 })), 'tracker');
   expect(asked).toEqual([{ released: { withinDays: 30 } }]);
-  expect(wider.lines).toContain('Read 2 slices released in the last 30 days.');
+  expect(wider.lines).toContain('Read 3 slices released in the last 30 days.');
 
   const day = section(await checkSetup(given({ releasedWithinDays: 1 })), 'tracker');
   expect(day.lines).toContain('Read 0 slices released in the last day.');
@@ -1762,8 +1763,60 @@ test('for Jira with every stage mapped, it says so; a stage reached only by a bl
   );
   const lines = section(report, 'tracker').lines;
   // in-build has no status of its own here, but blocked tickets are shown there by default.
-  expect(lines).toContain('Every stage has a Jira status mapped to it.');
+  expect(lines).toContain('Every stage the boards need has a Jira status mapped to it.');
   expect(lines.join('\n')).not.toContain('Stages with no Jira status mapped');
+  // The upstream stages are optional, and are said on a line of their own.
+  expect(lines).toContain(
+    "Optional stages with no status or label: proposed, being-sliced, committed, closed. The Upstream board's columns for them stay empty: docs/jira-setup.md.",
+  );
+});
+
+test('the optional stages are never listed among the stages with no status, and a label counts as reaching one', async () => {
+  const linesFor = async (tracker: Record<string, unknown>) =>
+    section(
+      await checkSetup(
+        parts(config({ tracker: { ...jira, ...tracker } }), {
+          tracker: () => ({ tracker: stubTracker(), trackerWriter: null }),
+        }),
+      ),
+      'tracker',
+    ).lines;
+  const every = {
+    Backlog: 'backlog',
+    'To Do': 'ready',
+    'In Dev': 'in-build',
+    'Code Review': 'in-review',
+    Handover: 'handover',
+    'In QA': 'in-testing',
+    'Ready for Release': 'ready-for-release',
+    'Release Testing': 'in-release-testing',
+    Done: 'released',
+  };
+  const some = await linesFor({
+    statusMap: { ...every, Committed: 'committed' },
+    stageLabels: { proposed: 'rf-proposed' },
+  });
+  expect(some).toContain(
+    "Optional stages with no status or label: being-sliced, closed. The Upstream board's columns for them stay empty: docs/jira-setup.md.",
+  );
+  const all = await linesFor({
+    statusMap: { ...every, Committed: 'committed', Closed: 'closed' },
+    stageLabels: { proposed: 'rf-proposed', 'being-sliced': 'rf-slicing' },
+  });
+  expect(all).toContain('Every stage has a Jira status or a label mapped to it.');
+  expect(all.join('\n')).not.toContain('Optional stages');
+  const statuses = await linesFor({
+    statusMap: { ...every, P: 'proposed', S: 'being-sliced', Committed: 'committed', Closed: 'closed' },
+  });
+  expect(statuses).toContain('Every stage has a Jira status mapped to it.');
+  // A stage that is missing and is not optional is still said as before, with the optional ones apart.
+  const few = await linesFor({ stageLabels: { closed: 'rf-closed' } });
+  expect(few).toContain(
+    'Stages with no Jira status mapped: backlog, ready, in-review, handover, in-testing, ready-for-release, in-release-testing, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
+  );
+  expect(few).toContain(
+    "Optional stages with no status or label: proposed, being-sliced, committed. The Upstream board's columns for them stay empty: docs/jira-setup.md.",
+  );
 });
 
 test('the sample tracker says nothing of Jira statuses', async () => {

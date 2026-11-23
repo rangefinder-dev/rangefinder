@@ -271,6 +271,7 @@ test('the contract refuses an answer with more cards than the server sends', () 
     staleAfterDays: 3,
     releasedWithinDays: 14,
     cards: Array.from({ length: count }, () => one),
+    inDelivery: { count: 0, limit: null, state: 'under' },
     problems: [],
   });
   expect(UpstreamResponseSchema.safeParse(answer(MAX_UPSTREAM_CARDS)).success).toBe(true);

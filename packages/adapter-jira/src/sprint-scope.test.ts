@@ -33,7 +33,7 @@ const credentials = { email: 'bot@example.com', token: 'tok-secret' };
 const BOARD = 12;
 const NOW = Date.parse('2026-11-23T00:00:00.000Z');
 const SEARCH = '/rest/api/3/search/jql';
-const BASE = 'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released")';
+const BASE = 'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released", "Closed")';
 
 const sprint = (id: number, state: string, extra: Record<string, unknown> = {}) => ({
   id,

@@ -45,6 +45,7 @@ describe('config', () => {
       staleAfterDays: 3,
       countBy: 'task',
       releasedWithinDays: 14,
+      upstreamLimit: null,
     });
   });
 
@@ -480,6 +481,55 @@ describe('rendering', () => {
       expect(message.split('\n').length).toBeLessThanOrEqual(25);
       expect(message.length).toBeLessThan(4000);
       expect(message).toMatch(/- and \d+ more/);
+    }
+  });
+});
+
+describe("the book's upstream stages", () => {
+  it('work that has not started is never stuck, is no column and is not nearly done, however old', () => {
+    for (const stage of ['backlog', 'proposed', 'being-sliced', 'committed'] as const) {
+      const held = slice(stage, { updatedAt: ago(40 * DAY) });
+      const summary = summariseBoard({ slices: [held], tasks: tasks(stage, 9, held.key), now: NOW });
+      expect(summary.stuck).toEqual([]);
+      expect(summary.nearlyDone).toEqual([]);
+      expect(summary.startNothingNew).toBe(false);
+      expect(summary.columns.every((c) => c.count === 0)).toBe(true);
+    }
+    expect(() => BoardSummaryConfigSchema.parse({ limits: { committed: 3 } })).toThrow();
+  });
+
+  it('a closed slice is released: never stuck, never listed as blocked, and its tasks are done for the team', () => {
+    const closed = slice('closed', {
+      updatedAt: ago(40 * DAY),
+      blockers: [{ key: 'OPS-1', title: 'Left behind', url: null }],
+    });
+    const near = slice('in-testing');
+    const summary = summariseBoard({
+      slices: [closed, near],
+      tasks: [...tasks('closed', 2, near.key), ...tasks('in-testing', 1, near.key)],
+      now: NOW,
+    });
+    expect(summary.stuck).toEqual([]);
+    expect(summary.blocked).toEqual([]);
+    expect(summary.nearlyDone[0]?.progress).toEqual({ total: 3, teamDone: 2 });
+  });
+
+  it('a committed slice that is blocked is named with its stage in words', () => {
+    const held = slice('committed', { blockers: [{ key: 'OPS-1', title: 'Funding', url: null }] });
+    const sliced = slice('being-sliced', { blockers: [{ key: 'OPS-2', title: 'Who decides', url: null }] });
+    const summary = summariseBoard({ slices: [held, sliced], tasks: [], now: NOW });
+    const text = renderBoardSummary(summary, { format: 'text' });
+    expect(text).toContain('committed');
+    expect(text).toContain('being sliced');
+    expect(text).not.toContain('being-sliced');
+  });
+
+  it('the limit on In delivery is a positive whole number, or none', () => {
+    expect(BoardSummaryConfigSchema.parse({}).upstreamLimit).toBeNull();
+    expect(BoardSummaryConfigSchema.parse({ upstreamLimit: 4 }).upstreamLimit).toBe(4);
+    expect(BoardSummaryConfigSchema.parse({ upstreamLimit: null }).upstreamLimit).toBeNull();
+    for (const bad of [0, -1, 1.5, '4', 1001]) {
+      expect(() => BoardSummaryConfigSchema.parse({ upstreamLimit: bad })).toThrow();
     }
   });
 });

@@ -38,11 +38,11 @@ test("new tasks start in the backlog, with keys after the highest in the slice's
     ACTOR,
   );
   expect(result?.created).toEqual([
-    { ref: 'T1', key: 'CLAIM-15' },
-    { ref: 'T2', key: 'CLAIM-16' },
+    { ref: 'T1', key: 'CLAIM-21' },
+    { ref: 'T2', key: 'CLAIM-22' },
   ]);
   const { tasks } = await tracker.listTasks('CLAIM-1');
-  expect(tasks.filter((t) => t.key === 'CLAIM-15' || t.key === 'CLAIM-16').map((t) => t.stage)).toEqual([
+  expect(tasks.filter((t) => t.key === 'CLAIM-21' || t.key === 'CLAIM-22').map((t) => t.stage)).toEqual([
     'backlog',
     'backlog',
   ]);
@@ -56,7 +56,7 @@ test('two writers over one tracker share what was written; another tracker sees 
   expect(
     (await again.createTasks('CLAIM-1', [{ ref: 'T1', title: 'One', description: '', repo: null }], ACTOR))
       ?.existing,
-  ).toEqual([{ ref: 'T1', key: 'CLAIM-15' }]);
+  ).toEqual([{ ref: 'T1', key: 'CLAIM-21' }]);
   expect(
     (await again.upsertNote('CLAIM-1', { actor: ACTOR, marker: 'plan-check', text: 'y' }))?.created,
   ).toBe(false);

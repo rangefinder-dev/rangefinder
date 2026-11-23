@@ -181,10 +181,13 @@ function over(real: Tracker, methods: Partial<Tracker>): Tracker {
 
 // --- the column board ---
 
-test('the column board has every stage but released, in workflow order, and a card per slice in flight', async () => {
+test('the column board has every stage but released and closed, in workflow order, and a card per slice in flight', async () => {
   const body = await setup().columns();
   expect(body.columns.map((c) => c.stage)).toEqual([
     'backlog',
+    'proposed',
+    'being-sliced',
+    'committed',
     'ready',
     'in-build',
     'in-review',

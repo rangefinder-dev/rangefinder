@@ -11,7 +11,7 @@ test('keys sort by their number, not as text', () => {
 });
 
 import type { Deps } from '@rangefinder-dev/compose';
-import type { Slice } from '@rangefinder-dev/core';
+import { isReleased, type Slice } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { listSliceSummaries, listTeams } from './slices.js';
 
@@ -124,8 +124,10 @@ test('the views that show released work get the work in flight and what was rele
   const flight = await readFlightWithReleased({ tracker, config }, null);
   expect(asked).toEqual([{ released: { withinDays: 14 } }]);
   const inFlight = (await readFlight({ tracker }, null)).slices.map((s) => s.key);
-  expect(flight.slices.filter((s) => s.stage !== 'released').map((s) => s.key)).toEqual(inFlight);
+  expect(flight.slices.filter((s) => !isReleased(s.stage)).map((s) => s.key)).toEqual(inFlight);
   expect(flight.slices.filter((s) => s.stage === 'released').map((s) => s.key)).toEqual(['QUOTE-6']);
+  // Closed work is released work: it comes with the same window.
+  expect(flight.slices.filter((s) => s.stage === 'closed').map((s) => s.key)).toEqual(['QUOTE-7']);
   // A released slice's tasks and feature are read like any other's.
   expect(flight.tasksBySlice.get('QUOTE-6')?.map((t) => [t.key, t.stage])).toEqual([
     ['QUOTE-61', 'released'],
@@ -146,9 +148,7 @@ test('the number of days is the board setting, and the team is asked for as in a
   ]);
   expect(flight.slices.every((s) => s.owningTeam === 'sales')).toBe(true);
   const other = sample(90);
-  expect((await readFlightWithReleased(other, 'claims')).slices.some((s) => s.stage === 'released')).toBe(
-    false,
-  );
+  expect((await readFlightWithReleased(other, 'claims')).slices.some((s) => isReleased(s.stage))).toBe(false);
 });
 
 test('every other view asks for work in flight only, exactly as before', async () => {
@@ -158,7 +158,7 @@ test('every other view asks for work in flight only, exactly as before', async (
   await listSliceSummaries({ tracker }, null);
   expect(asked).toEqual([{}, { owningTeam: 'sales', keep: 'oldest' }, {}]);
   expect(
-    (await listSliceSummaries({ tracker, config } as never, null)).slices.some((s) => s.stage === 'released'),
+    (await listSliceSummaries({ tracker, config } as never, null)).slices.some((s) => isReleased(s.stage)),
   ).toBe(false);
 });
 
@@ -166,8 +166,10 @@ test('the list of summaries includes released slices only for a caller that asks
   const { tracker, asked } = sample();
   const listed = await listSliceSummaries({ tracker }, 'sales', { withinDays: 14 });
   expect(asked).toEqual([{ owningTeam: 'sales', released: { withinDays: 14 } }]);
-  expect(listed.slices[0]).toMatchObject({ key: 'QUOTE-6', stage: 'released', progress: { total: 1 } });
-  expect(listed.slices.filter((s) => s.stage === 'released')).toHaveLength(1);
+  // Furthest along first: the closed slice, then the released one.
+  expect(listed.slices[0]).toMatchObject({ key: 'QUOTE-7', stage: 'closed' });
+  expect(listed.slices[1]).toMatchObject({ key: 'QUOTE-6', stage: 'released', progress: { total: 1 } });
+  expect(listed.slices.filter((s) => isReleased(s.stage))).toHaveLength(2);
 });
 
 test('a problem with the released list is carried with the rest, once', async () => {

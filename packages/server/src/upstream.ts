@@ -1,5 +1,6 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  isInDelivery,
   MAX_UPSTREAM_CARDS,
   sliceProgress,
   stageIndex,
@@ -12,7 +13,8 @@ import { compareSliceKeys, readFlightWithReleased } from './slices.js';
 
 /**
  * The upstream board, for one team or for all when `team` is null: every slice in flight, from
- * backlog on, and those released within `board.releasedWithinDays`. Read-only: it shows what has
+ * backlog on, and those released or closed within `board.releasedWithinDays`, with the count of
+ * slices in delivery against `board.upstreamLimit`. Read-only: it shows what has
  * been committed to and moves nothing. As large as the tracker's own limits allow; the tracker
  * bounds both lists and says so in `problems` when it cut one.
  *
@@ -26,7 +28,7 @@ export async function buildUpstream(
 ): Promise<UpstreamResponse> {
   const flight = await readFlightWithReleased({ tracker, config }, team);
   const now = clock.now();
-  const { staleAfterDays, releasedWithinDays } = config.board;
+  const { staleAfterDays, releasedWithinDays, upstreamLimit } = config.board;
 
   const cards: UpstreamCard[] = flight.slices.map((slice) => {
     const tasks = flight.tasksBySlice.get(slice.key) ?? [];
@@ -70,5 +72,18 @@ export async function buildUpstream(
           },
         ];
 
-  return { asOf: now.toISOString(), staleAfterDays, releasedWithinDays, cards: kept, problems };
+  // Counted over every slice read for the team, before the cut above: the limit is on the work,
+  // not on what one answer can carry.
+  const count = flight.slices.filter((slice) => isInDelivery(slice.stage)).length;
+  const limit = upstreamLimit ?? null;
+  const state = limit === null || count < limit ? 'under' : count === limit ? 'at' : 'over';
+
+  return {
+    asOf: now.toISOString(),
+    staleAfterDays,
+    releasedWithinDays,
+    cards: kept,
+    inDelivery: { count, limit, state },
+    problems,
+  };
 }
