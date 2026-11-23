@@ -166,6 +166,7 @@ describe('what is switched on', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /could not find out what is switched on.*some tabs and sections may be missing/i,
     );
+    expect(screen.getByRole('alert')).toHaveTextContent(/the server answered 500 \(internal\)/);
     expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
   });
 });

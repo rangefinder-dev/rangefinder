@@ -60,6 +60,8 @@ export async function listSliceSummaries(
 
   const slices: SliceSummary[] = list.slices.map((slice) => ({
     ...slice,
+    // A list needs titles and stages. The formatted intent is for the slice's own page, and can be large.
+    intentBlocks: [],
     progress: sliceProgress(taskList.tasks.filter((t) => t.sliceKey === slice.key)),
     feature: (slice.featureKey && featureByKey.get(slice.featureKey)) || null,
   }));

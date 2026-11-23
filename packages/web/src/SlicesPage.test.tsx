@@ -16,8 +16,8 @@ function renderPage() {
 
 const VIEW_KEY = 'rangefinder.slices-view';
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
-const photo = { key: 'CLAIM-100', title: 'Claims by photo' };
-const quotes = { key: 'CLAIM-20', title: 'Quotes' };
+const photo = { key: 'CLAIM-100', title: 'Claims by photo', url: null };
+const quotes = { key: 'CLAIM-20', title: 'Quotes', url: null };
 
 function slice(
   key: string,

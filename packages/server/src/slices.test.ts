@@ -68,3 +68,13 @@ test('one failed feature lookup costs that feature title, not the page', async (
   expect(response.slices.find((s) => s.key === 'S-3')?.feature).toBeNull();
   expect(response.slices.find((s) => s.key === 'S-4')?.feature?.title).toBe('ok');
 });
+
+test("the list leaves the formatted intent to the slice's own page", async () => {
+  const base = deps(async () => null);
+  const big = { ...slice(1), intentBlocks: [{ type: 'paragraph' as const, text: 'x'.repeat(4000) }] };
+  const response = await listSliceSummaries({
+    ...base,
+    tracker: { ...base.tracker, listSlices: async () => ({ slices: [big], problems: [] }) } as never,
+  });
+  expect(response.slices[0]?.intentBlocks).toEqual([]);
+});

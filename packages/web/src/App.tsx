@@ -1,7 +1,7 @@
 import type { Modules } from '@rangefinder-dev/core/model';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router';
-import { api } from './api';
+import { ApiError, api } from './api';
 import { BoardPage } from './BoardPage';
 import { ModulesContext } from './modules';
 import { ReviewPage } from './ReviewPage';
@@ -20,10 +20,20 @@ function NotFoundPage() {
   );
 }
 
+/** Why the first question to the server failed, in words a person can act on. */
+function whyMeFailed(error: unknown): string {
+  if (!(error instanceof ApiError)) return 'something went wrong in the page';
+  if (error.code === 'network') return 'the server could not be reached';
+  if (error.code === 'bad_response') {
+    return 'the answer could not be read, which usually means this page is older or newer than the server (rebuild, restart and reload)';
+  }
+  return `the server answered ${error.status} (${error.code})`;
+}
+
 export function App() {
   const [userName, setUserName] = useState<string | null>(null);
   const [modules, setModules] = useState<Modules | null>(null);
-  const [meFailed, setMeFailed] = useState(false);
+  const [meFailed, setMeFailed] = useState<string | null>(null);
   const [meTry, setMeTry] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
@@ -44,11 +54,11 @@ export function App() {
         if (!current) return;
         setUserName(me.user.name);
         setModules(me.modules);
-        setMeFailed(false);
+        setMeFailed(null);
       },
-      () => {
+      (error: unknown) => {
         // The name is a courtesy, but which tabs exist is not: missing ones must not go unexplained.
-        if (current) setMeFailed(true);
+        if (current) setMeFailed(whyMeFailed(error));
       },
     );
     return () => {
@@ -79,7 +89,8 @@ export function App() {
         </header>
         {meFailed && (
           <p role="alert" className="notice notice-warning content">
-            Rangefinder could not find out what is switched on here, so some tabs and sections may be missing.{' '}
+            Rangefinder could not find out what is switched on here, so some tabs and sections may be missing:{' '}
+            {meFailed}.{' '}
             <button type="button" className="button" onClick={() => setMeTry((n) => n + 1)}>
               Try again
             </button>

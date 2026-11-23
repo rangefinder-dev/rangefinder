@@ -42,6 +42,9 @@ export function useLoad<T>(load: () => Promise<T>): { state: LoadState<T>; retry
 /** What went wrong, in words that point at the right system. */
 export function errorMessage(error: ApiError): string {
   if (error.status === 0) return 'Rangefinder could not be reached';
+  if (error.code === 'tracker_scope_rejected') {
+    return 'The tracker refused the query. The likely cause is the clause in tracker.scope.jql in the config';
+  }
   if (error.code === 'tracker_unavailable') return 'The tracker could not be reached';
   if (error.code === 'source-control_unavailable') return 'Source control could not be reached';
   if (error.code === 'agent_unavailable') return 'The agent that runs the model could not be reached';
