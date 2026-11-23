@@ -9,6 +9,7 @@ import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
 
 const SECTIONS: ReadonlyArray<{ stage: ReleaseSlice['stage']; name: string }> = [
+  { stage: 'in-release-testing', name: 'In release testing' },
   { stage: 'ready-for-release', name: 'Ready for release' },
   { stage: 'in-testing', name: 'In testing' },
   { stage: 'handover', name: 'Handed over, waiting for testing' },
@@ -16,14 +17,17 @@ const SECTIONS: ReadonlyArray<{ stage: ReleaseSlice['stage']; name: string }> = 
 
 /** The line the page opens with: what could go out, how widely it reaches, and what is in its way. */
 export function releaseLine(slices: readonly ReleaseSlice[]): string {
+  // What is already being tested for release is said after what could go next, and only when there is some.
+  const testing = slices.filter((slice) => slice.stage === 'in-release-testing').length;
+  const inTesting = testing === 0 ? '' : ` ${plural(testing, 'slice')} in release testing.`;
   const ready = slices.filter((slice) => slice.stage === 'ready-for-release');
-  if (ready.length === 0) return 'No slice is ready for release.';
+  if (ready.length === 0) return `No slice is ready for release.${inTesting}`;
   const repos = new Set(ready.flatMap((slice) => slice.repos.flatMap(({ repo }) => (repo ? [repo] : []))));
   const blocked = ready.filter((slice) => slice.blockerCount > 0).length;
   const across = repos.size === 0 ? '' : ` across ${plural(repos.size, 'repo')}`;
   const inTheWay =
     blocked === 0 ? 'none is blocked' : blocked === 1 ? '1 is blocked' : `${blocked} are blocked`;
-  return `${plural(ready.length, 'slice')} ready for release${across}; ${inTheWay}.`;
+  return `${plural(ready.length, 'slice')} ready for release${across}; ${inTheWay}.${inTesting}`;
 }
 
 /** Whether every task in the plan says it merges dark, as a sentence. It is what the plan says, not a check. */

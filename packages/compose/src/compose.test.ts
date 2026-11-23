@@ -10,7 +10,7 @@ import {
 import { JiraTracker, JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
 import { agentFailureOf, PortUnavailableError } from '@rangefinder-dev/ports';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { assertSafeToServe, compose } from './compose.js';
 import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
 import { UnconfiguredAgent } from './unconfigured-agent.js';
@@ -161,8 +161,63 @@ test("board limits come from config, with the book's defaults", () => {
   expect(loadConfig(DEMO).board.staleAfterDays).toBe(3);
 });
 
+test('released work is listed for fourteen days unless the config says otherwise, from 1 to 90', () => {
+  const base = loadConfig(DEMO);
+  expect(base.board.releasedWithinDays).toBe(14);
+  const withDays = (releasedWithinDays: unknown) =>
+    RangefinderConfigSchema.parse({ ...base, board: { releasedWithinDays } }).board.releasedWithinDays;
+  expect(withDays(30)).toBe(30);
+  for (const bad of [0, 91, 2.5, '14']) expect(() => withDays(bad)).toThrow();
+});
+
+test('the Jira status map takes the stage in release testing', () => {
+  const tracker = {
+    kind: 'jira',
+    baseUrl: 'https://example.atlassian.net',
+    projectKey: 'CLAIM',
+    auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+    statusMap: { 'Release Testing': 'in-release-testing', Done: 'released' },
+  };
+  const config = RangefinderConfigSchema.parse({ ...loadConfig(DEMO), demo: false, tracker });
+  expect(config.tracker.kind === 'jira' && config.tracker.statusMap['Release Testing']).toBe(
+    'in-release-testing',
+  );
+  // It is done for the team, so it is not a column a limit can be set on.
+  expect(() =>
+    RangefinderConfigSchema.parse({ ...loadConfig(DEMO), board: { limits: { 'in-release-testing': 2 } } }),
+  ).toThrow();
+});
+
+test('the demo is dated from the day it is started, so it always has recent and old released work', async () => {
+  vi.useFakeTimers({ now: new Date('2031-07-15T13:00:00.000Z') });
+  try {
+    const { tracker, config } = compose(loadConfig(DEMO));
+    const releasedIn = async (withinDays: number) =>
+      (await tracker.listSlices({ released: { withinDays } })).slices
+        .filter((s) => s.stage === 'released')
+        .map((s) => s.key);
+    expect(await releasedIn(config.board.releasedWithinDays)).toEqual(['QUOTE-6']);
+    expect(await releasedIn(90)).toEqual(['QUOTE-1', 'QUOTE-6']);
+    // The work in flight is days old, not years: some of it stale, most of it not.
+    const DAY = 24 * 60 * 60 * 1000;
+    const ages = (await tracker.listSlices({})).slices.map(
+      (s) => (Date.now() - Date.parse(s.updatedAt ?? '')) / DAY,
+    );
+    expect(Math.max(...ages)).toBeLessThan(30);
+    expect(ages.some((age) => age >= config.board.staleAfterDays)).toBe(true);
+    expect(ages.some((age) => age < 1)).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('tracker "none" reads as an empty tracker and can never be written to', async () => {
   const deps = compose({ ...loadConfig(DEMO), tracker: { kind: 'none' }, demo: false });
+  // Asked for released work too, it still has none.
+  expect(await deps.tracker.listSlices({ released: { withinDays: 14 } })).toEqual({
+    slices: [],
+    problems: [],
+  });
   expect(await deps.tracker.listSlices({})).toEqual({ slices: [], problems: [] });
   expect(await deps.tracker.getSlice('CLAIM-1')).toBeNull();
   expect(await deps.tracker.getFeature('CLAIM-100')).toBeNull();

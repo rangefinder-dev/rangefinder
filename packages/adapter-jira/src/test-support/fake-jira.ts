@@ -15,6 +15,7 @@ export const STAGE_TO_STATUS: Record<Stage, string> = {
   handover: 'Handover',
   'in-testing': 'In QA',
   'ready-for-release': 'Ready for Release',
+  'in-release-testing': 'Release Testing',
   released: 'Released',
 };
 
@@ -70,6 +71,8 @@ export interface FakeJiraOptions {
    * with a 400, as Jira refuses JQL it cannot read.
    */
   scopeClauses?: Record<string, (issue: JiraIssue) => boolean>;
+  /** The time Jira takes it to be, for a query that asks for what was updated lately. Default: the clock. */
+  now?: () => number;
 }
 
 /** The query is one Jira would answer with a 400. */
@@ -192,6 +195,7 @@ function runJql(
   jql: string,
   issues: JiraIssue[],
   scopeClauses: Record<string, (issue: JiraIssue) => boolean> = {},
+  now: () => number = Date.now,
 ): JiraIssue[] {
   const byUpdated = / ORDER BY updated DESC, key ASC$/.test(jql);
   const descending = / ORDER BY key DESC$/.test(jql);
@@ -218,11 +222,22 @@ function runJql(
   const typeOf = (i: JiraIssue) => (i.fields.issuetype as { name: string }).name;
   const statusOf = (i: JiraIssue) => (i.fields.status as { name: string }).name;
   const parentOf = (i: JiraIssue) => (i.fields.parent as { key: string } | undefined)?.key;
+  const updatedOf = (i: JiraIssue) =>
+    Date.parse(String(i.fields.updated ?? '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) || 0;
   take(/project = "([A-Z][A-Z0-9_]*)"/, (m) => (i) => i.key.startsWith(`${m[1]}-`));
   take(/issuetype = ("(?:[^"\\]|\\.)*")/, (m) => (i) => typeOf(i) === quoted(m[1] ?? '')[0]);
   take(/key IN \(([^)]*)\)/, (m) => {
     const keys = quoted(m[1] ?? '');
     return (i) => keys.includes(i.key);
+  });
+  take(/status IN \(([^)]*)\)/, (m) => {
+    const included = quoted(m[1] ?? '').map((s) => s.toLowerCase());
+    return (i) => included.includes(statusOf(i).toLowerCase());
+  });
+  // Days back from now, to the millisecond. Believed to be how Jira reads "-14d"; not verified.
+  take(/updated >= "-(\d+)d"/, (m) => {
+    const since = now() - Number(m[1]) * 24 * 3600_000;
+    return (i) => updatedOf(i) >= since;
   });
   take(/status NOT IN \(([^)]*)\)/, (m) => {
     const excluded = quoted(m[1] ?? '').map((s) => s.toLowerCase());
@@ -255,9 +270,7 @@ function runJql(
       const byKey = a.key.localeCompare(b.key, 'en', { numeric: true });
       if (descending) return -byKey;
       if (!byUpdated) return byKey;
-      const when = (i: JiraIssue) =>
-        Date.parse(String(i.fields.updated ?? '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) || 0;
-      return when(b) - when(a) || byKey;
+      return updatedOf(b) - updatedOf(a) || byKey;
     });
 }
 
@@ -324,6 +337,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           body.jql,
           options.searchLag ? issues.filter((i) => !createdHere.has(i.key)) : issues,
           options.scopeClauses,
+          options.now,
         );
       } catch (error) {
         if (error instanceof RefusedJql) return json(400, { errorMessages: [error.message] });

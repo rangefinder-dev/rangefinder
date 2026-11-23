@@ -7,10 +7,32 @@ export interface TrackerSeed {
 }
 
 /**
+ * The day the sample was written as of. Every time in it is so long before this moment: that is
+ * what makes one slice stale and another fresh, one release recent and another not.
+ */
+export const SAMPLE_TODAY = Date.parse('2026-11-23T00:00:00.000Z');
+
+/**
  * The running example from "More Waste, Less Speed": an insurer launching home contents
  * insurance through a new mobile app. Invented, so a demo carries nothing from a real team.
+ *
+ * Given `today`, every slice's time is moved to be as long before it as it was written before
+ * SAMPLE_TODAY, so that a demo shows the same stale and recently released work whatever the real
+ * date is. Without it (or with a date that is none) the times are as written, for tests.
  */
-export function sampleData(): TrackerSeed {
+export function sampleData(today?: Date): TrackerSeed {
+  const seed = writtenSample();
+  const moved = today === undefined ? Number.NaN : today.getTime() - SAMPLE_TODAY;
+  if (Number.isNaN(moved) || moved === 0) return seed;
+  for (const slice of seed.slices) {
+    if (slice.updatedAt !== null) {
+      slice.updatedAt = new Date(Date.parse(slice.updatedAt) + moved).toISOString();
+    }
+  }
+  return seed;
+}
+
+function writtenSample(): TrackerSeed {
   const features: Feature[] = [
     { key: 'QUOTE', title: 'Get a quote and buy', url: null },
     { key: 'CLAIM', title: 'Make a claim', url: null },
@@ -234,6 +256,51 @@ export function sampleData(): TrackerSeed {
       grouped: null,
     },
     {
+      key: 'QUOTE-5',
+      title: 'Save a quote and come back to it',
+      featureKey: 'QUOTE',
+      // Handed to the release owner, and being tested with the rest of the next release.
+      stage: 'in-release-testing',
+      intent: 'A customer can save a quote and return to it within thirty days at the same price.',
+      intentBlocks: [],
+      examples: [
+        makeExample(
+          'QUOTE-5-E1',
+          'a customer with a saved quote less than thirty days old',
+          'they open it again',
+          'they see the same price and can buy the policy',
+        ),
+      ],
+      owningTeam: 'sales',
+      updatedAt: '2026-11-21T05:10:00.000Z',
+      blockers: [],
+      url: null,
+      grouped: null,
+    },
+    {
+      key: 'QUOTE-6',
+      title: 'Email a copy of the policy after buying',
+      featureKey: 'QUOTE',
+      // Released six days before SAMPLE_TODAY: still recent, where QUOTE-1 is three weeks out and
+      // past the default fourteen days.
+      stage: 'released',
+      intent: 'A customer who buys a policy is sent a copy of it by email straight away.',
+      intentBlocks: [],
+      examples: [
+        makeExample(
+          'QUOTE-6-E1',
+          'a customer who has just bought a policy',
+          'the payment is taken',
+          'they are sent the policy document by email',
+        ),
+      ],
+      owningTeam: 'sales',
+      updatedAt: '2026-11-17T04:00:00.000Z',
+      blockers: [],
+      url: null,
+      grouped: null,
+    },
+    {
       key: 'RENEW-1',
       title: 'Remind a customer by email thirty days before renewal',
       featureKey: 'RENEW',
@@ -396,6 +463,33 @@ export function sampleData(): TrackerSeed {
       title: 'iOS change: discount code field at checkout',
       stage: 'ready-for-release',
       repo: 'insurer/ios-app',
+      blockers: [],
+      url: null,
+    },
+    {
+      key: 'QUOTE-51',
+      sliceKey: 'QUOTE-5',
+      title: 'Backend change: keep a quote for thirty days',
+      stage: 'in-release-testing',
+      repo: 'insurer/quote-service',
+      blockers: [],
+      url: null,
+    },
+    {
+      key: 'QUOTE-52',
+      sliceKey: 'QUOTE-5',
+      title: 'iOS change: saved quotes screen',
+      stage: 'in-release-testing',
+      repo: 'insurer/ios-app',
+      blockers: [],
+      url: null,
+    },
+    {
+      key: 'QUOTE-61',
+      sliceKey: 'QUOTE-6',
+      title: 'Backend change: send the policy email',
+      stage: 'released',
+      repo: 'insurer/quote-service',
       blockers: [],
       url: null,
     },

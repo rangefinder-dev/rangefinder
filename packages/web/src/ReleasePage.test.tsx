@@ -26,11 +26,12 @@ const item = (key: string) => {
 };
 
 describe('the release view', () => {
-  it('asks once and has three sections, nearest to release first, each saying how many it holds', async () => {
+  it('asks once and has four sections, nearest to release first, each saying how many it holds', async () => {
     const { fetchMock } = await renderRelease();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/release');
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'In release testing · 0 slices',
       'Ready for release · 3 slices',
       'In testing · 1 slice',
       'Handed over, waiting for testing · 1 slice',
@@ -46,6 +47,14 @@ describe('the release view', () => {
   it.each([
     [[releaseSlice('A-1', 'ready-for-release')], '1 slice ready for release; none is blocked.'],
     [[releaseSlice('A-1', 'in-testing')], 'No slice is ready for release.'],
+    [
+      [releaseSlice('A-1', 'in-release-testing'), releaseSlice('A-2', 'ready-for-release')],
+      '1 slice ready for release; none is blocked. 1 slice in release testing.',
+    ],
+    [
+      [releaseSlice('A-1', 'in-release-testing'), releaseSlice('A-2', 'in-release-testing')],
+      'No slice is ready for release. 2 slices in release testing.',
+    ],
     [
       [
         releaseSlice('A-1', 'ready-for-release', {

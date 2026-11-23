@@ -319,14 +319,15 @@
 
 /* --- the feature board --- */
 
+/* The page says how many stage columns there are; eight is the count without it. */
 .feature-board {
-  min-width: 1080px;
+  min-width: calc(310px + var(--feature-stages, 8) * 110px);
 }
 
 .feature-stages,
 .feature-row {
   display: grid;
-  grid-template-columns: minmax(180px, 1.5fr) repeat(7, minmax(110px, 1fr));
+  grid-template-columns: minmax(180px, 1.5fr) repeat(var(--feature-stages, 8), minmax(110px, 1fr));
   gap: var(--gap, 8px);
 }
 

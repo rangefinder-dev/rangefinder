@@ -21,13 +21,13 @@ import { storedPlan } from './plan-page.js';
 import { compareSliceKeys, type FlightData, inBatches, readFlight } from './slices.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Backlog has not started, and the other two are done for the team: nothing there can be stuck. */
-const NEVER_STUCK: readonly Stage[] = ['backlog', 'ready-for-release', 'released'];
+/** Backlog has not started, and the others are done for the team: nothing there can be stuck. */
+const NEVER_STUCK: readonly Stage[] = ['backlog', 'ready-for-release', 'in-release-testing', 'released'];
 /** Released slices are not in the tracker's list of work in flight, so there is no column for them. */
 const COLUMN_STAGES = STAGES.filter((stage) => stage !== 'released');
 
 /** Nearest to release first: the order the release view is read in, and the order plans are read in. */
-const RELEASE_STAGES = ['ready-for-release', 'in-testing', 'handover'] as const;
+const RELEASE_STAGES = ['in-release-testing', 'ready-for-release', 'in-testing', 'handover'] as const;
 type ReleaseStage = (typeof RELEASE_STAGES)[number];
 const isReleaseStage = (stage: Stage): stage is ReleaseStage =>
   (RELEASE_STAGES as readonly Stage[]).includes(stage);
@@ -93,7 +93,8 @@ export async function buildBoardColumns(
   for (const item of counted) counts.set(item.stage, (counts.get(item.stage) ?? 0) + 1);
   const columns: BoardColumn[] = COLUMN_STAGES.map((stage) => {
     const count = counts.get(stage) ?? 0;
-    // Only the columns a team works in can be limited; backlog and "ready for release" never are.
+    // Only the columns a team works in can be limited; backlog, "ready for release" and "in release
+    // testing" never are.
     const limit = (limits as Partial<Record<Stage, number | null>>)[stage] ?? null;
     const state = limit === null || count < limit ? 'under' : count === limit ? 'at' : 'over';
     return { stage, count, limit, state };
@@ -174,8 +175,8 @@ function byRepo(tasks: readonly Task[]): ReleaseSlice['repos'] {
 }
 
 /**
- * What is on its way out, for one team or for all when `team` is null: the slices ready for release,
- * in testing and handed over, with what each would deploy and what keeps it dark. It releases nothing.
+ * What is on its way out, for one team or for all when `team` is null: the slices in release testing,
+ * ready for release, in testing and handed over, with what each would deploy and what keeps it dark. It releases nothing.
  */
 export async function buildReleaseView(
   { tracker, config }: Pick<Deps, 'tracker' | 'config'>,

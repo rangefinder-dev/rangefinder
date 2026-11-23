@@ -50,6 +50,7 @@ test('slices excludes released and carries progress and feature', async () => {
 test('slices are ordered nearest-to-done first, then by key', async () => {
   const body = SlicesResponseSchema.parse(await (await createApp(demoDeps()).request('/api/slices')).json());
   expect(body.slices.map((s) => s.key)).toEqual([
+    'QUOTE-5',
     'QUOTE-3',
     'QUOTE-4',
     'CLAIM-4',
@@ -70,7 +71,14 @@ test('the default team in config filters the list when no team is asked for', as
   const deps = demoDeps();
   const app = createApp({ ...deps, config: { ...deps.config, defaultTeam: 'sales' } });
   const body = SlicesResponseSchema.parse(await (await app.request('/api/slices')).json());
-  expect(body.slices.map((s) => s.key)).toEqual(['QUOTE-3', 'QUOTE-4', 'QUOTE-2', 'RENEW-1', 'RENEW-2']);
+  expect(body.slices.map((s) => s.key)).toEqual([
+    'QUOTE-5',
+    'QUOTE-3',
+    'QUOTE-4',
+    'QUOTE-2',
+    'RENEW-1',
+    'RENEW-2',
+  ]);
 });
 
 test('one slice returns its feature and tasks', async () => {
@@ -444,8 +452,15 @@ test('?team= shows that team, whatever the default; ?team=* shows every team', a
   const deps = demoDeps();
   const app = createApp({ ...deps, config: { ...deps.config, defaultTeam: 'sales' } }, quiet);
   const everything = await keysOf(createApp(deps, quiet), '');
-  expect(await keysOf(app, '')).toEqual(['QUOTE-3', 'QUOTE-4', 'QUOTE-2', 'RENEW-1', 'RENEW-2']);
-  expect(await keysOf(app, '?team=sales')).toEqual(['QUOTE-3', 'QUOTE-4', 'QUOTE-2', 'RENEW-1', 'RENEW-2']);
+  expect(await keysOf(app, '')).toEqual(['QUOTE-5', 'QUOTE-3', 'QUOTE-4', 'QUOTE-2', 'RENEW-1', 'RENEW-2']);
+  expect(await keysOf(app, '?team=sales')).toEqual([
+    'QUOTE-5',
+    'QUOTE-3',
+    'QUOTE-4',
+    'QUOTE-2',
+    'RENEW-1',
+    'RENEW-2',
+  ]);
   const claims = await keysOf(app, '?team=claims');
   expect(claims.length).toBeGreaterThan(0);
   expect(claims).not.toContain('QUOTE-2');
