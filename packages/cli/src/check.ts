@@ -178,7 +178,9 @@ function checkConfig({ config, configPath }: CheckParts): CheckSection {
     `Modules on: ${on.join(', ') || 'none'}.${off.length > 0 ? ` Modules off: ${off.join(', ')}.` : ''}`,
   );
   if (!config.modules.boardSummary) {
-    lines.push('Note: modules.boardSummary is off, so the Walk the board tab is hidden.');
+    lines.push(
+      'Note: modules.boardSummary is off, so the Board, Features, Release and Walk the board tabs are hidden.',
+    );
   }
   if (!config.modules.review)
     lines.push('Note: modules.review is off, so the review of pull requests is hidden.');
