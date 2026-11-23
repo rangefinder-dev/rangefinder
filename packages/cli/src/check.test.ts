@@ -1867,16 +1867,20 @@ test('a Jira tracker with no tracker.defects says defects are not read, names th
 
 test('with tracker.defects, the check says how many defects were read and how many are urgent', async () => {
   const report = await checkSetup(parts(withDefects()));
-  expect(section(report, 'tracker').lines).toContain('Read 3 defects that are not released: 1 urgent.');
+  expect(section(report, 'tracker').lines).toContain(
+    'Read 5 defects that are not released: 1 urgent. 1 is past ready for release, on the Release board.',
+  );
   expect(section(report, 'tracker').status).toBe('ok');
   const sample = await checkSetup(parts(loadConfig(DEMO)));
-  expect(section(sample, 'tracker').lines).toContain('Read 3 defects that are not released: 1 urgent.');
+  expect(section(sample, 'tracker').lines).toContain(
+    'Read 5 defects that are not released: 1 urgent. 1 is past ready for release, on the Release board.',
+  );
 });
 
 test('defects are read for the default team, which is shown its own and those no team owns', async () => {
   const report = await checkSetup(parts(withDefects({ defaultTeam: 'sales' })));
   expect(section(report, 'tracker').lines).toContain(
-    'Read 2 defects that are not released, for the default team "sales" (its own and those with no team): none urgent.',
+    'Read 3 defects that are not released, for the default team "sales" (its own and those with no team): none urgent.',
   );
 });
 
@@ -1955,9 +1959,9 @@ test('defects that cannot be read are a problem that names the setting, and the 
 
 test('the defect counts are on the tracker section as fields, for --json, and not only in a sentence', async () => {
   const report = await checkSetup(parts(withDefects()));
-  expect(section(report, 'tracker').defects).toEqual({ onBoard: 3, urgent: 1, listed: 3, pastBoard: 0 });
+  expect(section(report, 'tracker').defects).toEqual({ onBoard: 4, urgent: 1, listed: 4, pastBoard: 1 });
   const forTeam = await checkSetup(parts(withDefects({ defaultTeam: 'sales' })));
-  expect(section(forTeam, 'tracker').defects).toEqual({ onBoard: 2, urgent: 0, listed: 2, pastBoard: 0 });
+  expect(section(forTeam, 'tracker').defects).toEqual({ onBoard: 3, urgent: 0, listed: 3, pastBoard: 0 });
   // They survive the second lock on secrets, which rebuilds each section.
   expect(section(withoutSecrets(report, ['a-secret']), 'tracker').defects).toEqual(
     section(report, 'tracker').defects,
@@ -1991,9 +1995,9 @@ test('the counts are of every defect, listed or not, and say how many are past t
     }),
   );
   const tracker = section(report, 'tracker');
-  expect(tracker.defects).toEqual({ onBoard: 205, urgent: 5, listed: 3, pastBoard: 2 });
+  expect(tracker.defects).toEqual({ onBoard: 205, urgent: 5, listed: 4, pastBoard: 2 });
   expect(tracker.lines).toContain(
-    'Read 207 defects that are not released: 5 urgent. 3 of them are listed. 2 are past ready for release, on the Release board.',
+    'Read 207 defects that are not released: 5 urgent. 4 of them are listed. 2 are past ready for release, on the Release board.',
   );
 });
 

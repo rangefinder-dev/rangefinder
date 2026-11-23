@@ -1,4 +1,4 @@
-import type { ReleasePlan, ReleaseResponse, ReleaseSlice } from '@rangefinder-dev/core/model';
+import type { ReleaseDefect, ReleasePlan, ReleaseResponse, ReleaseSlice } from '@rangefinder-dev/core/model';
 import { type CSSProperties, useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
@@ -16,6 +16,14 @@ import {
   useNarrow,
 } from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
+import {
+  DEFECTS_LANE,
+  defectMatches,
+  defectsCountText,
+  defectsLine,
+  ReleaseDefectGroups,
+  ReleaseDefectLane,
+} from './ReleaseDefects';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
@@ -71,8 +79,9 @@ interface ColumnInfo {
   stage: ColumnStage;
   name: string;
   /**
-   * Every slice at this stage, whatever the filter lets through, in words: "3 slices", or
-   * "100 of 130 slices" where not all that were released are listed.
+   * Everything at this stage, whatever the filter lets through, in words: "3 slices", or
+   * "100 of 130 slices" where not all that were released are listed. Defects are said apart, and
+   * first, as they are drawn: "2 defects, 3 slices".
    */
   count: string;
 }
@@ -84,14 +93,20 @@ function columnName(stage: ColumnStage, withinDays: number): string {
   return stage === 'released' ? `Released, last ${plural(withinDays, 'day')}` : stageLabel(stage);
 }
 
-/** The line the board opens with: what could go out and what is in its way, what is being tested, what went. */
+/**
+ * The line the board opens with: what could go out and what is in its way, what is being tested,
+ * what went, with the defects at each of the first two.
+ */
 export function releaseLine(data: ReleaseResponse): string {
   const at = (stage: ColumnStage) => data.slices.filter((slice) => columnOf(slice.stage) === stage);
   const testing = at('in-release-testing').length;
   // Those past the list's end were released all the same.
   const released = at('released').length + data.released.notListed;
+  // Defects are said by stage, after the slices there: they are on the board until they are released.
   const after = [
+    defectsLine(data, 'ready-for-release'),
     testing === 0 ? '' : ` ${plural(testing, 'slice')} in release testing.`,
+    defectsLine(data, 'in-release-testing'),
     released === 0 ? '' : ` ${plural(released, 'slice')} released in ${inDays(data.released.withinDays)}.`,
   ].join('');
   const ready = at('ready-for-release');
@@ -290,6 +305,8 @@ function Cards({
 function Column({
   column,
   shown,
+  defects,
+  routing,
   filtered,
   grouped,
   foldable,
@@ -299,6 +316,9 @@ function Column({
   column: ColumnInfo;
   /** The slices at this stage that the filter lets through. */
   shown: ReleaseSlice[];
+  /** The defects at this stage that the filter lets through: the first cards in the column. */
+  defects: ReleaseDefect[];
+  routing: boolean;
   filtered: boolean;
   grouped: boolean;
   foldable: boolean;
@@ -328,8 +348,14 @@ function Column({
         <span className="board-count">{column.count}</span>
       </div>
       <div id={bodyId} className="release-column-body" hidden={foldable && folded}>
+        {!(foldable && folded) && (
+          <ReleaseDefectGroups defects={defects} column={column.name} routing={routing} level={3} />
+        )}
         {foldable && folded ? null : shown.length === 0 ? (
-          <p className="board-empty">{filtered ? 'Nothing matches the filter' : 'Nothing here'}</p>
+          // A column that holds only defects is not empty.
+          defects.length === 0 && (
+            <p className="board-empty">{filtered ? 'Nothing matches the filter' : 'Nothing here'}</p>
+          )
         ) : grouped ? (
           byRepo(shown).map((group) => (
             <div key={laneKey(group.repo)} className="release-group">
@@ -437,6 +463,7 @@ function Lane({
 function Lanes({
   columns,
   groups,
+  defects,
   isShown,
   filtered,
   folds,
@@ -445,6 +472,12 @@ function Lanes({
   columns: readonly ColumnInfo[];
   /** The lanes to draw, each with all it holds in the columns shown. */
   groups: readonly RepoGroup[];
+  /** The Defects lane, which comes before every repo's: null when it is not drawn. */
+  defects: {
+    all: readonly ReleaseDefect[];
+    isShown: (defect: ReleaseDefect) => boolean;
+    routing: boolean;
+  } | null;
   isShown: (slice: ReleaseSlice) => boolean;
   filtered: boolean;
   folds: Folds;
@@ -465,21 +498,32 @@ function Lanes({
           </div>
         ))}
       </div>
-      {groups.length === 0 ? (
-        <p className="board-empty">{filtered ? 'Nothing matches the filter' : 'Nothing here'}</p>
-      ) : (
-        groups.map((group) => (
-          <Lane
-            key={laneKey(group.repo)}
-            group={group}
-            columns={columns}
-            isShown={isShown}
-            filtered={filtered}
-            folded={isLaneFolded(folds, laneKey(group.repo))}
-            onFold={(folded) => onFold(laneKey(group.repo), folded)}
-          />
-        ))
+      {defects && (
+        <ReleaseDefectLane
+          defects={defects.all}
+          isShown={defects.isShown}
+          filtered={filtered}
+          columns={columns}
+          routing={defects.routing}
+          folded={isLaneFolded(folds, DEFECTS_LANE)}
+          onFold={(folded) => onFold(DEFECTS_LANE, folded)}
+        />
       )}
+      {groups.length === 0
+        ? !defects && (
+            <p className="board-empty">{filtered ? 'Nothing matches the filter' : 'Nothing here'}</p>
+          )
+        : groups.map((group) => (
+            <Lane
+              key={laneKey(group.repo)}
+              group={group}
+              columns={columns}
+              isShown={isShown}
+              filtered={filtered}
+              folded={isLaneFolded(folds, laneKey(group.repo))}
+              onFold={(folded) => onFold(laneKey(group.repo), folded)}
+            />
+          ))}
     </div>
   );
 }
@@ -502,10 +546,14 @@ function Release({ data }: { data: ReleaseResponse }) {
     const listed = data.slices.filter((slice) => columnOf(slice.stage) === stage).length;
     // Those past the list's end were released all the same: the heading counts them, and says how many are here.
     const notListed = stage === 'released' ? data.released.notListed : 0;
+    const slices =
+      notListed > 0 ? `${listed} of ${plural(listed + notListed, 'slice')}` : plural(listed, 'slice');
+    // Released defects are not shown, so that column never counts any.
+    const defects = stage === 'released' ? null : defectsCountText(data, stage);
     return {
       stage,
       name: columnName(stage, data.released.withinDays),
-      count: notListed > 0 ? `${listed} of ${plural(listed + notListed, 'slice')}` : plural(listed, 'slice'),
+      count: defects === null ? slices : `${defects}, ${slices}`,
     };
   });
   const onBoard = data.slices.filter((slice) => view.showReleased || columnOf(slice.stage) !== 'released');
@@ -514,6 +562,9 @@ function Release({ data }: { data: ReleaseResponse }) {
   const shown = filtered ? onBoard.filter((slice) => matches(slice, needle)) : onBoard;
   const shownKeys = new Set(shown.map((slice) => slice.key));
   const isShown = (slice: ReleaseSlice) => shownKeys.has(slice.key);
+  // Every defect in the answer is in a column that is always shown: hiding Released hides none.
+  const defectShown = (defect: ReleaseDefect) => !filtered || defectMatches(defect, needle);
+  const shownDefects = data.defects.filter(defectShown);
   // Lanes need the width: on a phone the columns stack, and repos are sub-headings inside each.
   const inLanes = view.groupByRepo && !narrow;
   // Each lane holds all of its repo that is on the board; one with nothing the filter lets through is left out.
@@ -529,12 +580,10 @@ function Release({ data }: { data: ReleaseResponse }) {
   const foldLane = (key: string, folded: boolean) =>
     setView((current) => ({
       ...current,
-      collapsedLanes: withFold(
-        current.collapsedLanes,
-        key,
-        folded,
-        allGroups.map((group) => laneKey(group.repo)),
-      ),
+      collapsedLanes: withFold(current.collapsedLanes, key, folded, [
+        ...(data.defects.length > 0 ? [DEFECTS_LANE] : []),
+        ...allGroups.map((group) => laneKey(group.repo)),
+      ]),
     }));
   const waiting = data.slices.filter((slice) => columnOf(slice.stage) !== 'released').length;
 
@@ -610,6 +659,8 @@ function Release({ data }: { data: ReleaseResponse }) {
         {filtered && (
           <span className="board-control board-shown" role="status">
             Showing {shown.length} of {plural(onBoard.length, 'slice')}
+            {data.defects.length > 0 &&
+              ` · ${shownDefects.length} of ${plural(data.defects.length, 'defect')}`}
           </span>
         )}
       </div>
@@ -618,6 +669,12 @@ function Release({ data }: { data: ReleaseResponse }) {
           <Lanes
             columns={columns}
             groups={groups}
+            // As a repo's lane: left out when the filter lets none of its defects through.
+            defects={
+              shownDefects.length > 0
+                ? { all: data.defects, isShown: defectShown, routing: data.teamsKnown }
+                : null
+            }
             isShown={isShown}
             filtered={filtered}
             folds={view.collapsedLanes}
@@ -630,6 +687,8 @@ function Release({ data }: { data: ReleaseResponse }) {
                 key={column.stage}
                 column={column}
                 shown={shown.filter((slice) => columnOf(slice.stage) === column.stage)}
+                defects={shownDefects.filter((defect) => defect.stage === column.stage)}
+                routing={data.teamsKnown}
                 filtered={filtered}
                 grouped={view.groupByRepo}
                 foldable={narrow}
@@ -645,6 +704,8 @@ function Release({ data }: { data: ReleaseResponse }) {
         releases anything or moves a ticket. A slice counts as released within{' '}
         {inDays(data.released.withinDays)} by when the tracker last recorded a change to it, which is not
         always the day it went out.
+        {data.defects.length > 0 &&
+          ' A defect is shown until it is released: the Released column holds slices only. Its key opens its ticket in the tracker.'}
       </p>
     </>
   );

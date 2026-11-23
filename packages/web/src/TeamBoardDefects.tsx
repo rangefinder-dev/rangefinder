@@ -1,5 +1,5 @@
 import type { BoardDefect, Stage } from '@rangefinder-dev/core/model';
-import { useId } from 'react';
+import { type ReactNode, useId } from 'react';
 import { isBoardStage, isFolded, type ShownColumn } from './board-columns';
 import { blockedText, plural, stageInWords } from './board-shared';
 import { stageLabel } from './stage-label';
@@ -113,7 +113,22 @@ function ShowBacklog({ onShow }: { onShow: () => void }) {
   );
 }
 
-function DefectCard({ defect, routing }: { defect: BoardDefect; routing: boolean }) {
+/**
+ * A defect's card, on the Team board and on the Release board alike. `children` is what each board
+ * says last: how long it has gone without a change on the one, when it was last updated on the other.
+ */
+export function DefectCard({
+  defect,
+  routing,
+  children,
+}: {
+  defect: Pick<
+    BoardDefect,
+    'key' | 'title' | 'url' | 'priority' | 'urgent' | 'owningTeam' | 'blockers' | 'blockerCount'
+  >;
+  routing: boolean;
+  children?: ReactNode;
+}) {
   const priority = defect.priority === null ? null : `Priority: ${defect.priority}`;
   const blocked = blockedText(defect.blockers, defect.blockerCount);
   return (
@@ -138,9 +153,7 @@ function DefectCard({ defect, routing }: { defect: BoardDefect; routing: boolean
       {blocked && <div className="board-flagged">{blocked}</div>}
       {/* Nobody owns it, so nobody will pick it up: this is the defect that vanishes if it is not said. */}
       {routing && defect.owningTeam === null && <div className="board-flagged">No team: needs routing</div>}
-      {defect.staleDays !== null && (
-        <div className="board-card-note">not updated in {plural(defect.staleDays, 'day')}</div>
-      )}
+      {children}
     </li>
   );
 }
@@ -151,7 +164,11 @@ function DefectCards({ kind, stage }: { kind: DefectKind; stage: Stage }) {
   return (
     <ul className="board-cards" aria-label={`${stageLabel(stage)}: ${kind.name}`}>
       {here.map((defect) => (
-        <DefectCard key={defect.key} defect={defect} routing={kind.routing} />
+        <DefectCard key={defect.key} defect={defect} routing={kind.routing}>
+          {defect.staleDays !== null && (
+            <div className="board-card-note">not updated in {plural(defect.staleDays, 'day')}</div>
+          )}
+        </DefectCard>
       ))}
     </ul>
   );

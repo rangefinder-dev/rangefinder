@@ -594,7 +594,9 @@ function writtenSample(): TrackerSeed {
   ];
 
   // The Team board's rows by kind of work: one to fix first, one that can wait its turn, and one
-  // raised in release testing with no team, which is the defect that must not vanish.
+  // raised in release testing with no team, which is the defect that must not vanish. The last two
+  // are the Release board's: one found in release testing and fixed, back with the release owner,
+  // and one that waits to go out.
   const defects: Defect[] = [
     {
       key: 'CLAIM-70',
@@ -630,6 +632,30 @@ function writtenSample(): TrackerSeed {
       owningTeam: 'sales',
       updatedAt: '2026-11-17T23:30:00.000Z',
       blockers: [{ key: 'LEGAL-4', title: 'Agree the wording of the discount terms', url: null }],
+      featureKey: 'QUOTE',
+    },
+    {
+      key: 'CLAIM-72',
+      title: 'Claim confirmation email is sent twice',
+      stage: 'in-release-testing',
+      url: null,
+      priority: 'High',
+      urgent: true,
+      owningTeam: 'claims',
+      updatedAt: '2026-11-22T09:10:00.000Z',
+      blockers: [],
+      featureKey: 'CLAIM',
+    },
+    {
+      key: 'QUOTE-71',
+      title: 'Postcode with a trailing space is refused',
+      stage: 'ready-for-release',
+      url: null,
+      priority: 'Medium',
+      urgent: false,
+      owningTeam: 'sales',
+      updatedAt: '2026-11-20T02:45:00.000Z',
+      blockers: [],
       featureKey: 'QUOTE',
     },
   ];

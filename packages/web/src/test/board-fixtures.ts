@@ -3,6 +3,7 @@ import type {
   BoardColumnsResponse,
   BoardDefect,
   BoardTask,
+  ReleaseDefect,
   ReleaseResponse,
   ReleaseSlice,
   Stage,
@@ -160,6 +161,27 @@ export function releaseSlice(
   };
 }
 
+export function releaseDefect(
+  key: string,
+  stage: ReleaseDefect['stage'],
+  over: Partial<ReleaseDefect> = {},
+): ReleaseDefect {
+  return {
+    key,
+    title: `Defect ${key}`,
+    stage,
+    url: null,
+    priority: 'Medium',
+    urgent: false,
+    owningTeam: 'claims',
+    featureKey: null,
+    blockers: [],
+    blockerCount: 0,
+    updatedAt: '2026-11-22T12:00:00.000Z',
+    ...over,
+  };
+}
+
 const releaseTask = (key: string, stage: Stage, url: string | null = null) => ({
   key,
   title: `Task ${key}`,
@@ -215,6 +237,9 @@ export const release = (): ReleaseResponse => ({
       repos: [{ repo: 'insurer/claims-service', tasks: [releaseTask('CLAIM-21', 'released')] }],
     }),
   ],
+  defects: [],
+  defectCounts: { readyForRelease: 0, inReleaseTesting: 0 },
+  teamsKnown: true,
   released: { withinDays: 14, notListed: 0 },
   comingNext: { inTesting: 1 },
   plans: { read: true, notRead: 1 },
