@@ -53,7 +53,24 @@ export interface FlightData {
   tasksBySlice: Map<string, Task[]>;
   tasks: Task[];
   featureByKey: Map<string, Feature>;
+  /** Everything the tracker said about the lists but that it has no rank to give: see `rankProblems`. */
   problems: TrackerProblem[];
+  /**
+   * The tracker saying it could give no rank. Kept apart, because only a view that claims an order
+   * of priority has any use for it: on every other page it would be a warning about nothing shown.
+   */
+  rankProblems: TrackerProblem[];
+}
+
+/** The problems that hide or cut something, and apart from them those that only say there is no rank. */
+export function splitRankProblems(problems: readonly TrackerProblem[]): {
+  problems: TrackerProblem[];
+  rankProblems: TrackerProblem[];
+} {
+  return {
+    problems: problems.filter((problem) => problem.code !== 'rank_unavailable'),
+    rankProblems: problems.filter((problem) => problem.code === 'rank_unavailable'),
+  };
 }
 
 /**
@@ -92,7 +109,7 @@ export async function readFlight(
     tasksBySlice,
     tasks: taskList.tasks,
     featureByKey,
-    problems: uniqueProblems([...list.problems, ...taskList.problems]),
+    ...splitRankProblems(uniqueProblems([...list.problems, ...taskList.problems])),
   };
 }
 

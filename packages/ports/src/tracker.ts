@@ -59,6 +59,9 @@ export const TrackerNoteSchema = z.strictObject({
 });
 export type TrackerNote = z.infer<typeof TrackerNoteSchema>;
 
+/** Where the rank on slices is read from (a field's id, or a few words), or why there is none. */
+export type RankSource = { from: string } | { from: null; why: string };
+
 /**
  * The system of record for features, slices and tasks (Jira, Trello, ...).
  * Rangefinder reads it and, in later plans, writes gate results back to it. It never moves a ticket.
@@ -91,4 +94,9 @@ export interface Tracker {
    * a slice names only one. Without this, the teams are the owners of `listSlices({})`.
    */
   listTeams?(): Promise<string[]>;
+  /**
+   * Where `Slice.rank` comes from, for a check of the setup to say. A tracker without this says
+   * nothing either way. It never rejects for want of a rank: that is an answer, with its reason.
+   */
+  rankSource?(): Promise<RankSource>;
 }

@@ -4,6 +4,7 @@ import {
   MAX_NOTE_NAME_CHARS,
   NoteMarkerSchema,
   PortUnavailableError,
+  type RankSource,
   releasedWindowDays,
   type SliceList,
   type SliceQuery,
@@ -62,6 +63,11 @@ export class InMemoryTracker implements Tracker {
     );
     slices.sort((x, y) => x.key.localeCompare(y.key, 'en', { numeric: true }));
     return { slices, problems: [] };
+  }
+
+  /** The ranks are whatever the seed's slices carry: there is no field to find and nothing to fail. */
+  async rankSource(): Promise<RankSource> {
+    return { from: 'the sample data' };
   }
 
   async getSlice(key: string): Promise<Slice | null> {

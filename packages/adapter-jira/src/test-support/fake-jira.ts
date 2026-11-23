@@ -24,6 +24,41 @@ export const TEAM_FIELD = 'customfield_10001';
 /** Jira's "Flagged" field has a different id on every site; this one is made up. */
 export const FLAG_FIELD = 'customfield_10021';
 
+/** Jira Software's rank field has a different id on every site too; this one is made up. */
+export const RANK_FIELD = 'customfield_10019';
+
+/** The custom type of the field Jira Software keeps its board ranking in. From memory; not verified. */
+export const LEXO_RANK = 'com.pyxis.greenhopper.jira:gh-lexo-rank';
+
+/** One entry of the fields list for a rank field. */
+export const rankFieldEntry = (id = RANK_FIELD, name = 'Rank'): Record<string, unknown> => ({
+  id,
+  key: id,
+  name,
+  custom: true,
+  schema: { type: 'any', custom: LEXO_RANK, customId: Number(id.replace(/\D/g, '')) },
+});
+
+/** What the fake answers the fields list with unless told otherwise: a few fields, one of them the rank. */
+export const DEFAULT_FIELD_LIST: unknown[] = [
+  {
+    id: 'summary',
+    key: 'summary',
+    name: 'Summary',
+    custom: false,
+    schema: { type: 'string', system: 'summary' },
+  },
+  { id: TEAM_FIELD, key: TEAM_FIELD, name: 'Team', custom: true, schema: { type: 'team', custom: 'x:team' } },
+  rankFieldEntry(),
+  {
+    id: FLAG_FIELD,
+    key: FLAG_FIELD,
+    name: 'Flagged',
+    custom: true,
+    schema: { type: 'array', custom: 'x:flag' },
+  },
+];
+
 /**
  * One entry of an issue's `issuelinks`, as it appears on the issue that is blocked. Like the adapter
  * that reads it, this shape is written from memory of Jira Cloud and is NOT verified against a real site.
@@ -73,6 +108,8 @@ export interface FakeJiraOptions {
   scopeClauses?: Record<string, (issue: JiraIssue) => boolean>;
   /** The time Jira takes it to be, for a query that asks for what was updated lately. Default: the clock. */
   now?: () => number;
+  /** What the fields list answers with, whatever its shape. Default: DEFAULT_FIELD_LIST. */
+  fieldList?: unknown;
 }
 
 /** The query is one Jira would answer with a 400. */
@@ -166,6 +203,7 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
         updated: jiraTime(s.updatedAt),
         labels: [],
         [TEAM_FIELD]: s.owningTeam ? { id: 'team-id', name: s.owningTeam } : null,
+        [RANK_FIELD]: s.rank,
         ...blockerFields(s.blockers),
       },
     });
@@ -377,6 +415,11 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
      * The write endpoints. Like the adapter that calls them, these shapes are written from memory of
      * Jira Cloud's REST API v3 and are NOT verified against a real Jira site.
      */
+    // Every field of the site, in one answer. From memory of Jira Cloud's REST API v3; not verified.
+    if (method === 'GET' && url.pathname === '/rest/api/3/field') {
+      if (url.search) throw new Error(`fake Jira: unexpected fields query ${url.search}`);
+      return json(200, options.fieldList ?? DEFAULT_FIELD_LIST);
+    }
     if (method === 'GET' && url.pathname === '/rest/api/3/myself') {
       return json(200, { accountId: FAKE_ACCOUNT, displayName: 'Rangefinder' });
     }

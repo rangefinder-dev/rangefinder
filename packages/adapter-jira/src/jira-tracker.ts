@@ -10,6 +10,7 @@ import {
   type PlatformPrefixes,
   type PlatformTitle,
   platformTitle,
+  rankOf,
   type Slice,
   type Stage,
   stageIndex,
@@ -19,6 +20,7 @@ import {
 import {
   NoteMarkerSchema,
   PortUnavailableError,
+  type RankSource,
   releasedWindowDays,
   type SliceList,
   type SliceQuery,
@@ -34,6 +36,7 @@ import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { accountOf, findOwnNote, readNote } from './notes.js';
 import { listed, sharedFeature } from './platform-stories.js';
+import { bestRank, RankFinder, withRankProblem } from './rank-field.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
 const KEY = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/;
@@ -151,6 +154,8 @@ export class JiraTracker implements Tracker {
   /** Null when stories are not regrouped: every story is then a slice, exactly as before. */
   readonly #platforms: PlatformPrefixes[] | null;
   readonly #platformRepos: Map<string, string | null>;
+  /** Which field holds the rank: named in the config, or found once in the site's list of fields. */
+  readonly #rank: RankFinder;
 
   constructor(config: JiraTrackerConfig, credentials: JiraCredentials, options: JiraTrackerOptions = {}) {
     this.#config = config;
@@ -165,9 +170,30 @@ export class JiraTracker implements Tracker {
     const platforms = config.platformStories ? Object.entries(config.platformStories.platforms) : null;
     this.#platforms = platforms?.map(([platform, { prefixes }]) => ({ platform, prefixes })) ?? null;
     this.#platformRepos = new Map(platforms?.map(([platform, { repo }]) => [platform, repo]));
+    this.#rank = new RankFinder(
+      config.rankField,
+      () => this.#request('GET', '/rest/api/3/field', undefined),
+      this.#now,
+    );
   }
 
+  /**
+   * The list, each slice with its rank where Jira gave one. The rank field is settled first, so
+   * that every search of one list asks for the same fields; when there is none to read, the list
+   * is the same without ranks, and says so in one line.
+   */
   async listSlices(query: SliceQuery): Promise<SliceList> {
+    const rank = await this.#rank.find();
+    return withRankProblem(await this.#list(query), rank);
+  }
+
+  /** Where rank is read from, or why it is not: for a check to say. Costs nothing once a list has been read. */
+  async rankSource(): Promise<RankSource> {
+    const rank = await this.#rank.find();
+    return rank.field === null ? { from: null, why: rank.why } : { from: rank.field };
+  }
+
+  async #list(query: SliceQuery): Promise<SliceList> {
     // Null when the stories could not be read in time: the list is then read as with the setting off.
     const grouped = this.#platforms ? await this.#listGroupedSlices(query) : null;
     if (grouped) return grouped;
@@ -339,6 +365,7 @@ export class JiraTracker implements Tracker {
   }
 
   async getSlice(key: string): Promise<Slice | null> {
+    await this.#rank.find();
     const issue = await this.#issue(key, this.#sliceFields());
     if (!issue || !same(typeName(issue), this.#config.issueTypes.slice)) return null;
     // In an unmapped status it has no stage we can stand behind, so it is not shown as if it had one.
@@ -676,8 +703,11 @@ export class JiraTracker implements Tracker {
     const ignored = this.#config.ignoreStatuses.map(jqlString);
     if (ignored.length > 0) clauses.push(`status NOT IN (${ignored.join(', ')})`);
     clauses.push(...this.#scopeClauses());
+    // Settled before the reading, whoever asked for it: a slice's rank is taken from these stories.
+    const rankField = (await this.#rank.find()).field;
     const fields = ['summary', 'status', 'issuetype', 'parent', 'updated'];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
+    if (rankField) fields.push(rankField);
     const issues: Issue[] = [];
     const seen = new Set<string>();
     let looked = 0;
@@ -874,6 +904,8 @@ export class JiraTracker implements Tracker {
       featureKey: sharedFeature(members.map((m) => this.#featureKey(m.issue))),
       updatedAt: updated === 0 ? null : new Date(updated).toISOString(),
       blockers,
+      // The work is as urgent as its most urgent story, over every story read, as its stage is.
+      rank: bestRank(group.all.map((member) => this.#rankOf(member.issue))),
       grouped: { from: members.map((m) => m.issue.key) },
     };
   }
@@ -1040,7 +1072,14 @@ export class JiraTracker implements Tracker {
     ];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
+    if (this.#rank.field) fields.push(this.#rank.field);
     return fields;
+  }
+
+  /** Jira Software's rank of the issue, as it gave it, or null: no field, no value, or not a rank. */
+  #rankOf(issue: Issue): string | null {
+    const field = this.#rank.field;
+    return field === null ? null : rankOf(issue.fields[field]);
   }
 
   #taskFields(): string[] {
@@ -1121,6 +1160,7 @@ export class JiraTracker implements Tracker {
       updatedAt: utc(issue.fields.updated),
       blockers: this.#blockers(issue),
       url: this.#browseUrl(issue.key),
+      rank: this.#rankOf(issue),
       grouped: null,
     };
   }

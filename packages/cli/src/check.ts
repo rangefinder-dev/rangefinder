@@ -14,6 +14,7 @@ import {
   agentFailureOf,
   type Notifier,
   PortUnavailableError,
+  type RankSource,
   type SourceControl,
   type Tracker,
   type TrackerWriter,
@@ -273,6 +274,8 @@ function trackerProblemFix(problem: TrackerProblem): string {
       return 'Only the query for released slices failed: the work in flight was read with the same credentials, scope and status names, so those are not the cause. The cause is given above; if it is an outage, run the check again. If Jira refused the query, see docs/jira.md, "Recently released slices", and report it with the cause. Until then the boards show work in flight without what was released lately.';
     case 'too_many_tasks':
       return 'Some tasks were left out because there are too many; fewer slices in flight would bring them back.';
+    case 'rank_unavailable':
+      return RANK_FIX;
     default:
       return 'See docs/jira.md, "How things are read".';
   }
@@ -302,11 +305,11 @@ function unmappedStatuses(problems: readonly TrackerProblem[]): {
 }
 
 /** A status name on one line of a terminal: it is the tracker's text, and may hold anything. */
-const shown = (name: string): string =>
+const shown = (name: string, max = MAX_STATUS_CHARS): string =>
   name
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
     .replace(/ {2,}/g, ' ')
-    .slice(0, MAX_STATUS_CHARS);
+    .slice(0, max);
 
 /** Words YAML reads as something other than text, in one version of it or another. */
 const YAML_WORDS = /^(?:true|false|null|yes|no|on|off|y|n)$/i;
@@ -353,6 +356,32 @@ function unmappedProblem(statuses: readonly UnmappedStatus[]): CheckProblem {
       'A status that is not a stage goes elsewhere: tracker.ignoreStatuses for one whose tickets should be left out altogether (a bin), tracker.blockedStatuses for one that means blocked. docs/jira.md, "Statuses that are not stages", describes both.',
     ].join('\n'),
   };
+}
+
+const RANK_FIX =
+  'If the site does rank its backlog, set tracker.rankField to the id of that field (such as customfield_10019) and run the check again: docs/jira.md, "Rank", says how to find it.';
+
+/**
+ * Whether the tracker's order of priority was read, in one line. No rank is not a failure: nothing
+ * is hidden by it, and a site that keeps no rank has nothing to fix. The Upstream board is then in
+ * key order, and the line says why and what to set where there is something to set.
+ */
+function rankLine(source: RankSource | null, slices: readonly { rank: string | null }[]): string {
+  const ranked = slices.some((slice) => slice.rank !== null);
+  if (source === null) {
+    // A tracker that does not say where its rank comes from: its slices are the only evidence.
+    return ranked
+      ? 'Rank: read from the tracker.'
+      : 'Rank: not available: the tracker gave none. The Upstream board is in key order.';
+  }
+  const why =
+    source.from === null
+      ? shown(source.why, MAX_CAUSE_CHARS)
+      : slices.length > 0 && !ranked
+        ? `none of the ${slices.length} slices read holds a rank in ${shown(source.from)}`
+        : null;
+  if (why === null) return `Rank: read from ${shown(source.from ?? '')}.`;
+  return `Rank: not available: ${why}. The Upstream board is in key order until it is. ${RANK_FIX}`;
 }
 
 async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
@@ -402,6 +431,10 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
       problems.push({ message: problem.message, fix: trackerProblemFix(problem) });
     }
     firstSlice = (inFlight[0] ?? listed.slices[0])?.key;
+    // Asked after the list, so that an adapter which looks its rank field up has already done so.
+    // A tracker that cannot say is not a failed check: the line is then made from the slices alone.
+    const source = tracker.rankSource ? await before(deadline, tracker.rankSource()).catch(() => null) : null;
+    lines.push(rankLine(source, listed.slices));
   } catch (error) {
     problems.push(
       otherFailure(error, 'Listing the slices', seconds) ??

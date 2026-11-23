@@ -10,6 +10,7 @@ import {
   FLAG_FIELD,
   fakeJira,
   type JiraIssue,
+  RANK_FIELD,
   STAGE_TO_STATUS,
   singleProjectSeed,
   TEAM_FIELD,
@@ -27,6 +28,8 @@ const config = (overrides: Record<string, unknown> = {}) =>
     auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
     statusMap,
     owningTeamField: TEAM_FIELD,
+    // Named, so that these tests cost no look through the fields list: jira-rank.test.ts has those.
+    rankField: RANK_FIELD,
     ...overrides,
   });
 
@@ -51,6 +54,8 @@ const story = (key: string, status: string, extra: Record<string, unknown> = {})
     status: { name: status },
     updated: '2026-11-20T10:00:00.000+1100',
     labels: [],
+    // Jira Software ranks every issue. Any token will do here: the order is not what these tests are about.
+    [RANK_FIELD]: `0|r${key}:`,
     ...extra,
   },
 });
@@ -91,6 +96,7 @@ describe('what it sends', () => {
       'updated',
       'issuelinks',
       TEAM_FIELD,
+      RANK_FIELD,
     ]);
   });
 

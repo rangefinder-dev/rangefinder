@@ -16,8 +16,9 @@ import { compareSliceKeys, readFlightWithReleased } from './slices.js';
  * been committed to and moves nothing. As large as the tracker's own limits allow; the tracker
  * bounds both lists and says so in `problems` when it cut one.
  *
- * The cards are in stage order and then key order. The tracker's rank is not read, so nothing here
- * claims an order of priority.
+ * The cards are in stage order and then key order, each with the rank the tracker gave its slice:
+ * the page puts them in the order of commitment, and says which order it is in. When the tracker
+ * could give no rank, `problems` says so and why.
  */
 export async function buildUpstream(
   { tracker, config, clock }: Pick<Deps, 'tracker' | 'config' | 'clock'>,
@@ -36,6 +37,8 @@ export async function buildUpstream(
       url: slice.url,
       featureKey: slice.featureKey,
       feature: featureOf(slice, flight),
+      // A seed or a tracker written before rank was read may leave it out altogether.
+      rank: slice.rank ?? null,
       progress: sliceProgress(tasks),
       ...blockersOf(slice, tasks),
       staleDays: staleDays(slice, now.getTime(), staleAfterDays),
@@ -55,11 +58,12 @@ export async function buildUpstream(
           .slice(0, MAX_UPSTREAM_CARDS)
           .sort((a, b) => a.index - b.index)
           .map(({ card }) => card);
+  const said = [...flight.problems, ...flight.rankProblems];
   const problems: TrackerProblem[] =
     cut === 0
-      ? flight.problems
+      ? said
       : [
-          ...flight.problems,
+          ...said,
           {
             code: 'too_many_slices',
             message: `Only ${MAX_UPSTREAM_CARDS.toLocaleString('en')} slices are listed on the upstream board, those furthest along first: ${cut.toLocaleString('en')} more ${cut === 1 ? 'is' : 'are'} not shown.`,
