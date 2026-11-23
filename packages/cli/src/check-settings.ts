@@ -141,7 +141,7 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
           ? 'No secrets are in the vault.'
           : `${plural(secrets.length, 'secret is', 'secrets are')} in the vault: ${secrets
               .map((secret) => oneLine(secret.name))
-              .join(', ')}. Their values are never shown.`,
+              .join(', ')}. Values are never shown.`,
       );
     } catch (error) {
       if (!(error instanceof StoreError)) throw error;
