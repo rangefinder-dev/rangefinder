@@ -448,7 +448,20 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
   const seconds = Math.ceil(timeoutMs / 1000);
   const deadline = Date.now() + timeoutMs;
   if (config.tracker.kind === 'memory') lines.push('The tracker is the sample data held in memory.');
-  else lines.push(`The tracker is Jira, project ${config.tracker.projectKey}.`);
+  else {
+    lines.push(`The tracker is Jira, project ${config.tracker.projectKey}.`);
+    // From the config alone: a stage nothing is mapped to can never show anything, which is worth
+    // knowing before wondering why a column is empty. Blocked tickets are shown at blockedStage.
+    const { statusMap, blockedStatuses, blockedStage } = config.tracker;
+    const reached = new Set<string>(Object.values(statusMap));
+    if (blockedStatuses.length > 0) reached.add(blockedStage);
+    const empty = STAGES.filter((stage) => !reached.has(stage));
+    lines.push(
+      empty.length === 0
+        ? 'Every stage has a Jira status mapped to it.'
+        : `Stages with no Jira status mapped: ${empty.join(', ')}. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.`,
+    );
+  }
 
   let firstSlice: string | undefined;
   let unmapped: UnmappedStatus[] = [];
