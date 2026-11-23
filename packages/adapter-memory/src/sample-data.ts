@@ -7,10 +7,32 @@ export interface TrackerSeed {
 }
 
 /**
+ * The day the sample was written as of. Every time in it is so long before this moment: that is
+ * what makes one slice stale and another fresh, one release recent and another not.
+ */
+export const SAMPLE_TODAY = Date.parse('2026-11-23T00:00:00.000Z');
+
+/**
  * The running example from "More Waste, Less Speed": an insurer launching home contents
  * insurance through a new mobile app. Invented, so a demo carries nothing from a real team.
+ *
+ * Given `today`, every slice's time is moved to be as long before it as it was written before
+ * SAMPLE_TODAY, so that a demo shows the same stale and recently released work whatever the real
+ * date is. Without it (or with a date that is none) the times are as written, for tests.
  */
-export function sampleData(): TrackerSeed {
+export function sampleData(today?: Date): TrackerSeed {
+  const seed = writtenSample();
+  const moved = today === undefined ? Number.NaN : today.getTime() - SAMPLE_TODAY;
+  if (Number.isNaN(moved) || moved === 0) return seed;
+  for (const slice of seed.slices) {
+    if (slice.updatedAt !== null) {
+      slice.updatedAt = new Date(Date.parse(slice.updatedAt) + moved).toISOString();
+    }
+  }
+  return seed;
+}
+
+function writtenSample(): TrackerSeed {
   const features: Feature[] = [
     { key: 'QUOTE', title: 'Get a quote and buy', url: null },
     { key: 'CLAIM', title: 'Make a claim', url: null },
@@ -259,8 +281,8 @@ export function sampleData(): TrackerSeed {
       key: 'QUOTE-6',
       title: 'Email a copy of the policy after buying',
       featureKey: 'QUOTE',
-      // Released a few days before the sample's "today" (late November 2026): still recent, where
-      // QUOTE-1 is three weeks out and past the default fourteen days.
+      // Released six days before SAMPLE_TODAY: still recent, where QUOTE-1 is three weeks out and
+      // past the default fourteen days.
       stage: 'released',
       intent: 'A customer who buys a policy is sent a copy of it by email straight away.',
       intentBlocks: [],

@@ -1,4 +1,4 @@
-import { InMemoryTracker, sampleData } from '@rangefinder-dev/adapter-memory';
+import { InMemoryTracker, SAMPLE_TODAY, sampleData } from '@rangefinder-dev/adapter-memory';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
 import { trackerContract } from './tracker-contract.js';
@@ -76,5 +76,54 @@ describe('recently released slices', () => {
     for (const withinDays of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(await releasedKeys(withinDays)).toEqual([]);
     }
+  });
+});
+
+describe('the sample dated from the day it is shown', () => {
+  const ages = (seed: ReturnType<typeof sampleData>, today: number) =>
+    seed.slices.map((s) => [s.key, s.updatedAt === null ? null : today - Date.parse(s.updatedAt)]);
+
+  test('as written, it is dated from its own fixed today, which is after everything in it', () => {
+    expect(sampleData()).toEqual(sampleData(new Date(SAMPLE_TODAY)));
+    expect(SAMPLE_TODAY).toBe(NOW);
+    for (const slice of sampleData().slices) {
+      expect(Date.parse(slice.updatedAt ?? '')).toBeLessThanOrEqual(SAMPLE_TODAY);
+    }
+  });
+
+  test.each([
+    '2026-11-23T00:00:00.000Z',
+    '2027-03-01T09:30:00.000Z',
+    '2031-07-15T13:00:00.000Z',
+    '2024-02-29T23:59:59.999Z',
+  ])('given today as %s, every slice is as old as it was written to be', async (iso) => {
+    const today = Date.parse(iso);
+    const seed = sampleData(new Date(today));
+    expect(ages(seed, today)).toEqual(ages(sampleData(), SAMPLE_TODAY));
+    // So one released slice is inside the default fourteen days and one outside, whatever the date.
+    const tracker = new InMemoryTracker(seed, { now: () => today });
+    const releasedIn = async (withinDays: number) =>
+      (await tracker.listSlices({ released: { withinDays } })).slices
+        .filter((s) => s.stage === 'released')
+        .map((s) => s.key);
+    expect(await releasedIn(14)).toEqual(['QUOTE-6']);
+    expect(await releasedIn(90)).toEqual(['QUOTE-1', 'QUOTE-6']);
+    // And the slices long untouched are still the same ones.
+    const untouched = (s: { updatedAt: string | null }) => today - Date.parse(s.updatedAt ?? '') >= 3 * DAY;
+    expect(seed.slices.filter(untouched).map((s) => s.key)).toEqual(
+      sampleData()
+        .slices.filter((s) => SAMPLE_TODAY - Date.parse(s.updatedAt ?? '') >= 3 * DAY)
+        .map((s) => s.key),
+    );
+  });
+
+  test('nothing but the times is changed, and a date that is none leaves the sample as written', () => {
+    const moved = sampleData(new Date('2031-07-15T13:00:00.000Z'));
+    const still = <T extends { updatedAt: string | null }>(slices: T[]) =>
+      slices.map(({ updatedAt: _at, ...rest }) => rest);
+    expect(still(moved.slices)).toEqual(still(sampleData().slices));
+    expect(moved.tasks).toEqual(sampleData().tasks);
+    expect(moved.features).toEqual(sampleData().features);
+    expect(sampleData(new Date(Number.NaN))).toEqual(sampleData());
   });
 });

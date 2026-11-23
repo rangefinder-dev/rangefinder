@@ -10,7 +10,7 @@ import {
 import { JiraTracker, JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
 import { agentFailureOf, PortUnavailableError } from '@rangefinder-dev/ports';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { assertSafeToServe, compose } from './compose.js';
 import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
 import { UnconfiguredAgent } from './unconfigured-agent.js';
@@ -186,6 +186,29 @@ test('the Jira status map takes the stage in release testing', () => {
   expect(() =>
     RangefinderConfigSchema.parse({ ...loadConfig(DEMO), board: { limits: { 'in-release-testing': 2 } } }),
   ).toThrow();
+});
+
+test('the demo is dated from the day it is started, so it always has recent and old released work', async () => {
+  vi.useFakeTimers({ now: new Date('2031-07-15T13:00:00.000Z') });
+  try {
+    const { tracker, config } = compose(loadConfig(DEMO));
+    const releasedIn = async (withinDays: number) =>
+      (await tracker.listSlices({ released: { withinDays } })).slices
+        .filter((s) => s.stage === 'released')
+        .map((s) => s.key);
+    expect(await releasedIn(config.board.releasedWithinDays)).toEqual(['QUOTE-6']);
+    expect(await releasedIn(90)).toEqual(['QUOTE-1', 'QUOTE-6']);
+    // The work in flight is days old, not years: some of it stale, most of it not.
+    const DAY = 24 * 60 * 60 * 1000;
+    const ages = (await tracker.listSlices({})).slices.map(
+      (s) => (Date.now() - Date.parse(s.updatedAt ?? '')) / DAY,
+    );
+    expect(Math.max(...ages)).toBeLessThan(30);
+    expect(ages.some((age) => age >= config.board.staleAfterDays)).toBe(true);
+    expect(ages.some((age) => age < 1)).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('tracker "none" reads as an empty tracker and can never be written to', async () => {

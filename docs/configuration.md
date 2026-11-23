@@ -10,6 +10,8 @@ Three rules hold everywhere:
 
 Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`.
 
+The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder starts: each sample slice was last updated as long before then as it was written to be. So the demo shows the same stale slices, and one released slice inside the default `board.releasedWithinDays` and one outside it, whatever the real date is. Left running for days, it ages like any tracker nobody touches; start it again for the sample as written. The sample pull requests keep the dates they were written with.
+
 ## Top level
 
 | Setting         | Required | Meaning                                                                                                                                                |

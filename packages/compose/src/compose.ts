@@ -77,7 +77,9 @@ function makeTracker(
     case 'none':
       return { tracker: new NoTracker(), trackerWriter: null };
     case 'memory': {
-      const memory = new InMemoryTracker(sampleData());
+      // Dated from the clock the tracker itself goes by, as it stands now: the sample's stale and
+      // recently released slices would otherwise drift out of sight as the real date moves on.
+      const memory = new InMemoryTracker(sampleData(new Date()));
       return { tracker: memory, trackerWriter: new InMemoryTrackerWriter(memory) };
     }
     case 'jira': {
