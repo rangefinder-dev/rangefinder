@@ -1,4 +1,4 @@
-import type { BoardColumn, Stage } from '@rangefinder-dev/core/model';
+import { type BoardColumn, isNotStarted, type Stage } from '@rangefinder-dev/core/model';
 import { type CSSProperties, type ReactNode, useEffect, useId, useRef } from 'react';
 import { plural } from './board-shared';
 import { stageLabel } from './stage-label';
@@ -20,24 +20,40 @@ export const TEAM_STAGES = [
 const LAST_TEAM_STAGE: Stage = 'ready-for-release';
 const isTeamStage = (stage: Stage): boolean => (TEAM_STAGES as readonly Stage[]).includes(stage);
 
-/** Whether a slice at this stage could be on the Team board at all, backlog included. */
-export const isBoardStage = (stage: Stage): boolean => stage === 'backlog' || isTeamStage(stage);
+/**
+ * Whether a slice at this stage could be on the Team board at all, backlog included. Every stage
+ * before ready is backlog to this board: proposed, being sliced and committed are the upstream
+ * board's to tell apart.
+ */
+export const isBoardStage = (stage: Stage): boolean => isNotStarted(stage) || isTeamStage(stage);
+
+/** The column a slice is shown in: its own stage, or Backlog for any stage before ready. */
+export const sliceColumn = (stage: Stage): Stage => (isNotStarted(stage) ? 'backlog' : stage);
 
 /**
  * The column a task is shown in. A task past ready for release, in a slice the team still holds, is
  * done for the team: it sits in the last column, not off the board.
  */
 export function taskColumn(stage: Stage): Stage {
-  return isBoardStage(stage) ? stage : LAST_TEAM_STAGE;
+  return isBoardStage(stage) ? sliceColumn(stage) : LAST_TEAM_STAGE;
 }
 
 /** The board's columns left to right, taken from the server's by name: never "all but some". */
 export function teamColumns(columns: readonly BoardColumn[], showBacklog: boolean): BoardColumn[] {
   const stages: readonly Stage[] = showBacklog ? ['backlog', ...TEAM_STAGES] : TEAM_STAGES;
-  return stages.map(
-    (stage) =>
-      columns.find((column) => column.stage === stage) ?? { stage, count: 0, limit: null, state: 'under' },
-  );
+  return stages.map((stage) => {
+    // One Backlog column for every stage before ready: what the server counted at each, together.
+    // None of them has a limit.
+    if (stage === 'backlog') {
+      const count = columns
+        .filter((column) => isNotStarted(column.stage))
+        .reduce((sum, column) => sum + column.count, 0);
+      return { stage, count, limit: null, state: 'under' };
+    }
+    return (
+      columns.find((column) => column.stage === stage) ?? { stage, count: 0, limit: null, state: 'under' }
+    );
+  });
 }
 
 /** A column as one view shows it: what is below it in words, and whether it is folded to a strip. */

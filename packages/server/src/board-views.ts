@@ -5,6 +5,9 @@ import {
   type BoardColumn,
   type BoardColumnsResponse,
   type BoardTask,
+  isNotStarted,
+  isReleased,
+  isTeamDone,
   MAX_BOARD_TASKS,
   MAX_CARD_BLOCKERS,
   MAX_CARD_TASKS,
@@ -18,10 +21,13 @@ import {
 import { compareSliceKeys, type FlightData, readFlight } from './slices.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Backlog has not started, and the others are done for the team: nothing there can be stuck. */
-const NEVER_STUCK: readonly Stage[] = ['backlog', 'ready-for-release', 'in-release-testing', 'released'];
-/** Released slices are not in the tracker's list of work in flight, so there is no column for them. */
-const COLUMN_STAGES = STAGES.filter((stage) => stage !== 'released');
+/** Work before ready has not started, and the rest is done for the team: nothing there can be stuck. */
+const neverStuck = (stage: Stage): boolean => isNotStarted(stage) || isTeamDone(stage);
+/**
+ * Released and closed slices are not in the tracker's list of work in flight, so there is no column
+ * for them.
+ */
+const COLUMN_STAGES = STAGES.filter((stage) => !isReleased(stage));
 
 /**
  * What is in the way of a slice: its own blockers first, then its tasks', the task nearest to done
@@ -76,7 +82,7 @@ function tasksOf(tasks: readonly Task[], room: number): { tasks: BoardTask[]; ta
  * same rule the morning summary uses for "stuck", so the two never disagree about one slice.
  */
 export function staleDays(slice: Slice, nowMs: number, staleAfterDays: number): number | null {
-  if (NEVER_STUCK.includes(slice.stage) || slice.updatedAt === null) return null;
+  if (neverStuck(slice.stage) || slice.updatedAt === null) return null;
   const updatedMs = Date.parse(slice.updatedAt);
   // A time that cannot be read is not evidence of anything.
   if (Number.isNaN(updatedMs)) return null;
@@ -104,8 +110,8 @@ export async function buildBoardColumns(
   for (const item of counted) counts.set(item.stage, (counts.get(item.stage) ?? 0) + 1);
   const columns: BoardColumn[] = COLUMN_STAGES.map((stage) => {
     const count = counts.get(stage) ?? 0;
-    // Only the columns a team works in can be limited; backlog, "ready for release" and "in release
-    // testing" never are.
+    // Only the columns a team works in can be limited; work that has not started, "ready for
+    // release" and "in release testing" never are.
     const limit = (limits as Partial<Record<Stage, number | null>>)[stage] ?? null;
     const state = limit === null || count < limit ? 'under' : count === limit ? 'at' : 'over';
     return { stage, count, limit, state };
@@ -114,7 +120,7 @@ export async function buildBoardColumns(
   // The whole answer is bounded, not only each card: the slices nearest to done list their tasks
   // first, then by key, and a slice the bound reaches has the rest of its tasks counted, not listed.
   const nearestDoneFirst = flight.slices
-    .filter((slice) => slice.stage !== 'released')
+    .filter((slice) => !isReleased(slice.stage))
     .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.key, b.key));
   let room = MAX_BOARD_TASKS;
   const leftOut = { tasks: 0, slices: 0 };

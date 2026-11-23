@@ -170,6 +170,37 @@ test('released work is listed for fourteen days unless the config says otherwise
   for (const bad of [0, 91, 2.5, '14']) expect(() => withDays(bad)).toThrow();
 });
 
+test('In delivery has no limit unless the config gives one, a whole number from 1 to 1000', () => {
+  const base = loadConfig(DEMO);
+  expect(base.board.upstreamLimit).toBeNull();
+  const withLimit = (upstreamLimit: unknown) =>
+    RangefinderConfigSchema.parse({ ...base, board: { upstreamLimit } }).board.upstreamLimit;
+  expect(withLimit(4)).toBe(4);
+  expect(withLimit(null)).toBeNull();
+  for (const bad of [0, 1001, 2.5, '4']) expect(() => withLimit(bad)).toThrow();
+});
+
+test('the Jira config takes the upstream stages, by status and by label, and refuses a label for any other stage', () => {
+  const tracker = {
+    kind: 'jira',
+    baseUrl: 'https://example.atlassian.net',
+    projectKey: 'CLAIM',
+    auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+    statusMap: {
+      Proposed: 'proposed',
+      'Being Sliced': 'being-sliced',
+      Committed: 'committed',
+      Closed: 'closed',
+    },
+  };
+  const base = loadConfig(DEMO);
+  const parse = (extra: Record<string, unknown>) =>
+    RangefinderConfigSchema.safeParse({ ...base, demo: false, tracker: { ...tracker, ...extra } });
+  expect(parse({}).success).toBe(true);
+  expect(parse({ stageLabels: { committed: 'rf-committed', closed: 'rf-closed' } }).success).toBe(true);
+  expect(parse({ stageLabels: { ready: 'rf-ready' } }).success).toBe(false);
+});
+
 test('the Jira status map takes the stage in release testing', () => {
   const tracker = {
     kind: 'jira',

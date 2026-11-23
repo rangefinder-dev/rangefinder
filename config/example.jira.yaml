@@ -22,6 +22,11 @@ tracker:
     task: Sub-task
   statusMap:
     Backlog: backlog
+    # The book's upstream stages (docs/jira-setup.md, "The upstream board's stages"). All four are
+    # optional: uncomment the ones your workflow has a status for, with your own status names.
+    # Proposed: proposed
+    # Being Sliced: being-sliced
+    # Committed: committed
     To Do: ready
     Ready for Dev: ready
     In Dev: in-build
@@ -34,6 +39,17 @@ tracker:
     Release Testing: in-release-testing
     Released: released
     Done: released
+    # Released, and since reviewed against what was expected. Optional, as above.
+    # Closed: closed
+  # No status for an upstream stage, and the workflow cannot be changed? A label can say it
+  # (docs/jira.md, "Stages said by a label"). A label only refines the status: it moves a story
+  # that has not started forward among backlog, proposed, being sliced and committed, and marks a
+  # released story closed. It never moves work at ready or beyond, and never moves it backwards.
+  # stageLabels:
+  #   proposed: rf-proposed
+  #   being-sliced: rf-slicing
+  #   committed: rf-committed
+  #   closed: rf-closed
   # Statuses that are not stages (docs/jira.md, "Statuses that are not stages"). Both are optional.
   # A status may be in only one of statusMap, ignoreStatuses and blockedStatuses.
   # Tickets in these are left out altogether, and never reported as unmapped:
@@ -96,3 +112,7 @@ identity:
     name: Your Name
     email: you@example.com
 defaultTeam: null
+# The book's limit on the Upstream board's In delivery column (docs/board.md): the most slices that
+# may be in delivery at once. Left out, there is no limit and the board says nothing about one.
+# board:
+#   upstreamLimit: 4

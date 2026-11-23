@@ -1,4 +1,4 @@
-import type { BoardCard, BoardTask, Stage } from '@rangefinder-dev/core/model';
+import { type BoardCard, type BoardTask, isNotStarted, type Stage } from '@rangefinder-dev/core/model';
 import { useId } from 'react';
 import { Link } from 'react-router';
 import {
@@ -7,6 +7,7 @@ import {
   isFolded,
   LaneBoard,
   type ShownColumn,
+  sliceColumn,
   TEAM_STAGES,
   taskColumn,
 } from './board-columns';
@@ -71,7 +72,7 @@ export function tasksHere(cards: readonly BoardCard[], stage: Stage, unlisted = 
     (sum, card) => sum + card.tasks.filter((task) => taskColumn(task.stage) === stage).length,
     0,
   );
-  const bare = cards.filter((card) => card.stage === stage && hasNoTasks(card)).length;
+  const bare = cards.filter((card) => sliceColumn(card.stage) === stage && hasNoTasks(card)).length;
   const slices = bare === 0 ? null : `${plural(bare, 'slice')} with no tasks`;
   if (unlisted > 0) {
     const listed = `${plural(tasks, 'task')} listed, ${unlisted} not listed`;
@@ -141,7 +142,7 @@ function SliceOnlyCard({ card }: { card: BoardCard }) {
 function Cell({ lane, stage }: { lane: TaskLane; stage: Stage }) {
   const { card } = lane;
   const tasks = lane.tasks.filter((task) => taskColumn(task.stage) === stage);
-  const bare = hasNoTasks(card) && card.stage === stage;
+  const bare = hasNoTasks(card) && sliceColumn(card.stage) === stage;
   if (tasks.length === 0 && !bare) return null;
   return (
     <ul className="board-cards" aria-label={`${stageLabel(stage)}: ${card.key}`}>
@@ -270,7 +271,8 @@ export function TaskLanes({
 
 /** Whether a lane has anything to draw in a column: one of its tasks, or the slice's own card. */
 export const laneHasCardIn = ({ card, tasks }: TaskLane, stage: Stage): boolean =>
-  tasks.some((task) => taskColumn(task.stage) === stage) || (hasNoTasks(card) && card.stage === stage);
+  tasks.some((task) => taskColumn(task.stage) === stage) ||
+  (hasNoTasks(card) && sliceColumn(card.stage) === stage);
 
 /**
  * On a phone, where the columns stack: one column, its task cards under a sub-heading for each
@@ -317,6 +319,8 @@ export function TaskColumn({
                 </h3>
                 <p className="board-group-facts">
                   {feature !== null && <span className="board-feature">{feature}</span>}
+                  {/* The wide layout says this in the lane heading; here there is no lane to say it. */}
+                  <span className="board-lane-summary">Slice {stageInWords(lane.card.stage)}</span>
                   {/* A slice with no tasks says so on its one card, just below. */}
                   {!hasNoTasks(lane.card) && (
                     <span className="board-lane-summary">{laneSummary(lane, showBacklog)}</span>
@@ -335,4 +339,4 @@ export function TaskColumn({
 
 /** Whether a slice is on the board at all: in one of its columns as they are now shown. */
 export const onTeamBoard = (card: BoardCard, showBacklog: boolean): boolean =>
-  isBoardStage(card.stage) && (showBacklog || card.stage !== 'backlog');
+  isBoardStage(card.stage) && (showBacklog || !isNotStarted(card.stage));

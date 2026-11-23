@@ -1,4 +1,4 @@
-import { type SliceSummary, STAGES, type Stage } from '@rangefinder-dev/core/model';
+import { isNotStarted, type SliceSummary, STAGES, type Stage } from '@rangefinder-dev/core/model';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
@@ -13,8 +13,11 @@ const MAX_STALE_DAYS = 365;
 const MAX_FILTER = 200;
 const MAX_COLLAPSED = 500;
 const DAY_MS = 86_400_000;
-/** Work nobody has started. Only this can be stale: a slice in build or later is in someone's hands. */
-const NOT_STARTED: readonly Stage[] = ['backlog', 'ready'];
+/**
+ * Work nobody has started: every stage before ready, and ready itself. Only this can be stale: a
+ * slice in build or later is in someone's hands.
+ */
+const notStarted = (stage: Stage): boolean => isNotStarted(stage) || stage === 'ready';
 
 /**
  * How one person looks at the list. Each setting falls back on its own, so one bad value (an older
@@ -56,7 +59,7 @@ const counted = (count: number): string => (count === 1 ? '1 slice' : `${count} 
 
 /** Not started, and untouched for longer than `days`. A slice whose update time is unknown is never called stale. */
 function isStale(slice: SliceSummary, days: number, now: number): boolean {
-  if (!NOT_STARTED.includes(slice.stage) || slice.updatedAt === null) return false;
+  if (!notStarted(slice.stage) || slice.updatedAt === null) return false;
   const at = Date.parse(slice.updatedAt);
   return !Number.isNaN(at) && now - at > days * DAY_MS;
 }

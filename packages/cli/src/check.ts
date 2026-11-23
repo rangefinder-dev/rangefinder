@@ -7,7 +7,7 @@ import {
   resolveCommand,
   UnconfiguredAgent,
 } from '@rangefinder-dev/compose';
-import { STAGES, type TrackerProblem } from '@rangefinder-dev/core';
+import { isReleased, STAGES, type Stage, type TrackerProblem } from '@rangefinder-dev/core';
 import {
   type AgentFailure,
   type AgentRuntime,
@@ -433,6 +433,9 @@ function rankLine(source: RankSource | null, slices: readonly { rank: string | n
   return `Rank: not available: ${why}. The Upstream board is in key order until it is. ${RANK_FIX}`;
 }
 
+/** The upstream board's own stages: a workflow may have none of them, and a label may say one. */
+const OPTIONAL_STAGES = ['proposed', 'being-sliced', 'committed', 'closed'] as const;
+
 async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
   if (config.tracker.kind === 'none') {
@@ -452,15 +455,42 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     lines.push(`The tracker is Jira, project ${config.tracker.projectKey}.`);
     // From the config alone: a stage nothing is mapped to can never show anything, which is worth
     // knowing before wondering why a column is empty. Blocked tickets are shown at blockedStage.
-    const { statusMap, blockedStatuses, blockedStage } = config.tracker;
+    const { statusMap, blockedStatuses, blockedStage, stageLabels } = config.tracker;
     const reached = new Set<string>(Object.values(statusMap));
     if (blockedStatuses.length > 0) reached.add(blockedStage);
-    const empty = STAGES.filter((stage) => !reached.has(stage));
-    lines.push(
-      empty.length === 0
-        ? 'Every stage has a Jira status mapped to it.'
-        : `Stages with no Jira status mapped: ${empty.join(', ')}. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.`,
+    // A stage a label can say is reached too: that is what tracker.stageLabels is for. But a label
+    // only refines what a status says, so it reaches nothing unless a status can put a ticket where
+    // the label applies: released, for closed; any stage before ready, for the other three.
+    const before: readonly Stage[] = ['backlog', 'proposed', 'being-sliced', 'committed'];
+    const labelApplies = (stage: Stage) =>
+      stage === 'closed' ? reached.has('released') : before.some((early) => reached.has(early));
+    const byLabel = OPTIONAL_STAGES.filter(
+      (stage) => stageLabels?.[stage] !== undefined && labelApplies(stage),
     );
+    const got = (stage: Stage) => reached.has(stage) || (byLabel as readonly Stage[]).includes(stage);
+    const optional = OPTIONAL_STAGES.filter((stage) => !got(stage));
+    // A workflow that says "proposed" has no need of a plain backlog as well.
+    const empty = STAGES.filter(
+      (stage) =>
+        !reached.has(stage) &&
+        !(OPTIONAL_STAGES as readonly Stage[]).includes(stage) &&
+        !(stage === 'backlog' && got('proposed')),
+    );
+    lines.push(
+      empty.length > 0
+        ? `Stages with no Jira status mapped: ${empty.join(', ')}. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.`
+        : optional.length > 0
+          ? 'Every stage the boards need has a Jira status mapped to it.'
+          : byLabel.some((stage) => !reached.has(stage))
+            ? 'Every stage has a Jira status or a label mapped to it.'
+            : 'Every stage has a Jira status mapped to it.',
+    );
+    // The upstream board's own stages: a project may well have none of them, and loses only detail.
+    if (optional.length > 0) {
+      lines.push(
+        `Optional stages with no status or label: ${optional.join(', ')}. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.`,
+      );
+    }
   }
 
   let firstSlice: string | undefined;
@@ -473,7 +503,7 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     // released slices is tried here and not first met on a page.
     const days = config.board.releasedWithinDays;
     const listed = await before(deadline, listSliceSummaries({ tracker }, team, { withinDays: days }));
-    const inFlight = listed.slices.filter((s) => s.stage !== 'released');
+    const inFlight = listed.slices.filter((s) => !isReleased(s.stage));
     const features = new Set(inFlight.flatMap((s) => (s.featureKey ? [s.featureKey] : []))).size;
     lines.push(
       `Read ${plural(inFlight.length, 'slice')} in flight, across ${plural(features, 'feature')}` +

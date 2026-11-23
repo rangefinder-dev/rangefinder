@@ -1,4 +1,4 @@
-import type { Feature, Slice } from '@rangefinder-dev/core';
+import { type Feature, isReleased, type Slice } from '@rangefinder-dev/core';
 import {
   MAX_NOTE_CHARS,
   MAX_NOTE_NAME_CHARS,
@@ -57,7 +57,7 @@ export class InMemoryTracker implements Tracker {
     const slices = structuredClone(
       this.#seed.slices.filter(
         (s) =>
-          (s.stage !== 'released' || recent(s)) &&
+          (!isReleased(s.stage) || recent(s)) &&
           (query.owningTeam === undefined || s.owningTeam === query.owningTeam),
       ),
     );

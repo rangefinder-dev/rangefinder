@@ -13,11 +13,12 @@ export const card = (
 
 export const done = { key: 'DONE', title: 'All out', url: null };
 
-/** An upstream board with something in every column, and a feature whose every slice is released. */
+/** An upstream board with a feature whose every slice is released, and nothing yet at the upstream stages before ready. */
 export const upstream = (): UpstreamResponse => ({
   asOf: '2026-11-23T00:00:00.000Z',
   staleAfterDays: 3,
   releasedWithinDays: 14,
+  inDelivery: { count: 7, limit: null, state: 'under' },
   cards: [
     card('OPS-7', 'backlog', { featureKey: null, feature: null, title: 'Look into the old export' }),
     card('QUOTE-2', 'ready', { featureKey: 'QUOTE', feature: quote, title: 'Pay monthly' }),
@@ -56,4 +57,23 @@ export const rankedUpstream = (): UpstreamResponse => {
   };
   const board = upstream();
   return { ...board, cards: board.cards.map((c) => ({ ...c, rank: ranks[c.key] ?? null })) };
+};
+
+/** The same board with a slice at each of the book's upstream stages: something in all six columns. */
+export const sixColumns = (): UpstreamResponse => {
+  const board = upstream();
+  return {
+    ...board,
+    cards: [
+      ...board.cards,
+      card('RENEW-4', 'proposed', { featureKey: 'QUOTE', feature: quote, title: 'Renew two at once' }),
+      card('RENEW-3', 'being-sliced', {
+        featureKey: 'QUOTE',
+        feature: quote,
+        title: 'Say why the price changed',
+      }),
+      card('CLAIM-20', 'committed', { title: 'Photos of the damage' }),
+      card('QUOTE-7', 'closed', { featureKey: 'QUOTE', feature: quote, title: 'Price before email' }),
+    ],
+  };
 };

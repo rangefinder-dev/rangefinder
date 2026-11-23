@@ -1,5 +1,5 @@
 import { sampleData, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
-import { FeatureSchema, SliceSchema, TaskSchema } from '@rangefinder-dev/core';
+import { FeatureSchema, isReleased, SliceSchema, TaskSchema } from '@rangefinder-dev/core';
 import type { SliceQuery, Tracker } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
 
@@ -33,7 +33,8 @@ export function trackerContract(
   seed: TrackerSeed = sampleData(),
 ): void {
   describe(`Tracker contract: ${name}`, () => {
-    const inFlight = seed.slices.filter((s) => s.stage !== 'released');
+    // Released and closed alike: closed work is released work that has since been reviewed.
+    const inFlight = seed.slices.filter((s) => !isReleased(s.stage));
     const released = seed.slices.find((s) => s.stage === 'released');
     const busy = seed.slices.find(
       (s) => s.featureKey && seed.tasks.filter((t) => t.sliceKey === s.key).length > 1,
@@ -53,6 +54,10 @@ export function trackerContract(
       expect(inFlight.some((s) => s.blockers.length === 0)).toBe(true);
       expect(seed.tasks.some((t) => t.blockers.length === 0)).toBe(true);
       expect(inFlight.some((s) => s.stage === 'in-release-testing')).toBe(true);
+      for (const stage of ['proposed', 'being-sliced', 'committed'] as const) {
+        expect(inFlight.some((s) => s.stage === stage)).toBe(true);
+      }
+      expect(everReleased.some((s) => s.stage === 'closed')).toBe(true);
       expect(released?.updatedAt).toBeTruthy();
       expect(tasksOf(released?.key ?? '').length).toBeGreaterThan(0);
     });
@@ -78,7 +83,7 @@ export function trackerContract(
 
     // A century: every seeded release is inside it, whenever the test is run.
     const EVER = { withinDays: 36_500 };
-    const everReleased = seed.slices.filter((s) => s.stage === 'released' && s.updatedAt !== null);
+    const everReleased = seed.slices.filter((s) => isReleased(s.stage) && s.updatedAt !== null);
 
     test('listSlices also returns recently released slices when asked, in the same key order', async () => {
       const tracker = await make(seed);
@@ -146,6 +151,24 @@ export function trackerContract(
     test('getSlice can return a released slice', async () => {
       const tracker = await make(seed);
       expect((await tracker.getSlice(released?.key ?? ''))?.stage).toBe('released');
+    });
+
+    test('a closed slice is listed with the released, at its own stage, and never as work in flight', async () => {
+      const tracker = await make(seed);
+      const closed = seed.slices.find((s) => s.stage === 'closed');
+      expect((await tracker.listSlices({})).slices.map((s) => s.key)).not.toContain(closed?.key);
+      const list = await tracker.listSlices({ released: EVER });
+      expect(list.slices.find((s) => s.key === closed?.key)?.stage).toBe('closed');
+      expect((await tracker.getSlice(closed?.key ?? ''))?.stage).toBe('closed');
+    });
+
+    test('the upstream stages before ready are read like any other stage', async () => {
+      const tracker = await make(seed);
+      const { slices } = await tracker.listSlices({});
+      for (const stage of ['proposed', 'being-sliced', 'committed'] as const) {
+        const seeded = seed.slices.filter((s) => s.stage === stage).map((s) => s.key);
+        expect(slices.filter((s) => s.stage === stage).map((s) => s.key)).toEqual(seeded.sort(byKey));
+      }
     });
 
     test('getFeature returns the feature, or null for an unknown key', async () => {

@@ -24,6 +24,9 @@ import './release-board.css';
 type ReleaseStage = ReleaseSlice['stage'];
 /** Left to right, as work moves: what could go, what is being tested to go, what has gone. */
 const COLUMN_STAGES = ['ready-for-release', 'in-release-testing', 'released'] as const;
+type ColumnStage = (typeof COLUMN_STAGES)[number];
+/** The column a slice is shown in. A closed slice has been released: it stays in Released, and its card says "Closed". */
+const columnOf = (stage: ReleaseStage): ColumnStage => (stage === 'closed' ? 'released' : stage);
 
 const STORAGE_KEY = 'rangefinder.release-view';
 const MAX_FILTER = 200;
@@ -65,7 +68,7 @@ function rememberView(view: View): void {
 }
 
 interface ColumnInfo {
-  stage: ReleaseStage;
+  stage: ColumnStage;
   name: string;
   /**
    * Every slice at this stage, whatever the filter lets through, in words: "3 slices", or
@@ -76,14 +79,14 @@ interface ColumnInfo {
 
 const inDays = (days: number): string => (days === 1 ? 'the last day' : `the last ${days} days`);
 
-function columnName(stage: ReleaseStage, withinDays: number): string {
+function columnName(stage: ColumnStage, withinDays: number): string {
   // The window is in the heading: an empty column then says "none lately", not "none ever".
   return stage === 'released' ? `Released, last ${plural(withinDays, 'day')}` : stageLabel(stage);
 }
 
 /** The line the board opens with: what could go out and what is in its way, what is being tested, what went. */
 export function releaseLine(data: ReleaseResponse): string {
-  const at = (stage: ReleaseStage) => data.slices.filter((slice) => slice.stage === stage);
+  const at = (stage: ColumnStage) => data.slices.filter((slice) => columnOf(slice.stage) === stage);
   const testing = at('in-release-testing').length;
   // Those past the list's end were released all the same.
   const released = at('released').length + data.released.notListed;
@@ -183,7 +186,7 @@ function Card({ slice, lane }: { slice: ReleaseSlice; lane?: string | null }) {
   const blocked = blockedText(slice.blockers, slice.blockerCount, slice.key);
   const repos = lane === undefined ? slice.repos : slice.repos.filter(({ repo }) => repo === lane);
   const alsoIn = lane === undefined ? null : alsoInText(slice, lane);
-  const released = slice.stage === 'released';
+  const released = columnOf(slice.stage) === 'released';
   const updated = released ? dayInUtc(slice.updatedAt) : null;
   return (
     <li className="board-card release-card">
@@ -194,6 +197,8 @@ function Card({ slice, lane }: { slice: ReleaseSlice; lane?: string | null }) {
         <span className="board-feature">{slice.feature?.title ?? slice.featureKey ?? 'No feature'}</span>
       </div>
       <div className="release-card-title">{slice.title}</div>
+      {/* Released and since reviewed: said in words, in the column it went out in. */}
+      {slice.stage === 'closed' && <div className="board-card-stage">{stageLabel('closed')}</div>}
       {blocked && <div className="board-flagged">{blocked}</div>}
       {slice.plan && <PlanLine plan={slice.plan} />}
       {alsoIn && <p className="release-also">{alsoIn}</p>}
@@ -353,7 +358,7 @@ function Column({
 /** What a lane holds, in words that still say something when it is folded: "3 slices: 2 ready for release, 1 released". */
 function laneSummary(slices: readonly ReleaseSlice[], columns: readonly ColumnInfo[]): string {
   const where = columns
-    .map(({ stage }) => ({ stage, count: slices.filter((slice) => slice.stage === stage).length }))
+    .map(({ stage }) => ({ stage, count: slices.filter((slice) => columnOf(slice.stage) === stage).length }))
     .filter((at) => at.count > 0)
     .map((at) => `${at.count} ${stageInWords(at.stage)}`);
   const blocked = slices.filter((slice) => slice.blockerCount > 0).length;
@@ -407,7 +412,9 @@ function Lane({
       <div id={bodyId} className="release-lane-cells" hidden={folded}>
         {!folded &&
           columns.map((column) => {
-            const slices = group.slices.filter((slice) => slice.stage === column.stage && isShown(slice));
+            const slices = group.slices.filter(
+              (slice) => columnOf(slice.stage) === column.stage && isShown(slice),
+            );
             return (
               <div key={column.stage} className="release-lane-cell">
                 {slices.length > 0 && (
@@ -492,7 +499,7 @@ function Release({ data }: { data: ReleaseResponse }) {
   const columns: ColumnInfo[] = COLUMN_STAGES.filter(
     (stage) => view.showReleased || stage !== 'released',
   ).map((stage) => {
-    const listed = data.slices.filter((slice) => slice.stage === stage).length;
+    const listed = data.slices.filter((slice) => columnOf(slice.stage) === stage).length;
     // Those past the list's end were released all the same: the heading counts them, and says how many are here.
     const notListed = stage === 'released' ? data.released.notListed : 0;
     return {
@@ -501,7 +508,7 @@ function Release({ data }: { data: ReleaseResponse }) {
       count: notListed > 0 ? `${listed} of ${plural(listed + notListed, 'slice')}` : plural(listed, 'slice'),
     };
   });
-  const onBoard = data.slices.filter((slice) => view.showReleased || slice.stage !== 'released');
+  const onBoard = data.slices.filter((slice) => view.showReleased || columnOf(slice.stage) !== 'released');
   const needle = view.filter.trim().toLowerCase();
   const filtered = needle !== '';
   const shown = filtered ? onBoard.filter((slice) => matches(slice, needle)) : onBoard;
@@ -512,7 +519,7 @@ function Release({ data }: { data: ReleaseResponse }) {
   // Each lane holds all of its repo that is on the board; one with nothing the filter lets through is left out.
   const allGroups = inLanes ? byRepo(onBoard) : [];
   const groups = allGroups.filter((group) => group.slices.some(isShown));
-  const fold = (stage: ReleaseStage, folded: boolean) =>
+  const fold = (stage: ColumnStage, folded: boolean) =>
     setView((current) => ({
       ...current,
       collapsed: folded
@@ -529,7 +536,7 @@ function Release({ data }: { data: ReleaseResponse }) {
         allGroups.map((group) => laneKey(group.repo)),
       ),
     }));
-  const waiting = data.slices.filter((slice) => slice.stage !== 'released').length;
+  const waiting = data.slices.filter((slice) => columnOf(slice.stage) !== 'released').length;
 
   return (
     <>
@@ -622,7 +629,7 @@ function Release({ data }: { data: ReleaseResponse }) {
               <Column
                 key={column.stage}
                 column={column}
-                shown={shown.filter((slice) => slice.stage === column.stage)}
+                shown={shown.filter((slice) => columnOf(slice.stage) === column.stage)}
                 filtered={filtered}
                 grouped={view.groupByRepo}
                 foldable={narrow}

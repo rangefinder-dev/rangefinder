@@ -1,5 +1,6 @@
 import type { BoardCard, BoardColumn } from '@rangefinder-dev/core/model';
-import { isBoardStage } from './board-columns';
+import { isNotStarted } from '@rangefinder-dev/core/model';
+import { isBoardStage, sliceColumn } from './board-columns';
 
 /** What the server counted at a stage that is not on the page, and why. */
 export interface Unseen {
@@ -18,7 +19,7 @@ export interface CountedView {
 export const hasNoTasks = (card: BoardCard): boolean => card.tasks.length === 0 && card.tasksMore === 0;
 
 const shownOnBoard = (card: BoardCard, showBacklog: boolean): boolean =>
-  isBoardStage(card.stage) && (showBacklog || card.stage !== 'backlog');
+  isBoardStage(card.stage) && (showBacklog || !isNotStarted(card.stage));
 
 /**
  * The server counts everything in flight at a stage; the page draws only what is on this board, and
@@ -40,8 +41,8 @@ export function unseen(column: BoardColumn, cards: readonly BoardCard[], view: C
     // A task is counted at its own stage, whatever column it is drawn in; a slice at the slice's.
     const here =
       view.countBy === 'task'
-        ? card.tasks.filter((task) => task.stage === stage).length
-        : card.stage === stage
+        ? card.tasks.filter((task) => sliceColumn(task.stage) === stage).length
+        : sliceColumn(card.stage) === stage
           ? 1
           : 0;
     if (!isBoardStage(card.stage)) pastBoard += here;
