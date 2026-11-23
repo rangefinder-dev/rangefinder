@@ -104,3 +104,25 @@ describe('textToAdf', () => {
     expect(JSON.stringify(textToAdf('\n\na\n\n'))).not.toContain('"text":""');
   });
 });
+
+test('the flat text is the words alone: a link gives its label and never its address', () => {
+  // Examples are read from this text and hashed, and a plan is tied to those hashes. Writing a
+  // link's address into it would change the hash of every example that holds a link.
+  const link = (text: string, href: string) => ({
+    type: 'text',
+    text,
+    marks: [{ type: 'link', attrs: { href } }],
+  });
+  const doc = {
+    type: 'doc',
+    version: 1,
+    content: [
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'Given ' }, link('the policy', 'https://example.com/p')],
+      },
+      { type: 'paragraph', content: [{ type: 'blockCard', attrs: { url: 'https://example.com/card' } }] },
+    ],
+  };
+  expect(adfToText(doc)).toBe('Given the policy');
+});

@@ -363,3 +363,119 @@ describe('adfToBlocks', () => {
     });
   });
 });
+
+describe('where a link goes', () => {
+  const link = (href: unknown) => [{ type: 'link', attrs: { href } }];
+  const textOf = (value: unknown) => blocksOf(value).map((b) => ('text' in b ? b.text : b.type));
+
+  test('a link with a label keeps its address beside the label', () => {
+    expect(
+      textOf(doc(p('See ', t('the design doc', link('https://example.com/design')), ' first.'))),
+    ).toEqual(['See the design doc (https://example.com/design) first.']);
+  });
+
+  test('a link whose text is its address is written once', () => {
+    expect(
+      textOf(doc(p('See ', t('https://example.com/design', link('https://example.com/design'))))),
+    ).toEqual(['See https://example.com/design']);
+    // The address already in the words is not said again either.
+    expect(textOf(doc(p(t('at https://example.com/a now', link('https://example.com/a')))))).toEqual([
+      'at https://example.com/a now',
+    ]);
+  });
+
+  test.each([
+    'javascript:alert(1)',
+    'http://example.com/plain',
+    'data:text/html,x',
+    '/browse/CLAIM-1',
+    'https://user:secret@example.com/',
+    `https://example.com/${'a'.repeat(3000)}`,
+    '',
+    7,
+    null,
+    { href: 'https://example.com/' },
+  ])('an address that may not be a link is dropped and the label kept: %j', (href) => {
+    expect(textOf(doc(p(t('click', link(href)), ' here')))).toEqual(['click here']);
+  });
+
+  test('a link is found among other marks, and strange marks are passed over', () => {
+    const marks = [{ type: 'strong' }, null, 'link', { type: 'link' }, ...link('https://example.com/x')];
+    expect(textOf(doc(p(t('bold link', marks))))).toEqual(['bold link (https://example.com/x)']);
+    expect(textOf(doc(p(t('odd', 'link'), t(' marks', { type: 'link' }))))).toEqual(['odd marks']);
+  });
+
+  test('a link written in several pieces gives its address once, after the last piece', () => {
+    const href = 'https://example.com/design';
+    expect(
+      textOf(
+        doc(
+          p(
+            t('the ', link(href)),
+            t('design', [{ type: 'strong' }, ...link(href)]),
+            t(' doc', link(href)),
+            ' and ',
+            t('another', link('https://example.com/other')),
+          ),
+        ),
+      ),
+    ).toEqual(['the design doc (https://example.com/design) and another (https://example.com/other)']);
+    // In pieces that together are the address, it is still written once.
+    expect(textOf(doc(p(t('https://example.com/', link(href)), t('design', link(href)))))).toEqual([href]);
+  });
+
+  test('links keep their address in headings, list items, quotes and table cells', () => {
+    const a = t('doc', link('https://example.com/a'));
+    expect(
+      blocksOf(
+        doc(
+          { type: 'heading', attrs: { level: 2 }, content: [a] },
+          ul(li(p(a))),
+          { type: 'blockquote', content: [p(a)] },
+          {
+            type: 'table',
+            content: [{ type: 'tableRow', content: [{ type: 'tableCell', content: [p(a)] }] }],
+          },
+        ),
+      ),
+    ).toEqual([
+      { type: 'heading', level: 2, text: 'doc (https://example.com/a)' },
+      { type: 'list', ordered: false, items: [{ text: 'doc (https://example.com/a)', depth: 0 }] },
+      { type: 'quote', text: 'doc (https://example.com/a)' },
+      { type: 'paragraph', text: 'doc (https://example.com/a)' },
+    ]);
+  });
+
+  test('cards give their address when it may be a link, and nothing otherwise', () => {
+    for (const type of ['inlineCard', 'blockCard', 'embedCard']) {
+      expect(textOf(doc(p('see ', { type, attrs: { url: 'https://example.com/card' } })))).toEqual([
+        'see https://example.com/card',
+      ]);
+      for (const url of [
+        'javascript:alert(1)',
+        'http://example.com/x',
+        'https://u:p@example.com/',
+        5,
+        null,
+      ]) {
+        expect(textOf(doc(p('see ', { type, attrs: { url } }, 'this')))).toEqual(['see this']);
+      }
+    }
+    // A card can sit among the blocks, not only inside a line.
+    expect(textOf(doc({ type: 'blockCard', attrs: { url: 'https://example.com/block' } }))).toEqual([
+      'https://example.com/block',
+    ]);
+  });
+
+  test('a great many links, or marks, stay within every bound', () => {
+    const many = Array.from({ length: 5_000 }, (_, n) => t(`l${n}`, link(`https://example.com/${n}`)));
+    const marks = Array.from({ length: 100_000 }, () => ({ type: 'strong' }));
+    const started = performance.now();
+    const blocks = blocksOf(doc(p(...many), p(t('heavy', [...marks, ...link('https://example.com/late')]))));
+    expect(performance.now() - started).toBeLessThan(1_000);
+    const first = blocks[0];
+    expect(first?.type === 'paragraph' && first.text.length <= MAX_INTENT_BLOCK_TEXT).toBe(true);
+    // Marks are looked at only so far: a link hidden behind a hundred thousand others is not found.
+    expect(blocks[1]).toEqual({ type: 'paragraph', text: 'heavy' });
+  });
+});
