@@ -207,3 +207,54 @@ describe('SliceIntent', () => {
     });
   });
 });
+
+describe('addresses in the intent', () => {
+  const name = (address: string) => `${address} (opens in a new tab)`;
+
+  it('are links in headings, paragraphs, list items and quotes, and never in code', () => {
+    render(
+      <SliceIntent
+        intent=""
+        blocks={[
+          { type: 'heading', level: 1, text: 'Why https://example.com/h' },
+          { type: 'paragraph', text: 'The design (https://example.com/p) says so.' },
+          {
+            type: 'list',
+            ordered: false,
+            items: [
+              { text: 'outer https://example.com/outer', depth: 0 },
+              { text: 'inner https://example.com/inner', depth: 1 },
+            ],
+          },
+          { type: 'quote', text: 'said https://example.com/q' },
+          { type: 'code', text: 'curl https://example.com/code' },
+        ]}
+      />,
+    );
+    for (const end of ['h', 'p', 'outer', 'inner', 'q']) {
+      const address = `https://example.com/${end}`;
+      expect(screen.getByRole('link', { name: name(address) })).toHaveAttribute('href', address);
+    }
+    expect(screen.getByRole('link', { name: name('https://example.com/h') }).closest('h3')).not.toBeNull();
+    expect(
+      screen.getByRole('link', { name: name('https://example.com/q') }).closest('blockquote'),
+    ).not.toBeNull();
+    expect(screen.getAllByRole('link')).toHaveLength(5);
+    expect(screen.getByText('curl https://example.com/code').tagName).toBe('CODE');
+  });
+
+  it('are links in plain text with no blocks, and only when they are https', () => {
+    render(<SliceIntent intent="See https://example.com/doc and http://example.com/old" blocks={[]} />);
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://example.com/doc');
+  });
+
+  it('an address cut where a long intent is clipped is not a link until all of it is shown', async () => {
+    const address = `https://example.com/${'a'.repeat(100)}`;
+    const text = `${'word '.repeat(236)}${address}`;
+    render(<SliceIntent intent="" blocks={[{ type: 'paragraph', text }]} />);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show all of the intent' }));
+    expect(screen.getByRole('link')).toHaveAttribute('href', address);
+  });
+});

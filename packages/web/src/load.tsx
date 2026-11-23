@@ -1,6 +1,7 @@
 import type { Stage, TrackerProblem } from '@rangefinder-dev/core/model';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { ApiError } from './api';
+import { LinkedText } from './LinkedText';
 import { stageLabel } from './stage-label';
 
 export type LoadState<T> =
@@ -122,7 +123,9 @@ export function Problems({
       <Heading id="problems-heading">This view is incomplete</Heading>
       <ul>
         {problems.map((problem) => (
-          <li key={`${problem.code}:${problem.message}`}>{problem.message}</li>
+          <li key={`${problem.code}:${problem.message}`}>
+            <LinkedText text={problem.message} />
+          </li>
         ))}
       </ul>
     </section>

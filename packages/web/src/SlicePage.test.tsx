@@ -200,3 +200,57 @@ describe('SlicePage', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
   });
 });
+
+describe('addresses in the free text of a slice', () => {
+  const link = (address: string) => screen.getByRole('link', { name: `${address} (opens in a new tab)` });
+
+  it('are links in the examples, the blockers, the task titles and what the tracker says is missing', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...sliceDetail,
+        slice: {
+          ...sliceDetail.slice,
+          examples: [
+            {
+              id: 'ex-1',
+              given: 'the policy at https://example.com/given',
+              when: 'they open https://example.com/when',
+              then: 'they see https://example.com/then',
+              hash: '0123456789ab',
+            },
+          ],
+          blockers: [{ key: 'OPS-1', title: 'Waiting on https://example.com/blocker', url: null }],
+        },
+        tasks: [
+          {
+            ...sliceDetail.tasks[0],
+            title: 'Endpoint as in https://example.com/task',
+            blockers: [{ key: null, title: 'Needs https://example.com/task-blocker', url: null }],
+          },
+        ],
+        problems: [{ code: 'unmapped_status', message: 'Cut short, see https://example.com/problem' }],
+      }),
+    );
+    renderPage();
+    await screen.findByRole('heading', { level: 1 });
+    for (const end of ['given', 'when', 'then', 'blocker', 'task', 'task-blocker', 'problem']) {
+      const address = `https://example.com/${end}`;
+      expect(link(address)).toHaveAttribute('href', address);
+      expect(link(address)).toHaveAttribute('target', '_blank');
+    }
+    // No link sits inside another link or a button.
+    expect(document.querySelector('a a, button a')).toBeNull();
+  });
+
+  it('leaves anything that is not an https address as words', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...sliceDetail,
+        tasks: [{ ...sliceDetail.tasks[0], title: 'javascript:alert(1) http://example.com/x' }],
+      }),
+    );
+    renderPage();
+    expect(await screen.findByText('javascript:alert(1) http://example.com/x')).toBeVisible();
+    expect(document.querySelector('a[href^="javascript"], a[href^="http:"]')).toBeNull();
+  });
+});

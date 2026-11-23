@@ -1,6 +1,7 @@
 import { type PlanPageResponse, PlanPageResponseSchema } from '@rangefinder-dev/core/model';
 import { useCallback, useId, useState } from 'react';
 import { ApiError } from './api';
+import { LinkedText } from './LinkedText';
 import { errorMessage, Loading, TableRegion, useLoad } from './load';
 import { useModules } from './modules';
 
@@ -203,7 +204,9 @@ function StoredPlan({ stored }: { stored: Stored }) {
         <code>{stored.hash.slice(0, 12)}</code>
       </p>
       <h3>Approach</h3>
-      <p className="finding-body">{plan.approach}</p>
+      <p className="finding-body">
+        <LinkedText text={plan.approach} />
+      </p>
 
       <h3 id={challengeId}>What to challenge</h3>
       {findings.length === 0 ? (
@@ -212,7 +215,7 @@ function StoredPlan({ stored }: { stored: Stored }) {
         <ul aria-labelledby={challengeId}>
           {findings.map((finding) => (
             <li key={`${finding.code}:${finding.taskId ?? ''}:${finding.exampleId ?? ''}:${finding.message}`}>
-              <strong>{SEVERITY[finding.severity]}:</strong> {finding.message}
+              <strong>{SEVERITY[finding.severity]}:</strong> <LinkedText text={finding.message} />
             </li>
           ))}
         </ul>
@@ -234,8 +237,10 @@ function StoredPlan({ stored }: { stored: Stored }) {
             {plan.tasks.map((task) => (
               <tr key={task.id}>
                 <td>
-                  <span className="key">{task.id}</span> {task.title}
-                  <div className="muted">{task.changes}</div>
+                  <span className="key">{task.id}</span> <LinkedText text={task.title} />
+                  <div className="muted">
+                    <LinkedText text={task.changes} />
+                  </div>
                 </td>
                 <td>{task.repo}</td>
                 <td>{task.examples.join(', ') || 'No example'}</td>
@@ -248,14 +253,17 @@ function StoredPlan({ stored }: { stored: Stored }) {
       </TableRegion>
 
       <p>
-        <strong>Flag:</strong> {plan.flag ? `${plan.flag.name}. ${plan.flag.description}` : 'None named'}
+        <strong>Flag:</strong>{' '}
+        {plan.flag ? <LinkedText text={`${plan.flag.name}. ${plan.flag.description}`} /> : 'None named'}
       </p>
       {plan.openQuestions.length > 0 && (
         <>
           <h3>Open questions for the product owner</h3>
           <ul>
             {plan.openQuestions.map((question) => (
-              <li key={question}>{question}</li>
+              <li key={question}>
+                <LinkedText text={question} />
+              </li>
             ))}
           </ul>
         </>
@@ -305,7 +313,9 @@ function PlanSection({ sliceKey }: { sliceKey: string }) {
           {data.notices.length > 0 && (
             <ul role="status" className="notice">
               {data.notices.map((notice) => (
-                <li key={notice}>{notice}</li>
+                <li key={notice}>
+                  <LinkedText text={notice} />
+                </li>
               ))}
             </ul>
           )}

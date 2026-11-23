@@ -86,3 +86,22 @@ describe('the gate log on a slice', () => {
     expect(document.querySelector('img')).toBeNull();
   });
 });
+
+describe('addresses in the gate log', () => {
+  it('are links in what was recorded', async () => {
+    renderWith(() =>
+      jsonResponse(200, {
+        entries: [
+          {
+            at: '2026-11-23T09:05:00.000Z',
+            by: 'Ana Lima',
+            what: 'Released, see https://example.com/notes.',
+          },
+        ],
+      }),
+    );
+    const link = await screen.findByRole('link', { name: 'https://example.com/notes (opens in a new tab)' });
+    expect(link).toHaveAttribute('href', 'https://example.com/notes');
+    expect(link.closest('td')).toHaveTextContent('Released, see https://example.com/notes.');
+  });
+});

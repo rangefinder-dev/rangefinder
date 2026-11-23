@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { ApiError } from './api';
+import { LinkedText } from './LinkedText';
 import { LoadError, Loading, Problems, TableRegion, useLoad, usePageTitle } from './load';
 import { stageLabel } from './stage-label';
 import { useTeam } from './team';
@@ -110,7 +111,9 @@ function Board({ summary, problems }: BoardResponse) {
           <h2 id="nothing-new-heading">Start nothing new</h2>
           <ul>
             {summary.startNothingNewReasons.map((reason) => (
-              <li key={reason}>{reason}</li>
+              <li key={reason}>
+                <LinkedText text={reason} />
+              </li>
             ))}
           </ul>
         </section>
@@ -122,14 +125,15 @@ function Board({ summary, problems }: BoardResponse) {
           <ul className="plain-list">
             {summary.blocked.map((slice) => (
               <li key={slice.key}>
-                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link> {slice.title}{' '}
+                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>{' '}
+                <LinkedText text={slice.title} />{' '}
                 <span className="muted">({stageLabel(slice.stage).toLowerCase()})</span>
                 <ul>
                   {slice.blockers.map((blocker) => (
                     <li key={`${blocker.on}:${blocker.key ?? blocker.title}`}>
                       {blocker.on === slice.key ? 'blocked by ' : `its task ${blocker.on} is blocked by `}
                       {blocker.key ? `${blocker.key} ` : ''}
-                      {blocker.title}
+                      <LinkedText text={blocker.title} />
                     </li>
                   ))}
                   {slice.blockersMore > 0 && <li className="muted">and {slice.blockersMore} more</li>}
@@ -179,7 +183,8 @@ function Board({ summary, problems }: BoardResponse) {
           <ul className="plain-list">
             {summary.nearlyDone.map((slice) => (
               <li key={slice.key}>
-                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link> {slice.title}{' '}
+                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>{' '}
+                <LinkedText text={slice.title} />{' '}
                 <span className="muted">
                   ({stageLabel(slice.stage).toLowerCase()}, {slice.progress.teamDone} of{' '}
                   {slice.progress.total} tasks done)
@@ -198,7 +203,8 @@ function Board({ summary, problems }: BoardResponse) {
           <ul className="plain-list">
             {summary.stuck.map((slice) => (
               <li key={slice.key}>
-                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link> {slice.title}{' '}
+                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>{' '}
+                <LinkedText text={slice.title} />{' '}
                 <span className="muted">
                   ({stageLabel(slice.stage).toLowerCase()}, {days(slice.daysSinceUpdate)})
                 </span>
@@ -224,7 +230,9 @@ function Board({ summary, problems }: BoardResponse) {
                   {stageLabel(task.stage).toLowerCase()}, but{' '}
                   {task.pullRequests.map((pull) => `${pull.repo} #${pull.number}`).join(' and ')}{' '}
                   {task.pullRequests.length === 1 ? 'is' : 'are'} merged.{' '}
-                  <span className="muted">{task.title}</span>
+                  <span className="muted">
+                    <LinkedText text={task.title} />
+                  </span>
                 </li>
               ))}
             </ul>

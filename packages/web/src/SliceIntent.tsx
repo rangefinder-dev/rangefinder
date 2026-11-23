@@ -1,5 +1,6 @@
 import type { IntentBlock } from '@rangefinder-dev/core/model';
 import { type ReactNode, useId, useState } from 'react';
+import { LinkedText } from './LinkedText';
 
 /** Past either of these, the intent is shown in part until someone asks for all of it. */
 const SHORT_LINES = 12;
@@ -11,7 +12,8 @@ type ListItem = ListBlock['items'][number];
 
 /**
  * What the slice is for, with the headings, lists and code its author gave it. Every word is put on
- * the page as text: nothing here can make a link, an image or markup out of what a ticket says.
+ * the page as text: nothing here can make an image or markup out of what a ticket says. An https
+ * address in the words is a link that shows that address and nothing else; code is left exactly as it is.
  */
 export function SliceIntent({ intent, blocks }: { intent: string; blocks: IntentBlock[] }) {
   const [open, setOpen] = useState(false);
@@ -57,13 +59,17 @@ function Blocks({ blocks }: { blocks: IntentBlock[] }) {
         while (above.length > 0 && (above.at(-1) ?? 0) >= block.level) above.pop();
         above.push(block.level);
         const Heading = (['h3', 'h4', 'h5', 'h6'] as const)[Math.min(above.length, 4) - 1] ?? 'h6';
-        out.push(<Heading key={key}>{block.text}</Heading>);
+        out.push(
+          <Heading key={key}>
+            <LinkedText text={block.text} />
+          </Heading>,
+        );
         break;
       }
       case 'paragraph':
         out.push(
           <p key={key} className="intent-text">
-            {block.text}
+            <LinkedText text={block.text} />
           </p>,
         );
         break;
@@ -80,7 +86,9 @@ function Blocks({ blocks }: { blocks: IntentBlock[] }) {
       case 'quote':
         out.push(
           <blockquote key={key} className="intent-quote">
-            <p className="intent-text">{block.text}</p>
+            <p className="intent-text">
+              <LinkedText text={block.text} />
+            </p>
           </blockquote>,
         );
         break;
@@ -121,7 +129,7 @@ function List({ ordered, items }: { ordered: boolean; items: Nested[] }) {
     <Tag className="intent-list">
       {items.map((item) => (
         <li key={item.id} className="intent-text">
-          {item.text}
+          <LinkedText text={item.text} />
           {item.children.length > 0 && <List ordered={ordered} items={item.children} />}
         </li>
       ))}

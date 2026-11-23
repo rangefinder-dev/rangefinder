@@ -2,6 +2,7 @@ import { useCallback, useId, useState } from 'react';
 import { useParams } from 'react-router';
 import { z } from 'zod';
 import { ApiError } from './api';
+import { LinkedText } from './LinkedText';
 import { errorMessage, LoadError, Loading, useLoad, usePageTitle } from './load';
 
 const DecisionSchema = z.object({
@@ -130,7 +131,7 @@ function FindingCard({
   return (
     <article className="finding">
       <h3>
-        <span className="pill">{RISK_LABEL[finding.risk]}</span> {finding.title}
+        <span className="pill">{RISK_LABEL[finding.risk]}</span> <LinkedText text={finding.title} />
       </h3>
       <p className="muted">
         <span>{finding.id}</span>, {finding.lens}
@@ -140,17 +141,27 @@ function FindingCard({
           </>
         )}
       </p>
-      {/* The words are a model's, about a diff anyone could have written: shown as text, never as markup. */}
-      <p className="finding-body">{finding.body}</p>
+      {/*
+        The words are a model's, about a diff anyone could have written: shown as text, never as
+        markup. An https address in them is a link that shows that address, never a label.
+      */}
+      <p className="finding-body">
+        <LinkedText text={finding.body} />
+      </p>
       {finding.action && (
         <p>
-          <strong>Suggested action:</strong> <span>{finding.action}</span>
+          <strong>Suggested action:</strong>{' '}
+          <span>
+            <LinkedText text={finding.action} />
+          </span>
         </p>
       )}
 
       {finding.decision ? (
         <p className="decision">
-          <strong>{decisionText(finding.decision)}</strong>{' '}
+          <strong>
+            <LinkedText text={decisionText(finding.decision)} />
+          </strong>{' '}
           <button type="button" className="button" disabled={busy} onClick={() => decide(null)}>
             Undo decision
           </button>
@@ -297,7 +308,9 @@ export function ReviewPage() {
       {data.notices.length > 0 && (
         <ul className="notice">
           {data.notices.map((notice) => (
-            <li key={notice}>{notice}</li>
+            <li key={notice}>
+              <LinkedText text={notice} />
+            </li>
           ))}
         </ul>
       )}
@@ -347,7 +360,7 @@ export function ReviewPage() {
               <ul>
                 {review.earlier.map((item) => (
                   <li key={`${item.title}:${item.decision.at}`}>
-                    {item.title}: {decisionText(item.decision)}
+                    <LinkedText text={`${item.title}: ${decisionText(item.decision)}`} />
                   </li>
                 ))}
               </ul>

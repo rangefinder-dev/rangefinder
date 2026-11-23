@@ -186,3 +186,36 @@ describe('the plan on a slice', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
   });
 });
+
+describe('addresses in a plan', () => {
+  it('are links in the approach, what each task changes, the open questions, the findings and the notices', async () => {
+    const withLinks = stored();
+    withLinks.plan.plan = {
+      ...plan,
+      approach: 'As in https://example.com/approach.',
+      tasks: plan.tasks.map((task, n) =>
+        n === 0
+          ? {
+              ...task,
+              changes: 'Follows https://example.com/changes',
+              title: 'Per https://example.com/title',
+            }
+          : task,
+      ),
+      openQuestions: ['Is https://example.com/question still right?'],
+    };
+    withLinks.plan.findings = [
+      { code: 'no_flag', severity: 'high', message: 'No flag: https://example.com/finding' },
+    ];
+    start(() => jsonResponse(200, { ...withLinks, notices: ['Read https://example.com/notice'] }));
+    await screen.findByRole('heading', { name: 'Approach' });
+    for (const end of ['approach', 'changes', 'title', 'question', 'finding', 'notice']) {
+      const address = `https://example.com/${end}`;
+      expect(screen.getByRole('link', { name: `${address} (opens in a new tab)` })).toHaveAttribute(
+        'href',
+        address,
+      );
+    }
+    expect(document.querySelector('a a, button a')).toBeNull();
+  });
+});
