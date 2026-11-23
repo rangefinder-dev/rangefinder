@@ -52,6 +52,19 @@ The book has three boards, each answering one question. This is the **Team board
 
 Its columns are ready, in build, in review, handover, in testing and ready for release. "Show backlog", off unless asked for and remembered, adds backlog on the left. A slice that is past ready for release is not on this board at all: from there it is the release owner's concern, and belongs to the other two boards. The board decides this by naming its own stages, so a stage added to the workflow later stays off it.
 
+**Rows by kind of work: defects first.** The book's Team board has its rows by kind of work, in this order: what is fixed first (a production incident, a broken build, a release or high-priority defect), then the other defects, then the slices. Rangefinder draws the first two as lanes above everything else, **Urgent defects** and **Other defects**, whichever kind of card is chosen. Each is there only while it has a defect to show. They need a tracker that reads defects: the sample data does, and Jira does once `tracker.defects` is set ([jira.md](jira.md), "Defects").
+
+- **What urgent means.** The tracker's adapter decides, from the defect's priority. For Jira, a defect is urgent when its Priority is one of the names in `tracker.defects.urgentPriorities` (by default Highest and High). A defect with no priority is not urgent. Rangefinder does not know about incidents or broken builds from anywhere else: raise them as defects with an urgent priority and they are in the first row.
+- **A defect card** sits in the column of the defect's own stage, and has its key (a link to its ticket when the tracker gave an address), its title, its priority in words ("Priority: High", or "No priority"), "Blocked by ..." when it has an open blocker, "No team: needs routing" when it has no owning team, and "not updated in N days" by the same rule as a slice.
+- **Defects ignore the tracker's scope.** Whatever narrows the list of slices (a sprint, a label, a feature, a JQL clause) does not narrow defects. The failure the book describes is the defect raised in release testing with no sprint and no team, which a board scoped by sprint or team never shows: that defect must not vanish, so no scope applies to it.
+- **A defect with no team shows for every team.** With a team chosen in the header, the rows hold that team's defects and every defect that has no owning team, each marked "No team: needs routing". It stays on every team's board until someone gives it a team.
+- **Limits count them.** A defect counts against its column's work-in-progress limit, once, at its own stage, whether the limit counts tasks or slices. The heading then says so: "1 defect, 3 tasks · 5 of 4 tasks and defects, over limit". The note under the board says "and each defect once at its stage". The morning summary (Walk the board) does not yet count defects, so its count for a column can be lower than the board's.
+- **A defect past ready for release** is not on this board, like a slice: from there it is the release owner's. A defect in backlog follows "Show backlog".
+- **The rows fold** like any lane, one by one or with "Collapse all" and "Expand all". The heading counts the defects and says where they are: "3 defects: 1 ready, 2 in build, 1 blocked, 1 with no team".
+- **The filter** matches a defect's key and its title. A row left with nothing is left out; a row cut down says "1 of 3 defects matches the filter".
+- **Where there are no lanes** (slice cards without swim lanes, and every view on a phone), the defects are the first cards in each column, under a sub-heading for each kind.
+- **At most 200 defects** are listed, urgent first and then the most recently updated. Past that the page says so at the top, and the column counts still count them all. If the defects cannot be read at all, the board is shown without them and says so at the top ("The defects could not be read ..."), never silently.
+
 **Cards: tasks or slices.** "Cards: Tasks / Slices" chooses what a card is. The choice is remembered, and starts as tasks.
 
 - **Tasks** is the book's layout: a lane for each slice, and each task in the column of the task's own stage, which is often not the slice's.
@@ -67,7 +80,7 @@ Its columns are ready, in build, in review, handover, in testing and ready for r
 
 In both:
 
-- **A column's heading** says what is below it in this view ("3 tasks", or "2 slices"), then its count against its work-in-progress limit, from `board.limits`. The count against the limit is always of what the limit counts (`board.countBy`: tasks by default, each counted at its own stage, or slices) across everything in flight, whichever cards are showing and whatever the filter, so the two numbers can differ.
+- **A column's heading** says what is below it in this view ("3 tasks", or "2 slices", with "1 defect, " before it when there are defects), then its count against its work-in-progress limit, from `board.limits`. The count against the limit is always of what the limit counts (`board.countBy`: tasks by default, each counted at its own stage, or slices) across everything in flight, whichever cards are showing and whatever the filter, so the two numbers can differ.
 - **When the limit counted more than is below the heading**, the heading says so, so that "over limit" never points at cards that are not there: "4 tasks listed, 2 not listed", and under it "2 more counted are not shown here" with each reason that applies and how many it accounts for:
   - "in backlog slices while backlog is hidden": the slice is still in backlog, though some of its tasks have moved on;
   - "in slices past this board": the slice is past ready for release, or already released, with a task still at this stage;
@@ -75,17 +88,17 @@ In both:
   - "not listed by the server": slices the limit counted that the board was not given.
 
   Work that is on the page under another heading is not reported: with slice cards under a limit that counts tasks, a task counted in build whose slice card sits under ready is in sight. A folded Ready for release strip keeps "listed" and "not listed" and leaves the reasons out.
-- **"Over limit"** means the count is more than the limit, as in "5 of 4 tasks, over limit"; "at limit" means it is exactly the limit. Both are said in words. Backlog and ready for release have no limit.
+- **"Over limit"** means the count is more than the limit, as in "5 of 4 tasks, over limit"; "at limit" means it is exactly the limit. Both are said in words. Backlog and ready for release have no limit. Where the count takes in defects it says "tasks and defects" (or "slices and defects").
 - **"Blocked by ..."** on a slice appears when the slice or any of its tasks has an open blocker. The first is named (the slice's own before its tasks', then the task nearest to done) and the rest are counted, as in "+2 more".
 - **"Not updated in N days"**, or stale, means the tracker has recorded no change to the slice for `board.staleAfterDays` whole days or more: the same rule, and the same caveat about what "updated" means, as "stuck" in the summary. Slices in backlog or ready for release are never called stale, nor is one whose update time the tracker does not give.
-- **The filter** matches a slice's key, its title and its feature, and with task cards a task's key and title too. A slice that matches keeps all its tasks; otherwise only the matching tasks are shown, the lane's heading says "1 of 4 tasks match" in place of where all its tasks are, and a lane with nothing matching is left out. A matching task that has no column on the page (in backlog while backlog is hidden) makes no lane; the page says "1 match in backlog, not shown" beside how many slices are showing. Tasks that are counted but not listed cannot be matched.
+- **The filter** matches a slice's key, its title and its feature, with task cards a task's key and title too, and a defect's key and title. A slice that matches keeps all its tasks; otherwise only the matching tasks are shown, the lane's heading says "1 of 4 tasks match" in place of where all its tasks are, and a lane with nothing matching is left out. A matching task that has no column on the page (in backlog while backlog is hidden) makes no lane; the page says "1 match in backlog, not shown" beside how many slices are showing. Tasks that are counted but not listed cannot be matched.
 - **Ready for release folds away.** On a wide screen its heading is a button: folded, the column is a narrow strip beside the board with its name and count, and its cards are not drawn. The board is never shorter than the strip, so its count can always be read. It starts open, and the choice is remembered.
 - **Headings stay in view:** on a wide screen the board scrolls inside itself, no taller than the window, and the stage names with their counts stay at the top however far down the cards go.
 - **Walk the board** opens the morning summary described above in a panel on the right of the board. It is asked for only when opened, fails on its own with a Retry that leaves the keyboard in the panel, and scrolls separately, so the board stays usable beside it. Refresh, in the header, reads the board and the open panel again, once each. Whether it is open is remembered. The same summary is still a page at `/walk`, which the panel links to; it no longer has a tab of its own.
 
 Everything chosen here (cards, backlog, lanes, what is folded, the filter, the panel) is remembered in this browser only.
 
-On a wide screen every column shows; when they do not fit, the board scrolls sideways inside itself. On a phone the columns stack and each can be folded away; with task cards each column lists its tasks under a sub-heading for each slice (its key, title, feature and where all its tasks are; what blocks it and "not updated in N days" are said once, under the first of its sub-headings in view), with slice cards and "Swim lanes by feature" the features are sub-headings, and Walk the board is a section above the board that folds.
+On a wide screen every column shows; when they do not fit, the board scrolls sideways inside itself. On a phone the columns stack and each can be folded away; with task cards each column lists its tasks under a sub-heading for each slice (its key, title, feature and where all its tasks are; what blocks it and "not updated in N days" are said once, under the first of its sub-headings in view), with slice cards and "Swim lanes by feature" the features are sub-headings, and Walk the board is a section above the board that folds. In every one of these the defects come first in each column, under "Urgent defects" and "Other defects".
 
 ### Upstream (`/upstream`)
 
@@ -232,3 +245,5 @@ Or run `rangefinder board --send` from a scheduler you already have (cron, a sch
 ## Not yet proved
 
 The Slack and Teams message shapes are written from their published formats and have not been posted to a real channel. Send one to a test channel first.
+
+The defect rows have been tried against the sample data and a stand-in for Jira only. What is assumed about Jira's defects is listed under "Not yet proved" in [jira.md](jira.md).
