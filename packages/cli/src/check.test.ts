@@ -1767,7 +1767,7 @@ test('for Jira with every stage mapped, it says so; a stage reached only by a bl
   expect(lines.join('\n')).not.toContain('Stages with no Jira status mapped');
   // The upstream stages are optional, and are said on a line of their own.
   expect(lines).toContain(
-    "Optional stages with no status or label: proposed, being-sliced, committed, closed. The Upstream board's columns for them stay empty: docs/jira-setup.md.",
+    "Optional stages with no status or label: proposed, being-sliced, committed, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
   );
 });
 
@@ -1797,7 +1797,7 @@ test('the optional stages are never listed among the stages with no status, and 
     stageLabels: { proposed: 'rf-proposed' },
   });
   expect(some).toContain(
-    "Optional stages with no status or label: being-sliced, closed. The Upstream board's columns for them stay empty: docs/jira-setup.md.",
+    "Optional stages with no status or label: being-sliced, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
   );
   const all = await linesFor({
     statusMap: { ...every, Committed: 'committed', Closed: 'closed' },
@@ -1814,9 +1814,20 @@ test('the optional stages are never listed among the stages with no status, and 
   expect(few).toContain(
     'Stages with no Jira status mapped: backlog, ready, in-review, handover, in-testing, ready-for-release, in-release-testing, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
   );
+  // No status maps to released there, so the closed label can never apply: closed is not reached.
   expect(few).toContain(
-    "Optional stages with no status or label: proposed, being-sliced, committed. The Upstream board's columns for them stay empty: docs/jira-setup.md.",
+    "Optional stages with no status or label: proposed, being-sliced, committed, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
   );
+  // A label for an early stage reaches nothing either when no status puts a ticket before ready.
+  const { Backlog: _none, ...noBacklog } = every;
+  const stranded = await linesFor({ statusMap: noBacklog, stageLabels: { committed: 'rf-committed' } });
+  expect(stranded.join('\n')).toMatch(
+    /Optional stages with no status or label: proposed, being-sliced, committed, closed\./,
+  );
+  // A workflow that says "proposed" needs no plain backlog as well.
+  const book = await linesFor({ statusMap: { ...noBacklog, Proposed: 'proposed' } });
+  expect(book.join('\n')).not.toContain('Stages with no Jira status mapped');
+  expect(book).toContain('Every stage the boards need has a Jira status mapped to it.');
 });
 
 test('the sample tracker says nothing of Jira statuses', async () => {

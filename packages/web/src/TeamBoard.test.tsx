@@ -336,6 +336,8 @@ describe('the Team board with a card for each task', () => {
     ]);
     expect(itemsOf(within(build).getByRole('list', { name: 'In build: CLAIM-1' }))).toHaveLength(2);
     expect(within(build).getByRole('link', { name: 'CLAIM-1' })).toHaveAttribute('href', '/slices/CLAIM-1');
+    // With no lane heading to say it, each slice's own stage is said under its sub-heading.
+    expect(within(build).getAllByText(/^Slice in /).length).toBeGreaterThan(0);
     // A slice with no tasks is one card in its own column here too.
     expect(within(screen.getByRole('region', { name: 'Ready' })).getByText('No tasks yet')).toBeVisible();
     // Lanes need the width, so there is nothing to fold them with.

@@ -458,11 +458,23 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     const { statusMap, blockedStatuses, blockedStage, stageLabels } = config.tracker;
     const reached = new Set<string>(Object.values(statusMap));
     if (blockedStatuses.length > 0) reached.add(blockedStage);
-    // A stage a label can say is reached too: that is what tracker.stageLabels is for.
-    const byLabel = OPTIONAL_STAGES.filter((stage) => stageLabels?.[stage] !== undefined);
-    const optional = OPTIONAL_STAGES.filter((stage) => !reached.has(stage) && !byLabel.includes(stage));
+    // A stage a label can say is reached too: that is what tracker.stageLabels is for. But a label
+    // only refines what a status says, so it reaches nothing unless a status can put a ticket where
+    // the label applies: released, for closed; any stage before ready, for the other three.
+    const before: readonly Stage[] = ['backlog', 'proposed', 'being-sliced', 'committed'];
+    const labelApplies = (stage: Stage) =>
+      stage === 'closed' ? reached.has('released') : before.some((early) => reached.has(early));
+    const byLabel = OPTIONAL_STAGES.filter(
+      (stage) => stageLabels?.[stage] !== undefined && labelApplies(stage),
+    );
+    const got = (stage: Stage) => reached.has(stage) || (byLabel as readonly Stage[]).includes(stage);
+    const optional = OPTIONAL_STAGES.filter((stage) => !got(stage));
+    // A workflow that says "proposed" has no need of a plain backlog as well.
     const empty = STAGES.filter(
-      (stage) => !reached.has(stage) && !(OPTIONAL_STAGES as readonly Stage[]).includes(stage),
+      (stage) =>
+        !reached.has(stage) &&
+        !(OPTIONAL_STAGES as readonly Stage[]).includes(stage) &&
+        !(stage === 'backlog' && got('proposed')),
     );
     lines.push(
       empty.length > 0
@@ -473,10 +485,10 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
             ? 'Every stage has a Jira status or a label mapped to it.'
             : 'Every stage has a Jira status mapped to it.',
     );
-    // The upstream board's own stages: a project may well have none of them, and loses only columns.
+    // The upstream board's own stages: a project may well have none of them, and loses only detail.
     if (optional.length > 0) {
       lines.push(
-        `Optional stages with no status or label: ${optional.join(', ')}. The Upstream board's columns for them stay empty: docs/jira-setup.md.`,
+        `Optional stages with no status or label: ${optional.join(', ')}. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.`,
       );
     }
   }

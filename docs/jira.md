@@ -88,7 +88,7 @@ Each of the four is optional; any other name is refused, so a label can never sa
 - It never moves a ticket that is at `ready` or beyond. A story in "In Dev" that still carries `rf-committed` is in build: nobody has to remove the label when work starts. The one exception is released to closed.
 - It never moves anything backwards. A story in a status mapped to `committed` that carries `rf-proposed` is committed.
 - The `closed` label does nothing on a ticket that is not in a released status.
-- It applies to slices only (and, with `tracker.platformStories`, to each platform's story before the stories are put together, so the slice stands at the least advanced of them). A task's stage is its status and nothing else.
+- It applies to slices only (and, with `tracker.platformStories`, to each platform's story before the stories are put together, so the slice stands at the least advanced of them). A real sub-task's stage is its status and nothing else; a platform story listed as a task carries the stage the story was given, label included.
 
 Jira is asked for nothing more because of this setting. A slice's labels are already read with it, so no query, order or cut changes; the one difference is that with `tracker.platformStories` the reading of the stories asks for the `labels` field too, since that reading is where a story's stage is decided. A label name is never put into a query: it is compared with what Jira returned.
 

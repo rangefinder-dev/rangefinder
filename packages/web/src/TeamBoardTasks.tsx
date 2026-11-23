@@ -319,6 +319,8 @@ export function TaskColumn({
                 </h3>
                 <p className="board-group-facts">
                   {feature !== null && <span className="board-feature">{feature}</span>}
+                  {/* The wide layout says this in the lane heading; here there is no lane to say it. */}
+                  <span className="board-lane-summary">Slice {stageInWords(lane.card.stage)}</span>
                   {/* A slice with no tasks says so on its one card, just below. */}
                   {!hasNoTasks(lane.card) && (
                     <span className="board-lane-summary">{laneSummary(lane, showBacklog)}</span>

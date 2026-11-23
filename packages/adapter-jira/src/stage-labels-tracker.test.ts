@@ -261,11 +261,9 @@ describe('labels with platform stories', () => {
     expect(withLabels[0]?.jql).toBe('project = "CLAIM" AND issuetype = "Story" ORDER BY key DESC');
     expect(withLabels.some(({ jql }) => /rf-/.test(jql))).toBe(false);
     // The words of the stories shown are read by key, as before, with the same fields.
+    expect(withLabels).toHaveLength(without.length);
     expect(withLabels.slice(1).map(({ fields }) => fields)).toEqual(
-      without
-        .slice(1)
-        .map(({ fields }) => fields)
-        .slice(0, withLabels.length - 1),
+      without.slice(1).map(({ fields }) => fields),
     );
   });
 });
