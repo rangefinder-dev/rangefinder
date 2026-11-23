@@ -65,7 +65,7 @@ tracker:
   # defects are not read. Nothing in scope above narrows them: a defect with no sprint, label or
   # epic is the one that must not vanish. A team sees its own and those with no team.
   # defects:
-  #   issueType: Bug                       # not the slice or the task type
+  #   issueType: Bug                       # not the slice or task type, nor a sub-task type
   #   urgentPriorities: [Highest, High]    # Priority names that mean "fix first"; 0 to 10
   # One story per platform for the same work, told apart by a title prefix ("[iOS] Status polling",
   # "[And] - Status polling")? Show them as one slice whose tasks are the stories (docs/jira.md,

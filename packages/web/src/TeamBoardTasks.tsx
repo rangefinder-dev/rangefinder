@@ -243,6 +243,7 @@ export function TaskLanes({
   countBy,
   folded,
   onFold,
+  onShowBacklog,
 }: {
   columns: readonly ShownColumn[];
   lanes: readonly TaskLane[];
@@ -252,10 +253,17 @@ export function TaskLanes({
   /** Whether the lane of this slice is folded away. */
   folded: (key: string) => boolean;
   onFold: (key: string, folded: boolean) => void;
+  onShowBacklog: () => void;
 }) {
   return (
     <LaneBoard columns={columns} countBy={countBy} min={180}>
-      <DefectLanes kinds={defects} columns={columns} folded={folded} onFold={onFold} />
+      <DefectLanes
+        kinds={defects}
+        columns={columns}
+        folded={folded}
+        onFold={onFold}
+        onShowBacklog={onShowBacklog}
+      />
       {lanes.length === 0
         ? defects.length === 0 && <p className="board-empty">Nothing here</p>
         : lanes.map((lane) => (
@@ -288,9 +296,12 @@ export function TaskColumn({
   countBy,
   showBacklog,
   notesIn,
+  quiet = false,
 }: {
   shown: ShownColumn;
   lanes: readonly TaskLane[];
+  /** True when an empty column must not say "Nothing here": see `quietColumns` on the page. */
+  quiet?: boolean;
   /** The rows of defects: those at this stage come first, under a sub-heading for each kind. */
   defects: readonly DefectKind[];
   countBy: 'task' | 'slice';
@@ -312,7 +323,7 @@ export function TaskColumn({
         {isFolded(shown)
           ? null
           : here.length === 0
-            ? defectsIn(defects, stage) === 0 && <p className="board-empty">Nothing here</p>
+            ? !quiet && defectsIn(defects, stage) === 0 && <p className="board-empty">Nothing here</p>
             : here.map((lane) => {
                 const feature = featureName(lane.card);
                 return (

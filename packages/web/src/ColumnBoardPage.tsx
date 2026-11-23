@@ -37,9 +37,11 @@ import {
 import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { stageLabel } from './stage-label';
 import {
+  anyDefectHidden,
   DefectGroups,
   type DefectKind,
   DefectLanes,
+  DefectsNotShown,
   defectKinds,
   defectOnBoard,
   defectsIn,
@@ -107,12 +109,29 @@ function matches(card: BoardCard, needle: string): boolean {
   );
 }
 
+const are = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? ' is' : 's are'}`;
+
+/** Defects past ready for release are on no board at all, so where they are is said in words. */
+const pastBoardText = (count: number): string =>
+  `${are(count, 'defect')} past this board, with the release owner.`;
+
 /** One sentence under the heading: how much is in flight and whether a limit says to stop starting. */
-function lede(columns: readonly BoardColumn[], slices: number, defects: readonly BoardDefect[]): string {
+function lede(
+  columns: readonly BoardColumn[],
+  slices: number,
+  /** Every defect the board was given, backlog included, whether or not backlog is shown. */
+  defects: readonly BoardDefect[],
+  showBacklog: boolean,
+  pastBoard: number,
+): string {
   // Defects first, as on the board: they are what is fixed before anything new is started.
-  const urgent = defects.filter((defect) => defect.urgent).length;
-  const broken = defects.length === 0 ? '' : `${plural(defects.length, 'defect')}, ${urgent} urgent. `;
-  const inFlight = `${broken}${plural(slices, 'slice')} in flight.`;
+  const urgent = defects.filter((defect) => defect.urgent);
+  const said = defects.length === 0 ? [] : [`${plural(defects.length, 'defect')}, ${urgent.length} urgent.`];
+  // What is to be fixed first and has no column on the page is the defect most easily lost.
+  const hidden = showBacklog ? 0 : urgent.filter((defect) => defect.stage === 'backlog').length;
+  if (hidden > 0) said.push(`${are(hidden, 'urgent defect')} in backlog, not shown.`);
+  if (pastBoard > 0) said.push(pastBoardText(pastBoard));
+  const inFlight = [...said, `${plural(slices, 'slice')} in flight.`].join(' ');
   // Read from the right: the column nearest to done is the one to clear first.
   const over = [...columns].reverse().find((column) => column.state === 'over');
   if (over) {
@@ -122,6 +141,23 @@ function lede(columns: readonly BoardColumn[], slices: number, defects: readonly
   if (at)
     return `${inFlight} ${stageLabel(at.stage)} is at its limit: start nothing new there until it clears.`;
   return inFlight;
+}
+
+/**
+ * The defects below a column's heading, before the rest of what is there: "2 defects (1 with no
+ * team, not counted), 3 tasks". The server's count is of every defect at the stage; where that is
+ * more than the page was given it says listed and not listed, as it does for tasks.
+ */
+function defectsText(column: BoardColumn, listed: number, work: string): string {
+  const all = Math.max(listed, column.defects + column.defectsNotCounted);
+  if (all === 0) return work;
+  const count =
+    all > listed
+      ? `${plural(listed, 'defect')} listed, ${all - listed} not listed`
+      : plural(listed, 'defect');
+  // On one team's board a defect with no team is drawn here and is not in the count beside it.
+  const not = column.defectsNotCounted > 0 ? ` (${column.defectsNotCounted} with no team, not counted)` : '';
+  return `${count}${not}, ${work}`;
 }
 
 function Card({ card, inLane = false }: { card: BoardCard; inLane?: boolean }) {
@@ -188,8 +224,11 @@ function Column({
   defects,
   countBy,
   grouped,
+  quiet,
 }: {
   shown: ShownColumn;
+  /** True when an empty column must not say "Nothing here": see `quietColumns`. */
+  quiet: boolean;
   /** The slices at this stage that the filter lets through. */
   cards: BoardCard[];
   /** The rows of defects: those at this stage are the first cards in the column. */
@@ -215,7 +254,7 @@ function Column({
         {/* Folded, its cards are not rendered at all. */}
         {!folded && <DefectGroups kinds={defects} stage={column.stage} />}
         {folded ? null : cards.length === 0 ? (
-          defectsIn(defects, column.stage) === 0 && <p className="board-empty">Nothing here</p>
+          !quiet && defectsIn(defects, column.stage) === 0 && <p className="board-empty">Nothing here</p>
         ) : grouped ? (
           byFeature(cards).map((group) => (
             <div key={group.key} className="board-group">
@@ -314,6 +353,7 @@ function Lanes({
   countBy,
   folded,
   onFold,
+  onShowBacklog,
 }: {
   columns: readonly ShownColumn[];
   shown: readonly BoardCard[];
@@ -323,11 +363,18 @@ function Lanes({
   /** Whether the lane of this feature is folded away. */
   folded: (key: string) => boolean;
   onFold: (key: string, folded: boolean) => void;
+  onShowBacklog: () => void;
 }) {
   const groups = byFeature(shown);
   return (
     <LaneBoard columns={columns} countBy={countBy} min={210}>
-      <DefectLanes kinds={defects} columns={columns} folded={folded} onFold={onFold} />
+      <DefectLanes
+        kinds={defects}
+        columns={columns}
+        folded={folded}
+        onFold={onFold}
+        onShowBacklog={onShowBacklog}
+      />
       {groups.length === 0
         ? defects.length === 0 && <p className="board-empty">Nothing here</p>
         : groups.map((group) => (
@@ -427,8 +474,11 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   const needle = view.filter.trim().toLowerCase();
   // The rows by kind of work that come before the slices, in both kinds of card.
   const defectsOnBoard = board.defects.filter((defect) => defectOnBoard(defect, view.showBacklog));
-  const defects = defectKinds(board.defects, needle, view.showBacklog);
-  const defectsShown = defects.reduce((sum, kind) => sum + kind.defects.length, 0);
+  // Every defect the board was given, backlog included: what the rows and the opening line count.
+  const defectsGiven = board.defects.filter((defect) => isBoardStage(defect.stage));
+  const defects = defectKinds(board.defects, needle, view.showBacklog, board.teamsKnown);
+  const defectsMatching = defects.reduce((sum, kind) => sum + kind.defects.length + kind.hidden.length, 0);
+  const showBacklog = () => setView((current) => ({ ...current, showBacklog: true }));
   const { lanes, hiddenMatches } = asTasks
     ? taskLanes(onBoard, needle, view.showBacklog)
     : { lanes: [], hiddenMatches: 0 };
@@ -453,7 +503,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         : slicesHere;
     // The defects below the heading are said first, as they are drawn first. Before any filter.
     const defectsHere = defectsOnBoard.filter((defect) => defect.stage === stage).length;
-    const here = defectsHere === 0 ? work : `${plural(defectsHere, 'defect')}, ${work}`;
+    const here = defectsText(column, defectsHere, work);
     const said = out === null ? { column, here } : { column, here, note: out.note };
     if (narrow) {
       // On a phone the columns stack, and each one folds.
@@ -499,6 +549,9 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   const foldLane = (key: string, folded: boolean) =>
     setView((current) => ({ ...current, [folding]: withFold(current[folding], key, folded, laneKeys) }));
   const notesIn = asTasks && narrow ? notesColumns(lanes, columns) : new Map<string, Stage>();
+  // With no slice on the page and defects that have no column to be in, an empty column that said
+  // "Nothing here" would read as "no work": what is said above the columns is the whole truth.
+  const quietColumns = shown.length === 0 && anyDefectHidden(defects);
   const closeWalk = () => {
     setView((current) => ({ ...current, walkOpen: false }));
     // The panel, and the Close button in it, are about to go: the keyboard goes back to what opened it.
@@ -507,7 +560,9 @@ function Board({ board }: { board: BoardColumnsResponse }) {
 
   return (
     <>
-      <p className="board-lede">{lede(serverColumns, onBoard.length, defectsOnBoard)}</p>
+      <p className="board-lede">
+        {lede(serverColumns, onBoard.length, defectsGiven, view.showBacklog, board.defectsPastBoard)}
+      </p>
       <Problems problems={board.problems} />
       <div className="board-controls">
         <span className="board-control">
@@ -580,7 +635,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         {needle !== '' && (
           <span className="board-control board-shown" role="status">
             Showing {shown.length} of {plural(onBoard.length, 'slice')}
-            {defectsOnBoard.length > 0 && ` · ${defectsShown} of ${plural(defectsOnBoard.length, 'defect')}`}
+            {defectsGiven.length > 0 && ` · ${defectsMatching} of ${plural(defectsGiven.length, 'defect')}`}
             {/* A task that matches but has no column to sit in makes no empty lane: it is said here. */}
             {hiddenMatches > 0 &&
               ` · ${hiddenMatches} ${hiddenMatches === 1 ? 'match' : 'matches'} in backlog, not shown`}
@@ -593,6 +648,8 @@ function Board({ board }: { board: BoardColumnsResponse }) {
           onToggle={(walkOpen) => setView((current) => ({ ...current, walkOpen }))}
         />
       )}
+      {/* Rows say this in their own headings; where there are none it is said once, above the columns. */}
+      {!(taskRows || sliceLanes) && <DefectsNotShown kinds={defects} onShowBacklog={showBacklog} />}
       <div className="board-split">
         <ScrollRegion label="Board columns">
           {taskRows ? (
@@ -603,6 +660,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
               countBy={board.countBy}
               folded={(key) => isLaneFolded(view.collapsedSlices, key)}
               onFold={foldLane}
+              onShowBacklog={showBacklog}
             />
           ) : sliceLanes ? (
             <Lanes
@@ -612,6 +670,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
               countBy={board.countBy}
               folded={(key) => isLaneFolded(view.collapsedLanes, key)}
               onFold={foldLane}
+              onShowBacklog={showBacklog}
             />
           ) : (
             <div
@@ -628,6 +687,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
                     countBy={board.countBy}
                     showBacklog={view.showBacklog}
                     notesIn={notesIn}
+                    quiet={quietColumns}
                   />
                 ) : (
                   <Column
@@ -637,6 +697,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
                     defects={defects}
                     countBy={board.countBy}
                     grouped={view.groupByFeature}
+                    quiet={quietColumns}
                   />
                 ),
               )}
@@ -649,9 +710,11 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         Read-only: a key opens the slice here, or its ticket in the tracker, and nothing on this page moves a
         ticket. Work past ready for release is the release owner's, and is not on this board. Limits count{' '}
         {board.countBy}s
-        {board.columns.some((column) => column.defects > 0) && ', and each defect once at its stage'}. A slice
-        or a defect is called not updated after {plural(board.staleAfterDays, 'day')} without a change in the
-        tracker.
+        {board.columns.some((column) => column.defects > 0) && ', and each defect once at its stage'}.
+        {board.columns.some((column) => column.defectsNotCounted > 0) &&
+          ' A defect with no team is shown to every team and is not counted against one team’s limits.'}{' '}
+        A slice or a defect is called not updated after {plural(board.staleAfterDays, 'day')} without a change
+        in the tracker.
       </p>
     </>
   );
@@ -677,6 +740,10 @@ export function ColumnBoardPage() {
           <>
             <Problems problems={state.data.problems} />
             <p className="notice">No slices in flight</p>
+            {/* Nothing on this board is not the same as no defects: these are on no board at all. */}
+            {state.data.defectsPastBoard > 0 && (
+              <p className="board-lede">{pastBoardText(state.data.defectsPastBoard)}</p>
+            )}
             <p className="board-note">
               <Link to="/walk">Walk the board: the morning summary</Link>
             </p>

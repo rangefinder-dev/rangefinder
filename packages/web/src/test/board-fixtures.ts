@@ -56,13 +56,13 @@ export const boardColumns = (): BoardColumnsResponse => ({
   countBy: 'task',
   staleAfterDays: 3,
   columns: [
-    { stage: 'backlog', count: 0, defects: 0, limit: null, state: 'under' },
-    { stage: 'ready', count: 2, defects: 0, limit: 6, state: 'under' },
-    { stage: 'in-build', count: 5, defects: 0, limit: 4, state: 'over' },
-    { stage: 'in-review', count: 1, defects: 0, limit: null, state: 'under' },
-    { stage: 'handover', count: 0, defects: 0, limit: null, state: 'under' },
-    { stage: 'in-testing', count: 3, defects: 0, limit: 3, state: 'at' },
-    { stage: 'ready-for-release', count: 2, defects: 0, limit: null, state: 'under' },
+    { stage: 'backlog', count: 0, defects: 0, defectsNotCounted: 0, limit: null, state: 'under' },
+    { stage: 'ready', count: 2, defects: 0, defectsNotCounted: 0, limit: 6, state: 'under' },
+    { stage: 'in-build', count: 5, defects: 0, defectsNotCounted: 0, limit: 4, state: 'over' },
+    { stage: 'in-review', count: 1, defects: 0, defectsNotCounted: 0, limit: null, state: 'under' },
+    { stage: 'handover', count: 0, defects: 0, defectsNotCounted: 0, limit: null, state: 'under' },
+    { stage: 'in-testing', count: 3, defects: 0, defectsNotCounted: 0, limit: 3, state: 'at' },
+    { stage: 'ready-for-release', count: 2, defects: 0, defectsNotCounted: 0, limit: null, state: 'under' },
   ],
   cards: [
     card('OPS-7', 'backlog', { featureKey: null, feature: null, title: 'Look into the old export' }),
@@ -133,6 +133,8 @@ export const boardColumns = (): BoardColumnsResponse => ({
     }),
   ],
   defects: [],
+  defectsPastBoard: 0,
+  teamsKnown: true,
   problems: [],
 });
 

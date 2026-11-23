@@ -152,9 +152,11 @@ describe('the Team board: defect rows, with a card for each task', () => {
   it('heads each row with how many defects it holds and where they are', async () => {
     await renderBoard();
     expect(within(lane(URGENT)).getByText('2 defects: 1 ready, 1 in build, 1 blocked')).toBeVisible();
+    // Every defect of the kind is counted, the one in backlog too, though backlog is hidden.
     expect(
-      within(lane(OTHER)).getByText('2 defects: 1 ready, 1 ready for release, 1 with no team'),
+      within(lane(OTHER)).getByText('3 defects: 1 ready, 1 ready for release, 1 with no team'),
     ).toBeVisible();
+    expect(within(lane(OTHER)).getByText('1 in backlog, not shown')).toBeVisible();
   });
 
   it('shows a backlog defect only when backlog is shown', async () => {
@@ -203,7 +205,7 @@ describe('the Team board: defect rows, with a card for each task', () => {
     expect(laneNames()).not.toContain(OTHER);
     expect(keysIn(lane(URGENT))).toEqual(['CLAIM-73']);
     expect(within(lane(URGENT)).getByText('1 of 2 defects matches the filter')).toBeVisible();
-    expect(screen.getByRole('status')).toHaveTextContent('1 of 4 defects');
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 5 defects');
     await userEvent.clear(screen.getByRole('searchbox', { name: 'Filter' }));
     await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'MIDNIGHT');
     expect(laneNames()).toEqual([OTHER]);
@@ -258,7 +260,7 @@ describe('the Team board: defects and the column counts', () => {
 
   it('says in the lede how many defects there are and how many are urgent, and in the note that limits count them', async () => {
     await renderBoard();
-    expect(screen.getByText(/^4 defects, 2 urgent\. 6 slices in flight\./)).toBeVisible();
+    expect(screen.getByText(/^5 defects, 2 urgent\. 6 slices in flight\./)).toBeVisible();
     expect(screen.getByText(/Limits count tasks, and each defect once at its stage\./)).toBeVisible();
   });
 
@@ -359,5 +361,222 @@ describe('the Team board on a phone: defects come first in each column', () => {
     await renderBoard();
     expect(screen.queryByText('Crash on sign-in')).not.toBeInTheDocument();
     expect(screen.getByText('Photo upload fails')).toBeVisible();
+  });
+});
+
+describe('the Team board: a defect never vanishes', () => {
+  const backlogOnly = () =>
+    withDefects([
+      defect('CLAIM-80', 'backlog', { title: 'Payments fail', urgent: true, priority: 'Highest' }),
+      defect('CLAIM-81', 'backlog', { title: 'Sign-in loops', urgent: true, priority: 'High' }),
+      defect('CLAIM-82', 'backlog', { title: 'Typo' }),
+    ]);
+
+  it('keeps the row of a kind whose defects are all in backlog while backlog is hidden, counts them and says where they are', async () => {
+    await renderBoard(backlogOnly());
+    expect(laneNames().slice(0, 2)).toEqual([URGENT, OTHER]);
+    expect(within(lane(URGENT)).getByText('2 defects')).toBeVisible();
+    expect(within(lane(URGENT)).getByText('2 in backlog, not shown')).toBeVisible();
+    expect(within(lane(OTHER)).getByText('1 defect')).toBeVisible();
+    expect(within(lane(OTHER)).getByText('1 in backlog, not shown')).toBeVisible();
+    expect(screen.queryByText('Payments fail')).not.toBeInTheDocument();
+  });
+
+  it('has a Show backlog button beside that, which is the same setting as the tick box', async () => {
+    await renderBoard(backlogOnly());
+    await userEvent.click(within(lane(URGENT)).getByRole('button', { name: 'Show backlog' }));
+    expect(stored().showBacklog).toBe(true);
+    expect(screen.getByRole('checkbox', { name: 'Show backlog' })).toBeChecked();
+    expect(keysIn(within(lane(URGENT)).getByRole('list', { name: `Backlog: ${URGENT}` }))).toEqual([
+      'CLAIM-80',
+      'CLAIM-81',
+    ]);
+    expect(within(lane(URGENT)).getByText('2 defects: 2 in backlog')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Show backlog' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/in backlog, not shown/)).not.toBeInTheDocument();
+  });
+
+  it('says in the opening line when an urgent defect is hidden in backlog, and not when only others are', async () => {
+    const first = await renderBoard(backlogOnly());
+    expect(
+      screen.getByText(
+        /^3 defects, 2 urgent\. 2 urgent defects are in backlog, not shown\. 6 slices in flight\./,
+      ),
+    ).toBeVisible();
+    first.unmount();
+    forgetEverything();
+    const second = await renderBoard(withDefects([defect('CLAIM-80', 'backlog', { urgent: true })]));
+    expect(
+      screen.getByText(/^1 defect, 1 urgent\. 1 urgent defect is in backlog, not shown\./),
+    ).toBeVisible();
+    second.unmount();
+    forgetEverything();
+    await renderBoard(withDefects([defect('CLAIM-82', 'backlog')]));
+    expect(screen.getByText(/^1 defect, 0 urgent\. 6 slices in flight\./)).toBeVisible();
+  });
+
+  it('with no slices at all, never says "Nothing here" while defects exist, in any view', async () => {
+    for (const view of [{}, { cards: 'slices' }, { cards: 'slices', groupByFeature: true }]) {
+      localStorage.clear();
+      forgetEverything();
+      remember(view);
+      const rendered = await renderBoard({ ...backlogOnly(), cards: [] });
+      expect(screen.queryByText('Nothing here')).not.toBeInTheDocument();
+      expect(screen.queryByText('No slices in flight')).not.toBeInTheDocument();
+      expect(screen.getAllByText(/2 in backlog, not shown/).length).toBeGreaterThan(0);
+      rendered.unmount();
+    }
+  });
+
+  it('in plain columns and on a phone, where there are no rows, says above the columns what is in backlog and offers to show it', async () => {
+    remember({ cards: 'slices' });
+    const wide = await renderBoard(backlogOnly());
+    const said = screen.getByText('Urgent defects: 2 in backlog, not shown').closest('p') as HTMLElement;
+    expect(screen.getByText('Other defects: 1 in backlog, not shown')).toBeVisible();
+    await userEvent.click(within(said).getByRole('button', { name: 'Show backlog' }));
+    expect(keysIn(screen.getByRole('region', { name: 'Backlog' })).slice(0, 3)).toEqual([
+      'CLAIM-80',
+      'CLAIM-81',
+      'CLAIM-82',
+    ]);
+    expect(screen.queryByText(/in backlog, not shown/)).not.toBeInTheDocument();
+    wide.unmount();
+    localStorage.clear();
+    forgetEverything();
+    narrow(true);
+    await renderBoard(backlogOnly());
+    expect(screen.getByText('Urgent defects: 2 in backlog, not shown')).toBeVisible();
+  });
+
+  it('under a filter, says a match that is hidden in backlog and does not drop its row', async () => {
+    await renderBoard(backlogOnly());
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'payments');
+    expect(laneNames()).toEqual([URGENT]);
+    expect(within(lane(URGENT)).getByText('1 of 2 defects matches the filter')).toBeVisible();
+    expect(within(lane(URGENT)).getByText('1 in backlog, not shown')).toBeVisible();
+  });
+
+  it('says how many defects are past this board, from the server’s count', async () => {
+    const first = await renderBoard({ ...withDefects(), defectsPastBoard: 2 });
+    expect(
+      screen.getByText(
+        /^5 defects, 2 urgent\. 2 defects are past this board, with the release owner\. 6 slices in flight\./,
+      ),
+    ).toBeVisible();
+    first.unmount();
+    forgetEverything();
+    const second = await renderBoard({ ...boardColumns(), defectsPastBoard: 1 });
+    expect(
+      screen.getByText(/^1 defect is past this board, with the release owner\. 6 slices in flight\./),
+    ).toBeVisible();
+    second.unmount();
+    forgetEverything();
+    // Nothing on the board at all: the page that says so still says where the defects are.
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/board/columns')
+        ? jsonResponse(200, { ...boardColumns(), cards: [], defectsPastBoard: 3 })
+        : jsonResponse(200, { teams: [], defaultTeam: null }),
+    );
+    render(
+      <MemoryRouter>
+        <ColumnBoardPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('No slices in flight')).toBeVisible();
+    expect(screen.getByText('3 defects are past this board, with the release owner.')).toBeVisible();
+  });
+});
+
+describe('the Team board: defects with no team and a team’s limits', () => {
+  const head = (name: string) =>
+    screen.getByRole('heading', { level: 2, name }).closest('.board-column-head') as HTMLElement;
+
+  it('says in the column heading the defects with no team that are shown and not counted', async () => {
+    const board = withDefects();
+    await renderBoard({
+      ...board,
+      columns: board.columns.map((column) =>
+        // One team's board: of the two defects in ready, the one with no team is not in the count.
+        column.stage === 'ready' ? { ...column, count: 3, defects: 1, defectsNotCounted: 1 } : column,
+      ),
+    });
+    expect(head('Ready')).toHaveTextContent(
+      '2 defects (1 with no team, not counted), 1 task listed, 1 not listed, 1 slice with no tasks · 3 of 6 tasks and defects',
+    );
+    expect(head('In build')).not.toHaveTextContent('not counted');
+    expect(
+      screen.getByText(
+        /A defect with no team is shown to every team and is not counted against one team’s limits\./,
+      ),
+    ).toBeVisible();
+  });
+
+  it('with every defect at a stage uncounted, does not say the count takes defects in', async () => {
+    const board = withDefects([defect('CLAIM-71', 'ready', { owningTeam: null })]);
+    await renderBoard({
+      ...board,
+      columns: board.columns.map((column) =>
+        column.stage === 'ready' ? { ...column, count: 2, defects: 0, defectsNotCounted: 1 } : column,
+      ),
+    });
+    expect(head('Ready')).toHaveTextContent(
+      /1 defect \(1 with no team, not counted\), .* · 2 of 6 tasks(?! and defects)/,
+    );
+  });
+
+  it('says so when the server counted more defects at a stage than it listed', async () => {
+    const board = withDefects();
+    await renderBoard({
+      ...board,
+      columns: board.columns.map((column) =>
+        column.stage === 'ready' ? { ...column, count: 7, defects: 5 } : column,
+      ),
+    });
+    expect(head('Ready')).toHaveTextContent('2 defects listed, 3 not listed, 1 task listed');
+  });
+
+  it('where the tracker knows no teams, calls no defect unrouted', async () => {
+    await renderBoard({ ...withDefects(), teamsKnown: false });
+    expect(screen.queryByText(/No team/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/with no team/)).not.toBeInTheDocument();
+    expect(within(lane(OTHER)).getByText('3 defects: 1 ready, 1 ready for release')).toBeVisible();
+  });
+});
+
+describe('the Team board: small things about defects', () => {
+  it('gives a priority name its whole text as a title, for when the card cuts it', async () => {
+    const long = `Sev 1 ${'very '.repeat(12)}urgent`;
+    await renderBoard(
+      withDefects([
+        defect('CLAIM-70', 'ready', { priority: long }),
+        defect('CLAIM-71', 'ready', { priority: null }),
+      ]),
+    );
+    expect(screen.getByText(`Priority: ${long}`)).toHaveAttribute('title', `Priority: ${long}`);
+    expect(screen.getByText('No priority')).not.toHaveAttribute('title');
+  });
+
+  it('says to reload when the answer holds something this page does not know, such as a new kind of problem', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/board/columns')
+        ? jsonResponse(200, {
+            ...withDefects(),
+            problems: [{ code: 'a_code_from_a_newer_server', message: 'Something new.' }],
+          })
+        : jsonResponse(200, { teams: [], defaultTeam: null }),
+    );
+    render(
+      <MemoryRouter>
+        <ColumnBoardPage />
+      </MemoryRouter>,
+    );
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      'The page and the server are different versions: rebuild, restart and reload',
+    );
+    expect(within(alert).getByRole('button', { name: 'Retry' })).toBeVisible();
+    expect(screen.queryByRole('heading', { level: 2, name: 'In build' })).not.toBeInTheDocument();
   });
 });

@@ -40,6 +40,7 @@ export function teamColumns(columns: readonly BoardColumn[], showBacklog: boolea
         stage,
         count: 0,
         defects: 0,
+        defectsNotCounted: 0,
         limit: null,
         state: 'under',
       },
