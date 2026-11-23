@@ -853,3 +853,8 @@ td .blockers {
 td.key {
   white-space: nowrap;
 }
+
+/* The place a running draft is announced: there all the time, and taking no room while it says nothing. */
+.decision [role="status"]:empty {
+  margin: 0;
+}
