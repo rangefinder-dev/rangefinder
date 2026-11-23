@@ -36,6 +36,29 @@ function Blockers({ blockers, label, lead }: { blockers: Blocker[]; label: strin
   );
 }
 
+/**
+ * Says that the tracker holds this slice as several stories. Only that: the page reads nothing else
+ * into it. A story's address is the one its task carries, so a key with no task is plain text.
+ */
+function GroupedFrom({ from, tasks }: { from: string[]; tasks: SliceDetailResponse['tasks'] }) {
+  const urls = new Map(tasks.map((task) => [task.key, task.url]));
+  const one = from.length === 1;
+  return (
+    <p className="muted">
+      Shown as one slice by Rangefinder from {from.length} {one ? 'story' : 'stories'} (
+      {from.map((key, i) => (
+        <span key={key}>
+          {i > 0 && ', '}
+          <TrackerLink url={urls.get(key) ?? null} name={key}>
+            {key}
+          </TrackerLink>
+        </span>
+      ))}
+      ). In the tracker {one ? 'it is a story of its own' : 'they are separate stories'}.
+    </p>
+  );
+}
+
 function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
   return (
     <article>
@@ -47,6 +70,7 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
           </TrackerLink>
         </span>
       </h1>
+      {slice.grouped && <GroupedFrom from={slice.grouped.from} tasks={tasks} />}
 
       <dl className="facts">
         <div>

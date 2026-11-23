@@ -71,6 +71,53 @@ describe('SlicePage', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
+  describe('a slice shown from several stories', () => {
+    const browse = (key: string) => `https://example.atlassian.net/browse/${key}`;
+    const member = (key: string, url: string | null) => ({ ...sliceDetail.tasks[0], key, url });
+
+    it('says so in one sentence, each story linking out where its address is known', async () => {
+      mockFetch(
+        jsonResponse(200, {
+          ...sliceDetail,
+          slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7', 'CLAIM-9'] } },
+          tasks: [member('CLAIM-1', browse('CLAIM-1')), member('CLAIM-7', null), sliceDetail.tasks[1]],
+        }),
+      );
+      renderPage();
+      await screen.findByRole('heading', { level: 1, name: /^Claim for one item/ });
+
+      const said = screen.getByText(/^Shown as one slice by Rangefinder/);
+      expect(said).toHaveTextContent(
+        'Shown as one slice by Rangefinder from 3 stories (CLAIM-1, CLAIM-7, CLAIM-9). In the tracker they are separate stories.',
+      );
+      const links = within(said).getAllByRole('link');
+      expect(links).toHaveLength(1);
+      expect(links[0]).toHaveAttribute('href', browse('CLAIM-1'));
+      expect(links[0]).toHaveAccessibleName('CLAIM-1 in the tracker (opens in a new tab)');
+      expect(links[0]).toHaveAttribute('rel', 'noreferrer noopener');
+    });
+
+    it('counts one story as one story', async () => {
+      mockFetch(
+        jsonResponse(200, {
+          ...sliceDetail,
+          slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1'] } },
+        }),
+      );
+      renderPage();
+      expect(await screen.findByText(/^Shown as one slice by Rangefinder/)).toHaveTextContent(
+        'Shown as one slice by Rangefinder from 1 story (CLAIM-1). In the tracker it is a story of its own.',
+      );
+    });
+
+    it('says nothing for a slice that is one ticket', async () => {
+      mockFetch(jsonResponse(200, sliceDetail));
+      renderPage();
+      await screen.findByRole('heading', { level: 1, name: /^Claim for one item/ });
+      expect(screen.queryByText(/Shown as one slice/)).not.toBeInTheDocument();
+    });
+  });
+
   describe('links out to the tracker', () => {
     const browse = (key: string) => `https://example.atlassian.net/browse/${key}`;
     const linked = {

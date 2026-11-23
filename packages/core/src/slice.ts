@@ -127,6 +127,9 @@ export const IntentBlocksSchema = z
     message: 'the intent blocks hold too much text',
   });
 
+/** The most stories one slice may be shown from. */
+export const MAX_GROUPED_FROM = 50;
+
 /** One version of a feature that could be released on its own. The unit of intent, commitment and release. */
 export const SliceSchema = z.object({
   key: z.string().min(1),
@@ -148,6 +151,15 @@ export const SliceSchema = z.object({
   blockers: z.array(BlockerSchema).max(MAX_BLOCKERS).default([]),
   /** The slice's ticket in the tracker. */
   url: UrlField,
+  /**
+   * Set when the tracker holds this slice as several stories and an adapter shows them as one: the
+   * keys of those stories. It is there so a page can say so, and for nothing else: no rule, gate or
+   * count may read meaning into it.
+   */
+  grouped: z
+    .object({ from: z.array(z.string().min(1).max(100)).min(1).max(MAX_GROUPED_FROM) })
+    .nullable()
+    .default(null),
 });
 export type Slice = z.infer<typeof SliceSchema>;
 

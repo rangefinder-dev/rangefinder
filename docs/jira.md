@@ -13,23 +13,24 @@ Rangefinder reads one Jira Cloud project as features, slices and tasks. It never
 
 Copy `config/example.jira.yaml` and change it. It lives outside this repository, with your other settings.
 
-| Setting                                           | Meaning                                                                                                                |
-| :------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------- |
-| `tracker.baseUrl`                                 | The site address. Must be https, with no path.                                                                         |
-| `tracker.projectKey`                              | The project to read.                                                                                                   |
-| `tracker.auth.emailEnv`, `tracker.auth.tokenEnv`  | The **names** of the environment variables holding the account's email and API token. The values never go in the file. |
-| `tracker.issueTypes`                              | Which issue types are a feature, a slice and a task. Default: Epic, Story, Sub-task.                                   |
-| `tracker.statusMap`                               | Each Jira status name and the stage it means. Letter case is ignored.                                                  |
-| `tracker.ignoreStatuses`                          | Statuses whose tickets are left out altogether, such as a bin. Optional. See "Statuses that are not stages".           |
-| `tracker.blockedStatuses`, `tracker.blockedStage` | Statuses that mean "blocked", and the stage their tickets are shown in (default `in-build`). Optional. Same section.   |
-| `tracker.owningTeamField`                         | The field id of the team field, such as `customfield_10001`. Leave it out for no team filter.                          |
-| `tracker.blockedByLinkName`                       | The name of the link that means "blocked", as shown on the blocked issue. Default `is blocked by`. See "Blockers".     |
-| `tracker.flaggedField`                            | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                     |
-| `tracker.repoLabelPrefix`                         | A task's repo is read from a label such as `repo:org/name`.                                                            |
-| `tracker.maxSlices`                               | The most slices listed. Default 500.                                                                                   |
-| `tracker.scope`                                   | Which slices are listed at all: a JQL clause, a label, a list of features. Optional. See "Which tickets are listed".   |
-| `tracker.writes.enabled`                          | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                           |
-| `defaultTeam` (top level)                         | The team shown until a person chooses another. Exact match against the team field.                                     |
+| Setting                                           | Meaning                                                                                                                              |
+| :------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------- |
+| `tracker.baseUrl`                                 | The site address. Must be https, with no path.                                                                                       |
+| `tracker.projectKey`                              | The project to read.                                                                                                                 |
+| `tracker.auth.emailEnv`, `tracker.auth.tokenEnv`  | The **names** of the environment variables holding the account's email and API token. The values never go in the file.               |
+| `tracker.issueTypes`                              | Which issue types are a feature, a slice and a task. Default: Epic, Story, Sub-task.                                                 |
+| `tracker.statusMap`                               | Each Jira status name and the stage it means. Letter case is ignored.                                                                |
+| `tracker.ignoreStatuses`                          | Statuses whose tickets are left out altogether, such as a bin. Optional. See "Statuses that are not stages".                         |
+| `tracker.blockedStatuses`, `tracker.blockedStage` | Statuses that mean "blocked", and the stage their tickets are shown in (default `in-build`). Optional. Same section.                 |
+| `tracker.owningTeamField`                         | The field id of the team field, such as `customfield_10001`. Leave it out for no team filter.                                        |
+| `tracker.blockedByLinkName`                       | The name of the link that means "blocked", as shown on the blocked issue. Default `is blocked by`. See "Blockers".                   |
+| `tracker.flaggedField`                            | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                                   |
+| `tracker.repoLabelPrefix`                         | A task's repo is read from a label such as `repo:org/name`.                                                                          |
+| `tracker.maxSlices`                               | The most slices listed. Default 500.                                                                                                 |
+| `tracker.scope`                                   | Which slices are listed at all: a JQL clause, a label, a list of features. Optional. See "Which tickets are listed".                 |
+| `tracker.platformStories`                         | For a project with one story per platform for the same work: shows them as one slice. Optional. See "Stories that are really tasks". |
+| `tracker.writes.enabled`                          | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                                         |
+| `defaultTeam` (top level)                         | The team shown until a person chooses another. Exact match against the team field.                                                   |
 
 The stages are the book's: `backlog`, `ready`, `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `released`. Map "ready for release" to `ready-for-release`, not to `released`: it is done for the team, and the wait for a release should not count against them.
 
@@ -81,9 +82,86 @@ What to know:
 
 - **The clause is yours, not a user's.** It is read from the config file only. Rangefinder still refuses a clause that could escape its parentheses: one with `ORDER BY` (Rangefinder adds its own ordering), with a parenthesis or a quote that is not closed, or spread over more than one line. The config is refused at start-up, naming `tracker.scope.jql`.
 - **If Jira rejects the clause** (a function it does not know, a field name that is wrong), the list cannot be read at all. `rangefinder slices` and the server's log say `Jira answered 400`, with Jira's explanation, and name `tracker.scope.jql` as the likely cause. Run `rangefinder slices` after changing the clause.
-- **The scope applies to the list of slices,** and so to everything built on it: the Slices page, the board, the teams menu, the board summary. It does **not** apply to one slice opened by its key: a link to a ticket outside the scope still opens, with its tasks. Tasks are never filtered by the scope.
+- **The scope applies to the list of slices,** and so to everything built on it: the Slices page, the board, the teams menu, the board summary. It does **not** apply to one slice opened by its key: a link to a ticket outside the scope still opens, with its tasks. Tasks are never filtered by the scope. (With `tracker.platformStories`, a story outside the scope is never put together with others, and the scope decides which story a slice is known by: see "Stories that are really tasks".)
 - **It is applied before `maxSlices`.** A scope that fits your team is the better cure for "Only the 500 most recently updated slices are shown" than a higher limit.
 - The web app has its own, per-person controls for what is left (hide stale slices, filter, group): see the [guide](guide.md). The scope is for what nobody on the team should have to look at.
+
+## Stories that are really tasks
+
+Some projects hold one story per platform for the same piece of work, told apart by a prefix on the title: `[And] - Verification status polling` and `[iOS] Verification status polling`. In Rangefinder's terms those are two tasks of one slice, not two slices, and read as they stand every one of them is a slice with "No tasks yet". `tracker.platformStories` shows them as what they are, **in Rangefinder only**. Nothing in Jira is changed: no ticket is moved, linked, renamed or re-typed. Remove the setting and every story is a slice again.
+
+```yaml
+tracker:
+  platformStories:
+    platforms:
+      ios:
+        prefixes: ["[iOS]", "(iOS)", "iOS -"]
+        repo: your-org/ios-app # optional
+      android:
+        prefixes: ["[And]", "(And)", "AND -", "And -"]
+        repo: your-org/android-app
+```
+
+Between 1 and 10 platforms, each with 1 to 10 prefixes of up to 30 characters. A platform's name is a short plain word; it is only used in what Rangefinder reports. A prefix may be listed under one platform only. `repo` is `owner/name`.
+
+**It cannot be used with `tracker.writes.enabled: true`.** The config is refused at start-up, naming both settings. Slices shown from several stories are read-only for now: a note, an approved plan and its sub-tasks are kept on one story, the story a slice is kept on can change (see "The lead can change"), and the sub-tasks of a plan would be created a second time under the new one.
+
+**Which stories match.** A story (the slice issue type) whose title starts with one of the prefixes. The longest prefix that fits wins. What is ignored when comparing:
+
+- letter case, and any spaces or invisible characters (a zero-width space, a byte order mark) before the prefix;
+- the amount of white space where the prefix has some, down to none before punctuation: `iOS -` also reads `iOS- X` and `iOS  - X`, but `Apple TV -` does not read `AppleTV - X`;
+- which dash ends the prefix: a prefix that ends in a hyphen also reads an en dash, an em dash or a colon in its place (`iOS -` reads `iOS – X` and `iOS: X`).
+
+Any spaces, hyphens, dashes and colons after the prefix are dropped, and what is left is the title proper. Stories whose titles proper are the same, ignoring letter case and the amount of white space, are one slice. A title with nothing after its prefix does not match. Characters are otherwise compared as written, so `［iOS］` in full-width brackets is not `[iOS]`.
+
+A prefix that ends in a letter or a digit has to end where the word does: after it must come white space, a hyphen, a dash, a colon, `|`, `/` or `.` (all of which are then dropped). So `And` reads `And - Login` and `And: Login`, and does not read "Android login" or "Andrew to review". **It still reads every title that begins with that word**: with the prefix `And`, a story called "And then retry the upload" is taken for an Android story titled "then retry the upload". Prefer prefixes that end in their punctuation (`[And]`, `And -`), which no ordinary title begins with.
+
+**Two things the title cannot tell.**
+
+- **A title used again is the same slice.** Stories are put together by title alone, whenever they were raised. A general title used over the years ("Bug fixes", "Release prep") makes one slice of every story that ever carried it, with the oldest as its lead. Where two of them are for the same platform it is reported (see "What it reports"); otherwise nothing tells it apart from one piece of work. Bound it with `tracker.scope`, or give such stories titles that say what they are.
+- **Titles that are nearly the same are different slices.** "Sign-in: retry" and "Sign in retry" are not put together: guessing would join work that is not the same. Each such pair is reported, so that the titles can be made the same in Jira.
+
+**What is shown.**
+
+- **The slice's key** is that of the story with the lowest issue number among those read, the lead, whatever status it is in (other than an ignored one). Its **title** is the lead's title without the prefix, and its link opens the lead. Its **intent and examples** are read from the lead's description, so that is where to write them.
+- **Its tasks** are each of the stories, under the story's own key and full title, at the stage its status maps to, plus the real sub-tasks of any of them. A story's repo is its platform's `repo` unless the story carries a repo label of its own; a sub-task without a repo label gets the `repo` of the platform its parent story belongs to.
+- **Its stage** is the least advanced among its stories: the work is not done until every platform is. A story in a blocked status counts at `blockedStage` and is shown as blocked, as any ticket is. A story in an ignored status is left out altogether.
+- **A story in a status that is not mapped** is still one of the slice's stories: it is named on the slice's page, it still leads if its number is the lowest, and the slice is never treated as done while it is there. It is not shown as a task, its sub-tasks are not read, and it is reported, both as a hidden task and by key. If every other story of the slice is released, the slice is shown at `ready-for-release`, one stage short, because whether the work is done is not known. If none of a slice's stories is in a mapped status there is no slice to show, exactly as for any story in an unmapped status.
+- **Its feature** is the Epic most of its stories sit under; on a tie, the lead's. **Its owning team** is the lead's, but it is **listed for every team that owns one of its stories**, and each of those teams is offered in the teams menu. **Last updated** is the latest among its stories. **Blockers** are those of all its stories together, at most 20.
+- **A matching story with no sibling** is shown the same way: a slice with one task, so that its repo is known. A story that matches no prefix is a slice exactly as before.
+- The slice's page says "Shown as one slice by Rangefinder from 2 stories (CLAIM-12, CLAIM-13). In the tracker they are separate stories."
+- **Opening any of the stories by its key** opens the slice, under the lead's key and made of the same stories as in the list.
+- **At most 50 stories** are shown as one slice, the 50 with the lowest numbers. Stories past the 50th are not tasks and their sub-tasks are not read, though they still count towards the slice's stage and whether it is done.
+
+**The lead can change.** The slice is known by its lead's key, and Rangefinder's own records about a slice (a note, an approved plan, the gate log) are kept under that key. When another story becomes the lead, the slice appears under a new key and those records appear to be missing; they are still where they were, and are found again if the old lead comes back. The lead changes when:
+
+- the lead story moves to a status in `ignoreStatuses`;
+- the lead story leaves `tracker.scope` (it loses the label, moves to another Epic, or stops satisfying the clause);
+- the lead story's title is edited so that it no longer matches its siblings;
+- a story with a lower number comes into the scope, or is given the same title;
+- there are more stories than are read (see below) and the lead is among the oldest.
+
+**A rolling scope does this by itself.** With `updated >= -180d`, or a scope of open sprints, a story that was finished first stops being read some time after nobody touches it, while its sibling is still in flight. If it was the lead, the slice changes key, and the slice loses a story that was released. Keep finished siblings in scope for longer than any piece of work takes: scope by something that does not move once a story is in (a label, a list of features, `created >= "2026-01-01"`), or add a long window to the rolling clause (`sprint in openSprints() OR updated >= -365d`).
+
+**What it reports.** Each is shown with the problems on the list, the board and the slice's own page:
+
+- Stories of one slice under different Epics, or one with none: "CLAIM-12 and CLAIM-13 are one slice here but sit under different features (CLAIM-101 and CLAIM-102). It is shown under CLAIM-101."
+- Stories of one slice with different owning teams.
+- Two stories for the same platform with the same title. Both are shown as tasks.
+- A story of a slice in a status that is not mapped, by key and status.
+- More than 50 stories with the same title.
+- Two slices whose titles differ only in punctuation, in where the spaces are, or in how a character is written (a full-width letter): "CLAIM-12 and CLAIM-31 have nearly the same title and are shown separately." One of the two may already be released. Up to 10 pairs are named and the rest counted.
+- More stories than are read, or stories that could not be read in time (see below).
+
+**It reads more tickets.** With the setting off, Jira leaves released stories out of the list. With it on they have to be read, because a slice is in flight until every one of its stories is released, and that cannot be seen without them. So the stories in scope are read whole, released ones included, then put together, and then the slices whose stories are all released are dropped. `maxSlices` still means slices: it is applied after that.
+
+- **One reading serves everything.** The list of slices, one slice's page, its tasks and the teams menu are all made from the same reading of the stories, so they cannot disagree about which stories are one slice. The reading is kept for 10 seconds: a board costs one reading, and a change in Jira can take that long to show.
+- **The reading is light.** It asks only for each story's title, status, type, parent, team and time of last update. Descriptions, links and labels are then read by key, 100 stories at a time, and only for the stories that are shown.
+- **At most 10,000 stories are read, the ones with the highest numbers.** If the project holds more in scope, the oldest are not read: older slices are missing, a slice may lack its oldest stories, and its lead may not be its true lead. This is reported on the list and with the tasks ("Only the 10000 stories with the highest issue numbers were read"). Bound the read with `tracker.scope`, minding what is said above about rolling scopes.
+- **If Jira takes too long to list the stories** (more than four times `timeoutMs`), nothing is put together: every story is shown as a slice of its own, as with the setting off, and a problem says so. Jira is not asked again for 10 seconds.
+- **If the stories cannot be listed at all**, the list fails as it does for any slice when Jira is down. One slice opened by its key is still shown, as the single story it is with the setting off, and its tasks say that the stories could not be listed.
+- **A story outside `tracker.scope`** is never part of a slice shown from several stories. Opened by its key it is shown exactly as with the setting off: one story, under its own key and full title.
+- Opening a slice costs more than the one request it cost: the story, then the reading of the stories unless one is being kept (a request for every 100 stories in scope), then one for the details of its stories by key. A story whose title names no platform costs one, as before.
 
 ## Check it
 

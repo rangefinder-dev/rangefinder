@@ -31,6 +31,7 @@ export const sliceSummary: SliceSummary = {
   updatedAt: '2026-11-22T00:00:00.000Z',
   blockers: [],
   url: null,
+  grouped: null,
   progress: { total: 4, teamDone: 1 },
   feature: { key: 'CLAIM', title: 'Make a claim', url: null },
 };
@@ -56,6 +57,7 @@ export const sliceDetail: SliceDetailResponse = {
     updatedAt: '2026-11-22T00:00:00.000Z',
     blockers: [],
     url: null,
+    grouped: null,
   },
   feature: { key: 'CLAIM', title: 'Make a claim', url: null },
   tasks: [

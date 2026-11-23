@@ -13,7 +13,7 @@ test('keys sort by their number, not as text', () => {
 import type { Deps } from '@rangefinder-dev/compose';
 import type { Slice } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
-import { listSliceSummaries } from './slices.js';
+import { listSliceSummaries, listTeams } from './slices.js';
 
 const slice = (n: number): Slice => ({
   key: `S-${n}`,
@@ -77,4 +77,20 @@ test("the list leaves the formatted intent to the slice's own page", async () =>
     tracker: { ...base.tracker, listSlices: async () => ({ slices: [big], problems: [] }) } as never,
   });
   expect(response.slices[0]?.intentBlocks).toEqual([]);
+});
+
+test('the teams offered are the tracker’s own list when it has one, and the slices’ owners when it has not', async () => {
+  const given = deps(async () => null);
+  const owned = { ...slice(1), owningTeam: 'claims' };
+  const plain = { ...given.tracker, listSlices: async () => ({ slices: [owned, slice(2)], problems: [] }) };
+  expect(await listTeams({ config: given.config, tracker: plain })).toEqual({
+    teams: ['claims'],
+    defaultTeam: null,
+  });
+  // A tracker that shows several tickets as one slice knows teams the slices' owners do not show.
+  const knowing = { ...plain, listTeams: async () => ['sales', 'claims', 'sales', ''] };
+  expect(await listTeams({ config: given.config, tracker: knowing })).toEqual({
+    teams: ['claims', 'sales'],
+    defaultTeam: null,
+  });
 });

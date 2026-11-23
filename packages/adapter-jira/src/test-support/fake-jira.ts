@@ -194,7 +194,8 @@ function runJql(
   scopeClauses: Record<string, (issue: JiraIssue) => boolean> = {},
 ): JiraIssue[] {
   const byUpdated = / ORDER BY updated DESC, key ASC$/.test(jql);
-  let rest = jql.replace(/\s+ORDER BY (?:updated DESC, )?key ASC$/, '');
+  const descending = / ORDER BY key DESC$/.test(jql);
+  let rest = jql.replace(/\s+ORDER BY (?:(?:updated DESC, )?key ASC|key DESC)$/, '');
   if (rest === jql) throw new Error(`fake Jira: query has no known "ORDER BY": ${jql}`);
   const filters: Array<(i: JiraIssue) => boolean> = [];
   // A scope clause is the one condition that stands in parentheses of its own, and it comes last.
@@ -219,6 +220,10 @@ function runJql(
   const parentOf = (i: JiraIssue) => (i.fields.parent as { key: string } | undefined)?.key;
   take(/project = "([A-Z][A-Z0-9_]*)"/, (m) => (i) => i.key.startsWith(`${m[1]}-`));
   take(/issuetype = ("(?:[^"\\]|\\.)*")/, (m) => (i) => typeOf(i) === quoted(m[1] ?? '')[0]);
+  take(/key IN \(([^)]*)\)/, (m) => {
+    const keys = quoted(m[1] ?? '');
+    return (i) => keys.includes(i.key);
+  });
   take(/status NOT IN \(([^)]*)\)/, (m) => {
     const excluded = quoted(m[1] ?? '').map((s) => s.toLowerCase());
     return (i) => !excluded.includes(statusOf(i).toLowerCase());
@@ -248,6 +253,7 @@ function runJql(
     .filter((i) => filters.every((f) => f(i)))
     .sort((a, b) => {
       const byKey = a.key.localeCompare(b.key, 'en', { numeric: true });
+      if (descending) return -byKey;
       if (!byUpdated) return byKey;
       const when = (i: JiraIssue) =>
         Date.parse(String(i.fields.updated ?? '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) || 0;

@@ -4,9 +4,15 @@ import {
   isLinkUrl,
   MAX_BLOCKER_TITLE,
   MAX_BLOCKERS,
+  MAX_GROUPED_FROM,
   MAX_PROBLEM_SLICE_KEYS,
+  nearMissKey,
+  type PlatformPrefixes,
+  type PlatformTitle,
+  platformTitle,
   type Slice,
   type Stage,
+  stageIndex,
   type Task,
   type TrackerProblem,
 } from '@rangefinder-dev/core';
@@ -26,6 +32,7 @@ import { splitDescription } from './examples.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { accountOf, findOwnNote, readNote } from './notes.js';
+import { listed, sharedFeature } from './platform-stories.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
 const KEY = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/;
@@ -45,12 +52,67 @@ const MAX_LINKS = 200;
 /** A key from another project is shown but never fetched, so it only has to look like a key. */
 const ANY_KEY = /^[A-Za-z][A-Za-z0-9_]{0,49}-\d{1,12}$/;
 const FLAGGED = 'Flagged in Jira';
+/**
+ * How long one reading of the stories is kept. Long enough that a page made of several calls (the
+ * slices, their tasks, the teams) is made from one reading; short enough that nobody waits for a change.
+ */
+const SCAN_KEPT_MS = 10_000;
+const KEYS_PER_QUERY = 100;
+/** How many pairs of slices with nearly the same title are named in one answer; the rest are counted. */
+const MAX_NEAR_MISSES = 10;
+const MAX_TEAM_NAME = 100;
+const MAX_STATUS_NAME = 100;
 
 const IssueSchema = z.object({
   key: z.string().min(1),
   fields: z.record(z.string(), z.unknown()).default({}),
 });
 type Issue = z.infer<typeof IssueSchema>;
+
+/** A story that is one platform's share of a slice. */
+interface Member extends PlatformTitle {
+  issue: Issue;
+  /** Null in a status that is not mapped: still one of the group, but not shown as a task. */
+  stage: Stage | null;
+}
+/** The stories shown as one slice. */
+interface Group {
+  /** Every story of the group that was read, lowest issue number first: the first is the lead. */
+  all: [Member, ...Member[]];
+  /** The stories the slice is shown from: the first of `all`, up to the most a slice may hold. */
+  members: Member[];
+  /** The least advanced stage among the stories that have one. Null when none has: there is then no slice. */
+  stage: Stage | null;
+  /** The stories in a status that is not mapped. While there is one, the group is not done. */
+  hidden: Member[];
+  problems: TrackerProblem[];
+}
+/** One reading of the stories: what every answer about platform stories is made from. */
+interface Scan {
+  /** Jira took too long, so nothing is known about groups: every story is then shown as it is with the setting off. */
+  degraded: boolean;
+  /** The reading stopped at its limit: the stories with the lowest numbers were not read. */
+  cut: boolean;
+  groups: Group[];
+  /** Stories whose titles name no platform: slices as they always were. */
+  plain: Issue[];
+  /** The group of every story that is in one, by the story's key. */
+  groupOf: Map<string, Group>;
+  /** Pairs of groups whose titles differ only in punctuation, spacing or the form of a character. */
+  nearMisses: Array<[Group, Group]>;
+}
+/** One line of the list of slices before it is cut and filled in: a group, or a story on its own. */
+interface Entry {
+  key: string;
+  updated: number;
+  group: Group | null;
+  issue: Issue;
+}
+/** Where the sub-tasks of one story go: the slice they are shown under, and the repo they fall back to. */
+interface Route {
+  sliceKey: string;
+  repo: string | null;
+}
 const SearchPageSchema = z.object({
   issues: z.array(IssueSchema).max(MAX_PAGE),
   nextPageToken: z.string().min(1).optional(),
@@ -59,6 +121,8 @@ const SearchPageSchema = z.object({
 
 export interface JiraTrackerOptions {
   fetch?: typeof fetch;
+  /** The time in milliseconds, for tests that must not wait. Default: the clock. */
+  now?: () => number;
 }
 
 /**
@@ -68,24 +132,35 @@ export interface JiraTrackerOptions {
 export class JiraTracker implements Tracker {
   readonly #config: JiraTrackerConfig;
   readonly #fetch: typeof fetch;
+  readonly #now: () => number;
   readonly #authorization: string;
   readonly #stages: Map<string, Stage>;
   /** In lower case: Jira compares status names without regard to letter case. */
   readonly #ignored: Set<string>;
   readonly #blocked: Set<string>;
+  /** Null when stories are not regrouped: every story is then a slice, exactly as before. */
+  readonly #platforms: PlatformPrefixes[] | null;
+  readonly #platformRepos: Map<string, string | null>;
 
   constructor(config: JiraTrackerConfig, credentials: JiraCredentials, options: JiraTrackerOptions = {}) {
     this.#config = config;
     this.#fetch = options.fetch ?? fetch;
+    this.#now = options.now ?? Date.now;
     this.#authorization = `Basic ${Buffer.from(`${credentials.email}:${credentials.token}`).toString('base64')}`;
     this.#stages = new Map(
       Object.entries(config.statusMap).map(([name, stage]) => [name.toLowerCase(), stage]),
     );
     this.#ignored = new Set(config.ignoreStatuses.map((name) => name.toLowerCase()));
     this.#blocked = new Set(config.blockedStatuses.map((name) => name.toLowerCase()));
+    const platforms = config.platformStories ? Object.entries(config.platformStories.platforms) : null;
+    this.#platforms = platforms?.map(([platform, { prefixes }]) => ({ platform, prefixes })) ?? null;
+    this.#platformRepos = new Map(platforms?.map(([platform, { repo }]) => [platform, repo]));
   }
 
   async listSlices(query: SliceQuery): Promise<SliceList> {
+    // Null when the stories could not be read in time: the list is then read as with the setting off.
+    const grouped = this.#platforms ? await this.#listGroupedSlices(query) : null;
+    if (grouped) return grouped;
     const { projectKey, issueTypes, maxSlices } = this.#config;
     // Released work and ignored statuses are left out by Jira itself, so neither costs a page.
     const excluded = [
@@ -97,12 +172,7 @@ export class JiraTracker implements Tracker {
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
     if (excluded.length > 0) clauses.push(`status NOT IN (${excluded.join(', ')})`);
     const scope = this.#config.scope;
-    if (scope?.label !== undefined) clauses.push(`labels = ${jqlString(scope.label)}`);
-    if (scope?.features !== undefined)
-      clauses.push(`parent IN (${scope.features.map(jqlString).join(', ')})`);
-    // The operator's own condition goes last and inside parentheses, so an OR in it cannot widen
-    // the conditions before it. The config has already refused anything that could close them early.
-    if (scope?.jql !== undefined) clauses.push(`(${scope.jql})`);
+    clauses.push(...this.#scopeClauses());
     // Paged in key order, which no edit can disturb: ordered by last update, a slice edited between
     // two pages would jump ahead of the page already read and be missed altogether.
     const jql = `${clauses.join(' AND ')} ORDER BY key ASC`;
@@ -163,6 +233,7 @@ export class JiraTracker implements Tracker {
             : `Only the first ${MAX_SCAN} tickets by key were looked through: Jira has more, and any slices among the rest are not shown.`,
       });
     }
+    if (this.#platforms) problems.push(TOO_SLOW);
     slices.sort((a, b) => compareKeys(a.key, b.key));
     return { slices, problems };
   }
@@ -173,7 +244,36 @@ export class JiraTracker implements Tracker {
     // In an unmapped status it has no stage we can stand behind, so it is not shown as if it had one.
     // An ignored status is the same: the config says it is no stage, so there is none to give it.
     if (this.#isIgnored(issue)) return null;
+    if (this.#platforms && platformTitle(text(issue.fields.summary), this.#platforms)) {
+      // Which stories are one slice is only ever taken from the reading the list is made from, so
+      // the page and the list cannot disagree. A story that reading does not hold (outside the
+      // scope, or the reading failed) is shown as it is with the setting off.
+      const group = (await this.#scanOrNull())?.groupOf.get(issue.key);
+      if (group) {
+        const keys = group.members.map((member) => member.issue.key);
+        return this.#groupSlice(group, await this.#details(keys, true));
+      }
+    }
     return this.#toSlice(issue);
+  }
+
+  /**
+   * The owning teams of the slices in flight. With platform stories shown as one slice, a slice is
+   * every one of its stories' teams', so each of them is offered.
+   */
+  async listTeams(): Promise<string[]> {
+    const teams = new Set<string>();
+    const scan = this.#platforms ? await this.#scan() : null;
+    if (scan && !scan.degraded) {
+      for (const entry of this.#kept(this.#entries(scan, {}))) {
+        if (entry.group) for (const team of this.#teams(entry.group)) teams.add(team);
+        else if (this.#stage(entry.issue)) teams.add(this.#team(entry.issue) ?? '');
+      }
+    } else {
+      for (const slice of (await this.listSlices({})).slices) teams.add(slice.owningTeam ?? '');
+    }
+    teams.delete('');
+    return [...teams].sort((a, b) => a.localeCompare(b, 'en'));
   }
 
   async getFeature(key: string): Promise<Feature | null> {
@@ -187,7 +287,7 @@ export class JiraTracker implements Tracker {
   }
 
   async listTasksFor(sliceKeys: readonly string[]): Promise<TaskList> {
-    const parents = [...new Set(sliceKeys.flatMap((key) => this.#ownKey(key) ?? []))];
+    const asked = [...new Set(sliceKeys.flatMap((key) => this.#ownKey(key) ?? []))];
     const { projectKey, issueTypes } = this.#config;
     const ignored = this.#config.ignoreStatuses.map(jqlString);
     const notIgnored = ignored.length > 0 ? `AND status NOT IN (${ignored.join(', ')}) ` : '';
@@ -196,11 +296,18 @@ export class JiraTracker implements Tracker {
     /** The slices each unmapped status hid a task of, so that a caller can doubt those and no others. */
     const hiddenIn = new Map<string, Set<string>>();
     const seen = new Set<string>();
-    let cut = false;
+    const grouping: TrackerProblem[] = [];
+    // Whose sub-tasks are read, and the slice each is shown under: itself, unless stories are regrouped.
+    const routes = new Map<string, Route>();
+    for (const key of asked) routes.set(key, { sliceKey: key, repo: null });
+    if (this.#platforms) await this.#routeGrouped(asked, routes, tasks, hidden, hiddenIn, grouping);
+    const parents = [...routes.keys()];
+    let cut = tasks.length > MAX_TASKS;
+    if (cut) tasks.length = MAX_TASKS;
 
     for (let i = 0; i < parents.length && !cut; i += PARENTS_PER_QUERY) {
       const group = parents.slice(i, i + PARENTS_PER_QUERY);
-      const asked = new Set(group);
+      const wanted = new Set(group);
       const jql =
         `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(issueTypes.task)} ` +
         notIgnored +
@@ -208,11 +315,12 @@ export class JiraTracker implements Tracker {
       await this.#search(jql, this.#taskFields(), MAX_SCAN, (issue) => {
         if (seen.has(issue.key)) return true;
         seen.add(issue.key);
-        const sliceKey = text((issue.fields.parent as { key?: unknown } | undefined)?.key).toUpperCase();
+        const parent = text((issue.fields.parent as { key?: unknown } | undefined)?.key).toUpperCase();
         // Only tasks of the slices asked about: anything else is not ours to show here.
-        if (!asked.has(sliceKey)) return true;
+        const route = wanted.has(parent) ? routes.get(parent) : undefined;
+        if (!route) return true;
         if (this.#isIgnored(issue)) return true;
-        if (tasks.length + hidden.total === MAX_TASKS) {
+        if (tasks.length + hidden.total >= MAX_TASKS) {
           cut = true;
           return false;
         }
@@ -220,14 +328,14 @@ export class JiraTracker implements Tracker {
         if (!stage) {
           const status = statusName(issue);
           hidden.add(status);
-          hiddenIn.set(status, (hiddenIn.get(status) ?? new Set()).add(sliceKey));
+          hiddenIn.set(status, (hiddenIn.get(status) ?? new Set()).add(route.sliceKey));
         } else
           tasks.push({
             key: issue.key,
-            sliceKey,
+            sliceKey: route.sliceKey,
             title: text(issue.fields.summary),
             stage,
-            repo: this.#repo(issue),
+            repo: this.#repo(issue) ?? route.repo,
             blockers: this.#blockers(issue),
             url: this.#browseUrl(issue.key),
           });
@@ -235,14 +343,8 @@ export class JiraTracker implements Tracker {
       });
     }
 
-    const problems: TrackerProblem[] = [...hidden].map(([status, count]) => {
-      const sliceKeys = [...(hiddenIn.get(status) ?? [])].sort(compareKeys);
-      // Too many to name is left unnamed, which a reader must take to mean "any of them".
-      return {
-        ...unmapped(count, 'task', status),
-        ...(sliceKeys.length <= MAX_PROBLEM_SLICE_KEYS ? { sliceKeys } : {}),
-      };
-    });
+    const problems: TrackerProblem[] = unmappedTasks(hidden, hiddenIn);
+    problems.push(...grouping);
     if (cut) {
       problems.push({
         code: 'too_many_tasks',
@@ -250,6 +352,489 @@ export class JiraTracker implements Tracker {
       });
     }
     return { tasks, problems };
+  }
+
+  /**
+   * The list of slices when platform stories are shown as one, or null when the stories could not
+   * be read in time. Released stories are read too: a group cannot be seen whole without them, so
+   * Jira is asked for more than when the setting is off, and `tracker.scope` is what bounds it.
+   * Everything is decided here, after the read: which stories are one slice, which slices are done,
+   * which team's they are, and where the list is cut. Only then are the words and links of the
+   * stories that are shown read, a bounded number of keys at a time.
+   */
+  async #listGroupedSlices(query: SliceQuery): Promise<SliceList | null> {
+    const { maxSlices } = this.#config;
+    const scan = await this.#scan();
+    if (scan.degraded) return null;
+    const entries = this.#entries(scan, query);
+    const oldest = query.keep === 'oldest';
+    const kept = this.#kept(entries, oldest);
+
+    const withWords: string[] = [];
+    const withLinks: string[] = [];
+    for (const entry of kept) {
+      withWords.push(entry.key);
+      if (entry.group) for (const member of entry.group.members.slice(1)) withLinks.push(member.issue.key);
+    }
+    const details = await this.#details(withWords, true);
+    for (const [key, issue] of await this.#details(withLinks, false)) details.set(key, issue);
+
+    const slices: Slice[] = [];
+    const hiddenSlices = new Counter();
+    const grouping: TrackerProblem[] = [];
+    const shown = new Set<Group>();
+    for (const entry of kept) {
+      const slice = entry.group
+        ? this.#groupSlice(entry.group, details)
+        : this.#toSlice(detailed(entry.issue, details));
+      if (slice) slices.push(slice);
+      else hiddenSlices.add(statusName(entry.issue));
+      if (!entry.group) continue;
+      shown.add(entry.group);
+      grouping.push(...entry.group.problems);
+    }
+    // A platform story is a task here, so that is what its unmapped status hides. One whose whole
+    // group is unmapped has no slice to be shown under, and is counted all the same.
+    const hiddenTasks = new Counter();
+    const hiddenTasksIn = new Map<string, Set<string>>();
+    for (const group of scan.groups) {
+      if (!shown.has(group) && !(group.stage === null && this.#wanted(group, query))) continue;
+      const lead = group.all[0];
+      for (const member of group.hidden) {
+        const status = statusName(member.issue);
+        hiddenTasks.add(status);
+        if (lead) hiddenTasksIn.set(status, (hiddenTasksIn.get(status) ?? new Set()).add(lead.issue.key));
+      }
+    }
+
+    const problems: TrackerProblem[] = [
+      ...[...hiddenSlices].map(([status, count]) => unmapped(count, 'slice', status)),
+      ...unmappedTasks(hiddenTasks, hiddenTasksIn),
+      ...grouping,
+      ...nearMissProblems(scan, shown),
+    ];
+    if (scan.cut) problems.push(SCAN_CUT);
+    else if (entries.length > maxSlices) {
+      problems.push({
+        code: 'too_many_slices',
+        message: oldest
+          ? `Only the ${maxSlices} least recently updated slices are shown: Jira has more in flight than the configured limit, and the more recently updated were left out.`
+          : `Only the ${maxSlices} most recently updated slices are shown: Jira has more in flight than the configured limit.`,
+      });
+    }
+    slices.sort((a, b) => compareKeys(a.key, b.key));
+    return { slices, problems };
+  }
+
+  /**
+   * What one reading of the stories would list for a team, before the list is cut: each story with
+   * no platform that is not released, and each group that is not done. A group is listed for every
+   * team that owns one of its stories. It is done only when every story read is released: one in a
+   * status that is not mapped might not be, so its group stays.
+   */
+  #entries(scan: Scan, query: SliceQuery): Entry[] {
+    const entries: Entry[] = [];
+    for (const issue of scan.plain) {
+      if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) continue;
+      // The query no longer leaves released work out, so it is left out here.
+      if (this.#stage(issue) === 'released') continue;
+      entries.push({ key: issue.key, updated: updatedMs(issue), group: null, issue });
+    }
+    for (const group of scan.groups) {
+      if (group.stage === null || !this.#wanted(group, query)) continue;
+      if (group.hidden.length === 0 && group.all.every((member) => member.stage === 'released')) continue;
+      const lead = group.all[0].issue;
+      const updated = group.all.reduce((latest, member) => Math.max(latest, updatedMs(member.issue)), 0);
+      entries.push({ key: lead.key, updated, group, issue: lead });
+    }
+    return entries;
+  }
+
+  /** If the list must be cut, what is left out is the work longest untouched, never the newest slices. */
+  #kept(entries: Entry[], oldest = false): Entry[] {
+    const { maxSlices } = this.#config;
+    if (entries.length <= maxSlices) return entries;
+    return [...entries]
+      .sort((a, b) => (oldest ? a.updated - b.updated : b.updated - a.updated) || compareKeys(a.key, b.key))
+      .slice(0, maxSlices);
+  }
+
+  #wanted(group: Group, query: SliceQuery): boolean {
+    return (
+      query.owningTeam === undefined ||
+      group.all.some((member) => this.#team(member.issue) === query.owningTeam)
+    );
+  }
+
+  #teams(group: Group): string[] {
+    return group.all.flatMap((member) => this.#team(member.issue) ?? []);
+  }
+
+  #scanned: { reading: Promise<Scan>; until: number | null } | null = null;
+
+  /**
+   * The one reading of the stories that every answer about platform stories is made from: the list,
+   * one slice, its tasks, the teams. Callers that ask while it is being read share it, and it is
+   * kept for a few seconds after, so the parts of one page cannot be made from different readings
+   * and a board costs one. A reading that failed is not kept.
+   */
+  #scan(): Promise<Scan> {
+    const held = this.#scanned;
+    if (held && (held.until === null || this.#now() < held.until)) return held.reading;
+    const entry: { reading: Promise<Scan>; until: number | null } = {
+      reading: this.#readStories(),
+      until: null,
+    };
+    entry.reading = entry.reading.then(
+      (scan) => {
+        entry.until = this.#now() + SCAN_KEPT_MS;
+        return scan;
+      },
+      (error: unknown) => {
+        if (this.#scanned === entry) this.#scanned = null;
+        throw error;
+      },
+    );
+    this.#scanned = entry;
+    return entry.reading;
+  }
+
+  /** The reading, or null when there is none to go by: Jira could not be read, or took too long. */
+  async #scanOrNull(): Promise<Scan | null> {
+    try {
+      const scan = await this.#scan();
+      return scan.degraded ? null : scan;
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      return null;
+    }
+  }
+
+  /**
+   * Every story the scope lets through that is not in an ignored status, released ones included,
+   * each once, sorted into groups. One bounded search for the few fields that say what a story is
+   * and where it stands; descriptions and links are left for the stories that end up shown. Highest
+   * number first, so that when the limit cuts the read, the oldest stories are what is lost.
+   */
+  async #readStories(): Promise<Scan> {
+    const { projectKey, issueTypes } = this.#config;
+    const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
+    const ignored = this.#config.ignoreStatuses.map(jqlString);
+    if (ignored.length > 0) clauses.push(`status NOT IN (${ignored.join(', ')})`);
+    clauses.push(...this.#scopeClauses());
+    const fields = ['summary', 'status', 'issuetype', 'parent', 'updated'];
+    if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
+    const issues: Issue[] = [];
+    const seen = new Set<string>();
+    let looked = 0;
+    try {
+      await this.#search(`${clauses.join(' AND ')} ORDER BY key DESC`, fields, MAX_SCAN, (issue) => {
+        looked += 1;
+        if (seen.has(issue.key)) return true;
+        seen.add(issue.key);
+        // Checked again here, so that an answer looser than the question cannot bring in an ignored
+        // ticket, one of another project or one that is no story.
+        if (this.#isIgnored(issue) || this.#ownKey(issue.key) !== issue.key) return true;
+        if (same(typeName(issue), issueTypes.slice)) issues.push(issue);
+        return true;
+      });
+    } catch (error) {
+      // Too slow is not the same as down: the stories can still be shown, only not put together.
+      if (error instanceof PortUnavailableError && error.cause instanceof TookTooLong) {
+        return { degraded: true, cut: false, groups: [], plain: [], groupOf: new Map(), nearMisses: [] };
+      }
+      throw this.#config.scope?.jql !== undefined ? blamingScope(error) : blamingStatus(error);
+    }
+    return this.#sortStories(issues, looked >= MAX_SCAN);
+  }
+
+  /** The conditions `tracker.scope` adds to a query that lists stories. */
+  #scopeClauses(): string[] {
+    const scope = this.#config.scope;
+    const clauses: string[] = [];
+    if (scope?.label !== undefined) clauses.push(`labels = ${jqlString(scope.label)}`);
+    if (scope?.features !== undefined)
+      clauses.push(`parent IN (${scope.features.map(jqlString).join(', ')})`);
+    // The operator's own condition goes last and inside parentheses, so an OR in it cannot widen
+    // the conditions before it. The config has already refused anything that could close them early.
+    if (scope?.jql !== undefined) clauses.push(`(${scope.jql})`);
+    return clauses;
+  }
+
+  /**
+   * Sorts stories into the groups their titles put them in, and the stories that are in none. A
+   * story in a status that is not mapped is still one of its group: which story leads, and whether
+   * the group is done, must not change because a status is missing from the config.
+   */
+  #sortStories(issues: readonly Issue[], cut: boolean): Scan {
+    const byTitle = new Map<string, Member[]>();
+    const scan: Scan = { degraded: false, cut, groups: [], plain: [], groupOf: new Map(), nearMisses: [] };
+    for (const issue of issues) {
+      const found = platformTitle(text(issue.fields.summary), this.#platforms ?? []);
+      if (!found) {
+        scan.plain.push(issue);
+        continue;
+      }
+      const member: Member = { ...found, issue, stage: this.#stage(issue) ?? null };
+      const held = byTitle.get(found.groupKey);
+      if (held) held.push(member);
+      else byTitle.set(found.groupKey, [member]);
+    }
+    // Groups whose titles are the same but for punctuation, spacing or the form of a character.
+    const alike = new Map<string, Group[]>();
+    for (const members of byTitle.values()) {
+      const group = this.#toGroup(members);
+      scan.groups.push(group);
+      for (const member of group.all) scan.groupOf.set(member.issue.key, group);
+      const loose = nearMissKey(group.all[0].rest);
+      if (loose === '') continue;
+      const held = alike.get(loose);
+      if (held) held.push(group);
+      else alike.set(loose, [group]);
+    }
+    const leadKey = (group: Group): string => group.all[0].issue.key;
+    for (const groups of alike.values()) {
+      if (groups.length < 2) continue;
+      groups.sort((a, b) => compareKeys(leadKey(a), leadKey(b)));
+      // Each with the first, so that the pairs of one title grow with its groups and not their square.
+      for (const other of groups.slice(1)) scan.nearMisses.push([groups[0] as Group, other]);
+    }
+    scan.nearMisses.sort(
+      (a, b) => compareKeys(leadKey(a[0]), leadKey(b[0])) || compareKeys(leadKey(a[1]), leadKey(b[1])),
+    );
+    return scan;
+  }
+
+  /**
+   * One group, lead first, and what about it people should see: stories that do not agree on their
+   * feature or team, two stories for one platform, a story hidden by its status, and more stories
+   * than a slice is shown from. Problems name tickets by key; the pieces of ticket text in them (a
+   * team's name, a status) are cut short.
+   */
+  #toGroup(found: Member[]): Group {
+    const all = [...found].sort((a, b) => compareKeys(a.issue.key, b.issue.key)) as [Member, ...Member[]];
+    const members = all.slice(0, MAX_GROUPED_FROM);
+    const lead = all[0].issue.key;
+    const keys = members.map((m) => m.issue.key);
+    const problem = (message: string): TrackerProblem => ({ code: 'platform_stories', message });
+    const problems: TrackerProblem[] = [];
+    // Where the slice stands and whether it is done are decided over every story read, shown or not.
+    let stage: Stage | null = null;
+    const hidden: Member[] = [];
+    for (const member of all) {
+      if (member.stage === null) hidden.push(member);
+      else if (stage === null || stageIndex(member.stage) < stageIndex(stage)) stage = member.stage;
+    }
+    // Every story that can be placed is released, and one cannot be placed. Whether the work is done
+    // is then not known, and "released" would say it is: it is shown one stage short, with the reason.
+    if (stage === 'released' && hidden.length > 0) stage = 'ready-for-release';
+    if (all.length > members.length) {
+      const extra = all.length - members.length;
+      problems.push(
+        problem(
+          `${extra} more ${extra === 1 ? 'story has' : 'stories have'} the same title as ${lead} and ${extra === 1 ? 'is' : 'are'} not shown: a slice is shown from at most ${MAX_GROUPED_FROM} stories.`,
+        ),
+      );
+    }
+    const byStatus = new Map<string, string[]>();
+    for (const member of hidden) {
+      const status = statusName(member.issue);
+      const held = byStatus.get(status);
+      if (held) held.push(member.issue.key);
+      else byStatus.set(status, [member.issue.key]);
+    }
+    // Only where there is a slice to say it about: a group with no mapped story is hidden whole.
+    for (const [status, same] of stage === null ? [] : byStatus) {
+      const one = same.length === 1;
+      const named = status
+        ? `Jira status "${oneLine(status, MAX_STATUS_NAME)}" is not mapped to a stage`
+        : 'Jira status is missing';
+      problems.push(
+        problem(
+          `${listed(same)} ${one ? 'is one of' : 'are among'} the stories of the slice shown as ${lead}, but ${one ? 'its' : 'their'} ${named}: ${one ? 'it is not shown as a task' : 'they are not shown as tasks'}, and the slice is not treated as released while ${one ? 'it is' : 'they are'} hidden.`,
+        ),
+      );
+    }
+    const features = members.map((m) => this.#featureKey(m.issue));
+    if (new Set(features).size > 1) {
+      const named = [...new Set(features)].map((key) => key ?? 'no feature');
+      const shown = sharedFeature(features);
+      problems.push(
+        problem(
+          `${listed(keys)} are one slice here but sit under different features (${listed(named)}). It is shown under ${shown ?? 'no feature'}.`,
+        ),
+      );
+    }
+    const teams = members.map((m) => this.#team(m.issue));
+    if (new Set(teams).size > 1) {
+      const name = (team: string | null) => (team === null ? 'no team' : oneLine(team, MAX_TEAM_NAME));
+      problems.push(
+        problem(
+          `${listed(keys)} are one slice here but have different owning teams (${listed([...new Set(teams)].map(name))}). It is shown as owned by ${name(teams[0] ?? null)}, and listed for each of them.`,
+        ),
+      );
+    }
+    const byPlatform = new Map<string, string[]>();
+    for (const member of members) {
+      const held = byPlatform.get(member.platform);
+      if (held) held.push(member.issue.key);
+      else byPlatform.set(member.platform, [member.issue.key]);
+    }
+    for (const [platform, same] of byPlatform) {
+      if (same.length < 2) continue;
+      const both = same.length === 2 ? 'both' : 'all';
+      problems.push(
+        problem(
+          `${listed(same)} are ${both} the ${platform} story of the slice shown as ${lead}. ${both === 'both' ? 'Both' : 'All'} are shown as its tasks.`,
+        ),
+      );
+    }
+    return { all, members, stage, hidden, problems };
+  }
+
+  /**
+   * The slice a group is shown as, or null when none of its stories has a stage. What it is for
+   * (title, intent, examples) is the lead's; where it stands is the least advanced of its stories,
+   * since the work is not done until every platform is.
+   */
+  #groupSlice(group: Group, details: ReadonlyMap<string, Issue>): Slice | null {
+    const { members } = group;
+    const lead = group.all[0];
+    if (group.stage === null) return null;
+    const base = this.#toSlice(detailed(lead.issue, details), group.stage);
+    if (!base) return null;
+    const blockers: Blocker[] = [];
+    const seen = new Set<string>();
+    for (const member of members) {
+      for (const blocker of this.#blockers(detailed(member.issue, details))) {
+        const id = `${blocker.key ?? ''}\u0001${blocker.title}`;
+        if (seen.has(id) || blockers.length === MAX_BLOCKERS) continue;
+        seen.add(id);
+        blockers.push(blocker);
+      }
+    }
+    const updated = group.all.reduce((latest, member) => Math.max(latest, updatedMs(member.issue)), 0);
+    return {
+      ...base,
+      title: lead.rest,
+      featureKey: sharedFeature(members.map((m) => this.#featureKey(m.issue))),
+      updatedAt: updated === 0 ? null : new Date(updated).toISOString(),
+      blockers,
+      grouped: { from: members.map((m) => m.issue.key) },
+    };
+  }
+
+  /** A platform's story as a task of its slice. Its own repo label wins over the platform's repo. */
+  #memberTask(member: Member, stage: Stage, sliceKey: string, details: ReadonlyMap<string, Issue>): Task {
+    const issue = detailed(member.issue, details);
+    return {
+      key: issue.key,
+      sliceKey,
+      title: text(issue.fields.summary),
+      stage,
+      repo: this.#repo(issue) ?? this.#platformRepos.get(member.platform) ?? null,
+      blockers: this.#blockers(issue),
+      url: this.#browseUrl(issue.key),
+    };
+  }
+
+  /**
+   * What the reading of the stories left out, for the stories that are shown: links, labels, the
+   * flag and, when asked, the description. By key, a bounded number at a time, and within one
+   * search's worth of time in all. A key Jira no longer answers for is simply absent. If this
+   * fails, the reading the keys came from is not kept either: it may be why.
+   */
+  async #details(keys: readonly string[], description: boolean): Promise<Map<string, Issue>> {
+    const found = new Map<string, Issue>();
+    if (keys.length === 0) return found;
+    const fields = ['issuelinks', 'labels'];
+    if (description) fields.push('description');
+    if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
+    const deadline = this.#now() + this.#config.timeoutMs * SEARCH_BUDGET;
+    try {
+      for (let i = 0; i < keys.length; i += KEYS_PER_QUERY) {
+        if (i > 0 && this.#now() > deadline) {
+          throw new PortUnavailableError('tracker', new TookTooLong('Jira took too long to list the issues'));
+        }
+        const batch = keys.slice(i, i + KEYS_PER_QUERY);
+        const wanted = new Set(batch);
+        const jql = `project = ${jqlString(this.#config.projectKey)} AND key IN (${batch.map(jqlString).join(', ')}) ORDER BY key ASC`;
+        await this.#search(jql, fields, batch.length, (issue) => {
+          if (wanted.has(issue.key)) found.set(issue.key, issue);
+          return true;
+        });
+      }
+    } catch (error) {
+      this.#scanned = null;
+      throw error;
+    }
+    return found;
+  }
+
+  /**
+   * Works out, for the slices asked for, whose sub-tasks to read and where they go, and adds each
+   * platform story as a task. The groups are those of the same reading the list of slices is made
+   * from, so the tasks of a slice are the same wherever they are asked for, and it is said here too
+   * when that reading was cut short. When the reading cannot be had, every key is left as it is
+   * with the setting off, with a problem that says so: the read never fails for that.
+   */
+  async #routeGrouped(
+    asked: readonly string[],
+    routes: Map<string, Route>,
+    tasks: Task[],
+    hidden: Counter,
+    hiddenIn: Map<string, Set<string>>,
+    problems: TrackerProblem[],
+  ): Promise<void> {
+    let scan: Scan;
+    try {
+      scan = await this.#scan();
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      problems.push(UNREAD);
+      return;
+    }
+    if (scan.degraded) {
+      problems.push(TOO_SLOW);
+      return;
+    }
+    const shown = new Set<Group>();
+    const counted = new Set<Group>();
+    for (const key of asked) {
+      const group = scan.groupOf.get(key);
+      if (!group) continue;
+      if (!counted.has(group))
+        for (const member of group.hidden) {
+          const status = statusName(member.issue);
+          hidden.add(status);
+          // Whose task it would have been: the slice the group is shown as.
+          const lead = group.all[0];
+          if (lead) hiddenIn.set(status, (hiddenIn.get(status) ?? new Set()).add(lead.issue.key));
+        }
+      counted.add(group);
+      // With no story in a mapped status there is no slice: the key is asked about as it always was.
+      if (group.stage === null) continue;
+      // Its sub-tasks are read under the group's stories, and shown under the lead.
+      routes.delete(key);
+      shown.add(group);
+    }
+    const members = [...shown].flatMap((group) => group.members.filter((member) => member.stage !== null));
+    const details = await this.#details(
+      members.map((member) => member.issue.key),
+      false,
+    );
+    for (const group of shown) {
+      const sliceKey = group.all[0].issue.key;
+      for (const member of group.members) {
+        // One hidden by its status is no task, and neither are its sub-tasks.
+        if (member.stage === null) continue;
+        routes.set(member.issue.key, { sliceKey, repo: this.#platformRepos.get(member.platform) ?? null });
+        tasks.push(this.#memberTask(member, member.stage, sliceKey, details));
+      }
+      problems.push(...group.problems);
+    }
+    problems.push(...nearMissProblems(scan, shown));
+    if (scan.cut) problems.push(SCAN_CUT);
   }
 
   /**
@@ -367,18 +952,13 @@ export class JiraTracker implements Tracker {
     return this.#stages.get(status) ?? (this.#blocked.has(status) ? this.#config.blockedStage : undefined);
   }
 
-  #toSlice(issue: Issue): Slice | null {
-    const stage = this.#stage(issue);
+  #toSlice(issue: Issue, stage: Stage | undefined = this.#stage(issue)): Slice | null {
     if (!stage) return null;
-    const parent = issue.fields.parent as
-      | { key?: unknown; fields?: { issuetype?: { name?: unknown } } }
-      | undefined;
-    const parentIsFeature = same(text(parent?.fields?.issuetype?.name), this.#config.issueTypes.feature);
     const { intent, examples } = splitDescription(issue.key, adfToText(issue.fields.description));
     return {
       key: issue.key,
       title: text(issue.fields.summary),
-      featureKey: parentIsFeature && text(parent?.key) ? text(parent?.key) : null,
+      featureKey: this.#featureKey(issue),
       stage,
       intent,
       intentBlocks: intentBlocksOf(issue.key, issue.fields.description),
@@ -387,7 +967,17 @@ export class JiraTracker implements Tracker {
       updatedAt: utc(issue.fields.updated),
       blockers: this.#blockers(issue),
       url: this.#browseUrl(issue.key),
+      grouped: null,
     };
+  }
+
+  /** A story's feature: its parent, when the parent is of the feature issue type. */
+  #featureKey(issue: Issue): string | null {
+    const parent = issue.fields.parent as
+      | { key?: unknown; fields?: { issuetype?: { name?: unknown } } }
+      | undefined;
+    const parentIsFeature = same(text(parent?.fields?.issuetype?.name), this.#config.issueTypes.feature);
+    return parentIsFeature && text(parent?.key) ? text(parent?.key) : null;
   }
 
   /**
@@ -450,7 +1040,7 @@ export class JiraTracker implements Tracker {
     limit: number,
     visit: (issue: Issue) => boolean,
   ): Promise<void> {
-    const deadline = Date.now() + this.#config.timeoutMs * SEARCH_BUDGET;
+    const deadline = this.#now() + this.#config.timeoutMs * SEARCH_BUDGET;
     let looked = 0;
     let nextPageToken: string | undefined;
     for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -466,8 +1056,8 @@ export class JiraTracker implements Tracker {
         if (!visit(issue) || looked >= limit) return;
       }
       if (result.isLast === true || !result.nextPageToken) return;
-      if (Date.now() > deadline) {
-        throw new PortUnavailableError('tracker', new Error('Jira took too long to list the issues'));
+      if (this.#now() > deadline) {
+        throw new PortUnavailableError('tracker', new TookTooLong('Jira took too long to list the issues'));
       }
       nextPageToken = result.nextPageToken;
     }
@@ -512,6 +1102,39 @@ export class JiraTracker implements Tracker {
     return await readJson(response);
   }
 }
+
+/** A search was given up because it ran past its time, not because Jira refused or could not be reached. */
+class TookTooLong extends Error {}
+
+const TOO_SLOW: TrackerProblem = {
+  code: 'platform_stories',
+  message:
+    'Jira took too long to list the stories, so stories for the same piece of work are shown separately for now, not as one slice. Narrow what is read with tracker.scope.jql.',
+};
+const UNREAD: TrackerProblem = {
+  code: 'platform_stories',
+  message:
+    'The stories could not be listed to see which are one slice, so each story is shown on its own for now.',
+};
+/** Tasks hidden by their status, and the slices they were hidden from, so a caller can doubt those and no others. */
+function unmappedTasks(
+  hidden: Counter,
+  hiddenIn: ReadonlyMap<string, ReadonlySet<string>>,
+): TrackerProblem[] {
+  return [...hidden].map(([status, count]) => {
+    const sliceKeys = [...(hiddenIn.get(status) ?? [])].sort(compareKeys);
+    // Too many to name is left unnamed, which a reader must take to mean "any of them".
+    return {
+      ...unmapped(count, 'task', status),
+      ...(sliceKeys.length <= MAX_PROBLEM_SLICE_KEYS ? { sliceKeys } : {}),
+    };
+  });
+}
+
+const SCAN_CUT: TrackerProblem = {
+  code: 'too_many_slices',
+  message: `Only the ${MAX_SCAN} stories with the highest issue numbers were read, released ones among them, so older slices are missing and a slice may lack its oldest stories. Narrow what is read with tracker.scope.jql.`,
+};
 
 /** Jira answered, with a failure. The status is kept so that a refused query can be told from an outage. */
 class JiraAnswer extends Error {
@@ -597,6 +1220,9 @@ function bounded(value: string, max: number): string {
   }
   return out;
 }
+/** Text from a ticket on one line and cut short, for a message people read. */
+const oneLine = (value: string, max: number): string =>
+  bounded(value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim(), max);
 /** Jira compares names without regard to letter case, so we do too. */
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 const statusName = (issue: Issue): string =>
@@ -639,4 +1265,35 @@ class Counter implements Iterable<[string, number]> {
   [Symbol.iterator](): Iterator<[string, number]> {
     return this.#counts.entries();
   }
+}
+
+/**
+ * A story with the fields read for it afterwards (its words, links and labels) beside the ones the
+ * list was made from. Those win, so that what a story is and where it stands are never taken from
+ * two readings.
+ */
+function detailed(issue: Issue, details: ReadonlyMap<string, Issue>): Issue {
+  const more = details.get(issue.key);
+  return more ? { key: issue.key, fields: { ...more.fields, ...issue.fields } } : issue;
+}
+
+/**
+ * The slices among `shown` that have a near twin: a title that differs only in punctuation, spacing
+ * or the form of a character, so the two are probably one piece of work and are shown as two. They
+ * are never put together on that evidence, only pointed out. A few are named and the rest counted.
+ */
+function nearMissProblems(scan: Scan, shown: ReadonlySet<Group>): TrackerProblem[] {
+  const pairs = scan.nearMisses.filter(([a, b]) => shown.has(a) || shown.has(b));
+  const problems: TrackerProblem[] = pairs.slice(0, MAX_NEAR_MISSES).map(([a, b]) => ({
+    code: 'platform_stories',
+    message: `${a.all[0].issue.key} and ${b.all[0].issue.key} have nearly the same title and are shown separately. If they are one piece of work, make their titles the same after the prefix.`,
+  }));
+  const more = pairs.length - MAX_NEAR_MISSES;
+  if (more > 0) {
+    problems.push({
+      code: 'platform_stories',
+      message: `${more} more ${more === 1 ? 'pair of slices has' : 'pairs of slices have'} nearly the same title and ${more === 1 ? 'is' : 'are'} shown separately.`,
+    });
+  }
+  return problems;
 }

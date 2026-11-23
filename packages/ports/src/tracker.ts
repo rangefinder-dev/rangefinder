@@ -64,4 +64,10 @@ export interface Tracker {
    * Rejects with a ZodError, before anything is requested, for a marker that could never be one.
    */
   getNote(sliceKey: string, marker: string): Promise<TrackerNote | null>;
+  /**
+   * The owning teams of the slices in flight, for a tracker that knows more of them than the slices
+   * show: one that shows several tickets as one slice lists it for each of those tickets' teams, and
+   * a slice names only one. Without this, the teams are the owners of `listSlices({})`.
+   */
+  listTeams?(): Promise<string[]>;
 }
