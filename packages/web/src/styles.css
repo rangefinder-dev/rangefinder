@@ -181,6 +181,24 @@ pre {
   color: var(--text);
 }
 
+.refresh-control {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap);
+  white-space: nowrap;
+}
+
+.refresh-as-of {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.refresh-control .button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
 .content {
   padding-top: 20px;
   padding-bottom: 48px;

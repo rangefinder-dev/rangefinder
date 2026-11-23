@@ -15,6 +15,8 @@ import {
   SlicesResponseSchema,
 } from '@rangefinder-dev/core/model';
 
+import { remembered } from './cache';
+
 /** A failed call to the server. Status 0 means the server could not be reached at all. */
 export class ApiError extends Error {
   readonly status: number;
@@ -47,7 +49,12 @@ function errorCode(body: unknown): string {
   return 'unknown';
 }
 
-async function get<T>(path: string, schema: Parser<T>): Promise<T> {
+/** A read, answered from what this tab already holds when it can be: see ./cache. */
+function get<T>(path: string, schema: Parser<T>): Promise<T> {
+  return remembered(path, () => read(path, schema));
+}
+
+async function read<T>(path: string, schema: Parser<T>): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, { headers: { accept: 'application/json' } });
@@ -62,7 +69,8 @@ async function get<T>(path: string, schema: Parser<T>): Promise<T> {
 }
 
 export const api = {
-  me: (): Promise<MeResponse> => get('/api/me', MeResponseSchema),
+  // Asked once when the app opens, and again only when a person presses Try again: never from memory.
+  me: (): Promise<MeResponse> => read('/api/me', MeResponseSchema),
   /** `teamQuery` is what the team switcher says to add: empty, or `?team=...`. */
   listSlices: (teamQuery = ''): Promise<SlicesResponse> =>
     get(`/api/slices${teamQuery}`, SlicesResponseSchema),

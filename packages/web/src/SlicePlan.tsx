@@ -1,6 +1,7 @@
 import { type PlanPageResponse, PlanPageResponseSchema } from '@rangefinder-dev/core/model';
 import { useCallback, useId, useState } from 'react';
 import { ApiError } from './api';
+import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { errorMessage, Loading, TableRegion, useLoad } from './load';
 import { useModules } from './modules';
@@ -32,6 +33,8 @@ async function call(path: string, body?: unknown): Promise<PlanPageResponse> {
     throw new ApiError(0, 'network');
   }
   const answer: unknown = await response.json().catch(() => undefined);
+  // Something may have been written: what other pages hold about this slice may now be wrong.
+  if (body !== undefined) forgetAfterWrite();
   if (!response.ok) {
     const { error, reason } = (answer ?? {}) as { error?: unknown; reason?: unknown };
     throw new PlanError(
