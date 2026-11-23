@@ -17,6 +17,7 @@ import {
   StartupError,
   startServer,
 } from '@rangefinder-dev/server';
+import { auditCommand } from './audit-command.js';
 import {
   type CheckParts,
   type CheckReport,
@@ -44,6 +45,7 @@ Commands:
   plan tasks <slice> --file F  Show the tasks a plan would create; --apply creates them and records your approval
   review <owner/name#N>        Review a pull request. Advises; --publish leaves comments, nothing more
   board                        Print the walk-the-board summary; --send posts it to the team's chat
+  audit                        Point out tickets that may not need to be open. Reads only; changes nothing
   serve                        Start the web app and API
 
 Options:
@@ -51,16 +53,18 @@ Options:
                      the others fall back to the demo in config/demo.yaml
   --guidance <dir>   A checked-out repo whose .rangefinder/ guidance to include. Repeatable
   --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
-  --team <name>      With "slices" and "board": the team to show; "*" for every team.
+  --team <name>      With "slices", "board" and "audit": the team to show; "*" for every team.
                      Default: defaultTeam from the config
   --slice <key>      With "review": the slice the change belongs to, when it cannot be found
   --publish          With "review": leave the summary and inline findings on the pull request
   --record           With "plan check": leave the report as a note on the slice's ticket
   --apply            With "plan tasks": create the tasks
   --no-model         With "plan check" and "review": run the rules only
+  --out <dir>        With "audit": also write audit.csv and audit.md there. Not inside a repository
+  --no-source-control  With "audit": read the tracker only, not pull requests
   --send             With "board": post the summary through the configured notifier
   --agent            With "check": send the agent one small prompt. Costs a little money and time
-  --json             With "slices", "check", "board", "plan check" and "review": print JSON
+  --json             With "slices", "check", "board", "audit", "plan check" and "review": print JSON
   --help             Show this help
   --version          Show the version`;
 
@@ -182,6 +186,18 @@ export async function run(argv: string[], io: Io): Promise<number> {
         out: [values.json ? JSON.stringify(board, null, 2) : text],
         err: board.problems.map((p) => `Warning: ${p.message}`),
       });
+    }
+    if (command === 'audit') {
+      if (rest.length > 0) return usage('audit takes no arguments.');
+      const deps = demoDeps();
+      return emit(
+        await auditCommand(deps, {
+          team: chooseTeam(deps.config, values.team),
+          sourceControl: !values['no-source-control'],
+          json: values.json,
+          out: values.out,
+        }),
+      );
     }
     if (rest.length > 0 || (command !== 'slices' && command !== 'serve')) {
       return usage(command ? `Unknown command: ${[command, ...rest].join(' ')}` : undefined);
@@ -340,6 +356,8 @@ function parse(argv: string[]) {
       apply: { type: 'boolean', default: false },
       slice: { type: 'string' },
       team: { type: 'string' },
+      out: { type: 'string' },
+      'no-source-control': { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
       version: { type: 'boolean', default: false },
     },
