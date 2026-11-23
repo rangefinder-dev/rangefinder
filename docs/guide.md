@@ -26,6 +26,7 @@ Rangefinder points things out. It never moves a ticket, approves, blocks or merg
 | Walk the board at stand-up                       | **Team board**, then **Walk the board**       | `rangefinder board`                               |
 | Post the morning summary to chat                 |                                               | `rangefinder board --send`                        |
 | Get what to hand your agent for a plan           |                                               | `rangefinder context <slice>`                     |
+| Have your agent draft a plan from the repos      | **Draft a plan** in the slice's Plan section  | `rangefinder plan draft <slice>`                  |
 | Check the plan that came back                    |                                               | `rangefinder plan check <slice> --file F`         |
 | Create the plan's tasks, recording your approval |                                               | `rangefinder plan tasks <slice> --file F --apply` |
 | Review a pull request                            | **Review** beside a pull request on its slice | `rangefinder review owner/name#123`               |

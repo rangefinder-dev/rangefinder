@@ -65,6 +65,14 @@ agent:
 #     - --its-read-only-flag
 #     - --its-print-flag
 #     - "{promptFile}"
+#   # Optional: how to run it to READ checked-out repos, for drafting a plan (docs/plan-check.md).
+#   # Each entry holding {dirs} is repeated once per directory; the prompt arrives on standard
+#   # input. Writing this is you vouching that the command can only read.
+#   # exploreCommand:
+#   #   - your-agent
+#   #   - --its-read-only-flag
+#   #   - --its-print-flag
+#   #   - "--dir={dirs}"
 #   timeoutMs: 180000
 #   env:
 #     - NAME_OF_A_VARIABLE_IT_NEEDS

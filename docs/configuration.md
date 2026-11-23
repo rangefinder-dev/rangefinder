@@ -8,7 +8,7 @@ Three rules hold everywhere:
 - **Secrets never go in the file.** Where a secret is needed, the file gives the **name** of an environment variable that holds it. A value that does not look like a variable name is refused without being echoed, so a secret pasted in by mistake is not printed.
 - **Nothing is guessed.** A tracker status with no mapping is hidden and reported, not put in a likely stage.
 
-Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`.
+Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine).
 
 The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder starts: each sample slice was last updated as long before then as it was written to be. So the demo shows the same stale slices, and one released slice and one closed slice inside the default `board.releasedWithinDays` and one released slice outside it, whatever the real date is. Left running for days, it ages like any tracker nobody touches; start it again for the sample as written. The sample pull requests keep the dates they were written with.
 
@@ -23,6 +23,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `defaultTeam`   | no       | The team shown until a person chooses another. Leave out, or `null`, for every team. See below.                                                        |
 | `sourceControl` | no       | Where code and pull requests live. Default: none.                                                                                                      |
 | `agent`         | no       | What answers the model part of the checks: a harness run as a command, or a model API. See [agents.md](agents.md). Default: none, so rules only.       |
+| `plan`          | no       | `draft`: where repos are checked out on this machine, so a plan can be drafted from a slice's page. See below. Default: off.                           |
 | `board`         | no       | Limits, the stuck threshold, and how long released work is listed.                                                                                     |
 | `audit`         | no       | When `rangefinder audit` points a ticket out. See below.                                                                                               |
 | `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                                                                        |
@@ -58,6 +59,27 @@ One deployment can serve many teams. A team is a way of looking at the work, not
 
 The menu lists the teams that own a slice in flight. With Jira, teams come from `tracker.owningTeamField`; without that setting there are no teams and no menu.
 
+## `plan`
+
+Settings of the plan module beyond its switch in `modules`. Today there is one, `draft`, and it is for a person's own machine only.
+
+```yaml
+plan:
+  draft:
+    checkouts:
+      your-org/claims-service: /path/to/claims-service
+      your-org/ios-app: /path/to/ios-app
+    timeoutSeconds: 300
+```
+
+| Setting                | Meaning                                                                                                                                                                                                   |
+| :--------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `draft`                | Left out, plans are not drafted here and nothing else changes.                                                                                                                                            |
+| `draft.checkouts`      | Required with `draft`. The repo's name, exactly as tasks name it, to the absolute path of its checked-out copy on this machine. One to 20. These are the only directories an agent is ever given to read. |
+| `draft.timeoutSeconds` | How long one draft may take, 30 to 1800. Default 300.                                                                                                                                                     |
+
+Unknown settings are refused. When the config is loaded only the shape is checked: a path that is not there is found when a draft is asked for, and by `rangefinder check`. Drafting also needs an `agent` that can read repos: the `claude-code` preset, or a command with an `exploreCommand`. [plan-check.md](plan-check.md) describes drafting and [agents.md](agents.md) the capability.
+
 ## `sourceControl`
 
 - `{ "kind": "none" }`: the default. Pull request sections are hidden and `review` is unavailable.
@@ -88,6 +110,7 @@ agent:
 | :--------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `preset`         | A known harness: `claude-code` or `antigravity`. Stands for a command kept in the code.                                                                                                                                                                                                         |
 | `command`        | In place of `preset`, for any other harness: the program and its arguments, as a list (no shell is involved). `{prompt}` is replaced by the prompt, `{promptFile}` by the path of a file holding it, `{workDir}` by an empty temporary directory. With none, the prompt goes on standard input. |
+| `exploreCommand` | With `command` only, and optional: how to run the harness to read checked-out repos, for drafting a plan. Each entry holding `{dirs}` is repeated once per directory; the prompt arrives on standard input. See [agents.md](agents.md).                                                         |
 | `model`          | With `preset` only: the model's name, passed with the preset's model flag.                                                                                                                                                                                                                      |
 | `timeoutMs`      | The agent and everything it started are stopped after this long. Default 180,000.                                                                                                                                                                                                               |
 | `env`            | The **names** of the environment variables passed through to the agent. Beyond `PATH`, `HOME`, `TMPDIR` and the locale it gets no others, so behind a company proxy name `HTTPS_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS` here.                                                              |
