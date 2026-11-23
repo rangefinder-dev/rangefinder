@@ -9,6 +9,9 @@ import type { Stage } from '@rangefinder-dev/core';
 
 export const STAGE_TO_STATUS: Record<Stage, string> = {
   backlog: 'Backlog',
+  proposed: 'Proposed',
+  'being-sliced': 'Being Sliced',
+  committed: 'Committed',
   ready: 'Ready for Dev',
   'in-build': 'In Dev',
   'in-review': 'Code Review',
@@ -17,6 +20,7 @@ export const STAGE_TO_STATUS: Record<Stage, string> = {
   'ready-for-release': 'Ready for Release',
   'in-release-testing': 'Release Testing',
   released: 'Released',
+  closed: 'Closed',
 };
 
 export const TEAM_FIELD = 'customfield_10001';

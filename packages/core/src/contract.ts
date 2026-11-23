@@ -339,6 +339,16 @@ export const UpstreamResponseSchema = z.object({
    * and whoever draws the board puts the cards in that order with `compareRank`.
    */
   cards: z.array(UpstreamCardSchema).max(MAX_UPSTREAM_CARDS),
+  /**
+   * The slices in delivery (in build to in release testing) for the team asked for, counted before
+   * any cut and whatever the page filters, against `board.upstreamLimit`. The limit is null when
+   * none is set, and the state is then always 'under'.
+   */
+  inDelivery: z.object({
+    count: z.number().int().min(0),
+    limit: z.number().int().min(1).nullable(),
+    state: z.enum(['under', 'at', 'over']),
+  }),
   problems: z.array(TrackerProblemSchema),
 });
 export type UpstreamResponse = z.infer<typeof UpstreamResponseSchema>;
@@ -383,8 +393,11 @@ export const MAX_RELEASE_SLICES = 5000 + MAX_RELEASED_LISTED;
 export const ReleaseSliceSchema = z.object({
   key: z.string().min(1),
   title: z.string(),
-  /** The release board's three columns. A slice in testing or handed over is the team board's. */
-  stage: z.enum(['ready-for-release', 'in-release-testing', 'released']),
+  /**
+   * The release board's three columns; a closed slice is shown in Released, and says so. A slice in
+   * testing or handed over is the team board's.
+   */
+  stage: z.enum(['ready-for-release', 'in-release-testing', 'released', 'closed']),
   url: LinkUrlSchema.nullable(),
   featureKey: z.string().min(1).nullable(),
   feature: FeatureSchema.nullable(),

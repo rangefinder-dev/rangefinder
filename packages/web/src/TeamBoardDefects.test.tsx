@@ -169,6 +169,18 @@ describe('the Team board: defect rows, with a card for each task', () => {
     expect(within(lane(OTHER)).getByText(/^3 defects: 1 in backlog, 1 ready,/)).toBeVisible();
   });
 
+  it('treats a defect at any stage before ready as in backlog: hidden with it, and in its one column when shown', async () => {
+    await renderBoard(
+      withDefects([defect('CLAIM-80', 'proposed', { urgent: true, title: 'Raised, not looked at' })]),
+    );
+    expect(screen.queryByText('Raised, not looked at')).not.toBeInTheDocument();
+    expect(within(lane(URGENT)).getByText('1 in backlog, not shown')).toBeVisible();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show backlog' }));
+    expect(keysIn(within(lane(URGENT)).getByRole('list', { name: `Backlog: ${URGENT}` }))).toEqual([
+      'CLAIM-80',
+    ]);
+  });
+
   it('folds a defect row with a named button, keeps its heading and count, and remembers', async () => {
     const first = await renderBoard();
     const fold = within(lane(URGENT)).getByRole('button', { name: URGENT });

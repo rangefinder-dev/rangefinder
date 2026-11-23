@@ -1,6 +1,7 @@
 import {
   compareRank,
   type Feature,
+  isReleased,
   type Stage,
   type UpstreamCard,
   type UpstreamResponse,
@@ -19,11 +20,12 @@ import { useTeam } from './team';
 import './upstream.css';
 
 /**
- * The book's upstream board: what has been committed to, for whoever owns priority. Six columns,
- * where the team board has one for every stage: how far through delivery a slice is matters less
- * here than whether it has started and whether it has gone out.
+ * The book's upstream board: what has been committed to, for whoever owns priority. Exactly the
+ * book's six columns, one card per slice: asked for, being sliced, committed, in delivery, released
+ * and closed. How far through delivery a slice is matters less here than whether it has been
+ * promised, whether it has started and whether it has gone out.
  */
-type ColumnId = 'backlog' | 'ready' | 'in-delivery' | 'ready-for-release' | 'in-release-testing' | 'released';
+type ColumnId = 'proposed' | 'being-sliced' | 'committed' | 'in-delivery' | 'released' | 'closed';
 
 interface ColumnSpec {
   id: ColumnId;
@@ -34,30 +36,43 @@ interface ColumnSpec {
 }
 
 const COLUMNS: readonly ColumnSpec[] = [
-  { id: 'backlog', name: 'Backlog', words: 'in backlog' },
-  { id: 'ready', name: 'Ready', words: 'ready' },
+  { id: 'proposed', name: 'Proposed', words: 'proposed' },
+  { id: 'being-sliced', name: 'Being sliced', words: 'being sliced' },
+  { id: 'committed', name: 'Committed', words: 'committed' },
   { id: 'in-delivery', name: 'In delivery', words: 'in delivery' },
-  { id: 'ready-for-release', name: 'Ready for release', words: 'ready for release' },
-  { id: 'in-release-testing', name: 'In release testing', words: 'in release testing' },
   { id: 'released', name: 'Released', words: 'released' },
+  { id: 'closed', name: 'Closed', words: 'closed' },
 ];
 
+/** The columns each tick box shows or hides: what is not yet promised, and what has gone out. */
+const BEFORE_COMMITTED: readonly ColumnId[] = ['proposed', 'being-sliced'];
+const GONE_OUT: readonly ColumnId[] = ['released', 'closed'];
+
 /**
- * Where each stage is drawn. The stages the team works a slice through are one column upstream, and
- * each chip there says which. Every stage is named, so one added later does not compile until it
- * has been given a column: nothing is ever drawn under a column that does not exist.
+ * Where each stage is drawn. Backlog (the tracker says no more than "not ready") is with what has
+ * been asked for; ready is committed work waiting to start, and its chip says so; everything from
+ * in build until it is out is one column, and each chip there says which. Every stage is named, so
+ * one added later does not compile until it has been given a column: nothing is ever drawn under a
+ * column that does not exist.
  */
 const COLUMN_OF: Record<Stage, ColumnId> = {
-  backlog: 'backlog',
-  ready: 'ready',
+  backlog: 'proposed',
+  proposed: 'proposed',
+  'being-sliced': 'being-sliced',
+  committed: 'committed',
+  ready: 'committed',
   'in-build': 'in-delivery',
   'in-review': 'in-delivery',
   handover: 'in-delivery',
   'in-testing': 'in-delivery',
-  'ready-for-release': 'ready-for-release',
-  'in-release-testing': 'in-release-testing',
+  'ready-for-release': 'in-delivery',
+  'in-release-testing': 'in-delivery',
   released: 'released',
+  closed: 'closed',
 };
+
+/** Whether a chip says its stage: where its column holds more than one, and the stage is not the column's own. */
+const saysStage = (stage: Stage): boolean => columnOf(stage) === 'in-delivery' || stage === 'ready';
 
 const columnOf = (stage: Stage): ColumnId => COLUMN_OF[stage];
 
@@ -70,7 +85,11 @@ const STORAGE_KEY = 'rangefinder.upstream-view';
 const MAX_FILTER = 200;
 
 const ViewSchema = z.object({
-  showBacklog: z.boolean().catch(true),
+  /**
+   * Proposed and Being sliced. A view stored before these columns held `showBacklog`: it is not a
+   * setting any more and is passed over, so that view is read without error and shows every column.
+   */
+  showProposed: z.boolean().catch(true),
   showReleased: z.boolean().catch(true),
   filter: z.string().max(MAX_FILTER).catch(''),
   /** The rows folded away, by feature key; the row of slices with no feature is ''. */
@@ -114,7 +133,7 @@ const byKey = (a: UpstreamCard, b: UpstreamCard): number => compareKeys(a.key, b
 
 /**
  * How high a feature stands: the best rank among its slices that have not gone out and are in a
- * column on the page. What is released is done, however high it once ranked, so it says nothing
+ * column on the page. What is released or closed is done, however high it once ranked, so it says nothing
  * about what comes next; and a slice in a hidden column lifts no feature, or a row would stand
  * first for a reason nobody can see. Null when no such slice has a rank.
  */
@@ -124,7 +143,7 @@ function bestRankInFlight(
 ): string | null {
   let best: string | null = null;
   for (const card of cards) {
-    if (card.stage !== 'released' && onPage(card) && compareRank(card.rank, best) < 0) best = card.rank;
+    if (!isReleased(card.stage) && onPage(card) && compareRank(card.rank, best) < 0) best = card.rank;
   }
   return best;
 }
@@ -162,7 +181,7 @@ function rowsOf(cards: readonly UpstreamCard[], onPage: ((card: UpstreamCard) =>
 const inColumn = (cards: readonly UpstreamCard[], id: ColumnId): UpstreamCard[] =>
   cards.filter((card) => columnOf(card.stage) === id);
 
-/** "2 in backlog, 1 in delivery, 3 released": where the slices are, left to right. */
+/** "2 proposed, 1 committed, 2 in delivery": where the slices are, left to right. */
 function whereInWords(cards: readonly UpstreamCard[]): string[] {
   return COLUMNS.flatMap((column) => {
     const count = inColumn(cards, column.id).length;
@@ -179,9 +198,25 @@ function summary(cards: readonly UpstreamCard[]): string {
 
 const windowInWords = (days: number): string => `last ${plural(days, 'day')}`;
 
-/** A column's heading. Released says how far back it goes, so an empty one is not read as "never". */
+/** A column's heading. Released and Closed say how far back they go, so an empty one is not read as "never". */
 const heading = (column: ColumnSpec, releasedWithinDays: number): string =>
-  column.id === 'released' ? `${column.name}, ${windowInWords(releasedWithinDays)}` : column.name;
+  GONE_OUT.includes(column.id) ? `${column.name}, ${windowInWords(releasedWithinDays)}` : column.name;
+
+/**
+ * How many slices a column holds, in words. In delivery, when it has a limit, is said against it:
+ * "5 of 4 slices, over limit". That count is the server's, of every slice in delivery for the team
+ * shown, so no filter changes it; the state is in the words, never in a colour alone.
+ */
+function countInWords(column: ColumnSpec, board: UpstreamResponse): { text: string; warn: boolean } {
+  const { count, limit, state } = board.inDelivery;
+  if (column.id !== 'in-delivery' || limit === null) {
+    return { text: plural(inColumn(board.cards, column.id).length, 'slice'), warn: false };
+  }
+  const against = `${count} of ${plural(limit, 'slice')}`;
+  if (state === 'over') return { text: `${against}, over limit`, warn: true };
+  if (state === 'at') return { text: `${against}, at limit`, warn: true };
+  return { text: against, warn: false };
+}
 
 function Chip({ card, sayStage }: { card: UpstreamCard; sayStage: boolean }) {
   // A title is shown on two lines at most. Whether this one was cut depends on the width it was
@@ -254,7 +289,7 @@ function Cell({
       <Label className="upstream-cell-label">{label}</Label>
       <ul className="upstream-chips" aria-label={where}>
         {cap.shown.map((card) => (
-          <Chip key={card.key} card={card} sayStage={column.id === 'in-delivery'} />
+          <Chip key={card.key} card={card} sayStage={saysStage(card.stage)} />
         ))}
       </ul>
       <ShowMore cap={cap} where={where} />
@@ -362,7 +397,8 @@ function Board({ board }: { board: UpstreamResponse }) {
   const filtered = needle !== '';
   const columns = COLUMNS.filter(
     (column) =>
-      (view.showBacklog || column.id !== 'backlog') && (view.showReleased || column.id !== 'released'),
+      (view.showProposed || !BEFORE_COMMITTED.includes(column.id)) &&
+      (view.showReleased || !GONE_OUT.includes(column.id)),
   );
   // The filter works on what is on the page: a slice in a hidden column is neither matched nor counted.
   const onPage = board.cards.filter((card) => columns.some((column) => column.id === columnOf(card.stage)));
@@ -388,10 +424,11 @@ function Board({ board }: { board: UpstreamResponse }) {
       ),
     }));
   const within = windowInWords(board.releasedWithinDays);
-  // The count of released slices is only of those inside the window, so the sentence says the window.
+  // The counts of released and closed slices are only of those inside the window, so the sentence says the window.
   const lede = whereInWords(board.cards)
-    .map((part) => (part.endsWith(' released') ? `${part} in the ${within}` : part))
+    .map((part) => (/ (released|closed)$/.test(part) ? `${part} in the ${within}` : part))
     .join(', ');
+  const { limit, state } = board.inDelivery;
   const boardStyle = {
     '--upstream-columns': columns.length,
     ...(height === null ? {} : { '--heads-height': `${height}px` }),
@@ -402,13 +439,18 @@ function Board({ board }: { board: UpstreamResponse }) {
       <p className="board-lede">
         {plural(allRows.length, 'feature')}, {plural(board.cards.length, 'slice')}: {lede}.
       </p>
+      {/* The book's rule, said when it is broken: a new request cannot enter without something leaving. */}
+      {limit !== null && state === 'over' && (
+        <p className="board-lede upstream-over-limit">
+          In delivery is over its limit of {limit}: something leaves before something new starts.
+        </p>
+      )}
       {/* Where the rows stack there are no column headings to carry the counts: they are listed here. */}
       {narrow && (
         <ul className="upstream-counts" aria-label="Slices in each column">
           {columns.map((column) => (
             <li key={column.id}>
-              {heading(column, board.releasedWithinDays)}:{' '}
-              {plural(inColumn(board.cards, column.id).length, 'slice')}
+              {heading(column, board.releasedWithinDays)}: {countInWords(column, board).text}
             </li>
           ))}
         </ul>
@@ -441,10 +483,10 @@ function Board({ board }: { board: UpstreamResponse }) {
         <label className="board-control">
           <input
             type="checkbox"
-            checked={view.showBacklog}
-            onChange={(event) => setView({ ...view, showBacklog: event.target.checked })}
+            checked={view.showProposed}
+            onChange={(event) => setView({ ...view, showProposed: event.target.checked })}
           />
-          Show backlog
+          Show proposed
         </label>
         <label className="board-control">
           <input
@@ -499,14 +541,17 @@ function Board({ board }: { board: UpstreamResponse }) {
               <div className="upstream-heads-feature" aria-hidden="true">
                 Feature
               </div>
-              {columns.map((column) => (
-                <div key={column.id} className="upstream-head">
-                  <h2>{heading(column, board.releasedWithinDays)}</h2>
-                  <span className="board-count">
-                    {plural(inColumn(board.cards, column.id).length, 'slice')}
-                  </span>
-                </div>
-              ))}
+              {columns.map((column) => {
+                const count = countInWords(column, board);
+                return (
+                  <div key={column.id} className="upstream-head">
+                    <h2>{heading(column, board.releasedWithinDays)}</h2>
+                    <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>
+                      {count.text}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           )}
           {rows.length === 0 && <p className="board-empty">Nothing matches the filter</p>}

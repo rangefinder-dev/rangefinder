@@ -3,6 +3,7 @@ import {
   type BoardColumn,
   type BoardColumnsResponse,
   type BoardDefect,
+  isNotStarted,
   STAGES,
   type Stage,
   StageSchema,
@@ -18,6 +19,7 @@ import {
   isFolded,
   LaneBoard,
   type ShownColumn,
+  sliceColumn,
   teamColumns,
   trackStyle,
 } from './board-columns';
@@ -174,6 +176,10 @@ function Card({ card, inLane = false }: { card: BoardCard; inLane?: boolean }) {
         )}
       </div>
       <div className="board-card-title">{card.title}</div>
+      {/* In the one Backlog column, a slice the upstream board has further along says how far. */}
+      {isNotStarted(card.stage) && card.stage !== 'backlog' && (
+        <div className="board-card-stage">{stageLabel(card.stage)}</div>
+      )}
       {blocked && <div className="board-flagged">{blocked}</div>}
       <ProgressBar progress={card.progress} />
       <div className="board-card-foot">
@@ -283,7 +289,7 @@ function laneSummary(cards: readonly BoardCard[], columns: readonly ShownColumn[
   const where = columns
     .map(({ column }) => ({
       stage: column.stage,
-      count: cards.filter((card) => card.stage === column.stage).length,
+      count: cards.filter((card) => sliceColumn(card.stage) === column.stage).length,
     }))
     .filter((at) => at.count > 0)
     .map((at) => `${at.count} ${stageInWords(at.stage)}`);
@@ -327,7 +333,7 @@ function Lane({
           columns
             .filter((shown) => !isFolded(shown))
             .map(({ column: { stage } }) => {
-              const cards = group.cards.filter((card) => card.stage === stage);
+              const cards = group.cards.filter((card) => sliceColumn(card.stage) === stage);
               return (
                 <div key={stage} className="board-lane-cell">
                   {cards.length > 0 && (
@@ -469,14 +475,17 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   useEffect(() => rememberView(view), [view]);
 
   const asTasks = view.cards === 'tasks';
+  // A defect sits in a column as a slice does: every stage before ready is the one Backlog column.
+  // Done once, here, so that nothing below compares a defect's stage with a column's and misses.
+  const boardDefects = board.defects.map((defect) => ({ ...defect, stage: sliceColumn(defect.stage) }));
   // The board's own stages by name. A slice anywhere else, past ready for release above all, is not here.
   const onBoard = board.cards.filter((card) => onTeamBoard(card, view.showBacklog));
   const needle = view.filter.trim().toLowerCase();
   // The rows by kind of work that come before the slices, in both kinds of card.
-  const defectsOnBoard = board.defects.filter((defect) => defectOnBoard(defect, view.showBacklog));
+  const defectsOnBoard = boardDefects.filter((defect) => defectOnBoard(defect, view.showBacklog));
   // Every defect the board was given, backlog included: what the rows and the opening line count.
-  const defectsGiven = board.defects.filter((defect) => isBoardStage(defect.stage));
-  const defects = defectKinds(board.defects, needle, view.showBacklog, board.teamsKnown);
+  const defectsGiven = boardDefects.filter((defect) => isBoardStage(defect.stage));
+  const defects = defectKinds(boardDefects, needle, view.showBacklog, board.teamsKnown);
   const defectsMatching = defects.reduce((sum, kind) => sum + kind.defects.length + kind.hidden.length, 0);
   const showBacklog = () => setView((current) => ({ ...current, showBacklog: true }));
   const { lanes, hiddenMatches } = asTasks
@@ -495,7 +504,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
     const out = unseen(column, board.cards, { countBy: board.countBy, showBacklog: view.showBacklog });
     // Listed against not listed only where both are the same thing: tasks under a count of tasks.
     const unlisted = out !== null && (board.countBy === 'task') === asTasks ? out.count : 0;
-    const slicesHere = plural(onBoard.filter((card) => card.stage === stage).length, 'slice');
+    const slicesHere = plural(onBoard.filter((card) => sliceColumn(card.stage) === stage).length, 'slice');
     const work = asTasks
       ? tasksHere(onBoard, stage, unlisted)
       : unlisted > 0
@@ -693,7 +702,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
                   <Column
                     key={column.column.stage}
                     shown={column}
-                    cards={shown.filter((card) => card.stage === column.column.stage)}
+                    cards={shown.filter((card) => sliceColumn(card.stage) === column.column.stage)}
                     defects={defects}
                     countBy={board.countBy}
                     grouped={view.groupByFeature}

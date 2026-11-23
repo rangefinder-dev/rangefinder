@@ -94,7 +94,7 @@ describe('finding the rank field', () => {
     // The house rules for a request: the credentials, and JSON asked for.
     expect(jira.calls[0]?.headers.authorization).toMatch(/^Basic /);
     expect(jira.calls[0]?.headers.accept).toBe('application/json');
-    expect(ranksOf(list)).toEqual(seededRanks((stage) => stage !== 'released'));
+    expect(ranksOf(list)).toEqual(seededRanks((stage) => stage !== 'released' && stage !== 'closed'));
     expect(list.slices.every((slice) => slice.rank !== null)).toBe(true);
     expect(rankProblems(list)).toEqual([]);
 

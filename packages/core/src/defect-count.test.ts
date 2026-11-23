@@ -15,6 +15,10 @@ describe('which defects a board holds', () => {
     expect(defectOnTeamBoard('ready-for-release')).toBe(true);
     expect(defectOnTeamBoard('in-release-testing')).toBe(false);
     expect(defectOnTeamBoard('released')).toBe(false);
+    expect(defectOnTeamBoard('closed')).toBe(false);
+    // A defect at one of the stages before ready is in the board's Backlog column.
+    expect(defectOnTeamBoard('proposed')).toBe(true);
+    expect(defectOnTeamBoard('committed')).toBe(true);
   });
 
   it('tallies them by stage, with how many are urgent and how many have no team, and counts those past the board apart', () => {
@@ -24,8 +28,9 @@ describe('which defects a board holds', () => {
       defect('in-build', true, null),
       defect('in-release-testing'),
       defect('in-release-testing', true),
-      // Released work is on no board and with nobody: it is not counted anywhere.
+      // Released work is on no board and with nobody: it is not counted anywhere. Closed is released.
       defect('released'),
+      defect('closed'),
     ]);
     expect(tally).toEqual({
       byStage: [

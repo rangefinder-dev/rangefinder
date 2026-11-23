@@ -3,6 +3,9 @@ import {
   type Defect,
   type DefectStageCount,
   defectOnTeamBoard,
+  isNotStarted,
+  isReleased,
+  isTeamDone,
   LinkUrlSchema,
   type Slice,
   type Stage,
@@ -28,8 +31,8 @@ const MAX_KEY = 40;
 
 /** The stages where a slice is close enough to done that finishing it comes before starting anything. */
 const NEARLY_DONE: readonly Stage[] = ['in-testing', 'handover', 'in-review'];
-/** Backlog has not started, and the others are done for the team: nothing there can be stuck. */
-const NEVER_STUCK: readonly Stage[] = ['backlog', 'ready-for-release', 'in-release-testing', 'released'];
+/** Work before ready has not started, and the rest is done for the team: nothing there can be stuck. */
+const neverStuck = (stage: Stage): boolean => isNotStarted(stage) || isTeamDone(stage);
 
 /**
  * On an entry of a list that is a defect and not a slice. Absent on a slice, so a summary of a board
@@ -246,7 +249,7 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
   const stuckSince = new Map<string, number>();
   const urgentKeys = new Set<string>();
   const consider = (work: Slice | Defect, mark: DefectMark | null): void => {
-    if (NEVER_STUCK.includes(work.stage)) return;
+    if (neverStuck(work.stage)) return;
     // "Updated" is the tracker's last-updated time. It is the best signal available today, and a
     // blunt one: any edit resets it (a comment, a label), so a slice can look fresh without moving.
     const updatedMs = work.updatedAt === null ? Number.NaN : Date.parse(work.updatedAt);
@@ -301,8 +304,8 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
 
   const blockedAll: BlockedSlice[] = [];
   for (const slice of input.slices) {
-    // Released work has nothing left in its way that the team can act on.
-    if (slice.stage === 'released') continue;
+    // Released work, closed or not, has nothing left in its way that the team can act on.
+    if (isReleased(slice.stage)) continue;
     const blockers: BlockedBy[] = [];
     let total = 0;
     const add = (on: string, from: readonly { key: string | null; title: string }[]): void => {
@@ -494,6 +497,9 @@ function headline(
 
 const STAGE_LABELS: Record<Stage, string> = {
   backlog: 'backlog',
+  proposed: 'proposed',
+  'being-sliced': 'being sliced',
+  committed: 'committed',
   ready: 'ready',
   'in-build': 'in build',
   'in-review': 'in review',
@@ -502,6 +508,7 @@ const STAGE_LABELS: Record<Stage, string> = {
   'ready-for-release': 'ready for release',
   'in-release-testing': 'in release testing',
   released: 'released',
+  closed: 'closed',
 };
 
 export function stageLabel(stage: Stage | BoardColumn): string {

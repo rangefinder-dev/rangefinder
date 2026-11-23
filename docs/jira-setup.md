@@ -17,11 +17,14 @@ A slice is something a user can use when it is released. A task is one change in
 
 ## Statuses
 
-Rangefinder has nine stages. Each Jira status is mapped to one stage in `tracker.statusMap`; several statuses may share a stage. The names are yours: only the meaning matters.
+Rangefinder has thirteen stages, four of them optional and the upstream board's own. Each Jira status is mapped to one stage in `tracker.statusMap`; several statuses may share a stage. The names are yours: only the meaning matters.
 
 | Stage                | What a ticket there means                                                   | Needed?                 | Jira status category |
 | :------------------- | :-------------------------------------------------------------------------- | :---------------------- | :------------------- |
-| `backlog`            | Asked for or being broken down. Not ready to start.                         | Yes                     | To do                |
+| `backlog`            | Not ready to start, and Jira says no more than that.                        | Yes                     | To do                |
+| `proposed`           | Someone has asked for it. Nothing has been promised.                        | Optional (upstream)     | To do                |
+| `being-sliced`       | The slicing conversation is under way. No estimate yet.                     | Optional (upstream)     | To do                |
+| `committed`          | Sliced, sized as a range, funded, with a needed-by point.                   | Optional (upstream)     | To do                |
 | `ready`              | Specified and challenged. Can be started.                                   | Yes                     | To do                |
 | `in-build`           | Being built. Cycle time starts here.                                        | Yes                     | In progress          |
 | `in-review`          | The change is waiting for, or in, review.                                   | If your workflow has it | In progress          |
@@ -30,11 +33,12 @@ Rangefinder has nine stages. Each Jira status is mapped to one stage in `tracker
 | `ready-for-release`  | Proved. Done for the team. Cycle time stops here.                           | Yes                     | **Done**             |
 | `in-release-testing` | With the release owner, being tested for release.                           | If you test releases    | Done                 |
 | `released`           | Users can use it.                                                           | Yes                     | Done                 |
+| `closed`             | Reviewed against what was expected.                                         | Optional (upstream)     | Done                 |
 
 Three points that matter more than the names:
 
 - **Ready for release is done.** Put that status in Jira's "Done" category. If it sits under "In progress", Jira treats finished work as unfinished: it rolls over at the end of each sprint and distorts Jira's own charts. Rangefinder does not read the category, so this is for Jira's sake, but it is the commonest fault in a board.
-- **A stage with no status is an empty column.** If no Jira status means "handover", nothing can ever show under Handover. That is fine if your workflow has no such step: `rangefinder check` lists the stages nothing is mapped to, so that it is a choice and not a surprise.
+- **A stage with no status is an empty column.** If no Jira status means "handover", nothing can ever show under Handover. That is fine if your workflow has no such step: `rangefinder check` lists the stages nothing is mapped to, so that it is a choice and not a surprise. It lists the four optional stages on a line of their own.
 - **Keep statuses few.** Each should mean something a person would act on differently. Two statuses that lead to the same behaviour can share a stage, or be merged in Jira.
 
 ### Statuses that are not stages
@@ -44,17 +48,46 @@ Three points that matter more than the names:
 
 ### The upstream board's stages
 
-The book's upstream board has Proposed, Being sliced, Committed, In delivery, Released and Closed. Rangefinder has no stage that tells "proposed" from "being sliced", and no "closed":
+The book's upstream board has six columns, one card per slice, and Rangefinder's Upstream board (`/upstream`) is exactly those six:
 
-| Book                                        | Rangefinder today                                          |
-| :------------------------------------------ | :--------------------------------------------------------- |
-| Proposed, Being sliced                      | `backlog` (both; they look the same)                       |
-| Committed                                   | `ready`                                                    |
-| In delivery                                 | `in-build`, `in-review`, `handover`, `in-testing` together |
-| Released                                    | `released`                                                 |
-| Closed (reviewed against what was expected) | not shown                                                  |
+| Column       | In the book's words                                       | Rangefinder's stages                                                                         |
+| :----------- | :-------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
+| Proposed     | Someone has asked for it. Nothing has been promised.      | `proposed`, and `backlog`                                                                    |
+| Being sliced | The slicing conversation is under way. No estimate yet.   | `being-sliced`                                                                               |
+| Committed    | Sliced, sized as a range, funded, with a needed-by point. | `committed`, and `ready`                                                                     |
+| In delivery  | The slice is being built.                                 | `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `in-release-testing` |
+| Released     | Users can use it.                                         | `released`                                                                                   |
+| Closed       | Reviewed against what was expected.                       | `closed`                                                                                     |
 
-If your Jira has statuses for Proposed and Being sliced, map both to `backlog` for now.
+Four of those stages are new to most workflows. Which of them a slice is at is Jira's to say: Rangefinder never keeps it.
+
+**The statuses to add.** The clearest way is a status for each, in the workflow of the issue type that is a slice (Story, by default):
+
+| Status to add (any name) | Map it to      | Where in the workflow                                           | Jira status category |
+| :----------------------- | :------------- | :-------------------------------------------------------------- | :------------------- |
+| Proposed                 | `proposed`     | where a new story starts                                        | To do                |
+| Being sliced             | `being-sliced` | after Proposed                                                  | To do                |
+| Committed                | `committed`    | after Being sliced, before the status that means ready to start | To do                |
+| Closed                   | `closed`       | after the released status                                       | Done                 |
+
+```yaml
+tracker:
+  statusMap:
+    Proposed: proposed
+    Being Sliced: being-sliced
+    Committed: committed
+    Closed: closed
+```
+
+With a Proposed status, an existing "Backlog" status can stay mapped to `backlog` (it shows under Proposed, as work nobody has said more about) or be retired. Add only the statuses you will use: each of the four is optional, and one that is missing leaves its column empty (or, for Proposed and Committed, holding only what is at `backlog` and `ready`).
+
+**Committed is where a needed-by point belongs.** The book's Committed is a promise: the slice has been sliced, sized as a range, funded, and has a point by which it is needed. Moving a story to Committed in Jira should mean all four are true, and the needed-by point and the size are best recorded on the story then (a due date and an estimate field, say). Rangefinder does not read or show either yet: it shows that the slice is committed, not by when or how big.
+
+**When the workflow cannot be changed: labels.** Some projects share a workflow they do not own. A label can then say the stage: set `tracker.stageLabels` to a label name for any of the four, and put that label on the story. A label only refines what the status says: it can move a story that has not started forward among backlog, proposed, being sliced and committed, and can mark a released story closed. It cannot put work into delivery, take it out, or move anything backwards, so a label left on a story after work starts does no harm. "Stages said by a label" in [jira.md](jira.md) has the rules and an example. A status is still better where you can have one: it shows on Jira's own board, it has a history, and nobody has to remember two things.
+
+**The limit on In delivery.** The book puts a limit on the number of slices in In delivery: "When the limit is reached, a new request cannot enter without something leaving." That is `board.upstreamLimit` in Rangefinder's config ([board.md](board.md)); Jira needs nothing for it.
+
+**Closed.** A slice is closed when someone has looked at what it did against what was expected of it. Like released work, it stays on the boards for `board.releasedWithinDays` after Jira last updated the ticket, then drops off.
 
 ## Fields
 
@@ -93,7 +126,7 @@ These are Jira's to do, not Rangefinder's. They keep the board honest with no on
 
 Run `rangefinder check` after any change. Under the tracker it says:
 
-- which stages no Jira status is mapped to;
+- which stages no Jira status is mapped to, and, on a line of their own, which of the optional upstream stages neither a status nor a label says ("Optional stages with no status or label: ...");
 - every Jira status that is not mapped, with how many tickets it hides and the lines to paste into `statusMap`;
 - whether Rank was found, and from which field;
 - which sprints are in scope, when the scope is by sprints;

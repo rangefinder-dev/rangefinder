@@ -1,7 +1,8 @@
-import { StageSchema } from '@rangefinder-dev/core';
+import { isReleased, StageSchema } from '@rangefinder-dev/core';
 import { RepoSchema } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { RANK_FIELD_ID } from './rank-field.js';
+import { StageLabelsSchema } from './stage-labels.js';
 
 const BaseUrlSchema = z.string().transform((value, ctx) => {
   let url: URL;
@@ -289,9 +290,14 @@ export const JiraTrackerConfigSchema = z
      */
     blockedStatuses: StatusListSchema,
     /** Where a ticket in a blocked status is shown. Jira does not say where it was when it was blocked. */
-    blockedStage: StageSchema.refine((stage) => stage !== 'released', {
-      message: 'must not be released: work that is blocked has not been released',
+    blockedStage: StageSchema.refine((stage) => !isReleased(stage), {
+      message: 'must not be released or closed: work that is blocked has not been released',
     }).default('in-build'),
+    /**
+     * For a workflow that has no status for an upstream stage: a label that says it. A label only
+     * refines what the status gives. See docs/jira.md, "Stages said by a label".
+     */
+    stageLabels: StageLabelsSchema.optional(),
     /** The one routing field: the id of the field holding the owning team, such as customfield_10001. */
     owningTeamField: FieldIdSchema.nullable().default(null),
     /**

@@ -363,6 +363,85 @@ function writtenSample(): TrackerSeed {
       rank: '0|i0002n:',
       grouped: null,
     },
+    // The book's upstream stages, one slice at each, so the Upstream board shows all six columns.
+    {
+      key: 'CLAIM-20',
+      title: 'Upload photos of the damage with a claim',
+      featureKey: 'CLAIM',
+      // Sliced, sized and funded, and not yet ready for the team to start.
+      stage: 'committed',
+      intent: 'A policy holder can add photos of what was damaged when they make a claim.',
+      intentBlocks: [],
+      examples: [
+        makeExample(
+          'CLAIM-20-E1',
+          'a policy holder making a claim',
+          'they add two photos',
+          'the photos are kept with the claim and the assessor can see them',
+        ),
+      ],
+      owningTeam: 'claims',
+      updatedAt: '2026-11-16T02:00:00.000Z',
+      blockers: [],
+      url: null,
+      rank: '0|i0002b:',
+      grouped: null,
+    },
+    {
+      key: 'RENEW-3',
+      title: 'Tell a customer why their renewal price changed',
+      featureKey: 'RENEW',
+      // The slicing conversation is under way: no examples and no estimate yet.
+      stage: 'being-sliced',
+      intent: 'A customer whose price has gone up or down is told the main reason in plain words.',
+      intentBlocks: [],
+      examples: [],
+      owningTeam: 'sales',
+      updatedAt: '2026-11-12T04:30:00.000Z',
+      blockers: [],
+      url: null,
+      rank: '0|i0002r:',
+      grouped: null,
+    },
+    {
+      key: 'RENEW-4',
+      title: 'Renew two policies at once',
+      featureKey: 'RENEW',
+      // Asked for, and nothing has been promised.
+      stage: 'proposed',
+      intent: '',
+      intentBlocks: [],
+      examples: [],
+      owningTeam: 'sales',
+      updatedAt: '2026-11-05T01:00:00.000Z',
+      blockers: [],
+      url: null,
+      rank: '0|i0002v:',
+      grouped: null,
+    },
+    {
+      key: 'QUOTE-7',
+      title: 'Show the price before asking for an email address',
+      featureKey: 'QUOTE',
+      // Released, and since reviewed against what was expected, ten days before SAMPLE_TODAY.
+      stage: 'closed',
+      intent: 'A customer sees their price without first giving an email address.',
+      intentBlocks: [],
+      examples: [
+        makeExample(
+          'QUOTE-7-E1',
+          'a customer who has answered the questions',
+          'they ask for the price',
+          'they see it without being asked for an email address',
+        ),
+      ],
+      owningTeam: 'sales',
+      updatedAt: '2026-11-13T03:00:00.000Z',
+      blockers: [],
+      url: null,
+      rank: '0|hzzzzf:',
+      grouped: null,
+    },
   ];
 
   const tasks: Task[] = [

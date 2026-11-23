@@ -334,6 +334,12 @@ p.board-not-shown {
   white-space: nowrap;
 }
 
+/* How far a backlog slice is on the upstream board: plain words, quiet. */
+.board-card-stage {
+  font-size: 11px;
+  color: var(--muted, #586172);
+}
+
 .board-card-title {
   font-weight: 500;
   line-height: 1.35;

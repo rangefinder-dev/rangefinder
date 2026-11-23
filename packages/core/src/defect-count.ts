@@ -1,5 +1,5 @@
 import type { Defect } from './defect.js';
-import { STAGES, type Stage, stageIndex } from './stage.js';
+import { isReleased, STAGES, type Stage, stageIndex } from './stage.js';
 
 /**
  * Whether a defect at this stage is on the Team board, backlog included. Past ready for release it
@@ -33,7 +33,7 @@ export function tallyDefects(
   const held = new Map<Stage, DefectStageCount>();
   let pastBoard = 0;
   for (const defect of defects) {
-    if (defect.stage === 'released') continue;
+    if (isReleased(defect.stage)) continue;
     if (!defectOnTeamBoard(defect.stage)) {
       pastBoard += 1;
       continue;

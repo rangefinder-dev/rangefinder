@@ -1,8 +1,9 @@
 import { z } from 'zod';
 
 /**
- * The columns a team works in, in board order. Backlog is not yet in flight, and "ready for release"
- * and "in release testing" are done for the team, so none of them is a column here.
+ * The columns a team works in, in board order. Work before ready (backlog, proposed, being sliced,
+ * committed) has not started, and "ready for release" and beyond are done for the team, so none
+ * of them is a column here.
  */
 export const BOARD_COLUMNS = ['ready', 'in-build', 'in-review', 'handover', 'in-testing'] as const;
 export const BoardColumnSchema = z.enum(BOARD_COLUMNS);
@@ -36,6 +37,11 @@ export const BoardSummaryConfigSchema = z.strictObject({
    * The morning summary does not use it: it is here because it is a setting of the board.
    */
   releasedWithinDays: z.number().int().min(1).max(90).default(14),
+  /**
+   * The most slices that may be in delivery at once on the upstream board: the book's limit on In
+   * delivery. Null, the default, is no limit. The morning summary does not use it either.
+   */
+  upstreamLimit: z.number().int().min(1).max(1000).nullable().default(null),
 });
 export type BoardSummaryConfig = z.infer<typeof BoardSummaryConfigSchema>;
 export type BoardSummaryConfigInput = z.input<typeof BoardSummaryConfigSchema>;

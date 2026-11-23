@@ -157,7 +157,7 @@ describe('listing defects', () => {
     await tracker.listDefects({});
     expect(jira.calls).toHaveLength(1);
     expect(jira.calls[0]?.body).toMatchObject({
-      jql: 'project = "CLAIM" AND issuetype = "Bug" AND status NOT IN ("Released") ORDER BY key DESC',
+      jql: 'project = "CLAIM" AND issuetype = "Bug" AND status NOT IN ("Released", "Closed") ORDER BY key DESC',
       fields: [
         'summary',
         'status',
@@ -199,7 +199,7 @@ describe('listing defects', () => {
     expect((await tracker.listDefects({})).defects.map((d) => d.key)).toEqual(['CLAIM-1', 'CLAIM-2']);
     expect(jira.calls.map((call) => call.path)).toEqual(['/rest/api/3/search/jql']);
     expect(jira.calls[0]?.body.jql).toBe(
-      'project = "CLAIM" AND issuetype = "Bug" AND status NOT IN ("Released") ORDER BY key DESC',
+      'project = "CLAIM" AND issuetype = "Bug" AND status NOT IN ("Released", "Closed") ORDER BY key DESC',
     );
   });
 
@@ -233,7 +233,7 @@ describe('listing defects', () => {
     ]);
     expect(list.defects[0]?.blockers).toEqual([{ key: null, title: 'In the "On hold" status', url: null }]);
     expect(list.problems).toEqual([]);
-    expect(jira.calls[0]?.body.jql).toContain('status NOT IN ("Released", "Bin")');
+    expect(jira.calls[0]?.body.jql).toContain('status NOT IN ("Released", "Closed", "Bin")');
   });
 
   test('hides a defect in an unmapped status and counts it in a problem of defects', async () => {
