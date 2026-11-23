@@ -71,6 +71,118 @@ describe('SlicePage', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
+  describe('links out to the tracker', () => {
+    const browse = (key: string) => `https://example.atlassian.net/browse/${key}`;
+    const linked = {
+      slice: {
+        ...sliceDetail.slice,
+        url: browse('CLAIM-1'),
+        blockers: [
+          { key: 'PLAT-88', title: 'Signing certificate', url: browse('PLAT-88') },
+          { key: 'OPS-7', title: 'No address for this one', url: null },
+          { key: null, title: 'Flagged in Jira', url: null },
+        ],
+      },
+      feature: { key: 'CLAIM', title: 'Make a claim', url: browse('CLAIM') },
+      tasks: [
+        {
+          ...sliceDetail.tasks[0],
+          url: browse('CLAIM-2'),
+          blockers: [{ key: 'PLAT-9', title: 'Firewall change', url: browse('PLAT-9') }],
+        },
+        sliceDetail.tasks[1],
+      ],
+      problems: [],
+    };
+    const outward = (name: string, href: string) => {
+      const link = screen.getByRole('link', { name });
+      expect(link).toHaveAttribute('href', href);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noreferrer noopener');
+      return link;
+    };
+
+    it('links the slice, its feature, each task and each blocker, in a new tab', async () => {
+      mockFetch(jsonResponse(200, linked));
+      renderPage();
+      await screen.findByRole('heading', { level: 1, name: /^Claim for one item/ });
+
+      expect(outward('CLAIM-1 in the tracker (opens in a new tab)', browse('CLAIM-1'))).toHaveTextContent(
+        'CLAIM-1',
+      );
+      expect(outward('Make a claim in the tracker (opens in a new tab)', browse('CLAIM'))).toHaveTextContent(
+        'Make a claim',
+      );
+      const table = screen.getByRole('table');
+      expect(
+        within(table).getByRole('link', { name: 'CLAIM-2 in the tracker (opens in a new tab)' }),
+      ).toHaveAttribute('href', browse('CLAIM-2'));
+      outward('PLAT-88 in the tracker (opens in a new tab)', browse('PLAT-88'));
+      expect(
+        within(table).getByRole('link', { name: 'PLAT-9 in the tracker (opens in a new tab)' }),
+      ).toHaveAttribute('href', browse('PLAT-9'));
+    });
+
+    it('says what is in the way of the slice and of a task, linked or not', async () => {
+      mockFetch(jsonResponse(200, linked));
+      renderPage();
+      const list = await screen.findByRole('list', { name: 'Blocked by' });
+      const items = within(list).getAllByRole('listitem');
+      expect(items.map((item) => item.textContent)).toEqual([
+        'PLAT-88 Signing certificate',
+        'OPS-7 No address for this one',
+        'Flagged in Jira',
+      ]);
+      expect(within(items[1] as HTMLElement).queryByRole('link')).not.toBeInTheDocument();
+      expect(within(screen.getByRole('table')).getByText(/Firewall change/)).toBeVisible();
+    });
+
+    it('shows plain keys and no tracker links when there is nowhere to open', async () => {
+      mockFetch(jsonResponse(200, sliceDetail));
+      renderPage();
+      await screen.findByRole('heading', { level: 1, name: /^Claim for one item/ });
+      expect(screen.queryByRole('link', { name: /in the tracker/ })).not.toBeInTheDocument();
+      expect(screen.getByText('CLAIM-1')).toBeVisible();
+      expect(screen.queryByRole('list', { name: 'Blocked by' })).not.toBeInTheDocument();
+    });
+
+    it('refuses a reply whose address is not https, so it can never be an href', async () => {
+      mockFetch(jsonResponse(200, { ...linked, slice: { ...linked.slice, url: 'javascript:alert(1)' } }));
+      renderPage();
+      expect(await screen.findByRole('alert')).toBeVisible();
+      expect(document.querySelector('a[href^="javascript"]')).toBeNull();
+    });
+
+    it('keeps the page heading readable by its title', async () => {
+      mockFetch(jsonResponse(200, linked));
+      renderPage();
+      const heading = await screen.findByRole('heading', { level: 1, name: /^Claim for one item/ });
+      expect(heading).toHaveTextContent('Claim for one item with a photo of the receipt CLAIM-1');
+    });
+  });
+
+  it('shows the intent with the structure the ticket gave it', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...sliceDetail,
+        slice: {
+          ...sliceDetail.slice,
+          intentBlocks: [
+            { type: 'heading', level: 2, text: 'Why' },
+            { type: 'paragraph', text: 'Members lose receipts.' },
+            { type: 'list', ordered: false, items: [{ text: 'one item', depth: 0 }] },
+          ],
+        },
+      }),
+    );
+    renderPage();
+    expect(await screen.findByRole('heading', { level: 3, name: 'Why' })).toBeVisible();
+    expect(screen.getByText('Members lose receipts.')).toBeVisible();
+    expect(screen.getByText('one item').tagName).toBe('LI');
+    // The examples are a section of their own, as before.
+    expect(screen.getByText('a member with an active policy')).toBeVisible();
+  });
+
   it('shows "Slice not found" with a link back to the list on a 404', async () => {
     mockFetch(jsonResponse(404, { error: 'slice_not_found', key: 'CLAIM-1' }));
     renderPage();

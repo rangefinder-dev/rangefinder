@@ -1,23 +1,64 @@
-import type { SliceDetailResponse } from '@rangefinder-dev/core/model';
+import type { Blocker, SliceDetailResponse } from '@rangefinder-dev/core/model';
 import { useCallback } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from './api';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
 import { SliceGateLog } from './SliceGateLog';
+import { SliceIntent } from './SliceIntent';
 import { SlicePlan } from './SlicePlan';
 import { SlicePullRequests } from './SlicePullRequests';
+import { TrackerLink } from './TrackerLink';
+
+/**
+ * What is in the way, each with its ticket where there is one. It shows what the tracker says and
+ * nothing more: whether to wait, chase or go round is for people.
+ */
+function Blockers({ blockers, label, lead }: { blockers: Blocker[]; label: string; lead?: string }) {
+  return (
+    <ul className="blockers" aria-label={label}>
+      {blockers.map((blocker) => (
+        <li key={`${blocker.key ?? ''}:${blocker.title}`}>
+          {lead && <span className="muted">{lead} </span>}
+          {blocker.key && (
+            <>
+              <span className="key">
+                <TrackerLink url={blocker.url} name={blocker.key}>
+                  {blocker.key}
+                </TrackerLink>
+              </span>{' '}
+            </>
+          )}
+          {blocker.title}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
   return (
     <article>
       <h1>
-        {slice.title} <span className="heading-key">{slice.key}</span>
+        {slice.title}{' '}
+        <span className="heading-key">
+          <TrackerLink url={slice.url} name={slice.key}>
+            {slice.key}
+          </TrackerLink>
+        </span>
       </h1>
 
       <dl className="facts">
         <div>
           <dt>Feature</dt>
-          <dd>{feature ? feature.title : <span className="muted">No feature</span>}</dd>
+          <dd>
+            {feature ? (
+              <TrackerLink url={feature.url} name={feature.title}>
+                {feature.title}
+              </TrackerLink>
+            ) : (
+              <span className="muted">No feature</span>
+            )}
+          </dd>
         </div>
         <div>
           <dt>Stage</dt>
@@ -29,15 +70,19 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
           <dt>Owning team</dt>
           <dd>{slice.owningTeam ?? <span className="muted">Unassigned</span>}</dd>
         </div>
+        {slice.blockers.length > 0 && (
+          <div>
+            <dt>Blocked by</dt>
+            <dd>
+              <Blockers blockers={slice.blockers} label="Blocked by" />
+            </dd>
+          </div>
+        )}
       </dl>
 
       <section>
         <h2>Intent</h2>
-        {slice.intent.trim() === '' ? (
-          <p className="muted">No intent recorded</p>
-        ) : (
-          <p className="intent">{slice.intent}</p>
-        )}
+        <SliceIntent intent={slice.intent} blocks={slice.intentBlocks} />
       </section>
 
       <section>
@@ -81,8 +126,21 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
               <tbody>
                 {tasks.map((task) => (
                   <tr key={task.key}>
-                    <td className="key">{task.key}</td>
-                    <td>{task.title}</td>
+                    <td className="key">
+                      <TrackerLink url={task.url} name={task.key}>
+                        {task.key}
+                      </TrackerLink>
+                    </td>
+                    <td>
+                      {task.title}
+                      {task.blockers.length > 0 && (
+                        <Blockers
+                          blockers={task.blockers}
+                          label={`What is in the way of ${task.key}`}
+                          lead="Blocked by"
+                        />
+                      )}
+                    </td>
                     <td>
                       <StagePill stage={task.stage} />
                     </td>

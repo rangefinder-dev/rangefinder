@@ -211,7 +211,81 @@ tbody tr + tr td {
 
 .intent {
   max-width: 44rem;
+}
+
+/* A line break the author made is kept; runs of spaces are not. */
+.intent-text {
+  white-space: pre-line;
+}
+
+.intent h3,
+.intent h4,
+.intent h5,
+.intent h6 {
+  font-size: 1rem;
+  margin: 1.25rem 0 0.5rem;
+}
+
+.intent h5,
+.intent h6 {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.intent > :first-child {
+  margin-top: 0;
+}
+
+.intent-list {
+  margin: 0 0 1rem;
+  padding-left: 1.5rem;
+}
+
+.intent-list .intent-list {
+  margin: 0.25rem 0 0;
+}
+
+.intent-list li {
+  margin-top: 0.25rem;
+}
+
+/* Wrapped, not scrolled: a long line of code never makes a region only a mouse can reach. */
+.intent-code {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.intent-quote {
+  margin: 0 0 1rem;
+  padding-left: 1rem;
+  border-left: 3px solid var(--border);
+}
+
+.intent-quote p {
+  margin: 0;
+}
+
+.intent hr {
+  margin: 1.25rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.blockers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+td .blockers {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
 }
 
 .examples {
