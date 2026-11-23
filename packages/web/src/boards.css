@@ -98,7 +98,7 @@
 .board-grid {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(190px, 1fr);
+  grid-auto-columns: minmax(210px, 1fr);
   /* Every column's heading sits in the first row, so the cards start level whatever a heading wraps to. */
   grid-template-rows: auto 1fr;
   gap: var(--gap, 8px) 14px;
@@ -524,4 +524,70 @@
   .release-repos {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/*
+ * Nothing inside a column may be wider than the column. A grid or flex child is by default at least
+ * as wide as its longest unbreakable run (a long feature name kept on one line, a count pill), which
+ * pushed cards and headings into the next column. Every level gives that up, and the two things that
+ * were kept on one line now shorten or wrap instead.
+ */
+.board-column-head,
+.board-column-body,
+.board-group,
+.board-cards,
+.board-card,
+.board-card > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.board-card {
+  overflow: hidden;
+}
+
+.board-card-top > * {
+  min-width: 0;
+}
+
+.board-card-top .key {
+  flex: none;
+}
+
+.board-card-top .board-feature {
+  flex: 0 1 auto;
+}
+
+.board-column-head h2 {
+  flex: none;
+}
+
+.board-count {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.board-card-foot > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The key is never squeezed: it is what a person looks for. The feature name beside it gives way. */
+.board-card-top > :first-child {
+  flex: none;
+  min-width: auto;
+}
+
+/* The count always sits under the column's name, so every heading is the same height. */
+.board-column-head {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+}
+
+.board-count {
+  text-align: left;
 }
