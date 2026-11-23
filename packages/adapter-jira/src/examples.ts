@@ -6,6 +6,11 @@ export interface SplitDescription {
   examples: Example[];
   /** Examples that reached a When or a Then but never all three parts. */
   incomplete: number;
+  /**
+   * How many of the text's lines come before the first whole example, not counting the blank lines
+   * and the "Scenario:" line that lead into it. Every line, when there is no whole example.
+   */
+  intentLineCount: number;
 }
 
 type Part = 'given' | 'when' | 'then';
@@ -30,16 +35,19 @@ export function splitDescription(sliceKey: string, text: string): SplitDescripti
   const intent: string[] = [];
   const examples: Example[] = [];
   let incomplete = 0;
-  let open: { parts: Record<Part, string[]>; lines: string[] } | null = null;
+  let open: { parts: Record<Part, string[]>; lines: string[]; start: number } | null = null;
   let part: Part | null = null;
+  const all = text.replace(/\r\n?/g, '\n').split('\n');
+  let firstExampleLine = all.length;
 
   const close = () => {
     if (!open) return;
-    const { parts, lines } = open;
+    const { parts, lines, start } = open;
     open = null;
     part = null;
     const [given, when, then] = (['given', 'when', 'then'] as const).map((p) => squash(parts[p].join(' ')));
     if (given && when && then) {
+      if (examples.length === 0) firstExampleLine = start;
       examples.push(makeExample(`${sliceKey}-E${examples.length + 1}`, given, when, then));
     } else if (!when && !then) {
       // Only a Given: it was a sentence, not an example.
@@ -49,14 +57,14 @@ export function splitDescription(sliceKey: string, text: string): SplitDescripti
     }
   };
 
-  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+  for (const [index, line] of all.entries()) {
     const match = line.match(KEYWORD);
     const keyword = match?.[1]?.toLowerCase();
     const body = squash(match?.[2] ?? '');
 
     if (keyword === 'given') {
       close();
-      open = { parts: { given: [body], when: [], then: [] }, lines: [line] };
+      open = { parts: { given: [body], when: [], then: [] }, lines: [line], start: index };
       part = 'given';
       continue;
     }
@@ -79,5 +87,13 @@ export function splitDescription(sliceKey: string, text: string): SplitDescripti
   }
   close();
 
-  return { intent: intent.join('\n').trim(), examples, incomplete };
+  let intentLineCount = firstExampleLine;
+  if (examples.length > 0) {
+    while (intentLineCount > 0) {
+      const above = all[intentLineCount - 1] ?? '';
+      if (above.trim() !== '' && !HEADING.test(above)) break;
+      intentLineCount -= 1;
+    }
+  }
+  return { intent: intent.join('\n').trim(), examples, incomplete, intentLineCount };
 }

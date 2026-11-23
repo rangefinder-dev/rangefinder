@@ -1,5 +1,5 @@
 import { exampleHash } from '@rangefinder-dev/core';
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { splitDescription } from './examples.js';
 
 test('intent is the text before the first example', () => {
@@ -61,7 +61,12 @@ test('words that merely start with a keyword are not keywords', () => {
   expect(r.intent).toBe('Givenchy is a brand.\nWhenever possible, reuse.\nThen again, maybe not.');
 });
 test('no description at all', () => {
-  expect(splitDescription('S-1', '')).toEqual({ intent: '', examples: [], incomplete: 0 });
+  expect(splitDescription('S-1', '')).toEqual({
+    intent: '',
+    examples: [],
+    incomplete: 0,
+    intentLineCount: 1,
+  });
 });
 test('the same wording always gets the same hash, so evidence survives a re-read', () => {
   const a = splitDescription('S-1', 'Given a\nWhen b\nThen c').examples[0]?.hash;
@@ -99,4 +104,23 @@ test('prose that happens to start with Given stays in the intent', () => {
 });
 test('Windows line endings are handled', () => {
   expect(splitDescription('S-1', 'Given a\r\nWhen b\r\nThen c\r\n').examples[0]?.then).toBe('c');
+});
+
+describe('where the intent ends', () => {
+  const count = (text: string) => splitDescription('S-1', text).intentLineCount;
+  test('with no example, every line is intent', () => {
+    expect(count('One\nTwo\n\nThree')).toBe(4);
+    expect(count('')).toBe(1);
+    expect(count('Given the weather, we stay in\nSo it goes')).toBe(2);
+  });
+  test('it ends at the Given of the first whole example', () => {
+    expect(count('Why\nMore why\nGiven a\nWhen b\nThen c\nNotes after')).toBe(2);
+    expect(count('Given a\nWhen b\nThen c')).toBe(0);
+  });
+  test('a scenario heading and blank lines above the example go with it', () => {
+    expect(count('Why\n\nScenario: happy\n\nGiven a\nWhen b\nThen c')).toBe(1);
+  });
+  test('an example that never finished does not end the intent', () => {
+    expect(count('Why\nGiven a\nWhen b\nNotes\nGiven c\nWhen d\nThen e')).toBe(4);
+  });
 });

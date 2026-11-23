@@ -53,6 +53,8 @@ If the filters leave nothing, the page says "No slices match" and offers **Clear
 
 Click a slice to see its intent, its examples, its tasks and the pull requests that mention it.
 
+The slice's page links out to where each thing is kept: the slice's key, its feature, each task's key and each blocker's key open that ticket in the tracker, in a new tab, and each pull request opens in source control. Rangefinder shows what the tracker says; the tracker is still where you change it. With the sample data there is no tracker to open, so the keys are plain text. The intent keeps the shape its author gave it in the ticket: headings, bulleted and numbered lists (nested ones too), code, quotes, rules and line breaks. Bold, italics, colours, links, images and attachments are dropped, and a table becomes one line per row; a link's words stay but it is no longer a link, so open the ticket for those. A long intent shows its first dozen lines or so with a **Show all of the intent** button.
+
 A slice with no examples is not ready to plan. Write them in the tracker first: one `Given`, one `When`, one `Then` per example, each on its own line in the description.
 
 ### 2. Get a plan from your agent

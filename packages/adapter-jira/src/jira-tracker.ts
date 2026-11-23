@@ -1,6 +1,7 @@
 import {
   type Blocker,
   type Feature,
+  isLinkUrl,
   MAX_BLOCKER_TITLE,
   MAX_BLOCKERS,
   type Slice,
@@ -22,6 +23,7 @@ import { adfToText } from './adf.js';
 import type { JiraCredentials, JiraTrackerConfig } from './config.js';
 import { splitDescription } from './examples.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
+import { intentBlocksOf } from './intent-blocks.js';
 import { accountOf, findOwnNote, readNote } from './notes.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
@@ -152,7 +154,7 @@ export class JiraTracker implements Tracker {
   async getFeature(key: string): Promise<Feature | null> {
     const issue = await this.#issue(key, ['summary', 'issuetype']);
     if (!issue || !same(typeName(issue), this.#config.issueTypes.feature)) return null;
-    return { key: issue.key, title: text(issue.fields.summary) };
+    return { key: issue.key, title: text(issue.fields.summary), url: this.#browseUrl(issue.key) };
   }
 
   listTasks(sliceKey: string): Promise<TaskList> {
@@ -193,6 +195,7 @@ export class JiraTracker implements Tracker {
             stage,
             repo: this.#repo(issue),
             blockers: this.#blockers(issue),
+            url: this.#browseUrl(issue.key),
           });
         return true;
       });
@@ -290,11 +293,16 @@ export class JiraTracker implements Tracker {
       // is not evidence of that, so the blocker stays.
       if (record(record(fields?.status)?.statusCategory)?.key === 'done') continue;
       seen.add(key);
-      blockers.push({ key, title: bounded(text(fields?.summary), MAX_BLOCKER_TITLE) });
+      blockers.push({
+        key,
+        title: bounded(text(fields?.summary), MAX_BLOCKER_TITLE),
+        url: this.#browseUrl(key),
+      });
     }
     const flag = this.#config.flaggedField;
     if (flag && blockers.length < MAX_BLOCKERS && !isEmpty(issue.fields[flag])) {
-      blockers.push({ key: null, title: FLAGGED });
+      // A flag is on the issue itself: there is no other ticket to open.
+      blockers.push({ key: null, title: FLAGGED, url: null });
     }
     return blockers;
   }
@@ -313,11 +321,29 @@ export class JiraTracker implements Tracker {
       featureKey: parentIsFeature && text(parent?.key) ? text(parent?.key) : null,
       stage,
       intent,
+      intentBlocks: intentBlocksOf(issue.key, issue.fields.description),
       examples,
       owningTeam: this.#team(issue),
       updatedAt: utc(issue.fields.updated),
       blockers: this.#blockers(issue),
+      url: this.#browseUrl(issue.key),
     };
+  }
+
+  /**
+   * Where an issue is read in Jira: the configured site, `/browse/`, and the key. Nothing the issue
+   * says about itself is used, so a description or a field cannot send anyone anywhere else. A key
+   * that is not shaped like one gets no address: better no link than a link to a path we did not mean.
+   */
+  #browseUrl(key: string): string | null {
+    if (!ANY_KEY.test(key)) return null;
+    let url: string;
+    try {
+      url = new URL(`/browse/${encodeURIComponent(key)}`, this.#config.baseUrl).toString();
+    } catch {
+      return null;
+    }
+    return isLinkUrl(url) ? url : null;
   }
 
   /** The team field comes in several shapes depending on its type in Jira. */
