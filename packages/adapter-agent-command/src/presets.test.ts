@@ -32,7 +32,7 @@ test('claude-code expands to a print-mode call with no tools, the prompt on stan
 });
 
 test('a model is passed with the preset’s own flag', () => {
-  expect(expandPreset('claude-code', 'some-model-name').slice(-2)).toEqual(['--model', 'some-model-name']);
+  expect(expandPreset('claude-code', 'some-model-name').slice(1, 3)).toEqual(['--model', 'some-model-name']);
 });
 
 test('antigravity expands to the shape in the example config', () => {
@@ -60,8 +60,9 @@ test('expanding gives a fresh list each time, so a caller cannot change the tabl
 
 test('the config takes a preset in place of a command', () => {
   const parsed = CommandAgentConfigSchema.parse({ kind: 'command', preset: 'claude-code', model: 'm-1' });
-  expect(resolveCommand(parsed).slice(0, 2)).toEqual(['claude', '-p']);
-  expect(resolveCommand(parsed).slice(-2)).toEqual(['--model', 'm-1']);
+  expect(resolveCommand(parsed)[0]).toBe('claude');
+  expect(resolveCommand(parsed)).toContain('-p');
+  expect(resolveCommand(parsed).slice(1, 3)).toEqual(['--model', 'm-1']);
   expect(parsed.timeoutMs).toBe(180_000);
 });
 
@@ -82,7 +83,9 @@ test('an unknown preset is refused, and the known ones are named', () => {
 
 test('a model needs a preset that has a model flag', () => {
   expect(messages({ command: ['x'], model: 'm' })).toMatch(/model: .*only with a preset/);
-  expect(messages({ preset: 'antigravity', model: 'm' })).toMatch(/model: .*antigravity.*no model flag/);
+  // Both presets have one now. It goes straight after the program, ahead of the prompt.
+  expect(expandPreset('antigravity', 'some-model').slice(0, 3)).toEqual(['agy', '--model', 'some-model']);
+  expect(expandPreset('claude-code', 'some-model').slice(0, 3)).toEqual(['claude', '--model', 'some-model']);
 });
 
 test('a model cannot pose as a flag, and is never echoed when refused', () => {

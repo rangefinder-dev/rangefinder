@@ -48,8 +48,8 @@ const PRESETS = {
     modelFlag: '--model',
   },
   /**
-   * Antigravity, as in config/example.plan-check.yaml: from earlier work with it, not yet tried from
-   * here. It takes the prompt as an argument, so the prompt can be seen by other users of the same
+   * Antigravity, as in config/example.plan-check.yaml. Its flags, `--model` among them, are as its own
+   * `agy --help` lists them (read on 2026-11-23); it has not been run from here. It takes the prompt as an argument, so the prompt can be seen by other users of the same
    * machine in the process list while it runs, and a very long prompt is refused.
    */
   antigravity: {
@@ -68,7 +68,7 @@ const PRESETS = {
       '-p',
       '{prompt}',
     ],
-    modelFlag: null,
+    modelFlag: '--model',
   },
 } as const satisfies Record<string, Preset>;
 
@@ -81,7 +81,11 @@ export const presetTakesModel = (preset: PresetName): boolean => PRESETS[preset]
 /** The command a preset stands for: the program first, then its arguments. A model the preset cannot pass is left out. */
 export function expandPreset(preset: PresetName, model?: string): string[] {
   const { command, modelFlag }: Preset = PRESETS[preset];
-  return model !== undefined && modelFlag !== null ? [...command, modelFlag, model] : [...command];
+  if (model === undefined || modelFlag === null) return [...command];
+  // Straight after the program, ahead of the prompt: some parsers stop reading flags at the first
+  // argument that is not one.
+  const [program = '', ...rest] = command;
+  return [program, modelFlag, model, ...rest];
 }
 
 /** The command a command-agent config asks for, whether written out or named by a preset. */
