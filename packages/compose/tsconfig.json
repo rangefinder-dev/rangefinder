@@ -39,6 +39,9 @@
     },
     {
       "path": "../adapter-notifier-teams"
+    },
+    {
+      "path": "../store"
     }
   ]
 }

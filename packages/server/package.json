@@ -18,7 +18,8 @@
     "@rangefinder-dev/board-summary": "workspace:*",
     "zod": "^4.6.7",
     "@rangefinder-dev/review": "workspace:*",
-    "@rangefinder-dev/plan": "workspace:*"
+    "@rangefinder-dev/plan": "workspace:*",
+    "@rangefinder-dev/store": "workspace:*"
   },
   "devDependencies": {
     "@rangefinder-dev/adapter-jira": "workspace:*",
