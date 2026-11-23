@@ -1,5 +1,7 @@
 # As example.jira.yaml, plus a headless agent for the model part of the plan check and the review.
 # The agent flags are from earlier work with one harness and are not yet tried from Rangefinder.
+# The command below is what "preset: antigravity" stands for; config/example.agents.yaml shows the
+# presets, a harness written out, and a model API. docs/agents.md describes them all.
 
 server:
   host: 127.0.0.1

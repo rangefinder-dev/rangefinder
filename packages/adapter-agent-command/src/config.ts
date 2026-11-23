@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import { PRESET_NAMES, presetTakesModel } from './presets.js';
 
 /**
- * Any headless agent, run as a command. No harness is named in code: the config says how to call it.
+ * Any headless agent, run as a command. The config says how to call it: either `command`, written
+ * out, or `preset`, the name of a harness whose flags are kept in presets.ts.
  *
  * In `command`, the first entry is the program. Later entries may contain:
  *   {prompt}      the prompt, as one argument
@@ -9,22 +11,59 @@ import { z } from 'zod';
  *   {workDir}     the private directory the agent runs in (it holds only that file)
  * With none of these, the prompt is sent on standard input. There is never a shell in between.
  */
-export const CommandAgentConfigSchema = z.strictObject({
-  kind: z.literal('command'),
-  command: z
-    .array(z.string().min(1))
-    .min(1)
-    .max(64)
-    .refine((command) => !/\{(prompt|promptFile|workDir)\}/.test(command[0] ?? ''), {
-      message: 'the first entry is the program to run and cannot be a placeholder',
-    }),
-  timeoutMs: z.number().int().min(1).max(900_000).default(180_000),
-  /** The NAMES of environment variables the agent may see, beyond PATH, HOME and locale. */
-  env: z
-    .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be the name of an environment variable'))
-    .max(50)
-    .default([]),
-  /** An answer is only ever read from the first 2 MB, so more is never useful. */
-  maxOutputBytes: z.number().int().min(1).max(2_000_000).default(2_000_000),
-});
+export const CommandAgentConfigSchema = z
+  .strictObject({
+    kind: z.literal('command'),
+    command: z
+      .array(z.string().min(1))
+      .min(1)
+      .max(64)
+      .refine((command) => !/\{(prompt|promptFile|workDir)\}/.test(command[0] ?? ''), {
+        message: 'the first entry is the program to run and cannot be a placeholder',
+      })
+      .optional(),
+    /** A known harness, in place of `command`. */
+    preset: z.enum(PRESET_NAMES).optional(),
+    /**
+     * The model the preset's harness should use. It becomes an argument, so it must look like a name:
+     * starting with a letter or digit means it can never be read as a flag.
+     */
+    model: z
+      .string()
+      .regex(
+        /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,199}$/,
+        'must be a model name: letters, digits and . _ : / @ [ ] -, starting with a letter or digit',
+      )
+      .optional(),
+    timeoutMs: z.number().int().min(1).max(900_000).default(180_000),
+    /** The NAMES of environment variables the agent may see, beyond PATH, HOME and locale. */
+    env: z
+      .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be the name of an environment variable'))
+      .max(50)
+      .default([]),
+    /** An answer is only ever read from the first 2 MB, so more is never useful. */
+    maxOutputBytes: z.number().int().min(1).max(2_000_000).default(2_000_000),
+  })
+  .superRefine((config, ctx) => {
+    if ((config.preset === undefined) === (config.command === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'give exactly one of "preset" or "command"',
+      });
+    }
+    if (config.model === undefined) return;
+    if (config.preset === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['model'],
+        message: 'is used only with a preset: with "command", put the model among the arguments',
+      });
+    } else if (!presetTakesModel(config.preset)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['model'],
+        message: `cannot be set with the ${config.preset} preset, which has no model flag here: write "command" out to choose a model`,
+      });
+    }
+  });
 export type CommandAgentConfig = z.infer<typeof CommandAgentConfigSchema>;

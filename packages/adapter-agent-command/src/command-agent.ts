@@ -9,10 +9,13 @@ import {
   PortUnavailableError,
 } from '@rangefinder-dev/ports';
 import type { CommandAgentConfig } from './config.js';
+import { resolveCommand } from './presets.js';
 
 const ALWAYS_PASSED = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'SystemRoot'];
 const PLACEHOLDER = /\{(prompt|promptFile|workDir)\}/g;
 const MAX_REASON = 300;
+/** How much of a harness's own account of its failure is passed on. */
+const MAX_REPORTED = 200;
 /** Operating systems limit one argument to about 128 KB. */
 const MAX_ARGUMENT_BYTES = 100_000;
 
@@ -36,7 +39,7 @@ export class CommandAgent implements AgentRuntime {
     try {
       const promptFile = join(workDir, 'prompt.md');
       await writeFile(promptFile, prompt, { mode: 0o600 });
-      const [program = '', ...template] = this.#config.command;
+      const [program = '', ...template] = resolveCommand(this.#config);
       const values = { prompt, promptFile, workDir };
       const usesPlaceholder = template.some((arg) => arg.search(PLACEHOLDER) !== -1);
       if (
@@ -134,7 +137,12 @@ export class CommandAgent implements AgentRuntime {
         // Give the last of its output a moment to arrive.
         setImmediate(() =>
           settle(() => {
-            if (code === 0) resolve(Buffer.concat(chunks).toString('utf8'));
+            const output = Buffer.concat(chunks).toString('utf8');
+            // Asked first: a harness that says it failed has failed, whatever code it exits with,
+            // and its own words say more than the code does.
+            const reported = reportedError(output);
+            if (reported !== null) fail(`the agent reported an error: ${reported}`);
+            else if (code === 0) resolve(output);
             else
               fail(
                 `the agent exited with ${code === null ? `signal ${signal}` : `code ${code}`}: ${printable(stderr).slice(0, MAX_REASON)}`,
@@ -147,6 +155,35 @@ export class CommandAgent implements AgentRuntime {
       child.stdin?.end(stdin ?? '');
     });
   }
+}
+
+/** One line, with nothing in it that could redraw a terminal. */
+const oneLine = (text: string): string => printable(text).replace(/\s+/g, ' ');
+
+/**
+ * What a harness said went wrong, when its output is its own JSON envelope reporting a failure
+ * (`is_error: true`, or a `subtype` starting "error", as Claude Code writes them). Null otherwise.
+ * The envelope's text is then an error message, and must never be read as the model's answer.
+ */
+export function reportedError(output: string): string | null {
+  const whole = output.trim();
+  // A stream of JSON lines ends with the result, so the last line is tried when the whole is not one value.
+  for (const candidate of [whole, whole.slice(whole.lastIndexOf('\n') + 1)]) {
+    if (!candidate.startsWith('{')) continue;
+    let value: unknown;
+    try {
+      value = JSON.parse(candidate);
+    } catch {
+      continue;
+    }
+    if (typeof value !== 'object' || value === null) continue;
+    const { is_error: isError, subtype, result } = value as Record<string, unknown>;
+    const failedSubtype = typeof subtype === 'string' && subtype.startsWith('error');
+    if (isError !== true && !failedSubtype) return null;
+    const said = typeof result === 'string' ? oneLine(result) : '';
+    return (said || (failedSubtype ? oneLine(subtype) : '') || 'it gave no reason').slice(0, MAX_REPORTED);
+  }
+  return null;
 }
 
 const printable = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();

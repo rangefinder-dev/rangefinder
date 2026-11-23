@@ -1,0 +1,89 @@
+import { expect, test } from 'vitest';
+import { CommandAgentConfigSchema } from './config.js';
+import { expandPreset, PRESET_NAMES, resolveCommand } from './presets.js';
+
+const parse = (extra: Record<string, unknown>) =>
+  CommandAgentConfigSchema.safeParse({ kind: 'command', ...extra });
+const messages = (extra: Record<string, unknown>) =>
+  (parse(extra).error?.issues ?? []).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+
+test('claude-code expands to a print-mode call with no tools, the prompt on standard input', () => {
+  expect(expandPreset('claude-code')).toEqual([
+    'claude',
+    '-p',
+    '--output-format',
+    'json',
+    '--tools',
+    '',
+    '--no-session-persistence',
+    '--disable-slash-commands',
+    '--strict-mcp-config',
+    '--permission-mode',
+    'plan',
+  ]);
+  // No placeholder anywhere: that is what sends the prompt on standard input.
+  expect(expandPreset('claude-code').join(' ')).not.toMatch(/\{/);
+});
+
+test('a model is passed with the preset’s own flag', () => {
+  expect(expandPreset('claude-code', 'some-model-name').slice(-2)).toEqual(['--model', 'some-model-name']);
+});
+
+test('antigravity expands to the shape in the example config', () => {
+  expect(expandPreset('antigravity')).toEqual([
+    'agy',
+    '--add-dir',
+    '{workDir}',
+    '--mode',
+    'plan',
+    '--sandbox',
+    '--disable-slash-commands',
+    '--output-format',
+    'json',
+    '--print-timeout',
+    '170s',
+    '-p',
+    '{prompt}',
+  ]);
+});
+
+test('expanding gives a fresh list each time, so a caller cannot change the table', () => {
+  expandPreset('claude-code').push('--dangerous');
+  expect(expandPreset('claude-code')).not.toContain('--dangerous');
+});
+
+test('the config takes a preset in place of a command', () => {
+  const parsed = CommandAgentConfigSchema.parse({ kind: 'command', preset: 'claude-code', model: 'm-1' });
+  expect(resolveCommand(parsed).slice(0, 2)).toEqual(['claude', '-p']);
+  expect(resolveCommand(parsed).slice(-2)).toEqual(['--model', 'm-1']);
+  expect(parsed.timeoutMs).toBe(180_000);
+});
+
+test('a written-out command is used as it is', () => {
+  const parsed = CommandAgentConfigSchema.parse({ kind: 'command', command: ['my-agent', '{prompt}'] });
+  expect(resolveCommand(parsed)).toEqual(['my-agent', '{prompt}']);
+});
+
+test('exactly one of preset and command', () => {
+  expect(messages({})).toMatch(/exactly one of "preset" or "command"/);
+  expect(messages({ preset: 'claude-code', command: ['x'] })).toMatch(/exactly one of "preset" or "command"/);
+});
+
+test('an unknown preset is refused, and the known ones are named', () => {
+  expect(parse({ preset: 'codex' }).success).toBe(false);
+  expect(PRESET_NAMES).toEqual(['claude-code', 'antigravity']);
+});
+
+test('a model needs a preset that has a model flag', () => {
+  expect(messages({ command: ['x'], model: 'm' })).toMatch(/model: .*only with a preset/);
+  expect(messages({ preset: 'antigravity', model: 'm' })).toMatch(/model: .*antigravity.*no model flag/);
+});
+
+test('a model cannot pose as a flag, and is never echoed when refused', () => {
+  const problem = messages({ preset: 'claude-code', model: '--dangerously-skip-permissions' });
+  expect(problem).toMatch(/^model: /);
+  expect(problem).not.toContain('dangerously');
+  expect(parse({ preset: 'claude-code', model: 'a b' }).success).toBe(false);
+  expect(parse({ preset: 'claude-code', model: 'x'.repeat(201) }).success).toBe(false);
+  expect(parse({ preset: 'claude-code', model: 'vendor/model-1.5:latest@2026' }).success).toBe(true);
+});

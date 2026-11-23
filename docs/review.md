@@ -17,7 +17,7 @@ rangefinder review your-org/claims-service#42 --publish       # also leave it on
 | `--publish`     | Leave one summary comment and the inline findings.                                             |
 | `--json`        | The whole result as JSON.                                                                      |
 
-It needs `sourceControl` configured ([github.md](github.md)). The model part needs `agent` configured ([plan-check.md](plan-check.md#the-model-pass) describes the setting); without one, the rule-based part still runs and the report says the model pass was skipped.
+It needs `sourceControl` configured ([github.md](github.md)). The model part needs `agent` configured ([agents.md](agents.md) describes the kinds: a harness run as a command, or a model API); without one, the rule-based part still runs and the report says the model pass was skipped.
 
 ## What is in it
 

@@ -815,23 +815,192 @@ test('a call that never answers is given up on, and the rest still reported', as
   expect(section(report, 'identity').status).toBe('ok');
 });
 
-test('the agent is described and never run', async () => {
-  let ran = 0;
+const agentDown = (cause: string) => new PortUnavailableError('agent', new Error(cause));
+const commandAgent = { kind: 'command', command: ['my-agent', '--secret-flag', '{prompt}'] };
+const apiAgent = { kind: 'api', provider: 'anthropic', model: 'some-model', apiKeyEnv: 'MODEL_KEY' };
+/** A stand-in agent that counts its runs and keeps the prompts it was given. */
+function standIn(answer: () => Promise<{ text: string }>) {
+  const prompts: string[] = [];
   const agent = {
-    run: async () => {
-      ran += 1;
-      throw new Error('must not run');
+    run: async ({ prompt }: { prompt: string }) => {
+      prompts.push(prompt);
+      return answer();
     },
   };
-  const given = config({ agent: { kind: 'command', command: ['my-agent', '--secret-flag', '{prompt}'] } });
-  const report = await checkSetup(parts(given, { agent: () => agent as never }));
+  return { prompts, agent };
+}
+
+test('the agent is described and, unless asked, never run', async () => {
+  const { prompts, agent } = standIn(async () => {
+    throw new Error('must not run');
+  });
+  const report = await checkSetup(parts(config({ agent: commandAgent }), { agent: () => agent }));
   const section_ = section(report, 'agent');
   expect(section_.status).toBe('ok');
   expect(section_.lines.join('\n')).toMatch(/command/);
-  expect(section_.lines.join('\n')).toMatch(/not run/i);
+  // It says why it was not tried, and how to try it.
+  expect(section_.lines.join('\n')).toMatch(/Not tested: run with --agent to send one small prompt/);
+  expect(section_.lines.join('\n')).toMatch(/costs money and time/);
   // Arguments can hold anything, so only the program is named.
   expect(words(report)).not.toContain('--secret-flag');
-  expect(ran).toBe(0);
+  expect(prompts).toHaveLength(0);
+});
+
+test('a preset is named, with the program it runs', async () => {
+  const given = config({ agent: { kind: 'command', preset: 'claude-code', model: 'some-model' } });
+  const text = section(await checkSetup(parts(given)), 'agent').lines.join('\n');
+  expect(text).toMatch(/claude-code preset/);
+  expect(text).toMatch(/program "claude"/);
+  expect(text).toMatch(/some-model/);
+});
+
+test('a model API is described by provider, model, address and the name of its key', async () => {
+  const text = section(await checkSetup(parts(config({ agent: apiAgent }))), 'agent').lines.join('\n');
+  expect(text).toMatch(/model API/);
+  expect(text).toMatch(/anthropic/);
+  expect(text).toMatch(/some-model/);
+  expect(text).toMatch(/https:\/\/api\.anthropic\.com/);
+  expect(text).toMatch(/MODEL_KEY/);
+  expect(text).toMatch(/Not tested: run with --agent/);
+});
+
+test('with no agent configured, --agent has nothing to try and says so', async () => {
+  const section_ = section(await checkSetup(parts(config(), { testAgent: true })), 'agent');
+  expect(section_.status).toBe('not configured');
+  expect(section_.lines.join('\n')).toMatch(/nothing for --agent to try/);
+});
+
+test('--agent sends one small prompt and says how long the answer took', async () => {
+  const { prompts, agent } = standIn(async () => ({ text: '{"result":"Ready."}' }));
+  const times = [1_000, 3_400];
+  const report = await checkSetup(
+    parts(config({ agent: commandAgent }), {
+      agent: () => agent,
+      testAgent: true,
+      now: () => times.shift() ?? 0,
+    }),
+  );
+  const section_ = section(report, 'agent');
+  expect(prompts).toEqual(['Reply with the single word: ready']);
+  expect(section_.status).toBe('ok');
+  expect(section_.lines.join('\n')).toMatch(/It answered in 2\.4 seconds/);
+  expect(section_.lines.join('\n')).not.toMatch(/Not tested/);
+});
+
+test('an answer without the word asked for is still an answer, and is not repeated', async () => {
+  const { agent } = standIn(async () => ({ text: 'I cannot help with that PRIVATE' }));
+  const report = await checkSetup(
+    parts(config({ agent: commandAgent }), { agent: () => agent, testAgent: true }),
+  );
+  const section_ = section(report, 'agent');
+  expect(section_.status).toBe('ok');
+  expect(section_.lines.join('\n')).toMatch(/answered in .* but not with the word asked for/);
+  expect(words(report)).not.toContain('PRIVATE');
+});
+
+test.each([
+  ['the agent command "claude" was not found', commandAgent, /not found/, /PATH|absolute path/],
+  ['the agent timed out after 180000 ms', commandAgent, /timed out/, /agent\.timeoutMs/],
+  [
+    'the agent reported an error: Authentication error · This may be a temporary network issue, please try again',
+    commandAgent,
+    /Authentication error/,
+    /sign in|signed in/i,
+  ],
+  [
+    'the agent reported an error: Not logged in · Please run /login',
+    commandAgent,
+    /Not logged in/,
+    /sign in/i,
+  ],
+  ['the agent exited with code 2: unknown option', commandAgent, /code 2/, /by hand/],
+  ['the model API answered 401 (authentication_error)', apiAgent, /401/, /MODEL_KEY/],
+  ['the model API answered 403 (permission_error)', apiAgent, /403/, /MODEL_KEY/],
+  ['the model API answered 404 (not_found_error)', apiAgent, /404/, /agent\.model/],
+  ['the model API answered 400 (model_not_found)', apiAgent, /model_not_found/, /agent\.model/],
+  ['the model API answered 429 (rate_limit_error)', apiAgent, /429/, /wait|later/i],
+  ['the model API answered 529 (overloaded_error)', apiAgent, /529/, /wait|later/i],
+  ['the model API could not be reached: the request timed out', apiAgent, /timed out/, /agent\.timeoutMs/],
+  ['the model API could not be reached: ENOTFOUND', apiAgent, /ENOTFOUND/, /agent\.baseUrl|network/],
+  ['the model API answered 400 (invalid_request_error)', apiAgent, /400/, /docs\/agents\.md/],
+])('--agent: "%s" is a problem in words, with what to do', async (cause, agentConfig, message, fix) => {
+  const { agent } = standIn(async () => {
+    throw agentDown(cause);
+  });
+  const report = await checkSetup(
+    parts(config({ agent: agentConfig }), { agent: () => agent, testAgent: true }),
+  );
+  const section_ = section(report, 'agent');
+  expect(section_.status).toBe('problem');
+  expect(report.ok).toBe(false);
+  expect(section_.problems).toHaveLength(1);
+  expect(section_.problems[0]?.message).toMatch(/did not answer/);
+  expect(section_.problems[0]?.message).toMatch(message);
+  expect(section_.problems[0]?.fix).toMatch(fix);
+});
+
+test('--agent: an agent that never answers is given up on, and the other sections still report', async () => {
+  const { agent } = standIn(() => new Promise(() => {}));
+  const report = await checkSetup(
+    parts(config({ agent: commandAgent }), { agent: () => agent, testAgent: true, sectionTimeoutMs: 20 }),
+  );
+  expect(section(report, 'agent').problems[0]?.message).toMatch(/gave up/);
+  expect(section(report, 'tracker').status).toBe('ok');
+});
+
+test('--agent: an unexpected failure shows none of its own words', async () => {
+  const { agent } = standIn(async () => {
+    throw new Error(`boom ${SECRET_TOKEN}`);
+  });
+  const report = await checkSetup(
+    parts(config({ agent: commandAgent }), { agent: () => agent, testAgent: true }),
+  );
+  expect(section(report, 'agent').status).toBe('problem');
+  expect(words(report)).not.toContain('boom');
+});
+
+test('a model API whose key is not set is a problem before anything is sent', async () => {
+  const report = await checkSetup(
+    parts(config({ agent: apiAgent }), {
+      testAgent: true,
+      agent: () => {
+        throw new ConfigError('The environment variable MODEL_KEY (named by apiKeyEnv) is not set.');
+      },
+    }),
+  );
+  expect(section(report, 'agent').problems[0]?.message).toMatch(/MODEL_KEY/);
+});
+
+test('check --agent from the command line: the key never reaches the output', async () => {
+  const key = 'sk-SECRET-model-key-123456';
+  const base = loadConfig(DEMO);
+  const dir = mkdtempSync(join(tmpdir(), 'rf-check-agent-'));
+  const path = join(dir, 'config.json');
+  // An address on this machine where nothing listens: the request is refused at once, and nothing leaves.
+  const agent = {
+    ...apiAgent,
+    provider: 'openai-compatible',
+    baseUrl: 'http://127.0.0.1:9/v1',
+    timeoutMs: 5000,
+  };
+  writeFileSync(path, JSON.stringify({ ...base, agent }));
+  for (const flags of [[], ['--json']]) {
+    const untested = io({ MODEL_KEY: key });
+    expect(await run(['check', '--config', path, ...flags], untested.value)).toBe(0);
+    expect(untested.out.join('\n')).toMatch(/Not tested: run with --agent/);
+    const tested = io({ MODEL_KEY: key });
+    expect(await run(['check', '--config', path, '--agent', ...flags], tested.value)).toBe(1);
+    const all = [...tested.out, ...tested.err].join('\n');
+    expect(all).toMatch(/did not answer/);
+    expect(all).toMatch(/could not be reached/);
+    expect(all).not.toContain(key);
+  }
+});
+
+test('the usage names --agent', async () => {
+  const t = io();
+  await run(['--help'], t.value);
+  expect(t.out.join('\n')).toMatch(/--agent\s+With "check"/);
 });
 
 test('the notifier is described and never used', async () => {

@@ -187,3 +187,48 @@ test('the output limit cannot be set beyond what an answer is read from', () => 
     CommandAgentConfigSchema.parse({ kind: 'command', command: ['agy'], maxOutputBytes: 3_000_000 }),
   ).toThrow();
 });
+
+/** What Claude Code printed here when not signed in. */
+const NOT_SIGNED_IN =
+  '{"type":"result","subtype":"success","is_error":true,"result":"Authentication error · This may be a temporary network issue, please try again","terminal_reason":"api_error"}';
+const print = (text: string, code = 0) =>
+  agent(`process.stdout.write(${JSON.stringify(text)});process.exitCode=${code}`);
+
+test('a harness that reports its own failure is a failure, even when it exits with 0', async () => {
+  const run = print(NOT_SIGNED_IN).run({ prompt: 'x' });
+  await expect(run).rejects.toBeInstanceOf(PortUnavailableError);
+  expect(await cause(print(NOT_SIGNED_IN).run({ prompt: 'x' }))).toBe(
+    'Error: the agent reported an error: Authentication error · This may be a temporary network issue, please try again',
+  );
+});
+
+test('the harness’s own words are preferred to a bare exit code', async () => {
+  expect(await cause(print(NOT_SIGNED_IN, 1).run({ prompt: 'x' }))).toMatch(
+    /the agent reported an error: Authentication error/,
+  );
+});
+
+test('a subtype starting "error" is a failure too, with or without words', async () => {
+  const envelope = JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: false });
+  expect(await cause(print(envelope).run({ prompt: 'x' }))).toBe(
+    'Error: the agent reported an error: error_max_turns',
+  );
+});
+
+test('what the harness said is cut to one bounded line', async () => {
+  const envelope = JSON.stringify({
+    is_error: true,
+    result: `line one\n\u001b[31mline two\u0007 ${'x'.repeat(500)}`,
+  });
+  const why = await cause(print(envelope).run({ prompt: 'x' }));
+  expect(why).toMatch(/^Error: the agent reported an error: line one \[31mline two x+$/);
+  expect(why.length).toBe('Error: the agent reported an error: '.length + 200);
+});
+
+test('an envelope that reports no error is handed on untouched', async () => {
+  const fine = '{"type":"result","subtype":"success","is_error":false,"result":"the answer"}';
+  expect((await print(fine).run({ prompt: 'x' })).text).toBe(fine);
+  // An answer that merely mentions the words is not an envelope.
+  const prose = 'Here: {"is_error": true} is what a failure looks like.';
+  expect((await print(prose).run({ prompt: 'x' })).text).toBe(prose);
+});

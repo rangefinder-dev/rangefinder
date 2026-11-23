@@ -49,56 +49,30 @@ Put markdown files under `.rangefinder/` in each repo: architecture rules, what 
 
 ## Configuring an agent
 
-No harness is named in code. The config says how to run yours:
+The model pass needs an `agent` in the config. [agents.md](agents.md) describes the three kinds, what each needs, and what has and has not been tried. The essentials:
 
 ```yaml
+# A harness you already have, by preset:
 agent:
   kind: command
-  command:
-    - your-agent
-    - --flags
-    - -p
-    - "{prompt}"
-  timeoutMs: 180000
-  env:
-    - NAMES_OF_VARIABLES_IT_NEEDS
+  preset: claude-code # or: antigravity; or write `command` out for any other harness
+
+# Or a model API, with no harness:
+agent:
+  kind: api
+  provider: anthropic # or: openai-compatible
+  model: your-model-id
+  apiKeyEnv: RANGEFINDER_MODEL_KEY
 ```
 
-- The first entry is the program. There is never a shell in between.
-- `{prompt}` is the prompt as one argument. `{promptFile}` is a private file holding it, for prompts too long to be an argument. `{workDir}` is the empty directory the agent runs in. With none of these, the prompt arrives on standard input.
-- The agent sees `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, and only the other variables you name.
-- It runs in a private temporary directory that holds only the prompt file and is removed afterwards. Give the program by name (found on `PATH`) or by absolute path: a relative path would be looked up in that temporary directory.
-- When it times out, the agent and anything it started are stopped.
-- Its answer is found whether it comes bare, in a code fence, in prose, or inside the harness's own JSON envelope.
-
-Run the agent read-only. The check only needs it to read a prompt and answer.
-
-### Antigravity
-
-`config/example.plan-check.yaml` has a working shape:
-
-```yaml
-command:
-  - agy
-  - --add-dir
-  - "{workDir}"
-  - --mode
-  - plan
-  - --sandbox
-  - --disable-slash-commands
-  - --output-format
-  - json
-  - --print-timeout
-  - 170s
-  - -p
-  - "{prompt}"
-```
-
-These flags come from earlier work with that harness. Not yet run from Rangefinder: the environment variable names in the example are a guess at what your model platform needs, and the first real run is the test. If guidance makes the prompt too long for an argument, Rangefinder says so; switch to `{promptFile}` and a short `-p` telling the agent to read that file.
+- Secrets are named by environment variable, never written in the config.
+- Run the agent read-only. The check only needs it to read a prompt and answer; the presets do this for you, and an API has no tools at all.
+- `rangefinder check --agent` sends one small prompt and says whether the agent answered, or why not.
+- No agent, or one that fails: the rules still stand and the report says the model pass did not run.
 
 ## Where it runs
 
-The command line runs wherever the agent is installed: the driver's machine, or CI. The published image does not contain an agent, so there it runs the rules only.
+The command line runs wherever the agent is: a harness on the driver's machine or in CI, or a model API from anywhere that can reach it. The published image contains no harness, so there use `kind: api`, or run the rules only.
 
 ## Recording it on the slice
 

@@ -18,6 +18,7 @@ packages/
   adapter-jira/              Tracker over Jira Cloud
   adapter-github/            SourceControl over GitHub
   adapter-agent-command/     AgentRuntime that runs any headless agent as a command
+  adapter-agent-api/         AgentRuntime that asks a model over its HTTPS API
   adapter-notifier-webhook/  Notifier over an incoming webhook
   adapter-identity-proxy/    Identity from an identity-aware proxy's signed assertion
 

@@ -59,6 +59,7 @@ Options:
   --apply            With "plan tasks": create the tasks
   --no-model         With "plan check" and "review": run the rules only
   --send             With "board": post the summary through the configured notifier
+  --agent            With "check": send the agent one small prompt. Costs a little money and time
   --json             With "slices", "check", "board", "plan check" and "review": print JSON
   --help             Show this help
   --version          Show the version`;
@@ -151,7 +152,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       try {
         const config = loadConfig(path);
         report = withoutSecrets(
-          await checkSetup(checkParts(config, path, io.env)),
+          await checkSetup({ ...checkParts(config, path, io.env), testAgent: values.agent }),
           secretsOf(config, io.env),
         );
       } catch (error) {
@@ -261,7 +262,16 @@ function secretsOf(config: RangefinderConfig, env: Io['env']): string[] {
     names.push(config.sourceControl.tokenEnv);
   }
   if (config.notifier.kind !== 'none') names.push(config.notifier.urlEnv);
-  const values = names.flatMap((name) => (env[name] ? [env[name]] : []));
+  if (config.agent.kind === 'api') names.push(config.agent.apiKeyEnv);
+  const values = names.flatMap((name) => (env[name] ? [env[name].trim()] : []));
+  // What a harness is allowed to see is often its key, and a harness may print what it was given.
+  // Short values (a region, a flag) are left alone: removing them would only spoil the words.
+  if (config.agent.kind === 'command') {
+    for (const name of config.agent.env) {
+      const value = env[name]?.trim();
+      if (value && value.length >= 12) values.push(value);
+    }
+  }
   if (config.tracker.kind === 'jira') {
     const email = env[config.tracker.auth.emailEnv];
     const token = env[config.tracker.auth.tokenEnv];
@@ -324,6 +334,7 @@ function parse(argv: string[]) {
       guidance: { type: 'string', multiple: true },
       'no-model': { type: 'boolean', default: false },
       send: { type: 'boolean', default: false },
+      agent: { type: 'boolean', default: false },
       publish: { type: 'boolean', default: false },
       record: { type: 'boolean', default: false },
       apply: { type: 'boolean', default: false },

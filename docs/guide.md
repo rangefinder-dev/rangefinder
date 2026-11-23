@@ -180,7 +180,7 @@ It prints a section each for the config, the tracker, source control, the agent,
 - **Config:** the file it loaded, which modules are on, and settings that hide something (a module switched off, a plan module with tracker writes off).
 - **Tracker:** how many slices and features it read, everything the tracker had to hide or cut, and whether the account can read comments.
 - **Source control:** which account the token acts as, and for each repository in `sourceControl.repos` (the first 20) whether it can be read and how many open pull requests were seen.
-- **Agent, notifier, identity:** what is configured. The agent is not run and nothing is posted: the notifier says "not tested: checking would post a message".
+- **Agent, notifier, identity:** what is configured. Nothing is posted: the notifier says "not tested: checking would post a message". The agent is not run unless you add `--agent`, which sends it one small prompt and says whether it answered and in how long, or why not ([agents.md](agents.md)). It is off by default because it costs a little money and time.
 
 It only reads. It writes nothing to the tracker, leaves no comment, and never prints a token, an email address or a webhook address; the names of environment variables are shown so you know which one to fix. One integration failing does not stop the others being tried.
 
