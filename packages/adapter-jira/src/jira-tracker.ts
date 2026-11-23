@@ -64,8 +64,17 @@ const MAX_RELEASED_DAYS = 36_500;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How far this host's clock and Jira's may differ before a released ticket Jira sent is doubted. */
 const RELEASED_CLOCK_MARGIN_MS = DAY_MS;
-/** The most defects one list holds: the urgent ones are kept first, then the most recently updated. */
+/**
+ * The most defects one list holds for the Team board: those ready for release that the Release
+ * board lists, then the urgent ones, then the most recently updated.
+ */
 const MAX_DEFECTS = 200;
+/**
+ * The most defects one list holds at each of the Release board's two stages, ready for release and
+ * in release testing: each has room of its own, which no other cut can take. Never more than
+ * MAX_DEFECTS, since those ready for release are on the Team board too and are listed there first.
+ */
+const MAX_DEFECTS_RELEASE_STAGE = 200;
 /** How many defects one list looks through for them: a team's may be few among many. */
 const MAX_DEFECT_SCAN = 2000;
 const PARENTS_PER_QUERY = 100;
@@ -429,11 +438,15 @@ export class JiraTracker implements Tracker {
    * scope would hide, and it is the one that must not vanish. A team is shown its own defects and
    * those with no team, which need routing.
    *
-   * Looked through from the highest issue number down, which no edit can disturb. A defect past
-   * ready for release is on no board, so it is counted and never listed, and takes no room from one
-   * that is shown. Where there are more than the list holds, the urgent ones are kept first and then
-   * the most recently updated, and the tally still counts every one. A search that the scan limit
-   * or the time allowed ends keeps what it had read, and says the list is partial.
+   * Looked through from the highest issue number down, which no edit can disturb. The Release
+   * board's defects have room of their own at each of its two stages. One in release testing is on
+   * that board alone: it takes no room from a defect the Team board shows, and is counted apart.
+   * One ready for release is on both boards, so those kept for the Release board are kept ahead of
+   * the Team board's cut: a defect listed on neither board would have vanished. Where there are
+   * more than a list holds, the urgent ones are kept first and then the most recently updated, the
+   * tally still counts every one, and each cut is said as a problem of the board it is a cut of. A
+   * search that the scan limit or the time allowed ends keeps what it had read, and says the list
+   * is partial.
    *
    * A defect raised as a sub-task of a story is not of this type's standing: it stays a task of
    * that story, where it is today.
@@ -455,7 +468,10 @@ export class JiraTracker implements Tracker {
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
 
+    /** Every defect read that the Team board shows, those ready for release among them. */
     const found: Defect[] = [];
+    /** Those past ready for release: the Release board's alone. */
+    const past: Defect[] = [];
     const updated = new Map<string, number>();
     const seen = new Set<string>();
     const hidden = new Counter();
@@ -497,14 +513,12 @@ export class JiraTracker implements Tracker {
             hidden.add(statusName(issue));
             return true;
           }
-          // Before any cut: what no board shows must not use up the room of what one does.
-          if (!defectOnTeamBoard(stage)) {
-            pastBoard += 1;
-            return true;
-          }
           const defect = this.#toDefect(issue);
+          // Kept apart before any cut: what only the Release board shows must not use up the room
+          // of what the Team board does.
+          if (!defectOnTeamBoard(stage)) pastBoard += 1;
           if (defect) {
-            found.push(defect);
+            (defectOnTeamBoard(stage) ? found : past).push(defect);
             updated.set(defect.key, updatedMs(issue));
           }
           return true;
@@ -518,15 +532,31 @@ export class JiraTracker implements Tracker {
       slow = true;
     }
 
-    const tally = { byStage: tallyDefects(found).byStage, pastBoard };
+    const tally = {
+      byStage: tallyDefects(found).byStage,
+      pastBoard,
+      pastBoardUrgent: past.filter((defect) => defect.urgent).length,
+    };
     const at = (defect: Defect): number => updated.get(defect.key) ?? 0;
-    const urgentInAll = found.filter((defect) => defect.urgent).length;
-    const defects =
-      found.length <= MAX_DEFECTS
-        ? found
-        : [...found]
+    const kept = (all: Defect[], max: number): Defect[] =>
+      all.length <= max
+        ? all
+        : [...all]
             .sort((a, b) => Number(b.urgent) - Number(a.urgent) || at(b) - at(a) || compareKeys(a.key, b.key))
-            .slice(0, MAX_DEFECTS);
+            .slice(0, max);
+    // The Release board's two stages first, each in its own room. Those ready for release are then
+    // the first of the Team board's list too, and only what room is left goes to the rest.
+    const ready = found.filter((defect) => defect.stage === 'ready-for-release');
+    const readyKept = kept(ready, MAX_DEFECTS_RELEASE_STAGE);
+    const teamKept = [
+      ...readyKept,
+      ...kept(
+        found.filter((defect) => defect.stage !== 'ready-for-release'),
+        MAX_DEFECTS - readyKept.length,
+      ),
+    ];
+    const pastKept = kept(past, MAX_DEFECTS_RELEASE_STAGE);
+    const defects = [...teamKept, ...pastKept];
     defects.sort((a, b) => compareKeys(a.key, b.key));
     const problems: TrackerProblem[] = [...hidden].map(([status, count]) =>
       unmapped(count, 'defect', status),
@@ -538,13 +568,30 @@ export class JiraTracker implements Tracker {
         message: `No defects are shown: the issue type "${setting.issueType}" (tracker.defects.issueType) is a sub-task type on this Jira site, so its ${ofType.subtasks === 1 ? '1 ticket is a task of its story' : `${ofType.subtasks} tickets are tasks of their stories`}. Set tracker.defects.issueType to the type defects are raised as on their own.`,
       });
     }
-    if (found.length > MAX_DEFECTS) {
-      const cut = found.length - MAX_DEFECTS;
+    const urgentIn = (all: Defect[]): number => all.filter((defect) => defect.urgent).length;
+    if (found.length > teamKept.length) {
       problems.push({
         code: 'too_many_defects',
         cut: 'listed',
-        count: cut,
-        message: cutMessage(found.length, urgentInAll),
+        count: found.length - teamKept.length,
+        message: teamCutMessage({
+          all: found.length,
+          listed: teamKept.length,
+          urgentCut: urgentIn(found) - urgentIn(teamKept),
+          readyFirst: readyKept.length > 0,
+        }),
+      });
+    }
+    for (const [stage, all, listed] of [
+      ['ready for release', ready, readyKept],
+      ['in release testing', past, pastKept],
+    ] as const) {
+      if (all.length === listed.length) continue;
+      problems.push({
+        code: 'too_many_defects',
+        cut: 'release-listed',
+        count: all.length - listed.length,
+        message: releaseCutMessage(stage, all.length, listed.length, urgentIn(all) - urgentIn(listed)),
       });
     }
     if (beyond) {
@@ -1724,29 +1771,36 @@ function blamingStatus(error: unknown): unknown {
   );
 }
 
+/** How a cut ends: how many are not listed, how many of those are urgent, and that all are counted. */
+function notListed(cut: number, urgentCut: number): string {
+  if (cut === 1) return `The 1 not listed${urgentCut > 0 ? ', which is urgent,' : ''} is still counted.`;
+  return `The ${cut} not listed${urgentCut > 0 ? `, ${urgentCut} of them urgent,` : ''} are still counted.`;
+}
+
 /**
- * What a cut list of defects kept and what it left out, in the numbers of this cut: which of them
- * are listed depends on how many are urgent, and the words must be true of that.
+ * What the Team board's list left out, in the numbers of this cut, and what it kept first. It names
+ * its board: the Release board has room of its own, and a cut here is none of its business.
  */
-function cutMessage(all: number, urgent: number): string {
-  const cut = all - MAX_DEFECTS;
-  const only = `Only ${MAX_DEFECTS} of the ${all} defects are listed`;
-  if (urgent > MAX_DEFECTS) {
-    const others = all - urgent;
-    const urgentCut = urgent - MAX_DEFECTS;
-    const left =
-      others > 0
-        ? `${urgentCut} urgent and ${others} ${others === 1 ? 'other' : 'others'}`
-        : `${urgentCut} urgent`;
-    return `${only}, every one of them urgent: the most recently updated of the ${urgent} urgent ones. ${left} are not listed, and are still counted.`;
-  }
-  const kept =
-    urgent === 0
-      ? 'the most recently updated'
-      : urgent === MAX_DEFECTS
-        ? `all ${urgent} urgent ones`
-        : `${urgent === 1 ? 'the 1 urgent one' : `all ${urgent} urgent ones`}, and the ${MAX_DEFECTS - urgent} most recently updated of the others`;
-  return `${only}: ${kept}. The ${cut} not listed ${cut === 1 ? 'is' : 'are'} still counted.`;
+function teamCutMessage(cut: {
+  all: number;
+  listed: number;
+  urgentCut: number;
+  readyFirst: boolean;
+}): string {
+  const order = cut.readyFirst
+    ? 'those ready for release, which the Release board lists too, then the urgent ones, then the most recently updated'
+    : 'the urgent ones first, then the most recently updated';
+  return `Only ${cut.listed} of the ${cut.all} defects on the Team board are listed: ${order}. ${notListed(cut.all - cut.listed, cut.urgentCut)}`;
+}
+
+/** What the Release board's list left out at one of its two stages. It names its board, as the Team board's does. */
+function releaseCutMessage(
+  stage: 'ready for release' | 'in release testing',
+  all: number,
+  listed: number,
+  urgentCut: number,
+): string {
+  return `Only ${listed} of the ${all} defects ${stage} are listed on the Release board, the urgent ones first and then the most recently updated. ${notListed(all - listed, urgentCut)}`;
 }
 
 /**

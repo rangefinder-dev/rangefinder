@@ -113,36 +113,66 @@ function matches(card: BoardCard, needle: string): boolean {
 
 const are = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? ' is' : 's are'}`;
 
-/** Defects past ready for release are on no board at all, so where they are is said in words. */
-const pastBoardText = (count: number): string =>
-  `${are(count, 'defect')} past this board, with the release owner.`;
+/**
+ * Defects past ready for release are not on this board: where they are is said in words, and the
+ * words are the way to the Release board, which shows them.
+ */
+function PastBoard({ count }: { count: number }) {
+  return <Link to="/release">{are(count, 'defect')} past this board, with the release owner.</Link>;
+}
 
-/** One sentence under the heading: how much is in flight and whether a limit says to stop starting. */
+/**
+ * The line under the heading: how much is in flight and whether a limit says to stop starting. In
+ * two parts, the defects and then the rest, so that the link to the defects past the board can sit
+ * between them.
+ */
 function lede(
   columns: readonly BoardColumn[],
   slices: number,
   /** Every defect the board was given, backlog included, whether or not backlog is shown. */
   defects: readonly BoardDefect[],
   showBacklog: boolean,
-  pastBoard: number,
-): string {
+): { defects: string; rest: string } {
   // Defects first, as on the board: they are what is fixed before anything new is started.
   const urgent = defects.filter((defect) => defect.urgent);
-  const said = defects.length === 0 ? [] : [`${plural(defects.length, 'defect')}, ${urgent.length} urgent.`];
+  // How many there are, and how many are urgent, are the server's counts of every defect on the
+  // board, listed or not: a list that was cut holds only some of them, and never more than the count.
+  const counted = columns.filter((column) => isBoardStage(column.stage));
+  const sum = (pick: (column: BoardColumn) => number) =>
+    counted.reduce((total, column) => total + pick(column), 0);
+  const all = Math.max(
+    defects.length,
+    sum((column) => column.defects + column.defectsNotCounted),
+  );
+  const urgentInAll = Math.min(
+    all,
+    Math.max(
+      urgent.length,
+      sum((column) => column.defectsUrgent),
+    ),
+  );
+  const said = all === 0 ? [] : [`${plural(all, 'defect')}, ${urgentInAll} urgent.`];
   // What is to be fixed first and has no column on the page is the defect most easily lost.
   const hidden = showBacklog ? 0 : urgent.filter((defect) => defect.stage === 'backlog').length;
   if (hidden > 0) said.push(`${are(hidden, 'urgent defect')} in backlog, not shown.`);
-  if (pastBoard > 0) said.push(pastBoardText(pastBoard));
-  const inFlight = [...said, `${plural(slices, 'slice')} in flight.`].join(' ');
+  const inFlight = `${plural(slices, 'slice')} in flight.`;
+  const before = said.join(' ');
   // Read from the right: the column nearest to done is the one to clear first.
   const over = [...columns].reverse().find((column) => column.state === 'over');
   if (over) {
-    return `${inFlight} ${stageLabel(over.stage)} is over its limit: finish something before starting anything new.`;
+    return {
+      defects: before,
+      rest: `${inFlight} ${stageLabel(over.stage)} is over its limit: finish something before starting anything new.`,
+    };
   }
   const at = [...columns].reverse().find((column) => column.state === 'at');
-  if (at)
-    return `${inFlight} ${stageLabel(at.stage)} is at its limit: start nothing new there until it clears.`;
-  return inFlight;
+  if (at) {
+    return {
+      defects: before,
+      rest: `${inFlight} ${stageLabel(at.stage)} is at its limit: start nothing new there until it clears.`,
+    };
+  }
+  return { defects: before, rest: inFlight };
 }
 
 /**
@@ -567,10 +597,18 @@ function Board({ board }: { board: BoardColumnsResponse }) {
     walkButton.current?.focus();
   };
 
+  const opening = lede(serverColumns, onBoard.length, defectsGiven, view.showBacklog);
+
   return (
     <>
       <p className="board-lede">
-        {lede(serverColumns, onBoard.length, defectsGiven, view.showBacklog, board.defectsPastBoard)}
+        {opening.defects !== '' && `${opening.defects} `}
+        {board.defectsPastBoard > 0 && (
+          <>
+            <PastBoard count={board.defectsPastBoard} />{' '}
+          </>
+        )}
+        {opening.rest}
       </p>
       <Problems problems={board.problems} />
       <div className="board-controls">
@@ -749,9 +787,11 @@ export function ColumnBoardPage() {
           <>
             <Problems problems={state.data.problems} />
             <p className="notice">No slices in flight</p>
-            {/* Nothing on this board is not the same as no defects: these are on no board at all. */}
+            {/* Nothing on this board is not the same as no defects: these are on the Release board. */}
             {state.data.defectsPastBoard > 0 && (
-              <p className="board-lede">{pastBoardText(state.data.defectsPastBoard)}</p>
+              <p className="board-lede">
+                <PastBoard count={state.data.defectsPastBoard} />
+              </p>
             )}
             <p className="board-note">
               <Link to="/walk">Walk the board: the morning summary</Link>

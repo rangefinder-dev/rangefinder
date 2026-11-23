@@ -13,7 +13,7 @@ Nothing here is done by Rangefinder. Change the workflow and fields in Jira, the
 | Task        | Sub-task         | `tracker.issueTypes.task`    |
 | Defect      | Bug              | `tracker.defects.issueType`  |
 
-A slice is something a user can use when it is released. A task is one change in one repo. A defect is something broken, raised as a ticket of its own: the Team board shows defects in two rows above the slices, once `tracker.defects` is set (without it they are not read). Raise a defect as the Bug type, not as a story; a bug raised as a sub-task of a story stays a task of that story. If the project has one story per platform for the same work (an iOS story and an Android story with the same title), keep the titles identical after a fixed prefix and Rangefinder can show them as one slice: see "Stories that are really tasks" in [jira.md](jira.md).
+A slice is something a user can use when it is released. A task is one change in one repo. A defect is something broken, raised as a ticket of its own: the Team board shows defects in two rows above the slices, and the Release board shows those that are ready for release or in release testing, once `tracker.defects` is set (without it they are not read). Raise a defect as the Bug type, not as a story; a bug raised as a sub-task of a story stays a task of that story. If the project has one story per platform for the same work (an iOS story and an Android story with the same title), keep the titles identical after a fixed prefix and Rangefinder can show them as one slice: see "Stories that are really tasks" in [jira.md](jira.md).
 
 ## Statuses
 

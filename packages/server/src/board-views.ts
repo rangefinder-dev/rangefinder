@@ -7,7 +7,6 @@ import {
   type BoardDefect,
   type BoardTask,
   countAgainstLimits,
-  type Defect,
   isNotStarted,
   isReleased,
   isTeamDone,
@@ -22,7 +21,7 @@ import {
   stageIndex,
   type Task,
 } from '@rangefinder-dev/core';
-import { type ReadDefectsOptions, readBoardDefects } from './defects.js';
+import { defectCard, type ReadDefectsOptions, readBoardDefects, urgentFirst } from './defects.js';
 import { compareSliceKeys, type FlightData, readFlight, uniqueProblems } from './slices.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -102,11 +101,6 @@ export function staleDays(
 export const featureOf = (slice: Slice, flight: FlightData) =>
   (slice.featureKey && flight.featureByKey.get(slice.featureKey)) || null;
 
-const updatedMs = (defect: Defect): number => {
-  const at = defect.updatedAt === null ? Number.NaN : Date.parse(defect.updatedAt);
-  return Number.isNaN(at) ? 0 : at;
-};
-
 /**
  * The board to look across, for one team or for all when `team` is null. Read-only: it shows where
  * the work is and what is in its way, and moves nothing. As large as the tracker's own limits allow.
@@ -131,13 +125,23 @@ export async function buildBoardColumns(
     slices: flight.slices,
     defects: { byStage: read.byStage, team, teamsKnown: read.teamsKnown },
   });
+  // Of every defect at the stage, listed or not and counted or not: the page's "urgent" is from here.
+  const urgentAt = new Map(read.byStage.map((at) => [at.stage, Math.min(at.urgent, at.count)]));
   const columns: BoardColumn[] = COLUMN_STAGES.map((stage) => {
     const { count, defects, defectsNotCounted } = countAt(stage);
     // Only the columns a team works in can be limited; work that has not started, "ready for
     // release" and "in release testing" never are.
     const limit = (limits as Partial<Record<Stage, number | null>>)[stage] ?? null;
     const state = limit === null || count < limit ? 'under' : count === limit ? 'at' : 'over';
-    return { stage, count, defects, defectsNotCounted, limit, state };
+    return {
+      stage,
+      count,
+      defects,
+      defectsNotCounted,
+      defectsUrgent: urgentAt.get(stage) ?? 0,
+      limit,
+      state,
+    };
   });
 
   // The whole answer is bounded, not only each card: the slices nearest to done list their tasks
@@ -171,38 +175,21 @@ export async function buildBoardColumns(
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));
 
-  // Urgent first, so that a cut never loses what is to be fixed first; then the latest touched.
-  const ordered = [...read.listed].sort(
-    (a, b) =>
-      Number(b.urgent) - Number(a.urgent) || updatedMs(b) - updatedMs(a) || compareSliceKeys(a.key, b.key),
-  );
-  const defects: BoardDefect[] = ordered.slice(0, MAX_BOARD_DEFECTS).map((defect) => {
-    const blockers = defect.blockers ?? [];
-    return {
-      key: defect.key,
-      title: defect.title,
-      stage: defect.stage,
-      url: defect.url,
-      priority: defect.priority,
-      urgent: defect.urgent,
-      owningTeam: defect.owningTeam,
-      featureKey: defect.featureKey,
-      blockers: blockers
-        .slice(0, MAX_CARD_BLOCKERS)
-        .map((blocker) => ({ on: defect.key, key: blocker.key, title: blocker.title })),
-      blockerCount: blockers.length,
-      staleDays: staleDays(defect, now.getTime(), staleAfterDays),
-    };
-  });
+  const ordered = urgentFirst(read.listed);
+  const defects: BoardDefect[] = ordered.slice(0, MAX_BOARD_DEFECTS).map((defect) => ({
+    ...defectCard(defect),
+    staleDays: staleDays(defect, now.getTime(), staleAfterDays),
+  }));
 
-  const problems = uniqueProblems([...flight.problems, ...read.problems]);
+  // Only what concerns this board: a cut of the Release board's list is that board's to say.
+  const problems = uniqueProblems([...flight.problems, ...read.problems.team]);
   if (ordered.length > defects.length) {
     const more = ordered.length - defects.length;
     problems.push({
       code: 'too_many_defects',
       cut: 'listed',
       count: more,
-      message: `Only ${MAX_BOARD_DEFECTS} of the ${ordered.length.toLocaleString('en')} defects are listed on the board, urgent ones first and then the most recently updated: the other ${more.toLocaleString('en')} ${more === 1 ? 'is' : 'are'} counted but not listed.`,
+      message: `Only ${MAX_BOARD_DEFECTS} of the ${ordered.length.toLocaleString('en')} defects are listed on the Team board, urgent ones first and then the most recently updated: the other ${more.toLocaleString('en')} ${more === 1 ? 'is' : 'are'} counted but not listed.`,
     });
   }
   if (leftOut.tasks > 0) {

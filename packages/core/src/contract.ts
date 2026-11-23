@@ -46,8 +46,8 @@ export const TrackerProblemSchema = z.object({
    * list narrowed to a board's sprints: no sprint to go by, or sprints left out that might belong.
    * `sprint_scope_cut` is about the same list when the board has more sprints than are read. `rank_unavailable` hides
    * nothing: the tracker's order of priority could not be read, so the slices carry no rank.
-   * `too_many_defects` is about the defects on the Team board only: some were left out. So is
-   * `defects_unavailable`: they could not be read, and the board is shown without them.
+   * `too_many_defects` is about the defects on the Team and Release boards only: some were left
+   * out. So is `defects_unavailable`: they could not be read, and the board is shown without them.
    */
   code: z.enum([
     'unmapped_status',
@@ -73,10 +73,12 @@ export const TrackerProblemSchema = z.object({
   of: z.enum(['slice', 'task', 'defect']).optional(),
   /**
    * For `too_many_defects`: what cut the list. `listed`: every defect was read and counted, and not
-   * all are listed. `scanned`: there were more than are looked through, and the rest are neither
-   * listed nor counted. `partial`: the reading ran out of time, and what was read by then is kept.
+   * all are listed on the Team board. `release-listed`: the same of the Release board, whose
+   * defects have room of their own. `scanned`: there were more than are looked through, and the
+   * rest are neither listed nor counted. `partial`: the reading ran out of time, and what was read
+   * by then is kept. The first two concern one board each, and only that board says them.
    */
-  cut: z.enum(['listed', 'scanned', 'partial']).optional(),
+  cut: z.enum(['listed', 'release-listed', 'scanned', 'partial']).optional(),
   /**
    * For `unmapped_status` of tasks: the slices that had a task hidden. Left out when the tracker
    * cannot say or there are too many to name, which must be read as "any slice".
@@ -275,6 +277,11 @@ export const BoardColumnSchema = z.object({
    * team's board. Zero when every team is shown, and where the tracker knows no teams.
    */
   defectsNotCounted: z.number().int().min(0).default(0),
+  /**
+   * How many of the defects at this stage are to be fixed first, counted against the limit or not
+   * and listed or not: what the page says of "urgent" is never made from the listed cards alone.
+   */
+  defectsUrgent: z.number().int().min(0).default(0),
   /** Null when the column has no limit. */
   limit: z.number().int().min(1).nullable(),
   /** An unlimited column is always 'under'. */
@@ -297,7 +304,7 @@ export const BoardColumnsResponseSchema = z.object({
    * past ready for release, and none from a tracker that reads no defects.
    */
   defects: z.array(BoardDefectSchema).max(MAX_BOARD_DEFECTS).default([]),
-  /** Defects past ready for release and not yet released: on no board, and so said in words. */
+  /** Defects past ready for release and not yet released: on the Release board, and said here in words. */
   defectsPastBoard: z.number().int().min(0).default(0),
   /**
    * False when the tracker has no way to say which team owns a defect. A defect with no team is
@@ -417,6 +424,32 @@ export const ReleaseSliceSchema = z.object({
 export type ReleaseSlice = z.infer<typeof ReleaseSliceSchema>;
 
 /**
+ * The most defects one release answer lists at each of its two stages; the rest are counted, and
+ * the answer says so. Each stage has its own room, so that neither can squeeze the other out.
+ */
+export const MAX_RELEASE_STAGE_DEFECTS = 200;
+/** The most defects one release answer lists in all: both stages full. */
+export const MAX_RELEASE_DEFECTS = 2 * MAX_RELEASE_STAGE_DEFECTS;
+
+/** Every defect at one stage of the Release board, listed or not, and how many of them are urgent. */
+const ReleaseStageDefectsSchema = z.object({
+  count: z.number().int().min(0),
+  urgent: z.number().int().min(0),
+});
+
+/**
+ * A defect as a card on the Release board: the Team board's card with when it was last updated in
+ * place of how long it has gone without a change, since nothing here is called stale.
+ */
+export const ReleaseDefectSchema = BoardDefectSchema.omit({ staleDays: true }).extend({
+  /** The two columns that hold defects. A released defect is not shown: there is no Released column for defects. */
+  stage: z.enum(['ready-for-release', 'in-release-testing']),
+  /** When the tracker last recorded a change. Null when it does not say. */
+  updatedAt: z.iso.datetime().nullable(),
+});
+export type ReleaseDefect = z.infer<typeof ReleaseDefectSchema>;
+
+/**
  * The release board: what is ready for release, what is in release testing, and what was released
  * lately. Nothing here releases anything.
  */
@@ -426,6 +459,30 @@ export const ReleaseResponseSchema = z.object({
    * plans are read in. Then the released, most recently updated first.
    */
   slices: z.array(ReleaseSliceSchema).max(MAX_RELEASE_SLICES),
+  /**
+   * The defects ready for release and in release testing: urgent first, then the most recently
+   * updated, then by key, at most `MAX_RELEASE_STAGE_DEFECTS` of each stage. None that is released,
+   * and none from a tracker that reads no defects.
+   */
+  defects: z.array(ReleaseDefectSchema).max(MAX_RELEASE_DEFECTS).default([]),
+  /**
+   * Every defect at each of the two stages, listed or not, and how many of them are urgent: never
+   * fewer than `defects` holds there. What the page counts comes from here, not from the cards.
+   */
+  defectCounts: z
+    .object({
+      readyForRelease: ReleaseStageDefectsSchema,
+      inReleaseTesting: ReleaseStageDefectsSchema,
+    })
+    .default({
+      readyForRelease: { count: 0, urgent: 0 },
+      inReleaseTesting: { count: 0, urgent: 0 },
+    }),
+  /**
+   * False when the tracker has no way to say which team owns a defect. A defect with no team is
+   * then nothing to remark on: nobody could have routed it.
+   */
+  teamsKnown: z.boolean().default(true),
   released: z.object({
     /** `board.releasedWithinDays`: how far back a released slice is still listed. */
     withinDays: z.number().int().min(1).max(90),

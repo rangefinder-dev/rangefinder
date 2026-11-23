@@ -21,6 +21,7 @@
     "@rangefinder-dev/plan": "workspace:*"
   },
   "devDependencies": {
+    "@rangefinder-dev/adapter-jira": "workspace:*",
     "@rangefinder-dev/adapter-memory": "workspace:*"
   }
 }

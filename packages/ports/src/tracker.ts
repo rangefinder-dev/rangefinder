@@ -53,9 +53,13 @@ export interface DefectQuery {
 
 export interface DefectList {
   /**
-   * In key order, numbers compared as numbers. A tracker that has to cut its list leaves out the
-   * defects past ready for release first, which no board shows, then keeps the urgent ones, and
-   * after them the most recently updated.
+   * In key order, numbers compared as numbers. Those past ready for release are listed too: the
+   * Release board shows them. A tracker that has to cut its list gives the Release board's defects
+   * (ready for release, and past it) room of their own: those past ready for release never take
+   * the room of a defect the Team board shows, and those ready for release, which are on both
+   * boards, are kept ahead of the Team board's cut. Of each it keeps the urgent ones, and after
+   * them the most recently updated, and says each cut as a `too_many_defects` problem whose `cut`
+   * names the board: `listed` for the Team board's, `release-listed` for the Release board's.
    */
   defects: Defect[];
   /** Anything that hid a defect or cut the list short. Never guessed around. */
@@ -139,7 +143,8 @@ export interface Tracker {
    */
   scopeNotes?(): Promise<string[]>;
   /**
-   * The defects that are not yet released, for the Team board's rows of defects. Whatever narrows
+   * The defects that are not yet released, for the Team board's rows of defects and the Release
+   * board's two columns before Released. Whatever narrows
    * the list of slices (a sprint, a label, a feature) does not narrow this: a defect raised with no
    * sprint and no team is exactly the one that must not vanish. Read-only. A tracker without this
    * has no defects.
