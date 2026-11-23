@@ -1,5 +1,5 @@
 import type { Stage, TrackerProblem } from '@rangefinder-dev/core/model';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { ApiError } from './api';
 import { LinkedText } from './LinkedText';
 import { stageLabel } from './stage-label';
@@ -117,10 +117,12 @@ export function Problems({
   headingLevel?: 2 | 3;
 }) {
   const Heading = headingLevel === 3 ? 'h3' : 'h2';
+  // Its own id: the Team board and the summary beside it can each be incomplete at once.
+  const headingId = useId();
   if (problems.length === 0) return null;
   return (
-    <section className="notice notice-warning" aria-labelledby="problems-heading">
-      <Heading id="problems-heading">This view is incomplete</Heading>
+    <section className="notice notice-warning" aria-labelledby={headingId}>
+      <Heading id={headingId}>This view is incomplete</Heading>
       <ul>
         {problems.map((problem) => (
           <li key={`${problem.code}:${problem.message}`}>

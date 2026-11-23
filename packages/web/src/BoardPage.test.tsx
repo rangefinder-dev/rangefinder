@@ -1,7 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { App } from './App';
 import { BoardPage } from './BoardPage';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
@@ -32,10 +31,6 @@ const board = {
   },
   problems: [],
 };
-const me = (boardSummary: boolean) => ({
-  user: { id: 'u', name: 'Demo User', email: 'demo@example.com' },
-  modules: { plan: false, review: false, boardSummary },
-});
 const renderBoard = () =>
   render(
     <MemoryRouter>
@@ -175,29 +170,6 @@ describe('walk the board', () => {
     renderBoard();
     expect(await screen.findByText('Walk the board is not switched on for this deployment.')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-  });
-
-  it('appears in the navigation only when the module is on', async () => {
-    mockFetch().mockImplementation(async (url) =>
-      url === '/api/me' ? jsonResponse(200, me(true)) : jsonResponse(200, { slices: [], problems: [] }),
-    );
-    const on = render(
-      <MemoryRouter>
-        <App />
-      </MemoryRouter>,
-    );
-    expect(await screen.findByRole('link', { name: 'Walk the board' })).toHaveAttribute('href', '/walk');
-    on.unmount();
-    mockFetch().mockImplementation(async (url) =>
-      url === '/api/me' ? jsonResponse(200, me(false)) : jsonResponse(200, { slices: [], problems: [] }),
-    );
-    render(
-      <MemoryRouter>
-        <App />
-      </MemoryRouter>,
-    );
-    await screen.findByText('Signed in as', { exact: false });
-    expect(screen.queryByRole('link', { name: 'Walk the board' })).not.toBeInTheDocument();
   });
 });
 

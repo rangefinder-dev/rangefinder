@@ -3,13 +3,22 @@ import {
   type BoardColumn,
   type BoardColumnsResponse,
   STAGES,
-  type Stage,
   StageSchema,
 } from '@rangefinder-dev/core/model';
-import { type CSSProperties, useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { api } from './api';
+import { WalkSummary } from './BoardPage';
+import {
+  ColumnHead,
+  isBoardStage,
+  isFolded,
+  LaneBoard,
+  type ShownColumn,
+  teamColumns,
+  trackStyle,
+} from './board-columns';
 import {
   BoardLoadError,
   blockedText,
@@ -23,6 +32,7 @@ import {
 } from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { stageLabel } from './stage-label';
+import { onTeamBoard, TaskColumn, TaskLanes, taskLanes, tasksHere } from './TeamBoardTasks';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
 
@@ -36,6 +46,8 @@ const MAX_LANE_KEY = 200;
  * version's, or a hand edit) does not throw the rest away.
  */
 const ViewSchema = z.object({
+  /** What a card is: a task, in a lane for each slice (the book's layout), or a slice. */
+  cards: z.enum(['tasks', 'slices']).catch('tasks'),
   showBacklog: z.boolean().catch(false),
   groupByFeature: z.boolean().catch(false),
   filter: z.string().max(MAX_FILTER).catch(''),
@@ -43,6 +55,12 @@ const ViewSchema = z.object({
   collapsed: z.array(StageSchema).max(STAGES.length).catch([]),
   /** The swim lanes folded away, by feature key; the lane of slices with no feature is ''. */
   collapsedLanes: z.array(z.string().max(MAX_LANE_KEY)).max(MAX_LANES).catch([]),
+  /** The slice lanes folded away where the cards are tasks, by slice key. */
+  collapsedSlices: z.array(z.string().max(MAX_LANE_KEY)).max(MAX_LANES).catch([]),
+  /** Ready for release folded to a strip, on a wide screen. */
+  releaseFolded: z.boolean().catch(false),
+  /** The morning summary open beside the board. */
+  walkOpen: z.boolean().catch(false),
 });
 type View = z.infer<typeof ViewSchema>;
 const DEFAULT_VIEW: View = ViewSchema.parse({});
@@ -69,18 +87,6 @@ function matches(card: BoardCard, needle: string): boolean {
   return [card.key, card.title, card.feature?.title ?? card.featureKey ?? ''].some((text) =>
     text.toLowerCase().includes(needle),
   );
-}
-
-/** The count against the limit, in words: the state is never carried by colour alone. */
-function countText(column: BoardColumn, cards: number, countBy: 'task' | 'slice'): string {
-  // Always how many cards are below it. The limit may count something else (tasks), so it is said
-  // beside that, never in its place.
-  const here = plural(cards, 'slice');
-  if (column.limit === null) return here;
-  const against = `${column.count} of ${plural(column.limit, countBy)}`;
-  if (column.state === 'over') return `${here} · ${against}, over limit`;
-  if (column.state === 'at') return `${here} · ${against}, at limit`;
-  return `${here} · ${against}`;
 }
 
 /** One sentence under the heading: how much is in flight and whether a limit says to stop starting. */
@@ -154,57 +160,39 @@ function byFeature(cards: readonly BoardCard[]): FeatureGroup[] {
   return none.cards.length > 0 ? [...ordered, none] : ordered;
 }
 
+/** A column of slice cards: side by side on a wide screen, stacked on a phone. */
 function Column({
-  column,
-  cards,
   shown,
+  cards,
   countBy,
   grouped,
-  foldable,
-  folded,
-  onFold,
 }: {
-  column: BoardColumn;
-  /** Every card at this stage, and those of them the filter lets through. */
-  cards: number;
-  shown: BoardCard[];
+  shown: ShownColumn;
+  /** The slices at this stage that the filter lets through. */
+  cards: BoardCard[];
   countBy: 'task' | 'slice';
   grouped: boolean;
-  foldable: boolean;
-  folded: boolean;
-  onFold: (folded: boolean) => void;
 }) {
   const headingId = useId();
   const bodyId = useId();
+  const { column } = shown;
   const name = stageLabel(column.stage);
-  const warn = column.state === 'over' || column.state === 'at';
+  const folded = isFolded(shown);
+  const fold = shown.fold && { ...shown.fold, controls: bodyId };
   return (
-    <section className="board-column" aria-labelledby={headingId} data-limit={column.state}>
-      <div className="board-column-head">
-        <h2 id={headingId}>
-          {foldable ? (
-            <button
-              type="button"
-              className="board-fold"
-              aria-expanded={!folded}
-              aria-controls={bodyId}
-              onClick={() => onFold(!folded)}
-            >
-              {name}
-            </button>
-          ) : (
-            name
-          )}
-        </h2>
-        <span className={warn ? 'board-count board-count-warn' : 'board-count'}>
-          {countText(column, cards, countBy)}
-        </span>
-      </div>
-      <div id={bodyId} className="board-column-body" hidden={foldable && folded}>
-        {shown.length === 0 ? (
+    <section
+      className="board-column"
+      aria-labelledby={headingId}
+      data-limit={column.state}
+      data-folded={folded}
+    >
+      <ColumnHead shown={{ ...shown, fold }} countBy={countBy} headingId={headingId} />
+      <div id={bodyId} className="board-column-body" hidden={folded}>
+        {/* Folded, its cards are not rendered at all. */}
+        {folded ? null : cards.length === 0 ? (
           <p className="board-empty">Nothing here</p>
         ) : grouped ? (
-          byFeature(shown).map((group) => (
+          byFeature(cards).map((group) => (
             <div key={group.key} className="board-group">
               <h3>{group.name}</h3>
               <ul className="board-cards" aria-label={`${name}: ${group.name}`}>
@@ -215,8 +203,8 @@ function Column({
             </div>
           ))
         ) : (
-          <ul className="board-cards" aria-label={`${name}: ${plural(shown.length, 'slice')}`}>
-            {shown.map((card) => (
+          <ul className="board-cards" aria-label={`${name}: ${plural(cards.length, 'slice')}`}>
+            {cards.map((card) => (
               <Card key={card.key} card={card} />
             ))}
           </ul>
@@ -226,31 +214,10 @@ function Column({
   );
 }
 
-/** A column's name and its count against its limit: the top of a column, or of the lanes. */
-function ColumnHead({
-  column,
-  cards,
-  countBy,
-}: {
-  column: BoardColumn;
-  cards: number;
-  countBy: 'task' | 'slice';
-}) {
-  const warn = column.state === 'over' || column.state === 'at';
-  return (
-    <div className="board-column-head" data-limit={column.state}>
-      <h2>{stageLabel(column.stage)}</h2>
-      <span className={warn ? 'board-count board-count-warn' : 'board-count'}>
-        {countText(column, cards, countBy)}
-      </span>
-    </div>
-  );
-}
-
 /** What a lane holds, in words that still say something when it is folded: "3 slices: 2 in build, 1 ready". */
-function laneSummary(cards: readonly BoardCard[], columns: readonly BoardColumn[]): string {
+function laneSummary(cards: readonly BoardCard[], columns: readonly ShownColumn[]): string {
   const where = columns
-    .map((column) => ({
+    .map(({ column }) => ({
       stage: column.stage,
       count: cards.filter((card) => card.stage === column.stage).length,
     }))
@@ -268,7 +235,7 @@ function Lane({
   onFold,
 }: {
   group: FeatureGroup;
-  columns: readonly BoardColumn[];
+  columns: readonly ShownColumn[];
   folded: boolean;
   onFold: (folded: boolean) => void;
 }) {
@@ -291,37 +258,38 @@ function Lane({
         <span className="board-lane-summary">{laneSummary(group.cards, columns)}</span>
       </div>
       <div id={bodyId} className="board-lane-cells" hidden={folded}>
+        {/* A folded column is a strip beside the lanes: it has no cell, and its cards are not rendered. */}
         {!folded &&
-          columns.map((column) => {
-            const cards = group.cards.filter((card) => card.stage === column.stage);
-            return (
-              <div key={column.stage} className="board-lane-cell">
-                {cards.length > 0 && (
-                  <ul className="board-cards" aria-label={`${stageLabel(column.stage)}: ${group.name}`}>
-                    {cards.map((card) => (
-                      <Card key={card.key} card={card} inLane />
-                    ))}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
+          columns
+            .filter((shown) => !isFolded(shown))
+            .map(({ column: { stage } }) => {
+              const cards = group.cards.filter((card) => card.stage === stage);
+              return (
+                <div key={stage} className="board-lane-cell">
+                  {cards.length > 0 && (
+                    <ul className="board-cards" aria-label={`${stageLabel(stage)}: ${group.name}`}>
+                      {cards.map((card) => (
+                        <Card key={card.key} card={card} inLane />
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
       </div>
     </section>
   );
 }
 
-/** The board as rows: one lane per feature across every column, so a feature reads left to right. */
+/** Slices as rows: one lane per feature across every column, so a feature reads left to right. */
 function Lanes({
   columns,
-  onBoard,
   shown,
   countBy,
   collapsed,
   onFold,
 }: {
-  columns: readonly BoardColumn[];
-  onBoard: readonly BoardCard[];
+  columns: readonly ShownColumn[];
   shown: readonly BoardCard[];
   countBy: 'task' | 'slice';
   collapsed: readonly string[];
@@ -329,17 +297,7 @@ function Lanes({
 }) {
   const groups = byFeature(shown);
   return (
-    <div className="board-lanes" style={{ '--board-columns': columns.length } as CSSProperties}>
-      <div className="board-lane-heads">
-        {columns.map((column) => (
-          <ColumnHead
-            key={column.stage}
-            column={column}
-            cards={onBoard.filter((card) => card.stage === column.stage).length}
-            countBy={countBy}
-          />
-        ))}
-      </div>
+    <LaneBoard columns={columns} countBy={countBy} min={210}>
       {groups.length === 0 ? (
         <p className="board-empty">Nothing here</p>
       ) : (
@@ -353,7 +311,64 @@ function Lanes({
           />
         ))
       )}
-    </div>
+    </LaneBoard>
+  );
+}
+
+/** A list of keys with one folded in or out, never growing without bound. */
+function withKey(keys: readonly string[], key: string, folded: boolean): string[] {
+  return folded ? [...new Set([...keys, key])].slice(-MAX_LANES) : keys.filter((held) => held !== key);
+}
+
+/** The morning summary beside the board on a wide screen. It scrolls on its own, as the board does. */
+function WalkPanel({ id, onClose }: { id: string; onClose: () => void }) {
+  const headingId = useId();
+  return (
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable to be scrolled by keyboard
+    <aside id={id} className="board-walk" aria-labelledby={headingId} tabIndex={0}>
+      <div className="board-walk-head">
+        <h2 id={headingId} className="board-walk-title">
+          Walk the board
+        </h2>
+        <Link to="/walk">Open as a page</Link>
+        <button type="button" className="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      {/* Mounted only while open: nothing is asked of the server until someone wants it. */}
+      <WalkSummary level={3} />
+    </aside>
+  );
+}
+
+/** The morning summary on a phone: a section above the board that folds. */
+function WalkSection({ open, onToggle }: { open: boolean; onToggle: (open: boolean) => void }) {
+  const headingId = useId();
+  const bodyId = useId();
+  return (
+    <section className="board-walk-fold" aria-labelledby={headingId}>
+      <h2 id={headingId} className="board-walk-title">
+        <button
+          type="button"
+          className="board-fold"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={() => onToggle(!open)}
+        >
+          Walk the board
+        </button>
+      </h2>
+      <div id={bodyId} className="board-walk-body" hidden={!open}>
+        {open && (
+          <>
+            <p className="board-note">
+              <Link to="/walk">Open as a page</Link>
+            </p>
+            <WalkSummary level={3} />
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -361,37 +376,74 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   const [view, setView] = useState<View>(rememberedView);
   const narrow = useNarrow();
   const filterId = useId();
+  const walkId = useId();
+  const walkButton = useRef<HTMLButtonElement>(null);
   useEffect(() => rememberView(view), [view]);
 
-  const columns = board.columns.filter((column) => view.showBacklog || column.stage !== 'backlog');
-  const stages = new Set<Stage>(columns.map((column) => column.stage));
-  const onBoard = board.cards.filter((card) => stages.has(card.stage));
+  const asTasks = view.cards === 'tasks';
+  // The board's own stages by name. A slice anywhere else, past ready for release above all, is not here.
+  const onBoard = board.cards.filter((card) => onTeamBoard(card, view.showBacklog));
   const needle = view.filter.trim().toLowerCase();
-  const shown = needle === '' ? onBoard : onBoard.filter((card) => matches(card, needle));
-  const fold = (stage: Stage, folded: boolean) =>
-    setView((current) => ({
-      ...current,
-      collapsed: folded
-        ? [...new Set([...current.collapsed, stage])]
-        : current.collapsed.filter((held) => held !== stage),
-    }));
-  // Lanes need the width: on a phone the columns stack, and features are sub-headings inside each.
-  const inLanes = view.groupByFeature && !narrow;
-  const laneKeys = inLanes ? byFeature(shown).map((group) => group.key.slice(0, MAX_LANE_KEY)) : [];
-  const foldLane = (key: string, folded: boolean) =>
-    setView((current) => ({
-      ...current,
-      collapsedLanes: folded
-        ? [...new Set([...current.collapsedLanes, key])].slice(-MAX_LANES)
-        : current.collapsedLanes.filter((held) => held !== key),
-    }));
+  const lanes = asTasks ? taskLanes(onBoard, needle) : [];
+  const shown = asTasks
+    ? lanes.map((lane) => lane.card)
+    : needle === ''
+      ? onBoard
+      : onBoard.filter((card) => matches(card, needle));
+
+  const serverColumns = teamColumns(board.columns, view.showBacklog);
+  const columns: ShownColumn[] = serverColumns.map((column) => {
+    const { stage } = column;
+    const here = asTasks
+      ? tasksHere(onBoard, stage)
+      : plural(onBoard.filter((card) => card.stage === stage).length, 'slice');
+    if (narrow) {
+      // On a phone the columns stack, and each one folds.
+      return {
+        column,
+        here,
+        fold: {
+          folded: view.collapsed.includes(stage),
+          onFold: (folded) =>
+            setView((current) => ({
+              ...current,
+              collapsed: folded
+                ? [...new Set([...current.collapsed, stage])]
+                : current.collapsed.filter((held) => held !== stage),
+            })),
+        },
+      };
+    }
+    // On a wide screen only the last one does: what is done for the team can be put out of the way.
+    if (stage !== 'ready-for-release') return { column, here };
+    return {
+      column,
+      here,
+      fold: {
+        folded: view.releaseFolded,
+        onFold: (folded) => setView((current) => ({ ...current, releaseFolded: folded })),
+      },
+    };
+  });
+
+  // Lanes need the width: on a phone the columns stack, with sub-headings inside each.
+  const sliceLanes = !asTasks && view.groupByFeature && !narrow;
+  const taskRows = asTasks && !narrow;
+  const laneKeys = taskRows
+    ? lanes.map((lane) => lane.card.key.slice(0, MAX_LANE_KEY))
+    : sliceLanes
+      ? byFeature(shown).map((group) => group.key.slice(0, MAX_LANE_KEY))
+      : [];
+  const folding = taskRows ? 'collapsedSlices' : 'collapsedLanes';
+  const closeWalk = () => {
+    setView((current) => ({ ...current, walkOpen: false }));
+    // The panel, and the Close button in it, are about to go: the keyboard goes back to what opened it.
+    walkButton.current?.focus();
+  };
 
   return (
     <>
-      <p className="board-lede">{lede(columns, onBoard.length)}</p>
-      <p className="board-note">
-        <Link to="/walk">Walk the board: the morning summary</Link>
-      </p>
+      <p className="board-lede">{lede(serverColumns, onBoard.length)}</p>
       <Problems problems={board.problems} />
       <div className="board-controls">
         <span className="board-control">
@@ -404,24 +456,40 @@ function Board({ board }: { board: BoardColumnsResponse }) {
             onChange={(event) => setView({ ...view, filter: event.target.value })}
           />
         </span>
-        <label className="board-control">
-          <input
-            type="checkbox"
-            checked={view.groupByFeature}
-            onChange={(event) => setView({ ...view, groupByFeature: event.target.checked })}
-          />
-          Swim lanes by feature
-        </label>
-        {inLanes && (
+        <fieldset className="board-control board-choice">
+          <legend>Cards</legend>
+          {(['tasks', 'slices'] as const).map((cards) => (
+            <label key={cards}>
+              <input
+                type="radio"
+                name="board-cards"
+                checked={view.cards === cards}
+                onChange={() => setView({ ...view, cards })}
+              />
+              {cards === 'tasks' ? 'Tasks' : 'Slices'}
+            </label>
+          ))}
+        </fieldset>
+        {!asTasks && (
+          <label className="board-control">
+            <input
+              type="checkbox"
+              checked={view.groupByFeature}
+              onChange={(event) => setView({ ...view, groupByFeature: event.target.checked })}
+            />
+            Swim lanes by feature
+          </label>
+        )}
+        {(taskRows || sliceLanes) && (
           <span className="board-control">
             <button
               type="button"
               className="button"
-              onClick={() => setView({ ...view, collapsedLanes: laneKeys.slice(0, MAX_LANES) })}
+              onClick={() => setView({ ...view, [folding]: laneKeys.slice(0, MAX_LANES) })}
             >
               Collapse all
             </button>
-            <button type="button" className="button" onClick={() => setView({ ...view, collapsedLanes: [] })}>
+            <button type="button" className="button" onClick={() => setView({ ...view, [folding]: [] })}>
               Expand all
             </button>
           </span>
@@ -434,44 +502,93 @@ function Board({ board }: { board: BoardColumnsResponse }) {
           />
           Show backlog
         </label>
+        {!narrow && (
+          <span className="board-control">
+            <button
+              type="button"
+              className="button"
+              ref={walkButton}
+              aria-expanded={view.walkOpen}
+              aria-controls={view.walkOpen ? walkId : undefined}
+              onClick={() => setView({ ...view, walkOpen: !view.walkOpen })}
+            >
+              Walk the board
+            </button>
+          </span>
+        )}
         {needle !== '' && (
           <span className="board-control board-shown" role="status">
             Showing {shown.length} of {plural(onBoard.length, 'slice')}
           </span>
         )}
       </div>
-      <ScrollRegion label="Board columns">
-        {inLanes ? (
-          <Lanes
-            columns={columns}
-            onBoard={onBoard}
-            shown={shown}
-            countBy={board.countBy}
-            collapsed={view.collapsedLanes}
-            onFold={foldLane}
-          />
-        ) : (
-          <div className="board-grid">
-            {columns.map((column) => (
-              <Column
-                key={column.stage}
-                column={column}
-                cards={onBoard.filter((card) => card.stage === column.stage).length}
-                shown={shown.filter((card) => card.stage === column.stage)}
-                countBy={board.countBy}
-                grouped={view.groupByFeature}
-                foldable={narrow}
-                folded={view.collapsed.includes(column.stage)}
-                onFold={(folded) => fold(column.stage, folded)}
-              />
-            ))}
-          </div>
-        )}
-      </ScrollRegion>
+      {narrow && (
+        <WalkSection
+          open={view.walkOpen}
+          onToggle={(walkOpen) => setView((current) => ({ ...current, walkOpen }))}
+        />
+      )}
+      <div className="board-split">
+        <ScrollRegion label="Board columns">
+          {taskRows ? (
+            <TaskLanes
+              columns={columns}
+              lanes={lanes}
+              countBy={board.countBy}
+              collapsed={view.collapsedSlices}
+              onFold={(key, folded) =>
+                setView((current) => ({
+                  ...current,
+                  collapsedSlices: withKey(current.collapsedSlices, key, folded),
+                }))
+              }
+            />
+          ) : sliceLanes ? (
+            <Lanes
+              columns={columns}
+              shown={shown}
+              countBy={board.countBy}
+              collapsed={view.collapsedLanes}
+              onFold={(key, folded) =>
+                setView((current) => ({
+                  ...current,
+                  collapsedLanes: withKey(current.collapsedLanes, key, folded),
+                }))
+              }
+            />
+          ) : (
+            <div
+              className="board-grid"
+              style={narrow ? undefined : trackStyle(columns, 210, 'minmax(210px, 1fr)')}
+            >
+              {columns.map((column) =>
+                asTasks ? (
+                  <TaskColumn
+                    key={column.column.stage}
+                    shown={column}
+                    lanes={lanes}
+                    countBy={board.countBy}
+                  />
+                ) : (
+                  <Column
+                    key={column.column.stage}
+                    shown={column}
+                    cards={shown.filter((card) => card.stage === column.column.stage)}
+                    countBy={board.countBy}
+                    grouped={view.groupByFeature}
+                  />
+                ),
+              )}
+            </div>
+          )}
+        </ScrollRegion>
+        {!narrow && view.walkOpen && <WalkPanel id={walkId} onClose={closeWalk} />}
+      </div>
       <p className="board-note">
-        Read-only: a card opens the slice here, or its ticket in the tracker, and nothing on this page moves a
-        ticket. Limits count {board.countBy}s. A slice is called not updated after{' '}
-        {plural(board.staleAfterDays, 'day')} without a change in the tracker.
+        Read-only: a key opens the slice here, or its ticket in the tracker, and nothing on this page moves a
+        ticket. Work past ready for release is the release owner's, and is not on this board. Limits count{' '}
+        {board.countBy}s. A slice is called not updated after {plural(board.staleAfterDays, 'day')} without a
+        change in the tracker.
       </p>
     </>
   );
@@ -481,14 +598,17 @@ export function ColumnBoardPage() {
   const { query } = useTeam();
   const load = useCallback(() => api.getBoardColumns(query), [query]);
   const { state, retry } = useLoad(load);
-  usePageTitle('Board');
+  usePageTitle('Team board');
   return (
     <section className="board-page">
-      <h1>Board</h1>
+      <h1>Team board</h1>
       {state.status === 'loading' && <Loading>Loading the board</Loading>}
       {state.status === 'failed' && <BoardLoadError error={state.error} onRetry={retry} />}
       {state.status === 'loaded' &&
-        (state.data.cards.length === 0 ? (
+        // Only what could ever be on this board counts: work past ready for release is not in flight here.
+        (state.data.cards.some((card) => isBoardStage(card.stage)) ? (
+          <Board board={state.data} />
+        ) : (
           <>
             <Problems problems={state.data.problems} />
             <p className="notice">No slices in flight</p>
@@ -496,8 +616,6 @@ export function ColumnBoardPage() {
               <Link to="/walk">Walk the board: the morning summary</Link>
             </p>
           </>
-        ) : (
-          <Board board={state.data} />
         ))}
     </section>
   );

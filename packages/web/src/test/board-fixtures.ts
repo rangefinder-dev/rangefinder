@@ -1,6 +1,7 @@
 import type {
   BoardCard,
   BoardColumnsResponse,
+  BoardTask,
   ReleaseResponse,
   ReleaseSlice,
   Stage,
@@ -25,6 +26,10 @@ export function card(key: string, stage: Stage, over: Partial<BoardCard> = {}): 
     tasksMore: 0,
     ...over,
   };
+}
+
+export function boardTask(key: string, stage: Stage, over: Partial<BoardTask> = {}): BoardTask {
+  return { key, title: `Task ${key}`, stage, repo: null, url: null, blockers: [], blockerCount: 0, ...over };
 }
 
 /** A board with something in every state the page has words for. */
@@ -58,11 +63,56 @@ export const boardColumns = (): BoardColumnsResponse => ({
         { on: 'CLAIM-13', key: 'PLAT-90', title: 'Another' },
       ],
       blockerCount: 3,
+      tasks: [
+        // Past ready for release: done for the team, so the Team board shows it there.
+        boardTask('CLAIM-11', 'released', { title: 'Upload endpoint', repo: 'insurer/claims-service' }),
+        boardTask('CLAIM-12', 'in-build', { title: 'Camera screen' }),
+        boardTask('CLAIM-13', 'in-build', {
+          title: 'Photo store',
+          blockers: [{ on: 'CLAIM-13', key: 'PLAT-90', title: 'Another' }],
+          blockerCount: 1,
+        }),
+        boardTask('CLAIM-14', 'in-review', {
+          title: 'Android build',
+          repo: 'insurer/android-app',
+          url: 'https://tracker.example/browse/CLAIM-14',
+          blockers: [{ on: 'CLAIM-14', key: 'PLAT-88', title: 'Android signing certificate' }],
+          blockerCount: 1,
+        }),
+      ],
     }),
-    card('CLAIM-5', 'in-build', { title: 'Save a claim for later', staleDays: 5 }),
-    card('QUOTE-4', 'in-build', { featureKey: 'QUOTE', feature: quote, title: 'Quote for a second address' }),
-    card('CLAIM-3', 'in-testing', { title: 'Claim status', progress: { total: 3, teamDone: 2 } }),
-    card('CLAIM-4', 'ready-for-release', { title: 'Claim receipt', progress: { total: 2, teamDone: 2 } }),
+    card('CLAIM-5', 'in-build', {
+      title: 'Save a claim for later',
+      staleDays: 5,
+      tasks: [
+        boardTask('CLAIM-51', 'ready-for-release'),
+        boardTask('CLAIM-52', 'in-build'),
+        boardTask('CLAIM-53', 'ready'),
+        boardTask('CLAIM-54', 'backlog'),
+      ],
+    }),
+    card('QUOTE-4', 'in-build', {
+      featureKey: 'QUOTE',
+      feature: quote,
+      title: 'Quote for a second address',
+      // More tasks than the server lists.
+      tasks: [boardTask('QUOTE-41', 'in-build')],
+      tasksMore: 3,
+    }),
+    card('CLAIM-3', 'in-testing', {
+      title: 'Claim status',
+      progress: { total: 3, teamDone: 2 },
+      tasks: [
+        boardTask('CLAIM-31', 'ready-for-release'),
+        boardTask('CLAIM-32', 'ready-for-release'),
+        boardTask('CLAIM-33', 'in-testing'),
+      ],
+    }),
+    card('CLAIM-4', 'ready-for-release', {
+      title: 'Claim receipt',
+      progress: { total: 2, teamDone: 2 },
+      tasks: [boardTask('CLAIM-41', 'ready-for-release'), boardTask('CLAIM-42', 'ready-for-release')],
+    }),
   ],
   problems: [],
 });

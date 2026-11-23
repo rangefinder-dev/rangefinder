@@ -13,9 +13,9 @@ modules:
   boardSummary: true
 ```
 
-With the module off, `/api/board` does not exist, the page is not in the navigation and says it is switched off if opened directly. The `board` command works regardless of this switch.
+With the module off, `/api/board` does not exist, the boards are not in the navigation and the page says it is switched off if opened directly. The `board` command works regardless of this switch.
 
-The same switch turns on three views to look across the work, described under [The three board views](#the-three-board-views). The morning summary is at `/walk` in the app; `/board`, where it used to be, is now the column board, which links to it.
+The same switch turns on three views to look across the work, described under [The three board views](#the-three-board-views). In the app the morning summary opens from the "Walk the board" button on the Team board (`/board`), as a panel beside it; it is also a page of its own at `/walk`.
 
 ## What it says
 
@@ -46,19 +46,39 @@ Where blockers come from depends on the tracker: for Jira, see "Blockers" in [ji
 
 The summary above is a reading for the stand-up. These are the boards themselves, for looking across the work at any time. All three are **read-only**: a card or chip opens the slice's page in Rangefinder, or its ticket in the tracker, and nothing on them moves a ticket, approves anything or releases anything. They follow the team chosen in the header, and each says so when the tracker hid work or cut a list short.
 
-### Board (`/board`)
+### Team board (`/board`)
 
-A column for each stage in workflow order: ready, in build, in review, handover, in testing, ready for release. "Show backlog" adds backlog on the left. Released slices are not in the tracker's list of work in flight, so there is no column for them.
+The book has three boards, each answering one question. This is the **Team board**: what are we working on now, and what is stuck? The other two are the **Upstream board** (what have we committed to, and in what order: a row for each feature from backlog to released, which the Features view will become) and the **Release board** (what is in the next release, and is it ready: ready for release, in release testing and released, which the Release view will become).
 
-- **A column's heading** carries its count against its work-in-progress limit, from `board.limits`. The count is of what the limit counts (`board.countBy`: tasks by default, each counted at its own stage, or slices), which is why it can differ from the number of cards under it; the cards are always slices. A column with no limit says how many slices it holds.
-- **"Over limit"** means the count is more than the limit, as in "5 of 4 tasks over limit"; "at limit" means it is exactly the limit. Both are said in words. Backlog and ready for release have no limit.
-- **A card** is a slice: its key (the link to its page), title, feature, a thin bar for "n of m tasks done", and "open in tracker" when the tracker gave an address.
-- **"Blocked by ..."** appears when the slice or any of its tasks has an open blocker. The first is named (the slice's own before its tasks', then the task nearest to done) and the rest are counted, as in "+2 more".
+Its columns are ready, in build, in review, handover, in testing and ready for release. "Show backlog", off unless asked for and remembered, adds backlog on the left. A slice that is past ready for release is not on this board at all: from there it is the release owner's concern, and belongs to the other two boards. The board decides this by naming its own stages, so a stage added to the workflow later stays off it.
+
+**Cards: tasks or slices.** "Cards: Tasks / Slices" chooses what a card is. The choice is remembered, and starts as tasks.
+
+- **Tasks** is the book's layout: a lane for each slice, and each task in the column of the task's own stage, which is often not the slice's.
+  - Lanes are in feature order (by feature key, slices with no feature last), then by slice key.
+  - A lane's heading has the slice's key (the link to its page), its title, its feature, where its tasks are ("4 tasks: 1 in build, 2 in review, 1 ready for release"), "n of m tasks done", what blocks it, "not updated in N days" when it is stale, and "open in tracker" when the tracker gave an address.
+  - A task card has the task's key (a link to its ticket when the tracker gave an address), its title, its repo when it names one, and "Blocked by ..." when it has an open blocker of its own.
+  - A task that is past ready for release, in a slice still on the board, is shown under ready for release: it is done for the team.
+  - A slice with no tasks is one card, for the slice, in the slice's own column, marked "No tasks yet".
+  - A task in backlog has no column until "Show backlog" is on; the lane's heading still counts it.
+  - Each lane folds with the button beside its heading, or all at once with "Collapse all" and "Expand all". Folded, a lane keeps its heading and its counts.
+  - At most 50 tasks of a slice are listed. The rest are counted in the heading as "not listed"; "n of m tasks done" counts them all.
+- **Slices** is one card for each slice, in the column of the slice's stage: its key (the link to its page), title, feature, a thin bar for "n of m tasks done", and "open in tracker". "Swim lanes by feature" turns this into one row per feature across every column (slices with no feature last), each lane with a one-line count of what it holds and where, folding on its own or all at once.
+
+In both:
+
+- **A column's heading** says what is below it in this view ("3 tasks", or "2 slices"), then its count against its work-in-progress limit, from `board.limits`. The count against the limit is always of what the limit counts (`board.countBy`: tasks by default, each counted at its own stage, or slices) across the whole board, whichever cards are showing and whatever the filter, so the two numbers can differ.
+- **"Over limit"** means the count is more than the limit, as in "5 of 4 tasks, over limit"; "at limit" means it is exactly the limit. Both are said in words. Backlog and ready for release have no limit.
+- **"Blocked by ..."** on a slice appears when the slice or any of its tasks has an open blocker. The first is named (the slice's own before its tasks', then the task nearest to done) and the rest are counted, as in "+2 more".
 - **"Not updated in N days"**, or stale, means the tracker has recorded no change to the slice for `board.staleAfterDays` whole days or more: the same rule, and the same caveat about what "updated" means, as "stuck" in the summary. Slices in backlog or ready for release are never called stale, nor is one whose update time the tracker does not give.
+- **The filter** matches a slice's key, its title and its feature, and with task cards a task's key and title too. A slice that matches keeps all its tasks; otherwise only the matching tasks are shown, and a lane with nothing matching is left out. The page says how many slices are showing.
+- **Ready for release folds away.** On a wide screen its heading is a button: folded, the column is a narrow strip with its name and count, and its cards are not drawn. It starts open, and the choice is remembered.
 - **Headings stay in view:** on a wide screen the board scrolls inside itself, no taller than the window, and the stage names with their counts stay at the top however far down the cards go.
-- **Controls:** a text filter over key, title and feature; "Swim lanes by feature", which turns the board into one row per feature across every column (slices with no feature last), each lane with a one-line count of what it holds and where, and each one folding on its own or all at once with "Collapse all" and "Expand all" (on a phone, where the columns stack, the features are sub-headings inside each column instead); "Show backlog". They are remembered in the browser, per person. The filter narrows the cards, never the counts against the limits.
+- **Walk the board** opens the morning summary described above in a panel on the right of the board. It is asked for only when opened, fails on its own with a Retry, and scrolls separately, so the board stays usable beside it. Whether it is open is remembered. The same summary is still a page at `/walk`, which the panel links to; it no longer has a tab of its own.
 
-On a wide screen every column shows; when they do not fit, the board scrolls sideways inside itself. On a phone the columns stack and each can be folded away.
+Everything chosen here (cards, backlog, lanes, what is folded, the filter, the panel) is remembered in this browser only.
+
+On a wide screen every column shows; when they do not fit, the board scrolls sideways inside itself. On a phone the columns stack and each can be folded away; with task cards each column lists its tasks under a sub-heading for each slice, with slice cards and "Swim lanes by feature" the features are sub-headings, and Walk the board is a section above the board that folds.
 
 ### Features (`/features`)
 

@@ -1,5 +1,5 @@
 import { StageSchema, TrackerProblemSchema } from '@rangefinder-dev/core/model';
-import { useCallback } from 'react';
+import { type ReactNode, useCallback, useId } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { ApiError } from './api';
@@ -97,18 +97,27 @@ function columnText(column: Column): string {
 
 const days = (n: number) => (n === 1 ? '1 day' : `${n} days`);
 
-function Board({ summary, problems }: BoardResponse) {
+/** Where the summary sits decides how deep its headings are: under a page's h1, or under a panel's h2. */
+type Level = 2 | 3;
+function Heading({ level, id, children }: { level: Level; id?: string; children: ReactNode }) {
+  return level === 2 ? <h2 id={id}>{children}</h2> : <h3 id={id}>{children}</h3>;
+}
+
+function Board({ summary, problems, level }: BoardResponse & { level: Level }) {
+  const nothingNewId = useId();
   // A board is read from the right: what is nearest to done comes first.
   const columns = [...summary.columns].reverse();
   const unit = summary.countBy === 'task' ? 'tasks' : 'slices';
   return (
     <>
       <p className="headline">{summary.headline}</p>
-      <Problems problems={problems} />
+      <Problems problems={problems} headingLevel={level} />
 
       {summary.startNothingNew && (
-        <section className="notice notice-warning" aria-labelledby="nothing-new-heading">
-          <h2 id="nothing-new-heading">Start nothing new</h2>
+        <section className="notice notice-warning" aria-labelledby={nothingNewId}>
+          <Heading level={level} id={nothingNewId}>
+            Start nothing new
+          </Heading>
           <ul>
             {summary.startNothingNewReasons.map((reason) => (
               <li key={reason}>
@@ -121,7 +130,7 @@ function Board({ summary, problems }: BoardResponse) {
 
       {summary.blocked.length > 0 && (
         <section>
-          <h2>Blocked</h2>
+          <Heading level={level}>Blocked</Heading>
           <ul className="plain-list">
             {summary.blocked.map((slice) => (
               <li key={slice.key}>
@@ -146,7 +155,7 @@ function Board({ summary, problems }: BoardResponse) {
       )}
 
       <section>
-        <h2>Columns, nearest to done first</h2>
+        <Heading level={level}>Columns, nearest to done first</Heading>
         <TableRegion label="Columns">
           <table>
             <caption className="visually-hidden">
@@ -176,7 +185,7 @@ function Board({ summary, problems }: BoardResponse) {
       </section>
 
       <section>
-        <h2>Nearly done: finish these first</h2>
+        <Heading level={level}>Nearly done: finish these first</Heading>
         {summary.nearlyDone.length === 0 ? (
           <p className="muted">Nothing is in review, handover or testing.</p>
         ) : (
@@ -196,7 +205,7 @@ function Board({ summary, problems }: BoardResponse) {
       </section>
 
       <section>
-        <h2>Not updated in {days(summary.staleAfterDays)} or more</h2>
+        <Heading level={level}>Not updated in {days(summary.staleAfterDays)} or more</Heading>
         {summary.stuck.length === 0 ? (
           <p className="muted">Nothing is stuck.</p>
         ) : (
@@ -219,7 +228,7 @@ function Board({ summary, problems }: BoardResponse) {
 
       {summary.statusDisagrees !== undefined && (
         <section>
-          <h2>Status disagrees with the evidence</h2>
+          <Heading level={level}>Status disagrees with the evidence</Heading>
           {summary.statusDisagrees.length === 0 ? (
             <p className="muted">Every status agrees with its pull requests.</p>
           ) : (
@@ -244,14 +253,16 @@ function Board({ summary, problems }: BoardResponse) {
   );
 }
 
-export function BoardPage() {
+/**
+ * The morning summary itself: asked for when it is shown, and failing on its own. The page at /walk
+ * and the panel beside the Team board are both this, so the two can never read differently.
+ */
+export function WalkSummary({ level = 2 }: { level?: Level }) {
   const { query } = useTeam();
   const load = useCallback(() => loadBoard(query), [query]);
   const { state, retry } = useLoad(load);
-  usePageTitle('Walk the board');
   return (
     <>
-      <h1>Walk the board</h1>
       {state.status === 'loading' && <Loading>Loading the board</Loading>}
       {state.status === 'failed' &&
         (state.error.status === 404 ? (
@@ -260,7 +271,17 @@ export function BoardPage() {
         ) : (
           <LoadError error={state.error} onRetry={retry} />
         ))}
-      {state.status === 'loaded' && <Board {...state.data} />}
+      {state.status === 'loaded' && <Board {...state.data} level={level} />}
+    </>
+  );
+}
+
+export function BoardPage() {
+  usePageTitle('Walk the board');
+  return (
+    <>
+      <h1>Walk the board</h1>
+      <WalkSummary />
     </>
   );
 }
