@@ -25,10 +25,42 @@ Copy `config/example.jira.yaml` and change it. It lives outside this repository,
 | `tracker.flaggedField`                           | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                     |
 | `tracker.repoLabelPrefix`                        | A task's repo is read from a label such as `repo:org/name`.                                                            |
 | `tracker.maxSlices`                              | The most slices listed. Default 500.                                                                                   |
+| `tracker.scope`                                  | Which slices are listed at all: a JQL clause, a label, a list of features. Optional. See "Which tickets are listed".   |
 | `tracker.writes.enabled`                         | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                           |
 | `defaultTeam` (top level)                        | The team shown until a person chooses another. Exact match against the team field.                                     |
 
 The stages are the book's: `backlog`, `ready`, `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `released`. Map "ready for release" to `ready-for-release`, not to `released`: it is done for the team, and the wait for a release should not count against them.
+
+## Which tickets are listed
+
+A long-lived project fills up with tickets from old sprints and backlogs nobody manages. `tracker.scope` narrows the list of slices to the ones that matter now. Every part is optional; the parts you set must all hold (they are combined with AND). Leave `scope` out and every slice not yet released is listed, as before.
+
+| Setting                  | Meaning                                                                                                                               |
+| :----------------------- | :------------------------------------------------------------------------------------------------------------------------------------ |
+| `tracker.scope.jql`      | One more JQL condition, in your own words. Rangefinder adds it to its query as `AND (your clause)`. One line, up to 1,000 characters. |
+| `tracker.scope.label`    | Only slices carrying this label. One label, with no spaces (a Jira label cannot hold one).                                            |
+| `tracker.scope.features` | Only slices whose parent is one of these features (Epics), by issue key. Between 1 and 200 keys.                                      |
+
+```yaml
+tracker:
+  scope:
+    # Work in a sprint that is open, or touched in the last 30 days:
+    jql: sprint in openSprints() OR updated >= -30d
+    # ...and carrying the label the team puts on work it is managing:
+    label: in-flight
+    # ...and belonging to one of these features:
+    features: [CLAIM-100, CLAIM-140]
+```
+
+Other clauses that are often useful: `fixVersion in unreleasedVersions()`, `created >= -180d`, `"Team[Team]" = 42` (the exact names depend on your site; try the clause in Jira's own search first).
+
+What to know:
+
+- **The clause is yours, not a user's.** It is read from the config file only. Rangefinder still refuses a clause that could escape its parentheses: one with `ORDER BY` (Rangefinder adds its own ordering), with a parenthesis or a quote that is not closed, or spread over more than one line. The config is refused at start-up, naming `tracker.scope.jql`.
+- **If Jira rejects the clause** (a function it does not know, a field name that is wrong), the list cannot be read at all. `rangefinder slices` and the server's log say `Jira answered 400`, with Jira's explanation, and name `tracker.scope.jql` as the likely cause. Run `rangefinder slices` after changing the clause.
+- **The scope applies to the list of slices,** and so to everything built on it: the Slices page, the board, the teams menu, the board summary. It does **not** apply to one slice opened by its key: a link to a ticket outside the scope still opens, with its tasks. Tasks are never filtered by the scope.
+- **It is applied before `maxSlices`.** A scope that fits your team is the better cure for "Only the 500 most recently updated slices are shown" than a higher limit.
+- The web app has its own, per-person controls for what is left (hide stale slices, filter, group): see the [guide](guide.md). The scope is for what nobody on the team should have to look at.
 
 ## Check it
 

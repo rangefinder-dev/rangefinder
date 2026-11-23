@@ -47,7 +47,8 @@ describe('review minors: messages and accessibility', () => {
   it('makes the scrolling slices table a labelled, focusable region', async () => {
     mockFetch(jsonResponse(200, { slices: [sliceSummary], problems: [] }));
     renderSlices();
-    const region = await screen.findByRole('region', { name: 'Slices' });
+    // Grouped by feature, each group's table is a region of its own, named after the group.
+    const region = await screen.findByRole('region', { name: 'Slices: Make a claim (CLAIM)' });
     expect(region).toHaveAttribute('tabindex', '0');
   });
 
