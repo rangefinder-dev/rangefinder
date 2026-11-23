@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -273,4 +273,89 @@ test('nothing from a plan can forge lines in the report', async () => {
   for (const line of t.out) expect(line).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
   expect(t.out.filter((l) => l === 'Nothing to challenge.')).toEqual([]);
   expect(t.out.filter((l) => l.startsWith('Model pass:'))).toHaveLength(1);
+});
+
+// --- plan draft: a stub program stands in for the agent; no real agent is ever run ---
+
+/** A config whose agent is a small Node script that can "explore", and two checkouts that exist. */
+function draftConfig(script: string, over: { checkouts?: Record<string, string> | null } = {}) {
+  const root = dir();
+  const checkouts: Record<string, string> = {};
+  for (const name of ['claims-service', 'ios-app', 'android-app']) {
+    mkdirSync(join(root, name, '.rangefinder'), { recursive: true });
+    writeFileSync(join(root, name, '.rangefinder', 'rules.md'), `Guidance of ${name}.`);
+    checkouts[`insurer/${name}`] = join(root, name);
+  }
+  const config = {
+    modules: { plan: true, review: false, boardSummary: false },
+    tracker: { kind: 'memory' },
+    identity: { kind: 'local', user: { id: 'demo', name: 'Demo User', email: 'demo@example.com' } },
+    defaultTeam: null,
+    demo: true,
+    agent: {
+      kind: 'command',
+      command: [process.execPath, '-e', 'process.exit(9)'],
+      exploreCommand: [process.execPath, '-e', script, '--', '{dirs}'],
+    },
+    ...(over.checkouts === null ? {} : { plan: { draft: { checkouts: over.checkouts ?? checkouts } } }),
+  };
+  const path = join(root, 'config.json');
+  writeFileSync(path, JSON.stringify(config));
+  return { path, checkouts };
+}
+
+/** Reads the prompt, then answers with a plan that says what it was shown. */
+const STUB = `let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.stringify({
+  version:1,sliceKey:'CLAIM-1',
+  approach:[process.cwd(),process.argv.slice(1).length,s.includes('Read the code before you plan'),s.includes('Guidance of ios-app.')].join('|'),
+  examples:[],tasks:[{id:'T1',title:'t',repo:'insurer/ios-app',changes:'c',examples:[],mergesDark:true,touches:[]}],flag:{name:'claims.x',description:'d'}})))`;
+
+test('plan draft has the agent read the slice’s checkouts and prints the plan, and says it is only a draft', async () => {
+  const { path, checkouts } = draftConfig(STUB);
+  const { value, text, errors } = io({ RANGEFINDER_CONFIG: path });
+  expect(await run(['plan', 'draft', 'CLAIM-1'], value)).toBe(0);
+  const plan = PlanSchema.parse(JSON.parse(text()));
+  const [cwd, dirs, toldToRead, guidance] = plan.approach.split('|');
+  // CLAIM-1's tasks name three repos: it is told all three, and starts in none of them.
+  expect(Object.values(checkouts).map((p) => realpathSync(p))).not.toContain(cwd);
+  expect(cwd).toContain('rangefinder-explore-');
+  expect(dirs).toBe('3');
+  expect(toldToRead).toBe('true');
+  expect(guidance).toBe('true');
+  expect(errors()).toMatch(
+    /Drafted by .+ in \d+ seconds, reading insurer\/android-app, insurer\/claims-service, insurer\/ios-app\./,
+  );
+  expect(errors()).toContain('Not checked, not kept. Read it and change it before you check it.');
+});
+
+test('plan draft says why when drafting is not configured, a repo has no checkout, or the agent fails', async () => {
+  const off = io({ RANGEFINDER_CONFIG: draftConfig(STUB, { checkouts: null }).path });
+  expect(await run(['plan', 'draft', 'CLAIM-1'], off.value)).toBe(1);
+  expect(off.errors()).toMatch(
+    /No plan was drafted\. Drafting a plan is not set up here: it needs plan\.draft/,
+  );
+  expect(off.text()).toBe('');
+
+  const partial = io({
+    RANGEFINDER_CONFIG: draftConfig(STUB, { checkouts: { 'insurer/ios-app': dir() } }).path,
+  });
+  expect(await run(['plan', 'draft', 'CLAIM-1'], partial.value)).toBe(1);
+  expect(partial.errors()).toMatch(
+    /No checkout is configured for insurer\/android-app, insurer\/claims-service/,
+  );
+
+  const failing = io({ RANGEFINDER_CONFIG: draftConfig("console.error('boom');process.exit(4)").path });
+  expect(await run(['plan', 'draft', 'CLAIM-1'], failing.value)).toBe(3);
+  expect(failing.errors()).toMatch(/The agent could not be reached: the agent exited with code 4/);
+
+  const missing = io({ RANGEFINDER_CONFIG: draftConfig(STUB).path });
+  expect(await run(['plan', 'draft', 'NOPE-1'], missing.value)).toBe(5);
+  expect(await run(['plan', 'draft'], missing.value)).toBe(2);
+});
+
+test('the existing plan commands are as they were: check and tasks still need --file', async () => {
+  const { value, errors } = io();
+  expect(await run(['plan', 'check', 'CLAIM-1'], value)).toBe(2);
+  expect(errors()).toContain('plan check needs --file <path>.');
+  expect(await run(['plan', 'nope', 'CLAIM-1'], value)).toBe(2);
 });

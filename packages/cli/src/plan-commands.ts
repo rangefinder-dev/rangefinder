@@ -11,7 +11,14 @@ import {
   readGuidance,
 } from '@rangefinder-dev/plan';
 import { MAX_NOTE_CHARS } from '@rangefinder-dev/ports';
-import { type ApprovalResult, approvePlan, keepPlan, PlanRequestError } from '@rangefinder-dev/server';
+import {
+  type ApprovalResult,
+  approvePlan,
+  DraftGate,
+  draftPlan,
+  keepPlan,
+  PlanRequestError,
+} from '@rangefinder-dev/server';
 
 /** Something wrong with what the person gave us: a slice that is not there, a file that is not a plan. */
 export class InputError extends Error {
@@ -45,6 +52,36 @@ export async function contextCommand(deps: Deps, sliceKey: string, guidanceDirs:
     out: [buildContextPack({ slice, feature, guidance: guidance.files, marker: newMarker() }).trimEnd()],
     err: guidance.problems.map((p) => `Note: ${p}`),
   };
+}
+
+/**
+ * Has the configured agent read the slice's checked-out repos and write a plan, and prints it. The
+ * same act as "Draft a plan" on the slice's page: nothing is kept, checked or approved by it.
+ */
+export async function planDraftCommand(deps: Deps, sliceKey: string): Promise<Lines> {
+  let cause: unknown;
+  try {
+    const draft = await draftPlan(deps, sliceKey, personAtKeyboard(deps) ?? AUTOMATION, {
+      gate: new DraftGate(),
+      logError: (error) => {
+        cause = error;
+      },
+    });
+    return {
+      out: [draft.plan],
+      err: [
+        `Drafted by ${brief(draft.draftedBy, 80)} in ${Math.round(draft.tookMs / 1000)} seconds, reading ${draft.repos.map((repo) => brief(repo, 80)).join(', ')}.`,
+        'Not checked, not kept. Read it and change it before you check it.',
+        ...draft.notices.map((notice) => `Note: ${brief(notice, 600)}`),
+      ],
+    };
+  } catch (error) {
+    if (!(error instanceof PlanRequestError)) throw error;
+    if (error.code === 'slice_not_found') throw new InputError(`Slice ${brief(sliceKey, 60)} was not found.`);
+    // At the terminal of whoever runs it, the agent's own short account is said: that is who can act on it.
+    if (error.code === 'draft_failed' && cause !== undefined) throw cause;
+    throw new ConfigError(`No plan was drafted. ${error.reason ?? error.code}`);
+  }
 }
 
 export interface PlanCheckOptions {

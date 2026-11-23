@@ -1,5 +1,12 @@
 import { expect, test } from 'vitest';
-import { AgentFailure, agentFailureOf, shownLine, withoutValues } from './agent-failure.js';
+import {
+  AGENT_FAILURE_CODES,
+  AgentFailure,
+  agentFailureOf,
+  agentFailurePhrase,
+  shownLine,
+  withoutValues,
+} from './agent-failure.js';
 import { PortUnavailableError } from './errors.js';
 
 test('an agent failure is an Error with a code a program can read', () => {
@@ -35,4 +42,21 @@ test('named values are taken out whole, longest first, and short ones are left a
   );
   expect(withoutValues('a short one stays', ['short', undefined, ''])).toBe('a short one stays');
   expect(withoutValues('a short one goes', ['short'], 4)).toBe('a [removed] one goes');
+});
+
+test('a fixed phrase is chosen by the code alone, and never holds what the outside system said', () => {
+  const failed = new PortUnavailableError(
+    'agent',
+    new AgentFailure('exit', 'the agent exited with code 3: SECRET words from stderr', { said: 'SECRET' }),
+  );
+  expect(agentFailurePhrase(failed)).toBe('the agent exited with an error');
+  expect(agentFailurePhrase(new PortUnavailableError('agent', new AgentFailure('timeout', 'x')))).toBe(
+    'the agent did not answer within the time limit',
+  );
+  expect(agentFailurePhrase(new Error('SECRET'))).toBe('the agent could not be run');
+  for (const code of AGENT_FAILURE_CODES) {
+    expect(
+      agentFailurePhrase(new PortUnavailableError('agent', new AgentFailure(code, 'SECRET'))),
+    ).not.toMatch(/SECRET|undefined/);
+  }
 });

@@ -509,34 +509,101 @@ export const TeamsResponseSchema = z.object({
 });
 export type TeamsResponse = z.infer<typeof TeamsResponseSchema>;
 
+/** The longest plan text that is taken or handed back: a pasted plan and a drafted one alike. */
+export const MAX_PLAN_TEXT_CHARS = 200_000;
+
+/** Whether a plan can be drafted for a slice from here, and if not, why. */
+export const PlanDraftAvailabilitySchema = z.object({
+  available: z.boolean(),
+  /** What the configured agent is called, when one is configured. */
+  agent: z.string().nullable(),
+  /** The repos the agent would read: the configured checkouts of the repos the slice's tasks name. */
+  repos: z.array(z.string()),
+  /** True when no task names a repo yet, so every configured checkout would be read. */
+  allCheckouts: z.boolean(),
+  /** When not available: why, in one sentence a page can show. */
+  reason: z.string().nullable(),
+  /**
+   * Who says the agent's command only reads: "preset" when it is one Rangefinder keeps, "config"
+   * when a person wrote it out and so vouches for it. Null when there is no such command.
+   */
+  readOnlyBy: z.enum(['preset', 'config']).nullable().default(null),
+});
+export type PlanDraftAvailability = z.infer<typeof PlanDraftAvailabilitySchema>;
+
+/**
+ * A plan an agent drafted after reading the repos. Text for a person to read and change: it has
+ * been kept nowhere, checked by nothing and approved by nobody.
+ */
+export const PlanDraftResponseSchema = z.object({
+  plan: z.string().max(MAX_PLAN_TEXT_CHARS),
+  draftedBy: z.string(),
+  repos: z.array(z.string()),
+  tookMs: z.number().int().nonnegative(),
+  /** What the person should know of the draft: that it does not read as a plan yet, say. */
+  notices: z.array(z.string()).default([]),
+});
+export type PlanDraftResponse = z.infer<typeof PlanDraftResponseSchema>;
+
+/** The context pack for a slice, for a person who gives it to an agent of their own by hand. */
+export const PlanContextResponseSchema = z.object({
+  text: z.string(),
+  /** The repos whose guidance files are in it. */
+  repos: z.array(z.string()),
+  notices: z.array(z.string()).default([]),
+});
+export type PlanContextResponse = z.infer<typeof PlanContextResponseSchema>;
+
+/** A plan beside what the rules say of it against the slice as it is now. */
+export const CheckedPlanSchema = z.object({
+  plan: PlanSchema,
+  /** Names exactly this plan. An approval is for one hash and no other. */
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+  submittedBy: z.string().nullable(),
+  /** What the rules say now, most serious first. The slice may have changed since the plan was written. */
+  findings: z.array(PlanFindingSchema),
+  routes: z.array(ReviewRouteSchema),
+  approval: z
+    .object({
+      hash: z.string(),
+      by: z.string().nullable(),
+      /** False when the plan has changed since: the approval was for another version. */
+      current: z.boolean(),
+    })
+    .nullable(),
+});
+export type CheckedPlan = z.infer<typeof CheckedPlanSchema>;
+
 /** A slice's plan as its page needs it: the plan as stored on the ticket, checked against the slice as it is now. */
 export const PlanPageResponseSchema = z.object({
   /** False when writing to the tracker is switched off: the plan can then be read but not submitted or approved here. */
   canWrite: z.boolean(),
   /** What a submit or an approval just done had to say for itself. Empty on a plain read. */
   notices: z.array(z.string()).default([]),
+  /** Whether a plan can be drafted here. A server that says nothing of it cannot. */
+  draft: PlanDraftAvailabilitySchema.default({
+    available: false,
+    agent: null,
+    repos: [],
+    allCheckouts: false,
+    reason: null,
+    readOnlyBy: null,
+  }),
   /** Null when no plan has been kept on the slice. */
-  plan: z
-    .object({
-      plan: PlanSchema,
-      /** Names exactly this plan. An approval is for one hash and no other. */
-      hash: z.string().regex(/^[0-9a-f]{64}$/),
-      submittedBy: z.string().nullable(),
-      /** What the rules say now, most serious first. The slice may have changed since the plan was written. */
-      findings: z.array(PlanFindingSchema),
-      routes: z.array(ReviewRouteSchema),
-      approval: z
-        .object({
-          hash: z.string(),
-          by: z.string().nullable(),
-          /** False when the plan has changed since: the approval was for another version. */
-          current: z.boolean(),
-        })
-        .nullable(),
-    })
-    .nullable(),
+  plan: CheckedPlanSchema.nullable(),
 });
 export type PlanPageResponse = z.infer<typeof PlanPageResponseSchema>;
+
+/**
+ * What the rules say of a plan that was sent to be checked and nothing more: it has been kept
+ * nowhere, so nobody submitted it and nobody approved it.
+ */
+export const PlanCheckResponseSchema = z.object({
+  /** What the reading of the text had to say: parts left out because the format does not have them. */
+  notices: z.array(z.string()).default([]),
+  plan: CheckedPlanSchema,
+});
+export type PlanCheckResponse = z.infer<typeof PlanCheckResponseSchema>;
 
 /** One thing that passed through one of Rangefinder's gates for a slice: when, for whom, and what. */
 export const GateEntrySchema = z.object({

@@ -419,7 +419,8 @@ input[type="number"] {
   background: var(--chip);
 }
 
-.button:disabled {
+.button:disabled,
+.button.is-unavailable {
   color: var(--muted);
   cursor: default;
 }
@@ -852,4 +853,9 @@ td .blockers {
 /* A ticket key or a pull request's name is one word: it never breaks at its hyphen. */
 td.key {
   white-space: nowrap;
+}
+
+/* The place a running draft is announced: there all the time, and taking no room while it says nothing. */
+.decision [role="status"]:empty {
+  margin: 0;
 }

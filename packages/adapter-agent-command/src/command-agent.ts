@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { chmod, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import {
   AgentFailure,
   type AgentFailureCode,
@@ -9,12 +9,14 @@ import {
   type AgentRequest,
   type AgentResult,
   type AgentRuntime,
+  type ExploreRequest,
+  MAX_EXPLORE_DIRS,
   PortUnavailableError,
   shownLine,
   withoutValues,
 } from '@rangefinder-dev/ports';
 import type { CommandAgentConfig } from './config.js';
-import { resolveCommand } from './presets.js';
+import { canExplore, resolveCommand, resolveExploreCommand } from './presets.js';
 
 /**
  * What every agent is given besides the variables the config names. None of it is a secret of
@@ -52,6 +54,10 @@ const MIN_SECRET_CHARS = 8;
 const MAX_REPORTED = 200;
 /** Operating systems limit one argument to about 128 KB. */
 const MAX_ARGUMENT_BYTES = 100_000;
+/** Reading repos takes longer than answering a prompt; a caller may ask for up to this. */
+const MAX_EXPLORE_TIMEOUT_MS = 1_800_000;
+
+const WITHDRAWN = 'the request was withdrawn before the agent answered, so the agent was stopped';
 
 const unavailable = (code: AgentFailureCode, why: string, detail?: AgentFailureDetail) =>
   new PortUnavailableError('agent', new AgentFailure(code, why, detail));
@@ -70,9 +76,16 @@ export class CommandAgent implements AgentRuntime {
    */
   readonly #secrets: string[];
 
+  /**
+   * There only when the config has a command meant to read and nothing more: the claude-code
+   * preset's, or an `exploreCommand` a person wrote out and so vouches for.
+   */
+  readonly explore?: (request: ExploreRequest) => Promise<AgentResult>;
+
   constructor(config: CommandAgentConfig, env: Record<string, string | undefined> = process.env) {
     this.#config = config;
     this.#env = env;
+    if (canExplore(config)) this.explore = (request) => this.#explore(request);
     this.#secrets = [...config.env, ...PROXIES]
       .map((name) => env[name])
       .filter((value): value is string => value !== undefined && value.length >= MIN_SECRET_CHARS);
@@ -110,15 +123,74 @@ export class CommandAgent implements AgentRuntime {
       const args = template.map((arg) =>
         arg.replace(PLACEHOLDER, (_, name: keyof typeof values) => values[name]),
       );
-      return { text: await this.#spawn(program, args, workDir, usesPlaceholder ? null : prompt) };
+      return {
+        text: await this.#spawn(
+          program,
+          args,
+          workDir,
+          usesPlaceholder ? null : prompt,
+          this.#config.timeoutMs,
+        ),
+      };
     } finally {
       // Whatever the agent left behind, clearing up must never replace its answer with an error.
       await removeTree(workDir);
     }
   }
 
-  #spawn(program: string, args: string[], cwd: string, stdin: string | null): Promise<string> {
-    const { timeoutMs, maxOutputBytes } = this.#config;
+  /**
+   * Runs the harness to read the given directories, with the prompt on standard input. Like `run`,
+   * it starts in a private, empty temporary directory, removed afterwards: never in a checkout,
+   * because a harness takes settings, hooks and instructions from where it starts, and a checkout's
+   * files are not the operator's. The directories reach the harness only as arguments.
+   *
+   * Everything else is as `run`: no shell, the same named environment, the same bounds on output,
+   * the same reading of a harness's own failure, the same removal of secrets. What keeps it
+   * read-only is the command itself; this adds no way to write, and no sandbox.
+   */
+  async #explore(request: ExploreRequest): Promise<AgentResult> {
+    const dirs = [...request.dirs];
+    // The caller resolves these from its own config. Checked again here because they become
+    // arguments: a relative path would be read against some other directory, and one starting with
+    // a dash as a flag.
+    if (
+      dirs.length === 0 ||
+      dirs.length > MAX_EXPLORE_DIRS ||
+      dirs.some((dir) => !isAbsolute(dir) || dir.includes('\u0000') || dir.startsWith('-'))
+    ) {
+      throw unavailable(
+        'not_started',
+        'the directories to read must be absolute paths, at least one and no more than 20',
+      );
+    }
+    const [program = '', ...args] = resolveExploreCommand(this.#config, dirs) ?? [];
+    if (program === '') throw unavailable('not_started', 'this agent has no command for reading repos');
+    const timeoutMs = Math.min(
+      MAX_EXPLORE_TIMEOUT_MS,
+      Math.max(1, Math.trunc(request.timeoutMs ?? this.#config.timeoutMs)),
+    );
+    const prompt = request.prompt.replaceAll('\u0000', '');
+    if (request.signal?.aborted) throw unavailable('cancelled', WITHDRAWN);
+    const workDir = await mkdtemp(join(tmpdir(), 'rangefinder-explore-'));
+    try {
+      return {
+        text: answerOf(await this.#spawn(program, args, workDir, prompt, timeoutMs, request.signal)),
+      };
+    } finally {
+      // Whatever the agent left behind, clearing up must never replace its answer with an error.
+      await removeTree(workDir);
+    }
+  }
+
+  #spawn(
+    program: string,
+    args: string[],
+    cwd: string,
+    stdin: string | null,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const { maxOutputBytes } = this.#config;
     const env: Record<string, string> = {};
     for (const name of [...ALWAYS_PASSED, ...this.#config.env]) {
       const value = this.#env[name];
@@ -128,6 +200,11 @@ export class CommandAgent implements AgentRuntime {
     return new Promise((resolve, reject) => {
       const fail = (code: AgentFailureCode, why: string, detail?: AgentFailureDetail) =>
         reject(unavailable(code, why, detail));
+      // Asked again here, where nothing can come between the question and the start.
+      if (signal?.aborted) {
+        fail('cancelled', WITHDRAWN);
+        return;
+      }
       let child: ReturnType<typeof spawn>;
       try {
         // Its own process group, so the timeout can stop the agent and everything it started.
@@ -156,6 +233,7 @@ export class CommandAgent implements AgentRuntime {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', withdrawn);
         try {
           if (child.pid) process.kill(-child.pid, 'SIGKILL');
         } catch {
@@ -171,6 +249,9 @@ export class CommandAgent implements AgentRuntime {
         () => settle(() => fail('timeout', `the agent timed out after ${timeoutMs} ms`)),
         timeoutMs,
       );
+      // Whoever asked has gone: nobody will read the answer, so the agent stops spending on it.
+      const withdrawn = () => settle(() => fail('cancelled', WITHDRAWN));
+      signal?.addEventListener('abort', withdrawn, { once: true });
 
       child.on('error', (error: NodeJS.ErrnoException) =>
         settle(() =>
@@ -278,6 +359,25 @@ export function reportedError(output: string, secrets: readonly string[] = []): 
     return said || (envelope.subtype === null ? '' : shown(envelope.subtype)) || 'it gave no reason';
   }
   return null;
+}
+
+/**
+ * What the model wrote, taken out of the harness's own envelope when the output is one (as Claude
+ * Code writes them: `type: "result"` with the answer in `result`). Anything else is passed on whole.
+ */
+function answerOf(output: string): string {
+  const whole = output.trim();
+  if (!whole.startsWith('{') && !whole.startsWith('[')) return output;
+  let value: unknown;
+  try {
+    value = JSON.parse(whole);
+  } catch {
+    return output;
+  }
+  const last: unknown = Array.isArray(value) ? value.at(-1) : value;
+  if (typeof last !== 'object' || last === null) return output;
+  const { type, result } = last as Record<string, unknown>;
+  return type === 'result' && typeof result === 'string' ? result : output;
 }
 
 /** Removes a directory tree even if parts of it were made unreadable. Never throws. */

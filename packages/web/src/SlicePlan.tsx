@@ -1,5 +1,14 @@
-import { type PlanPageResponse, PlanPageResponseSchema } from '@rangefinder-dev/core/model';
-import { useCallback, useId, useState } from 'react';
+import {
+  type PlanCheckResponse,
+  PlanCheckResponseSchema,
+  PlanContextResponseSchema,
+  type PlanDraftAvailability,
+  type PlanDraftResponse,
+  PlanDraftResponseSchema,
+  type PlanPageResponse,
+  PlanPageResponseSchema,
+} from '@rangefinder-dev/core/model';
+import { useCallback, useId, useRef, useState } from 'react';
 import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
@@ -19,7 +28,14 @@ class PlanError extends ApiError {
   }
 }
 
-async function call(path: string, body?: unknown): Promise<PlanPageResponse> {
+interface Parser<T> {
+  safeParse(value: unknown): { success: true; data: T } | { success: false };
+}
+
+const call = (path: string, body?: unknown): Promise<PlanPageResponse> =>
+  request(path, PlanPageResponseSchema, body);
+
+async function request<T>(path: string, schema: Parser<T>, body?: unknown): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -43,7 +59,7 @@ async function call(path: string, body?: unknown): Promise<PlanPageResponse> {
       typeof reason === 'string' ? reason.slice(0, 2_000) : null,
     );
   }
-  const parsed = PlanPageResponseSchema.safeParse(answer);
+  const parsed = schema.safeParse(answer);
   if (!parsed.success) throw new ApiError(response.status, 'bad_response');
   return parsed.data;
 }
@@ -66,8 +82,24 @@ function explain(error: unknown): string {
   }
   if (error.code === 'writes_off') return 'Writing to the tracker is switched off for this deployment.';
   if (error.code === 'no_plan') return 'There is no plan on the slice to approve.';
+  if (DRAFT_CODES.has(error.code)) {
+    // Each of these comes with a sentence the server fixed itself: none of it is an agent's words.
+    return error instanceof PlanError && error.reason ? error.reason : 'A plan could not be drafted.';
+  }
   return errorMessage(error);
 }
+
+const DRAFT_CODES = new Set([
+  'draft_not_configured',
+  'agent_cannot_explore',
+  'no_checkout',
+  'checkout_missing',
+  'checkout_unsafe',
+  'draft_cancelled',
+  'draft_running',
+  'draft_busy',
+  'draft_failed',
+]);
 
 const SEVERITY = { high: 'High', medium: 'Medium', low: 'Low' } as const;
 const ORDER = ['high', 'medium', 'low'] as const;
@@ -79,17 +111,125 @@ function routeText(route: Stored['routes'][number] | undefined): string {
     : 'Low: the driver reviews';
 }
 
+/** What a running draft is doing, in words: which agent, reading which repos. */
+function draftingWords(draft: PlanDraftAvailability): string {
+  const repos = draft.repos.join(', ');
+  const which = draft.allCheckouts
+    ? `every configured checkout, since no task names a repo yet (${repos})`
+    : repos;
+  return `Drafting with ${draft.agent ?? 'the agent'}: reading ${which}. This can take a few minutes.`;
+}
+
+/**
+ * What pressing the button will do, said before it is pressed, and no more than is known. "Read-only"
+ * is said only of a preset, whose command Rangefinder keeps; a command written out in the config is
+ * the word of whoever wrote it. Neither is proof that the agent reads nothing else, so the person is
+ * told to read what comes back.
+ */
+function draftingTerms(draft: PlanDraftAvailability): string {
+  const agent = `Your agent${draft.agent ? ` (${draft.agent})` : ''}`;
+  const repos = draft.allCheckouts
+    ? `No task on this slice names a repo yet, so the agent is given every configured checkout: ${draft.repos.join(', ')}.`
+    : `It is given the checked-out ${draft.repos.length === 1 ? 'copy' : 'copies'} of ${draft.repos.join(', ')}.`;
+  const how =
+    draft.readOnlyBy === 'preset'
+      ? `${agent} runs on this machine with three read-only tools. ${repos} Whether it keeps its reading to those is not proven, so a draft can hold anything you can read on this machine: read the draft before you keep it.`
+      : draft.readOnlyBy === 'config'
+        ? `${agent} runs on this machine with the command written out in the config; whoever wrote the config vouches that it only reads. ${repos} A draft can hold anything you can read on this machine: read the draft before you keep it.`
+        : `${agent} runs on this machine. ${repos} Read the draft before you keep it.`;
+  return `${how} The draft goes into the box below, and nothing is kept until you keep it.`;
+}
+
+type Drafting =
+  | { step: 'idle' }
+  /** The box holds something: asked before a draft is even started. */
+  | { step: 'confirming' }
+  | { step: 'running' }
+  /** The draft came back, but the box was changed while it ran: it waits to be let in. */
+  | { step: 'waiting'; draft: PlanDraftResponse }
+  | { step: 'failed'; why: string };
+
 function SubmitPlan({
   onSubmit,
   replacing,
+  canWrite,
+  draft,
+  draftPath,
+  checkPath,
+  contextPath,
+  onDrafted,
+  onLateDraft,
 }: {
   onSubmit: (text: string) => Promise<void>;
   replacing: boolean;
+  /** False where writing to the tracker is off: the plan can be drafted and checked, not kept. */
+  canWrite: boolean;
+  /** Absent when the box is no place for a draft: nothing about drafting is then offered or said. */
+  draft?: PlanDraftAvailability | undefined;
+  draftPath: string;
+  checkPath: string;
+  contextPath: string;
+  /** A draft came back: something was recorded for the slice that other parts of the page show. */
+  onDrafted?: (() => void) | undefined;
+  /** A draft came back after a plan was kept from this box: it has nowhere to go, and that is said. */
+  onLateDraft?: ((draft: PlanDraftResponse) => void) | undefined;
 }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [drafting, setDrafting] = useState<Drafting>({ step: 'idle' });
+  /** The draft now in the box, untouched since it arrived. Any edit, a check, or keeping it, ends this. */
+  const [inBox, setInBox] = useState<PlanDraftResponse | null>(null);
+  /** What the rules said of the text now in the box. Any edit ends this: it was said of other text. */
+  const [checked, setChecked] = useState<PlanCheckResponse | null>(null);
+  /** What the box holds now, for a draft that returns later to compare against. */
+  const latest = useRef(text);
+  latest.current = text;
+  /** True once a plan has been kept from this box: a draft still on its way then has no box to go to. */
+  const kept = useRef(false);
+  const draftButton = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
   const id = useId();
+  const canDraft = draft?.available === true;
+
+  const place = (arrived: PlanDraftResponse) => {
+    setText(arrived.plan);
+    setInBox(arrived);
+    setChecked(null);
+    setDrafting({ step: 'idle' });
+  };
+  const startDraft = async () => {
+    const before = latest.current;
+    setDrafting({ step: 'running' });
+    setInBox(null);
+    try {
+      const arrived = await request(draftPath, PlanDraftResponseSchema, {});
+      onDrafted?.();
+      // A plan was kept meanwhile and this box is gone: the draft is put nowhere, and that is said.
+      if (kept.current) onLateDraft?.(arrived);
+      // The box was confirmed as replaceable when the draft was asked for. Anything typed since
+      // was not: the draft waits, and the person chooses.
+      else if (latest.current === before) place(arrived);
+      else setDrafting({ step: 'waiting', draft: arrived });
+    } catch (error) {
+      setDrafting({ step: 'failed', why: explain(error) });
+    }
+  };
+  const running = drafting.step === 'running';
+  /** While a draft runs, or a question about one is open, another cannot be started. */
+  const unavailable = running || drafting.step === 'confirming' || drafting.step === 'waiting';
+  /** The one way a draft is asked for, from the main button and from Retry: never over typed text unasked. */
+  const askForDraft = () => {
+    if (unavailable) return;
+    if (latest.current.trim() === '') void startDraft();
+    else setDrafting({ step: 'confirming' });
+  };
+  /**
+   * A button that goes away when pressed would drop the focus to the top of the page. The button
+   * that stays takes it, so the person is still where they were working.
+   */
+  const backToDraftButton = () => draftButton.current?.focus();
+
   return (
     <form
       className="decision"
@@ -99,8 +239,15 @@ function SubmitPlan({
         setBusy(true);
         setFailure(null);
         try {
-          await onSubmit(text);
-          setText('');
+          if (canWrite) {
+            // Before the page changes under it: a draft still running must find out it has no box.
+            await onSubmit(text);
+            kept.current = true;
+            setText('');
+          } else {
+            setChecked(await request(checkPath, PlanCheckResponseSchema, { text }));
+          }
+          setInBox(null);
         } catch (error) {
           setFailure(explain(error));
         } finally {
@@ -108,23 +255,229 @@ function SubmitPlan({
         }
       }}
     >
+      {draft && !draft.available && draft.reason && (
+        <DraftUnavailable reason={draft.reason} contextPath={contextPath} />
+      )}
+      {canDraft && (
+        <p>
+          <button
+            ref={draftButton}
+            type="button"
+            className={unavailable ? 'button is-unavailable' : 'button'}
+            // Not the disabled attribute: a button that disables itself under the person's finger
+            // drops the focus to the top of the page. This way it is announced as unavailable, does
+            // nothing, and their place is kept.
+            aria-disabled={unavailable}
+            onClick={askForDraft}
+          >
+            Draft a plan
+          </button>{' '}
+          <span className="muted">{draftingTerms(draft)}</span>
+        </p>
+      )}
+      {drafting.step === 'confirming' && (
+        <p className="notice notice-warning">
+          This replaces what is in the box with a new draft. What is there now will be lost.{' '}
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              backToDraftButton();
+              void startDraft();
+            }}
+          >
+            Yes, replace it with a draft
+          </button>{' '}
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              backToDraftButton();
+              setDrafting({ step: 'idle' });
+            }}
+          >
+            Cancel
+          </button>
+        </p>
+      )}
+      {/* Always there, so that what appears in it is announced, and politely: focus stays where it
+          is. Words only: a button in here would be read out as part of the announcement. */}
+      <p role="status" className={running || drafting.step === 'waiting' ? 'notice' : undefined}>
+        {running && draft && draftingWords(draft)}
+        {drafting.step === 'waiting' &&
+          `The draft from ${drafting.draft.draftedBy} is ready, but the box has changed since you asked for it. Putting the draft in replaces what is in the box.`}
+      </p>
+      {drafting.step === 'waiting' && (
+        <p>
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              place(drafting.draft);
+              // To the box the draft went into: that is what the person asked to see.
+              boxRef.current?.focus();
+            }}
+          >
+            Replace what is in the box with the draft
+          </button>{' '}
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              backToDraftButton();
+              setDrafting({ step: 'idle' });
+            }}
+          >
+            Discard the draft
+          </button>
+        </p>
+      )}
+      {drafting.step === 'failed' && (
+        <p role="alert" className="field-error">
+          {drafting.why}{' '}
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              backToDraftButton();
+              askForDraft();
+            }}
+          >
+            Retry
+          </button>
+        </p>
+      )}
+      {inBox && (
+        <div className="notice notice-warning">
+          <p>
+            {`Drafted by ${inBox.draftedBy}. Not checked, not kept. Read it and change it before you check it.`}
+          </p>
+          {inBox.notices.length > 0 && (
+            <ul>
+              {inBox.notices.map((notice) => (
+                <li key={notice}>
+                  <LinkedText text={notice} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       <label htmlFor={id}>Your agent's reply, or the plan itself</label>
       <textarea
+        ref={boxRef}
         id={id}
-        rows={6}
+        rows={inBox ? 16 : 6}
         value={text}
         maxLength={200_000}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          setInBox(null);
+          setChecked(null);
+        }}
       />
-      <button type="submit" className="button" disabled={busy}>
-        {replacing ? 'Replace the plan on the slice' : 'Keep this plan on the slice'}
-      </button>
+      {canWrite ? (
+        <button type="submit" className="button" disabled={busy}>
+          {replacing ? 'Replace the plan on the slice' : 'Keep this plan on the slice'}
+        </button>
+      ) : (
+        <>
+          <button type="submit" className="button" disabled={busy}>
+            Check this plan
+          </button>
+          {/* Where Keep would be. */}
+          <p className="muted">
+            Writing to the tracker is switched off here, so a plan cannot be kept on the slice or approved
+            from this page. Drafting and checking write nothing, so they work as usual.
+          </p>
+        </>
+      )}
       {failure && (
         <p role="alert" className="field-error">
           {failure}
         </p>
       )}
+      {checked && (
+        <section aria-label="The check of the plan in the box">
+          <p className="notice">Checked, not kept. This is what the rules say of the plan in the box.</p>
+          {checked.notices.length > 0 && (
+            <ul className="muted">
+              {checked.notices.map((notice) => (
+                <li key={notice}>
+                  <LinkedText text={notice} />
+                </li>
+              ))}
+            </ul>
+          )}
+          <StoredPlan stored={checked.plan} />
+        </section>
+      )}
     </form>
+  );
+}
+
+/**
+ * Said once when a plan cannot be drafted here: why, where to set it up, and the pack to give an
+ * agent of one's own instead. Only ever shown with the plan box, which it speaks of.
+ */
+function DraftUnavailable({ reason, contextPath }: { reason: string; contextPath: string }) {
+  const [state, setState] = useState<
+    | { step: 'idle' | 'working' | 'copied' }
+    | { step: 'shown'; text: string }
+    | { step: 'failed'; why: string }
+  >({ step: 'idle' });
+  const [notices, setNotices] = useState<string[]>([]);
+  const packId = useId();
+  const copy = async () => {
+    setState({ step: 'working' });
+    try {
+      const pack = await request(contextPath, PlanContextResponseSchema);
+      setNotices(pack.notices);
+      try {
+        await navigator.clipboard.writeText(pack.text);
+        setState({ step: 'copied' });
+      } catch {
+        // No clipboard here (an address that is not https, or permission refused): show it instead.
+        setState({ step: 'shown', text: pack.text });
+      }
+    } catch (error) {
+      setState({ step: 'failed', why: explain(error) });
+    }
+  };
+  return (
+    <div>
+      <p className="muted">
+        {reason} <code>docs/plan-check.md</code> says how to set it up. Until then, give the context pack to
+        your own agent and paste its reply in the box below.
+      </p>
+      <p>
+        <button type="button" className="button" disabled={state.step === 'working'} onClick={copy}>
+          Copy the context pack
+        </button>{' '}
+        <span role="status">
+          {state.step === 'copied' && 'Copied. Give it to your agent, then paste its reply in the box below.'}
+          {state.step === 'shown' && 'It could not be copied for you. It is here: select it and copy it.'}
+        </span>
+      </p>
+      {state.step === 'failed' && (
+        <p role="alert" className="field-error">
+          {state.why}
+        </p>
+      )}
+      {state.step === 'shown' && (
+        <div className="decision">
+          <label htmlFor={packId}>The context pack</label>
+          <textarea id={packId} rows={8} readOnly value={state.text} />
+        </div>
+      )}
+      {notices.length > 0 && (state.step === 'copied' || state.step === 'shown') && (
+        <ul className="muted">
+          {notices.map((notice) => (
+            <li key={notice}>{notice}</li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -279,19 +632,50 @@ function StoredPlan({ stored }: { stored: Stored }) {
  * A slice's plan beside its check. The plan is kept on the slice's ticket; the check is worked out
  * afresh each time, against the slice as it is now. Approving is one person's explicit act.
  */
-export function SlicePlan({ sliceKey }: { sliceKey: string }) {
+export function SlicePlan({
+  sliceKey,
+  onRecorded,
+}: {
+  sliceKey: string;
+  /** Something was recorded for the slice from here (a draft, so far) that its gate log will show. */
+  onRecorded?: (() => void) | undefined;
+}) {
   const on = useModules()?.plan === true;
   if (!on) return null;
-  return <PlanSection sliceKey={sliceKey} />;
+  return <PlanSection sliceKey={sliceKey} onRecorded={onRecorded} />;
 }
 
-function PlanSection({ sliceKey }: { sliceKey: string }) {
+function PlanSection({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: (() => void) | undefined }) {
   const base = `/api/slices/${encodeURIComponent(sliceKey)}/plan`;
   const load = useCallback(() => call(base), [base]);
   const { state, retry } = useLoad(load);
   const [fresh, setFresh] = useState<PlanPageResponse | null>(null);
   const [replacing, setReplacing] = useState(false);
+  /** A draft that came back after a plan was kept: it was put nowhere, and the page says so. */
+  const [late, setLate] = useState<PlanDraftResponse | null>(null);
   const data = fresh ?? (state.status === 'loaded' ? state.data : null);
+  // With an approved plan in force the box is no place for a draft: nothing about drafting is offered.
+  const approved = data?.plan?.approval?.current === true;
+  const draft = data && !approved ? data.draft : undefined;
+  const contextPath = `/api/slices/${encodeURIComponent(sliceKey)}/context`;
+
+  /** The plan box. Everything that speaks of the box is inside it, so none of it shows without it. */
+  const box = (canWrite: boolean, isReplacing: boolean) => (
+    <SubmitPlan
+      replacing={isReplacing}
+      canWrite={canWrite}
+      draft={draft}
+      draftPath={`${base}/draft`}
+      checkPath={`${base}/check`}
+      contextPath={contextPath}
+      onDrafted={onRecorded}
+      onLateDraft={setLate}
+      onSubmit={async (text) => {
+        setFresh(await call(base, { text }));
+        setReplacing(false);
+      }}
+    />
+  );
 
   return (
     <section>
@@ -307,12 +691,6 @@ function PlanSection({ sliceKey }: { sliceKey: string }) {
       )}
       {data && (
         <>
-          {!data.canWrite && (
-            <p className="muted">
-              Writing to the tracker is switched off, so a plan cannot be kept or approved here. Use{' '}
-              <code>rangefinder plan check</code> to check one.
-            </p>
-          )}
           {data.notices.length > 0 && (
             <ul role="status" className="notice">
               {data.notices.map((notice) => (
@@ -322,6 +700,12 @@ function PlanSection({ sliceKey }: { sliceKey: string }) {
               ))}
             </ul>
           )}
+          {late && (
+            <p role="status" className="notice">
+              A draft from {late.draftedBy} came back after you kept a plan on the slice. It was put nowhere
+              and nothing was kept from it. If you still want a draft, replace the plan and draft again.
+            </p>
+          )}
           {data.plan ? (
             <>
               <StoredPlan stored={data.plan} />
@@ -330,32 +714,30 @@ function PlanSection({ sliceKey }: { sliceKey: string }) {
                 canWrite={data.canWrite}
                 onApprove={async () => setFresh(await call(`${base}/approve`, { hash: data.plan?.hash }))}
               />
-              {data.canWrite &&
-                (replacing ? (
-                  <SubmitPlan
-                    replacing
-                    onSubmit={async (text) => {
-                      setFresh(await call(base, { text }));
-                      setReplacing(false);
-                    }}
-                  />
-                ) : (
-                  <p>
-                    <button type="button" className="button" onClick={() => setReplacing(true)}>
-                      Replace with a new plan
-                    </button>
-                  </p>
-                ))}
+              {!data.canWrite && (
+                <p className="muted">
+                  Writing to the tracker is switched off here, so this plan cannot be approved or replaced
+                  from this page.
+                </p>
+              )}
+              {replacing ? (
+                box(data.canWrite, true)
+              ) : (
+                <p>
+                  <button type="button" className="button" onClick={() => setReplacing(true)}>
+                    {data.canWrite
+                      ? 'Replace with a new plan'
+                      : draft?.available
+                        ? 'Draft or check another plan'
+                        : 'Check another plan'}
+                  </button>
+                </p>
+              )}
             </>
           ) : (
             <>
               <p className="notice">No plan has been kept on this slice yet.</p>
-              {data.canWrite && (
-                <SubmitPlan
-                  replacing={false}
-                  onSubmit={async (text) => setFresh(await call(base, { text }))}
-                />
-              )}
+              {box(data.canWrite, false)}
             </>
           )}
         </>

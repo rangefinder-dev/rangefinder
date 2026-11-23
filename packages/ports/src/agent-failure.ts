@@ -34,6 +34,8 @@ export const AGENT_FAILURE_CODES = [
   'bad_answer',
   /** A secret the config names is missing or malformed. */
   'not_configured',
+  /** Whoever asked went away before the agent answered, and it was stopped. */
+  'cancelled',
 ] as const;
 export type AgentFailureCode = (typeof AGENT_FAILURE_CODES)[number];
 
@@ -63,6 +65,37 @@ export class AgentFailure extends Error {
 export function agentFailureOf(error: unknown): AgentFailure | null {
   if (!(error instanceof PortUnavailableError) || error.port !== 'agent') return null;
   return error.cause instanceof AgentFailure ? error.cause : null;
+}
+
+const PHRASES: Record<AgentFailureCode, string> = {
+  program_not_found: 'the agent command was not found',
+  not_started: 'the agent could not be started',
+  prompt_too_long: 'the prompt is too long to pass to the agent',
+  timeout: 'the agent did not answer within the time limit',
+  exit: 'the agent exited with an error',
+  reported: 'the agent reported an error of its own',
+  http_401: 'the model API answered 401',
+  http_403: 'the model API answered 403',
+  http_404: 'the model API answered 404',
+  http_429: 'the model API answered 429',
+  http_4xx: 'the model API refused the request',
+  http_5xx: 'the model API is failing or busy',
+  cut_off: 'the answer was cut off',
+  declined: 'the model declined to answer',
+  unreachable: 'the model API could not be reached',
+  redirect: 'the model API answered with a redirect, which is never followed',
+  bad_answer: 'the agent wrote something that could not be read as an answer',
+  not_configured: 'the agent is not configured',
+  cancelled: 'the request was withdrawn before the agent answered, and the agent was stopped',
+};
+
+/**
+ * Why an agent did not answer, in words fixed here and chosen by the failure's code alone. For a
+ * page that many people read: nothing a harness or an API said of itself is in them.
+ */
+export function agentFailurePhrase(error: unknown): string {
+  const failure = agentFailureOf(error);
+  return failure === null ? 'the agent could not be run' : PHRASES[failure.code];
 }
 
 /**

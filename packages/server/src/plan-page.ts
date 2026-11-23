@@ -2,7 +2,9 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
   checkPlanRules,
+  MAX_PLAN_TEXT_CHARS,
   type Plan,
+  type PlanCheckResponse,
   type PlanPageResponse,
   planHash,
   type Slice,
@@ -19,12 +21,13 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { recordGate } from './gate-log.js';
+import { draftAvailability } from './plan-draft.js';
 
 /** The notes Rangefinder keeps on a slice's ticket for its plan. One of each, replaced in place. */
 export const PLAN_MARKER = 'plan';
 export const PLAN_APPROVAL_MARKER = 'plan-approval';
 
-export const PlanSubmitSchema = z.strictObject({ text: z.string().min(1).max(200_000) });
+export const PlanSubmitSchema = z.strictObject({ text: z.string().min(1).max(MAX_PLAN_TEXT_CHARS) });
 export const PlanApproveSchema = z.strictObject({ hash: z.string().regex(/^[0-9a-f]{64}$/) });
 
 type Code =
@@ -35,13 +38,22 @@ type Code =
   | 'no_plan'
   | 'plan_changed'
   | 'plan_not_for_slice'
-  | 'approval_not_recorded';
+  | 'approval_not_recorded'
+  | 'draft_not_configured'
+  | 'agent_cannot_explore'
+  | 'no_checkout'
+  | 'checkout_missing'
+  | 'checkout_unsafe'
+  | 'draft_cancelled'
+  | 'draft_running'
+  | 'draft_busy'
+  | 'draft_failed';
 
 /** Why a request about a plan could not be carried out. `code` is what the API answers with. */
 export class PlanRequestError extends Error {
   constructor(
     readonly code: Code,
-    readonly status: 400 | 404 | 409 | 502,
+    readonly status: 400 | 404 | 409 | 429 | 502,
     /** One plain sentence a page can show, for the refusals that need explaining. */
     readonly reason?: string,
   ) {
@@ -76,8 +88,8 @@ export async function storedPlan(
 
 async function pageOf(deps: Deps, slice: Slice): Promise<PlanPageResponse> {
   const canWrite = deps.trackerWriter !== null;
-  const stored = await storedPlan(deps, slice);
-  if (!stored) return { canWrite, notices: [], plan: null };
+  const [stored, draft] = await Promise.all([storedPlan(deps, slice), draftAvailability(deps, slice)]);
+  if (!stored) return { canWrite, notices: [], draft, plan: null };
   const hash = planHash(stored.plan);
   // Worked out now, not when the plan was written: the slice's examples may have changed since.
   const { findings, routes } = checkPlanRules(slice, stored.plan);
@@ -86,6 +98,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<PlanPageResponse> {
   return {
     canWrite,
     notices: [],
+    draft,
     plan: {
       plan: stored.plan,
       hash,
@@ -104,15 +117,8 @@ export async function readPlanPage(deps: Deps, sliceKey: string): Promise<PlanPa
   return pageOf(deps, await sliceOrFail(deps, sliceKey));
 }
 
-/** Keeps a plan on the slice's ticket, in place of any plan already there. */
-export async function submitPlan(
-  deps: Deps,
-  sliceKey: string,
-  text: string,
-  actor: User,
-): Promise<PlanPageResponse> {
-  const slice = await sliceOrFail(deps, sliceKey);
-  writerOrFail(deps);
+/** The plan in a text, for this slice, or the refusal that says why it is not one. */
+function planOrFail(slice: Slice, text: string) {
   const read = parsePlanText(text);
   if (!read.ok) throw new PlanRequestError('bad_plan', 400, read.reason);
   if (read.plan.sliceKey !== slice.key) {
@@ -122,6 +128,47 @@ export async function submitPlan(
       `it is a plan for ${brief(read.plan.sliceKey, 60)}, not for this slice`,
     );
   }
+  return read;
+}
+
+const leftOut = (ignored: readonly string[]): string[] =>
+  ignored.length > 0
+    ? [
+        `Left out, because the plan format does not have them: ${ignored.map((name) => brief(name, 40)).join(', ')}.`,
+      ]
+    : [];
+
+/**
+ * What the rules say of a plan in a text, against the slice as it is now. Reads the slice and
+ * nothing else, and writes nothing: no note, no gate line. So it works with writing switched off.
+ */
+export async function checkPlanText(deps: Deps, sliceKey: string, text: string): Promise<PlanCheckResponse> {
+  const slice = await sliceOrFail(deps, sliceKey);
+  const read = planOrFail(slice, text);
+  const { findings, routes } = checkPlanRules(slice, read.plan);
+  return {
+    notices: leftOut(read.ignored),
+    plan: {
+      plan: read.plan,
+      hash: planHash(read.plan),
+      submittedBy: null,
+      findings,
+      routes,
+      approval: null,
+    },
+  };
+}
+
+/** Keeps a plan on the slice's ticket, in place of any plan already there. */
+export async function submitPlan(
+  deps: Deps,
+  sliceKey: string,
+  text: string,
+  actor: User,
+): Promise<PlanPageResponse> {
+  const slice = await sliceOrFail(deps, sliceKey);
+  writerOrFail(deps);
+  const read = planOrFail(slice, text);
   await keepPlan(deps, slice, read.plan, actor);
   await recordGate(
     deps,
@@ -129,15 +176,7 @@ export async function submitPlan(
     `Plan ${planHash(read.plan).slice(0, 12)} submitted (${plural(read.plan.tasks.length)})`,
     actor,
   );
-  const page = await pageOf(deps, slice);
-  return read.ignored.length > 0
-    ? {
-        ...page,
-        notices: [
-          `Left out, because the plan format does not have them: ${read.ignored.map((name) => brief(name, 40)).join(', ')}.`,
-        ],
-      }
-    : page;
+  return { ...(await pageOf(deps, slice)), notices: leftOut(read.ignored) };
 }
 
 /**

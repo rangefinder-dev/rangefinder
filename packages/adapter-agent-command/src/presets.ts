@@ -9,6 +9,13 @@ interface Preset {
   readonly command: readonly string[];
   /** The flag that precedes a model's name, or null when nobody here has read what it is. */
   readonly modelFlag: string | null;
+  /**
+   * How the harness is run to read checked-out repos and answer, or null when nobody here has
+   * verified a way to run it that can read and do nothing else. It starts in a private, empty
+   * directory; `extraDirFlag` precedes every directory it is given. The prompt always goes on
+   * standard input.
+   */
+  readonly explore: { readonly command: readonly string[]; readonly extraDirFlag: string } | null;
 }
 
 /**
@@ -46,6 +53,47 @@ const PRESETS = {
       '--safe-mode',
     ],
     modelFlag: '--model',
+    /**
+     * The same seal as above with one thing let in: `--tools "Read Grep Glob"` leaves the model
+     * three built-in tools, all of which only read. There is no Bash, no Edit, no Write and no web
+     * tool for it to call. The space-separated form is the one the reference shows
+     * (`--tools "Bash Read"`).
+     *
+     * It never starts inside a checkout. A checkout's files are whatever was last pulled, and a
+     * harness takes settings, hooks, instructions and MCP servers from the directory it starts in.
+     * So it starts in a private, empty temporary directory (as `run` does) and every checkout is
+     * passed with `--add-dir <dir>`. The Claude Code CLI reference says `--add-dir` grants file
+     * access to a directory, and that most `.claude/` configuration is not discovered from
+     * directories added that way: that is the reason for the arrangement. Read from the online CLI
+     * reference, 2026-11-24, not run.
+     *
+     * What is NOT known: whether Claude Code confines the three tools to the directories it is
+     * given. Nothing here assumes it does: docs/plan-check.md, "Prove it before you trust it", has
+     * the steps for a person to find out.
+     *
+     * The rest of the seal is the plain command's, read from `claude --help` of
+     * CLAUDE_CODE_FLAGS_READ_FROM.
+     * NOT RUN: nobody on this project has run this command against a real Claude Code.
+     */
+    explore: {
+      command: [
+        'claude',
+        '-p',
+        '--output-format',
+        'json',
+        '--tools',
+        'Read Grep Glob',
+        '--no-session-persistence',
+        '--disable-slash-commands',
+        '--strict-mcp-config',
+        '--permission-mode',
+        'plan',
+        '--permission-prompts',
+        'none',
+        '--safe-mode',
+      ],
+      extraDirFlag: '--add-dir',
+    },
   },
   /**
    * Antigravity, as in config/example.plan-check.yaml. Its flags, `--model` among them, are as its own
@@ -69,6 +117,8 @@ const PRESETS = {
       '{prompt}',
     ],
     modelFlag: '--model',
+    // Nobody here has verified a mode of this harness that can read a checkout and change nothing.
+    explore: null,
   },
 } as const satisfies Record<string, Preset>;
 
@@ -96,4 +146,40 @@ export function resolveCommand(config: {
 }): string[] {
   if (config.preset !== undefined) return expandPreset(config.preset, config.model);
   return [...(config.command ?? [])];
+}
+
+/** What marks, in a hand-written `exploreCommand`, where the directories go. */
+export const DIRS_PLACEHOLDER = '{dirs}';
+
+type ExploreConfig = {
+  exploreCommand?: readonly string[] | undefined;
+  preset?: PresetName | undefined;
+  model?: string | undefined;
+};
+
+/** Whether this config can run its harness to read directories and answer, read-only. */
+export function canExplore(config: ExploreConfig): boolean {
+  if (config.preset !== undefined) return (PRESETS[config.preset] as Preset).explore !== null;
+  return config.exploreCommand !== undefined;
+}
+
+/**
+ * The command that explores the given directories, or null when the config offers none. With a
+ * preset, every directory follows the preset's flag for one. Written out, every
+ * entry holding {dirs} is repeated once for each directory, so `{dirs}` gives each as an argument
+ * of its own and `--dir={dirs}` gives a flag for each. A directory is only ever a whole argument or
+ * the end of one: there is no shell, and nothing in it is read as a flag by Rangefinder.
+ */
+export function resolveExploreCommand(config: ExploreConfig, dirs: readonly string[]): string[] | null {
+  if (config.preset !== undefined) {
+    const { explore, modelFlag }: Preset = PRESETS[config.preset];
+    if (explore === null) return null;
+    const [program = '', ...rest] = explore.command;
+    const model = config.model !== undefined && modelFlag !== null ? [modelFlag, config.model] : [];
+    return [program, ...model, ...rest, ...dirs.flatMap((dir) => [explore.extraDirFlag, dir])];
+  }
+  if (config.exploreCommand === undefined) return null;
+  return config.exploreCommand.flatMap((entry) =>
+    entry.includes(DIRS_PLACEHOLDER) ? dirs.map((dir) => entry.split(DIRS_PLACEHOLDER).join(dir)) : [entry],
+  );
 }

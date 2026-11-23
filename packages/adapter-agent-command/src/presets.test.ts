@@ -1,6 +1,13 @@
 import { expect, test } from 'vitest';
 import { CommandAgentConfigSchema } from './config.js';
-import { CLAUDE_CODE_FLAGS_READ_FROM, expandPreset, PRESET_NAMES, resolveCommand } from './presets.js';
+import {
+  CLAUDE_CODE_FLAGS_READ_FROM,
+  canExplore,
+  expandPreset,
+  PRESET_NAMES,
+  resolveCommand,
+  resolveExploreCommand,
+} from './presets.js';
 
 const parse = (extra: Record<string, unknown>) =>
   CommandAgentConfigSchema.safeParse({ kind: 'command', ...extra });
@@ -93,4 +100,72 @@ test('a model cannot pose as a flag, and is never echoed when refused', () => {
   expect(parse({ preset: 'claude-code', model: 'a b' }).success).toBe(false);
   expect(parse({ preset: 'claude-code', model: 'x'.repeat(201) }).success).toBe(false);
   expect(parse({ preset: 'claude-code', model: 'vendor/model-1.5:latest@2026' }).success).toBe(true);
+});
+
+test('claude-code explores with three reading tools and nothing else, every directory added by flag', () => {
+  const command = resolveExploreCommand({ preset: 'claude-code' }, ['/repos/a', '/repos/b', '/repos/c']);
+  expect(command).toEqual([
+    'claude',
+    '-p',
+    '--output-format',
+    'json',
+    '--tools',
+    'Read Grep Glob',
+    '--no-session-persistence',
+    '--disable-slash-commands',
+    '--strict-mcp-config',
+    '--permission-mode',
+    'plan',
+    '--permission-prompts',
+    'none',
+    '--safe-mode',
+    '--add-dir',
+    '/repos/a',
+    '--add-dir',
+    '/repos/b',
+    '--add-dir',
+    '/repos/c',
+  ]);
+  // It never starts inside a checkout, so the first is named like the rest; and nothing that writes or runs.
+  expect(command?.join(' ')).not.toMatch(/Bash|Edit|Write|Web|\{|skip-permissions/);
+  expect(resolveExploreCommand({ preset: 'claude-code', model: 'm-1' }, ['/a'])?.slice(0, 3)).toEqual([
+    'claude',
+    '--model',
+    'm-1',
+  ]);
+});
+
+test('antigravity and a command with no exploreCommand do not offer to explore', () => {
+  expect(canExplore({ preset: 'claude-code' })).toBe(true);
+  expect(canExplore({ preset: 'antigravity' })).toBe(false);
+  expect(resolveExploreCommand({ preset: 'antigravity' }, ['/a'])).toBeNull();
+  expect(canExplore({})).toBe(false);
+  expect(resolveExploreCommand({}, ['/a'])).toBeNull();
+});
+
+test('a written-out exploreCommand repeats each entry holding {dirs} once per directory', () => {
+  const config = { exploreCommand: ['my-agent', '--read-only', '--dir={dirs}', '--then', '{dirs}'] };
+  expect(canExplore(config)).toBe(true);
+  expect(resolveExploreCommand(config, ['/a', '/b $(x)'])).toEqual([
+    'my-agent',
+    '--read-only',
+    '--dir=/a',
+    '--dir=/b $(x)',
+    '--then',
+    '/a',
+    '/b $(x)',
+  ]);
+});
+
+test('exploreCommand goes only beside command, needs {dirs}, and takes no prompt placeholder', () => {
+  const command = ['my-agent', '-p'];
+  expect(parse({ command, exploreCommand: ['my-agent', '--ro', '{dirs}'] }).success).toBe(true);
+  expect(messages({ preset: 'claude-code', exploreCommand: ['my-agent', '{dirs}'] })).toContain(
+    'exploreCommand: is used only beside "command"',
+  );
+  expect(messages({ command, exploreCommand: ['my-agent', '--ro'] })).toContain('needs {dirs}');
+  expect(messages({ command, exploreCommand: ['my-agent', '{dirs}', '{prompt}'] })).toContain(
+    'the prompt is always sent on standard input',
+  );
+  expect(messages({ command, exploreCommand: ['{dirs}', 'x'] })).toContain('cannot be a placeholder');
 });

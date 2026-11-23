@@ -1,5 +1,5 @@
 import type { Blocker, SliceDetailResponse } from '@rangefinder-dev/core/model';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from './api';
 import { LinkedText } from './LinkedText';
@@ -60,6 +60,8 @@ function GroupedFrom({ from, tasks }: { from: string[]; tasks: SliceDetailRespon
 }
 
 function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
+  /** How many times something has been recorded for the slice from this page: the gate log reads again. */
+  const [recorded, setRecorded] = useState(0);
   return (
     <article>
       <h1>
@@ -144,7 +146,7 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
             )}
           </section>
 
-          <SliceGateLog sliceKey={slice.key} />
+          <SliceGateLog sliceKey={slice.key} version={recorded} />
         </div>
         <div className="slice-column">
           <section>
@@ -195,7 +197,7 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
 
           <SlicePullRequests sliceKey={slice.key} />
 
-          <SlicePlan sliceKey={slice.key} />
+          <SlicePlan sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
         </div>
       </div>
     </article>

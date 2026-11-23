@@ -86,3 +86,13 @@ test('odd characters in a folder name do not reach messages or labels raw', asyn
   const { problems } = await readGuidance([odd]);
   expect(problems[0]).not.toMatch(/[\n\u001b]/);
 });
+
+test('a repo given with its name is labelled by that name, whatever its folder is called', async () => {
+  const dir = repo('some-folder', { 'a.md': 'Keep it simple.' });
+  const { files, problems } = await readGuidance([
+    { name: 'insurer/claims-service', dir },
+    { name: 'insurer/none', dir: '/tmp/rangefinder-no-such-repo' },
+  ]);
+  expect(files).toEqual([{ repo: 'insurer/claims-service', name: 'a.md', text: 'Keep it simple.' }]);
+  expect(problems).toEqual(['insurer/none has no .rangefinder guidance.']);
+});

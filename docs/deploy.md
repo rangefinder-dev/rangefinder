@@ -60,4 +60,6 @@ docker run --rm -v /etc/rangefinder/config.yaml:/config/rangefinder.yaml:ro \
 
 The image does not contain an agent. For the model part of the plan check and the review, build an image from this one that adds your agent's command line.
 
+**Drafting a plan is not available on a shared server yet.** "Draft a plan" on a slice's page ([plan-check.md](plan-check.md)) starts an agent on the machine Rangefinder runs on, as the user it runs as, to read repos checked out on that machine. On a person's own machine that is the person, their own sign-in and their own checkouts. On a server there is no checked-out copy of the repos, the agent would run as the deployment for everyone who pressed the button, and whose sign-in and whose spend it used would not be the person's who asked. None of that has been designed, and `rangefinder serve` refuses to start with `plan.draft` set unless identity is local, the host is a loopback address and demo is off. So leave `plan.draft` out of a server's config: the page then says drafting is not set up and offers the context pack to copy, for use with each person's own agent.
+
 Do not expose a demo deployment beyond people you would show the sample data to.
