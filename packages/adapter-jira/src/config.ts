@@ -225,6 +225,43 @@ const PlatformStoriesSchema = z
   });
 export type JiraPlatformStories = z.infer<typeof PlatformStoriesSchema>;
 
+/** A name as Jira shows it. It is compared with what Jira sends, so it is one short line. */
+const jiraName = (what: string) =>
+  z
+    .string()
+    .trim()
+    .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]*$/, `${what} must be one line`)
+    .min(1, `${what} must be 1 to 100 characters`)
+    .max(100, `${what} must be 1 to 100 characters`);
+const PriorityNameSchema = jiraName('a priority name');
+
+/**
+ * Defects, for the Team board's rows of them. Absent, defects are not read at all. Nothing in
+ * `tracker.scope` narrows them: see docs/jira.md, "Defects".
+ */
+const DefectsSchema = z.strictObject({
+  /** The issue type that is a defect. */
+  issueType: jiraName('an issue type').default('Bug'),
+  /**
+   * The priority names that mean "fix first". Names ignore letter case, so one given twice is kept
+   * once. An empty list means no defect is urgent.
+   */
+  urgentPriorities: z
+    .array(PriorityNameSchema)
+    .max(10)
+    .transform((names) => {
+      const seen = new Set<string>();
+      return names.filter((name) => {
+        const lower = name.toLowerCase();
+        if (seen.has(lower)) return false;
+        seen.add(lower);
+        return true;
+      });
+    })
+    .default(['Highest', 'High']),
+});
+export type JiraDefects = z.infer<typeof DefectsSchema>;
+
 /** How to read one Jira Cloud project as features, slices and tasks. */
 export const JiraTrackerConfigSchema = z
   .strictObject({
@@ -290,6 +327,11 @@ export const JiraTrackerConfigSchema = z
      */
     platformStories: PlatformStoriesSchema.optional(),
     /**
+     * Defects, shown in rows of their own on the Team board. Absent, none are read and nothing more
+     * is asked of Jira. See docs/jira.md, "Defects".
+     */
+    defects: DefectsSchema.optional(),
+    /**
      * Whether Rangefinder may write to this project at all: a note on a slice, and the tasks of an
      * approved plan. Off unless switched on, and the writer cannot be built while it is off.
      */
@@ -310,6 +352,19 @@ export const JiraTrackerConfigSchema = z
             code: 'custom',
             path: [setting],
             message: `the status "${name}" is in both ${other} and ${setting}: a status has one meaning (names ignore letter case)`,
+          });
+        }
+      }
+    }
+    // A type that is two things would have every ticket of it read twice: as a slice or a task,
+    // and again as a defect.
+    if (config.defects) {
+      for (const kind of ['slice', 'task'] as const) {
+        if (config.defects.issueType.toLowerCase() === config.issueTypes[kind].toLowerCase()) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['defects', 'issueType'],
+            message: `is "${config.defects.issueType}", which is also tracker.issueTypes.${kind}: a ${kind} cannot be a defect as well. Name the issue type your site raises defects as (names ignore letter case)`,
           });
         }
       }

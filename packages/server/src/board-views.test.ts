@@ -4,6 +4,8 @@ import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
 import {
   type Blocker,
   BoardColumnsResponseSchema,
+  type Defect,
+  MAX_BOARD_DEFECTS,
   MAX_BOARD_TASKS,
   MAX_RELEASE_SLICES,
   makeExample,
@@ -15,6 +17,7 @@ import {
 import { PortUnavailableError, type Tracker } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
+import { BoardResponseSchema } from './board.js';
 import { keepPlan } from './plan-page.js';
 import { MAX_PLAN_READS } from './release-view.js';
 
@@ -230,15 +233,36 @@ test('a column counts what the board config counts, against its limit, and says 
   }).columns();
   expect(tasks.countBy).toBe('task');
   const of = (stage: Stage, body = tasks) => body.columns.find((c) => c.stage === stage);
-  expect(of('in-build')).toEqual({ stage: 'in-build', count: 2, limit: 1, state: 'over' });
-  expect(of('in-review')).toEqual({ stage: 'in-review', count: 1, limit: 1, state: 'at' });
-  expect(of('in-testing')).toEqual({ stage: 'in-testing', count: 1, limit: 3, state: 'under' });
-  expect(of('handover')).toEqual({ stage: 'handover', count: 0, limit: null, state: 'under' });
+  expect(of('in-build')).toEqual({
+    stage: 'in-build',
+    count: 2,
+    defects: 0,
+    defectsNotCounted: 0,
+    limit: 1,
+    state: 'over',
+  });
+  expect(of('in-review')).toMatchObject({ stage: 'in-review', count: 1, defects: 0, limit: 1, state: 'at' });
+  expect(of('in-testing')).toMatchObject({
+    stage: 'in-testing',
+    count: 1,
+    defects: 0,
+    limit: 3,
+    state: 'under',
+  });
+  expect(of('handover')).toMatchObject({
+    stage: 'handover',
+    count: 0,
+    defects: 0,
+    limit: null,
+    state: 'under',
+  });
   // Backlog and "ready for release" are not columns the team limits.
   expect(of('backlog')?.limit).toBeNull();
   expect(of('ready-for-release')).toEqual({
     stage: 'ready-for-release',
     count: 3,
+    defects: 0,
+    defectsNotCounted: 0,
     limit: null,
     state: 'under',
   });
@@ -250,7 +274,14 @@ test('a column counts what the board config counts, against its limit, and says 
     },
   }).columns();
   expect(slices.countBy).toBe('slice');
-  expect(of('in-build', slices)).toEqual({ stage: 'in-build', count: 2, limit: 1, state: 'over' });
+  expect(of('in-build', slices)).toEqual({
+    stage: 'in-build',
+    count: 2,
+    defects: 0,
+    defectsNotCounted: 0,
+    limit: 1,
+    state: 'over',
+  });
   expect(of('handover', slices)?.count).toBe(1);
 });
 
@@ -776,4 +807,445 @@ test('the release board carries no more slices than the contract allows, and say
   });
   const slices = Array.from({ length: MAX_RELEASE_SLICES + 1 }, () => body.slices[0]);
   expect(ReleaseResponseSchema.safeParse({ ...body, slices }).success).toBe(false);
+});
+
+// --- defects on the column board ---
+
+const defect = (key: string, stage: Stage, over: Partial<Defect> = {}): Defect => ({
+  key,
+  title: `Defect ${key}`,
+  stage,
+  url: null,
+  priority: 'Medium',
+  urgent: false,
+  owningTeam: 'claims',
+  updatedAt: '2026-11-22T00:00:00.000Z',
+  blockers: [],
+  featureKey: null,
+  ...over,
+});
+const withDefects = (...defects: Defect[]): TrackerSeed => ({ ...seed(), defects });
+const countsOf = (body: Awaited<ReturnType<ReturnType<typeof setup>['columns']>>) =>
+  Object.fromEntries(body.columns.map((c) => [c.stage, [c.count, c.defects]]));
+
+test('a tracker that reads no defects gives the board none, and a seed without any gives none', async () => {
+  expect((await setup().columns()).defects).toEqual([]);
+  const { deps, columns } = setup();
+  deps.tracker = over(deps.tracker, {});
+  const body = await createApp(deps, quiet).request('/api/board/columns');
+  expect(BoardColumnsResponseSchema.parse(await body.json()).defects).toEqual([]);
+  expect((await columns()).columns.every((c) => c.defects === 0)).toBe(true);
+});
+
+test('a defect is carried with its priority, urgency, team, feature and address', async () => {
+  const body = await setup({
+    seed: withDefects(
+      defect('CLAIM-70', 'in-build', {
+        priority: 'Highest',
+        urgent: true,
+        featureKey: 'CLAIM',
+        url: 'https://tracker.example/browse/CLAIM-70',
+      }),
+    ),
+  }).columns();
+  expect(body.defects).toEqual([
+    {
+      key: 'CLAIM-70',
+      title: 'Defect CLAIM-70',
+      stage: 'in-build',
+      url: 'https://tracker.example/browse/CLAIM-70',
+      priority: 'Highest',
+      urgent: true,
+      owningTeam: 'claims',
+      featureKey: 'CLAIM',
+      blockers: [],
+      blockerCount: 0,
+      staleDays: null,
+    },
+  ]);
+});
+
+test('defects come urgent first, then the most recently updated, then by key', async () => {
+  const body = await setup({
+    seed: withDefects(
+      defect('CLAIM-73', 'ready', { updatedAt: '2026-11-20T00:00:00.000Z' }),
+      defect('CLAIM-72', 'ready'),
+      defect('CLAIM-71', 'ready', { updatedAt: null }),
+      defect('CLAIM-74', 'backlog', { urgent: true, updatedAt: '2026-11-01T00:00:00.000Z' }),
+      defect('CLAIM-70', 'ready'),
+    ),
+  }).columns();
+  expect(body.defects.map((d) => d.key)).toEqual([
+    'CLAIM-74',
+    'CLAIM-70',
+    'CLAIM-72',
+    'CLAIM-73',
+    'CLAIM-71',
+  ]);
+});
+
+test('a defect is stale by the same rule as a slice, and lists a few blockers and counts them all', async () => {
+  const blockers = Array.from({ length: 7 }, (_, i) => blocker(`OPS-${i}`));
+  const body = await setup({
+    seed: withDefects(
+      defect('CLAIM-70', 'in-build', { updatedAt: '2026-11-18T00:00:00.000Z', blockers }),
+      defect('CLAIM-71', 'in-build', { updatedAt: '2026-11-21T00:00:00.000Z' }),
+      defect('CLAIM-72', 'backlog', { updatedAt: '2026-01-01T00:00:00.000Z' }),
+      defect('CLAIM-73', 'ready-for-release', { updatedAt: '2026-01-01T00:00:00.000Z' }),
+      defect('CLAIM-74', 'ready', { updatedAt: null }),
+    ),
+    board: { staleAfterDays: 3 },
+  }).columns();
+  const by = Object.fromEntries(body.defects.map((d) => [d.key, d]));
+  expect(Object.fromEntries(body.defects.map((d) => [d.key, d.staleDays]))).toEqual({
+    'CLAIM-70': 5,
+    'CLAIM-71': null,
+    'CLAIM-72': null,
+    'CLAIM-73': null,
+    'CLAIM-74': null,
+  });
+  expect(by['CLAIM-70']?.blockerCount).toBe(7);
+  expect(by['CLAIM-70']?.blockers).toHaveLength(5);
+  expect(by['CLAIM-70']?.blockers[0]).toEqual({ on: 'CLAIM-70', key: 'OPS-0', title: 'In the way' });
+});
+
+test('a defect past ready for release is not on the Team board, and is not counted', async () => {
+  const without = countsOf(await setup().columns());
+  const body = await setup({
+    seed: withDefects(defect('CLAIM-70', 'in-release-testing'), defect('CLAIM-71', 'released')),
+  }).columns();
+  expect(body.defects).toEqual([]);
+  expect(countsOf(body)).toEqual(without);
+  // It is on no board at all, so the answer says how many there are: a defect must never just vanish.
+  expect(body.defectsPastBoard).toBe(1);
+  expect((await setup().columns()).defectsPastBoard).toBe(0);
+});
+
+test('a column counts its defects once each, with the tasks or the slices the limit counts, and says how many are defects', async () => {
+  const defects = [
+    defect('CLAIM-70', 'in-build'),
+    defect('CLAIM-71', 'in-build'),
+    defect('CLAIM-72', 'ready'),
+  ];
+  for (const countBy of ['task', 'slice'] as const) {
+    const board = { countBy, limits: { 'in-build': 4 } };
+    const plain = countsOf(await setup({ board }).columns());
+    const body = await setup({ seed: withDefects(...defects), board }).columns();
+    const counted = countsOf(body);
+    expect(counted['in-build']).toEqual([(plain['in-build']?.[0] ?? 0) + 2, 2]);
+    expect(counted.ready).toEqual([(plain.ready?.[0] ?? 0) + 1, 1]);
+    expect(counted.handover).toEqual(plain.handover);
+    const inBuild = body.columns.find((c) => c.stage === 'in-build');
+    // Two tasks or two slices in build, and two defects: at a limit of four.
+    expect(inBuild).toMatchObject({ count: 4, defects: 2, limit: 4, state: 'at' });
+  }
+});
+
+test('for a team, the board has that team’s defects and those no team owns; for every team, all of them', async () => {
+  const seeded = withDefects(
+    defect('CLAIM-70', 'ready'),
+    defect('CLAIM-71', 'ready', { owningTeam: 'sales' }),
+    defect('CLAIM-72', 'ready', { owningTeam: null }),
+  );
+  const { columns } = setup({ seed: seeded });
+  expect((await columns('?team=claims')).defects.map((d) => d.key)).toEqual(['CLAIM-70', 'CLAIM-72']);
+  expect((await columns()).defects.map((d) => d.key)).toEqual(['CLAIM-70', 'CLAIM-71', 'CLAIM-72']);
+  const chosen = setup({ seed: seeded, defaultTeam: 'sales' });
+  expect((await chosen.columns()).defects.map((d) => d.key)).toEqual(['CLAIM-71', 'CLAIM-72']);
+});
+
+test('with a team chosen, a defect with no team is shown and not counted against that team’s limits; with all teams it counts', async () => {
+  const seeded = withDefects(
+    defect('CLAIM-70', 'ready'),
+    defect('CLAIM-71', 'ready', { owningTeam: 'sales' }),
+    defect('CLAIM-72', 'ready', { owningTeam: null }),
+    defect('CLAIM-73', 'ready', { owningTeam: null }),
+  );
+  const { columns } = setup({ seed: seeded });
+  const ready = (body: Awaited<ReturnType<typeof columns>>) => body.columns.find((c) => c.stage === 'ready');
+  const plain = ready(await setup().columns('?team=claims'))?.count ?? 0;
+  const mine = await columns('?team=claims');
+  expect(mine.defects.map((d) => d.key)).toEqual(['CLAIM-70', 'CLAIM-72', 'CLAIM-73']);
+  expect(ready(mine)).toMatchObject({ count: plain + 1, defects: 1, defectsNotCounted: 2 });
+  const all = await columns();
+  const plainAll = ready(await setup().columns())?.count ?? 0;
+  expect(ready(all)).toMatchObject({ count: plainAll + 4, defects: 4, defectsNotCounted: 0 });
+  expect(mine.teamsKnown).toBe(true);
+});
+
+test('where the tracker knows no teams, the answer says so and every defect counts', async () => {
+  const { deps } = setup({ seed: withDefects(defect('CLAIM-72', 'ready', { owningTeam: null })) });
+  const real = deps.tracker;
+  deps.tracker = over(real, {
+    listDefects: async (query) => ({
+      ...((await real.listDefects?.(query)) ?? { defects: [], problems: [] }),
+      teamsKnown: false,
+    }),
+  });
+  const res = await createApp(deps, quiet).request('/api/board/columns?team=claims');
+  const body = BoardColumnsResponseSchema.parse(await res.json());
+  expect(body.teamsKnown).toBe(false);
+  expect(body.columns.find((c) => c.stage === 'ready')).toMatchObject({ defects: 1, defectsNotCounted: 0 });
+});
+
+test('defects are read beside the slices, not after them', async () => {
+  const { deps } = setup({ seed: withDefects(defect('CLAIM-70', 'ready')) });
+  const real = deps.tracker;
+  let asked: () => void = () => undefined;
+  const defectsAsked = new Promise<void>((resolve) => {
+    asked = resolve;
+  });
+  deps.tracker = over(real, {
+    // The slices do not answer until the defects have been asked for: read one after the other,
+    // this would never finish.
+    listSlices: async (query) => {
+      await defectsAsked;
+      return real.listSlices(query);
+    },
+    listDefects: async (query) => {
+      asked();
+      return (await real.listDefects?.(query)) ?? { defects: [], problems: [] };
+    },
+  });
+  const app = createApp(deps, quiet);
+  for (const path of ['/api/board/columns', '/api/board']) {
+    const res = await Promise.race([
+      app.request(path),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000)),
+    ]);
+    expect(res?.status).toBe(200);
+  }
+});
+
+test('counts every defect the tracker says there is, when its list does not name them all', async () => {
+  const { deps } = setup({ seed: withDefects(defect('CLAIM-70', 'ready')) });
+  const real = deps.tracker;
+  const cut = {
+    code: 'too_many_defects' as const,
+    cut: 'listed' as const,
+    count: 6,
+    message:
+      'Only 200 of the 206 defects are listed: the most recently updated. The 6 not listed are still counted.',
+  };
+  deps.tracker = over(real, {
+    listDefects: async (query) => ({
+      defects: ((await real.listDefects?.(query)) ?? { defects: [] }).defects,
+      problems: [cut],
+      tally: {
+        byStage: [
+          { stage: 'ready', count: 5, urgent: 1, noTeam: 2 },
+          { stage: 'in-build', count: 2, urgent: 0, noTeam: 0 },
+        ],
+        pastBoard: 3,
+      },
+    }),
+  });
+  const plain = countsOf(await setup().columns());
+  const res = await createApp(deps, quiet).request('/api/board/columns');
+  const body = BoardColumnsResponseSchema.parse(await res.json());
+  expect(countsOf(body).ready).toEqual([(plain.ready?.[0] ?? 0) + 5, 5]);
+  expect(countsOf(body)['in-build']).toEqual([(plain['in-build']?.[0] ?? 0) + 2, 2]);
+  expect(body.defectsPastBoard).toBe(3);
+  expect(body.defects.map((d) => d.key)).toEqual(['CLAIM-70']);
+  expect(body.problems).toEqual([cut]);
+  // For one team, the two with no team are shown elsewhere in the tally and are not counted.
+  const mine = BoardColumnsResponseSchema.parse(
+    await (await createApp(deps, quiet).request('/api/board/columns?team=claims')).json(),
+  );
+  expect(mine.columns.find((c) => c.stage === 'ready')).toMatchObject({ defects: 3, defectsNotCounted: 2 });
+});
+
+test('what the tracker says about its defects is passed on, once, with the other problems', async () => {
+  const { deps } = setup({ seed: withDefects(defect('CLAIM-70', 'ready')) });
+  const hidden = {
+    code: 'unmapped_status' as const,
+    message: '2 defects are hidden: the Jira status "Triage" is not mapped to a stage.',
+    status: 'Triage',
+    count: 2,
+    of: 'defect' as const,
+  };
+  const real = deps.tracker;
+  deps.tracker = over(real, {
+    listDefects: async (query) => {
+      const list = await (real.listDefects?.(query) ?? Promise.reject(new Error('no defects')));
+      return { defects: list.defects, problems: [hidden, hidden] };
+    },
+  });
+  const res = await createApp(deps, quiet).request('/api/board/columns');
+  const body = BoardColumnsResponseSchema.parse(await res.json());
+  expect(body.problems).toEqual([hidden]);
+  expect(body.defects.map((d) => d.key)).toEqual(['CLAIM-70']);
+});
+
+test('defects that cannot be read leave the board standing; the page gets a fixed sentence and the cause goes to the log', async () => {
+  const { deps } = setup();
+  const cause =
+    "The issue type in tracker.defects.issueType is the likely cause: Jira answered 400: The value 'Bug <script>' does not exist for the field 'issuetype'.";
+  const failure = new PortUnavailableError('tracker', new Error(cause));
+  deps.tracker = over(deps.tracker, {
+    listDefects: async () => {
+      throw failure;
+    },
+  });
+  const logged: unknown[] = [];
+  const app = createApp(deps, { logError: (error) => logged.push(error) });
+  for (const path of ['/api/board/columns', '/api/board']) {
+    logged.length = 0;
+    const res = await app.request(path);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    // Nothing of what Jira said reaches the page: not its words, and not ours around them.
+    expect(text).not.toMatch(/Jira answered|issuetype|script|likely cause/);
+    const body = JSON.parse(text) as { problems: unknown[] };
+    expect(body.problems).toEqual([
+      {
+        code: 'defects_unavailable',
+        message: 'The defects could not be read, so none are shown. Run `rangefinder check` for the cause.',
+      },
+    ]);
+    expect(logged).toEqual([failure]);
+  }
+  const body = BoardColumnsResponseSchema.parse(await (await app.request('/api/board/columns')).json());
+  expect(body.cards.length).toBeGreaterThan(0);
+  expect(body.defects).toEqual([]);
+});
+
+test('a fault in reading defects that is not the tracker being unavailable is still a fault', async () => {
+  const { deps } = setup();
+  deps.tracker = over(deps.tracker, {
+    listDefects: async () => {
+      throw new TypeError('a bug');
+    },
+  });
+  expect((await createApp(deps, quiet).request('/api/board/columns')).status).toBe(500);
+});
+
+test('the board lists at most two hundred defects, urgent first, counts them all, and says what it left out', async () => {
+  const many = Array.from({ length: MAX_BOARD_DEFECTS + 3 }, (_, i) =>
+    defect(`CLAIM-${1000 + i}`, 'ready', { urgent: i >= MAX_BOARD_DEFECTS }),
+  );
+  const plain = countsOf(await setup().columns());
+  const body = await setup({ seed: withDefects(...many) }).columns();
+  expect(body.defects).toHaveLength(MAX_BOARD_DEFECTS);
+  expect(body.defects.slice(0, 3).map((d) => d.key)).toEqual(['CLAIM-1200', 'CLAIM-1201', 'CLAIM-1202']);
+  expect(countsOf(body).ready).toEqual([(plain.ready?.[0] ?? 0) + 203, 203]);
+  expect(body.problems).toEqual([
+    {
+      code: 'too_many_defects',
+      cut: 'listed',
+      count: 3,
+      message:
+        'Only 200 of the 203 defects are listed on the board, urgent ones first and then the most recently updated: the other 3 are counted but not listed.',
+    },
+  ]);
+});
+
+test('the upstream and release boards never ask for defects', async () => {
+  const { deps } = setup({ seed: withDefects(defect('CLAIM-70', 'ready')) });
+  let asked = 0;
+  const real = deps.tracker;
+  deps.tracker = over(real, {
+    listDefects: async (query) => {
+      asked += 1;
+      return (await real.listDefects?.(query)) ?? { defects: [], problems: [] };
+    },
+  });
+  const app = createApp(deps, quiet);
+  for (const path of ['/api/upstream', '/api/release', '/api/slices']) {
+    expect((await app.request(path)).status).toBe(200);
+  }
+  expect(asked).toBe(0);
+  // The Team board and the morning summary of it each ask once.
+  expect((await app.request('/api/board/columns')).status).toBe(200);
+  expect(asked).toBe(1);
+  expect((await app.request('/api/board')).status).toBe(200);
+  expect(asked).toBe(2);
+});
+
+// --- the morning summary agrees with the Team board ---
+
+const walk = async (app: ReturnType<typeof createApp>, query = '') => {
+  const res = await app.request(`/api/board${query}`);
+  expect(res.status).toBe(200);
+  return BoardResponseSchema.parse(await res.json());
+};
+
+test('the morning summary counts each column exactly as the Team board does, for every team and for one, by task and by slice', async () => {
+  const seeded = withDefects(
+    defect('CLAIM-70', 'in-build', { urgent: true }),
+    defect('CLAIM-71', 'in-build', { owningTeam: 'sales' }),
+    defect('CLAIM-72', 'in-build', { owningTeam: null }),
+    defect('CLAIM-73', 'ready', { owningTeam: null }),
+    defect('CLAIM-74', 'in-testing'),
+    defect('CLAIM-75', 'backlog', { urgent: true }),
+    defect('CLAIM-76', 'in-release-testing'),
+  );
+  for (const countBy of ['task', 'slice'] as const) {
+    for (const query of ['', '?team=claims', '?team=sales']) {
+      const { app, columns } = setup({ seed: seeded, board: { countBy, limits: { 'in-build': 3 } } });
+      const board = await columns(query);
+      const summary = (await walk(app, query)).summary;
+      expect(summary.columns.length).toBe(5);
+      for (const column of summary.columns) {
+        const onBoard = board.columns.find((c) => c.stage === column.stage);
+        expect([
+          column.stage,
+          column.count,
+          column.defects ?? 0,
+          column.defectsNotCounted ?? 0,
+          column.state,
+        ]).toEqual([
+          onBoard?.stage,
+          onBoard?.count,
+          onBoard?.defects,
+          onBoard?.defectsNotCounted,
+          onBoard?.state,
+        ]);
+      }
+      expect(summary.startNothingNew).toBe(board.columns.some((c) => c.state !== 'under'));
+    }
+  }
+});
+
+test('the morning summary lists blocked and stale defects, and names an urgent one first', async () => {
+  const { app } = setup({
+    seed: withDefects(
+      defect('CLAIM-70', 'in-build', { urgent: true, blockers: [blocker('OPS-9', 'Test data')] }),
+      defect('CLAIM-71', 'in-review', { updatedAt: '2026-11-01T00:00:00.000Z' }),
+    ),
+  });
+  const { summary } = await walk(app);
+  expect(summary.blocked[0]).toMatchObject({ key: 'CLAIM-70', defect: { urgent: true, url: null } });
+  expect(summary.stuck.find((s) => s.key === 'CLAIM-71')?.defect).toEqual({ urgent: false, url: null });
+  expect(summary.headline).toMatch(/^Urgent defect CLAIM-70 \(in build\) is blocked by OPS-9/);
+});
+
+test('with no defects in the tracker, the morning summary is exactly what it is from a tracker that reads none', async () => {
+  const withNone = setup({ seed: { ...seed(), defects: [] } });
+  const reading = await walk(withNone.app);
+  const { deps } = setup();
+  const { listDefects: _none, ...rest } = over(deps.tracker, {});
+  deps.tracker = rest;
+  const never = await walk(createApp(deps, quiet));
+  expect(JSON.stringify(reading)).toBe(JSON.stringify(never));
+  expect(JSON.stringify(reading)).not.toMatch(/defect/i);
+});
+
+test('the morning summary passes on what the tracker says about its defects', async () => {
+  const { deps } = setup({ seed: withDefects(defect('CLAIM-70', 'ready')) });
+  const real = deps.tracker;
+  const hidden = {
+    code: 'unmapped_status' as const,
+    message: '2 defects are hidden: the Jira status "Triage" is not mapped to a stage.',
+    status: 'Triage',
+    count: 2,
+    of: 'defect' as const,
+  };
+  deps.tracker = over(real, {
+    listDefects: async (query) => ({
+      defects: ((await real.listDefects?.(query)) ?? { defects: [] }).defects,
+      problems: [hidden],
+    }),
+  });
+  expect((await walk(createApp(deps, quiet))).problems).toEqual([hidden]);
 });

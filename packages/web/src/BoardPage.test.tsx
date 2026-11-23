@@ -234,3 +234,77 @@ describe('addresses on the board', () => {
     expect(document.querySelector('a a, button a')).toBeNull();
   });
 });
+
+describe('walk the board: defects', () => {
+  const withDefects = {
+    ...board,
+    summary: {
+      ...board.summary,
+      columns: board.summary.columns.map((column) =>
+        column.stage === 'in-build'
+          ? { ...column, count: 4, defects: 2, defectsNotCounted: 1 }
+          : column.stage === 'ready'
+            ? { ...column, defectsNotCounted: 1 }
+            : column,
+      ),
+      stuck: [
+        {
+          key: 'CLAIM-70',
+          title: 'Photo upload fails',
+          stage: 'in-build',
+          daysSinceUpdate: 6,
+          defect: { urgent: true, url: 'https://tracker.example/browse/CLAIM-70' },
+        },
+        ...board.summary.stuck,
+      ],
+      blocked: [
+        {
+          key: 'CLAIM-71',
+          title: 'Wrong date after midnight',
+          stage: 'ready',
+          blockers: [{ on: 'CLAIM-71', key: 'OPS-9', title: 'Test data' }],
+          blockersMore: 0,
+          defect: { urgent: false, url: null },
+        },
+      ],
+      blockedMore: 2,
+    },
+  };
+
+  it('says which entries are defects, and links a defect to its ticket in the tracker, never to a slice page', async () => {
+    mockFetch(jsonResponse(200, withDefects));
+    renderBoard();
+    const out = await screen.findByRole('link', {
+      name: 'Open CLAIM-70 in the tracker (opens in a new tab)',
+    });
+    expect(out).toHaveAttribute('href', 'https://tracker.example/browse/CLAIM-70');
+    expect(out.closest('li')).toHaveTextContent(
+      'Urgent defect CLAIM-70 Photo upload fails (in build, 6 days)',
+    );
+    // No address in the tracker: the key is plain words, and still not a link to a slice that is not there.
+    expect(screen.queryByRole('link', { name: /CLAIM-71/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/Defect CLAIM-71/).closest('li')).toHaveTextContent(
+      'Defect CLAIM-71 Wrong date after midnight (ready)',
+    );
+    expect(screen.getByRole('link', { name: 'CLAIM-2' })).toHaveAttribute('href', '/slices/CLAIM-2');
+    expect(screen.getByText('And 2 more blocked slices or defects.')).toBeVisible();
+  });
+
+  it('says in each column how many of the count are defects and how many are not counted, as the Team board does', async () => {
+    mockFetch(jsonResponse(200, withDefects));
+    renderBoard();
+    expect(
+      await screen.findByText('4 of 4, at the limit (2 defects; 1 with no team, not counted)'),
+    ).toBeVisible();
+    expect(screen.getByText('2 of 6 (1 defect with no team, not counted)')).toBeVisible();
+    expect(screen.getByText('5 of 3, over the limit')).toBeVisible();
+    expect(screen.getByText('Counting tasks, and each defect once at its stage.')).toBeVisible();
+  });
+
+  it('is worded as it always was when no column holds a defect', async () => {
+    mockFetch(jsonResponse(200, board));
+    renderBoard();
+    expect(await screen.findByText('Counting tasks.')).toBeVisible();
+    expect(screen.queryByText(/defect/i)).not.toBeInTheDocument();
+  });
+});

@@ -76,7 +76,7 @@ const subtask = (key: string, parent: string, status: string): JiraIssue => ({
 trackerContract(
   'JiraTracker (fake Jira, page size 2, the rank field found)',
   async (given) =>
-    new JiraTracker(config({ rankField: null }), credentials, {
+    new JiraTracker(config({ rankField: null, defects: {} }), credentials, {
       fetch: fakeJira(given, { pageSize: 2 }).fetch,
     }),
   seed(),

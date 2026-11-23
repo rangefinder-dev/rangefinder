@@ -3,6 +3,7 @@ import type { Deps } from '@rangefinder-dev/compose';
 import { stageIndex, type Task, type TrackerProblem, TrackerProblemSchema } from '@rangefinder-dev/core';
 import { isRepo, PortUnavailableError, type SourceControl } from '@rangefinder-dev/ports';
 import { z } from 'zod';
+import { type ReadDefectsOptions, readBoardDefects } from './defects.js';
 import { splitRankProblems, uniqueProblems } from './slices.js';
 
 export const BoardResponseSchema = z.object({
@@ -111,9 +112,17 @@ async function mergedWork(
 export async function buildBoard(
   { tracker, config, clock, sourceControl }: Pick<Deps, 'tracker' | 'config' | 'clock' | 'sourceControl'>,
   team: string | null = config.defaultTeam,
+  options: ReadDefectsOptions = {},
 ): Promise<BoardResponse> {
-  const list = await tracker.listSlices(team === null ? {} : { owningTeam: team });
-  const taskList = await tracker.listTasksFor(list.slices.map((s) => s.key));
+  const flight = async () => {
+    const list = await tracker.listSlices(team === null ? {} : { owningTeam: team });
+    return { list, taskList: await tracker.listTasksFor(list.slices.map((s) => s.key)) };
+  };
+  // The defects are read as the Team board reads them, and beside the slices, not after them.
+  const [{ list, taskList }, defects] = await Promise.all([
+    flight(),
+    readBoardDefects(tracker, team, options),
+  ]);
   const notes: TrackerProblem[] = [];
   // Source control being down costs this one reading, never the board.
   const merged = sourceControl ? await mergedWork(sourceControl, taskList.tasks, notes) : null;
@@ -124,8 +133,21 @@ export async function buildBoard(
       now: clock.now(),
       config: config.board,
       ...(merged ? { mismatches: findStatusMismatches({ tasks: taskList.tasks, merged }) } : {}),
+      // Counted and listed as the Team board counts and lists them: see `countAgainstLimits`.
+      ...(defects.read
+        ? {
+            defects: {
+              listed: defects.listed,
+              byStage: defects.byStage,
+              team,
+              teamsKnown: defects.teamsKnown,
+            },
+          }
+        : {}),
     }),
     // The walk of the board is in no order of priority, so a tracker with no rank is nothing to say here.
-    problems: splitRankProblems(uniqueProblems([...list.problems, ...taskList.problems, ...notes])).problems,
+    problems: splitRankProblems(
+      uniqueProblems([...list.problems, ...taskList.problems, ...defects.problems, ...notes]),
+    ).problems,
   };
 }

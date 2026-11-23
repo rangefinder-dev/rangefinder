@@ -49,7 +49,9 @@ export function unseen(column: BoardColumn, cards: readonly BoardCard[], view: C
     else if (!shownOnBoard(card, view.showBacklog)) inHiddenBacklog += here;
     else inSight += here;
   }
-  const count = column.count - inSight;
+  // The count takes in the defects at the stage. Those are drawn in rows of their own wherever the
+  // column is, so they are in sight and are not what this reports.
+  const count = column.count - column.defects - inSight;
   if (count <= 0) return null;
 
   // What no card accounts for: tasks past those listed when any slice has some, and otherwise work

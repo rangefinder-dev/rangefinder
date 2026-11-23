@@ -77,6 +77,12 @@ tracker:
   #     board: 12                          # the number in the board's address, after /boards/
   #     closed: 2                          # most recently closed sprints to keep: 0 to 10
   #     orJql: status changed after -30d   # optional: also show this, whatever its sprint
+  # Defects, in two rows above the slices on the Team board (docs/jira.md, "Defects"). Left out,
+  # defects are not read. Nothing in scope above narrows them: a defect with no sprint, label or
+  # epic is the one that must not vanish. A team sees its own and those with no team.
+  # defects:
+  #   issueType: Bug                       # not the slice or task type, nor a sub-task type
+  #   urgentPriorities: [Highest, High]    # Priority names that mean "fix first"; 0 to 10
   # One story per platform for the same work, told apart by a title prefix ("[iOS] Status polling",
   # "[And] - Status polling")? Show them as one slice whose tasks are the stories (docs/jira.md,
   # "Stories that are really tasks"). Jira is not changed; remove the setting to turn it off.

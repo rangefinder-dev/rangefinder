@@ -18,10 +18,38 @@ const withUpstream = () => {
   return {
     ...board,
     columns: [
-      { stage: 'backlog' as const, count: 1, limit: null, state: 'under' as const },
-      { stage: 'proposed' as const, count: 2, limit: null, state: 'under' as const },
-      { stage: 'being-sliced' as const, count: 0, limit: null, state: 'under' as const },
-      { stage: 'committed' as const, count: 1, limit: null, state: 'under' as const },
+      {
+        stage: 'backlog' as const,
+        count: 1,
+        defects: 0,
+        defectsNotCounted: 0,
+        limit: null,
+        state: 'under' as const,
+      },
+      {
+        stage: 'proposed' as const,
+        count: 2,
+        defects: 0,
+        defectsNotCounted: 0,
+        limit: null,
+        state: 'under' as const,
+      },
+      {
+        stage: 'being-sliced' as const,
+        count: 0,
+        defects: 0,
+        defectsNotCounted: 0,
+        limit: null,
+        state: 'under' as const,
+      },
+      {
+        stage: 'committed' as const,
+        count: 1,
+        defects: 0,
+        defectsNotCounted: 0,
+        limit: null,
+        state: 'under' as const,
+      },
       ...board.columns.filter((column) => column.stage !== 'backlog'),
     ],
     cards: [
@@ -141,7 +169,14 @@ describe('the Team board and the upstream stages', () => {
 
   it('the one Backlog column counts what the server counted at every stage before ready, with no limit', () => {
     const columns = teamColumns(withUpstream().columns, true);
-    expect(columns[0]).toEqual({ stage: 'backlog', count: 4, limit: null, state: 'under' });
+    expect(columns[0]).toEqual({
+      stage: 'backlog',
+      count: 4,
+      defects: 0,
+      defectsNotCounted: 0,
+      limit: null,
+      state: 'under',
+    });
     expect(columns.map((column) => column.stage)).not.toContain('committed');
     expect(teamColumns(withUpstream().columns, false).map((column) => column.stage)).not.toContain('backlog');
   });

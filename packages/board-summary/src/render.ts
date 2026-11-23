@@ -93,9 +93,12 @@ export function renderBoardSummary(summary: BoardSummary, options: RenderBoardSu
   return lines.join('\n');
 }
 
-function named(slice: { key: string; title: string }): string {
-  const title = safeText(slice.title, MAX_TITLE);
-  return title ? `${safeText(slice.key, MAX_KEY)} ${title}` : safeText(slice.key, MAX_KEY);
+function named(work: { key: string; title: string; defect?: { urgent: boolean } | undefined }): string {
+  const title = safeText(work.title, MAX_TITLE);
+  // A defect says that it is one, and when it is to be fixed first: its key alone does not.
+  const kind = work.defect ? (work.defect.urgent ? 'Urgent defect ' : 'Defect ') : '';
+  const key = `${kind}${safeText(work.key, MAX_KEY)}`;
+  return title ? `${key} ${title}` : key;
 }
 
 /** What is in the way, and of what: the slice itself, or one of its tasks by key. */

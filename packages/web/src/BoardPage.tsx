@@ -7,12 +7,16 @@ import { remembered } from './cache';
 import { LinkedText } from './LinkedText';
 import { LoadError, Loading, Problems, TableRegion, useLoad, usePageTitle } from './load';
 import { stageLabel } from './stage-label';
+import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
 
 /**
  * The server's board summary. Declared here, not imported, because the package that computes it is
  * server-side code; the shape is checked on arrival like every other response.
  */
+/** On an entry that is a defect and not a slice: it has no page here, only its ticket in the tracker. */
+const DefectMarkSchema = z.object({ urgent: z.boolean(), url: z.string().nullable() }).optional();
+
 const BoardResponseSchema = z.object({
   summary: z.object({
     asOf: z.string(),
@@ -22,12 +26,21 @@ const BoardResponseSchema = z.object({
       z.object({
         stage: StageSchema,
         count: z.number(),
+        /** How many of the count are defects, and how many defects at the stage are not in it. */
+        defects: z.number().optional(),
+        defectsNotCounted: z.number().optional(),
         limit: z.number().nullable(),
         state: z.enum(['under', 'at', 'over']),
       }),
     ),
     stuck: z.array(
-      z.object({ key: z.string(), title: z.string(), stage: StageSchema, daysSinceUpdate: z.number() }),
+      z.object({
+        key: z.string(),
+        title: z.string(),
+        stage: StageSchema,
+        daysSinceUpdate: z.number(),
+        defect: DefectMarkSchema,
+      }),
     ),
     nearlyDone: z.array(
       z.object({
@@ -45,6 +58,7 @@ const BoardResponseSchema = z.object({
           stage: StageSchema,
           blockers: z.array(z.object({ on: z.string(), key: z.string().nullable(), title: z.string() })),
           blockersMore: z.number().default(0),
+          defect: DefectMarkSchema,
         }),
       )
       .default([]),
@@ -94,11 +108,45 @@ async function readBoard(teamQuery: string): Promise<BoardResponse> {
 
 /** The count against the limit, in words: the state is never carried by colour alone. */
 function columnText(column: Column): string {
+  return `${countText(column)}${defectsText(column)}`;
+}
+
+function countText(column: Column): string {
   if (column.limit === null) return `${column.count}, no limit`;
   const base = `${column.count} of ${column.limit}`;
   if (column.state === 'over') return `${base}, over the limit`;
   if (column.state === 'at') return `${base}, at the limit`;
   return base;
+}
+
+/** What the count holds of defects and what it leaves out, as the Team board's headings say it. */
+function defectsText(column: Column): string {
+  const counted = column.defects ?? 0;
+  const not = column.defectsNotCounted ?? 0;
+  if (counted === 0 && not === 0) return '';
+  if (counted === 0) return ` (${not} ${not === 1 ? 'defect' : 'defects'} with no team, not counted)`;
+  const defects = `${counted} ${counted === 1 ? 'defect' : 'defects'}`;
+  return not === 0 ? ` (${defects})` : ` (${defects}; ${not} with no team, not counted)`;
+}
+
+/**
+ * The key of a slice or of a defect. A slice has a page here; a defect has only its ticket in the
+ * tracker, and says that it is a defect, and an urgent one, in words.
+ */
+function WorkKey({
+  work,
+}: {
+  work: { key: string; defect?: { urgent: boolean; url: string | null } | undefined };
+}) {
+  if (!work.defect) return <Link to={`/slices/${encodeURIComponent(work.key)}`}>{work.key}</Link>;
+  return (
+    <>
+      {work.defect.urgent ? 'Urgent defect ' : 'Defect '}
+      <TrackerLink url={work.defect.url} name={`Open ${work.key}`}>
+        {work.key}
+      </TrackerLink>
+    </>
+  );
 }
 
 const days = (n: number) => (n === 1 ? '1 day' : `${n} days`);
@@ -140,8 +188,7 @@ function Board({ summary, problems, level }: BoardResponse & { level: Level }) {
           <ul className="plain-list">
             {summary.blocked.map((slice) => (
               <li key={slice.key}>
-                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>{' '}
-                <LinkedText text={slice.title} />{' '}
+                <WorkKey work={slice} /> <LinkedText text={slice.title} />{' '}
                 <span className="muted">({stageLabel(slice.stage).toLowerCase()})</span>
                 <ul>
                   {slice.blockers.map((blocker) => (
@@ -156,7 +203,12 @@ function Board({ summary, problems, level }: BoardResponse & { level: Level }) {
               </li>
             ))}
           </ul>
-          {summary.blockedMore > 0 && <p className="muted">And {summary.blockedMore} more blocked slices.</p>}
+          {summary.blockedMore > 0 && (
+            <p className="muted">
+              And {summary.blockedMore} more blocked{' '}
+              {summary.blocked.some((work) => work.defect) ? 'slices or defects' : 'slices'}.
+            </p>
+          )}
         </section>
       )}
 
@@ -187,7 +239,12 @@ function Board({ summary, problems, level }: BoardResponse & { level: Level }) {
             </tbody>
           </table>
         </TableRegion>
-        <p className="muted">Counting {unit}.</p>
+        <p className="muted">
+          Counting {unit}
+          {summary.columns.some((column) => (column.defects ?? 0) > 0) &&
+            ', and each defect once at its stage'}
+          .
+        </p>
       </section>
 
       <section>
@@ -218,8 +275,7 @@ function Board({ summary, problems, level }: BoardResponse & { level: Level }) {
           <ul className="plain-list">
             {summary.stuck.map((slice) => (
               <li key={slice.key}>
-                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>{' '}
-                <LinkedText text={slice.title} />{' '}
+                <WorkKey work={slice} /> <LinkedText text={slice.title} />{' '}
                 <span className="muted">
                   ({stageLabel(slice.stage).toLowerCase()}, {days(slice.daysSinceUpdate)})
                 </span>

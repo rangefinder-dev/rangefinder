@@ -114,12 +114,16 @@
   min-width: 0;
 }
 
-/* The count always sits under the column's name, so every heading is the same height. */
+/*
+ * The count always sits under the column's name. The headings of a row are stretched to one height,
+ * so their bottom rules line up; each starts from the top, so the names stand on one line whichever
+ * count wraps, and the room a shorter one has to spare is above its rule, not above its name.
+ */
 .board-column-head {
   display: flex;
   flex-direction: column;
   flex-wrap: nowrap;
-  justify-content: flex-end;
+  justify-content: flex-start;
   align-items: flex-start;
   min-width: 0;
   max-width: 100%;
@@ -262,6 +266,27 @@
 .board-lane-summary {
   font-size: 12px;
   color: var(--muted, #586172);
+}
+
+/* What a row or a column counts and the page does not draw: not muted, since it is the thing to notice. */
+.board-not-shown {
+  color: var(--warn, #7a4a00);
+  font-weight: 600;
+}
+
+p.board-not-shown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0 0 var(--gap, 8px);
+  font-size: 12px;
+}
+
+/* The same setting as the tick box in the controls, in type that sits with a row's heading. */
+.board-show-backlog {
+  padding: 0 8px;
+  font-size: 12px;
 }
 
 .board-lane-cells {
@@ -716,4 +741,28 @@
     padding: 10px 12px 6px;
     background: var(--surface, #ffffff);
   }
+}
+
+/* --- the Team board: rows of defects, above every slice --- */
+
+/*
+ * A defect is marked by a rule down its edge, in the rows and in the columns alike, so it is told
+ * from a task at a glance. The row's name and the words on the card say what it is: the rule and
+ * its colour say nothing on their own.
+ */
+.board-defect {
+  border-left: 3px solid var(--muted, #586172);
+}
+
+.board-defect[data-urgent="true"] {
+  border-left-color: var(--warn, #7a4a00);
+}
+
+.board-defect-lane {
+  border-left: 3px solid var(--muted, #586172);
+}
+
+.board-defect-group {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border, #dde1e7);
 }

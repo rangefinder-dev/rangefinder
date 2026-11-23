@@ -1,6 +1,7 @@
 import type {
   BoardCard,
   BoardColumnsResponse,
+  BoardDefect,
   BoardTask,
   ReleaseResponse,
   ReleaseSlice,
@@ -32,19 +33,36 @@ export function boardTask(key: string, stage: Stage, over: Partial<BoardTask> = 
   return { key, title: `Task ${key}`, stage, repo: null, url: null, blockers: [], blockerCount: 0, ...over };
 }
 
+export function defect(key: string, stage: Stage, over: Partial<BoardDefect> = {}): BoardDefect {
+  return {
+    key,
+    title: `Defect ${key}`,
+    stage,
+    url: null,
+    priority: 'Medium',
+    urgent: false,
+    owningTeam: 'claims',
+    featureKey: null,
+    blockers: [],
+    blockerCount: 0,
+    staleDays: null,
+    ...over,
+  };
+}
+
 /** A board with something in every state the page has words for. */
 export const boardColumns = (): BoardColumnsResponse => ({
   asOf: '2026-11-23T00:00:00.000Z',
   countBy: 'task',
   staleAfterDays: 3,
   columns: [
-    { stage: 'backlog', count: 0, limit: null, state: 'under' },
-    { stage: 'ready', count: 2, limit: 6, state: 'under' },
-    { stage: 'in-build', count: 5, limit: 4, state: 'over' },
-    { stage: 'in-review', count: 1, limit: null, state: 'under' },
-    { stage: 'handover', count: 0, limit: null, state: 'under' },
-    { stage: 'in-testing', count: 3, limit: 3, state: 'at' },
-    { stage: 'ready-for-release', count: 2, limit: null, state: 'under' },
+    { stage: 'backlog', count: 0, defects: 0, defectsNotCounted: 0, limit: null, state: 'under' },
+    { stage: 'ready', count: 2, defects: 0, defectsNotCounted: 0, limit: 6, state: 'under' },
+    { stage: 'in-build', count: 5, defects: 0, defectsNotCounted: 0, limit: 4, state: 'over' },
+    { stage: 'in-review', count: 1, defects: 0, defectsNotCounted: 0, limit: null, state: 'under' },
+    { stage: 'handover', count: 0, defects: 0, defectsNotCounted: 0, limit: null, state: 'under' },
+    { stage: 'in-testing', count: 3, defects: 0, defectsNotCounted: 0, limit: 3, state: 'at' },
+    { stage: 'ready-for-release', count: 2, defects: 0, defectsNotCounted: 0, limit: null, state: 'under' },
   ],
   cards: [
     card('OPS-7', 'backlog', { featureKey: null, feature: null, title: 'Look into the old export' }),
@@ -114,6 +132,9 @@ export const boardColumns = (): BoardColumnsResponse => ({
       tasks: [boardTask('CLAIM-41', 'ready-for-release'), boardTask('CLAIM-42', 'ready-for-release')],
     }),
   ],
+  defects: [],
+  defectsPastBoard: 0,
+  teamsKnown: true,
   problems: [],
 });
 

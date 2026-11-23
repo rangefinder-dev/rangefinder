@@ -11,8 +11,9 @@ Nothing here is done by Rangefinder. Change the workflow and fields in Jira, the
 | Feature     | Epic             | `tracker.issueTypes.feature` |
 | Slice       | Story            | `tracker.issueTypes.slice`   |
 | Task        | Sub-task         | `tracker.issueTypes.task`    |
+| Defect      | Bug              | `tracker.defects.issueType`  |
 
-A slice is something a user can use when it is released. A task is one change in one repo. If the project has one story per platform for the same work (an iOS story and an Android story with the same title), keep the titles identical after a fixed prefix and Rangefinder can show them as one slice: see "Stories that are really tasks" in [jira.md](jira.md).
+A slice is something a user can use when it is released. A task is one change in one repo. A defect is something broken, raised as a ticket of its own: the Team board shows defects in two rows above the slices, once `tracker.defects` is set (without it they are not read). Raise a defect as the Bug type, not as a story; a bug raised as a sub-task of a story stays a task of that story. If the project has one story per platform for the same work (an iOS story and an Android story with the same title), keep the titles identical after a fixed prefix and Rangefinder can show them as one slice: see "Stories that are really tasks" in [jira.md](jira.md).
 
 ## Statuses
 
@@ -98,8 +99,9 @@ With a Proposed status, an existing "Backlog" status can stay mapped to `backlog
 | Flag              | Jira's "Flagged" field (the impediment flag).                                                                                  | `tracker.flaggedField` (the field's id)                          | Flags are ignored.                                                                                            |
 | Repo              | A label on each task naming its repo, such as `repo:org/name`.                                                                 | `tracker.repoLabelPrefix`                                        | Tasks are not tied to a repo: the Release board cannot group by repo, and reviews cannot be matched to tasks. |
 | Feature           | The story's parent epic.                                                                                                       | none                                                             | The slice shows under "No feature".                                                                           |
+| Priority          | Jira's Priority field on every defect. Decide which priority names mean "fix first".                                           | `tracker.defects.urgentPriorities` (default Highest, High)       | With no priority on a defect it is never urgent: it shows under "Other defects".                              |
 
-Rangefinder does not read Jira's Priority field. Order comes from Rank only.
+Rangefinder still takes order from Rank, not Priority. Priority is read on defects only, and only to decide which of the two defect rows a defect is in: the names in `tracker.defects.urgentPriorities` are urgent, whatever their letter case. Use the names your site shows in the Priority field; a site that has renamed them (P1, Blocker) lists its own.
 
 ## Sprints and boards
 
@@ -117,7 +119,7 @@ The account Rangefinder signs in as needs to browse the project and, for `tracke
 These are Jira's to do, not Rangefinder's. They keep the board honest with no one remembering:
 
 - When a release is marked released, move its tickets to the released status.
-- When a defect is created with no owning team, flag it so someone routes it the same day.
+- When a defect is created with no owning team, flag it so someone routes it the same day. Rangefinder shows such a defect on every team's board as "No team: needs routing" until it has one, whatever its sprint.
 - When a ticket enters a done status, set its resolution, so Jira's reports count it.
 
 ## Checking
@@ -128,6 +130,7 @@ Run `rangefinder check` after any change. Under the tracker it says:
 - every Jira status that is not mapped, with how many tickets it hides and the lines to paste into `statusMap`;
 - whether Rank was found, and from which field;
 - which sprints are in scope, when the scope is by sprints;
-- how many slices were read in flight and released lately.
+- how many slices were read in flight and released lately;
+- how many defects were read and how many are urgent, or that defects are not read because `tracker.defects` is not set.
 
 None of this has yet been run against a real Jira site: see "Not yet proved" in [jira.md](jira.md).

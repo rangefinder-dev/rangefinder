@@ -2,6 +2,7 @@ import {
   type BoardCard,
   type BoardColumn,
   type BoardColumnsResponse,
+  type BoardDefect,
   isNotStarted,
   STAGES,
   type Stage,
@@ -37,6 +38,16 @@ import {
 } from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { stageLabel } from './stage-label';
+import {
+  anyDefectHidden,
+  DefectGroups,
+  type DefectKind,
+  DefectLanes,
+  DefectsNotShown,
+  defectKinds,
+  defectOnBoard,
+  defectsIn,
+} from './TeamBoardDefects';
 import {
   laneHasCardIn,
   onTeamBoard,
@@ -100,9 +111,29 @@ function matches(card: BoardCard, needle: string): boolean {
   );
 }
 
+const are = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? ' is' : 's are'}`;
+
+/** Defects past ready for release are on no board at all, so where they are is said in words. */
+const pastBoardText = (count: number): string =>
+  `${are(count, 'defect')} past this board, with the release owner.`;
+
 /** One sentence under the heading: how much is in flight and whether a limit says to stop starting. */
-function lede(columns: readonly BoardColumn[], slices: number): string {
-  const inFlight = `${plural(slices, 'slice')} in flight.`;
+function lede(
+  columns: readonly BoardColumn[],
+  slices: number,
+  /** Every defect the board was given, backlog included, whether or not backlog is shown. */
+  defects: readonly BoardDefect[],
+  showBacklog: boolean,
+  pastBoard: number,
+): string {
+  // Defects first, as on the board: they are what is fixed before anything new is started.
+  const urgent = defects.filter((defect) => defect.urgent);
+  const said = defects.length === 0 ? [] : [`${plural(defects.length, 'defect')}, ${urgent.length} urgent.`];
+  // What is to be fixed first and has no column on the page is the defect most easily lost.
+  const hidden = showBacklog ? 0 : urgent.filter((defect) => defect.stage === 'backlog').length;
+  if (hidden > 0) said.push(`${are(hidden, 'urgent defect')} in backlog, not shown.`);
+  if (pastBoard > 0) said.push(pastBoardText(pastBoard));
+  const inFlight = [...said, `${plural(slices, 'slice')} in flight.`].join(' ');
   // Read from the right: the column nearest to done is the one to clear first.
   const over = [...columns].reverse().find((column) => column.state === 'over');
   if (over) {
@@ -112,6 +143,23 @@ function lede(columns: readonly BoardColumn[], slices: number): string {
   if (at)
     return `${inFlight} ${stageLabel(at.stage)} is at its limit: start nothing new there until it clears.`;
   return inFlight;
+}
+
+/**
+ * The defects below a column's heading, before the rest of what is there: "2 defects (1 with no
+ * team, not counted), 3 tasks". The server's count is of every defect at the stage; where that is
+ * more than the page was given it says listed and not listed, as it does for tasks.
+ */
+function defectsText(column: BoardColumn, listed: number, work: string): string {
+  const all = Math.max(listed, column.defects + column.defectsNotCounted);
+  if (all === 0) return work;
+  const count =
+    all > listed
+      ? `${plural(listed, 'defect')} listed, ${all - listed} not listed`
+      : plural(listed, 'defect');
+  // On one team's board a defect with no team is drawn here and is not in the count beside it.
+  const not = column.defectsNotCounted > 0 ? ` (${column.defectsNotCounted} with no team, not counted)` : '';
+  return `${count}${not}, ${work}`;
 }
 
 function Card({ card, inLane = false }: { card: BoardCard; inLane?: boolean }) {
@@ -179,12 +227,18 @@ function byFeature(cards: readonly BoardCard[]): FeatureGroup[] {
 function Column({
   shown,
   cards,
+  defects,
   countBy,
   grouped,
+  quiet,
 }: {
   shown: ShownColumn;
+  /** True when an empty column must not say "Nothing here": see `quietColumns`. */
+  quiet: boolean;
   /** The slices at this stage that the filter lets through. */
   cards: BoardCard[];
+  /** The rows of defects: those at this stage are the first cards in the column. */
+  defects: readonly DefectKind[];
   countBy: 'task' | 'slice';
   grouped: boolean;
 }) {
@@ -204,8 +258,9 @@ function Column({
       <ColumnHead shown={{ ...shown, fold }} countBy={countBy} headingId={headingId} />
       <div id={bodyId} className="board-column-body" hidden={folded}>
         {/* Folded, its cards are not rendered at all. */}
+        {!folded && <DefectGroups kinds={defects} stage={column.stage} />}
         {folded ? null : cards.length === 0 ? (
-          <p className="board-empty">Nothing here</p>
+          !quiet && defectsIn(defects, column.stage) === 0 && <p className="board-empty">Nothing here</p>
         ) : grouped ? (
           byFeature(cards).map((group) => (
             <div key={group.key} className="board-group">
@@ -300,33 +355,43 @@ function Lane({
 function Lanes({
   columns,
   shown,
+  defects,
   countBy,
   folded,
   onFold,
+  onShowBacklog,
 }: {
   columns: readonly ShownColumn[];
   shown: readonly BoardCard[];
+  /** The rows of defects, which come before every feature. */
+  defects: readonly DefectKind[];
   countBy: 'task' | 'slice';
   /** Whether the lane of this feature is folded away. */
   folded: (key: string) => boolean;
   onFold: (key: string, folded: boolean) => void;
+  onShowBacklog: () => void;
 }) {
   const groups = byFeature(shown);
   return (
     <LaneBoard columns={columns} countBy={countBy} min={210}>
-      {groups.length === 0 ? (
-        <p className="board-empty">Nothing here</p>
-      ) : (
-        groups.map((group) => (
-          <Lane
-            key={group.key}
-            group={group}
-            columns={columns}
-            folded={folded(group.key)}
-            onFold={(folded) => onFold(group.key, folded)}
-          />
-        ))
-      )}
+      <DefectLanes
+        kinds={defects}
+        columns={columns}
+        folded={folded}
+        onFold={onFold}
+        onShowBacklog={onShowBacklog}
+      />
+      {groups.length === 0
+        ? defects.length === 0 && <p className="board-empty">Nothing here</p>
+        : groups.map((group) => (
+            <Lane
+              key={group.key}
+              group={group}
+              columns={columns}
+              folded={folded(group.key)}
+              onFold={(folded) => onFold(group.key, folded)}
+            />
+          ))}
     </LaneBoard>
   );
 }
@@ -410,9 +475,19 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   useEffect(() => rememberView(view), [view]);
 
   const asTasks = view.cards === 'tasks';
+  // A defect sits in a column as a slice does: every stage before ready is the one Backlog column.
+  // Done once, here, so that nothing below compares a defect's stage with a column's and misses.
+  const boardDefects = board.defects.map((defect) => ({ ...defect, stage: sliceColumn(defect.stage) }));
   // The board's own stages by name. A slice anywhere else, past ready for release above all, is not here.
   const onBoard = board.cards.filter((card) => onTeamBoard(card, view.showBacklog));
   const needle = view.filter.trim().toLowerCase();
+  // The rows by kind of work that come before the slices, in both kinds of card.
+  const defectsOnBoard = boardDefects.filter((defect) => defectOnBoard(defect, view.showBacklog));
+  // Every defect the board was given, backlog included: what the rows and the opening line count.
+  const defectsGiven = boardDefects.filter((defect) => isBoardStage(defect.stage));
+  const defects = defectKinds(boardDefects, needle, view.showBacklog, board.teamsKnown);
+  const defectsMatching = defects.reduce((sum, kind) => sum + kind.defects.length + kind.hidden.length, 0);
+  const showBacklog = () => setView((current) => ({ ...current, showBacklog: true }));
   const { lanes, hiddenMatches } = asTasks
     ? taskLanes(onBoard, needle, view.showBacklog)
     : { lanes: [], hiddenMatches: 0 };
@@ -430,11 +505,14 @@ function Board({ board }: { board: BoardColumnsResponse }) {
     // Listed against not listed only where both are the same thing: tasks under a count of tasks.
     const unlisted = out !== null && (board.countBy === 'task') === asTasks ? out.count : 0;
     const slicesHere = plural(onBoard.filter((card) => sliceColumn(card.stage) === stage).length, 'slice');
-    const here = asTasks
+    const work = asTasks
       ? tasksHere(onBoard, stage, unlisted)
       : unlisted > 0
         ? `${slicesHere} listed, ${unlisted} not listed`
         : slicesHere;
+    // The defects below the heading are said first, as they are drawn first. Before any filter.
+    const defectsHere = defectsOnBoard.filter((defect) => defect.stage === stage).length;
+    const here = defectsText(column, defectsHere, work);
     const said = out === null ? { column, here } : { column, here, note: out.note };
     if (narrow) {
       // On a phone the columns stack, and each one folds.
@@ -466,16 +544,23 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   // Lanes need the width: on a phone the columns stack, with sub-headings inside each.
   const sliceLanes = !asTasks && view.groupByFeature && !narrow;
   const taskRows = asTasks && !narrow;
-  const laneKeys = taskRows
-    ? lanes.map((lane) => lane.card.key)
-    : sliceLanes
-      ? byFeature(shown).map((group) => group.key)
-      : [];
+  const laneKeys = [
+    // The rows of defects are lanes like the others: they fold one by one and with Collapse all.
+    ...(taskRows || sliceLanes ? defects.map((kind) => kind.key) : []),
+    ...(taskRows
+      ? lanes.map((lane) => lane.card.key)
+      : sliceLanes
+        ? byFeature(shown).map((group) => group.key)
+        : []),
+  ];
   const folding = taskRows ? 'collapsedSlices' : 'collapsedLanes';
   const setFolds = (folds: Folds) => setView((current) => ({ ...current, [folding]: folds }));
   const foldLane = (key: string, folded: boolean) =>
     setView((current) => ({ ...current, [folding]: withFold(current[folding], key, folded, laneKeys) }));
   const notesIn = asTasks && narrow ? notesColumns(lanes, columns) : new Map<string, Stage>();
+  // With no slice on the page and defects that have no column to be in, an empty column that said
+  // "Nothing here" would read as "no work": what is said above the columns is the whole truth.
+  const quietColumns = shown.length === 0 && anyDefectHidden(defects);
   const closeWalk = () => {
     setView((current) => ({ ...current, walkOpen: false }));
     // The panel, and the Close button in it, are about to go: the keyboard goes back to what opened it.
@@ -484,7 +569,9 @@ function Board({ board }: { board: BoardColumnsResponse }) {
 
   return (
     <>
-      <p className="board-lede">{lede(serverColumns, onBoard.length)}</p>
+      <p className="board-lede">
+        {lede(serverColumns, onBoard.length, defectsGiven, view.showBacklog, board.defectsPastBoard)}
+      </p>
       <Problems problems={board.problems} />
       <div className="board-controls">
         <span className="board-control">
@@ -557,6 +644,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         {needle !== '' && (
           <span className="board-control board-shown" role="status">
             Showing {shown.length} of {plural(onBoard.length, 'slice')}
+            {defectsGiven.length > 0 && ` · ${defectsMatching} of ${plural(defectsGiven.length, 'defect')}`}
             {/* A task that matches but has no column to sit in makes no empty lane: it is said here. */}
             {hiddenMatches > 0 &&
               ` · ${hiddenMatches} ${hiddenMatches === 1 ? 'match' : 'matches'} in backlog, not shown`}
@@ -569,23 +657,29 @@ function Board({ board }: { board: BoardColumnsResponse }) {
           onToggle={(walkOpen) => setView((current) => ({ ...current, walkOpen }))}
         />
       )}
+      {/* Rows say this in their own headings; where there are none it is said once, above the columns. */}
+      {!(taskRows || sliceLanes) && <DefectsNotShown kinds={defects} onShowBacklog={showBacklog} />}
       <div className="board-split">
         <ScrollRegion label="Board columns">
           {taskRows ? (
             <TaskLanes
               columns={columns}
               lanes={lanes}
+              defects={defects}
               countBy={board.countBy}
               folded={(key) => isLaneFolded(view.collapsedSlices, key)}
               onFold={foldLane}
+              onShowBacklog={showBacklog}
             />
           ) : sliceLanes ? (
             <Lanes
               columns={columns}
               shown={shown}
+              defects={defects}
               countBy={board.countBy}
               folded={(key) => isLaneFolded(view.collapsedLanes, key)}
               onFold={foldLane}
+              onShowBacklog={showBacklog}
             />
           ) : (
             <div
@@ -598,17 +692,21 @@ function Board({ board }: { board: BoardColumnsResponse }) {
                     key={column.column.stage}
                     shown={column}
                     lanes={lanes}
+                    defects={defects}
                     countBy={board.countBy}
                     showBacklog={view.showBacklog}
                     notesIn={notesIn}
+                    quiet={quietColumns}
                   />
                 ) : (
                   <Column
                     key={column.column.stage}
                     shown={column}
                     cards={shown.filter((card) => sliceColumn(card.stage) === column.column.stage)}
+                    defects={defects}
                     countBy={board.countBy}
                     grouped={view.groupByFeature}
+                    quiet={quietColumns}
                   />
                 ),
               )}
@@ -620,8 +718,12 @@ function Board({ board }: { board: BoardColumnsResponse }) {
       <p className="board-note">
         Read-only: a key opens the slice here, or its ticket in the tracker, and nothing on this page moves a
         ticket. Work past ready for release is the release owner's, and is not on this board. Limits count{' '}
-        {board.countBy}s. A slice is called not updated after {plural(board.staleAfterDays, 'day')} without a
-        change in the tracker.
+        {board.countBy}s
+        {board.columns.some((column) => column.defects > 0) && ', and each defect once at its stage'}.
+        {board.columns.some((column) => column.defectsNotCounted > 0) &&
+          ' A defect with no team is shown to every team and is not counted against one team’s limits.'}{' '}
+        A slice or a defect is called not updated after {plural(board.staleAfterDays, 'day')} without a change
+        in the tracker.
       </p>
     </>
   );
@@ -639,12 +741,18 @@ export function ColumnBoardPage() {
       {state.status === 'failed' && <BoardLoadError error={state.error} onRetry={retry} />}
       {state.status === 'loaded' &&
         // Only what could ever be on this board counts: work past ready for release is not in flight here.
-        (state.data.cards.some((card) => isBoardStage(card.stage)) ? (
+        // A defect is work in flight whether or not any slice is.
+        (state.data.cards.some((card) => isBoardStage(card.stage)) ||
+        state.data.defects.some((defect) => isBoardStage(defect.stage)) ? (
           <Board board={state.data} />
         ) : (
           <>
             <Problems problems={state.data.problems} />
             <p className="notice">No slices in flight</p>
+            {/* Nothing on this board is not the same as no defects: these are on no board at all. */}
+            {state.data.defectsPastBoard > 0 && (
+              <p className="board-lede">{pastBoardText(state.data.defectsPastBoard)}</p>
+            )}
             <p className="board-note">
               <Link to="/walk">Walk the board: the morning summary</Link>
             </p>

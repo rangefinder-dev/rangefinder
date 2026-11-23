@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import type { InMemoryTracker } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
-import { NotifierCardSchema, type NotifierMessage } from '@rangefinder-dev/ports';
+import { NotifierCardSchema, type NotifierMessage, PortUnavailableError } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
 import { buildBoard } from './board.js';
 import { boardMessage, nextRun, startSchedule } from './schedule.js';
@@ -238,7 +238,63 @@ describe('the message that is posted', () => {
     expect(withUrl.card?.link).toEqual({ text: 'Open the summary', url: 'https://rangefinder.example/walk' });
     const urls = withUrl.card?.sections.flatMap((s) => s.items).map((i) => i.url) ?? [];
     expect(urls.length).toBeGreaterThan(0);
-    expect(urls.every((u) => u?.startsWith('https://rangefinder.example/slices/'))).toBe(true);
+    // The sample's defects have no address in the tracker, and a defect has no page here: no link.
+    const items = withUrl.card?.sections.flatMap((s) => s.items) ?? [];
+    for (const item of items) {
+      if (/^(Urgent defect|Defect) /.test(item.text)) expect(item.url).toBeUndefined();
+      else expect(item.url?.startsWith('https://rangefinder.example/slices/')).toBe(true);
+    }
+  });
+
+  test('says which lines are defects, links a defect to its own ticket, and says what a column’s count holds', async () => {
+    const deps = compose(loadConfig(DEMO));
+    const board = await buildBoard(deps, null);
+    const stale = board.summary.stuck[0];
+    if (!stale) throw new Error('the sample has something stale');
+    board.summary.stuck = [
+      {
+        ...stale,
+        key: 'CLAIM-70',
+        title: 'Upload fails',
+        defect: { urgent: true, url: 'https://tracker.example/browse/CLAIM-70' },
+      },
+      { ...stale, key: 'CLAIM-71', title: 'Wrong date', defect: { urgent: false, url: null } },
+    ];
+    board.summary.columns = board.summary.columns.map((column) =>
+      column.stage === 'in-build' ? { ...column, count: 5, defects: 2, defectsNotCounted: 1 } : column,
+    );
+    const card = boardMessage(board, {
+      server: { ...deps.config.server, publicUrl: 'https://rangefinder.example' },
+    }).card;
+    const lines = card?.sections.flatMap((s) => s.items) ?? [];
+    expect(lines.find((i) => i.text.startsWith('Urgent defect CLAIM-70 Upload fails'))?.url).toBe(
+      'https://tracker.example/browse/CLAIM-70',
+    );
+    expect(lines.find((i) => i.text.startsWith('Defect CLAIM-71 Wrong date'))?.url).toBeUndefined();
+    expect(card?.facts.find((f) => f.label === 'In build')?.value).toMatch(
+      /^5 of 4.* \(2 of them defects, 1 with no team not counted\)$/,
+    );
+  });
+
+  test('a scheduled summary whose defects cannot be read is still sent, and the log says so without the cause', async () => {
+    const w = world('2026-11-22T20:00:00Z');
+    const real = w.deps.tracker;
+    w.deps.tracker = {
+      listSlices: (query) => real.listSlices(query),
+      getSlice: (key) => real.getSlice(key),
+      getFeature: (key) => real.getFeature(key),
+      listTasks: (key) => real.listTasks(key),
+      listTasksFor: (keys) => real.listTasksFor(keys),
+      getNote: (key, marker) => real.getNote(key, marker),
+      listDefects: async () => {
+        throw new PortUnavailableError('tracker', new Error('Jira answered 400: secret detail'));
+      },
+    };
+    startSchedule(w.deps, w.options);
+    await w.advanceTo('2026-11-22T21:46:00Z');
+    expect(w.sent).toHaveLength(1);
+    expect(w.logged.join('\n')).toMatch(/the defects could not be read/);
+    expect(w.logged.join('\n')).not.toMatch(/secret detail|Jira answered/);
   });
 });
 

@@ -1,9 +1,11 @@
-import { type Feature, makeExample, type Slice, type Task } from '@rangefinder-dev/core';
+import { type Defect, type Feature, makeExample, type Slice, type Task } from '@rangefinder-dev/core';
 
 export interface TrackerSeed {
   features: Feature[];
   slices: Slice[];
   tasks: Task[];
+  /** Absent, the tracker has no defects. */
+  defects?: Defect[];
 }
 
 /**
@@ -27,9 +29,9 @@ export function sampleData(today?: Date): TrackerSeed {
   const seed = writtenSample();
   const moved = today === undefined ? Number.NaN : today.getTime() - SAMPLE_TODAY;
   if (Number.isNaN(moved) || moved === 0) return seed;
-  for (const slice of seed.slices) {
-    if (slice.updatedAt !== null) {
-      slice.updatedAt = new Date(Date.parse(slice.updatedAt) + moved).toISOString();
+  for (const dated of [...seed.slices, ...(seed.defects ?? [])]) {
+    if (dated.updatedAt !== null) {
+      dated.updatedAt = new Date(Date.parse(dated.updatedAt) + moved).toISOString();
     }
   }
   return seed;
@@ -591,5 +593,46 @@ function writtenSample(): TrackerSeed {
     },
   ];
 
-  return { features, slices, tasks };
+  // The Team board's rows by kind of work: one to fix first, one that can wait its turn, and one
+  // raised in release testing with no team, which is the defect that must not vanish.
+  const defects: Defect[] = [
+    {
+      key: 'CLAIM-70',
+      title: 'Receipt photo upload fails on a slow connection',
+      stage: 'in-build',
+      url: null,
+      priority: 'Highest',
+      urgent: true,
+      owningTeam: 'claims',
+      updatedAt: '2026-11-22T04:20:00.000Z',
+      blockers: [],
+      featureKey: 'CLAIM',
+    },
+    {
+      key: 'CLAIM-71',
+      title: 'Claim status shows the wrong date after midnight',
+      stage: 'ready',
+      url: null,
+      priority: 'Medium',
+      urgent: false,
+      owningTeam: null,
+      updatedAt: '2026-11-21T01:00:00.000Z',
+      blockers: [],
+      featureKey: null,
+    },
+    {
+      key: 'QUOTE-70',
+      title: 'Quote total is rounded down, not to the nearest cent',
+      stage: 'ready',
+      url: null,
+      priority: 'Low',
+      urgent: false,
+      owningTeam: 'sales',
+      updatedAt: '2026-11-17T23:30:00.000Z',
+      blockers: [{ key: 'LEGAL-4', title: 'Agree the wording of the discount terms', url: null }],
+      featureKey: 'QUOTE',
+    },
+  ];
+
+  return { features, slices, tasks, defects };
 }

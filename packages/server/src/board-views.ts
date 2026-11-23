@@ -4,10 +4,14 @@ import {
   type BoardCard,
   type BoardColumn,
   type BoardColumnsResponse,
+  type BoardDefect,
   type BoardTask,
+  countAgainstLimits,
+  type Defect,
   isNotStarted,
   isReleased,
   isTeamDone,
+  MAX_BOARD_DEFECTS,
   MAX_BOARD_TASKS,
   MAX_CARD_BLOCKERS,
   MAX_CARD_TASKS,
@@ -18,7 +22,8 @@ import {
   stageIndex,
   type Task,
 } from '@rangefinder-dev/core';
-import { compareSliceKeys, type FlightData, readFlight } from './slices.js';
+import { type ReadDefectsOptions, readBoardDefects } from './defects.js';
+import { compareSliceKeys, type FlightData, readFlight, uniqueProblems } from './slices.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Work before ready has not started, and the rest is done for the team: nothing there can be stuck. */
@@ -81,7 +86,11 @@ function tasksOf(tasks: readonly Task[], room: number): { tasks: BoardTask[]; ta
  * Whole days since the last recorded change, rounded down, when that is the threshold or more: the
  * same rule the morning summary uses for "stuck", so the two never disagree about one slice.
  */
-export function staleDays(slice: Slice, nowMs: number, staleAfterDays: number): number | null {
+export function staleDays(
+  slice: Pick<Slice, 'stage' | 'updatedAt'>,
+  nowMs: number,
+  staleAfterDays: number,
+): number | null {
   if (neverStuck(slice.stage) || slice.updatedAt === null) return null;
   const updatedMs = Date.parse(slice.updatedAt);
   // A time that cannot be read is not evidence of anything.
@@ -93,6 +102,11 @@ export function staleDays(slice: Slice, nowMs: number, staleAfterDays: number): 
 export const featureOf = (slice: Slice, flight: FlightData) =>
   (slice.featureKey && flight.featureByKey.get(slice.featureKey)) || null;
 
+const updatedMs = (defect: Defect): number => {
+  const at = defect.updatedAt === null ? Number.NaN : Date.parse(defect.updatedAt);
+  return Number.isNaN(at) ? 0 : at;
+};
+
 /**
  * The board to look across, for one team or for all when `team` is null. Read-only: it shows where
  * the work is and what is in its way, and moves nothing. As large as the tracker's own limits allow.
@@ -100,21 +114,30 @@ export const featureOf = (slice: Slice, flight: FlightData) =>
 export async function buildBoardColumns(
   { tracker, config, clock }: Pick<Deps, 'tracker' | 'config' | 'clock'>,
   team: string | null,
+  options: ReadDefectsOptions = {},
 ): Promise<BoardColumnsResponse> {
-  const flight = await readFlight({ tracker }, team);
+  // Side by side: the defects are one more search, and need not wait for the slices and their tasks.
+  const [flight, read] = await Promise.all([
+    readFlight({ tracker }, team),
+    readBoardDefects(tracker, team, options),
+  ]);
   const now = clock.now();
   const { limits, staleAfterDays, countBy } = config.board;
 
-  const counted: readonly { stage: Stage }[] = countBy === 'task' ? flight.tasks : flight.slices;
-  const counts = new Map<Stage, number>();
-  for (const item of counted) counts.set(item.stage, (counts.get(item.stage) ?? 0) + 1);
+  // What a limit is held against is decided in one place, which the morning summary asks too.
+  const countAt = countAgainstLimits({
+    countBy,
+    tasks: flight.tasks,
+    slices: flight.slices,
+    defects: { byStage: read.byStage, team, teamsKnown: read.teamsKnown },
+  });
   const columns: BoardColumn[] = COLUMN_STAGES.map((stage) => {
-    const count = counts.get(stage) ?? 0;
+    const { count, defects, defectsNotCounted } = countAt(stage);
     // Only the columns a team works in can be limited; work that has not started, "ready for
     // release" and "in release testing" never are.
     const limit = (limits as Partial<Record<Stage, number | null>>)[stage] ?? null;
     const state = limit === null || count < limit ? 'under' : count === limit ? 'at' : 'over';
-    return { stage, count, limit, state };
+    return { stage, count, defects, defectsNotCounted, limit, state };
   });
 
   // The whole answer is bounded, not only each card: the slices nearest to done list their tasks
@@ -148,7 +171,40 @@ export async function buildBoardColumns(
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));
 
-  const problems = [...flight.problems];
+  // Urgent first, so that a cut never loses what is to be fixed first; then the latest touched.
+  const ordered = [...read.listed].sort(
+    (a, b) =>
+      Number(b.urgent) - Number(a.urgent) || updatedMs(b) - updatedMs(a) || compareSliceKeys(a.key, b.key),
+  );
+  const defects: BoardDefect[] = ordered.slice(0, MAX_BOARD_DEFECTS).map((defect) => {
+    const blockers = defect.blockers ?? [];
+    return {
+      key: defect.key,
+      title: defect.title,
+      stage: defect.stage,
+      url: defect.url,
+      priority: defect.priority,
+      urgent: defect.urgent,
+      owningTeam: defect.owningTeam,
+      featureKey: defect.featureKey,
+      blockers: blockers
+        .slice(0, MAX_CARD_BLOCKERS)
+        .map((blocker) => ({ on: defect.key, key: blocker.key, title: blocker.title })),
+      blockerCount: blockers.length,
+      staleDays: staleDays(defect, now.getTime(), staleAfterDays),
+    };
+  });
+
+  const problems = uniqueProblems([...flight.problems, ...read.problems]);
+  if (ordered.length > defects.length) {
+    const more = ordered.length - defects.length;
+    problems.push({
+      code: 'too_many_defects',
+      cut: 'listed',
+      count: more,
+      message: `Only ${MAX_BOARD_DEFECTS} of the ${ordered.length.toLocaleString('en')} defects are listed on the board, urgent ones first and then the most recently updated: the other ${more.toLocaleString('en')} ${more === 1 ? 'is' : 'are'} counted but not listed.`,
+    });
+  }
   if (leftOut.tasks > 0) {
     const count = (n: number, noun: string) => `${n.toLocaleString('en')} ${noun}${n === 1 ? '' : 's'}`;
     problems.push({
@@ -157,5 +213,15 @@ export async function buildBoardColumns(
     });
   }
 
-  return { asOf: now.toISOString(), countBy, staleAfterDays, columns, cards, problems };
+  return {
+    asOf: now.toISOString(),
+    countBy,
+    staleAfterDays,
+    columns,
+    cards,
+    defects,
+    defectsPastBoard: read.pastBoard,
+    teamsKnown: read.teamsKnown,
+    problems,
+  };
 }

@@ -45,13 +45,27 @@ export function teamColumns(columns: readonly BoardColumn[], showBacklog: boolea
     // One Backlog column for every stage before ready: what the server counted at each, together.
     // None of them has a limit.
     if (stage === 'backlog') {
-      const count = columns
-        .filter((column) => isNotStarted(column.stage))
-        .reduce((sum, column) => sum + column.count, 0);
-      return { stage, count, limit: null, state: 'under' };
+      const early = columns.filter((column) => isNotStarted(column.stage));
+      const sum = (pick: (column: BoardColumn) => number) =>
+        early.reduce((total, column) => total + pick(column), 0);
+      return {
+        stage,
+        count: sum((column) => column.count),
+        defects: sum((column) => column.defects),
+        defectsNotCounted: sum((column) => column.defectsNotCounted),
+        limit: null,
+        state: 'under',
+      };
     }
     return (
-      columns.find((column) => column.stage === stage) ?? { stage, count: 0, limit: null, state: 'under' }
+      columns.find((column) => column.stage === stage) ?? {
+        stage,
+        count: 0,
+        defects: 0,
+        defectsNotCounted: 0,
+        limit: null,
+        state: 'under',
+      }
     );
   });
 }
@@ -74,7 +88,11 @@ export function countText(column: BoardColumn, here: string, countBy: 'task' | '
   // Always what is below it. The limit may count something else, so it is said beside that, never
   // in its place, and it is the server's count: the filter and the view do not change it.
   if (column.limit === null) return here;
-  const against = `${column.count} of ${plural(column.limit, countBy)}`;
+  // The count takes in every defect at the stage, so where there are any the words say so: "5 of 4
+  // tasks" would not be true of four tasks and a defect.
+  const counted =
+    column.defects > 0 ? `${plural(column.limit, countBy)} and defects` : plural(column.limit, countBy);
+  const against = `${column.count} of ${counted}`;
   if (column.state === 'over') return `${here} · ${against}, over limit`;
   if (column.state === 'at') return `${here} · ${against}, at limit`;
   return `${here} · ${against}`;

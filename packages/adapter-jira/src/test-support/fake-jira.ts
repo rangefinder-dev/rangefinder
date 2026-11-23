@@ -166,6 +166,8 @@ export function singleProjectSeed(seed: TrackerSeed, project = 'CLAIM'): Tracker
   for (const [i, f] of seed.features.entries()) renamed.set(f.key, `${project}-${101 + i}`);
   for (const s of seed.slices) move(s.key);
   for (const t of seed.tasks) move(t.key);
+  // After everything else, so that no slice or task changes its number for a defect being there.
+  for (const d of seed.defects ?? []) move(d.key);
   const to = (key: string) => renamed.get(key) ?? key;
   // A blocker inside the seed moves with it; one in another project keeps its key.
   const moved = <T extends { key: string | null }>(blockers: readonly T[]): T[] =>
@@ -185,6 +187,16 @@ export function singleProjectSeed(seed: TrackerSeed, project = 'CLAIM'): Tracker
       sliceKey: to(t.sliceKey),
       blockers: moved(t.blockers),
     })),
+    ...(seed.defects
+      ? {
+          defects: seed.defects.map((d) => ({
+            ...d,
+            key: to(d.key),
+            featureKey: d.featureKey ? to(d.featureKey) : null,
+            blockers: moved(d.blockers),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -236,6 +248,23 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
         labels: t.repo ? ['backend', `repo:${t.repo}`] : [],
         updated: jiraTime('2026-11-20T00:00:00.000Z'),
         ...blockerFields(t.blockers),
+      },
+    });
+  }
+  for (const d of seed.defects ?? []) {
+    issues.push({
+      key: d.key,
+      fields: {
+        summary: d.title,
+        issuetype: { name: 'Bug', subtask: false },
+        status: { name: STAGE_TO_STATUS[d.stage] },
+        parent: d.featureKey ? { key: d.featureKey, fields: { issuetype: { name: 'Epic' } } } : undefined,
+        // Written from memory of Jira Cloud and not verified: the priority is an object with a name.
+        priority: d.priority ? { id: '2', name: d.priority } : null,
+        updated: d.updatedAt ? jiraTime(d.updatedAt) : undefined,
+        labels: [],
+        [TEAM_FIELD]: d.owningTeam ? { id: 'team-id', name: d.owningTeam } : null,
+        ...blockerFields(d.blockers),
       },
     });
   }

@@ -3,6 +3,7 @@ export * from './audit.js';
 export * from './audit-render.js';
 export * from './board.js';
 export * from './board-views.js';
+export * from './defects.js';
 export * from './gate-log.js';
 export * from './plan-page.js';
 export * from './review-run.js';

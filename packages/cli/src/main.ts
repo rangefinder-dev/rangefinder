@@ -181,7 +181,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (command === 'board') {
       if (rest.length > 0) return usage('board takes no arguments.');
       const deps = demoDeps();
-      const board = await buildBoard(deps, chooseTeam(deps.config, values.team));
+      const board = await buildBoard(deps, chooseTeam(deps.config, values.team), {
+        // At the terminal of whoever runs it, the cause is said: that is who can act on it.
+        logError: (error) =>
+          io.err(error instanceof PortUnavailableError ? describeUnavailable(error) : String(error)),
+      });
       const message = boardMessage(board, deps.config);
       const text = message.text;
       if (values.send) {

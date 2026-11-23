@@ -1,13 +1,19 @@
 import {
+  countAgainstLimits,
+  type Defect,
+  type DefectStageCount,
+  defectOnTeamBoard,
   isNotStarted,
   isReleased,
   isTeamDone,
+  LinkUrlSchema,
   type Slice,
   type Stage,
   StageSchema,
   sliceProgress,
   stageIndex,
   type Task,
+  tallyDefects,
 } from '@rangefinder-dev/core';
 import { z } from 'zod';
 import {
@@ -28,9 +34,29 @@ const NEARLY_DONE: readonly Stage[] = ['in-testing', 'handover', 'in-review'];
 /** Work before ready has not started, and the rest is done for the team: nothing there can be stuck. */
 const neverStuck = (stage: Stage): boolean => isNotStarted(stage) || isTeamDone(stage);
 
+/**
+ * On an entry of a list that is a defect and not a slice. Absent on a slice, so a summary of a board
+ * with no defects is what it always was.
+ */
+export const DefectMarkSchema = z.object({
+  /** Fix first. */
+  urgent: z.boolean(),
+  /** The defect's ticket in the tracker: a defect has no page of its own here. */
+  url: LinkUrlSchema.nullable(),
+});
+export type DefectMark = z.infer<typeof DefectMarkSchema>;
+
 export const ColumnSummarySchema = z.object({
   stage: BoardColumnSchema,
+  /** What the limit is held against: the tasks or slices at the stage and the defects counted there. */
   count: z.number().int().min(0),
+  /** How many of `count` are defects. Absent when none are. */
+  defects: z.number().int().min(1).optional(),
+  /**
+   * Defects at the stage that are not in `count`: those with no team, on one team's board. Absent
+   * when there are none.
+   */
+  defectsNotCounted: z.number().int().min(1).optional(),
   /** null when the column has no limit. */
   limit: z.number().int().min(1).nullable(),
   /** An unlimited column is always 'under'. */
@@ -44,6 +70,8 @@ export const StuckSliceSchema = z.object({
   title: z.string(),
   stage: StageSchema,
   daysSinceUpdate: z.number().int().min(0),
+  /** Present when this is a defect. */
+  defect: DefectMarkSchema.optional(),
 });
 export type StuckSlice = z.infer<typeof StuckSliceSchema>;
 
@@ -85,6 +113,8 @@ export const BlockedSliceSchema = z.object({
   blockers: z.array(BlockedBySchema).min(1).max(MAX_BLOCKERS_SHOWN),
   /** How many more blockers this slice has than are listed. */
   blockersMore: z.number().int().min(0).default(0),
+  /** Present when this is a defect. */
+  defect: DefectMarkSchema.optional(),
 });
 export type BlockedSlice = z.infer<typeof BlockedSliceSchema>;
 
@@ -115,7 +145,7 @@ export const BoardSummarySchema = z.object({
   staleAfterDays: z.number().int().min(1),
   /** In board order, left to right. */
   columns: z.array(ColumnSummarySchema),
-  /** Oldest first. */
+  /** Urgent defects first, then the oldest first. */
   stuck: z.array(StuckSliceSchema),
   /** Nearest to done first. */
   nearlyDone: z.array(NearlyDoneSliceSchema),
@@ -126,8 +156,9 @@ export const BoardSummarySchema = z.object({
   /** One sentence: the most useful thing to do first today. Safe to post as it stands. */
   headline: z.string(),
   /**
-   * Slices not yet released with something in the way, of their own or of one of their tasks.
-   * Most advanced stage first. Defaults to none, so a summary made before this existed still reads.
+   * Slices not yet released with something in the way, of their own or of one of their tasks, and
+   * the defects on the board with something in theirs. Urgent defects first, then the most advanced
+   * stage first. Defaults to none, so a summary made before this existed still reads.
    */
   blocked: z.array(BlockedSliceSchema).max(MAX_BLOCKED).default([]),
   /** How many more slices are blocked than are listed. */
@@ -151,6 +182,22 @@ export interface SummariseBoardInput {
    * Leave it out when it has not: the summary then says nothing about evidence at all.
    */
   mismatches?: readonly StatusMismatch[];
+  /**
+   * The defects on the team's board, from a tracker that reads them. Left out, or with none, the
+   * summary is exactly what it is without defects.
+   */
+  defects?: SummaryDefects;
+}
+
+export interface SummaryDefects {
+  /** The defects the board lists: what the lists of blocked and stale work are made from. */
+  listed: readonly Defect[];
+  /** Every defect by stage, when the list may not name them all. Left out, `listed` is every one. */
+  byStage?: readonly DefectStageCount[];
+  /** The team the board is for, or null for every team: it decides whether an unrouted defect counts. */
+  team: string | null;
+  /** False when the tracker cannot say who owns a defect. Left out, it can. */
+  teamsKnown?: boolean;
 }
 
 /**
@@ -165,37 +212,74 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
   const nowMs = input.now.getTime();
   if (Number.isNaN(nowMs)) throw new RangeError('now must be a valid date');
 
-  const counted: readonly { stage: Stage }[] = config.countBy === 'task' ? input.tasks : input.slices;
-  const counts = new Map<Stage, number>();
-  for (const item of counted) counts.set(item.stage, (counts.get(item.stage) ?? 0) + 1);
+  // Only what is on the team's board: a defect past ready for release is the release owner's.
+  const defects = (input.defects?.listed ?? []).filter((defect) => defectOnTeamBoard(defect.stage));
+  // The same rule the Team board counts by, asked of the same function: the two cannot disagree.
+  const countAt = countAgainstLimits({
+    countBy: config.countBy,
+    tasks: input.tasks,
+    slices: input.slices,
+    ...(input.defects
+      ? {
+          defects: {
+            byStage: input.defects.byStage ?? tallyDefects(defects).byStage,
+            team: input.defects.team,
+            teamsKnown: input.defects.teamsKnown ?? true,
+          },
+        }
+      : {}),
+  });
 
   const columns: ColumnSummary[] = BOARD_COLUMNS.map((stage) => {
-    const count = counts.get(stage) ?? 0;
+    const at = countAt(stage);
     const limit = config.limits[stage];
-    const state = limit === null || count < limit ? 'under' : count === limit ? 'at' : 'over';
-    return { stage, count, limit, state };
+    const state = limit === null || at.count < limit ? 'under' : at.count === limit ? 'at' : 'over';
+    return {
+      stage,
+      count: at.count,
+      // Said only where there are some, so that a board with no defects reads as it always did.
+      ...(at.defects > 0 ? { defects: at.defects } : {}),
+      ...(at.defectsNotCounted > 0 ? { defectsNotCounted: at.defectsNotCounted } : {}),
+      limit,
+      state,
+    };
   });
 
   const stuck: StuckSlice[] = [];
   const stuckSince = new Map<string, number>();
-  for (const slice of input.slices) {
-    if (neverStuck(slice.stage)) continue;
+  const urgentKeys = new Set<string>();
+  const consider = (work: Slice | Defect, mark: DefectMark | null): void => {
+    if (neverStuck(work.stage)) return;
     // "Updated" is the tracker's last-updated time. It is the best signal available today, and a
     // blunt one: any edit resets it (a comment, a label), so a slice can look fresh without moving.
-    const updatedMs = slice.updatedAt === null ? Number.NaN : Date.parse(slice.updatedAt);
+    const updatedMs = work.updatedAt === null ? Number.NaN : Date.parse(work.updatedAt);
     // A time we cannot read is not evidence of anything, so it is not reported as stuck.
-    if (Number.isNaN(updatedMs)) continue;
+    if (Number.isNaN(updatedMs)) return;
     // Whole days, rounded down: 2 days 23 hours is 2 days. A slice is stuck from the moment a full
     // `staleAfterDays` have passed, so with the default it appears at exactly 72 hours. A time in
     // the future (a clock disagreement) counts as no time at all.
     const days = Math.floor(Math.max(0, nowMs - updatedMs) / DAY_MS);
-    if (days < config.staleAfterDays) continue;
-    stuck.push({ key: slice.key, title: slice.title, stage: slice.stage, daysSinceUpdate: days });
-    stuckSince.set(slice.key, updatedMs);
-  }
-  // Oldest first by the exact time, then by key so the order never depends on the input order.
+    if (days < config.staleAfterDays) return;
+    stuck.push({
+      key: work.key,
+      title: work.title,
+      stage: work.stage,
+      daysSinceUpdate: days,
+      ...(mark ? { defect: mark } : {}),
+    });
+    stuckSince.set(work.key, updatedMs);
+    if (mark?.urgent) urgentKeys.add(work.key);
+  };
+  for (const slice of input.slices) consider(slice, null);
+  // A defect goes stale by the rule for a slice, as it does on the Team board.
+  for (const defect of defects) consider(defect, markOf(defect));
+  // What is to be fixed first comes first. Then the oldest by the exact time, then by key so the
+  // order never depends on the input order.
   stuck.sort(
-    (a, b) => (stuckSince.get(a.key) ?? 0) - (stuckSince.get(b.key) ?? 0) || compareKeys(a.key, b.key),
+    (a, b) =>
+      Number(urgentKeys.has(b.key)) - Number(urgentKeys.has(a.key)) ||
+      (stuckSince.get(a.key) ?? 0) - (stuckSince.get(b.key) ?? 0) ||
+      compareKeys(a.key, b.key),
   );
 
   const tasksBySlice = new Map<string, Task[]>();
@@ -246,7 +330,28 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
       blockersMore: total - blockers.length,
     });
   }
-  blockedAll.sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareKeys(a.key, b.key));
+  for (const defect of defects) {
+    const all = blockersOf(defect);
+    if (all.length === 0) continue;
+    const blockers = all
+      .slice(0, MAX_BLOCKERS_SHOWN)
+      .map((blocker) => ({ on: defect.key, key: blocker.key, title: blocker.title }));
+    blockedAll.push({
+      key: defect.key,
+      title: defect.title,
+      stage: defect.stage,
+      blockers,
+      blockersMore: all.length - blockers.length,
+      defect: markOf(defect),
+    });
+  }
+  // Urgent defects first, so that a cut of the list never loses one; then from the right of the board.
+  blockedAll.sort(
+    (a, b) =>
+      Number(b.defect?.urgent ?? false) - Number(a.defect?.urgent ?? false) ||
+      stageIndex(b.stage) - stageIndex(a.stage) ||
+      compareKeys(a.key, b.key),
+  );
   const blocked = blockedAll.slice(0, MAX_BLOCKED);
 
   // What the caller hands over is checked like anything else that crosses into this package.
@@ -259,8 +364,8 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
   const full = [...columns].reverse().filter((column) => column.state !== 'under');
   const startNothingNewReasons = full.map((column) =>
     column.state === 'over'
-      ? `${capital(stageLabel(column.stage))} is over its limit: ${plural(column.count, noun)} against a limit of ${column.limit}.`
-      : `${capital(stageLabel(column.stage))} is at its limit of ${plural(column.count, noun)}.`,
+      ? `${capital(stageLabel(column.stage))} is over its limit: ${countedText(column, noun)} against a limit of ${column.limit}.`
+      : `${capital(stageLabel(column.stage))} is at its limit of ${countedText(column, noun)}.`,
   );
 
   return {
@@ -326,7 +431,10 @@ export function findStatusMismatches(input: FindStatusMismatchesInput): StatusMi
 /**
  * The one thing to do first today. The first rule that applies wins:
  *
- * 1. A column is OVER its limit: clear the one nearest to done. The limit is how the board says no.
+ * 1. A column is OVER its limit: clear the one nearest to done. The limit is how the board says no,
+ *    and defects are counted in it.
+ * 1a. An urgent defect is blocked, or failing that has gone stale: it is what is fixed first, so it
+ *    is named before any slice, whatever is in the slice's way.
  * 2. Something is blocked: name the blocked slice nearest to done and the ticket in its way.
  *    This sits below the limit because an over-full column is the whole team's problem and a
  *    blocker is one slice's. It sits above "stuck" because it is the same trouble with the cause
@@ -353,11 +461,13 @@ function headline(
 ): string {
   const over = full.find((column) => column.state === 'over');
   if (over) {
-    return `${capital(stageLabel(over.stage))} is over its limit (${plural(over.count, noun)}, limit ${over.limit}): start nothing new and help clear it.`;
+    return `${capital(stageLabel(over.stage))} is over its limit (${countedText(over, noun)}, limit ${over.limit}): start nothing new and help clear it.`;
   }
+  // Both lists put urgent defects first, so the first of each is one when there is any.
+  const urgentStuck = stuck[0]?.defect?.urgent ? stuck[0] : undefined;
   const inTheWay = blocked[0];
-  if (inTheWay) {
-    const subject = `${safeText(inTheWay.key, MAX_KEY)} (${stageLabel(inTheWay.stage)}) is blocked`;
+  if (inTheWay && (inTheWay.defect?.urgent || !urgentStuck)) {
+    const subject = `${subjectOf(inTheWay)} (${stageLabel(inTheWay.stage)}) is blocked`;
     // A flag has no ticket to name, so the first blocker that has one is named.
     const ticket = inTheWay.blockers.find((blocker) => blocker.key !== null)?.key;
     if (!ticket) return `${subject}: find out what is in its way before starting anything new.`;
@@ -367,7 +477,7 @@ function headline(
   }
   const oldest = stuck[0];
   if (oldest) {
-    return `${safeText(oldest.key, MAX_KEY)} has not been updated in ${plural(oldest.daysSinceUpdate, 'day')} (${stageLabel(oldest.stage)}): find out what is holding it up.`;
+    return `${subjectOf(oldest)} has not been updated in ${plural(oldest.daysSinceUpdate, 'day')} (${stageLabel(oldest.stage)}): find out what is holding it up.`;
   }
   const nearest = nearlyDone[0];
   if (nearest) {
@@ -420,6 +530,16 @@ export function plural(count: number, noun: string): string {
  */
 const blockersOf = (work: { blockers?: readonly { key: string | null; title: string }[] }) =>
   Array.isArray(work.blockers) ? work.blockers : [];
+const markOf = (defect: Defect): DefectMark => ({ urgent: defect.urgent, url: defect.url ?? null });
+/** What was counted, in words that stay true when defects are among it: "5 tasks and defects". */
+const countedText = (column: ColumnSummary, noun: 'task' | 'slice'): string =>
+  (column.defects ?? 0) > 0 ? `${column.count} ${noun}s and defects` : plural(column.count, noun);
+/** A key as the subject of a sentence, saying when it is a defect and not a slice. */
+const subjectOf = (work: { key: string; defect?: DefectMark | undefined }): string => {
+  const key = safeText(work.key, MAX_KEY);
+  if (!work.defect) return key;
+  return work.defect.urgent ? `Urgent defect ${key}` : `Defect ${key}`;
+};
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 const remaining = (slice: NearlyDoneSlice): number => slice.progress.total - slice.progress.teamDone;
 /** Plain code-unit order: the same on every machine, whatever its locale. */
