@@ -1,3 +1,4 @@
+import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
 import {
   GitHubConfigError,
@@ -55,7 +56,7 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
     config,
     tracker,
     trackerWriter,
-    agent: config.agent.kind === 'command' ? new CommandAgent(config.agent, env) : null,
+    agent: makeAgent(config, env),
     sourceControl: makeSourceControl(config, env),
     notifier: makeNotifier(config, env),
     identity: makeIdentity(config),
@@ -109,6 +110,24 @@ function makeSourceControl(config: RangefinderConfig, env: Env): SourceControl |
         if (error instanceof GitHubConfigError) {
           throw new ConfigError(`${error.message} (sourceControl.${error.setting})`);
         }
+        throw error;
+      }
+  }
+}
+
+function makeAgent(config: RangefinderConfig, env: Env): AgentRuntime | null {
+  const agent = config.agent;
+  switch (agent.kind) {
+    case 'none':
+      return null;
+    case 'command':
+      return new CommandAgent(agent, env);
+    case 'api':
+      try {
+        return ApiAgent.fromEnv(agent, env);
+      } catch (error) {
+        // The adapter's message names the variable and never the key.
+        if (error instanceof ApiAgentConfigError) throw new ConfigError(`${error.message} (agent.apiKeyEnv)`);
         throw error;
       }
   }

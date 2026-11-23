@@ -1,9 +1,10 @@
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
-import { ConfigError, loadConfig } from './config.js';
+import { parse as parseYaml } from 'yaml';
+import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 
@@ -164,4 +165,47 @@ test('every example config in the repo is valid', () => {
   expect(files.length).toBeGreaterThanOrEqual(4);
   expect(files.every((f) => f.endsWith('.yaml'))).toBe(true);
   for (const file of files) expect(() => loadConfig(join(dir, file))).not.toThrow();
+});
+
+test('the agent is one of three kinds, and each refuses what it does not know', () => {
+  const base = loadConfig(DEMO);
+  const check = (agent: unknown) => RangefinderConfigSchema.safeParse({ ...base, agent });
+  expect(check({ kind: 'none' }).success).toBe(true);
+  expect(check({ kind: 'command', command: ['my-agent', '{prompt}'] }).success).toBe(true);
+  expect(check({ kind: 'command', preset: 'claude-code', model: 'some-model' }).success).toBe(true);
+  expect(check({ kind: 'command', preset: 'antigravity' }).success).toBe(true);
+  expect(check({ kind: 'api', provider: 'anthropic', model: 'm', apiKeyEnv: 'KEY' }).success).toBe(true);
+  expect(check({ kind: 'command' }).success).toBe(false);
+  expect(check({ kind: 'command', preset: 'claude-code', command: ['x'] }).success).toBe(false);
+  expect(check({ kind: 'api', provider: 'openai-compatible', model: 'm', apiKeyEnv: 'KEY' }).success).toBe(
+    false,
+  );
+  expect(
+    check({ kind: 'api', provider: 'anthropic', model: 'm', apiKeyEnv: 'KEY', apiKey: 'sk' }).success,
+  ).toBe(false);
+  expect(check({ kind: 'sdk' }).success).toBe(false);
+});
+
+test('the example agents config in the repo is valid', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.agents.yaml', import.meta.url)));
+  expect(c.agent).toMatchObject({ kind: 'command', preset: 'claude-code' });
+});
+
+test('every agent shown in the example agents config is valid when uncommented', () => {
+  const path = fileURLToPath(new URL('../../../config/example.agents.yaml', import.meta.url));
+  const text = readFileSync(path, 'utf8');
+  // Each alternative is a commented block starting "# agent:"; uncommented, it must parse.
+  const blocks = text.split(/^(?=# agent:$)/m).slice(1);
+  expect(blocks.length).toBeGreaterThanOrEqual(4);
+  const base = loadConfig(DEMO);
+  for (const block of blocks) {
+    const lines: string[] = [];
+    for (const line of block.split('\n')) {
+      if (!/^# ( |agent:$)/.test(line)) break;
+      lines.push(line.slice(2));
+    }
+    const { agent } = parseYaml(lines.join('\n')) as { agent: unknown };
+    const parsed = RangefinderConfigSchema.safeParse({ ...base, agent });
+    expect(parsed.success, lines.join('\n')).toBe(true);
+  }
 });

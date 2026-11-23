@@ -23,6 +23,9 @@
       "path": "../adapter-agent-command"
     },
     {
+      "path": "../adapter-agent-api"
+    },
+    {
       "path": "../adapter-identity-proxy"
     },
     {

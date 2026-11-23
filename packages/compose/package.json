@@ -10,6 +10,7 @@
     }
   },
   "dependencies": {
+    "@rangefinder-dev/adapter-agent-api": "workspace:*",
     "@rangefinder-dev/adapter-agent-command": "workspace:*",
     "@rangefinder-dev/adapter-github": "workspace:*",
     "@rangefinder-dev/adapter-identity-proxy": "workspace:*",

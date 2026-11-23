@@ -1,5 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { ApiAgent } from '@rangefinder-dev/adapter-agent-api';
+import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
 import { GitHubConfigSchema, GitHubSourceControl } from '@rangefinder-dev/adapter-github';
 import {
   TrustedProxyIdentity,
@@ -260,4 +262,34 @@ test('the default team must be a team name: not "*", and with no stray spaces', 
   expect(RangefinderConfigSchema.parse({ ...loadConfig(DEMO), defaultTeam: 'Claims' }).defaultTeam).toBe(
     'Claims',
   );
+});
+
+test('an agent by preset, and an agent over a model API, are built from config', async () => {
+  const base = loadConfig(DEMO);
+  const parse = (agent: unknown) => RangefinderConfigSchema.parse({ ...base, agent });
+  expect(compose(parse({ kind: 'command', preset: 'claude-code' })).agent).toBeInstanceOf(CommandAgent);
+  const api = parse({ kind: 'api', provider: 'anthropic', model: 'some-model', apiKeyEnv: 'MODEL_KEY' });
+  expect(compose(api, { MODEL_KEY: 'sk-a-key' }).agent).toBeInstanceOf(ApiAgent);
+  const gateway = parse({
+    kind: 'api',
+    provider: 'openai-compatible',
+    model: 'some-model',
+    apiKeyEnv: 'MODEL_KEY',
+    baseUrl: 'https://gateway.example/v1',
+  });
+  expect(compose(gateway, { MODEL_KEY: 'sk-a-key' }).agent).toBeInstanceOf(ApiAgent);
+});
+
+test('an API agent whose key is missing or malformed is a config error that names the variable only', () => {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    agent: { kind: 'api', provider: 'anthropic', model: 'some-model', apiKeyEnv: 'MODEL_KEY' },
+  });
+  expect(() => compose(config, {})).toThrow(ConfigError);
+  expect(() => compose(config, {})).toThrow(/MODEL_KEY.*agent\.apiKeyEnv/);
+  const broken = () => compose(config, { MODEL_KEY: 'sk-SECRET with spaces' });
+  expect(broken).toThrow(ConfigError);
+  expect(broken).toThrow(/MODEL_KEY.*agent\.apiKeyEnv/);
+  expect(broken).not.toThrow(/SECRET/);
 });
