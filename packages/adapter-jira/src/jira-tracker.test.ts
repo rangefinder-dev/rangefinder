@@ -459,6 +459,164 @@ describe('what it reports instead of guessing', () => {
   });
 });
 
+describe('statuses that are not stages', () => {
+  const blockedStatus = (status: string) => ({ key: null, title: `In the "${status}" status`, url: null });
+
+  test('tickets in an ignored status are left out by the query itself, and are never reported', async () => {
+    const { jira, tracker } = make(
+      {
+        pageSize: 50,
+        extraIssues: [
+          story('CLAIM-80', 'Bin'),
+          story('CLAIM-81', "won't do"),
+          subtask('CLAIM-15', 'CLAIM-1', 'BIN'),
+        ],
+      },
+      { ignoreStatuses: ['Bin', "Won't do"] },
+    );
+    const { slices, problems } = await tracker.listSlices({});
+    expect(jira.calls[0]?.body.jql).toBe(
+      'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released", "Bin", "Won\'t do") ORDER BY key ASC',
+    );
+    expect(slices.some((s) => s.key === 'CLAIM-80' || s.key === 'CLAIM-81')).toBe(false);
+    expect(problems).toEqual([]);
+
+    const listed = await tracker.listTasks('CLAIM-1');
+    expect(jira.calls.at(-1)?.body.jql).toBe(
+      'project = "CLAIM" AND issuetype = "Sub-task" AND status NOT IN ("Bin", "Won\'t do") AND parent IN ("CLAIM-1") ORDER BY key ASC',
+    );
+    expect(listed.tasks).toHaveLength(4);
+    expect(listed.problems).toEqual([]);
+  });
+
+  test('with nothing ignored, the task query is what it always was', async () => {
+    const { jira, tracker } = make();
+    await tracker.listTasks('CLAIM-1');
+    expect(jira.calls[0]?.body.jql).toBe(
+      'project = "CLAIM" AND issuetype = "Sub-task" AND parent IN ("CLAIM-1") ORDER BY key ASC',
+    );
+  });
+
+  test('an ignored status is quoted safely in JQL', async () => {
+    const { jira, tracker } = make({}, { ignoreStatuses: ['The "Bin" \\ one'] });
+    await tracker.listSlices({});
+    expect(jira.calls[0]?.body.jql).toContain('status NOT IN ("Released", "The \\"Bin\\" \\\\ one")');
+  });
+
+  test('a ticket in an ignored status that Jira returns anyway is still left out, and not counted', async () => {
+    // A site that answers a query more loosely than asked must not bring the ticket back.
+    const page = {
+      issues: [story('CLAIM-80', 'bin'), story('CLAIM-81', 'In Dev')],
+      isLast: true,
+    };
+    const fetch = (async () =>
+      new Response(JSON.stringify(page), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof globalThis.fetch;
+    const tracker = new JiraTracker(config({ ignoreStatuses: ['Bin'] }), credentials, { fetch });
+    const { slices, problems } = await tracker.listSlices({});
+    expect(slices.map((s) => s.key)).toEqual(['CLAIM-81']);
+    expect(problems).toEqual([]);
+  });
+
+  test('one slice asked for by key while in an ignored status is not found, as in an unmapped one', async () => {
+    const { tracker } = make({ extraIssues: [story('CLAIM-80', 'Bin')] }, { ignoreStatuses: ['bin'] });
+    expect(await tracker.getSlice('CLAIM-80')).toBeNull();
+  });
+
+  test('a slice in a blocked status is shown as blocked, in the stage configured for it', async () => {
+    const { tracker } = make(
+      { extraIssues: [story('CLAIM-80', 'Blocked'), story('CLAIM-81', 'ON HOLD')] },
+      { blockedStatuses: ['blocked', 'On hold'] },
+    );
+    const { slices, problems } = await tracker.listSlices({});
+    const blocked = slices.find((s) => s.key === 'CLAIM-80');
+    expect(blocked?.stage).toBe('in-build');
+    expect(blocked?.blockers).toEqual([blockedStatus('Blocked')]);
+    expect(slices.find((s) => s.key === 'CLAIM-81')?.blockers).toEqual([blockedStatus('ON HOLD')]);
+    expect(problems).toEqual([]);
+    expect(SliceSchema.safeParse(blocked).success).toBe(true);
+    expect((await tracker.getSlice('CLAIM-80'))?.blockers).toEqual([blockedStatus('Blocked')]);
+  });
+
+  test('blockedStage says which stage that is', async () => {
+    const { tracker } = make(
+      { extraIssues: [story('CLAIM-80', 'Blocked')] },
+      { blockedStatuses: ['Blocked'], blockedStage: 'in-testing' },
+    );
+    expect((await tracker.getSlice('CLAIM-80'))?.stage).toBe('in-testing');
+  });
+
+  test('a task in a blocked status is blocked too, and counted as a task, not hidden', async () => {
+    const { tracker } = make(
+      { pageSize: 50, extraIssues: [subtask('CLAIM-15', 'CLAIM-1', 'Blocked')] },
+      { blockedStatuses: ['Blocked'] },
+    );
+    const { tasks, problems } = await tracker.listTasks('CLAIM-1');
+    expect(problems).toEqual([]);
+    const task = tasks.find((t) => t.key === 'CLAIM-15');
+    expect(task?.stage).toBe('in-build');
+    expect(task?.blockers).toEqual([blockedStatus('Blocked')]);
+  });
+
+  test('the status is one blocker alongside the links and the flag, and is never the one cut', async () => {
+    const links = [blockedByLink('CLAIM-77', 'Agree the data retention period')];
+    const { tracker } = make(
+      { extraIssues: [story('CLAIM-80', 'Blocked', { issuelinks: links, [FLAG_FIELD]: [{ value: 'x' }] })] },
+      { blockedStatuses: ['Blocked'], flaggedField: FLAG_FIELD },
+    );
+    expect((await tracker.getSlice('CLAIM-80'))?.blockers).toEqual([
+      blockedStatus('Blocked'),
+      { key: 'CLAIM-77', title: 'Agree the data retention period', url: at('CLAIM-77') },
+      { key: null, title: 'Flagged in Jira', url: null },
+    ]);
+
+    const many = Array.from({ length: 500 }, (_, i) => blockedByLink(`CLAIM-${1000 + i}`, `Blocker ${i}`));
+    const crowded = make(
+      { extraIssues: [story('CLAIM-80', 'Blocked', { issuelinks: many })] },
+      { blockedStatuses: ['Blocked'] },
+    );
+    const slice = await crowded.tracker.getSlice('CLAIM-80');
+    expect(slice?.blockers).toHaveLength(20);
+    expect(slice?.blockers[0]).toEqual(blockedStatus('Blocked'));
+    expect(SliceSchema.safeParse(slice).success).toBe(true);
+  });
+
+  test('the two lists default to empty, are trimmed, and a name given twice is kept once', () => {
+    const plain = config();
+    expect(plain.ignoreStatuses).toEqual([]);
+    expect(plain.blockedStatuses).toEqual([]);
+    expect(plain.blockedStage).toBe('in-build');
+    expect(config({ ignoreStatuses: [' Bin ', 'bin', "Won't do"] }).ignoreStatuses).toEqual([
+      'Bin',
+      "Won't do",
+    ]);
+  });
+
+  test('a status may be in only one of statusMap, ignoreStatuses and blockedStatuses', () => {
+    expect(() => config({ ignoreStatuses: ['in dev'] })).toThrow(
+      /in dev.{1,3} is in both statusMap and ignoreStatuses/,
+    );
+    expect(() => config({ blockedStatuses: ['In Dev'] })).toThrow(
+      /In Dev.{1,3} is in both statusMap and blockedStatuses/,
+    );
+    expect(() => config({ ignoreStatuses: ['Bin'], blockedStatuses: ['BIN'] })).toThrow(
+      /BIN.{1,3} is in both ignoreStatuses and blockedStatuses/,
+    );
+  });
+
+  test('the lists are bounded, a blank name is refused, and a blocked stage must be a stage in flight', () => {
+    expect(() => config({ ignoreStatuses: [''] })).toThrow();
+    expect(() => config({ ignoreStatuses: ['  '] })).toThrow();
+    expect(() => config({ blockedStatuses: ['x'.repeat(256)] })).toThrow();
+    expect(() => config({ ignoreStatuses: Array.from({ length: 101 }, (_, i) => `S${i}`) })).toThrow();
+    expect(() => config({ ignoreStatuses: ['two\nlines'] })).toThrow();
+    expect(() => config({ blockedStage: 'somewhere' })).toThrow();
+    expect(() => config({ blockedStage: 'released' })).toThrow(/released/);
+  });
+});
+
 describe('links out', () => {
   test('a slice, its feature and its tasks each say where they live in Jira', async () => {
     const { tracker } = make();

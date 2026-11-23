@@ -31,6 +31,14 @@ tracker:
     Ready for Release: ready-for-release
     Released: released
     Done: released
+  # Statuses that are not stages (docs/jira.md, "Statuses that are not stages"). Both are optional.
+  # A status may be in only one of statusMap, ignoreStatuses and blockedStatuses.
+  # Tickets in these are left out altogether, and never reported as unmapped:
+  # ignoreStatuses: [Bin, "Won't do"]
+  # Tickets in these are shown as blocked. Jira does not say where a ticket was when it was
+  # blocked, so all of them are shown in blockedStage (in-build unless you say otherwise):
+  # blockedStatuses: [Blocked, On hold]
+  # blockedStage: in-build
   owningTeamField: customfield_10001
   repoLabelPrefix: "repo:"
   # Which slices are listed at all (docs/jira.md, "Which tickets are listed"). Every part is
