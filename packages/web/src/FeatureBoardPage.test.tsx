@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
@@ -91,6 +93,23 @@ describe('the feature board', () => {
       'Ready for release',
       'In release testing',
     ]);
+  });
+
+  it('tells the grid how many stage columns there are, so a new stage never wraps under the name', async () => {
+    const { container } = await renderFeatures();
+    const stages = container.querySelectorAll('.feature-stages > *').length - 1;
+    expect(stages).toBeGreaterThan(0);
+    const board = container.querySelector<HTMLElement>('.feature-board');
+    expect(board?.style.getPropertyValue('--feature-stages')).toBe(String(stages));
+    // The stylesheet takes the count from there, for the columns and for the width they need.
+    const boardsCss = readFileSync(join(import.meta.dirname, 'boards.css'), 'utf8');
+    const rules = boardsCss.slice(
+      boardsCss.indexOf('.feature-board {'),
+      boardsCss.indexOf('.feature-rows {'),
+    );
+    expect(rules).toContain('repeat(var(--feature-stages');
+    expect(rules).toMatch(/min-width: calc\([^;]*var\(--feature-stages/);
+    expect(rules).not.toMatch(/repeat\(\d/);
   });
 
   it('says a blocked slice is blocked, in words', async () => {
