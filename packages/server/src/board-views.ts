@@ -16,6 +16,7 @@ import {
   stageIndex,
   type Task,
 } from '@rangefinder-dev/core';
+import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { storedPlan } from './plan-page.js';
 import { compareSliceKeys, type FlightData, inBatches, readFlight } from './slices.js';
 
@@ -120,7 +121,14 @@ export async function buildBoardColumns(
 }
 
 /** What the plan kept on one slice says about releasing it. Never rejects: a failed read is an answer. */
-async function releasePlan(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<ReleasePlan> {
+async function releasePlan(
+  deps: Pick<Deps, 'tracker'>,
+  sliceKey: string,
+  outage: { seen: boolean },
+): Promise<ReleasePlan> {
+  // Once the tracker has stopped answering, the rest are not asked: thirty timeouts one after
+  // another would keep the page waiting minutes for detail it is not going to get.
+  if (outage.seen) return { state: 'unreadable' };
   try {
     const stored = await storedPlan(deps, { key: sliceKey });
     if (!stored) return { state: 'none' };
@@ -131,13 +139,21 @@ async function releasePlan(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promi
       tasks: tasks.length,
       mergeDark: tasks.filter((task) => task.mergesDark).length,
     };
-  } catch {
+  } catch (error) {
     // The flag is detail on a row. Whatever went wrong reading it costs that detail, never the page.
+    if (error instanceof PortUnavailableError) outage.seen = true;
     return { state: 'unreadable' };
   }
 }
 
-const cut = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
+/** Cut between characters, never through one made of two halves. */
+const cut = (text: string, max: number): string =>
+  text.length <= max
+    ? text
+    : `${Array.from(text.slice(0, max))
+        .slice(0, -1)
+        .join('')
+        .replace(/[\uD800-\uDBFF]$/, '')}…`;
 
 /** A slice's tasks by repo, in repo order, each repo's tasks by key. Tasks that name no repo come last. */
 function byRepo(tasks: readonly Task[]): ReleaseSlice['repos'] {
@@ -172,8 +188,9 @@ export async function buildReleaseView(
 
   const readPlans = config.modules.plan;
   const toRead = readPlans ? found.slice(0, MAX_PLAN_READS) : [];
+  const outage = { seen: false };
   const plans = await inBatches(toRead, PLAN_READS_AT_ONCE, ({ slice }) =>
-    releasePlan({ tracker }, slice.key),
+    releasePlan({ tracker }, slice.key, outage),
   );
 
   const slices: ReleaseSlice[] = found.map(({ slice, stage }, index) => {

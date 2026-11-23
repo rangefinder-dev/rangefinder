@@ -68,11 +68,14 @@ function matches(card: BoardCard, needle: string): boolean {
 
 /** The count against the limit, in words: the state is never carried by colour alone. */
 function countText(column: BoardColumn, cards: number, countBy: 'task' | 'slice'): string {
-  if (column.limit === null) return plural(cards, 'slice');
-  const base = `${column.count} of ${column.limit} ${countBy}s`;
-  if (column.state === 'over') return `${base} over limit`;
-  if (column.state === 'at') return `${base} at limit`;
-  return base;
+  // Always how many cards are below it. The limit may count something else (tasks), so it is said
+  // beside that, never in its place.
+  const here = plural(cards, 'slice');
+  if (column.limit === null) return here;
+  const against = `${column.count} of ${plural(column.limit, countBy)}`;
+  if (column.state === 'over') return `${here} · ${against}, over limit`;
+  if (column.state === 'at') return `${here} · ${against}, at limit`;
+  return `${here} · ${against}`;
 }
 
 /** One sentence under the heading: how much is in flight and whether a limit says to stop starting. */
@@ -90,7 +93,7 @@ function lede(columns: readonly BoardColumn[], slices: number): string {
 }
 
 function Card({ card }: { card: BoardCard }) {
-  const blocked = blockedText(card.blockers, card.blockerCount);
+  const blocked = blockedText(card.blockers, card.blockerCount, card.key);
   return (
     <li className="board-card">
       <div className="board-card-top">

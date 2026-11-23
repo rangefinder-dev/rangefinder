@@ -504,3 +504,23 @@ test('the release view is for the team asked for', async () => {
   expect((await release('?team=*')).slices).toHaveLength(4);
   expect((await app.request('/api/release?team=')).status).toBe(400);
 });
+
+test('once the tracker stops answering, the rest of the plans are not asked for', async () => {
+  const data = seed();
+  data.slices = Array.from({ length: 20 }, (_, i) => slice(`R-${i + 1}`, 'ready-for-release'));
+  data.tasks = [];
+  const { deps } = setup({ seed: data });
+  let asked = 0;
+  const tracker = over(deps.tracker, {
+    getNote: async () => {
+      asked += 1;
+      throw new PortUnavailableError('tracker', new Error('timed out'));
+    },
+  });
+  const body = ReleaseResponseSchema.parse(
+    await (await createApp({ ...deps, tracker }, quiet).request('/api/release')).json(),
+  );
+  // The first few at once find it down; nobody else is made to wait for the same answer.
+  expect(asked).toBeLessThanOrEqual(4);
+  expect(body.slices.every((s) => s.plan?.state === 'unreadable')).toBe(true);
+});

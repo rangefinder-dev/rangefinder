@@ -11,21 +11,29 @@ export const compareKeys = (a: string, b: string): number => a.localeCompare(b, 
 export const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 export function progressText({ total, teamDone }: { total: number; teamDone: number }): string {
-  return total === 0 ? 'No tasks yet' : `${teamDone} of ${total} tasks done`;
+  return total === 0 ? 'No tasks yet' : `${teamDone} of ${plural(total, 'task')} done`;
 }
 
 /** A stage inside a sentence: "2 in build, 1 ready". */
 export function stageInWords(stage: Stage): string {
-  return stage === 'backlog' ? 'in backlog' : stageLabel(stage).toLowerCase();
+  if (stage === 'backlog') return 'in backlog';
+  if (stage === 'handover') return 'in handover';
+  return stageLabel(stage).toLowerCase();
 }
 
 /** What is in the way, in one line: the first blocker by name and the rest as a count. */
-export function blockedText(blockers: readonly BoardBlocker[], count: number): string | null {
+export function blockedText(
+  blockers: readonly BoardBlocker[],
+  count: number,
+  sliceKey?: string,
+): string | null {
   if (count === 0) return null;
   const first = blockers[0];
   if (!first) return 'Blocked';
   const more = count > 1 ? `, +${count - 1} more` : '';
-  return `Blocked by ${first.key ? `${first.key} ` : ''}${first.title}${more}`;
+  // When it is one of the slice's tasks that is stuck, say which: the card is the slice's.
+  const what = sliceKey !== undefined && first.on !== sliceKey ? `${first.on} blocked by` : 'Blocked by';
+  return `${what} ${first.key ? `${first.key} ` : ''}${first.title}${more}`;
 }
 
 /** The thin bar on a card. Its name is the words, so nothing is said by its length alone. */

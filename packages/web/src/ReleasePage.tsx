@@ -58,7 +58,7 @@ function PlanLine({ plan }: { plan: ReleasePlan }) {
 }
 
 function Slice({ slice }: { slice: ReleaseSlice }) {
-  const blocked = blockedText(slice.blockers, slice.blockerCount);
+  const blocked = blockedText(slice.blockers, slice.blockerCount, slice.key);
   return (
     <li className="release-slice">
       <div className="release-slice-top">

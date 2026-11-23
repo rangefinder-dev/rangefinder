@@ -75,7 +75,7 @@ When `modules.plan` is on and a plan is kept on the slice, the row also gives th
 
 Its limits:
 
-- Reading a plan costs one tracker read per slice, so plans are read only for the slices in these three sections, for at most 30 of them, nearest to release first, four at a time. Past 30 the page says how many were not read.
+- Reading a plan costs at least one tracker read per slice (more on a ticket with many comments), and none after the tracker stops answering, so plans are read only for the slices in these three sections, for at most 30 of them, nearest to release first, four at a time. Past 30 the page says how many were not read.
 - A plan that cannot be read leaves that one slice without flag detail ("The plan could not be read"); it never fails the page.
 - A flag's description is cut at 300 characters.
 - With `modules.plan` off no plan is looked for and the page says nothing about flags.

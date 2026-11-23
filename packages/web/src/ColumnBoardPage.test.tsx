@@ -68,9 +68,9 @@ describe('the column board', () => {
 
   it('says each count against its limit in words, and "over limit" in words', async () => {
     await renderBoard();
-    expect(within(column('In build')).getByText('5 of 4 tasks over limit')).toBeVisible();
-    expect(within(column('In testing')).getByText('3 of 3 tasks at limit')).toBeVisible();
-    expect(within(column('Ready')).getByText('2 of 6 tasks')).toBeVisible();
+    expect(within(column('In build')).getByText(/· 5 of 4 tasks, over limit$/)).toBeVisible();
+    expect(within(column('In testing')).getByText(/· 3 of 3 tasks, at limit$/)).toBeVisible();
+    expect(within(column('Ready')).getByText(/· 2 of 6 tasks$/)).toBeVisible();
     expect(within(column('In review')).getByText('0 slices')).toBeVisible();
     expect(within(column('Ready for release')).getByText('1 slice')).toBeVisible();
     expect(screen.getByText(/In build is over its limit/)).toBeVisible();
@@ -78,7 +78,7 @@ describe('the column board', () => {
 
   it('counts slices in the same words when the board counts slices', async () => {
     await renderBoard({ ...boardColumns(), countBy: 'slice' });
-    expect(within(column('In build')).getByText('5 of 4 slices over limit')).toBeVisible();
+    expect(within(column('In build')).getByText(/· 5 of 4 slices, over limit$/)).toBeVisible();
   });
 
   it('shows on a card its key linking to the slice, its title, feature and progress', async () => {
@@ -94,8 +94,8 @@ describe('the column board', () => {
   it('names the first blocker and counts the rest', async () => {
     await renderBoard();
     const item = within(column('In build')).getAllByRole('listitem')[0] as HTMLElement;
-    expect(within(item).getByText('Blocked by PLAT-88 Android signing certificate, +2 more')).toBeVisible();
-    expect(within(column('In testing')).queryByText(/Blocked by/)).not.toBeInTheDocument();
+    expect(within(item).getByText(/locked by PLAT-88 Android signing certificate, \+2 more$/)).toBeVisible();
+    expect(within(column('In testing')).queryByText(/locked by/)).not.toBeInTheDocument();
   });
 
   it('says how long a stale slice has gone without an update', async () => {
@@ -157,7 +157,7 @@ describe('the column board', () => {
     expect(keysIn(column('Ready'))).toEqual(['QUOTE-2']);
     expect(screen.getByText('Showing 2 of 6 slices')).toBeVisible();
     // The count against the limit is of the board, not of the filter.
-    expect(within(column('In build')).getByText('5 of 4 tasks over limit')).toBeVisible();
+    expect(within(column('In build')).getByText(/· 5 of 4 tasks, over limit$/)).toBeVisible();
     expect(stored().filter).toBe('quote');
     first.unmount();
     await renderBoard();
