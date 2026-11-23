@@ -20,11 +20,12 @@ With no settings the image runs the demo: sample data, everyone signed in as one
 
 ## Settings
 
-| Setting                  | Meaning                                                                            |
-| :----------------------- | :--------------------------------------------------------------------------------- |
-| `RANGEFINDER_CONFIG`     | Path to the config file inside the container. Mount your own and point this at it. |
-| `RANGEFINDER_STATIC_DIR` | Where the web app lives. Already set in the image.                                 |
-| `RANGEFINDER_VERSION`    | Set at build time. Shown by `/healthz` and `--version`.                            |
+| Setting                   | Meaning                                                                                                                           |
+| :------------------------ | :-------------------------------------------------------------------------------------------------------------------------------- |
+| `RANGEFINDER_CONFIG`      | Path to the config file inside the container. Mount your own and point this at it.                                                |
+| `RANGEFINDER_CONFIG_YAML` | The config itself, as YAML text, for a host that sets variables more easily than it mounts files. Wins over `RANGEFINDER_CONFIG`. |
+| `RANGEFINDER_STATIC_DIR`  | Where the web app lives. Already set in the image.                                                                                |
+| `RANGEFINDER_VERSION`     | Set at build time. Shown by `/healthz` and `--version`.                                                                           |
 
 ```bash
 docker run -d -p 127.0.0.1:4400:4400 \
@@ -40,6 +41,8 @@ Start-up fails, with the name of the setting, if the config is wrong. Secrets ar
 `GET /healthz` answers without signing in. The image has a built-in health check that calls it.
 
 ## For a team
+
+For Coolify behind Cloudflare Access, step by step: [deploy-coolify.md](deploy-coolify.md).
 
 A shared deployment needs three things beyond the above:
 

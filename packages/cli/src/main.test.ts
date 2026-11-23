@@ -169,7 +169,7 @@ test('--version prints the version the image was built as', async () => {
 test('serve needs an explicit config and never falls back to the demo', async () => {
   const t = io({});
   expect(await run(['serve'], t.value)).toBe(1);
-  expect(t.err.join('\n')).toMatch(/--config or RANGEFINDER_CONFIG/);
+  expect(t.err.join('\n')).toMatch(/--config, RANGEFINDER_CONFIG or RANGEFINDER_CONFIG_YAML/);
 });
 
 test('slices still falls back to the demo config, but says so', async () => {
@@ -259,4 +259,51 @@ test('a team name that could not be one is a usage error', async () => {
   const t = io({});
   expect(await run(['slices', '--team', ''], t.value)).toBe(2);
   expect(t.err.join('\n')).toMatch(/team/);
+});
+
+const INLINE = [
+  'modules: { plan: false, review: false, boardSummary: true }',
+  'tracker: { kind: memory }',
+  'identity: { kind: local, user: { id: demo, name: Demo User, email: demo@example.com } }',
+  'sourceControl: { kind: memory }',
+  'demo: true',
+].join('\n');
+
+test('RANGEFINDER_CONFIG_YAML holds the config itself, and wins over RANGEFINDER_CONFIG', async () => {
+  // As in the container image, where RANGEFINDER_CONFIG always names the demo file.
+  const t = io({ RANGEFINDER_CONFIG_YAML: INLINE, RANGEFINDER_CONFIG: 'missing-file.json' });
+  expect(await run(['slices'], t.value)).toBe(0);
+  expect(t.err.join('\n')).not.toMatch(/missing-file|No config given/);
+  expect(t.out.join('\n')).toMatch(/CLAIM-1/);
+});
+
+test('--config still wins over RANGEFINDER_CONFIG_YAML', async () => {
+  const t = io({ RANGEFINDER_CONFIG_YAML: 'not: [valid' });
+  expect(await run(['slices', '--config', DEMO], t.value)).toBe(0);
+});
+
+test('an empty RANGEFINDER_CONFIG_YAML is as if it were not set', async () => {
+  const t = io({ RANGEFINDER_CONFIG_YAML: '  \n', RANGEFINDER_CONFIG: 'missing-file.json' });
+  expect(await run(['slices'], t.value)).toBe(1);
+  expect(t.err.join('\n')).toMatch(/missing-file\.json/);
+});
+
+test('a bad RANGEFINDER_CONFIG_YAML names the variable and the field, never the text', async () => {
+  const bad = io({ RANGEFINDER_CONFIG_YAML: `${INLINE}\nserver: { port: secret-looking-value }` });
+  expect(await run(['slices'], bad.value)).toBe(1);
+  const said = bad.err.join('\n');
+  expect(said).toMatch(/RANGEFINDER_CONFIG_YAML/);
+  expect(said).toMatch(/server\.port/);
+  expect(said).not.toMatch(/secret-looking-value/);
+  const broken = io({ RANGEFINDER_CONFIG_YAML: 'tracker: [unclosed' });
+  expect(await run(['slices'], broken.value)).toBe(1);
+  expect(broken.err.join('\n')).toMatch(/RANGEFINDER_CONFIG_YAML is not valid YAML/);
+});
+
+test('serve accepts RANGEFINDER_CONFIG_YAML as its explicit config', async () => {
+  // A port that cannot be listened on: the config was read and accepted, and starting is what failed.
+  const t = io({ RANGEFINDER_CONFIG_YAML: `${INLINE}\nserver: { host: 203.0.113.1, port: 4400 }` });
+  expect(await run(['serve'], t.value)).not.toBe(0);
+  expect(t.err.join('\n')).not.toMatch(/No config given|is invalid/);
+  expect(t.err.join('\n')).toMatch(/203\.0\.113\.1/);
 });
