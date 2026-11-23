@@ -23,6 +23,8 @@ function NotFoundPage() {
 export function App() {
   const [userName, setUserName] = useState<string | null>(null);
   const [modules, setModules] = useState<Modules | null>(null);
+  const [meFailed, setMeFailed] = useState(false);
+  const [meTry, setMeTry] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   const firstPath = useRef(pathname);
@@ -34,21 +36,25 @@ export function App() {
   }, [pathname]);
 
   useEffect(() => {
+    // Asked again each time the person presses "Try again".
+    void meTry;
     let current = true;
     api.me().then(
       (me) => {
         if (!current) return;
         setUserName(me.user.name);
         setModules(me.modules);
+        setMeFailed(false);
       },
       () => {
-        // The name is a courtesy; the page works without it.
+        // The name is a courtesy, but which tabs exist is not: missing ones must not go unexplained.
+        if (current) setMeFailed(true);
       },
     );
     return () => {
       current = false;
     };
-  }, []);
+  }, [meTry]);
 
   return (
     <ModulesContext.Provider value={modules}>
@@ -71,6 +77,14 @@ export function App() {
             )}
           </div>
         </header>
+        {meFailed && (
+          <p role="alert" className="notice notice-warning content">
+            Rangefinder could not find out what is switched on here, so some tabs and sections may be missing.{' '}
+            <button type="button" className="button" onClick={() => setMeTry((n) => n + 1)}>
+              Try again
+            </button>
+          </p>
+        )}
         <main className="content" tabIndex={-1} ref={mainRef}>
           <Routes>
             <Route path="/" element={<SlicesPage />} />

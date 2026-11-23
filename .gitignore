@@ -4,3 +4,6 @@ dist/
 .superpowers/
 coverage/
 .DS_Store
+
+# Real configs name real sites, projects and repos. Keep them here, or outside the repository.
+config/local/

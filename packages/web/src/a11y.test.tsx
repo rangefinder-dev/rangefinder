@@ -148,3 +148,23 @@ describe('review minors: messages and accessibility', () => {
     expect(await screen.findByRole('heading', { level: 3, name: 'This view is incomplete' })).toBeVisible();
   });
 });
+
+describe('what is switched on', () => {
+  it('says so when it cannot be found out, instead of quietly hiding tabs', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/me')
+        ? jsonResponse(500, { error: 'internal' })
+        : jsonResponse(200, { slices: [], problems: [] }),
+    );
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /could not find out what is switched on.*some tabs and sections may be missing/i,
+    );
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+  });
+});

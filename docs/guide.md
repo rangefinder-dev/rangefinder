@@ -141,6 +141,17 @@ It names work, never people. Details and settings: [board.md](board.md).
 | "Model pass: skipped" or "failed"                    | No agent is configured, or it did not answer. The rules still ran; the report stands on its own.                  |
 | The command exits with a number                      | 1 config, 2 usage, 3 an outside system could not be reached, 4 could not start, 5 something you gave it was wrong |
 
+## A short command name
+
+The command is `rangefinder`, and also `rf`. To have both on your path from a checkout:
+
+```
+pnpm install && pnpm build
+cd packages/cli && npm link
+```
+
+Set `RANGEFINDER_CONFIG` in your shell profile to save typing `--config` each time. Keep a real config outside the repository, or in `config/local/`, which git ignores: it names your site, project and repos.
+
 ## Checking your setup
 
 One command says whether each thing you connected is working:
