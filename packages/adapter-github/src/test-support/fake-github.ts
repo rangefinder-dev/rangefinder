@@ -1,3 +1,4 @@
+import { type KeyObject, verify } from 'node:crypto';
 import {
   type SeedPullRequest,
   type SourceControlSeed,
@@ -18,7 +19,28 @@ export const API = 'https://api.github.com';
 export const ELSEWHERE = 'https://elsewhere.example';
 export const TOKEN = 'ghp_SECRETtokenVALUE123';
 
+/** A GitHub App as GitHub knows it: only ever the public half of its key. */
+export interface FakeApp {
+  id: string;
+  clientId?: string;
+  slug: string;
+  publicKey: KeyObject;
+  /** Owner, in lower case, to the id of the app's installation there. */
+  installations: Record<string, number>;
+}
+
+/** GitHub refuses a claim that says it lasts longer than this. */
+const MAX_JWT_SECONDS = 600;
+const INSTALLATION_TOKEN_MS = 3_600_000;
+
 export interface FakeGitHubOptions {
+  /**
+   * Act as GitHub does for an app: the static TOKEN is no longer accepted. The app's own endpoints take
+   * a claim signed with the app's key, and everything else takes an installation token minted here.
+   */
+  app?: FakeApp;
+  /** The time GitHub thinks it is, for judging claims and expiring tokens. */
+  now?: () => Date;
   /** Items per page, however many are asked for, so paging is always exercised. */
   pageSize?: number;
   /** Every list says there is another page, for ever. */
@@ -56,8 +78,16 @@ export interface FakeGitHub {
     commitId: unknown;
     comments: unknown[];
   }>;
+  /** Every installation token handed out, in order. */
+  minted: Array<{ installationId: number; token: string; expiresAt: string }>;
+  /** When set, what the fake SAYS a new token's expiry is, whatever it really is. */
+  expiresAt?: string;
+  /** Every installation token handed out so far stops working, as when an app's access is suspended and restored. */
+  revokeTokens(): void;
   /** Make the next request fail in this way. */
   failNext(with_: Failure): void;
+  /** Make every request with an installation token be refused with 401, whatever the token. */
+  refuseInstallationTokens(): void;
 }
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -99,6 +129,96 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
   const reviews: FakeGitHub['reviews'] = [];
   let failure: Failure | null = null;
   let nextId = 9001;
+  const app = options.app;
+  const now = options.now ?? (() => new Date());
+  const minted: FakeGitHub['minted'] = [];
+  const live = new Map<string, { installationId: number; expiresAt: number }>();
+  let refuseAll = false;
+
+  /** Why the app's signed claim is refused, or null when it stands. */
+  function jwtProblem(authorization: string | undefined): string | null {
+    if (!app) return 'no app';
+    const parts = (authorization ?? '').replace(/^Bearer /, '').split('.');
+    const [head, claims, signature] = parts;
+    if (parts.length !== 3 || !head || !claims || !signature) return 'not a JSON web token';
+    try {
+      const header = JSON.parse(Buffer.from(head, 'base64url').toString('utf8')) as Record<string, unknown>;
+      if (header.alg !== 'RS256') return 'wrong algorithm';
+      const signed = verify(
+        'sha256',
+        Buffer.from(`${head}.${claims}`),
+        app.publicKey,
+        Buffer.from(signature, 'base64url'),
+      );
+      if (!signed) return 'bad signature';
+      const payload = JSON.parse(Buffer.from(claims, 'base64url').toString('utf8')) as Record<
+        string,
+        unknown
+      >;
+      const seconds = Math.floor(now().getTime() / 1000);
+      if (payload.iss !== app.id && payload.iss !== app.clientId) return 'wrong issuer';
+      if (typeof payload.exp !== 'number' || payload.exp <= seconds) return 'expired';
+      if (payload.exp > seconds + MAX_JWT_SECONDS) return 'expiry too far ahead';
+      if (typeof payload.iat !== 'number' || payload.iat > seconds) return 'issued in the future';
+      return null;
+    } catch {
+      return 'not a JSON web token';
+    }
+  }
+
+  /** The app's own endpoints, which take the signed claim. Null when the request is for something else. */
+  function appRoute(
+    method: string,
+    url: URL,
+    headers: Record<string, string>,
+    body: unknown,
+  ): Response | null {
+    if (!app) return null;
+    const path = url.pathname;
+    const lookup = path.match(/^\/repos\/([^/]+)\/([^/]+)\/installation$/);
+    const mint = path.match(/^\/app\/installations\/(\d+)\/access_tokens$/);
+    if (path !== '/app' && !lookup && !mint) return null;
+    if (jwtProblem(headers.authorization)) {
+      return json(401, { message: 'A JSON web token could not be decoded' });
+    }
+    if (url.search) throw new Error(`fake GitHub: unsupported query ${url.search}`);
+    if (path === '/app' && method === 'GET') return json(200, { id: Number(app.id) || 1, slug: app.slug });
+    if (lookup && method === 'GET') {
+      const installation = app.installations[(lookup[1] ?? '').toLowerCase()];
+      // As on GitHub: a repo the app is not installed on and a repo that does not exist look the same.
+      if (installation === undefined || !repoOf(lookup[1] ?? '', lookup[2] ?? '')) return notFound();
+      return json(200, { id: installation, account: { login: lookup[1] } });
+    }
+    if (mint && method === 'POST') {
+      if (body !== undefined) throw new Error('fake GitHub: the adapter asks for an unrestricted token');
+      const installationId = Number(mint[1]);
+      if (!Object.values(app.installations).includes(installationId)) return notFound();
+      const token = `ghs_FAKEinstallation${minted.length + 1}`;
+      const expiresAt = now().getTime() + INSTALLATION_TOKEN_MS;
+      live.set(token, { installationId, expiresAt });
+      const entry = { installationId, token, expiresAt: ghTime(new Date(expiresAt).toISOString()) };
+      minted.push(entry);
+      return json(201, {
+        token,
+        expires_at: self.expiresAt ?? entry.expiresAt,
+        permissions: { contents: 'read' },
+      });
+    }
+    throw new Error(`fake GitHub: unsupported ${method} ${path}`);
+  }
+
+  /** What an installation token may not do here, or null when it may. */
+  function installationRefusal(url: URL, headers: Record<string, string>): Response | null {
+    const token = (headers.authorization ?? '').replace(/^Bearer /, '');
+    const held = live.get(token);
+    if (refuseAll || !held || held.expiresAt <= now().getTime())
+      return json(401, { message: 'Bad credentials' });
+    // An installation token belongs to no user.
+    if (url.pathname === '/user') return json(403, { message: 'Resource not accessible by integration' });
+    const owner = url.pathname.match(/^\/repos\/([^/]+)\//)?.[1]?.toLowerCase() ?? '';
+    // One installation sees one owner's repositories and nobody else's.
+    return app?.installations[owner] === held.installationId ? null : notFound();
+  }
 
   const repoOf = (owner: string, name: string) =>
     seed.repos.find((r) => r.repo.toLowerCase() === `${owner}/${name}`.toLowerCase());
@@ -358,21 +478,33 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
     }
 
     if (url.origin !== API) throw new Error(`fake GitHub: request to ${url.origin}`);
-    if (headers.authorization !== `Bearer ${TOKEN}`) return json(401, { message: 'Bad credentials' });
+    if (!app && headers.authorization !== `Bearer ${TOKEN}`) return json(401, { message: 'Bad credentials' });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(headers['x-github-api-version'] ?? ''))
       return json(400, { message: 'Unsupported API version' });
     if (!headers['user-agent']) return json(403, { message: 'Request forbidden by administrative rules' });
     if (body !== undefined && headers['content-type'] !== 'application/json')
       return json(415, { message: 'Unsupported Media Type' });
+    if (app) {
+      const answered = appRoute(method, url, headers, body) ?? installationRefusal(url, headers);
+      if (answered) return answered;
+    }
     return route(method, url, headers.accept ?? '', body);
   };
 
-  return {
+  const self: FakeGitHub = {
     fetch: fetchImpl as typeof fetch,
     calls,
     reviews,
+    minted,
+    revokeTokens() {
+      live.clear();
+    },
     failNext(with_) {
       failure = with_;
     },
+    refuseInstallationTokens() {
+      refuseAll = true;
+    },
   };
+  return self;
 }

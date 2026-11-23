@@ -4,7 +4,11 @@ Rangefinder reads pull requests and files from the repositories you list, and no
 
 ## What you need
 
-1. A token for an account that can read the repositories. To publish reviews it must also be able to comment on pull requests. A dedicated account (or a GitHub App installation) is best: comments are written as that account and say on whose behalf.
+1. A credential that can read the repositories, and, to publish reviews, comment on pull requests. Either of:
+   - a **token** for an account (a personal access token; a dedicated account is best), or
+   - a **GitHub App** that Rangefinder acts as: see [Using a GitHub App](#using-a-github-app).
+
+   Comments are written as that account or app, and say on whose behalf.
 2. The list of repositories, as `owner/name`.
 
 For a fine-grained token: read access to **Contents** and **Metadata**, and read and write access to **Pull requests** (read is enough if you never use `--publish`).
@@ -20,16 +24,75 @@ sourceControl:
     - your-org/ios-app
 ```
 
-| Setting                  | Meaning                                                                                                                                |
-| :----------------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
-| `tokenEnv`               | The **name** of the environment variable holding the token.                                                                            |
-| `repos`                  | The only repositories Rangefinder may look at. Any other is treated as not found and is never requested.                               |
-| `login`                  | The account the token acts as. Leave it out and GitHub is asked once. An app installation token needs it written, as in `my-app[bot]`. |
-| `apiUrl`                 | Default `https://api.github.com`. An origin only.                                                                                      |
-| `maxDiffBytes`           | A larger diff is cut and marked as cut. Default 400,000.                                                                               |
-| `maxPullRequestsScanned` | How many of a repo's most recently updated pull requests are searched for a slice's keys. Default 300.                                 |
+| Setting                  | Meaning                                                                                                                                                                |
+| :----------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tokenEnv`               | The **name** of the environment variable holding the token. Give this or `app`, never both.                                                                            |
+| `app`                    | Instead of a token: the GitHub App to act as. See [Using a GitHub App](#using-a-github-app).                                                                           |
+| `repos`                  | The only repositories Rangefinder may look at. Any other is treated as not found and is never requested.                                                               |
+| `login`                  | The account comments are written as. Leave it out and GitHub is asked once (an app is `its-slug[bot]`). An installation token pasted into `tokenEnv` needs it written. |
+| `apiUrl`                 | Default `https://api.github.com`. An origin only.                                                                                                                      |
+| `maxDiffBytes`           | A larger diff is cut and marked as cut. Default 400,000.                                                                                                               |
+| `maxPullRequestsScanned` | How many of a repo's most recently updated pull requests are searched for a slice's keys. Default 300.                                                                 |
 
 Also available: `apiVersion`, `timeoutMs`, `maxFileBytes`, `maxChangedFiles`.
+
+## Using a GitHub App
+
+A GitHub App is an identity of its own: no person's account is behind it, an organisation can see exactly what it may do, and its comments appear as `your-app[bot]`. The tokens GitHub gives an app last one hour, so a token pasted into `tokenEnv` would stop working within the hour. With `app`, Rangefinder holds the app's private key and makes those tokens itself, as it needs them.
+
+### What to create
+
+1. **The app.** In GitHub: Settings, Developer settings, GitHub Apps, New GitHub App (for an organisation, the organisation's settings). It needs a name and a homepage address; switch the webhook off, since Rangefinder receives nothing from GitHub.
+2. **Its permissions**, all under "Repository permissions":
+   - **Contents**: read
+   - **Metadata**: read (GitHub sets this itself)
+   - **Pull requests**: read and write (read is enough if you never use `--publish`)
+
+   **Issues** is not needed. Rangefinder writes its summary as a comment on the pull request's conversation, and GitHub takes the "Pull requests" permission for that. No organisation or account permission is needed, and no event subscription.
+3. **A private key.** On the app's page, under "Private keys", choose "Generate a private key". GitHub downloads a `.pem` file once. That file is the secret: keep it where your other secrets live.
+4. **An installation.** On the app's page choose "Install App", pick the organisation (or account), and choose "Only select repositories" with the ones listed in `repos`. Where you are not an owner of the organisation, GitHub turns this into a request that an owner has to approve; nothing works until they have.
+
+The **client ID** and **client secret** shown on the app's page are for signing people in through GitHub, which Rangefinder does not do yet. They are not used here. The client secret is not a token and is not the private key: put in either's place, GitHub answers 401.
+
+### What goes in the config
+
+```yaml
+sourceControl:
+  kind: github
+  app:
+    appId: "123456" # "App ID" on the app's page; the client id (Iv23...) works too
+    installationId: "7890123" # optional
+    privateKeyEnv: RANGEFINDER_GITHUB_APP_KEY # the NAME of the variable holding the key
+  repos:
+    - your-org/claims-service
+```
+
+| Setting                 | Meaning                                                                                                                                                                                                                                                                                                           |
+| :---------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.appId`             | The app's number ("App ID"), or its client ID. Not the client secret.                                                                                                                                                                                                                                             |
+| `app.installationId`    | Which installation to act as: the number at the end of the installation's settings address. Leave it out and GitHub is asked which installation covers each owner in `repos`. It must be left out when `repos` has more than one owner: each owner has its own installation, and the config is refused otherwise. |
+| `app.privateKeyEnv`     | The **name** of the environment variable holding the key: the whole text of the `.pem` file. Where a variable can only hold one line, write each line break as `\n`.                                                                                                                                              |
+| `app.privateKeyFileEnv` | Instead of `privateKeyEnv`: the **name** of an environment variable holding the **path** of the `.pem` file, for where a file is easier to mount than a long variable. Give one of the two.                                                                                                                       |
+
+```bash
+export RANGEFINDER_GITHUB_APP_KEY="$(cat /path/to/your-app.private-key.pem)"
+# or, with privateKeyFileEnv: RANGEFINDER_GITHUB_APP_KEY_FILE in the config
+export RANGEFINDER_GITHUB_APP_KEY_FILE=/run/secrets/github-app.pem
+```
+
+### How it behaves
+
+- The key is read once, when Rangefinder starts, and is only used to sign. It is sent nowhere and appears in no error, log or output.
+- A token is made the first time one is needed, kept in memory, and replaced when it is within five minutes of expiring. Nothing is written to disk, so a restart simply makes a new one.
+- Where `repos` names more than one owner, each owner has its own installation of the app, and Rangefinder keeps a token for each.
+- If GitHub refuses a token it was happy with a moment ago, Rangefinder makes one new token and tries once more, then reports the refusal.
+- A token is asked for with everything the installation allows. What Rangefinder may see is bounded by the repositories you chose when installing the app, and again by `repos`.
+
+Three things to know:
+
+- `login` must be left out when `app` is set. The app says who it is, and that account is the one whose comments Rangefinder trusts as its own.
+- Whatever `apiUrl` names receives the app's signed claim and the tokens made from it. Leave it at GitHub's own address unless you run your own.
+- The lookup of an owner's installation asks about the first repo listed for that owner. If the app is installed on selected repositories only, list one of those first.
 
 ## Check it
 
@@ -38,7 +101,9 @@ export RANGEFINDER_GITHUB_TOKEN=...      # the name your config gives
 node packages/cli/dist/bin.js check --config /path/to/your-config.yaml
 ```
 
-The "Source control" section says which account the token acts as and, for each repository listed, whether it can be read. It costs one read per repository and leaves no comment. See "Checking your setup" in [guide.md](guide.md#checking-your-setup).
+The "Source control" section says which kind of credential is in use (a token, or a GitHub App with its app id), which account it acts as and, for each repository listed, whether it can be read. For an app it also says that a token could be made, and for which installation. It costs one read per repository and leaves no comment. See "Checking your setup" in [guide.md](guide.md#checking-your-setup).
+
+If a token is refused with 401, check what was put in the variable: a GitHub App's client secret is not a token. Use `app` as above, or a personal access token.
 
 ## What it is used for
 
@@ -47,8 +112,8 @@ The "Source control" section says which account the token acts as and, for each 
 
 ## How its own comments are recognised
 
-A comment is treated as Rangefinder's only if it carries Rangefinder's marker **and** was written by the configured account. The marker alone is text anyone can type, so a comment by anyone else is never replaced or trusted, whatever it contains.
+A comment is treated as Rangefinder's only if it carries Rangefinder's marker **and** was written by the configured account (for an app, `its-slug[bot]`). The marker alone is text anyone can type, so a comment by anyone else is never replaced or trusted, whatever it contains.
 
 ## Not yet proved
 
-The adapter is tested against a stand-in for GitHub's API. It has not been run against GitHub itself. GitHub Enterprise Server is not supported yet: its API lives under a path (`/api/v3`), and `apiUrl` accepts an origin only.
+The adapter is tested against a stand-in for GitHub's API. It has not been run against GitHub itself; that includes acting as a GitHub App, where the addresses asked for and the shape of the answers are taken from GitHub's documentation. GitHub Enterprise Server is not supported yet: its API lives under a path (`/api/v3`), and `apiUrl` accepts an origin only.

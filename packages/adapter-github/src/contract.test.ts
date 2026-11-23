@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { InMemorySourceControl, sampleData, sampleSourceControl } from '@rangefinder-dev/adapter-memory';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { sourceControlContract } from '@rangefinder-dev/testing';
@@ -22,6 +23,34 @@ sourceControlContract('GitHubSourceControl (fake GitHub, page size 2)', async (s
   });
   return {
     sourceControl: new GitHubSourceControl(config, { token: TOKEN }, { fetch: github.fetch }),
+    reviewEvents: () => github.reviews.map((r) => r.event),
+  };
+});
+
+// And again as a GitHub App: the same behaviour when every request rides on a minted installation token.
+const appKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+sourceControlContract('GitHubSourceControl (fake GitHub, as a GitHub App)', async (seed) => {
+  const owners = [...new Set(seed.repos.map((r) => (r.repo.split('/')[0] ?? '').toLowerCase()))];
+  const github = fakeGitHub(seed, {
+    pageSize: 2,
+    app: {
+      id: '123456',
+      slug: 'rangefinder-lens',
+      publicKey: appKeys.publicKey,
+      installations: Object.fromEntries(owners.map((owner, index) => [owner, 70 + index])),
+    },
+  });
+  const parsed = GitHubConfigSchema.parse({
+    kind: 'github',
+    app: { appId: '123456', privateKeyEnv: 'GH_APP_KEY' },
+    repos: seed.repos.map((r) => r.repo),
+  });
+  // The contract's seeds name their own account, where an app's would be its slug with [bot]. A real
+  // config may not set a login beside an app; it is set past the schema here, for the contract only.
+  const config = { ...parsed, login: seed.account };
+  const privateKey = appKeys.privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+  return {
+    sourceControl: new GitHubSourceControl(config, { privateKey }, { fetch: github.fetch }),
     reviewEvents: () => github.reviews.map((r) => r.event),
   };
 });

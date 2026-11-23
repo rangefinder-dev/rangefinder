@@ -1,4 +1,6 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { GitHubConfigSchema, GitHubSourceControl } from '@rangefinder-dev/adapter-github';
 import {
   TrustedProxyIdentity,
   TrustedProxyIdentityConfigSchema,
@@ -56,6 +58,40 @@ test('a missing credential fails naming the environment variable, never its valu
   expect(() => compose(jiraConfig(), { JIRA_EMAIL: 'bot@example.com' })).toThrow(ConfigError);
   expect(() => compose(jiraConfig(), { JIRA_EMAIL: 'bot@example.com' })).toThrow(/JIRA_TOKEN/);
   expect(() => compose(jiraConfig(), { JIRA_EMAIL: '', JIRA_TOKEN: 'tok' })).toThrow(/JIRA_EMAIL/);
+});
+
+test('GitHub as an app: the key is named by variable, and a missing or wrong one is said without being shown', () => {
+  const withApp = (app: Record<string, unknown>) => ({
+    ...loadConfig(DEMO),
+    sourceControl: GitHubConfigSchema.parse({ kind: 'github', app: { appId: '1', ...app }, repos: ['a/b'] }),
+  });
+  const config = withApp({ privateKeyEnv: 'GH_APP_KEY' });
+  expect(() => compose(config, {})).toThrow(ConfigError);
+  expect(() => compose(config, {})).toThrow(
+    'The environment variable GH_APP_KEY is not set. (sourceControl.app.privateKeyEnv)',
+  );
+  const notAKey = '0123456789abcdef0123456789abcdef01234567';
+  const refused = (() => {
+    try {
+      compose(config, { GH_APP_KEY: notAKey });
+    } catch (error) {
+      return error as Error;
+    }
+    throw new Error('nothing was refused');
+  })();
+  expect(refused).toBeInstanceOf(ConfigError);
+  expect(refused.message).toMatch(
+    /GH_APP_KEY does not hold an RSA private key.*\(sourceControl\.app\.privateKeyEnv\)/,
+  );
+  expect(refused.message).not.toContain(notAKey);
+
+  const pem = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    .privateKey.export({ type: 'pkcs1', format: 'pem' })
+    .toString();
+  expect(compose(config, { GH_APP_KEY: pem }).sourceControl).toBeInstanceOf(GitHubSourceControl);
+  expect(() => compose(withApp({ privateKeyFileEnv: 'GH_APP_KEY_FILE' }), {})).toThrow(
+    /GH_APP_KEY_FILE is not set\. \(sourceControl\.app\.privateKeyFileEnv\)/,
+  );
 });
 
 test('demo mode with a real tracker is refused: demo switches safety checks off', () => {
