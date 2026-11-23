@@ -38,6 +38,7 @@ export function sampleData(): TrackerSeed {
       updatedAt: '2026-11-02T03:10:00.000Z',
       blockers: [],
       url: null,
+      grouped: null,
     },
     {
       key: 'CLAIM-1',
@@ -66,6 +67,7 @@ export function sampleData(): TrackerSeed {
       updatedAt: '2026-11-20T22:45:00.000Z',
       blockers: [],
       url: null,
+      grouped: null,
     },
     {
       key: 'CLAIM-2',
@@ -87,6 +89,7 @@ export function sampleData(): TrackerSeed {
       // Automatic approval needs the claims history, and that is still an open question in OPS-7.
       blockers: [{ key: 'OPS-7', title: 'Look into the old claims system export', url: null }],
       url: null,
+      grouped: null,
     },
     {
       key: 'QUOTE-2',
@@ -107,6 +110,7 @@ export function sampleData(): TrackerSeed {
       updatedAt: '2026-11-18T05:00:00.000Z',
       blockers: [],
       url: null,
+      grouped: null,
     },
     {
       key: 'OPS-7',
@@ -120,6 +124,7 @@ export function sampleData(): TrackerSeed {
       updatedAt: '2026-11-10T00:30:00.000Z',
       blockers: [],
       url: null,
+      grouped: null,
     },
     {
       key: 'CLAIM-3',
@@ -140,6 +145,7 @@ export function sampleData(): TrackerSeed {
       updatedAt: '2026-11-21T04:15:00.000Z',
       blockers: [],
       url: null,
+      grouped: null,
     },
     {
       key: 'CLAIM-4',
@@ -160,6 +166,7 @@ export function sampleData(): TrackerSeed {
       updatedAt: '2026-11-22T01:05:00.000Z',
       blockers: [],
       url: null,
+      grouped: null,
     },
     {
       key: 'CLAIM-5',
@@ -181,6 +188,7 @@ export function sampleData(): TrackerSeed {
       updatedAt: '2026-11-21T23:40:00.000Z',
       blockers: [],
       url: null,
+      grouped: null,
     },
     {
       key: 'QUOTE-3',
@@ -201,6 +209,7 @@ export function sampleData(): TrackerSeed {
       updatedAt: '2026-11-22T06:30:00.000Z',
       blockers: [],
       url: null,
+      grouped: null,
     },
     {
       key: 'QUOTE-4',
@@ -222,6 +231,7 @@ export function sampleData(): TrackerSeed {
       // Built and tested, but the terms a customer agrees to are not yet signed off.
       blockers: [{ key: 'LEGAL-4', title: 'Agree the wording of the discount terms', url: null }],
       url: null,
+      grouped: null,
     },
     {
       key: 'RENEW-1',
@@ -243,6 +253,7 @@ export function sampleData(): TrackerSeed {
       updatedAt: '2026-11-20T03:00:00.000Z',
       blockers: [],
       url: null,
+      grouped: null,
     },
     {
       key: 'RENEW-2',
@@ -264,6 +275,7 @@ export function sampleData(): TrackerSeed {
       updatedAt: '2026-11-09T05:45:00.000Z',
       blockers: [],
       url: null,
+      grouped: null,
     },
   ];
 

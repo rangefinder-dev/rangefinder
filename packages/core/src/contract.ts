@@ -32,8 +32,17 @@ export type SliceSummary = z.infer<typeof SliceSummarySchema>;
  * Shown to people as it is: the message names what is wrong and how many items it affects.
  */
 export const TrackerProblemSchema = z.object({
-  /** The last is not the tracker's: it says a view could not check the work against source control. */
-  code: z.enum(['unmapped_status', 'too_many_slices', 'too_many_tasks', 'evidence_unavailable']),
+  /**
+   * `evidence_unavailable` is not the tracker's: it says a view could not check the work against
+   * source control. `platform_stories` is about stories an adapter shows together as one slice.
+   */
+  code: z.enum([
+    'unmapped_status',
+    'too_many_slices',
+    'too_many_tasks',
+    'evidence_unavailable',
+    'platform_stories',
+  ]),
   message: z.string().min(1),
   /**
    * For `unmapped_status`: which status, how many it hides, and of what. Carried as data so that

@@ -5,6 +5,7 @@ import {
   IntentBlockSchema,
   isLinkUrl,
   LinkUrlSchema,
+  MAX_GROUPED_FROM,
   MAX_INTENT_BLOCK_TEXT,
   MAX_INTENT_BLOCKS,
   MAX_INTENT_BLOCKS_TEXT,
@@ -219,4 +220,21 @@ test('an address is a link only when the host a person reads is the host it goes
   ]) {
     expect(isLinkUrl(bad)).toBe(false);
   }
+});
+
+describe('a slice shown from several stories', () => {
+  test('is not grouped unless it says so', () => {
+    expect(SliceSchema.parse(slice).grouped).toBeNull();
+  });
+
+  test('names the stories it was made from, a bounded number of them', () => {
+    expect(SliceSchema.parse({ ...slice, grouped: { from: ['CLAIM-1', 'CLAIM-2'] } }).grouped).toEqual({
+      from: ['CLAIM-1', 'CLAIM-2'],
+    });
+    expect(SliceSchema.safeParse({ ...slice, grouped: { from: [] } }).success).toBe(false);
+    expect(SliceSchema.safeParse({ ...slice, grouped: { from: [''] } }).success).toBe(false);
+    const many = Array.from({ length: MAX_GROUPED_FROM + 1 }, (_, i) => `CLAIM-${i + 1}`);
+    expect(SliceSchema.safeParse({ ...slice, grouped: { from: many.slice(1) } }).success).toBe(true);
+    expect(SliceSchema.safeParse({ ...slice, grouped: { from: many } }).success).toBe(false);
+  });
 });

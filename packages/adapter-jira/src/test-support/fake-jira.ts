@@ -219,6 +219,18 @@ function runJql(
   const parentOf = (i: JiraIssue) => (i.fields.parent as { key: string } | undefined)?.key;
   take(/project = "([A-Z][A-Z0-9_]*)"/, (m) => (i) => i.key.startsWith(`${m[1]}-`));
   take(/issuetype = ("(?:[^"\\]|\\.)*")/, (m) => (i) => typeOf(i) === quoted(m[1] ?? '')[0]);
+  // A text search, as loose as Jira's may be: every word is somewhere in the summary, in any order.
+  take(/summary ~ ("(?:[^"\\]|\\.)*")/, (m) => {
+    const words = (quoted(m[1] ?? '')[0] ?? '').toLowerCase().split(' ');
+    return (i) => {
+      const held = new Set(
+        String(i.fields.summary ?? '')
+          .toLowerCase()
+          .match(/[\p{L}\p{N}]+/gu) ?? [],
+      );
+      return words.every((word) => held.has(word));
+    };
+  });
   take(/status NOT IN \(([^)]*)\)/, (m) => {
     const excluded = quoted(m[1] ?? '').map((s) => s.toLowerCase());
     return (i) => !excluded.includes(statusOf(i).toLowerCase());

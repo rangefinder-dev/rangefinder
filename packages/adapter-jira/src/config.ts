@@ -1,4 +1,5 @@
 import { StageSchema } from '@rangefinder-dev/core';
+import { RepoSchema } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 
 const BaseUrlSchema = z.string().transform((value, ctx) => {
@@ -156,6 +157,56 @@ const ScopeSchema = z.strictObject({
 });
 export type JiraScope = z.infer<typeof ScopeSchema>;
 
+/** A title prefix that names a platform, such as "[iOS]". It is compared with titles and shown in problems. */
+const PlatformPrefixSchema = z
+  .string()
+  .trim()
+  .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]*$/, 'a prefix must be one line')
+  .min(1, 'a prefix must be 1 to 30 characters')
+  .max(30, 'a prefix must be 1 to 30 characters');
+
+/**
+ * For a project that holds one story per platform for the same piece of work, told apart by a prefix
+ * on the title. Stories whose titles differ only in that prefix are shown as one slice, each story
+ * a task of it. Nothing in Jira is changed, and removing the setting undoes it.
+ */
+const PlatformStoriesSchema = z
+  .strictObject({
+    platforms: z
+      .record(
+        z
+          .string()
+          .regex(/^[A-Za-z][A-Za-z0-9_-]{0,29}$/, 'a platform name must be a short plain word such as ios'),
+        z.strictObject({
+          prefixes: z.array(PlatformPrefixSchema).min(1).max(10),
+          /** Where the platform's code lives. A story or sub-task that carries a repo label keeps its own. */
+          repo: RepoSchema.nullable().default(null),
+        }),
+      )
+      .refine((platforms) => Object.keys(platforms).length >= 1 && Object.keys(platforms).length <= 10, {
+        message: 'must name 1 to 10 platforms',
+      }),
+  })
+  .superRefine((setting, ctx) => {
+    // A prefix under two platforms would make a story's platform an accident of the order they are read in.
+    const owner = new Map<string, string>();
+    for (const [platform, { prefixes }] of Object.entries(setting.platforms)) {
+      for (const prefix of prefixes) {
+        const lower = prefix.toLowerCase();
+        const other = owner.get(lower);
+        if (other === undefined) owner.set(lower, platform);
+        else if (other !== platform) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['platforms', platform, 'prefixes'],
+            message: `the prefix "${prefix}" is also under ${other}: a prefix names one platform (prefixes ignore letter case)`,
+          });
+        }
+      }
+    }
+  });
+export type JiraPlatformStories = z.infer<typeof PlatformStoriesSchema>;
+
 /** How to read one Jira Cloud project as features, slices and tasks. */
 export const JiraTrackerConfigSchema = z
   .strictObject({
@@ -201,6 +252,11 @@ export const JiraTrackerConfigSchema = z
     maxSlices: z.number().int().min(1).max(5000).default(500),
     /** Narrows the list of slices to the tickets that matter now. Absent, every slice not yet released is listed. */
     scope: ScopeSchema.optional(),
+    /**
+     * Stories that are really tasks: one story per platform for the same work. Absent, every story is
+     * a slice. See docs/jira.md, "Stories that are really tasks".
+     */
+    platformStories: PlatformStoriesSchema.optional(),
     /**
      * Whether Rangefinder may write to this project at all: a note on a slice, and the tasks of an
      * approved plan. Off unless switched on, and the writer cannot be built while it is off.

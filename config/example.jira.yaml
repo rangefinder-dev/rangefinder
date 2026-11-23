@@ -47,6 +47,18 @@ tracker:
   #   jql: sprint in openSprints() OR updated >= -30d
   #   label: in-flight
   #   features: [CLAIM-100, CLAIM-140]
+  # One story per platform for the same work, told apart by a title prefix ("[iOS] Status polling",
+  # "[And] - Status polling")? Show them as one slice whose tasks are the stories (docs/jira.md,
+  # "Stories that are really tasks"). Jira is not changed; remove the setting to turn it off.
+  # Released stories are then read too, so bound the read with scope.jql (updated >= -180d).
+  # platformStories:
+  #   platforms:
+  #     ios:
+  #       prefixes: ["[iOS]", "(iOS)", "iOS -"]
+  #       repo: your-org/ios-app            # optional
+  #     android:
+  #       prefixes: ["[And]", "(And)", "AND -", "And -"]
+  #       repo: your-org/android-app
 # Source control (docs/github.md). Give exactly one of tokenEnv and app.
 # sourceControl:
 #   kind: github

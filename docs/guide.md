@@ -54,6 +54,8 @@ The row of controls above the list is yours alone: what you choose is remembered
 - **Hide stale** leaves out slices in backlog or ready that have not been updated in the number of days you give (30 unless you change it; 1 to 365). A slice in build or later is never hidden, and neither is one whose last update is unknown. The page says how many are hidden ("12 stale slices hidden") and **Show them** brings them back.
 - **Filter** keeps the slices whose key, title or feature title contains what you type, whatever the letter case.
 
+A slice whose page says "Shown as one slice by Rangefinder from 2 stories" is held in the tracker as one story per platform; Rangefinder shows those stories as its tasks and changes nothing in the tracker: see "Stories that are really tasks" in [jira.md](jira.md).
+
 If the filters leave nothing, the page says "No slices match" and offers **Clear filters**. If the list is cluttered for everyone, not only for you, ask whoever runs Rangefinder to narrow what is listed at the source: see "Which tickets are listed" in [jira.md](jira.md).
 
 Click a slice to see its intent, its examples, its tasks and the pull requests that mention it.
