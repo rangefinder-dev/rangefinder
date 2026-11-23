@@ -157,6 +157,11 @@ export type BoardBlocker = z.infer<typeof BoardBlockerSchema>;
 
 /** The most tasks a board card lists; the rest are counted. */
 export const MAX_CARD_TASKS = 50;
+/**
+ * The most tasks listed across every card of one board answer. Slices nearest to done keep theirs;
+ * past this the rest are counted on their cards and the answer says tasks were left out.
+ */
+export const MAX_BOARD_TASKS = 2000;
 
 /** One task of a slice, as the Team board shows it in the column of its own stage. */
 export const BoardTaskSchema = z.object({
@@ -196,7 +201,10 @@ export const BoardCardSchema = z.object({
    * and work that is done for the team).
    */
   staleDays: z.number().int().min(0).nullable(),
-  /** The slice's tasks, by key: the first of them, as many as a card lists. */
+  /**
+   * The slice's tasks, by key: the first of them, as many as a card lists. Fewer, or none, when the
+   * whole answer has reached `MAX_BOARD_TASKS`.
+   */
   tasks: z.array(BoardTaskSchema).max(MAX_CARD_TASKS),
   /** How many more tasks the slice has than are listed. Progress counts them all. */
   tasksMore: z.number().int().min(0),

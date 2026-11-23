@@ -4,6 +4,7 @@ import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
 import {
   type Blocker,
   BoardColumnsResponseSchema,
+  MAX_BOARD_TASKS,
   makeExample,
   ReleaseResponseSchema,
   type Slice,
@@ -604,4 +605,38 @@ test('listing the tasks asks the tracker for nothing more: one read of the slice
   const res = await createApp({ ...deps, tracker }, quiet).request('/api/board/columns');
   expect(res.status).toBe(200);
   expect(asked).toEqual(['listSlices', 'listTasksFor']);
+});
+
+test('the whole answer lists at most two thousand tasks: slices nearest to done keep theirs, the rest are counted, and it says so', async () => {
+  const data = seed();
+  // 45 slices of 50 tasks each: 2,250 tasks, 250 more than the answer may list.
+  const stages: Stage[] = ['ready-for-release', 'in-testing', 'in-build'];
+  data.slices = Array.from({ length: 45 }, (_, i) =>
+    slice(`BIG-${i + 1}`, stages[Math.floor(i / 15)] ?? 'ready'),
+  );
+  data.tasks = data.slices.flatMap((s) =>
+    Array.from({ length: 50 }, (_, i) => task(`${s.key}-T${i + 1}`, s.key, 'in-build')),
+  );
+  const body = await setup({ seed: data }).columns();
+  expect(MAX_BOARD_TASKS).toBe(2000);
+  const listed = body.cards.reduce((sum, c) => sum + c.tasks.length, 0);
+  expect(listed).toBe(2000);
+  // Every task is still counted, listed or not, on its card and in the column.
+  expect(body.cards.every((c) => c.tasks.length + c.tasksMore === 50 && c.progress.total === 50)).toBe(true);
+  expect(body.columns.find((c) => c.stage === 'in-build')?.count).toBe(2250);
+  // Nearest to done first, then by key: the last five in build, by key, go without.
+  const without = body.cards.filter((c) => c.tasks.length === 0).map((c) => c.key);
+  expect(without).toEqual(['BIG-41', 'BIG-42', 'BIG-43', 'BIG-44', 'BIG-45']);
+  expect(body.cards.filter((c) => c.stage !== 'in-build').every((c) => c.tasks.length === 50)).toBe(true);
+  expect(body.problems).toContainEqual({
+    code: 'too_many_tasks',
+    message:
+      'Only 2,000 tasks are listed on the board, for the slices nearest to done first: 250 tasks of 5 slices are counted but not listed.',
+  });
+  expect(BoardColumnsResponseSchema.safeParse(body).success).toBe(true);
+});
+
+test('an answer within the bound says nothing about tasks left out', async () => {
+  const body = await setup().columns();
+  expect(body.problems.filter((p) => p.code === 'too_many_tasks')).toEqual([]);
 });

@@ -195,7 +195,7 @@ describe('the Team board with a card for each slice', () => {
     expect(screen.queryByRole('link', { name: 'QUOTE-4' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'OPS-9' })).toBeVisible();
     expect(within(lane('Get a quote and buy')).getByText(/^\d+ slices?: /)).toBeVisible();
-    expect(stored().collapsedLanes).toEqual(['QUOTE']);
+    expect(stored().collapsedLanes).toEqual({ all: false, except: ['QUOTE'] });
     first.unmount();
     await renderBoard(withLoose());
     expect(screen.getByRole('button', { name: 'Get a quote and buy' })).toHaveAttribute(
@@ -209,14 +209,14 @@ describe('the Team board with a card for each slice', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Swim lanes by feature' }));
     await userEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
     expect(keysIn(screen.getByRole('group', { name: 'Board columns' }))).toEqual([]);
-    expect(stored().collapsedLanes).toEqual(['CLAIM', 'QUOTE', '']);
+    expect(stored().collapsedLanes).toEqual({ all: true, except: [] });
     await userEvent.click(screen.getByRole('button', { name: 'Make a claim' }));
     expect(
       keysIn(screen.getByRole('group', { name: 'Board columns' })).every((k) => k?.startsWith('CLAIM-')),
     ).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: 'Expand all' }));
     expect(screen.getByRole('link', { name: 'OPS-9' })).toBeVisible();
-    expect(stored().collapsedLanes).toEqual([]);
+    expect(stored().collapsedLanes).toEqual({ all: false, except: [] });
   });
 
   it('offers nothing to fold lanes with until lanes are on', async () => {
@@ -363,6 +363,10 @@ describe('the Team board when there is little or nothing to show', () => {
     mockFetch(jsonResponse(200, { slices: [] }));
     renderPage();
     expect(await screen.findByRole('button', { name: 'Retry' })).toBeVisible();
+    // Not "something went wrong": the likely cause, and what to do about it.
+    expect(
+      screen.getByText('The page and the server are different versions: rebuild, restart and reload'),
+    ).toBeVisible();
   });
 });
 

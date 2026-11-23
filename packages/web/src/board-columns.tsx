@@ -1,5 +1,5 @@
 import type { BoardColumn, Stage } from '@rangefinder-dev/core/model';
-import type { CSSProperties, ReactNode } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef } from 'react';
 import { plural } from './board-shared';
 import { stageLabel } from './stage-label';
 
@@ -45,6 +45,8 @@ export interface ShownColumn {
   column: BoardColumn;
   /** What is below the heading in this view, such as "3 tasks". */
   here: string;
+  /** What the limit counted that is not below the heading, and why. Absent when nothing is out of sight. */
+  note?: string;
   /** Present when the column can fold away. */
   fold?: { folded: boolean; onFold: (folded: boolean) => void; controls?: string };
 }
@@ -76,7 +78,12 @@ export function ColumnHead({
   const name = stageLabel(column.stage);
   const warn = column.state === 'over' || column.state === 'at';
   return (
-    <div className="board-column-head" data-limit={column.state} data-folded={isFolded(shown)}>
+    <div
+      className="board-column-head"
+      data-stage={column.stage}
+      data-limit={column.state}
+      data-folded={isFolded(shown)}
+    >
       <h2 id={headingId}>
         {fold ? (
           <button
@@ -95,6 +102,8 @@ export function ColumnHead({
       <span className={warn ? 'board-count board-count-warn' : 'board-count'}>
         {countText(column, shown.here, countBy)}
       </span>
+      {/* A strip has room for its name and count only; the count already says how many are not listed. */}
+      {shown.note !== undefined && !isFolded(shown) && <span className="board-count-note">{shown.note}</span>}
     </div>
   );
 }
@@ -113,14 +122,17 @@ export function trackStyle(columns: readonly ShownColumn[], min: number, share: 
   const width = (columns.length - folded) * min + folded * FOLDED_WIDTH + (columns.length - 1) * COLUMN_GAP;
   return {
     '--board-tracks': tracks,
-    // The lanes stop short of a folded strip, so its name can read down the side of them.
+    // The lanes and the headings above them share the open columns; a folded one is a strip beside them.
     '--board-lane-tracks': `repeat(${columns.length - folded}, minmax(0, 1fr))`,
-    '--board-strips': `${folded * (FOLDED_WIDTH + COLUMN_GAP)}px`,
     '--board-min': `${width}px`,
   } as CSSProperties;
 }
 
-/** Lanes across every column: the stage names once along the top, staying in view, and the lanes below. */
+/**
+ * Lanes across every column: the stage names once along the top, staying in view, and the lanes
+ * below. A folded column is a strip of its own beside all of that, a real column of the layout, so
+ * the board is always at least as tall as the strip's name and count are long, however few lanes.
+ */
 export function LaneBoard({
   columns,
   countBy,
@@ -133,14 +145,44 @@ export function LaneBoard({
   min: number;
   children: ReactNode;
 }) {
+  const mainId = useId();
+  const board = useRef<HTMLDivElement>(null);
+  const justFolded = useRef<string | null>(null);
+  // Folding moves a heading between the row of headings and a strip of its own, which makes a new
+  // button of it. The keyboard follows it there, or it would be left on nothing. Runs after every
+  // draw, and acts only after a fold.
+  useEffect(() => {
+    const stage = justFolded.current;
+    if (stage === null) return;
+    justFolded.current = null;
+    board.current?.querySelector<HTMLElement>(`[data-stage="${stage}"] .board-fold`)?.focus();
+  });
+  // A column's cells are spread across the lanes, so what its fold button controls is all of them.
+  const head = (shown: ShownColumn) => {
+    const { fold } = shown;
+    const onFold = (folded: boolean) => {
+      justFolded.current = shown.column.stage;
+      fold?.onFold(folded);
+    };
+    return (
+      <ColumnHead
+        key={shown.column.stage}
+        shown={fold ? { ...shown, fold: { ...fold, onFold, controls: mainId } } : shown}
+        countBy={countBy}
+      />
+    );
+  };
   return (
-    <div className="board-lanes" style={trackStyle(columns, min, 'minmax(0, 1fr)')}>
-      <div className="board-lane-heads">
-        {columns.map((shown) => (
-          <ColumnHead key={shown.column.stage} shown={shown} countBy={countBy} />
-        ))}
+    <div ref={board} className="board-lanes" style={trackStyle(columns, min, 'minmax(0, 1fr)')}>
+      <div id={mainId} className="board-lanes-main">
+        <div className="board-lane-heads">{columns.filter((shown) => !isFolded(shown)).map(head)}</div>
+        {children}
       </div>
-      {children}
+      {columns.filter(isFolded).map((shown) => (
+        <div key={shown.column.stage} className="board-lanes-strip">
+          {head(shown)}
+        </div>
+      ))}
     </div>
   );
 }

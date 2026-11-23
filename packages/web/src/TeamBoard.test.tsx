@@ -1,9 +1,9 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ColumnBoardPage } from './ColumnBoardPage';
-import { forgetEverything } from './cache';
+import { forgetEverything, refreshEverything } from './cache';
 import { boardColumns, boardTask, card } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
@@ -194,7 +194,7 @@ describe('the Team board with a card for each task', () => {
     // A task in backlog has no column while backlog is hidden: the summary still says it is there.
     expect(
       within(lane('CLAIM-5 Save a claim for later')).getByText(
-        '4 tasks: 1 in backlog, 1 ready, 1 in build, 1 ready for release',
+        '4 tasks: 1 in backlog (hidden), 1 ready, 1 in build, 1 ready for release',
       ),
     ).toBeVisible();
     expect(
@@ -223,7 +223,7 @@ describe('the Team board with a card for each task', () => {
     expect(screen.queryByText('CLAIM-12')).not.toBeInTheDocument();
     expect(within(lane('CLAIM-1 Claim with a photo')).getByText(/^4 tasks: /)).toBeVisible();
     expect(screen.getByText('CLAIM-52')).toBeVisible();
-    expect(stored().collapsedSlices).toEqual(['CLAIM-1']);
+    expect(stored().collapsedSlices).toEqual({ all: false, except: ['CLAIM-1'] });
     first.unmount();
     await renderBoard();
     expect(screen.getByRole('button', { name: 'CLAIM-1 Claim with a photo' })).toHaveAttribute(
@@ -236,17 +236,11 @@ describe('the Team board with a card for each task', () => {
     await renderBoard();
     await userEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
     expect(screen.queryAllByRole('listitem')).toHaveLength(0);
-    expect(stored().collapsedSlices).toEqual([
-      'CLAIM-1',
-      'CLAIM-3',
-      'CLAIM-4',
-      'CLAIM-5',
-      'QUOTE-2',
-      'QUOTE-4',
-    ]);
+    // Every lane, however many: what is kept is "all", not a list of them.
+    expect(stored().collapsedSlices).toEqual({ all: true, except: [] });
     await userEvent.click(screen.getByRole('button', { name: 'Expand all' }));
     expect(screen.getByText('CLAIM-12')).toBeVisible();
-    expect(stored().collapsedSlices).toEqual([]);
+    expect(stored().collapsedSlices).toEqual({ all: false, except: [] });
   });
 
   it('filters by slice key, slice title or feature, keeping every task of a slice that matches', async () => {
@@ -278,12 +272,11 @@ describe('the Team board with a card for each task', () => {
     await renderBoard();
     const counts = screen.getAllByRole('heading', { level: 2 }).map((h) => h.parentElement?.textContent);
     expect(counts).toEqual([
-      'Ready1 task, 1 slice with no tasks · 2 of 6 tasks',
-
-      'In build4 tasks · 5 of 4 tasks, over limit',
+      'Ready1 task listed, 1 not listed, 1 slice with no tasks · 2 of 6 tasks1 more counted is not shown here: 1 beyond those listed for each slice',
+      'In build4 tasks listed, 1 not listed · 5 of 4 tasks, over limit1 more counted is not shown here: 1 beyond those listed for each slice',
       'In review1 task',
       'Handover0 tasks',
-      'In testing1 task · 3 of 3 tasks, at limit',
+      'In testing1 task listed, 2 not listed · 3 of 3 tasks, at limit2 more counted are not shown here: 2 beyond those listed for each slice',
       'Ready for release6 tasks',
     ]);
     await userEvent.click(screen.getByRole('radio', { name: 'Slices' }));
@@ -295,7 +288,9 @@ describe('the Team board with a card for each task', () => {
   it('says only what is there: a column holding nothing but slices with no tasks does not say "0 tasks"', async () => {
     await renderBoard({ ...boardColumns(), cards: [card('QUOTE-2', 'ready'), card('CLAIM-1', 'in-build')] });
     const ready = screen.getByRole('heading', { level: 2, name: 'Ready' });
-    expect(ready.parentElement).toHaveTextContent('Ready1 slice with no tasks · 2 of 6 tasks');
+    expect(ready.parentElement).toHaveTextContent(
+      'Ready0 tasks listed, 2 not listed, 1 slice with no tasks · 2 of 6 tasks',
+    );
   });
 
   it('renders ticket text as text', async () => {
@@ -369,7 +364,10 @@ describe('the Team board: Ready for release folds away', () => {
           : () => screen.queryByText('CLAIM-41');
       expect(shown()).toBeVisible();
       await userEvent.click(toggle);
-      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      // Folded, the heading is a strip of its own, and may be a new button: the keyboard is on it.
+      const folded = screen.getByRole('button', { name: 'Ready for release' });
+      expect(folded).toHaveAttribute('aria-expanded', 'false');
+      expect(document.activeElement).toBe(folded);
       expect(shown()).not.toBeInTheDocument();
       expect(document.querySelectorAll('[data-folded="true"] .board-card')).toHaveLength(0);
       // Its heading and count are still said.
@@ -503,5 +501,375 @@ describe('the Team board: walk the board beside it', () => {
     expect(section.compareDocumentPosition(board) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.click(toggle);
     expect(screen.queryByText(walk.summary.headline)).not.toBeInTheDocument();
+  });
+});
+
+/** One column's heading, count and note, as text. */
+const head = (name: string) =>
+  screen.getByRole('heading', { level: 2, name }).parentElement?.textContent ?? '';
+/** A board of one column's worth: the server's count at one stage, and the cards given. */
+const boardOf = (
+  cards: ReturnType<typeof card>[],
+  column: { stage: 'in-build' | 'ready'; count: number; limit: number | null },
+  countBy: 'task' | 'slice' = 'task',
+) => ({
+  ...boardColumns(),
+  countBy,
+  columns: [
+    {
+      ...column,
+      state:
+        column.limit === null || column.count < column.limit
+          ? ('under' as const)
+          : column.count === column.limit
+            ? ('at' as const)
+            : ('over' as const),
+    },
+  ],
+  cards,
+});
+
+describe('the Team board: a limit that counts more than the page shows', () => {
+  it('says nothing more when every task counted is drawn', async () => {
+    await renderBoard(
+      boardOf(
+        [
+          card('CLAIM-1', 'in-build', {
+            tasks: [boardTask('T-1', 'in-build'), boardTask('T-2', 'in-build')],
+          }),
+        ],
+        { stage: 'in-build', count: 2, limit: 1 },
+      ),
+    );
+    expect(head('In build')).toBe('In build2 tasks · 2 of 1 task, over limit');
+  });
+
+  it('says how many counted tasks are in backlog slices while backlog is hidden, and stops saying so when it is shown', async () => {
+    await renderBoard(
+      boardOf(
+        [
+          card('CLAIM-1', 'in-build', { tasks: [boardTask('T-1', 'in-build')] }),
+          // A slice still in backlog with work already started on it.
+          card('CLAIM-2', 'backlog', { tasks: [boardTask('T-2', 'in-build'), boardTask('T-3', 'in-build')] }),
+        ],
+        { stage: 'in-build', count: 3, limit: 2 },
+      ),
+    );
+    expect(head('In build')).toBe(
+      'In build1 task listed, 2 not listed · 3 of 2 tasks, over limit2 more counted are not shown here: 2 in backlog slices while backlog is hidden',
+    );
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show backlog' }));
+    expect(head('In build')).toBe('In build3 tasks · 3 of 2 tasks, over limit');
+  });
+
+  it('says how many are in slices past this board, listed there or not in the answer at all', async () => {
+    await renderBoard(
+      boardOf(
+        [
+          card('CLAIM-1', 'in-build', { tasks: [boardTask('T-1', 'in-build')] }),
+          card('CLAIM-2', 'released', { tasks: [boardTask('T-2', 'in-build')] }),
+        ],
+        // One more than any card accounts for: its slice is not in the answer.
+        { stage: 'in-build', count: 3, limit: 2 },
+      ),
+    );
+    expect(head('In build')).toBe(
+      'In build1 task listed, 2 not listed · 3 of 2 tasks, over limit2 more counted are not shown here: 2 in slices past this board',
+    );
+  });
+
+  it('says how many are beyond the tasks the server lists, and gives every reason that applies', async () => {
+    await renderBoard(
+      boardOf(
+        [
+          card('CLAIM-1', 'in-build', { tasks: [boardTask('T-1', 'in-build')], tasksMore: 9 }),
+          card('CLAIM-2', 'backlog', { tasks: [boardTask('T-2', 'in-build')] }),
+          card('CLAIM-3', 'released', { tasks: [boardTask('T-3', 'in-build')] }),
+        ],
+        { stage: 'in-build', count: 7, limit: 4 },
+      ),
+    );
+    expect(head('In build')).toBe(
+      'In build1 task listed, 6 not listed · 7 of 4 tasks, over limit6 more counted are not shown here: 1 in backlog slices while backlog is hidden; 1 in slices past this board; 4 beyond those listed for each slice',
+    );
+  });
+
+  it('with slice cards under a count of tasks, reports only what is off the page, not tasks whose slice is in another column', async () => {
+    remember({ cards: 'slices' });
+    await renderBoard(
+      boardOf(
+        [
+          card('CLAIM-1', 'in-build', { tasks: [boardTask('T-1', 'in-build')] }),
+          // In sight, under Ready: the usual case when cards are slices, and nothing to remark on.
+          card('CLAIM-2', 'ready', { tasks: [boardTask('T-2', 'in-build')] }),
+        ],
+        { stage: 'in-build', count: 2, limit: 1 },
+      ),
+    );
+    expect(head('In build')).toBe('In build1 slice · 2 of 1 task, over limit');
+  });
+
+  it('with slice cards under a count of tasks, still says when counted tasks are in a hidden backlog slice', async () => {
+    remember({ cards: 'slices' });
+    await renderBoard(
+      boardOf(
+        [
+          card('CLAIM-1', 'in-build', { tasks: [boardTask('T-1', 'in-build')] }),
+          card('CLAIM-2', 'backlog', { tasks: [boardTask('T-2', 'in-build')] }),
+        ],
+        { stage: 'in-build', count: 2, limit: 1 },
+      ),
+    );
+    expect(head('In build')).toBe(
+      'In build1 slice · 2 of 1 task, over limit1 more counted is not shown here: 1 in backlog slices while backlog is hidden',
+    );
+  });
+
+  it('when limits count slices, says so when a counted slice is not on the page', async () => {
+    await renderBoard(
+      boardOf(
+        [
+          card('CLAIM-1', 'in-build', { tasks: [boardTask('T-1', 'in-build')] }),
+          // In build as a slice, with its only task already in review: its lane is in sight.
+          card('CLAIM-2', 'in-build', { tasks: [boardTask('T-2', 'in-review')] }),
+        ],
+        { stage: 'in-build', count: 3, limit: 2 },
+        'slice',
+      ),
+    );
+    expect(head('In build')).toBe(
+      'In build1 task · 3 of 2 slices, over limit1 more counted is not shown here: 1 not listed by the server',
+    );
+    await userEvent.click(screen.getByRole('radio', { name: 'Slices' }));
+    expect(head('In build')).toBe(
+      'In build2 slices listed, 1 not listed · 3 of 2 slices, over limit1 more counted is not shown here: 1 not listed by the server',
+    );
+  });
+
+  it('a folded Ready for release strip keeps its count and leaves the reasons out', async () => {
+    remember({ releaseFolded: true });
+    await renderBoard({
+      ...boardColumns(),
+      columns: boardColumns().columns.map((c) => (c.stage === 'ready-for-release' ? { ...c, count: 9 } : c)),
+    });
+    expect(head('Ready for release')).toBe('Ready for release6 tasks listed, 4 not listed');
+  });
+});
+
+describe('the Team board: the review of its lanes', () => {
+  it("says the slice's own stage in words in its lane heading", async () => {
+    await renderBoard();
+    expect(within(lane('CLAIM-3 Claim status')).getByText('Slice in testing')).toBeVisible();
+    expect(within(lane('QUOTE-2 Pay monthly')).getByText('Slice ready')).toBeVisible();
+  });
+
+  it('does not show a lane for a match that has no column on the page, and says the match is there', async () => {
+    await renderBoard();
+    // CLAIM-54 is in backlog, and backlog is hidden.
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'claim-54');
+    expect(screen.queryAllByRole('heading', { level: 3 })).toHaveLength(0);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Showing 0 of 6 slices · 1 match in backlog, not shown',
+    );
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show backlog' }));
+    expect(laneNames()).toEqual(['CLAIM-5 Save a claim for later']);
+    expect(screen.getByText('CLAIM-54')).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent(/^Showing 1 of 7 slices$/);
+  });
+
+  it('gives a filtered lane a summary that agrees with the cards drawn', async () => {
+    await renderBoard();
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'claim-13');
+    const claim = lane('CLAIM-1 Claim with a photo');
+    expect(within(claim).getByText('1 of 4 tasks match')).toBeVisible();
+    expect(within(claim).queryByText(/^4 tasks: /)).not.toBeInTheDocument();
+    // A slice that matches by its own name keeps every task, and its usual summary.
+    await userEvent.clear(screen.getByRole('searchbox', { name: 'Filter' }));
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'photo');
+    expect(within(lane('CLAIM-1 Claim with a photo')).getByText(/^4 tasks: /)).toBeVisible();
+  });
+
+  it('folds every lane with Collapse all however many there are, and folding one more never reopens another', async () => {
+    const many = Array.from({ length: 620 }, (_, i) =>
+      card(`BIG-${i + 1}`, 'in-build', { tasks: [boardTask(`BIG-${i + 1}-T`, 'in-build')] }),
+    );
+    remember({
+      collapsedSlices: { all: false, except: Array.from({ length: 500 }, (_, i) => `BIG-${i + 1}`) },
+    });
+    await renderBoard({ ...boardColumns(), cards: many });
+    // Asked of the document directly: with this many lanes, finding buttons by role is slow.
+    const open = () => [...document.querySelectorAll('button.board-fold-icon[aria-expanded="true"]')];
+    const fold = (key: string) =>
+      document.querySelector(`button[aria-label="${key} Slice ${key}"]`) as HTMLElement;
+    expect(open()).toHaveLength(120);
+    // The list of folded lanes is full: one more is still folded, and none comes back.
+    await userEvent.click(fold('BIG-501'));
+    expect(open()).toHaveLength(119);
+    expect(fold('BIG-1')).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(screen.getByRole('button', { name: 'Expand all' }));
+    expect(open()).toHaveLength(620);
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expect(open()).toHaveLength(0);
+    expect(document.querySelectorAll('.board-card')).toHaveLength(0);
+    expect(stored().collapsedSlices).toEqual({ all: true, except: [] });
+    await userEvent.click(fold('BIG-7'));
+    expect(open()).toHaveLength(1);
+    expect(stored().collapsedSlices).toEqual({ all: true, except: ['BIG-7'] });
+  }, 60_000);
+
+  it('still reads the list of folded lanes an older version remembered', async () => {
+    remember({ collapsedSlices: ['CLAIM-1'] });
+    await renderBoard();
+    expect(screen.getByRole('button', { name: 'CLAIM-1 Claim with a photo' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.getByRole('button', { name: 'CLAIM-3 Claim status' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+  });
+
+  it('folds a lane whose key is longer than is kept, and still knows it after a reload', async () => {
+    const long = `LONG-${'9'.repeat(260)}`;
+    const body = {
+      ...boardColumns(),
+      cards: [
+        card(long, 'in-build', { title: 'Long', tasks: [boardTask('L-1', 'in-build')] }),
+        card('CLAIM-1', 'in-build', { title: 'Short', tasks: [boardTask('C-1', 'in-build')] }),
+      ],
+    };
+    const first = await renderBoard(body);
+    await userEvent.click(screen.getByRole('button', { name: 'CLAIM-1 Short' }));
+    await userEvent.click(screen.getByRole('button', { name: `${long} Long` }));
+    expect(screen.getByRole('button', { name: `${long} Long` })).toHaveAttribute('aria-expanded', 'false');
+    first.unmount();
+    await renderBoard(body);
+    // Neither is lost: a key too long to keep does not throw the list away.
+    expect(screen.getByRole('button', { name: `${long} Long` })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: 'CLAIM-1 Short' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['tasks', {}],
+    ['slices in lanes by feature', { cards: 'slices', groupByFeature: true }],
+  ])(
+    'names what the Ready for release fold button controls in the lane layout (%s), and keeps the strip beside the lanes',
+    async (_name, view) => {
+      remember(view);
+      await renderBoard();
+      const toggle = screen.getByRole('button', { name: 'Ready for release' });
+      const controlled = document.getElementById(toggle.getAttribute('aria-controls') ?? '');
+      expect(controlled).not.toBeNull();
+      expect(controlled).toContainElement(
+        screen.getByText(view.cards === 'slices' ? 'Claim receipt' : 'CLAIM-41'),
+      );
+      await userEvent.click(toggle);
+      const folded = screen.getByRole('button', { name: 'Ready for release' });
+      expect(document.getElementById(folded.getAttribute('aria-controls') ?? '')).not.toBeNull();
+      // Folded, the strip is a column of its own beside the lanes, never inside the row of headings:
+      // it is as long as its name and count, however short the lanes are.
+      const strip = folded.closest('.board-lanes-strip');
+      expect(strip).not.toBeNull();
+      expect(strip?.parentElement).toHaveClass('board-lanes');
+      expect(strip).toHaveTextContent(/Ready for release\d+ (task|slice)/);
+      // With nothing matching, the strip and its count are still there.
+      await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'zzz');
+      expect(screen.getByText('Nothing here')).toBeVisible();
+      expect(
+        screen.getByRole('button', { name: 'Ready for release' }).closest('.board-lanes-strip'),
+      ).toHaveTextContent(/Ready for release\d+ (task|slice)/);
+    },
+  );
+});
+
+describe('the Team board on a phone, with a card for each task', () => {
+  it('gives each slice sub-heading the feature name and where its tasks are, with those not listed and those in hidden backlog', async () => {
+    narrow(true);
+    await renderBoard();
+    const build = screen.getByRole('region', { name: 'In build' });
+    const quote = within(build).getByRole('heading', { level: 3, name: 'QUOTE-4 Quote for a second address' })
+      .parentElement as HTMLElement;
+    expect(within(quote).getByText('Get a quote and buy')).toBeVisible();
+    expect(within(quote).getByText('4 tasks: 1 in build, 3 not listed')).toBeVisible();
+    const save = within(build).getByRole('heading', { level: 3, name: 'CLAIM-5 Save a claim for later' })
+      .parentElement as HTMLElement;
+    expect(within(save).getByText('Make a claim')).toBeVisible();
+    expect(
+      within(save).getByText('4 tasks: 1 in backlog (hidden), 1 ready, 1 in build, 1 ready for release'),
+    ).toBeVisible();
+  });
+
+  it("shows a slice's blocked and not-updated notes once, in the first column it appears in", async () => {
+    narrow(true);
+    await renderBoard();
+    // CLAIM-5 is stale and has tasks in ready, in build and ready for release.
+    expect(screen.getAllByText('not updated in 5 days')).toHaveLength(1);
+    expect(
+      within(screen.getByRole('region', { name: 'Ready' })).getByText('not updated in 5 days'),
+    ).toBeVisible();
+    // CLAIM-1 is blocked and has tasks in build, in review and ready for release.
+    const blocked = screen.getAllByText(/^CLAIM-14 blocked by PLAT-88/);
+    expect(blocked).toHaveLength(1);
+    expect(screen.getByRole('region', { name: 'In build' })).toContainElement(blocked[0] as HTMLElement);
+    // With the first column folded away, the notes move to the next one in view.
+    await userEvent.click(screen.getByRole('button', { name: 'Ready' }));
+    expect(
+      within(screen.getByRole('region', { name: 'In build' })).getByText('not updated in 5 days'),
+    ).toBeVisible();
+    expect(screen.getAllByText('not updated in 5 days')).toHaveLength(1);
+  });
+});
+
+describe('the Team board: asking again', () => {
+  it('reads the board and the open Walk panel again once each on Refresh, keeping both in view meanwhile', async () => {
+    remember({ walkOpen: true });
+    const { fetchMock } = await renderBoard();
+    const panel = await screen.findByRole('complementary', { name: 'Walk the board' });
+    expect(await within(panel).findByText(walk.summary.headline)).toBeVisible();
+    expect(asked(fetchMock).sort()).toEqual(['/api/board', '/api/board/columns']);
+    act(() => refreshEverything());
+    await waitFor(() => expect(asked(fetchMock)).toHaveLength(4));
+    expect(screen.getByText('CLAIM-12')).toBeVisible();
+    expect(within(panel).getByText(walk.summary.headline)).toBeVisible();
+    // Give anything else that might ask a chance to: nothing does.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(asked(fetchMock).sort()).toEqual([
+      '/api/board',
+      '/api/board',
+      '/api/board/columns',
+      '/api/board/columns',
+    ]);
+  });
+
+  it('keeps the keyboard in the Walk panel after its Retry', async () => {
+    let calls = 0;
+    remember({ walkOpen: true });
+    render(<main tabIndex={-1} />);
+    await renderBoard(boardColumns(), () => {
+      calls += 1;
+      return calls === 1 ? jsonResponse(502, { error: 'tracker_unavailable' }) : jsonResponse(200, walk);
+    });
+    const panel = await screen.findByRole('complementary', { name: 'Walk the board' });
+    await userEvent.click(await within(panel).findByRole('button', { name: 'Retry' }));
+    expect(document.activeElement).toBe(panel);
+    expect(await within(panel).findByText(walk.summary.headline)).toBeVisible();
+    expect(document.activeElement).toBe(panel);
+  });
+
+  it('on a phone, keeps the keyboard in the Walk section after its Retry', async () => {
+    narrow(true);
+    let calls = 0;
+    remember({ walkOpen: true });
+    render(<main tabIndex={-1} />);
+    await renderBoard(boardColumns(), () => {
+      calls += 1;
+      return calls === 1 ? jsonResponse(502, { error: 'tracker_unavailable' }) : jsonResponse(200, walk);
+    });
+    const section = screen.getByRole('region', { name: 'Walk the board' });
+    await userEvent.click(await within(section).findByRole('button', { name: 'Retry' }));
+    expect(section).toContainElement(document.activeElement as HTMLElement);
   });
 });

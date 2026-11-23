@@ -263,7 +263,14 @@ function Board({ summary, problems, level }: BoardResponse & { level: Level }) {
  * The morning summary itself: asked for when it is shown, and failing on its own. The page at /walk
  * and the panel beside the Team board are both this, so the two can never read differently.
  */
-export function WalkSummary({ level = 2 }: { level?: Level }) {
+export function WalkSummary({
+  level = 2,
+  focusAfterRetry,
+}: {
+  level?: Level;
+  /** Where the keyboard goes after Retry, when the summary is not the page: see `LoadError`. */
+  focusAfterRetry?: () => HTMLElement | null;
+}) {
   const { query } = useTeam();
   const load = useCallback(() => loadBoard(query), [query]);
   const { state, retry } = useLoad(load);
@@ -275,7 +282,7 @@ export function WalkSummary({ level = 2 }: { level?: Level }) {
           // The module is off: there is nothing to retry, and nothing has gone wrong.
           <p className="muted">Walk the board is not switched on for this deployment.</p>
         ) : (
-          <LoadError error={state.error} onRetry={retry} />
+          <LoadError error={state.error} onRetry={retry} focusAfterRetry={focusAfterRetry} />
         ))}
       {state.status === 'loaded' && <Board {...state.data} level={level} />}
     </>

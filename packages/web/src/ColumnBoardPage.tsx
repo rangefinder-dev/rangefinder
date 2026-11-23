@@ -3,6 +3,7 @@ import {
   type BoardColumn,
   type BoardColumnsResponse,
   STAGES,
+  type Stage,
   StageSchema,
 } from '@rangefinder-dev/core/model';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -19,6 +20,8 @@ import {
   teamColumns,
   trackStyle,
 } from './board-columns';
+import { unseen } from './board-counts';
+import { ALL_FOLDED, type Folds, FoldsSchema, isLaneFolded, NO_FOLDS, withFold } from './board-folds';
 import {
   BoardLoadError,
   blockedText,
@@ -32,14 +35,20 @@ import {
 } from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { stageLabel } from './stage-label';
-import { onTeamBoard, TaskColumn, TaskLanes, taskLanes, tasksHere } from './TeamBoardTasks';
+import {
+  laneHasCardIn,
+  onTeamBoard,
+  TaskColumn,
+  type TaskLane,
+  TaskLanes,
+  taskLanes,
+  tasksHere,
+} from './TeamBoardTasks';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
 
 const STORAGE_KEY = 'rangefinder.board-view';
 const MAX_FILTER = 200;
-const MAX_LANES = 500;
-const MAX_LANE_KEY = 200;
 
 /**
  * How one person looks at the board. Each setting falls back on its own, so one bad value (an older
@@ -54,9 +63,9 @@ const ViewSchema = z.object({
   /** The columns folded away on a phone. */
   collapsed: z.array(StageSchema).max(STAGES.length).catch([]),
   /** The swim lanes folded away, by feature key; the lane of slices with no feature is ''. */
-  collapsedLanes: z.array(z.string().max(MAX_LANE_KEY)).max(MAX_LANES).catch([]),
+  collapsedLanes: FoldsSchema,
   /** The slice lanes folded away where the cards are tasks, by slice key. */
-  collapsedSlices: z.array(z.string().max(MAX_LANE_KEY)).max(MAX_LANES).catch([]),
+  collapsedSlices: FoldsSchema,
   /** Ready for release folded to a strip, on a wide screen. */
   releaseFolded: z.boolean().catch(false),
   /** The morning summary open beside the board. */
@@ -286,13 +295,14 @@ function Lanes({
   columns,
   shown,
   countBy,
-  collapsed,
+  folded,
   onFold,
 }: {
   columns: readonly ShownColumn[];
   shown: readonly BoardCard[];
   countBy: 'task' | 'slice';
-  collapsed: readonly string[];
+  /** Whether the lane of this feature is folded away. */
+  folded: (key: string) => boolean;
   onFold: (key: string, folded: boolean) => void;
 }) {
   const groups = byFeature(shown);
@@ -306,7 +316,7 @@ function Lanes({
             key={group.key}
             group={group}
             columns={columns}
-            folded={collapsed.includes(group.key)}
+            folded={folded(group.key)}
             onFold={(folded) => onFold(group.key, folded)}
           />
         ))
@@ -315,17 +325,27 @@ function Lanes({
   );
 }
 
-/** A list of keys with one folded in or out, never growing without bound. */
-function withKey(keys: readonly string[], key: string, folded: boolean): string[] {
-  return folded ? [...new Set([...keys, key])].slice(-MAX_LANES) : keys.filter((held) => held !== key);
+/**
+ * On a phone a slice is headed in every column it has a task in. Its notes go under the first of
+ * those in view, left to right: a column that is folded away shows nothing, so it cannot carry them.
+ */
+function notesColumns(lanes: readonly TaskLane[], columns: readonly ShownColumn[]): Map<string, Stage> {
+  const open = columns.filter((shown) => !isFolded(shown)).map((shown) => shown.column.stage);
+  const first = new Map<string, Stage>();
+  for (const lane of lanes) {
+    const stage = open.find((at) => laneHasCardIn(lane, at));
+    if (stage !== undefined) first.set(lane.card.key, stage);
+  }
+  return first;
 }
 
 /** The morning summary beside the board on a wide screen. It scrolls on its own, as the board does. */
 function WalkPanel({ id, onClose }: { id: string; onClose: () => void }) {
   const headingId = useId();
+  const panel = useRef<HTMLElement>(null);
   return (
     // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable to be scrolled by keyboard
-    <aside id={id} className="board-walk" aria-labelledby={headingId} tabIndex={0}>
+    <aside id={id} ref={panel} className="board-walk" aria-labelledby={headingId} tabIndex={0}>
       <div className="board-walk-head">
         <h2 id={headingId} className="board-walk-title">
           Walk the board
@@ -335,8 +355,9 @@ function WalkPanel({ id, onClose }: { id: string; onClose: () => void }) {
           Close
         </button>
       </div>
-      {/* Mounted only while open: nothing is asked of the server until someone wants it. */}
-      <WalkSummary level={3} />
+      {/* Mounted only while open: nothing is asked of the server until someone wants it. Its Retry */}
+      {/* leaves the keyboard here in the panel, not at the top of the page behind it. */}
+      <WalkSummary level={3} focusAfterRetry={() => panel.current} />
     </aside>
   );
 }
@@ -345,11 +366,13 @@ function WalkPanel({ id, onClose }: { id: string; onClose: () => void }) {
 function WalkSection({ open, onToggle }: { open: boolean; onToggle: (open: boolean) => void }) {
   const headingId = useId();
   const bodyId = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
   return (
     <section className="board-walk-fold" aria-labelledby={headingId}>
       <h2 id={headingId} className="board-walk-title">
         <button
           type="button"
+          ref={toggle}
           className="board-fold"
           aria-expanded={open}
           aria-controls={bodyId}
@@ -364,7 +387,7 @@ function WalkSection({ open, onToggle }: { open: boolean; onToggle: (open: boole
             <p className="board-note">
               <Link to="/walk">Open as a page</Link>
             </p>
-            <WalkSummary level={3} />
+            <WalkSummary level={3} focusAfterRetry={() => toggle.current} />
           </>
         )}
       </div>
@@ -384,7 +407,9 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   // The board's own stages by name. A slice anywhere else, past ready for release above all, is not here.
   const onBoard = board.cards.filter((card) => onTeamBoard(card, view.showBacklog));
   const needle = view.filter.trim().toLowerCase();
-  const lanes = asTasks ? taskLanes(onBoard, needle) : [];
+  const { lanes, hiddenMatches } = asTasks
+    ? taskLanes(onBoard, needle, view.showBacklog)
+    : { lanes: [], hiddenMatches: 0 };
   const shown = asTasks
     ? lanes.map((lane) => lane.card)
     : needle === ''
@@ -394,14 +419,21 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   const serverColumns = teamColumns(board.columns, view.showBacklog);
   const columns: ShownColumn[] = serverColumns.map((column) => {
     const { stage } = column;
+    // What the limit counted that is not below this heading: said beside the count, with why.
+    const out = unseen(column, board.cards, { countBy: board.countBy, showBacklog: view.showBacklog });
+    // Listed against not listed only where both are the same thing: tasks under a count of tasks.
+    const unlisted = out !== null && (board.countBy === 'task') === asTasks ? out.count : 0;
+    const slicesHere = plural(onBoard.filter((card) => card.stage === stage).length, 'slice');
     const here = asTasks
-      ? tasksHere(onBoard, stage)
-      : plural(onBoard.filter((card) => card.stage === stage).length, 'slice');
+      ? tasksHere(onBoard, stage, unlisted)
+      : unlisted > 0
+        ? `${slicesHere} listed, ${unlisted} not listed`
+        : slicesHere;
+    const said = out === null ? { column, here } : { column, here, note: out.note };
     if (narrow) {
       // On a phone the columns stack, and each one folds.
       return {
-        column,
-        here,
+        ...said,
         fold: {
           folded: view.collapsed.includes(stage),
           onFold: (folded) =>
@@ -415,10 +447,9 @@ function Board({ board }: { board: BoardColumnsResponse }) {
       };
     }
     // On a wide screen only the last one does: what is done for the team can be put out of the way.
-    if (stage !== 'ready-for-release') return { column, here };
+    if (stage !== 'ready-for-release') return said;
     return {
-      column,
-      here,
+      ...said,
       fold: {
         folded: view.releaseFolded,
         onFold: (folded) => setView((current) => ({ ...current, releaseFolded: folded })),
@@ -430,11 +461,15 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   const sliceLanes = !asTasks && view.groupByFeature && !narrow;
   const taskRows = asTasks && !narrow;
   const laneKeys = taskRows
-    ? lanes.map((lane) => lane.card.key.slice(0, MAX_LANE_KEY))
+    ? lanes.map((lane) => lane.card.key)
     : sliceLanes
-      ? byFeature(shown).map((group) => group.key.slice(0, MAX_LANE_KEY))
+      ? byFeature(shown).map((group) => group.key)
       : [];
   const folding = taskRows ? 'collapsedSlices' : 'collapsedLanes';
+  const setFolds = (folds: Folds) => setView((current) => ({ ...current, [folding]: folds }));
+  const foldLane = (key: string, folded: boolean) =>
+    setView((current) => ({ ...current, [folding]: withFold(current[folding], key, folded, laneKeys) }));
+  const notesIn = asTasks && narrow ? notesColumns(lanes, columns) : new Map<string, Stage>();
   const closeWalk = () => {
     setView((current) => ({ ...current, walkOpen: false }));
     // The panel, and the Close button in it, are about to go: the keyboard goes back to what opened it.
@@ -482,14 +517,11 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         )}
         {(taskRows || sliceLanes) && (
           <span className="board-control">
-            <button
-              type="button"
-              className="button"
-              onClick={() => setView({ ...view, [folding]: laneKeys.slice(0, MAX_LANES) })}
-            >
+            {/* "All", not a list of the lanes in view: every lane folds, however many there are. */}
+            <button type="button" className="button" onClick={() => setFolds(ALL_FOLDED)}>
               Collapse all
             </button>
-            <button type="button" className="button" onClick={() => setView({ ...view, [folding]: [] })}>
+            <button type="button" className="button" onClick={() => setFolds(NO_FOLDS)}>
               Expand all
             </button>
           </span>
@@ -519,6 +551,9 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         {needle !== '' && (
           <span className="board-control board-shown" role="status">
             Showing {shown.length} of {plural(onBoard.length, 'slice')}
+            {/* A task that matches but has no column to sit in makes no empty lane: it is said here. */}
+            {hiddenMatches > 0 &&
+              ` · ${hiddenMatches} ${hiddenMatches === 1 ? 'match' : 'matches'} in backlog, not shown`}
           </span>
         )}
       </div>
@@ -535,26 +570,16 @@ function Board({ board }: { board: BoardColumnsResponse }) {
               columns={columns}
               lanes={lanes}
               countBy={board.countBy}
-              collapsed={view.collapsedSlices}
-              onFold={(key, folded) =>
-                setView((current) => ({
-                  ...current,
-                  collapsedSlices: withKey(current.collapsedSlices, key, folded),
-                }))
-              }
+              folded={(key) => isLaneFolded(view.collapsedSlices, key)}
+              onFold={foldLane}
             />
           ) : sliceLanes ? (
             <Lanes
               columns={columns}
               shown={shown}
               countBy={board.countBy}
-              collapsed={view.collapsedLanes}
-              onFold={(key, folded) =>
-                setView((current) => ({
-                  ...current,
-                  collapsedLanes: withKey(current.collapsedLanes, key, folded),
-                }))
-              }
+              folded={(key) => isLaneFolded(view.collapsedLanes, key)}
+              onFold={foldLane}
             />
           ) : (
             <div
@@ -568,6 +593,8 @@ function Board({ board }: { board: BoardColumnsResponse }) {
                     shown={column}
                     lanes={lanes}
                     countBy={board.countBy}
+                    showBacklog={view.showBacklog}
+                    notesIn={notesIn}
                   />
                 ) : (
                   <Column

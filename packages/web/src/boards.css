@@ -196,22 +196,33 @@
  * Swim lanes: one row per feature across every column. The stage names sit once across the top, and
  * the lanes below share their column widths, so a feature reads left to right.
  */
+/*
+ * The headings and lanes are one column of this grid; a column folded to a strip is another, beside
+ * them. Being a real column, the strip gives the board its own length when the lanes are shorter
+ * than its name and count (one lane, or none), so it is never cut off.
+ */
 .board-lanes {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-columns: 44px;
+  align-items: start;
+  column-gap: 14px;
+  min-width: var(--board-min, 882px);
+}
+
+.board-lanes-main {
   display: flex;
   flex-direction: column;
   gap: var(--gap, 8px);
-  min-width: var(--board-min, 882px);
+  min-width: 0;
 }
 
 .board-lane-heads,
 .board-lane-cells {
   display: grid;
-  grid-template-columns: var(--board-tracks, repeat(4, minmax(0, 1fr)));
-  gap: var(--gap, 8px) 14px;
-}
-
-.board-lane-cells {
   grid-template-columns: var(--board-lane-tracks, repeat(4, minmax(0, 1fr)));
+  gap: var(--gap, 8px) 14px;
 }
 
 .board-lane-heads .board-column-head[data-limit="over"],
@@ -220,8 +231,6 @@
 }
 
 .board-lane {
-  /* Short of a folded column's strip, whose name reads down the side of the lanes. */
-  margin-right: var(--board-strips, 0);
   border: 1px solid var(--border, #dde1e7);
   border-radius: var(--radius, 6px);
   background: var(--chip, #edf0f5);
@@ -676,7 +685,8 @@
   }
 
   .board-grid .board-column-head,
-  .board-lane-heads {
+  .board-lane-heads,
+  .board-lanes-strip {
     position: sticky;
     top: 0;
     z-index: 2;
@@ -814,15 +824,16 @@
   padding: var(--gap, 8px) 2px;
 }
 
-/*
- * Above the lanes the strip must not make the row of headings as tall as its name is long, so it
- * takes no height there and reads on down the gap the lanes leave for it.
- */
-.board-lane-heads .board-column-head[data-folded="true"] {
-  align-self: start;
-  height: 0;
+/* Beside the lanes the strip is a column of its own, level with the row of headings. */
+.board-lanes-strip {
   padding-top: 6px;
-  overflow: visible;
+}
+
+/* What a limit counted that is not below the heading: a sentence under the count, free to wrap. */
+.board-count-note {
+  font-size: 12px;
+  color: var(--muted, #586172);
+  overflow-wrap: anywhere;
 }
 
 /* Among columns it is a column of its own, as tall as the board, and not part of the shared heading row. */

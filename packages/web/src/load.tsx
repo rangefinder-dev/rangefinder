@@ -70,6 +70,10 @@ export function useLoad<T>(load: () => Promise<T>): { state: LoadState<T>; retry
 /** What went wrong, in words that point at the right system. */
 export function errorMessage(error: ApiError): string {
   if (error.status === 0) return 'Rangefinder could not be reached';
+  if (error.code === 'bad_response') {
+    // The answer arrived but is not the shape this page knows: one of the two is older than the other.
+    return 'The page and the server are different versions: rebuild, restart and reload';
+  }
   if (error.code === 'tracker_scope_rejected') {
     return 'The tracker refused the query. The likely cause is the clause in tracker.scope.jql in the config';
   }
@@ -112,7 +116,19 @@ export function TableRegion({ label, children }: { label: string; children: Reac
   );
 }
 
-export function LoadError({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+/** Where the keyboard goes after Retry unless a caller says otherwise: the page's main region. */
+const pageMain = (): HTMLElement | null => document.querySelector<HTMLElement>('main');
+
+export function LoadError({
+  error,
+  onRetry,
+  focusAfterRetry = pageMain,
+}: {
+  error: ApiError;
+  onRetry: () => void;
+  /** The element to focus once Retry is pressed: something that stays, near what failed. */
+  focusAfterRetry?: () => HTMLElement | null;
+}) {
   return (
     <div className="notice notice-error" role="alert">
       <p>{errorMessage(error)}</p>
@@ -122,7 +138,7 @@ export function LoadError({ error, onRetry }: { error: ApiError; onRetry: () => 
         onClick={() => {
           onRetry();
           // The button is about to disappear; keep keyboard focus on the page instead of losing it.
-          document.querySelector<HTMLElement>('main')?.focus();
+          focusAfterRetry()?.focus();
         }}
       >
         Retry
