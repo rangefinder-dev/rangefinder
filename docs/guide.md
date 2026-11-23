@@ -30,6 +30,7 @@ Rangefinder points things out. It never moves a ticket, approves, blocks or merg
 | Create the plan's tasks, recording your approval |                                               | `rangefinder plan tasks <slice> --file F --apply` |
 | Review a pull request                            | **Review** beside a pull request on its slice | `rangefinder review owner/name#123`               |
 | Leave that review on the pull request            |                                               | add `--publish`                                   |
+| Find tickets that may not need to be open        |                                               | `rangefinder audit` ([audit.md](audit.md))        |
 
 Every command takes `--config <file>` (or reads `RANGEFINDER_CONFIG`) and `--json` where it prints a report. With no config, every command except `serve` uses the sample data, so you can try each one safely.
 

@@ -176,7 +176,7 @@ To see in one go whether Jira and everything else you connected is working, run 
 `slices` lists the slices in flight. What Rangefinder had to hide or cut is printed as a warning, and shown in the web app as "This view is incomplete":
 
 - **A status that is not in `statusMap`.** Slices and tasks in it are hidden and counted, never guessed into a stage. Add the status to the map, or, if it is not a stage at all, to `ignoreStatuses` or `blockedStatuses` (see "Statuses that are not stages"). `check` reports all of them as one problem, with the lines to paste into `statusMap`, one per status, and the stages to choose from; with `--json` the tracker section also carries them as `unmappedStatuses`, each with its `name` and how many `slices` and `tasks` it hides.
-- **More slices than `maxSlices`,** or more than 5,000 tasks for the slices shown. The list is cut and says so.
+- **More slices than `maxSlices`,** or more than 5,000 tasks for the slices shown. The list is cut and says so. The slices kept are the most recently updated, except for [`rangefinder audit`](audit.md), which asks for the least recently updated and opens its report with a warning that it is incomplete.
 
 Not reported today: examples that are missing a part, and a slice opened by its address while in an unmapped or ignored status (it shows as not found).
 

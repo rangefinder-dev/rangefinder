@@ -132,22 +132,103 @@ describe('the column board', () => {
     expect(screen.getByRole('checkbox', { name: 'Show backlog' })).toBeChecked();
   });
 
-  it('groups cards by feature inside a column, under sub-headings, "No feature" last', async () => {
-    await renderBoard({
-      ...boardColumns(),
-      cards: [...boardColumns().cards, card('OPS-9', 'in-build', { featureKey: null, feature: null })],
-    });
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Group cards by feature' }));
+  const withLoose = () => ({
+    ...boardColumns(),
+    cards: [...boardColumns().cards, card('OPS-9', 'in-build', { featureKey: null, feature: null })],
+  });
+  const lanes = () => screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+  const lane = (name: string) => screen.getByRole('region', { name });
+
+  it('lays features out as swim lanes across every column, "No feature" last, and remembers', async () => {
+    await renderBoard(withLoose());
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Swim lanes by feature' }));
+    expect(lanes()).toEqual(['Make a claim', 'Get a quote and buy', 'No feature']);
+    // The stages are named once, across the top, with their counts and limits.
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(
+      expect.arrayContaining(['In build', 'Ready']),
+    );
+    expect(screen.queryByRole('region', { name: 'In build' })).not.toBeInTheDocument();
+    const quote = lane('Get a quote and buy');
+    expect(keysIn(within(quote).getByRole('list', { name: 'In build: Get a quote and buy' }))).toEqual([
+      'QUOTE-4',
+    ]);
+    expect(keysIn(lane('No feature'))).toEqual(['OPS-9']);
+    // A lane holds only its own feature's slices, whatever their stage.
+    expect(keysIn(quote).every((key) => key?.startsWith('QUOTE-'))).toBe(true);
+    expect(stored().groupByFeature).toBe(true);
+  });
+
+  it('says in each lane heading how many slices it holds and where they are', async () => {
+    await renderBoard(withLoose());
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Swim lanes by feature' }));
+    expect(within(lane('No feature')).getByText('1 slice: 1 in build')).toBeVisible();
+  });
+
+  it('does not repeat the feature name on a card inside its lane', async () => {
+    await renderBoard();
+    const before = screen.getAllByText('Make a claim').length;
+    expect(before).toBeGreaterThan(1);
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Swim lanes by feature' }));
+    expect(screen.getAllByText('Make a claim')).toHaveLength(1);
+  });
+
+  it('folds a lane, keeps its summary in view, and remembers', async () => {
+    const first = await renderBoard(withLoose());
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Swim lanes by feature' }));
+    const toggle = screen.getByRole('button', { name: 'Get a quote and buy' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: 'QUOTE-4' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'OPS-9' })).toBeVisible();
+    expect(within(lane('Get a quote and buy')).getByText(/^\d+ slices?: /)).toBeVisible();
+    expect(stored().collapsedLanes).toEqual(['QUOTE']);
+    first.unmount();
+    await renderBoard(withLoose());
+    expect(screen.getByRole('button', { name: 'Get a quote and buy' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  });
+
+  it('folds every lane at once and opens them again, so one feature can be read alone', async () => {
+    await renderBoard(withLoose());
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Swim lanes by feature' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expect(keysIn(screen.getByRole('group', { name: 'Board columns' }))).toEqual([]);
+    expect(stored().collapsedLanes).toEqual(['CLAIM', 'QUOTE', '']);
+    await userEvent.click(screen.getByRole('button', { name: 'Make a claim' }));
+    expect(
+      keysIn(screen.getByRole('group', { name: 'Board columns' })).every((k) => k?.startsWith('CLAIM-')),
+    ).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Expand all' }));
+    expect(screen.getByRole('link', { name: 'OPS-9' })).toBeVisible();
+    expect(stored().collapsedLanes).toEqual([]);
+  });
+
+  it('offers nothing to fold lanes with until lanes are on', async () => {
+    await renderBoard();
+    expect(screen.queryByRole('button', { name: 'Collapse all' })).not.toBeInTheDocument();
+  });
+
+  it('leaves out a lane the filter empties', async () => {
+    await renderBoard(withLoose());
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Swim lanes by feature' }));
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'OPS-9');
+    expect(lanes()).toEqual(['No feature']);
+  });
+
+  it('on a phone, keeps the stacked columns and groups by feature inside each', async () => {
+    narrow(true);
+    await renderBoard(withLoose());
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Swim lanes by feature' }));
     const build = column('In build');
     expect(
       within(build)
         .getAllByRole('heading', { level: 3 })
         .map((h) => h.textContent),
     ).toEqual(['Make a claim', 'Get a quote and buy', 'No feature']);
-    expect(keysIn(within(build).getByRole('list', { name: 'In build: Get a quote and buy' }))).toEqual([
-      'QUOTE-4',
-    ]);
-    expect(stored().groupByFeature).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Collapse all' })).not.toBeInTheDocument();
   });
 
   it('filters cards by key, title or feature, says how many match, and remembers', async () => {
@@ -168,7 +249,7 @@ describe('the column board', () => {
   it('reads what the browser remembered defensively: one bad value does not throw the rest away', async () => {
     localStorage.setItem(VIEW_KEY, JSON.stringify({ showBacklog: 'yes', groupByFeature: true, filter: 7 }));
     await renderBoard();
-    expect(screen.getByRole('checkbox', { name: 'Group cards by feature' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Swim lanes by feature' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Show backlog' })).not.toBeChecked();
     expect(screen.getByRole('searchbox', { name: 'Filter' })).toHaveValue('');
   });

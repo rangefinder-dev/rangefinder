@@ -5,6 +5,7 @@ import {
   MAX_BLOCKER_TITLE,
   MAX_BLOCKERS,
   MAX_GROUPED_FROM,
+  MAX_PROBLEM_SLICE_KEYS,
   nearMissKey,
   type PlatformPrefixes,
   type PlatformTitle,
@@ -198,12 +199,18 @@ export class JiraTracker implements Tracker {
       throw scope?.jql !== undefined ? blamingScope(error) : blamingStatus(error);
     }
 
-    // If the list must be cut, what is left out is the work longest untouched, never the newest slices.
+    // If the list must be cut, what is left out is the work longest untouched, never the newest slices:
+    // that is what a board wants. A caller looking for forgotten work asks for the cut the other way.
+    const oldest = query.keep === 'oldest';
     const more = found.length > maxSlices || looked >= MAX_SCAN;
     const kept =
       found.length > maxSlices
         ? [...found]
-            .sort((a, b) => updatedMs(b) - updatedMs(a) || compareKeys(a.key, b.key))
+            .sort(
+              (a, b) =>
+                (oldest ? updatedMs(a) - updatedMs(b) : updatedMs(b) - updatedMs(a)) ||
+                compareKeys(a.key, b.key),
+            )
             .slice(0, maxSlices)
         : found;
 
@@ -219,7 +226,11 @@ export class JiraTracker implements Tracker {
     if (more) {
       problems.push({
         code: 'too_many_slices',
-        message: `Only the ${maxSlices} most recently updated slices are shown: Jira has more in flight than the configured limit.`,
+        message: !oldest
+          ? `Only the ${maxSlices} most recently updated slices are shown: Jira has more in flight than the configured limit.`
+          : found.length > maxSlices
+            ? `Only the ${maxSlices} least recently updated slices are shown: Jira has more in flight than the configured limit, and the more recently updated were left out.`
+            : `Only the first ${MAX_SCAN} tickets by key were looked through: Jira has more, and any slices among the rest are not shown.`,
       });
     }
     if (this.#platforms) problems.push(TOO_SLOW);
@@ -282,12 +293,14 @@ export class JiraTracker implements Tracker {
     const notIgnored = ignored.length > 0 ? `AND status NOT IN (${ignored.join(', ')}) ` : '';
     const tasks: Task[] = [];
     const hidden = new Counter();
+    /** The slices each unmapped status hid a task of, so that a caller can doubt those and no others. */
+    const hiddenIn = new Map<string, Set<string>>();
     const seen = new Set<string>();
     const grouping: TrackerProblem[] = [];
     // Whose sub-tasks are read, and the slice each is shown under: itself, unless stories are regrouped.
     const routes = new Map<string, Route>();
     for (const key of asked) routes.set(key, { sliceKey: key, repo: null });
-    if (this.#platforms) await this.#routeGrouped(asked, routes, tasks, hidden, grouping);
+    if (this.#platforms) await this.#routeGrouped(asked, routes, tasks, hidden, hiddenIn, grouping);
     const parents = [...routes.keys()];
     let cut = tasks.length > MAX_TASKS;
     if (cut) tasks.length = MAX_TASKS;
@@ -312,8 +325,11 @@ export class JiraTracker implements Tracker {
           return false;
         }
         const stage = this.#stage(issue);
-        if (!stage) hidden.add(statusName(issue));
-        else
+        if (!stage) {
+          const status = statusName(issue);
+          hidden.add(status);
+          hiddenIn.set(status, (hiddenIn.get(status) ?? new Set()).add(route.sliceKey));
+        } else
           tasks.push({
             key: issue.key,
             sliceKey: route.sliceKey,
@@ -327,7 +343,7 @@ export class JiraTracker implements Tracker {
       });
     }
 
-    const problems: TrackerProblem[] = [...hidden].map(([status, count]) => unmapped(count, 'task', status));
+    const problems: TrackerProblem[] = unmappedTasks(hidden, hiddenIn);
     problems.push(...grouping);
     if (cut) {
       problems.push({
@@ -351,7 +367,8 @@ export class JiraTracker implements Tracker {
     const scan = await this.#scan();
     if (scan.degraded) return null;
     const entries = this.#entries(scan, query);
-    const kept = this.#kept(entries);
+    const oldest = query.keep === 'oldest';
+    const kept = this.#kept(entries, oldest);
 
     const withWords: string[] = [];
     const withLinks: string[] = [];
@@ -379,14 +396,20 @@ export class JiraTracker implements Tracker {
     // A platform story is a task here, so that is what its unmapped status hides. One whose whole
     // group is unmapped has no slice to be shown under, and is counted all the same.
     const hiddenTasks = new Counter();
+    const hiddenTasksIn = new Map<string, Set<string>>();
     for (const group of scan.groups) {
       if (!shown.has(group) && !(group.stage === null && this.#wanted(group, query))) continue;
-      for (const member of group.hidden) hiddenTasks.add(statusName(member.issue));
+      const lead = group.all[0];
+      for (const member of group.hidden) {
+        const status = statusName(member.issue);
+        hiddenTasks.add(status);
+        if (lead) hiddenTasksIn.set(status, (hiddenTasksIn.get(status) ?? new Set()).add(lead.issue.key));
+      }
     }
 
     const problems: TrackerProblem[] = [
       ...[...hiddenSlices].map(([status, count]) => unmapped(count, 'slice', status)),
-      ...[...hiddenTasks].map(([status, count]) => unmapped(count, 'task', status)),
+      ...unmappedTasks(hiddenTasks, hiddenTasksIn),
       ...grouping,
       ...nearMissProblems(scan, shown),
     ];
@@ -394,7 +417,9 @@ export class JiraTracker implements Tracker {
     else if (entries.length > maxSlices) {
       problems.push({
         code: 'too_many_slices',
-        message: `Only the ${maxSlices} most recently updated slices are shown: Jira has more in flight than the configured limit.`,
+        message: oldest
+          ? `Only the ${maxSlices} least recently updated slices are shown: Jira has more in flight than the configured limit, and the more recently updated were left out.`
+          : `Only the ${maxSlices} most recently updated slices are shown: Jira has more in flight than the configured limit.`,
       });
     }
     slices.sort((a, b) => compareKeys(a.key, b.key));
@@ -426,11 +451,11 @@ export class JiraTracker implements Tracker {
   }
 
   /** If the list must be cut, what is left out is the work longest untouched, never the newest slices. */
-  #kept(entries: Entry[]): Entry[] {
+  #kept(entries: Entry[], oldest = false): Entry[] {
     const { maxSlices } = this.#config;
     if (entries.length <= maxSlices) return entries;
     return [...entries]
-      .sort((a, b) => b.updated - a.updated || compareKeys(a.key, b.key))
+      .sort((a, b) => (oldest ? a.updated - b.updated : b.updated - a.updated) || compareKeys(a.key, b.key))
       .slice(0, maxSlices);
   }
 
@@ -758,6 +783,7 @@ export class JiraTracker implements Tracker {
     routes: Map<string, Route>,
     tasks: Task[],
     hidden: Counter,
+    hiddenIn: Map<string, Set<string>>,
     problems: TrackerProblem[],
   ): Promise<void> {
     let scan: Scan;
@@ -777,7 +803,14 @@ export class JiraTracker implements Tracker {
     for (const key of asked) {
       const group = scan.groupOf.get(key);
       if (!group) continue;
-      if (!counted.has(group)) for (const member of group.hidden) hidden.add(statusName(member.issue));
+      if (!counted.has(group))
+        for (const member of group.hidden) {
+          const status = statusName(member.issue);
+          hidden.add(status);
+          // Whose task it would have been: the slice the group is shown as.
+          const lead = group.all[0];
+          if (lead) hiddenIn.set(status, (hiddenIn.get(status) ?? new Set()).add(lead.issue.key));
+        }
       counted.add(group);
       // With no story in a mapped status there is no slice: the key is asked about as it always was.
       if (group.stage === null) continue;
@@ -1083,6 +1116,21 @@ const UNREAD: TrackerProblem = {
   message:
     'The stories could not be listed to see which are one slice, so each story is shown on its own for now.',
 };
+/** Tasks hidden by their status, and the slices they were hidden from, so a caller can doubt those and no others. */
+function unmappedTasks(
+  hidden: Counter,
+  hiddenIn: ReadonlyMap<string, ReadonlySet<string>>,
+): TrackerProblem[] {
+  return [...hidden].map(([status, count]) => {
+    const sliceKeys = [...(hiddenIn.get(status) ?? [])].sort(compareKeys);
+    // Too many to name is left unnamed, which a reader must take to mean "any of them".
+    return {
+      ...unmapped(count, 'task', status),
+      ...(sliceKeys.length <= MAX_PROBLEM_SLICE_KEYS ? { sliceKeys } : {}),
+    };
+  });
+}
+
 const SCAN_CUT: TrackerProblem = {
   code: 'too_many_slices',
   message: `Only the ${MAX_SCAN} stories with the highest issue numbers were read, released ones among them, so older slices are missing and a slice may lack its oldest stories. Narrow what is read with tracker.scope.jql.`,

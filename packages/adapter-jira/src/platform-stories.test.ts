@@ -462,13 +462,15 @@ describe('platform stories shown as one slice', () => {
   });
 
   describe('a member in an unmapped status', () => {
-    const hidden = {
+    /** The hidden story is doubted as a task of the slice its group is shown as. */
+    const hiddenFrom = (lead: string) => ({
       code: 'unmapped_status',
       message: '1 task is hidden: the Jira status "Mystery" is not mapped to a stage.',
       status: 'Mystery',
       count: 1,
       of: 'task',
-    };
+      sliceKeys: [lead],
+    });
     const said = (lead: string) => ({
       code: 'platform_stories',
       message: `CLAIM-11 is one of the stories of the slice shown as ${lead}, but its Jira status "Mystery" is not mapped to a stage: it is not shown as a task, and the slice is not treated as released while it is hidden.`,
@@ -502,7 +504,7 @@ describe('platform stories shown as one slice', () => {
         },
       ]);
       SliceSchema.parse(slices[0]);
-      expect(problems).toEqual([hidden, said('CLAIM-11')]);
+      expect(problems).toEqual([hiddenFrom('CLAIM-11'), said('CLAIM-11')]);
       const tasks = await tracker.listTasks('CLAIM-11');
       // Neither the hidden story nor its sub-tasks are tasks.
       expect(tasks.tasks.map((t) => [t.key, t.sliceKey])).toEqual([
@@ -532,7 +534,7 @@ describe('platform stories shown as one slice', () => {
         ]);
         // What it shows is the one story it can place; what it says is that this is not the whole of it.
         expect(problems).toEqual([
-          hidden,
+          hiddenFrom(slices[0]?.key ?? ''),
           {
             code: 'platform_stories',
             message: `${hiddenKey} is one of the stories of the slice shown as ${slices[0]?.key}, but its Jira status "Mystery" is not mapped to a stage: it is not shown as a task, and the slice is not treated as released while it is hidden.`,
@@ -553,7 +555,7 @@ describe('platform stories shown as one slice', () => {
       ];
       const { tracker } = make(issues);
       const two = {
-        ...hidden,
+        ...hiddenFrom('CLAIM-11'),
         message: '2 tasks are hidden: the Jira status "Mystery" is not mapped to a stage.',
         count: 2,
       };
@@ -888,6 +890,19 @@ describe('platform stories shown as one slice', () => {
     const three = await make(issues, { maxSlices: 3 }).tracker.listSlices({});
     expect(three.slices).toHaveLength(3);
     expect(three.problems).toEqual([]);
+  });
+
+  test('a caller looking for forgotten work can have the cut the other way round', async () => {
+    const issues = [1, 2, 3].flatMap((n) => [
+      story(`CLAIM-${n * 10}`, `[And] Piece ${n}`, 'In Dev', { updated: `2026-11-0${n}T10:00:00.000+1100` }),
+      story(`CLAIM-${n * 10 + 1}`, `[iOS] Piece ${n}`, 'In Dev', {
+        updated: `2026-11-0${n}T11:00:00.000+1100`,
+      }),
+    ]);
+    const two = await make(issues, { maxSlices: 2 }).tracker.listSlices({ keep: 'oldest' });
+    expect(two.slices.map((s) => s.key)).toEqual(['CLAIM-10', 'CLAIM-20']);
+    expect(two.problems.map((p) => p.code)).toEqual(['too_many_slices']);
+    expect(two.problems[0]?.message).toContain('least recently updated');
   });
 
   test('the scope still narrows what is listed', async () => {

@@ -1,3 +1,4 @@
+export * from './audit.js';
 export * from './example-hash.js';
 export * from './model.js';
 export * from './plan-check.js';

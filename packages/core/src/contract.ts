@@ -27,6 +27,9 @@ export const SliceSummarySchema = SliceSchema.extend({
 });
 export type SliceSummary = z.infer<typeof SliceSummarySchema>;
 
+/** The most slices a problem names; past this it names none. */
+export const MAX_PROBLEM_SLICE_KEYS = 200;
+
 /**
  * Something about the tracker's data that hides work or makes a view incomplete.
  * Shown to people as it is: the message names what is wrong and how many items it affects.
@@ -51,6 +54,11 @@ export const TrackerProblemSchema = z.object({
   status: z.string().max(300).optional(),
   count: z.number().int().min(0).optional(),
   of: z.enum(['slice', 'task']).optional(),
+  /**
+   * For `unmapped_status` of tasks: the slices that had a task hidden. Left out when the tracker
+   * cannot say or there are too many to name, which must be read as "any slice".
+   */
+  sliceKeys: z.array(z.string().max(100)).max(MAX_PROBLEM_SLICE_KEYS).optional(),
 });
 export type TrackerProblem = z.infer<typeof TrackerProblemSchema>;
 

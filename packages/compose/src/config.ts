@@ -8,7 +8,7 @@ import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
 import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
-import { ModulesSchema, UserSchema } from '@rangefinder-dev/core';
+import { AuditConfigSchema, ModulesSchema, UserSchema } from '@rangefinder-dev/core';
 import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
 
@@ -85,6 +85,8 @@ export const RangefinderConfigSchema = z
     ]),
     /** The team board's limits and when a slice counts as stuck. Defaults are the book's. */
     board: BoardSummaryConfigSchema.prefault({}),
+    /** When `rangefinder audit` points a ticket out. Defaults are in core's audit.ts. */
+    audit: AuditConfigSchema.prefault({}),
     /** Where the morning summary is posted. "none" means it is only shown, never sent. */
     notifier: z
       .discriminatedUnion('kind', [
