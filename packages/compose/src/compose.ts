@@ -1,3 +1,4 @@
+import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
 import {
   GitHubConfigError,
@@ -27,6 +28,7 @@ import type {
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 import { NoTracker } from './no-tracker.js';
+import { UnconfiguredAgent } from './unconfigured-agent.js';
 
 export interface Deps {
   config: RangefinderConfig;
@@ -35,7 +37,10 @@ export interface Deps {
   trackerWriter: TrackerWriter | null;
   identity: Identity;
   clock: Clock;
-  /** Null when no agent is configured: checks then run their rules only. */
+  /**
+   * Null when no agent is configured: checks then run their rules only. An agent that is configured
+   * but cannot be built (its key is not set) is an UnconfiguredAgent, which never answers.
+   */
   agent: AgentRuntime | null;
   /** Null when no source control is configured: views that need it say so and show nothing. */
   sourceControl: SourceControl | null;
@@ -55,7 +60,7 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
     config,
     tracker,
     trackerWriter,
-    agent: config.agent.kind === 'command' ? new CommandAgent(config.agent, env) : null,
+    agent: makeAgent(config, env),
     sourceControl: makeSourceControl(config, env),
     notifier: makeNotifier(config, env),
     identity: makeIdentity(config),
@@ -108,6 +113,29 @@ function makeSourceControl(config: RangefinderConfig, env: Env): SourceControl |
         // The adapter's message names the variable and never the key.
         if (error instanceof GitHubConfigError) {
           throw new ConfigError(`${error.message} (sourceControl.${error.setting})`);
+        }
+        throw error;
+      }
+  }
+}
+
+function makeAgent(config: RangefinderConfig, env: Env): AgentRuntime | null {
+  const agent = config.agent;
+  switch (agent.kind) {
+    case 'none':
+      return null;
+    case 'command':
+      return new CommandAgent(agent, env);
+    case 'api':
+      try {
+        return ApiAgent.fromEnv(agent, env);
+      } catch (error) {
+        // Not thrown on: a missing key must not stop what needs no model. The adapter's words name
+        // the variable and never the key.
+        if (error instanceof ApiAgentConfigError) {
+          return new UnconfiguredAgent(
+            `the environment variable ${error.variable} (agent.apiKeyEnv) ${error.problem}`,
+          );
         }
         throw error;
       }

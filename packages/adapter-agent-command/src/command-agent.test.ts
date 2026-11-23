@@ -1,8 +1,8 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { PortUnavailableError } from '@rangefinder-dev/ports';
+import { type AgentFailure, agentFailureOf, PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
-import { CommandAgent } from './command-agent.js';
+import { CommandAgent, reportedError } from './command-agent.js';
 import { CommandAgentConfigSchema } from './config.js';
 
 const node = process.execPath;
@@ -186,4 +186,169 @@ test('the output limit cannot be set beyond what an answer is read from', () => 
   expect(() =>
     CommandAgentConfigSchema.parse({ kind: 'command', command: ['agy'], maxOutputBytes: 3_000_000 }),
   ).toThrow();
+});
+
+/** What Claude Code printed here when not signed in. */
+const NOT_SIGNED_IN =
+  '{"type":"result","subtype":"success","is_error":true,"result":"Authentication error · This may be a temporary network issue, please try again","terminal_reason":"api_error"}';
+const print = (text: string, code = 0) =>
+  agent(`process.stdout.write(${JSON.stringify(text)});process.exitCode=${code}`);
+
+test('a harness that reports its own failure is a failure, even when it exits with 0', async () => {
+  const run = print(NOT_SIGNED_IN).run({ prompt: 'x' });
+  await expect(run).rejects.toBeInstanceOf(PortUnavailableError);
+  expect(await cause(print(NOT_SIGNED_IN).run({ prompt: 'x' }))).toBe(
+    'AgentFailure: the agent reported an error: Authentication error · This may be a temporary network issue, please try again',
+  );
+});
+
+test('the harness’s own words are preferred to a bare exit code', async () => {
+  expect(await cause(print(NOT_SIGNED_IN, 1).run({ prompt: 'x' }))).toMatch(
+    /the agent reported an error: Authentication error/,
+  );
+});
+
+test('a subtype starting "error" is a failure too, with or without words', async () => {
+  const envelope = JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: false });
+  expect(await cause(print(envelope).run({ prompt: 'x' }))).toBe(
+    'AgentFailure: the agent reported an error: error_max_turns',
+  );
+});
+
+test('what the harness said is cut to one bounded line', async () => {
+  const envelope = JSON.stringify({
+    type: 'result',
+    is_error: true,
+    result: `line one\n\u001b[31mline two\u0007 ${'x'.repeat(500)}`,
+  });
+  const why = await cause(print(envelope).run({ prompt: 'x' }));
+  expect(why).toMatch(/^AgentFailure: the agent reported an error: line one \[31mline two x+$/);
+  expect(why.length).toBe('AgentFailure: the agent reported an error: '.length + 200);
+});
+
+test('an envelope that reports no error is handed on untouched', async () => {
+  const fine = '{"type":"result","subtype":"success","is_error":false,"result":"the answer"}';
+  expect((await print(fine).run({ prompt: 'x' })).text).toBe(fine);
+  // An answer that merely mentions the words is not an envelope.
+  const prose = 'Here: {"is_error": true} is what a failure looks like.';
+  expect((await print(prose).run({ prompt: 'x' })).text).toBe(prose);
+  // Nor is an object that is not the harness's own envelope: a model may be asked for JSON like this.
+  const asked = '{"is_error":true,"result":"the plan has an error in it"}';
+  expect((await print(asked).run({ prompt: 'x' })).text).toBe(asked);
+  const other = '{"type":"message","subtype":"error_found","result":"x"}';
+  expect((await print(other).run({ prompt: 'x' })).text).toBe(other);
+});
+
+const failed = (said: string) =>
+  JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: said });
+
+test('the envelope is found on the last line that opens an object, and at the end of an array', () => {
+  expect(reportedError(`starting up\n${failed('no')}\n`)).toBe('no');
+  expect(reportedError(`{"type":"system"}\n${failed('no')}\nGoodbye.\n`)).toBe('no');
+  expect(reportedError(`[{"type":"system"},${failed('no')}]`)).toBe('no');
+  expect(reportedError('[]')).toBeNull();
+  expect(reportedError('[1, 2]')).toBeNull();
+  expect(reportedError(`[${failed('no')},{"type":"result","is_error":false,"result":"fine"}]`)).toBeNull();
+  expect(reportedError(`${'['.repeat(50_000)}`)).toBeNull();
+});
+
+test('format characters that could reorder or hide the harness’s words are taken out', () => {
+  expect(reportedError(failed('safe\u202Egnp.exe\u2028second\u2029third\u200B!'))).toBe(
+    'safe gnp.exe second third !',
+  );
+});
+
+const SECRET = 'tok-ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** An agent that is passed a secret by name, as a harness's key is. */
+const trusted = (script: string, extra: Record<string, unknown> = {}) =>
+  new CommandAgent(
+    CommandAgentConfigSchema.parse({
+      kind: 'command',
+      command: [node, '-e', script],
+      env: ['RF_TEST_KEY', 'RF_TEST_SHORT'],
+      ...extra,
+    }),
+    { PATH: process.env.PATH, RF_TEST_KEY: SECRET, RF_TEST_SHORT: 'abc' },
+  );
+const failure = async (run: Promise<unknown>): Promise<AgentFailure> => {
+  const found = agentFailureOf(await run.catch((e: unknown) => e));
+  if (found === null) throw new Error('expected an agent failure');
+  return found;
+};
+/** No part of the secret long enough to be of use to anyone. */
+const expectNoPartOfSecret = (text: string) => {
+  for (let i = 0; i + 6 <= SECRET.length; i += 1) expect(text).not.toContain(SECRET.slice(i, i + 6));
+};
+
+test('a secret the harness repeats is removed before the cut, so no part of one that straddles it is left', async () => {
+  for (const lead of [0, 150, 185, 190, 195, 199]) {
+    const script = `process.stdout.write(JSON.stringify({type:'result',is_error:true,result:'x'.repeat(${lead})+process.env.RF_TEST_KEY+' after'}))`;
+    const found = await failure(trusted(script).run({ prompt: 'x' }));
+    expectNoPartOfSecret(`${found.message} ${found.said} ${found.stack}`);
+    if (lead < 190) expect(found.message).toContain('[removed]');
+    expect(found.said?.length).toBeLessThanOrEqual(200);
+  }
+});
+
+test('the same for what the agent wrote to standard error', async () => {
+  for (const lead of [0, 250, 280, 290, 299]) {
+    const script = `process.stderr.write('e'.repeat(${lead})+process.env.RF_TEST_KEY+' after');process.exitCode=2`;
+    const found = await failure(trusted(script).run({ prompt: 'x' }));
+    expect(found.message).toContain('exited with code 2');
+    expectNoPartOfSecret(`${found.message} ${found.stack}`);
+    if (lead < 280) expect(found.message).toContain('[removed]');
+    expect(found.message.length).toBeLessThan(400);
+  }
+});
+
+test('a secret that arrives in pieces, or after a great deal of space, is still removed whole', async () => {
+  const pieces = `
+    const k=process.env.RF_TEST_KEY;
+    process.stderr.write('e'.repeat(295)+k.slice(0,10));
+    setTimeout(()=>{process.stderr.write(k.slice(10)+' after');process.exitCode=2},150)`;
+  expectNoPartOfSecret((await failure(trusted(pieces).run({ prompt: 'x' }))).message);
+  // Space is squeezed to nothing when the line is made, which would bring a far-off secret back into view.
+  const spaced = `process.stderr.write(' '.repeat(70000)+process.env.RF_TEST_KEY);process.exitCode=2`;
+  expectNoPartOfSecret((await failure(trusted(spaced).run({ prompt: 'x' }))).message);
+  const edge = `process.stderr.write(' '.repeat(63990)+process.env.RF_TEST_KEY);process.exitCode=2`;
+  expectNoPartOfSecret((await failure(trusted(edge).run({ prompt: 'x' }))).message);
+});
+
+test('a short value is not searched for: replacing it would garble the words and protect nothing', async () => {
+  const found = await failure(
+    trusted("console.error('abc and abcdef');process.exitCode=2").run({ prompt: 'x' }),
+  );
+  expect(found.message).toBe('the agent exited with code 2: abc and abcdef');
+});
+
+test('every failure carries a code a program can read', async () => {
+  const missing = new CommandAgent(
+    CommandAgentConfigSchema.parse({ kind: 'command', command: ['rangefinder-no-such-agent'] }),
+  );
+  expect((await failure(missing.run({ prompt: 'x' }))).code).toBe('program_not_found');
+  expect(
+    (await failure(agent('setInterval(()=>{},1000)', { timeoutMs: 150 }).run({ prompt: 'x' }))).code,
+  ).toBe('timeout');
+  expect((await failure(agent('process.exit(3)').run({ prompt: 'x' }))).code).toBe('exit');
+  const reported = await failure(print(NOT_SIGNED_IN).run({ prompt: 'x' }));
+  expect(reported.code).toBe('reported');
+  expect(reported.said).toBe(
+    'Authentication error · This may be a temporary network issue, please try again',
+  );
+  const flood = "process.stdout.write('y'.repeat(300000))";
+  expect((await failure(agent(flood, { maxOutputBytes: 100_000 }).run({ prompt: 'x' }))).code).toBe(
+    'bad_answer',
+  );
+  const long = agent('console.log("ran")', {}, ['-p', '{prompt}']).run({ prompt: 'x'.repeat(120_000) });
+  expect((await failure(long)).code).toBe('prompt_too_long');
+});
+
+test('a prompt too long for a preset says what someone using a preset can do', async () => {
+  const preset = new CommandAgent(CommandAgentConfigSchema.parse({ kind: 'command', preset: 'antigravity' }));
+  const found = await failure(preset.run({ prompt: 'x'.repeat(120_000) }));
+  expect(found.code).toBe('prompt_too_long');
+  expect(found.message).toContain('the antigravity preset');
+  expect(found.message).toContain('"command"');
+  expect(found.message).toContain('{promptFile}');
+  expect(found.message).not.toContain('instead of {prompt}');
 });

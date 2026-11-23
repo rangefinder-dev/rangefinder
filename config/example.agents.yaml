@@ -1,0 +1,104 @@
+# The demo, plus an agent for the model part of the plan check and the review.
+# docs/agents.md describes each kind, what it needs, and what has and has not been tried.
+#
+# Exactly one "agent" may be set. The one in use here is the Claude Code preset; the others are
+# shown commented out below. To try whichever you choose:
+#
+#   rangefinder check --agent --config config/example.agents.yaml
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: true
+  review: false
+  boardSummary: false
+tracker:
+  kind: memory
+identity:
+  kind: local
+  user:
+    id: you
+    name: Your Name
+    email: you@example.com
+demo: true
+
+# A harness by preset: Claude Code, in print mode. The model has no tools, and the prompt goes on
+# standard input. It signs in as the person running it does (its own sign-in under HOME), or with a
+# key you name. The preset's flags were read from Claude Code 2.1.330; an older one may reject them.
+#
+# The harness sees PATH, HOME, TMPDIR, the locale and ONLY the variables named under "env". Behind
+# a company proxy, name HTTPS_PROXY, NO_PROXY and NODE_EXTRA_CA_CERTS there too.
+agent:
+  kind: command
+  preset: claude-code
+  # model: your-model-name      # optional; left out, the harness chooses
+  timeoutMs: 180000
+  env:
+    - ANTHROPIC_API_KEY # a NAME: only needed when the harness is not signed in
+    # - HTTPS_PROXY
+    # - NO_PROXY
+    # - NODE_EXTRA_CA_CERTS
+
+# A harness by preset: Antigravity. Flags from earlier work with it; not yet tried from Rangefinder.
+# The variable names are a guess at what your model platform needs. This preset puts the prompt on
+# the command line, where other users of the same machine can see it in the process list while the
+# harness runs: on a shared machine, write the command out with {promptFile} instead.
+#
+# agent:
+#   kind: command
+#   preset: antigravity
+#   timeoutMs: 185000
+#   env:
+#     - GOOGLE_CLOUD_PROJECT
+#     - GOOGLE_CLOUD_LOCATION
+#     - GOOGLE_APPLICATION_CREDENTIALS
+
+# Any other harness (Codex, Gemini CLI, your own): write its command out. Use its read-only and
+# no-tools flags, from its own help. {prompt} is the prompt as one argument; {promptFile} is a file
+# holding it; with neither, the prompt arrives on standard input.
+#
+# agent:
+#   kind: command
+#   command:
+#     - your-agent
+#     - --its-read-only-flag
+#     - --its-print-flag
+#     - "{promptFile}"
+#   timeoutMs: 180000
+#   env:
+#     - NAME_OF_A_VARIABLE_IT_NEEDS
+
+# A model API, no harness: Anthropic's Messages API.
+#
+# agent:
+#   kind: api
+#   provider: anthropic
+#   model: your-model-id
+#   apiKeyEnv: RANGEFINDER_MODEL_KEY
+#   maxOutputTokens: 4000
+#   timeoutMs: 120000          # how long one answer may take, retry included
+#   # baseUrl: only for a proxy in front of the API; leave off /v1 and /v1/messages
+
+# A model API, no harness: anything that speaks the OpenAI chat-completions shape (OpenAI, a
+# company gateway, LiteLLM, vLLM). baseUrl includes the path prefix and leaves off
+# /chat/completions. tokenLimitField is the name the limit on the answer goes under: max_tokens
+# (the default) or max_completion_tokens, which some newer models want. If the API answers 400
+# with unsupported_parameter, "rangefinder check --agent" names this setting.
+#
+# agent:
+#   kind: api
+#   provider: openai-compatible
+#   baseUrl: https://gateway.example/v1
+#   model: your-model-id
+#   apiKeyEnv: RANGEFINDER_MODEL_KEY
+#   # tokenLimitField: max_completion_tokens
+
+# A model server on this machine: http is allowed for localhost, 127.0.0.1 and [::1] only.
+#
+# agent:
+#   kind: api
+#   provider: openai-compatible
+#   baseUrl: http://127.0.0.1:8000/v1
+#   model: your-local-model
+#   apiKeyEnv: RANGEFINDER_MODEL_KEY

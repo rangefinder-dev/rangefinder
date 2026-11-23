@@ -21,7 +21,7 @@ A camera rangefinder focuses by bringing two images into alignment. Here the two
 
 It points things out; people decide. It never moves a ticket, approves or merges.
 
-**Start with [the guide](docs/guide.md).** Then: [configuration](docs/configuration.md), [Jira](docs/jira.md), [GitHub](docs/github.md), [walk the board](docs/board.md), [Microsoft Teams](docs/teams.md), [plan check](docs/plan-check.md), [review](docs/review.md), [deploying](docs/deploy.md), [sign-in](docs/sign-in.md), [how the code is laid out](docs/architecture.md), [design and roadmap](docs/design/).
+**Start with [the guide](docs/guide.md).** Then: [configuration](docs/configuration.md), [Jira](docs/jira.md), [GitHub](docs/github.md), [walk the board](docs/board.md), [Microsoft Teams](docs/teams.md), [plan check](docs/plan-check.md), [review](docs/review.md), [agents and model APIs](docs/agents.md), [deploying](docs/deploy.md), [sign-in](docs/sign-in.md), [how the code is laid out](docs/architecture.md), [design and roadmap](docs/design/).
 
 Not yet proved: the Jira, GitHub, chat and identity-proxy adapters are tested against stand-ins and have not been run against the real systems, and no real agent has been run. Each guide says what to expect on first contact.
 

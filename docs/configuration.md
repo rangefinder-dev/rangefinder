@@ -20,7 +20,7 @@ Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/
 | `identity`      | yes      | How people are signed in.                                                                                                                              |
 | `defaultTeam`   | no       | The team shown until a person chooses another. Leave out, or `null`, for every team. See below.                                                        |
 | `sourceControl` | no       | Where code and pull requests live. Default: none.                                                                                                      |
-| `agent`         | no       | The headless agent used for the model part of the checks. Default: none, so rules only.                                                                |
+| `agent`         | no       | What answers the model part of the checks: a harness run as a command, or a model API. See [agents.md](agents.md). Default: none, so rules only.       |
 | `board`         | no       | Limits and the stuck threshold for walk the board.                                                                                                     |
 | `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                                                                        |
 | `notifier`      | no       | Where the morning summary is posted. Default: none.                                                                                                    |
@@ -63,29 +63,56 @@ The menu lists the teams that own a slice in flight. With Jira, teams come from 
 
 ## `agent`
 
+One of three kinds. [agents.md](agents.md) has the detail, what each needs and what has been tried.
+
+```yaml
+agent:
+  kind: none # the default: rules only
+```
+
 ```yaml
 agent:
   kind: command
-  command:
-    - your-agent
-    - --print
-    - "{prompt}"
+  preset: claude-code # or: antigravity. Exactly one of preset or command
+  model: some-model-name # optional, with a preset that has a model flag
   timeoutMs: 180000
   env:
     - NAME_OF_A_VARIABLE_THE_AGENT_NEEDS
   maxOutputBytes: 1000000
 ```
 
-Any headless agent that takes a prompt and prints an answer. No harness is named in the code.
+| Setting          | Meaning                                                                                                                                                                                                                                                                                         |
+| :--------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `preset`         | A known harness: `claude-code` or `antigravity`. Stands for a command kept in the code.                                                                                                                                                                                                         |
+| `command`        | In place of `preset`, for any other harness: the program and its arguments, as a list (no shell is involved). `{prompt}` is replaced by the prompt, `{promptFile}` by the path of a file holding it, `{workDir}` by an empty temporary directory. With none, the prompt goes on standard input. |
+| `model`          | With `preset` only: the model's name, passed with the preset's model flag.                                                                                                                                                                                                                      |
+| `timeoutMs`      | The agent and everything it started are stopped after this long. Default 180,000.                                                                                                                                                                                                               |
+| `env`            | The **names** of the environment variables passed through to the agent. Beyond `PATH`, `HOME`, `TMPDIR` and the locale it gets no others, so behind a company proxy name `HTTPS_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS` here.                                                              |
+| `maxOutputBytes` | Output beyond this is refused. At most 2,000,000.                                                                                                                                                                                                                                               |
 
-| Setting          | Meaning                                                                                                                                                                                              |
-| :--------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `command`        | The program and its arguments, as a list (no shell is involved). `{prompt}` is replaced by the prompt, `{promptFile}` by the path of a file holding it, `{workDir}` by an empty temporary directory. |
-| `timeoutMs`      | The agent and everything it started are stopped after this long. Default 180,000.                                                                                                                    |
-| `env`            | The **names** of the environment variables passed through to the agent. It gets no others.                                                                                                           |
-| `maxOutputBytes` | Output beyond this is refused. At most 2,000,000.                                                                                                                                                    |
+```yaml
+agent:
+  kind: api
+  provider: anthropic # or: openai-compatible
+  model: your-model-id
+  apiKeyEnv: RANGEFINDER_MODEL_KEY
+  baseUrl: https://api.anthropic.com
+  maxOutputTokens: 4000
+  timeoutMs: 120000
+  tokenLimitField: max_tokens # openai-compatible only
+```
 
-Run the agent read-only and sandboxed, using its own flags for that. A prompt over about 100 KB cannot be passed as an argument; use `{promptFile}`. `config/example.plan-check.yaml` shows one harness's flags; they are taken from earlier work and not yet tried against that harness.
+| Setting           | Meaning                                                                                                                                                                                                                          |
+| :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`        | The shape of the API: `anthropic`, or `openai-compatible` for OpenAI, gateways and local model servers.                                                                                                                          |
+| `model`           | The model's id. Required; no default is guessed.                                                                                                                                                                                 |
+| `apiKeyEnv`       | The **name** of the environment variable holding the key.                                                                                                                                                                        |
+| `baseUrl`         | Where the API is, https only (http for `localhost`, `127.0.0.1` and `[::1]`), without the request's own path. Optional for `anthropic`; required for `openai-compatible`, with its prefix, such as `https://gateway.example/v1`. |
+| `maxOutputTokens` | The most the model may write, 256 to 32,000. Default 4000. A cut-off answer is refused.                                                                                                                                          |
+| `timeoutMs`       | How long one answer may take, retry included. Default 120,000.                                                                                                                                                                   |
+| `tokenLimitField` | `openai-compatible` only: `max_tokens` (the default) or `max_completion_tokens`, the name the limit goes under in the request.                                                                                                   |
+
+Run a harness read-only and sandboxed; the presets do. A model API whose key is not set stops nothing but the model half of the checks, and `rangefinder check` says so. `rangefinder check --agent` sends one small prompt to see whether the agent answers. `config/example.agents.yaml` shows every shape.
 
 ## `board`, `notifier` and `schedule`
 

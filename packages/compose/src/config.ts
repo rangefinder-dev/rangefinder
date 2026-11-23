@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { extname } from 'node:path';
+import { ApiAgentConfigSchema } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
@@ -107,9 +108,16 @@ export const RangefinderConfigSchema = z
         boardSummary: ScheduleSpecSchema.optional(),
       })
       .default({}),
-    /** The headless agent used for the model half of the checks. "none" means rules only. */
+    /**
+     * What answers the model half of the checks: a headless agent run as a command, or a model
+     * asked over its API. "none" means rules only.
+     */
     agent: z
-      .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('none') }), CommandAgentConfigSchema])
+      .discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('none') }),
+        CommandAgentConfigSchema,
+        ApiAgentConfigSchema,
+      ])
       .default({ kind: 'none' }),
     /** When set, only this team's slices are shown. */
     /**
