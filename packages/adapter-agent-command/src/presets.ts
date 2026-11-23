@@ -49,7 +49,9 @@ const PRESETS = {
   },
   /**
    * Antigravity, as in config/example.plan-check.yaml. Its flags, `--model` among them, are as its own
-   * `agy --help` lists them (read on 2026-11-23); it has not been run from here. It takes the prompt as an argument, so the prompt can be seen by other users of the same
+   * `agy --help` lists them (read on 2026-11-23); its first run from Rangefinder showed that
+   * `--mode plan` does nothing beside `--disable-slash-commands` (agy says so), so it is not passed.
+   * What keeps it from changing anything is `--sandbox` and the empty, private working directory. It takes the prompt as an argument, so the prompt can be seen by other users of the same
    * machine in the process list while it runs, and a very long prompt is refused.
    */
   antigravity: {
@@ -57,8 +59,6 @@ const PRESETS = {
       'agy',
       '--add-dir',
       '{workDir}',
-      '--mode',
-      'plan',
       '--sandbox',
       '--disable-slash-commands',
       '--output-format',

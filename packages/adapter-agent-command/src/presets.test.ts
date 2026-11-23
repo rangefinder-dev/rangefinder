@@ -40,8 +40,6 @@ test('antigravity expands to the shape in the example config', () => {
     'agy',
     '--add-dir',
     '{workDir}',
-    '--mode',
-    'plan',
     '--sandbox',
     '--disable-slash-commands',
     '--output-format',
