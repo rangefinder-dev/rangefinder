@@ -1733,3 +1733,40 @@ test('more sprints than are read has a fix of its own, which does not offer what
   expect(problem?.fix).toContain('tracker.scope.sprints.orJql');
   expect(problem?.fix).not.toMatch(/start or plan a sprint|raise tracker\.scope\.sprints\.closed/);
 });
+
+test('for Jira, the tracker section says which stages no status is mapped to', async () => {
+  const some = section(await checkSetup(reporting([])), 'tracker');
+  const line = some.lines.find((l) => l.startsWith('Stages with no Jira status mapped'));
+  // The test config maps only "In Dev" to in-build.
+  expect(line).toBe(
+    'Stages with no Jira status mapped: backlog, ready, in-review, handover, in-testing, ready-for-release, in-release-testing, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
+  );
+  expect(some.status).toBe('ok');
+});
+
+test('for Jira with every stage mapped, it says so; a stage reached only by a blocked status counts', async () => {
+  const statusMap = {
+    Backlog: 'backlog',
+    'To Do': 'ready',
+    'Code Review': 'in-review',
+    Handover: 'handover',
+    'In QA': 'in-testing',
+    'Ready for Release': 'ready-for-release',
+    'Release Testing': 'in-release-testing',
+    Done: 'released',
+  };
+  const report = await checkSetup(
+    parts(config({ tracker: { ...jira, statusMap, blockedStatuses: ['Blocked'] } }), {
+      tracker: () => ({ tracker: stubTracker(), trackerWriter: null }),
+    }),
+  );
+  const lines = section(report, 'tracker').lines;
+  // in-build has no status of its own here, but blocked tickets are shown there by default.
+  expect(lines).toContain('Every stage has a Jira status mapped to it.');
+  expect(lines.join('\n')).not.toContain('Stages with no Jira status mapped');
+});
+
+test('the sample tracker says nothing of Jira statuses', async () => {
+  const lines = section(await checkSetup(parts(config({ tracker: { kind: 'memory' } }))), 'tracker').lines;
+  expect(lines.join('\n')).not.toMatch(/Jira status mapped/);
+});

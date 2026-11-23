@@ -2,6 +2,8 @@
 
 Rangefinder reads one Jira Cloud project as features, slices and tasks. It never moves a ticket. It writes to Jira only if you switch that on, and then only a note on a slice and the tasks of an approved plan: see "Writing to Jira" below.
 
+For what the Jira project itself needs (statuses, fields, sprints), written for whoever administers it, see [jira-setup.md](jira-setup.md).
+
 ## What you need
 
 1. The site address, such as `https://your-site.atlassian.net`, and the project key.
