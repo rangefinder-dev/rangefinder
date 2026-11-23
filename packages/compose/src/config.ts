@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
-import { extname } from 'node:path';
+import { extname, isAbsolute } from 'node:path';
 import { ApiAgentConfigSchema } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
@@ -50,6 +50,40 @@ export const ScheduleSpecSchema = z.strictObject({
   timeZone: z.string().min(1).max(64).refine(isTimeZone, 'must be a time zone such as Australia/Melbourne'),
 });
 export type ScheduleSpec = z.infer<typeof ScheduleSpecSchema>;
+
+/**
+ * Drafting a plan from a slice's page: the configured agent is started on this machine to read the
+ * checked-out repos and write a plan for a person to challenge. Only for a person's own machine,
+ * since the agent runs as whoever runs Rangefinder. Only the shape is checked at start-up; that a
+ * checkout is there is checked when it is used.
+ */
+export const PlanDraftConfigSchema = z.strictObject({
+  /**
+   * Where each repo is checked out on this machine: the repo's name, exactly as tasks name it, to
+   * an absolute path. Only these directories are ever given to the agent.
+   */
+  checkouts: z
+    .record(
+      z
+        .string()
+        .min(1)
+        .max(200)
+        .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u, 'must be a repo name on one line'),
+      z
+        .string()
+        .min(1)
+        .max(1000)
+        .refine(
+          (path) => isAbsolute(path) && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(path),
+          'must be an absolute path to a checked-out repo on this machine',
+        ),
+    )
+    .refine((checkouts) => Object.keys(checkouts).length >= 1, 'needs at least one checkout')
+    .refine((checkouts) => Object.keys(checkouts).length <= 20, 'holds at most 20 checkouts'),
+  /** How long one draft may take. Reading repos is slow: the default is five minutes. */
+  timeoutSeconds: z.number().int().min(30).max(1800).default(300),
+});
+export type PlanDraftConfig = z.infer<typeof PlanDraftConfigSchema>;
 
 export const RangefinderConfigSchema = z
   .strictObject({
@@ -121,6 +155,13 @@ export const RangefinderConfigSchema = z
         ApiAgentConfigSchema,
       ])
       .default({ kind: 'none' }),
+    /** Settings of the plan module beyond its switch. Nothing, unless configured. */
+    plan: z
+      .strictObject({
+        /** Left out, plans are not drafted here and nothing else changes. */
+        draft: PlanDraftConfigSchema.optional(),
+      })
+      .default({}),
     /** When set, only this team's slices are shown. */
     /**
      * The team shown when a person has not chosen one. A team is a way of looking, not a wall: anyone

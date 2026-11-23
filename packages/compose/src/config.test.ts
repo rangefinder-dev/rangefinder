@@ -223,3 +223,39 @@ test('the audit thresholds have defaults, can be set, and refuse what they do no
   expect(parse({ noActivityDays: 0 }).success).toBe(false);
   expect(parse({ startedNoCodeDays: 1.5 }).success).toBe(false);
 });
+
+test('plan.draft is off when absent, strict when present, and checks only shape', () => {
+  const check = (plan: unknown) => RangefinderConfigSchema.safeParse({ ...valid(), plan });
+  const messages = (plan: unknown) =>
+    (check(plan).error?.issues ?? []).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+  expect(RangefinderConfigSchema.parse(valid()).plan).toEqual({});
+  expect(check({}).success).toBe(true);
+
+  // A path that does not exist is still a valid shape: it is looked for when a draft is asked for.
+  const ok = check({ draft: { checkouts: { 'insurer/claims-service': '/no/such/place' } } });
+  expect(ok.data?.plan.draft).toEqual({
+    checkouts: { 'insurer/claims-service': '/no/such/place' },
+    timeoutSeconds: 300,
+  });
+  expect(check({ draft: { checkouts: { a: '/a' }, timeoutSeconds: 30 } }).success).toBe(true);
+  expect(check({ draft: { checkouts: { a: '/a' }, timeoutSeconds: 1800 } }).success).toBe(true);
+
+  expect(messages({ draft: { checkouts: { a: '/a' }, timeoutSeconds: 29 } })).toContain('timeoutSeconds');
+  expect(messages({ draft: { checkouts: { a: '/a' }, timeoutSeconds: 1801 } })).toContain('timeoutSeconds');
+  expect(messages({ draft: { checkouts: {} } })).toContain('needs at least one checkout');
+  expect(messages({ draft: { checkouts: { a: 'relative/path' } } })).toContain('must be an absolute path');
+  expect(messages({ draft: { checkouts: { a: '/a\nb' } } })).toContain('must be an absolute path');
+  expect(messages({ draft: { checkouts: { 'a\nb': '/a' } } })).toContain('checkouts');
+  expect(check({ draft: { checkouts: { a: '/a' }, command: ['x'] } }).success).toBe(false);
+  expect(check({ draft: { timeoutSeconds: 60 } }).success).toBe(false);
+  expect(check({ drafts: {} }).success).toBe(false);
+});
+
+test('the example plan-draft config in the repo is valid, and its agent can explore', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.plan-draft.yaml', import.meta.url)));
+  expect(c.modules.plan).toBe(true);
+  expect(c.agent).toMatchObject({ kind: 'command', preset: 'claude-code' });
+  expect(Object.keys(c.plan.draft?.checkouts ?? {}).length).toBeGreaterThanOrEqual(2);
+  // Placeholders, never somebody's real folders.
+  expect(Object.values(c.plan.draft?.checkouts ?? {}).every((p) => p.startsWith('/path/to/'))).toBe(true);
+});

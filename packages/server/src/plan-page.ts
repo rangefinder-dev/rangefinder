@@ -2,6 +2,7 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
   checkPlanRules,
+  MAX_PLAN_TEXT_CHARS,
   type Plan,
   type PlanPageResponse,
   planHash,
@@ -19,12 +20,13 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { recordGate } from './gate-log.js';
+import { draftAvailability } from './plan-draft.js';
 
 /** The notes Rangefinder keeps on a slice's ticket for its plan. One of each, replaced in place. */
 export const PLAN_MARKER = 'plan';
 export const PLAN_APPROVAL_MARKER = 'plan-approval';
 
-export const PlanSubmitSchema = z.strictObject({ text: z.string().min(1).max(200_000) });
+export const PlanSubmitSchema = z.strictObject({ text: z.string().min(1).max(MAX_PLAN_TEXT_CHARS) });
 export const PlanApproveSchema = z.strictObject({ hash: z.string().regex(/^[0-9a-f]{64}$/) });
 
 type Code =
@@ -35,13 +37,20 @@ type Code =
   | 'no_plan'
   | 'plan_changed'
   | 'plan_not_for_slice'
-  | 'approval_not_recorded';
+  | 'approval_not_recorded'
+  | 'draft_not_configured'
+  | 'agent_cannot_explore'
+  | 'no_checkout'
+  | 'checkout_missing'
+  | 'draft_running'
+  | 'draft_busy'
+  | 'draft_failed';
 
 /** Why a request about a plan could not be carried out. `code` is what the API answers with. */
 export class PlanRequestError extends Error {
   constructor(
     readonly code: Code,
-    readonly status: 400 | 404 | 409 | 502,
+    readonly status: 400 | 404 | 409 | 429 | 502,
     /** One plain sentence a page can show, for the refusals that need explaining. */
     readonly reason?: string,
   ) {
@@ -76,8 +85,8 @@ export async function storedPlan(
 
 async function pageOf(deps: Deps, slice: Slice): Promise<PlanPageResponse> {
   const canWrite = deps.trackerWriter !== null;
-  const stored = await storedPlan(deps, slice);
-  if (!stored) return { canWrite, notices: [], plan: null };
+  const [stored, draft] = await Promise.all([storedPlan(deps, slice), draftAvailability(deps, slice)]);
+  if (!stored) return { canWrite, notices: [], draft, plan: null };
   const hash = planHash(stored.plan);
   // Worked out now, not when the plan was written: the slice's examples may have changed since.
   const { findings, routes } = checkPlanRules(slice, stored.plan);
@@ -86,6 +95,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<PlanPageResponse> {
   return {
     canWrite,
     notices: [],
+    draft,
     plan: {
       plan: stored.plan,
       hash,

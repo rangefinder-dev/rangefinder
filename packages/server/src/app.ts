@@ -7,6 +7,8 @@ import type {
   ErrorResponse,
   GateLogResponse,
   MeResponse,
+  PlanContextResponse,
+  PlanDraftResponse,
   PlanPageResponse,
   ReleaseResponse,
   SliceDetailResponse,
@@ -24,6 +26,7 @@ import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
 import { buildBoardColumns } from './board-views.js';
 import { readGateLog } from './gate-log.js';
+import { DraftGate, draftPlan, readContextPack } from './plan-draft.js';
 import {
   approveStoredPlan,
   PlanApproveSchema,
@@ -51,6 +54,8 @@ import { buildUpstream } from './upstream.js';
 const MAX_BODY_BYTES = 1_000_000;
 
 const RunRequestSchema = z.strictObject({ model: z.boolean() });
+/** Drafting takes no input but the slice in the address. */
+const DraftRequestSchema = z.strictObject({});
 
 export interface AppOptions {
   /** Directory holding the built web app. When absent, only the API is served. */
@@ -285,6 +290,25 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.all('/api/slices/:key/plan', async (c, next) => {
     if (!config.modules.plan) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     await next();
+  });
+
+  // The context pack, for a person who gives it to an agent of their own by hand. Reads only.
+  app.get('/api/slices/:key/context', async (c) => {
+    if (!config.modules.plan) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<PlanContextResponse>(await readContextPack(deps, c.req.param('key')));
+  });
+
+  // Drafting starts the configured agent on this machine. The request names the slice and carries
+  // nothing else: a body with anything in it is refused, so nothing sent can reach the command.
+  const drafts = new DraftGate();
+  app.post('/api/slices/:key/plan/draft', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = DraftRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<PlanDraftResponse>(
+      await draftPlan(deps, c.req.param('key'), c.get('user'), { gate: drafts, logError }),
+    );
   });
 
   app.get('/api/slices/:key/plan', async (c) =>

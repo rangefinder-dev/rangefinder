@@ -1,0 +1,55 @@
+# Drafting a plan from a slice's page, on your own machine. As example.jira.yaml, plus the plan
+# module, an agent that can read repos, and where those repos are checked out.
+#
+# Run this on your own machine only (`rangefinder serve`, bound to 127.0.0.1): pressing "Draft a
+# plan" starts the agent here, as you, reading the checkouts below and nothing else, read-only.
+# The draft lands in the plan box as text. It is never kept, checked or approved by itself.
+# docs/plan-check.md describes it; the paths below are placeholders.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: true
+  review: false
+  boardSummary: false
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  issueTypes:
+    feature: Epic
+    slice: Story
+    task: Sub-task
+  statusMap:
+    To Do: ready
+    In Dev: in-build
+    Done: released
+  repoLabelPrefix: "repo:"
+  # Needed to keep and approve a plan from the page. Drafting itself writes one line to the
+  # slice's gate log and nothing else.
+  writes:
+    enabled: true
+identity:
+  kind: local
+  user:
+    id: you
+    name: Your Name
+    email: you@example.com
+defaultTeam: null
+agent:
+  kind: command
+  # The only preset that can read repos. A harness written out needs an "exploreCommand":
+  # docs/agents.md.
+  preset: claude-code
+plan:
+  draft:
+    # The repo's name, exactly as tasks name it, to where it is checked out on this machine.
+    checkouts:
+      your-org/claims-service: /path/to/claims-service
+      your-org/ios-app: /path/to/ios-app
+    # How long one draft may take: 30 to 1800. The default is 300.
+    timeoutSeconds: 300

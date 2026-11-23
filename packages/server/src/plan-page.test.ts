@@ -56,7 +56,19 @@ function setup(options: { plan?: boolean; writes?: boolean } = {}) {
 
 test('a slice with no plan says so, and whether one can be kept here', async () => {
   const { get, page } = setup();
-  expect(await page(await get())).toEqual({ canWrite: true, notices: [], plan: null });
+  expect(await page(await get())).toEqual({
+    canWrite: true,
+    notices: [],
+    plan: null,
+    // The demo has no plan.draft: the page is told drafting is off, and why, in a sentence.
+    draft: {
+      available: false,
+      agent: null,
+      repos: [],
+      allCheckouts: false,
+      reason: expect.stringContaining('plan.draft'),
+    },
+  });
   const off = setup({ writes: false });
   expect((await off.page(await off.get())).canWrite).toBe(false);
 });
