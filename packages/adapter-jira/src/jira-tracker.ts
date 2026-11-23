@@ -34,6 +34,7 @@ import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { accountOf, findOwnNote, readNote } from './notes.js';
 import { listed, sharedFeature } from './platform-stories.js';
+import { SprintScope } from './sprint-scope.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
 const KEY = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/;
@@ -151,6 +152,8 @@ export class JiraTracker implements Tracker {
   /** Null when stories are not regrouped: every story is then a slice, exactly as before. */
   readonly #platforms: PlatformPrefixes[] | null;
   readonly #platformRepos: Map<string, string | null>;
+  /** Null without `tracker.scope.sprints`: the board is then never asked for anything. */
+  readonly #sprints: SprintScope | null;
 
   constructor(config: JiraTrackerConfig, credentials: JiraCredentials, options: JiraTrackerOptions = {}) {
     this.#config = config;
@@ -165,9 +168,30 @@ export class JiraTracker implements Tracker {
     const platforms = config.platformStories ? Object.entries(config.platformStories.platforms) : null;
     this.#platforms = platforms?.map(([platform, { prefixes }]) => ({ platform, prefixes })) ?? null;
     this.#platformRepos = new Map(platforms?.map(([platform, { repo }]) => [platform, repo]));
+    this.#sprints = config.scope?.sprints
+      ? new SprintScope(config.scope.sprints, {
+          baseUrl: config.baseUrl,
+          authorization: this.#authorization,
+          fetch: this.#fetch,
+          timeoutMs: config.timeoutMs,
+          now: this.#now,
+        })
+      : null;
   }
 
   async listSlices(query: SliceQuery): Promise<SliceList> {
+    const list = await this.#listScoped(query);
+    if (!this.#sprints) return list;
+    // What the sprints in scope left out or could not say goes with every list they narrowed.
+    return { slices: list.slices, problems: [...list.problems, ...(await this.#sprints.resolve()).problems] };
+  }
+
+  /** What the tracker's scope lets through just now, for `rangefinder check`. Nothing is asked without sprints. */
+  async scopeNotes(): Promise<string[]> {
+    return this.#sprints ? await this.#sprints.notes() : [];
+  }
+
+  async #listScoped(query: SliceQuery): Promise<SliceList> {
     // Null when the stories could not be read in time: the list is then read as with the setting off.
     const grouped = this.#platforms ? await this.#listGroupedSlices(query) : null;
     if (grouped) return grouped;
@@ -207,13 +231,15 @@ export class JiraTracker implements Tracker {
       .map(([name]) => jqlString(name));
     // Nothing says "released" on this site, so there is nothing to ask for.
     if (statuses.length === 0) return { slices: [], problems: [] };
+    const scoped = await this.#scopeClauses();
+    if (scoped === null) return { slices: [], problems: [] };
     const clauses = [
       `project = ${jqlString(projectKey)}`,
       `issuetype = ${jqlString(issueTypes.slice)}`,
       `status IN (${statuses.join(', ')})`,
       // Days back from now. Believed to be how Jira reads it; not checked against a real site.
       `updated >= "-${days}d"`,
-      ...this.#scopeClauses(),
+      ...scoped,
     ];
     // Jira decides the window by its own clock. Checking it again by this host's, a day is allowed
     // for the two clocks differing, so that a ticket Jira rightly sent is not dropped at the edge.
@@ -271,8 +297,10 @@ export class JiraTracker implements Tracker {
     ].map(jqlString);
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
     if (excluded.length > 0) clauses.push(`status NOT IN (${excluded.join(', ')})`);
-    const scope = this.#config.scope;
-    clauses.push(...this.#scopeClauses());
+    // Asked for before the search and outside its handling: a board that cannot be read is not a refused query.
+    const scoped = await this.#scopeClauses();
+    if (scoped === null) return { slices: [], problems: [] };
+    clauses.push(...scoped);
     // Paged in key order, which no edit can disturb: ordered by last update, a slice edited between
     // two pages would jump ahead of the page already read and be missed altogether.
     const jql = `${clauses.join(' AND ')} ORDER BY key ASC`;
@@ -296,7 +324,7 @@ export class JiraTracker implements Tracker {
     try {
       await this.#search(jql, this.#sliceFields(), MAX_SCAN, visit);
     } catch (error) {
-      throw scope?.jql !== undefined ? blamingScope(error) : blamingStatus(error);
+      throw this.#blaming(error);
     }
 
     // If the list must be cut, what is left out is the work longest untouched, never the newest slices:
@@ -675,7 +703,10 @@ export class JiraTracker implements Tracker {
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
     const ignored = this.#config.ignoreStatuses.map(jqlString);
     if (ignored.length > 0) clauses.push(`status NOT IN (${ignored.join(', ')})`);
-    clauses.push(...this.#scopeClauses());
+    const scoped = await this.#scopeClauses();
+    // No sprint to go by: there is no story to read, and so no group.
+    if (scoped === null) return this.#sortStories([], false);
+    clauses.push(...scoped);
     const fields = ['summary', 'status', 'issuetype', 'parent', 'updated'];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     const issues: Issue[] = [];
@@ -697,22 +728,42 @@ export class JiraTracker implements Tracker {
       if (error instanceof PortUnavailableError && error.cause instanceof TookTooLong) {
         return { degraded: true, cut: false, groups: [], plain: [], groupOf: new Map(), nearMisses: [] };
       }
-      throw this.#config.scope?.jql !== undefined ? blamingScope(error) : blamingStatus(error);
+      throw this.#blaming(error);
     }
     return this.#sortStories(issues, looked >= MAX_SCAN);
   }
 
-  /** The conditions `tracker.scope` adds to a query that lists stories. */
-  #scopeClauses(): string[] {
+  /**
+   * The conditions `tracker.scope` adds to a query that lists stories, or null when the scope is by
+   * sprints and there is none to go by: nothing can then be in scope, and nothing is asked for.
+   * Rejects when the board's sprints cannot be read: the list fails, and is never read unscoped.
+   */
+  async #scopeClauses(): Promise<string[] | null> {
     const scope = this.#config.scope;
     const clauses: string[] = [];
     if (scope?.label !== undefined) clauses.push(`labels = ${jqlString(scope.label)}`);
     if (scope?.features !== undefined)
       clauses.push(`parent IN (${scope.features.map(jqlString).join(', ')})`);
+    if (this.#sprints) {
+      const { clause } = await this.#sprints.resolve();
+      if (clause === null) return null;
+      clauses.push(clause);
+    }
     // The operator's own condition goes last and inside parentheses, so an OR in it cannot widen
     // the conditions before it. The config has already refused anything that could close them early.
     if (scope?.jql !== undefined) clauses.push(`(${scope.jql})`);
     return clauses;
+  }
+
+  /** A failed listing of stories, saying where to look when Jira refused the query. */
+  #blaming(error: unknown): unknown {
+    const scope = this.#config.scope;
+    // The parts of the query the adapter did not write.
+    const clauses = [
+      ...(scope?.jql !== undefined ? ['tracker.scope.jql'] : []),
+      ...(scope?.sprints?.orJql !== undefined ? ['tracker.scope.sprints.orJql'] : []),
+    ];
+    return clauses.length > 0 ? blamingScope(error, clauses.join(' or ')) : blamingStatus(error);
   }
 
   /**
@@ -1360,7 +1411,7 @@ function blamingStatus(error: unknown): unknown {
   );
 }
 
-function blamingScope(error: unknown): unknown {
+function blamingScope(error: unknown, setting: string): unknown {
   if (!(error instanceof PortUnavailableError)) return error;
   const cause = error.cause;
   if (!(cause instanceof JiraAnswer) || cause.status !== 400) return error;
@@ -1369,7 +1420,7 @@ function blamingScope(error: unknown): unknown {
   return new PortUnavailableError(
     'tracker',
     // First, so that no later cut of a long answer can lose it.
-    new Error(`The clause in tracker.scope.jql is the likely cause: ${cause.message}`),
+    new Error(`The clause in ${setting} is the likely cause: ${cause.message}`),
   );
 }
 

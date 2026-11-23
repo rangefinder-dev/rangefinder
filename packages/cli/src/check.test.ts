@@ -1443,3 +1443,139 @@ test('unmapped statuses are grouped from what the problem carries, whatever its 
     /45 slices are hidden because 2 Jira statuses.*Bin \(26\), Preparing \(19\)/,
   );
 });
+
+const BOARD_UNREAD = 'The sprints of board 12 (tracker.scope.sprints.board) could not be read: ';
+const sprintScoped = (
+  tracker: Partial<Tracker>,
+  scope: Record<string, unknown> = { sprints: { board: 12 } },
+) =>
+  parts(config({ tracker: { ...jira, scope } }), {
+    tracker: () => ({ tracker: { ...stubTracker(), ...tracker }, trackerWriter: null }),
+  });
+
+test('a tracker scoped to sprints says which board and which sprints, as plain lines', async () => {
+  const notes = [
+    'Scope by sprints: board 12, "Claims board" (tracker.scope.sprints).',
+    'Sprints in scope: Sprint 41 (closed), Sprint 42 (active), Sprint 43 (future).',
+  ];
+  const report = await checkSetup(sprintScoped({ scopeNotes: async () => notes }));
+  const tracker = section(report, 'tracker');
+  expect(tracker.status).toBe('ok');
+  expect(tracker.lines).toEqual(expect.arrayContaining(notes));
+  expect(words(report)).toContain(
+    '  Sprints in scope: Sprint 41 (closed), Sprint 42 (active), Sprint 43 (future).',
+  );
+});
+
+test('what the tracker says of its scope is bounded and kept to one line each', async () => {
+  const report = await checkSetup(
+    sprintScoped({
+      scopeNotes: async () => [
+        `first\u001b[31m\nsecond ${'x'.repeat(5000)}`,
+        ...Array.from({ length: 50 }, (_, n) => `line ${n}`),
+      ],
+    }),
+  );
+  const lines = section(report, 'tracker').lines;
+  const first = lines.find((line) => line.startsWith('first'));
+  expect(first).toMatch(/^first \[31m second x+$/);
+  expect((first ?? '').length).toBeLessThanOrEqual(2000);
+  expect(lines.filter((line) => /^line \d+$/.test(line))).toHaveLength(9);
+});
+
+test('a tracker with nothing to say of its scope adds nothing, and one that fails at it is a problem', async () => {
+  const quiet = section(await checkSetup(sprintScoped({ scopeNotes: async () => [] })), 'tracker');
+  expect(quiet.lines.join('\n')).not.toMatch(/sprint/i);
+  const failing = section(
+    await checkSetup(
+      sprintScoped({
+        scopeNotes: async () => {
+          throw down('tracker', `${BOARD_UNREAD}Jira answered 500`);
+        },
+      }),
+    ),
+    'tracker',
+  );
+  expect(failing.status).toBe('problem');
+  expect(failing.problems[0]?.message).toBe(
+    `Reading the sprints in scope failed: ${BOARD_UNREAD}Jira answered 500.`,
+  );
+});
+
+test.each([
+  [
+    "Jira answered 404, so no board with that id was found. The id is the number in the board's address in Jira, after /boards/",
+    /Set tracker\.scope\.sprints\.board to the number in the board's address/,
+  ],
+  [
+    'Jira answered 403, so the account is not allowed to see that board',
+    /account behind JIRA_TOKEN.*see the board/,
+  ],
+  [
+    'Jira answered 400, which it does for a board that has no sprints (a Kanban board)',
+    /board that has sprints/,
+  ],
+  ['Jira could not be reached: the request timed out', /Try again.*tracker\.timeoutMs/],
+  ['Jira could not be reached: ECONNREFUSED', /tracker\.baseUrl/],
+  ['Jira answered with something too large to read', /Run the check again/],
+])(
+  'a board that cannot be read ("%s") names the setting and never sends anyone to baseUrl by mistake',
+  async (why, fix) => {
+    const report = await checkSetup(
+      sprintScoped({
+        listSlices: async () => {
+          throw down('tracker', `${BOARD_UNREAD}${why}`);
+        },
+      }),
+    );
+    const tracker = section(report, 'tracker');
+    expect(tracker.problems).toHaveLength(1);
+    expect(tracker.problems[0]?.message).toBe(`Listing the slices failed: ${BOARD_UNREAD}${why}.`);
+    expect(tracker.problems[0]?.fix).toMatch(fix);
+    // Nothing is listed in place of what could not be scoped, and the fix says so.
+    expect(tracker.problems[0]?.fix).toMatch(/Nothing is listed until the sprints can be read/);
+    if (/404/.test(why)) expect(tracker.problems[0]?.fix).not.toContain('tracker.baseUrl');
+  },
+);
+
+test('a board answering 401 is still the credentials', async () => {
+  const report = await checkSetup(
+    sprintScoped({
+      listSlices: async () => {
+        throw down('tracker', `${BOARD_UNREAD}Jira answered 401`);
+      },
+    }),
+  );
+  expect(section(report, 'tracker').problems[0]?.fix).toMatch(/JIRA_EMAIL.*JIRA_TOKEN/);
+});
+
+test('a problem with the sprints in scope has a fix that names the settings', async () => {
+  const message =
+    'No slices are listed: board 12 (tracker.scope.sprints.board) has no active, future or recent closed sprint, and only work in those sprints is in scope.';
+  const report = await checkSetup(
+    sprintScoped({ listSlices: async () => ({ slices: [], problems: [{ code: 'sprint_scope', message }] }) }),
+  );
+  const tracker = section(report, 'tracker');
+  expect(tracker.status).toBe('problem');
+  expect(tracker.problems[0]?.message).toBe(message);
+  expect(tracker.problems[0]?.fix).toMatch(/tracker\.scope\.sprints\.closed/);
+  expect(tracker.problems[0]?.fix).toMatch(/tracker\.scope\.sprints\.orJql/);
+  expect(tracker.problems[0]?.fix).toContain('docs/jira.md, "Scope by sprints"');
+});
+
+test('a rejected query points at orJql when that is the clause the operator wrote', async () => {
+  const cause = 'The clause in tracker.scope.sprints.orJql is the likely cause: Jira answered 400: no';
+  const report = await checkSetup(
+    sprintScoped(
+      {
+        listSlices: async () => {
+          throw down('tracker', cause);
+        },
+      },
+      { sprints: { board: 12, orJql: 'status changed after -30d' } },
+    ),
+  );
+  expect(section(report, 'tracker').problems[0]?.fix).toMatch(
+    /^Check the clause in tracker\.scope\.sprints\.orJql first/,
+  );
+});

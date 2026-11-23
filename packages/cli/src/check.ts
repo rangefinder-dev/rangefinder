@@ -97,6 +97,9 @@ const MAX_CAUSE_CHARS = 1_000;
 /** A workflow with more unmapped statuses than this is named in full only in --json. */
 const MAX_STATUSES_NAMED = 40;
 const MAX_STATUS_CHARS = 100;
+/** What a tracker says of its own scope is its text, made from the tracker's: so many lines, each so long. */
+const MAX_SCOPE_NOTES = 10;
+const MAX_SCOPE_NOTE_CHARS = 2_000;
 
 const TITLES: Record<CheckSectionName, string> = {
   config: 'Config',
@@ -213,6 +216,24 @@ function trackerFailure(config: RangefinderConfig, cause: string, doing: string)
       fix: `Check ${names}: both must be set, belong together, and the token must not have expired or been revoked.`,
     };
   }
+  // Before the statuses below: a board that is not found is not a wrong site address.
+  if (/tracker\.scope\.sprints\.board/.test(cause)) {
+    const fix = /answered 404\b/.test(cause)
+      ? "Set tracker.scope.sprints.board to the number in the board's address in Jira: open the board and read the number after /boards/."
+      : /answered 403\b/.test(cause)
+        ? `Check that the account behind ${tokenEnv} is allowed to see the board, or name a board it can see in tracker.scope.sprints.board.`
+        : /answered 400\b/.test(cause)
+          ? 'Set tracker.scope.sprints.board to a board that has sprints (a Scrum board), or scope the list another way: tracker.scope.jql, label or features.'
+          : /timed out|took too long/.test(cause)
+            ? 'Try again; if it keeps happening, check the network or raise tracker.timeoutMs.'
+            : /could not be reached/.test(cause)
+              ? 'Check tracker.baseUrl and that this machine can reach it.'
+              : 'Run the check again; if it repeats, report it with the cause above.';
+    return {
+      message: `${doing} failed: ${cause}.`,
+      fix: `${fix} Nothing is listed until the sprints can be read: Rangefinder never shows unscoped work in their place.`,
+    };
+  }
   if (/answered 403\b/.test(cause)) {
     return {
       message: `${doing} failed: the tracker knows the credentials but would not allow this${said}.`,
@@ -226,12 +247,18 @@ function trackerFailure(config: RangefinderConfig, cause: string, doing: string)
     };
   }
   if (/answered 400\b/.test(cause)) {
+    const scope = tracker.kind === 'jira' ? tracker.scope : undefined;
+    // The clauses the operator wrote, which the adapter passes on as they are.
+    const written = [
+      ...(scope?.jql ? ['tracker.scope.jql'] : []),
+      ...(scope?.sprints?.orJql ? ['tracker.scope.sprints.orJql'] : []),
+    ];
     return {
       message: `${doing} failed: the tracker rejected the query${said}.`,
       fix: /tracker\.ignoreStatuses/.test(cause)
         ? 'Check the names in tracker.ignoreStatuses, and the statuses mapped to "released" in tracker.statusMap: each must be a status the site really has, spelled as Jira spells it.'
-        : config.tracker.kind === 'jira' && config.tracker.scope?.jql
-          ? 'Check the clause in tracker.scope.jql first: it is the one part of the query you wrote. Then tracker.projectKey, tracker.issueTypes and tracker.owningTeamField.'
+        : written.length > 0
+          ? `Check the clause in ${written.join(' and ')} first: it is the one part of the query you wrote. Then tracker.projectKey, tracker.issueTypes and tracker.owningTeamField.`
           : 'Check tracker.projectKey, tracker.issueTypes, tracker.owningTeamField and the status names in tracker.ignoreStatuses against what the site really has.',
     };
   }
@@ -271,6 +298,8 @@ function trackerProblemFix(problem: TrackerProblem): string {
       return 'Lower board.releasedWithinDays, or narrow tracker.scope: recently released slices have a cap of their own, which no setting raises.';
     case 'released_unavailable':
       return 'Only the query for released slices failed: the work in flight was read with the same credentials, scope and status names, so those are not the cause. The cause is given above; if it is an outage, run the check again. If Jira refused the query, see docs/jira.md, "Recently released slices", and report it with the cause. Until then the boards show work in flight without what was released lately.';
+    case 'sprint_scope':
+      return 'Work is listed only from the board\'s active and future sprints and the closed sprints that ended last. If that leaves too little: start or plan a sprint on the board, raise tracker.scope.sprints.closed (10 at most), or add tracker.scope.sprints.orJql for work to show whatever its sprint. See docs/jira.md, "Scope by sprints".';
     case 'too_many_tasks':
       return 'Some tasks were left out because there are too many; fewer slices in flight would bring them back.';
     default:
@@ -301,12 +330,16 @@ function unmappedStatuses(problems: readonly TrackerProblem[]): {
   return { statuses, rest };
 }
 
-/** A status name on one line of a terminal: it is the tracker's text, and may hold anything. */
-const shown = (name: string): string =>
-  name
+/** The tracker's text on one line of a terminal: it may hold anything. */
+const oneLine = (text: string, max: number): string =>
+  String(text)
+    .slice(0, max * 2)
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
     .replace(/ {2,}/g, ' ')
-    .slice(0, MAX_STATUS_CHARS);
+    .slice(0, max);
+
+/** A status name on one line of a terminal. */
+const shown = (name: string): string => oneLine(name, MAX_STATUS_CHARS);
 
 /** Words YAML reads as something other than text, in one version of it or another. */
 const YAML_WORDS = /^(?:true|false|null|yes|no|on|off|y|n)$/i;
@@ -408,6 +441,16 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
         trackerFailure(config, causeOf(error), 'Listing the slices'),
     );
     return section('tracker', lines, problems);
+  }
+
+  if (tracker.scopeNotes) {
+    try {
+      const notes = await before(deadline, tracker.scopeNotes());
+      for (const note of notes.slice(0, MAX_SCOPE_NOTES)) lines.push(oneLine(note, MAX_SCOPE_NOTE_CHARS));
+    } catch (error) {
+      const doing = 'Reading the sprints in scope';
+      problems.push(otherFailure(error, doing, seconds) ?? trackerFailure(config, causeOf(error), doing));
+    }
   }
 
   if (firstSlice === undefined) {

@@ -91,4 +91,10 @@ export interface Tracker {
    * a slice names only one. Without this, the teams are the owners of `listSlices({})`.
    */
   listTeams?(): Promise<string[]>;
+  /**
+   * What the tracker's own narrowing of the list currently lets through, as a few short lines of
+   * plain text for `rangefinder check`: for a tracker scoped to sprints, which sprints. Empty when
+   * there is nothing to say. A tracker without this has nothing to say.
+   */
+  scopeNotes?(): Promise<string[]>;
 }
