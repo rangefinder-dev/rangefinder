@@ -41,9 +41,19 @@ docker run --rm ghcr.io/rangefinder-dev/rangefinder:main <command>    # from the
 
 ### 1. Find the slice
 
-Open the web app and choose your team from the **Team** menu in the header (or "All teams"); the choice is remembered. **Slices** lists everything not yet released, nearest to done first, with how many of each slice's tasks are done for the team. If the page says "This view is incomplete", read why: usually a tracker status nobody has mapped to a stage, which hides the work in it. Fix the mapping; Rangefinder will not guess.
+Open the web app and choose your team from the **Team** menu in the header (or "All teams"); the choice is remembered. **Slices** lists everything not yet released, with how many of each slice's tasks are done for the team. If the page says "This view is incomplete", read why: usually a tracker status nobody has mapped to a stage, which hides the work in it. Fix the mapping; Rangefinder will not guess.
+
+The row of controls above the list is yours alone: what you choose is remembered in your browser and changes nothing for anyone else.
+
+- **Group by** Feature (the default), Stage or None. Each group is a section you can close and open by its heading, which gives the group's name and how many slices are in it; **Expand all** and **Collapse all** do the lot. Inside a group the slices run in stage order, then by key. Which groups you closed is remembered.
+- **Hide stale** leaves out slices in backlog or ready that have not been updated in the number of days you give (30 unless you change it; 1 to 365). A slice in build or later is never hidden, and neither is one whose last update is unknown. The page says how many are hidden ("12 stale slices hidden") and **Show them** brings them back.
+- **Filter** keeps the slices whose key, title or feature title contains what you type, whatever the letter case.
+
+If the filters leave nothing, the page says "No slices match" and offers **Clear filters**. If the list is cluttered for everyone, not only for you, ask whoever runs Rangefinder to narrow what is listed at the source: see "Which tickets are listed" in [jira.md](jira.md).
 
 Click a slice to see its intent, its examples, its tasks and the pull requests that mention it.
+
+The slice's page links out to where each thing is kept: the slice's key, its feature, each task's key and each blocker's key open that ticket in the tracker, in a new tab, and each pull request opens in source control. Rangefinder shows what the tracker says; the tracker is still where you change it. With the sample data there is no tracker to open, so the keys are plain text. The intent keeps the shape its author gave it in the ticket: headings, bulleted and numbered lists (nested ones too), code, quotes, rules and line breaks. Bold, italics, colours, links, images and attachments are dropped, and a table becomes one line per row; a link's words stay but it is no longer a link, so open the ticket for those. A long intent shows its first dozen lines or so with a **Show all of the intent** button.
 
 A slice with no examples is not ready to plan. Write them in the tracker first: one `Given`, one `When`, one `Then` per example, each on its own line in the description.
 
@@ -141,12 +151,45 @@ It names work, never people. Details and settings: [board.md](board.md).
 | "Model pass: skipped" or "failed"                    | No agent is configured, or it did not answer. The rules still ran; the report stands on its own.                  |
 | The command exits with a number                      | 1 config, 2 usage, 3 an outside system could not be reached, 4 could not start, 5 something you gave it was wrong |
 
+## A short command name
+
+The command is `rangefinder`, and also `rf`. To have both on your path from a checkout:
+
+```
+pnpm install && pnpm build
+cd packages/cli && npm link
+```
+
+Set `RANGEFINDER_CONFIG` in your shell profile to save typing `--config` each time. Keep a real config outside the repository, or in `config/local/`, which git ignores: it names your site, project and repos.
+
+## Checking your setup
+
+One command says whether each thing you connected is working:
+
+```bash
+export RANGEFINDER_JIRA_EMAIL=...        # the names your config gives
+export RANGEFINDER_JIRA_TOKEN=...
+export RANGEFINDER_GITHUB_TOKEN=...
+node packages/cli/dist/bin.js check --config /path/to/your-config.yaml
+```
+
+It prints a section each for the config, the tracker, source control, the agent, the notifier and identity. Each is `ok`, `problem` or `not configured`, and each problem comes with what to do about it.
+
+- **Config:** the file it loaded, which modules are on, and settings that hide something (a module switched off, a plan module with tracker writes off).
+- **Tracker:** how many slices and features it read, everything the tracker had to hide or cut, and whether the account can read comments.
+- **Source control:** which account the token acts as, and for each repository in `sourceControl.repos` (the first 20) whether it can be read and how many open pull requests were seen.
+- **Agent, notifier, identity:** what is configured. The agent is not run and nothing is posted: the notifier says "not tested: checking would post a message".
+
+It only reads. It writes nothing to the tracker, leaves no comment, and never prints a token, an email address or a webhook address; the names of environment variables are shown so you know which one to fix. One integration failing does not stop the others being tried.
+
+The exit code is 0 when no section is a problem and 1 otherwise. `--json` prints the same as one object.
+
 ## Set it up
 
 1. **Try it** with sample data: `docker compose up --build`, then open http://127.0.0.1:4400.
 2. **Write a config file** outside this repository. Start from `config/example.jira.yaml`. Every setting is in [configuration.md](configuration.md).
 3. **Connect the tracker:** [jira.md](jira.md). Run `rangefinder slices` until the list looks like your board.
-4. **Connect source control:** [github.md](github.md).
+4. **Connect source control:** [github.md](github.md). Run `rangefinder check` to see that each connection works.
 5. **Choose the modules** your team wants. Each works without the others:
    - walk the board: [board.md](board.md)
    - plan check: [plan-check.md](plan-check.md)

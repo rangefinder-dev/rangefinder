@@ -64,7 +64,16 @@ export interface FakeJiraOptions {
   initialStatus?: string;
   /** Search never shows an issue created through this fake, as Jira's index trails its data for a while. */
   searchLag?: boolean;
+  /**
+   * What the fake understands of a scope clause (the text between the parentheses of a trailing
+   * `AND (...)`): the exact clause, and which issues it lets through. Any other clause is refused
+   * with a 400, as Jira refuses JQL it cannot read.
+   */
+  scopeClauses?: Record<string, (issue: JiraIssue) => boolean>;
 }
+
+/** The query is one Jira would answer with a 400. */
+class RefusedJql extends Error {}
 
 export interface JiraComment {
   id: string;
@@ -179,11 +188,25 @@ const quoted = (list: string) =>
   [...list.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => (m[1] ?? '').replace(/\\(.)/g, '$1'));
 
 /** Evaluates exactly the JQL shapes the adapter produces. */
-function runJql(jql: string, issues: JiraIssue[]): JiraIssue[] {
+function runJql(
+  jql: string,
+  issues: JiraIssue[],
+  scopeClauses: Record<string, (issue: JiraIssue) => boolean> = {},
+): JiraIssue[] {
   const byUpdated = / ORDER BY updated DESC, key ASC$/.test(jql);
   let rest = jql.replace(/\s+ORDER BY (?:updated DESC, )?key ASC$/, '');
   if (rest === jql) throw new Error(`fake Jira: query has no known "ORDER BY": ${jql}`);
   const filters: Array<(i: JiraIssue) => boolean> = [];
+  // A scope clause is the one condition that stands in parentheses of its own, and it comes last.
+  const scopeAt = rest.indexOf(' AND (');
+  if (scopeAt !== -1) {
+    if (!rest.endsWith(')')) throw new Error(`fake Jira: unsupported JQL: ${jql}`);
+    const clause = rest.slice(scopeAt + ' AND ('.length, -1);
+    const allows = Object.hasOwn(scopeClauses, clause) ? scopeClauses[clause] : undefined;
+    if (!allows) throw new RefusedJql(`Error in the JQL Query: the fake cannot read '${clause}'.`);
+    filters.push(allows);
+    rest = rest.slice(0, scopeAt);
+  }
   const take = (pattern: RegExp, make: (m: RegExpMatchArray) => (i: JiraIssue) => boolean) => {
     const m = rest.match(pattern);
     if (m) {
@@ -205,6 +228,13 @@ function runJql(jql: string, issues: JiraIssue[]): JiraIssue[] {
     return (i) => parents.includes(parentOf(i) ?? '');
   });
   take(/parent = ("(?:[^"\\]|\\.)*")/, (m) => (i) => parentOf(i) === quoted(m[1] ?? '')[0]);
+  take(/labels = ("(?:[^"\\]|\\.)*")/, (m) => {
+    const label = (quoted(m[1] ?? '')[0] ?? '').toLowerCase();
+    return (i) =>
+      (Array.isArray(i.fields.labels) ? i.fields.labels : []).some(
+        (l) => typeof l === 'string' && l.toLowerCase() === label,
+      );
+  });
   // Jira matches a label whatever its letter case; the adapter must not rely on an exact match here.
   take(/labels IN \(((?:"(?:[^"\\]|\\.)*"|[^)"])*)\)/, (m) => {
     const labels = quoted(m[1] ?? '').map((l) => l.toLowerCase());
@@ -282,10 +312,17 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     if (!headers.authorization?.startsWith('Basic ')) return json(401, { errorMessages: ['no credentials'] });
 
     if (method === 'POST' && url.pathname === '/rest/api/3/search/jql') {
-      const matches = runJql(
-        body.jql,
-        options.searchLag ? issues.filter((i) => !createdHere.has(i.key)) : issues,
-      );
+      let matches: JiraIssue[];
+      try {
+        matches = runJql(
+          body.jql,
+          options.searchLag ? issues.filter((i) => !createdHere.has(i.key)) : issues,
+          options.scopeClauses,
+        );
+      } catch (error) {
+        if (error instanceof RefusedJql) return json(400, { errorMessages: [error.message] });
+        throw error;
+      }
       const start = body.nextPageToken ? Number(body.nextPageToken) : 0;
       const size = Math.min(pageSize, body.maxResults ?? pageSize);
       const page = matches.slice(start, start + size);

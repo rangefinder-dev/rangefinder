@@ -1,6 +1,7 @@
 import {
   type Blocker,
   type Feature,
+  isLinkUrl,
   MAX_BLOCKER_TITLE,
   MAX_BLOCKERS,
   type Slice,
@@ -22,6 +23,7 @@ import { adfToText } from './adf.js';
 import type { JiraCredentials, JiraTrackerConfig } from './config.js';
 import { splitDescription } from './examples.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
+import { intentBlocksOf } from './intent-blocks.js';
 import { accountOf, findOwnNote, readNote } from './notes.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
@@ -84,6 +86,13 @@ export class JiraTracker implements Tracker {
       .map(([name]) => jqlString(name));
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
     if (released.length > 0) clauses.push(`status NOT IN (${released.join(', ')})`);
+    const scope = this.#config.scope;
+    if (scope?.label !== undefined) clauses.push(`labels = ${jqlString(scope.label)}`);
+    if (scope?.features !== undefined)
+      clauses.push(`parent IN (${scope.features.map(jqlString).join(', ')})`);
+    // The operator's own condition goes last and inside parentheses, so an OR in it cannot widen
+    // the conditions before it. The config has already refused anything that could close them early.
+    if (scope?.jql !== undefined) clauses.push(`(${scope.jql})`);
     // Paged in key order, which no edit can disturb: ordered by last update, a slice edited between
     // two pages would jump ahead of the page already read and be missed altogether.
     const jql = `${clauses.join(' AND ')} ORDER BY key ASC`;
@@ -93,14 +102,19 @@ export class JiraTracker implements Tracker {
     let looked = 0;
 
     // The team is checked as issues arrive, so one team's view is never cut short by other teams' slices.
-    await this.#search(jql, this.#sliceFields(), MAX_SCAN, (issue) => {
+    const visit = (issue: Issue): boolean => {
       looked += 1;
       if (seen.has(issue.key)) return true;
       seen.add(issue.key);
       if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
       found.push(issue);
       return true;
-    });
+    };
+    try {
+      await this.#search(jql, this.#sliceFields(), MAX_SCAN, visit);
+    } catch (error) {
+      throw scope?.jql !== undefined ? blamingScope(error) : error;
+    }
 
     // If the list must be cut, what is left out is the work longest untouched, never the newest slices.
     const more = found.length > maxSlices || looked >= MAX_SCAN;
@@ -140,7 +154,7 @@ export class JiraTracker implements Tracker {
   async getFeature(key: string): Promise<Feature | null> {
     const issue = await this.#issue(key, ['summary', 'issuetype']);
     if (!issue || !same(typeName(issue), this.#config.issueTypes.feature)) return null;
-    return { key: issue.key, title: text(issue.fields.summary) };
+    return { key: issue.key, title: text(issue.fields.summary), url: this.#browseUrl(issue.key) };
   }
 
   listTasks(sliceKey: string): Promise<TaskList> {
@@ -181,6 +195,7 @@ export class JiraTracker implements Tracker {
             stage,
             repo: this.#repo(issue),
             blockers: this.#blockers(issue),
+            url: this.#browseUrl(issue.key),
           });
         return true;
       });
@@ -278,11 +293,16 @@ export class JiraTracker implements Tracker {
       // is not evidence of that, so the blocker stays.
       if (record(record(fields?.status)?.statusCategory)?.key === 'done') continue;
       seen.add(key);
-      blockers.push({ key, title: bounded(text(fields?.summary), MAX_BLOCKER_TITLE) });
+      blockers.push({
+        key,
+        title: bounded(text(fields?.summary), MAX_BLOCKER_TITLE),
+        url: this.#browseUrl(key),
+      });
     }
     const flag = this.#config.flaggedField;
     if (flag && blockers.length < MAX_BLOCKERS && !isEmpty(issue.fields[flag])) {
-      blockers.push({ key: null, title: FLAGGED });
+      // A flag is on the issue itself: there is no other ticket to open.
+      blockers.push({ key: null, title: FLAGGED, url: null });
     }
     return blockers;
   }
@@ -301,11 +321,29 @@ export class JiraTracker implements Tracker {
       featureKey: parentIsFeature && text(parent?.key) ? text(parent?.key) : null,
       stage,
       intent,
+      intentBlocks: intentBlocksOf(issue.key, issue.fields.description),
       examples,
       owningTeam: this.#team(issue),
       updatedAt: utc(issue.fields.updated),
       blockers: this.#blockers(issue),
+      url: this.#browseUrl(issue.key),
     };
+  }
+
+  /**
+   * Where an issue is read in Jira: the configured site, `/browse/`, and the key. Nothing the issue
+   * says about itself is used, so a description or a field cannot send anyone anywhere else. A key
+   * that is not shaped like one gets no address: better no link than a link to a path we did not mean.
+   */
+  #browseUrl(key: string): string | null {
+    if (!ANY_KEY.test(key)) return null;
+    let url: string;
+    try {
+      url = new URL(`/browse/${encodeURIComponent(key)}`, this.#config.baseUrl).toString();
+    } catch {
+      return null;
+    }
+    return isLinkUrl(url) ? url : null;
   }
 
   /** The team field comes in several shapes depending on its type in Jira. */
@@ -406,10 +444,37 @@ export class JiraTracker implements Tracker {
     if (!response.ok) {
       // Only a rejected query explains itself: that text is about our own JQL and is needed to fix the config.
       const why = response.status === 400 ? await explain(response) : '';
-      throw new PortUnavailableError('tracker', new Error(`Jira answered ${response.status}${why}`));
+      throw new PortUnavailableError(
+        'tracker',
+        new JiraAnswer(response.status, `Jira answered ${response.status}${why}`),
+      );
     }
     return await readJson(response);
   }
+}
+
+/** Jira answered, with a failure. The status is kept so that a refused query can be told from an outage. */
+class JiraAnswer extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * The same failure, saying where to look when Jira refused the query that lists slices (a 400) and
+ * a scope clause is set: that clause is the one part of the query the adapter did not write.
+ */
+function blamingScope(error: unknown): unknown {
+  if (!(error instanceof PortUnavailableError)) return error;
+  const cause = error.cause;
+  if (!(cause instanceof JiraAnswer) || cause.status !== 400) return error;
+  return new PortUnavailableError(
+    'tracker',
+    // First, so that no later cut of a long answer can lose it.
+    new Error(`The clause in tracker.scope.jql is the likely cause: ${cause.message}`),
+  );
 }
 
 const compareKeys = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });

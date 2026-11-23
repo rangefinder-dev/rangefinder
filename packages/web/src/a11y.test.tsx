@@ -47,7 +47,8 @@ describe('review minors: messages and accessibility', () => {
   it('makes the scrolling slices table a labelled, focusable region', async () => {
     mockFetch(jsonResponse(200, { slices: [sliceSummary], problems: [] }));
     renderSlices();
-    const region = await screen.findByRole('region', { name: 'Slices' });
+    // Grouped by feature, each group's table is a region of its own, named after the group.
+    const region = await screen.findByRole('region', { name: 'Slices: Make a claim (CLAIM)' });
     expect(region).toHaveAttribute('tabindex', '0');
   });
 
@@ -146,5 +147,26 @@ describe('review minors: messages and accessibility', () => {
     mockFetch(jsonResponse(200, { ...sliceDetail, problems: [{ code: 'unmapped_status', message }] }));
     renderSlice();
     expect(await screen.findByRole('heading', { level: 3, name: 'This view is incomplete' })).toBeVisible();
+  });
+});
+
+describe('what is switched on', () => {
+  it('says so when it cannot be found out, instead of quietly hiding tabs', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/me')
+        ? jsonResponse(500, { error: 'internal' })
+        : jsonResponse(200, { slices: [], problems: [] }),
+    );
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /could not find out what is switched on.*some tabs and sections may be missing/i,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(/the server answered 500 \(internal\)/);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
   });
 });

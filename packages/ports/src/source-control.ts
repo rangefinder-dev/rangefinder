@@ -115,6 +115,16 @@ export const PullRequestMatchListSchema = z.strictObject({
 });
 export type PullRequestMatchList = z.infer<typeof PullRequestMatchListSchema>;
 
+/** What one cheap read says about a repo: that it can be seen, and what it saw of its pull requests. */
+export const RepoCheckSchema = z.strictObject({
+  /** In the adapter's own spelling. */
+  repo: RepoSchema,
+  /** The open pull requests seen in that one read. When `more` is set there are others, uncounted. */
+  openPullRequests: z.number().int().min(0),
+  more: z.boolean(),
+});
+export type RepoCheck = z.infer<typeof RepoCheckSchema>;
+
 export const CommentSchema = z.strictObject({
   id: z.string().min(1),
   author: z.string().min(1),
@@ -206,6 +216,16 @@ export interface SourceControl {
   listDirectory(repo: string, path: string, ref: string): Promise<DirectoryEntry[] | null>;
   /** Pull requests in any state whose title, branch name or description mentions one of the keys as a whole word. */
   findPullRequests(repo: string, query: PullRequestQuery): Promise<PullRequestMatchList | null>;
+  /**
+   * Proves, with one read and no write, that the repo and its pull requests can be seen. Made for
+   * "is my setup working?": it costs one request however busy the repo is.
+   */
+  checkRepo(repo: string): Promise<RepoCheck | null>;
+  /**
+   * The account this adapter acts as, or null when the system will not say (some tokens belong to no
+   * person). Reads only; asked of the system at most once when it answers.
+   */
+  whoAmI(): Promise<string | null>;
   /** Comments on lines of the diff, oldest first. */
   listReviewComments(repo: string, number: number): Promise<Comment[] | null>;
   /** Comments in the pull request's conversation, oldest first. */

@@ -87,6 +87,8 @@ export class InMemoryTrackerWriter implements TrackerWriter {
         stage: 'backlog',
         repo: task.repo,
         blockers: [],
+        // Nothing held in memory has anywhere to be opened.
+        url: null,
       });
       this.#store.refs.set(remembered, key);
       created.push({ ref: task.ref, key });

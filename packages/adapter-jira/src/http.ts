@@ -43,7 +43,13 @@ export function describeFailure(error: unknown): string {
   if (!(error instanceof Error)) return 'the request failed';
   if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'the request timed out';
   const code = (error.cause as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'the request failed';
+  if (typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code)) return code;
+  // How a refused redirect arrives from Node's fetch. A site address that sends you elsewhere
+  // (to a login page, or a renamed site) is a wrong address, not a network fault.
+  if (error.cause instanceof Error && /redirect/i.test(error.cause.message)) {
+    return 'the address answered with a redirect, which is never followed';
+  }
+  return 'the request failed';
 }
 
 /** Jira's answer in the shape we expect, or an outage: the message quotes none of what came back. */

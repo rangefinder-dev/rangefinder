@@ -80,6 +80,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // The response says nothing about why; the log is where an operator finds out.
     logError(error);
     if (error instanceof PortUnavailableError) {
+      // The one cause a person can fix from the page: their own scope clause, refused by the tracker.
+      const cause = error.cause instanceof Error ? error.cause.message : '';
+      if (error.port === 'tracker' && cause.startsWith('The clause in tracker.scope.jql')) {
+        return c.json<ErrorResponse>({ error: 'tracker_scope_rejected' }, 502);
+      }
       return c.json<ErrorResponse>({ error: `${error.port}_unavailable` }, 502);
     }
     return c.json<ErrorResponse>({ error: 'internal' }, 500);

@@ -2,10 +2,39 @@ import { z } from 'zod';
 import { ExampleSchema } from './example.js';
 import { StageSchema } from './stage.js';
 
+export const MAX_LINK_URL = 2000;
+
+/**
+ * Whether an address may be put in an href: absolute, https, and nothing a URL parser would have to
+ * repair. A scheme that runs script, a relative address, or one carrying a user name is refused here,
+ * so no page has to decide for itself.
+ */
+export function isLinkUrl(value: string): boolean {
+  if (value.length > MAX_LINK_URL || !/^https:\/\/[^\s\u0000-\u0020\u007f]+$/i.test(value)) return false;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  return url.protocol === 'https:' && url.hostname !== '' && url.username === '' && url.password === '';
+}
+
+/**
+ * Where the thing lives in its source of truth, for a link out. Null when there is nowhere to open.
+ * Only an absolute https address passes.
+ */
+export const LinkUrlSchema = z
+  .string()
+  .max(MAX_LINK_URL)
+  .refine(isLinkUrl, { message: 'must be an absolute https address' });
+const UrlField = LinkUrlSchema.nullable().default(null);
+
 /** Something a user can do, as named on the roadmap. The name for a family of slices. */
 export const FeatureSchema = z.object({
   key: z.string().min(1),
   title: z.string(),
+  url: UrlField,
 });
 export type Feature = z.infer<typeof FeatureSchema>;
 
@@ -22,8 +51,66 @@ export const BlockerSchema = z.object({
   key: z.string().min(1).nullable(),
   /** As the tracker gave it: untrusted text. */
   title: z.string().max(MAX_BLOCKER_TITLE),
+  /** The blocking ticket in the tracker. Null when there is no ticket, or nowhere to open it. */
+  url: UrlField,
 });
 export type Blocker = z.infer<typeof BlockerSchema>;
+
+export const MAX_INTENT_BLOCKS = 200;
+export const MAX_INTENT_LIST_ITEMS = 200;
+/** One block's text. A paragraph longer than this is cut by whoever makes the blocks. */
+export const MAX_INTENT_BLOCK_TEXT = 4000;
+export const MAX_INTENT_ITEM_TEXT = 1000;
+export const MAX_INTENT_LIST_DEPTH = 5;
+/** All the text of all the blocks together. */
+export const MAX_INTENT_BLOCKS_TEXT = 60_000;
+
+const BlockText = z.string().max(MAX_INTENT_BLOCK_TEXT);
+
+/**
+ * One piece of the intent with the shape its author gave it. Text only: there is no block that holds
+ * a link, an image, a mark or markup, so nothing in a ticket can become any of those on a page.
+ * Every object is strict, so a field that is not listed here is refused instead of carried along.
+ */
+export const IntentBlockSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('heading'), level: z.number().int().min(1).max(6), text: BlockText }),
+  z.strictObject({ type: z.literal('paragraph'), text: BlockText }),
+  z.strictObject({
+    type: z.literal('list'),
+    ordered: z.boolean(),
+    items: z
+      .array(
+        z.strictObject({
+          text: z.string().max(MAX_INTENT_ITEM_TEXT),
+          /** How far in the item sits: 0 for the outermost list. */
+          depth: z.number().int().min(0).max(MAX_INTENT_LIST_DEPTH),
+        }),
+      )
+      .max(MAX_INTENT_LIST_ITEMS),
+  }),
+  z.strictObject({ type: z.literal('code'), text: BlockText }),
+  z.strictObject({ type: z.literal('quote'), text: BlockText }),
+  z.strictObject({ type: z.literal('rule') }),
+]);
+export type IntentBlock = z.infer<typeof IntentBlockSchema>;
+
+/** How much text the blocks hold between them. */
+export function intentBlocksTextLength(blocks: readonly IntentBlock[]): number {
+  let total = 0;
+  for (const block of blocks) {
+    if (block.type === 'rule') continue;
+    if (block.type === 'list') for (const item of block.items) total += item.text.length;
+    else total += block.text.length;
+  }
+  return total;
+}
+
+export const IntentBlocksSchema = z
+  .array(IntentBlockSchema)
+  .max(MAX_INTENT_BLOCKS)
+  .refine((blocks) => intentBlocksTextLength(blocks) <= MAX_INTENT_BLOCKS_TEXT, {
+    message: 'the intent blocks hold too much text',
+  });
 
 /** One version of a feature that could be released on its own. The unit of intent, commitment and release. */
 export const SliceSchema = z.object({
@@ -31,13 +118,21 @@ export const SliceSchema = z.object({
   title: z.string(),
   featureKey: z.string().min(1).nullable(),
   stage: StageSchema,
+  /** The words alone. The examples are read from this, so it stays as it always was. */
   intent: z.string(),
+  /**
+   * The same intent with its headings, lists and so on kept, for reading. Empty when the tracker
+   * gives no structure: a page then falls back to `intent`.
+   */
+  intentBlocks: IntentBlocksSchema.default([]),
   examples: z.array(ExampleSchema),
   owningTeam: z.string().min(1).nullable(),
   /** When the tracker last recorded a change. Null when it does not say: an unknown time is not guessed. */
   updatedAt: z.iso.datetime().nullable(),
   /** What is in the way of the slice itself. Its tasks carry their own. */
   blockers: z.array(BlockerSchema).max(MAX_BLOCKERS).default([]),
+  /** The slice's ticket in the tracker. */
+  url: UrlField,
 });
 export type Slice = z.infer<typeof SliceSchema>;
 
@@ -49,5 +144,7 @@ export const TaskSchema = z.object({
   stage: StageSchema,
   repo: z.string().min(1).nullable(),
   blockers: z.array(BlockerSchema).max(MAX_BLOCKERS).default([]),
+  /** The task's ticket in the tracker. */
+  url: UrlField,
 });
 export type Task = z.infer<typeof TaskSchema>;

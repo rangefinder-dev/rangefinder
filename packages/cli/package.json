@@ -20,7 +20,8 @@
     "zod": "^4.6.7"
   },
   "bin": {
-    "rangefinder": "dist/bin.js"
+    "rangefinder": "dist/bin.js",
+    "rf": "dist/bin.js"
   },
   "devDependencies": {
     "@rangefinder-dev/adapter-memory": "workspace:*"

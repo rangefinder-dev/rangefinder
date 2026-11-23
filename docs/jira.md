@@ -25,10 +25,42 @@ Copy `config/example.jira.yaml` and change it. It lives outside this repository,
 | `tracker.flaggedField`                           | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                     |
 | `tracker.repoLabelPrefix`                        | A task's repo is read from a label such as `repo:org/name`.                                                            |
 | `tracker.maxSlices`                              | The most slices listed. Default 500.                                                                                   |
+| `tracker.scope`                                  | Which slices are listed at all: a JQL clause, a label, a list of features. Optional. See "Which tickets are listed".   |
 | `tracker.writes.enabled`                         | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                           |
 | `defaultTeam` (top level)                        | The team shown until a person chooses another. Exact match against the team field.                                     |
 
 The stages are the book's: `backlog`, `ready`, `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `released`. Map "ready for release" to `ready-for-release`, not to `released`: it is done for the team, and the wait for a release should not count against them.
+
+## Which tickets are listed
+
+A long-lived project fills up with tickets from old sprints and backlogs nobody manages. `tracker.scope` narrows the list of slices to the ones that matter now. Every part is optional; the parts you set must all hold (they are combined with AND). Leave `scope` out and every slice not yet released is listed, as before.
+
+| Setting                  | Meaning                                                                                                                               |
+| :----------------------- | :------------------------------------------------------------------------------------------------------------------------------------ |
+| `tracker.scope.jql`      | One more JQL condition, in your own words. Rangefinder adds it to its query as `AND (your clause)`. One line, up to 1,000 characters. |
+| `tracker.scope.label`    | Only slices carrying this label. One label, with no spaces (a Jira label cannot hold one).                                            |
+| `tracker.scope.features` | Only slices whose parent is one of these features (Epics), by issue key. Between 1 and 200 keys.                                      |
+
+```yaml
+tracker:
+  scope:
+    # Work in a sprint that is open, or touched in the last 30 days:
+    jql: sprint in openSprints() OR updated >= -30d
+    # ...and carrying the label the team puts on work it is managing:
+    label: in-flight
+    # ...and belonging to one of these features:
+    features: [CLAIM-100, CLAIM-140]
+```
+
+Other clauses that are often useful: `fixVersion in unreleasedVersions()`, `created >= -180d`, `"Team[Team]" = 42` (the exact names depend on your site; try the clause in Jira's own search first).
+
+What to know:
+
+- **The clause is yours, not a user's.** It is read from the config file only. Rangefinder still refuses a clause that could escape its parentheses: one with `ORDER BY` (Rangefinder adds its own ordering), with a parenthesis or a quote that is not closed, or spread over more than one line. The config is refused at start-up, naming `tracker.scope.jql`.
+- **If Jira rejects the clause** (a function it does not know, a field name that is wrong), the list cannot be read at all. `rangefinder slices` and the server's log say `Jira answered 400`, with Jira's explanation, and name `tracker.scope.jql` as the likely cause. Run `rangefinder slices` after changing the clause.
+- **The scope applies to the list of slices,** and so to everything built on it: the Slices page, the board, the teams menu, the board summary. It does **not** apply to one slice opened by its key: a link to a ticket outside the scope still opens, with its tasks. Tasks are never filtered by the scope.
+- **It is applied before `maxSlices`.** A scope that fits your team is the better cure for "Only the 500 most recently updated slices are shown" than a higher limit.
+- The web app has its own, per-person controls for what is left (hide stale slices, filter, group): see the [guide](guide.md). The scope is for what nobody on the team should have to look at.
 
 ## Check it
 
@@ -38,7 +70,9 @@ export RANGEFINDER_JIRA_TOKEN=...
 node packages/cli/dist/bin.js slices --config /path/to/your-config.yaml
 ```
 
-This lists the slices in flight. What Rangefinder had to hide or cut is printed as a warning, and shown in the web app as "This view is incomplete":
+To see in one go whether Jira and everything else you connected is working, run `check` in place of `slices`: see "Checking your setup" in [guide.md](guide.md#checking-your-setup).
+
+`slices` lists the slices in flight. What Rangefinder had to hide or cut is printed as a warning, and shown in the web app as "This view is incomplete":
 
 - **A status that is not in `statusMap`.** Slices and tasks in it are hidden and counted, never guessed into a stage. Add the status to the map.
 - **More slices than `maxSlices`,** or more than 5,000 tasks for the slices shown. The list is cut and says so.
@@ -52,6 +86,8 @@ If Jira cannot be reached, the command says why (for example `Jira answered 401`
 ## How things are read
 
 - **Slice intent and examples** come from the story's description. The words before the first example are the intent. Each example is a `Given`, a `When` and a `Then`, one per line; `And` and `But` lines join the line above. Any other line ends the example, so notes after it are not part of it. An example missing one of the three parts is not counted.
+- **The intent keeps its structure, as plain text.** Headings, bulleted and numbered lists with their nesting, code blocks, quotes, rules and line breaks inside a paragraph are kept, up to where the first whole example begins. A table becomes one line per row, the cells joined by `|`. Panels and expands give what is inside them. Mentions, emoji, status lozenges, dates and smart links become their text. Dropped: bold, italics and every other mark, links (the words stay, the address does not), images, attachments and media. A list nested inside one of the other kind reads as part of the outer list, and a task list reads as bullets. At most 200 blocks, 200 items in a list and about 60,000 characters are kept; anything cut ends in an ellipsis. The examples are still read from the plain words, exactly as before.
+- **Links out** are `<tracker.baseUrl>/browse/<KEY>` for a slice, its feature, each task and each blocker that names a ticket (one in another project too; a flag has no ticket and no link). The address is built from the configured site and the key only, never from anything written in the issue.
 - **Only the configured project** is read. A key from another project is treated as not found.
 - **A slice's feature** is its parent, when the parent is of the feature issue type.
 - **A task's slice** is its parent.

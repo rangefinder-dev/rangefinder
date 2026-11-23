@@ -1,0 +1,596 @@
+import { ConfigError, type RangefinderConfig } from '@rangefinder-dev/compose';
+import type { TrackerProblem } from '@rangefinder-dev/core';
+import {
+  type AgentRuntime,
+  type Notifier,
+  PortUnavailableError,
+  type SourceControl,
+  type Tracker,
+  type TrackerWriter,
+} from '@rangefinder-dev/ports';
+import { listSliceSummaries } from '@rangefinder-dev/server';
+
+/**
+ * "Is my setup working?", answered one integration at a time.
+ *
+ * Everything here reads. There is no call in this file that writes to a tracker, comments on a pull
+ * request, runs an agent or posts a message, and the notifier and agent are only ever described.
+ */
+
+export type CheckStatus = 'ok' | 'problem' | 'not configured';
+export type CheckSectionName = 'config' | 'tracker' | 'source-control' | 'agent' | 'notifier' | 'identity';
+
+export interface CheckProblem {
+  /** What went wrong, in words, with the adapter's own short cause where there is one. */
+  message: string;
+  /** What to do about it. */
+  fix: string;
+}
+
+export interface CheckSection {
+  name: CheckSectionName;
+  title: string;
+  status: CheckStatus;
+  /** What was found, and anything worth pointing out that is not a failure. */
+  lines: string[];
+  problems: CheckProblem[];
+}
+
+export interface CheckReport {
+  /** False when any section is a problem. */
+  ok: boolean;
+  sections: CheckSection[];
+}
+
+/**
+ * The integrations, each built on its own so that one missing secret cannot stop the others being
+ * tried. A maker may throw a ConfigError; its message names a variable and never holds a secret.
+ */
+export interface CheckParts {
+  config: RangefinderConfig;
+  configPath: string;
+  tracker(): { tracker: Tracker; trackerWriter: TrackerWriter | null };
+  sourceControl(): SourceControl | null;
+  agent(): AgentRuntime | null;
+  notifier(): Notifier | null;
+  /** How long one section's calls may take in all. The adapters' own timeouts apply to each call as well. */
+  sectionTimeoutMs?: number;
+}
+
+/** Checking twenty repos answers the question; a list of hundreds would only use up the token's allowance. */
+export const MAX_REPOS_CHECKED = 20;
+const DEFAULT_SECTION_TIMEOUT_MS = 60_000;
+/** The marker of the plan note: reading it proves comments can be read, whether or not there is one. */
+const NOTE_MARKER = 'plan';
+// Longer than any cause an adapter writes, so nothing is cut here: a cut made before secrets are
+// taken out could leave part of one behind.
+const MAX_CAUSE_CHARS = 1_000;
+
+const TITLES: Record<CheckSectionName, string> = {
+  config: 'Config',
+  tracker: 'Tracker',
+  'source-control': 'Source control',
+  agent: 'Agent',
+  notifier: 'Notifier',
+  identity: 'Identity',
+};
+
+class GaveUp extends Error {}
+
+/** The answer, or GaveUp once `deadline` has passed: a call that never answers must not hang the check. */
+function before<T>(deadline: number, work: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new GaveUp()), Math.max(0, deadline - Date.now()));
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function section(
+  name: CheckSectionName,
+  lines: string[],
+  problems: CheckProblem[],
+  configured = true,
+): CheckSection {
+  const status: CheckStatus = problems.length > 0 ? 'problem' : configured ? 'ok' : 'not configured';
+  return { name, title: TITLES[name], status, lines, problems };
+}
+
+const plural = (count: number, one: string, many = `${one}s`): string =>
+  `${count} ${count === 1 ? one : many}`;
+
+/** The short cause an adapter gave for an outage. Adapters write these themselves; they hold no secret. */
+function causeOf(error: unknown): string {
+  if (error instanceof PortUnavailableError && error.cause instanceof Error) {
+    return error.cause.message.replace(/\s+/g, ' ').slice(0, MAX_CAUSE_CHARS);
+  }
+  return '';
+}
+
+/** A problem with building or calling an integration that is not an outage with a cause. */
+function otherFailure(error: unknown, what: string, seconds: number): CheckProblem | null {
+  if (error instanceof ConfigError) {
+    return {
+      message: error.message,
+      fix: 'Set it in the environment Rangefinder runs in, then run the check again.',
+    };
+  }
+  if (error instanceof GaveUp) {
+    return {
+      message: `${what}: gave up after ${seconds} seconds with no answer.`,
+      fix: 'Check the network between this machine and the service, then run the check again.',
+    };
+  }
+  if (error instanceof PortUnavailableError) return null;
+  // Anything else is ours. Its message is not shown: what an unexpected error holds is not known.
+  return {
+    message: `${what}: the check itself failed unexpectedly.`,
+    fix: 'Run the check again; if it repeats, report it with the config (which holds no secrets).',
+  };
+}
+
+function checkConfig({ config, configPath }: CheckParts): CheckSection {
+  const lines = [`Loaded ${configPath}.`];
+  const modules = Object.entries(config.modules);
+  const on = modules.filter(([, enabled]) => enabled).map(([name]) => name);
+  const off = modules.filter(([, enabled]) => !enabled).map(([name]) => name);
+  lines.push(
+    `Modules on: ${on.join(', ') || 'none'}.${off.length > 0 ? ` Modules off: ${off.join(', ')}.` : ''}`,
+  );
+  if (!config.modules.boardSummary) {
+    lines.push('Note: modules.boardSummary is off, so the Walk the board tab is hidden.');
+  }
+  if (!config.modules.review)
+    lines.push('Note: modules.review is off, so the review of pull requests is hidden.');
+  if (!config.modules.plan) lines.push('Note: modules.plan is off, so the plan on a slice is hidden.');
+  if (config.modules.review && config.sourceControl.kind === 'none') {
+    lines.push('Note: modules.review is on but there is no source control, so there is nothing to review.');
+  }
+  if (config.modules.plan && config.tracker.kind === 'none') {
+    lines.push('Note: modules.plan is on but there is no tracker, so there are no slices to plan.');
+  }
+  if (config.modules.plan && config.tracker.kind === 'jira' && !config.tracker.writes.enabled) {
+    lines.push(
+      'Note: modules.plan is on but tracker.writes.enabled is off, so plans can be read but not submitted or approved.',
+    );
+  }
+  if (config.demo) lines.push('Note: demo is on. That is for the sample data only, never for real use.');
+  return section('config', lines, []);
+}
+
+/** What a tracker outage looks like, as far as its cause says and no further. */
+function trackerFailure(config: RangefinderConfig, cause: string, doing: string): CheckProblem {
+  const tracker = config.tracker;
+  const names =
+    tracker.kind === 'jira'
+      ? `the email in ${tracker.auth.emailEnv} and the API token in ${tracker.auth.tokenEnv}`
+      : 'the credentials';
+  const tokenEnv = tracker.kind === 'jira' ? tracker.auth.tokenEnv : 'the token';
+  const said = cause ? ` (${cause})` : '';
+  if (/answered 401\b/.test(cause)) {
+    return {
+      message: `${doing} failed: the tracker refused the credentials${said}.`,
+      fix: `Check ${names}: both must be set, belong together, and the token must not have expired or been revoked.`,
+    };
+  }
+  if (/answered 403\b/.test(cause)) {
+    return {
+      message: `${doing} failed: the tracker knows the credentials but would not allow this${said}.`,
+      fix: `Check that the account behind ${tokenEnv} has permission to browse the project, and that the token has not been restricted.`,
+    };
+  }
+  if (/answered 404\b/.test(cause)) {
+    return {
+      message: `${doing} failed: nothing answers to that at the tracker's address${said}.`,
+      fix: 'Check tracker.baseUrl: it must be the site address only, such as https://your-site.atlassian.net.',
+    };
+  }
+  if (/answered 400\b/.test(cause)) {
+    return {
+      message: `${doing} failed: the tracker rejected the query${said}.`,
+      fix:
+        config.tracker.kind === 'jira' && config.tracker.scope?.jql
+          ? 'Check the clause in tracker.scope.jql first: it is the one part of the query you wrote. Then tracker.projectKey, tracker.issueTypes and tracker.owningTeamField.'
+          : 'Check tracker.projectKey, tracker.issueTypes and tracker.owningTeamField against what the site really has.',
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing} failed: the tracker took too long to answer${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise tracker.timeoutMs.',
+    };
+  }
+  if (/could not be reached: (ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH)\b/.test(cause)) {
+    return {
+      message: `${doing} failed: nothing could be reached at the tracker's address${said}.`,
+      fix: 'Check tracker.baseUrl for a wrong address, and that this machine can reach it.',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing} failed: the tracker could not be reached${said}.`,
+      fix: 'Check tracker.baseUrl and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause
+      ? `${doing} failed: ${cause}.`
+      : `${doing} failed, and the tracker adapter did not say why.`,
+    fix: 'Run "rangefinder slices" to see the same failure on its own; docs/jira.md lists what to check.',
+  };
+}
+
+function trackerProblemFix(problem: TrackerProblem): string {
+  switch (problem.code) {
+    case 'unmapped_status':
+      return 'Add each status named to tracker.statusMap, with the stage it stands for.';
+    case 'too_many_slices':
+      return 'Raise tracker.maxSlices, or set defaultTeam so that fewer slices are asked for.';
+    case 'too_many_tasks':
+      return 'Some tasks were left out because there are too many; fewer slices in flight would bring them back.';
+    default:
+      return 'See docs/jira.md, "How things are read".';
+  }
+}
+
+async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  if (config.tracker.kind === 'none') {
+    return section(
+      'tracker',
+      ['No tracker is configured (tracker.kind is none), so every list of slices is empty.'],
+      [],
+      false,
+    );
+  }
+  const lines: string[] = [];
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  if (config.tracker.kind === 'memory') lines.push('The tracker is the sample data held in memory.');
+  else lines.push(`The tracker is Jira, project ${config.tracker.projectKey}.`);
+
+  let firstSlice: string | undefined;
+  let tracker: Tracker;
+  try {
+    tracker = parts.tracker().tracker;
+    const team = config.defaultTeam;
+    const listed = await before(deadline, listSliceSummaries({ tracker }, team));
+    const features = new Set(listed.slices.flatMap((s) => (s.featureKey ? [s.featureKey] : []))).size;
+    lines.push(
+      `Read ${plural(listed.slices.length, 'slice')} in flight, across ${plural(features, 'feature')}` +
+        `${team === null ? '' : `, for the default team "${team}"`}.`,
+    );
+    for (const problem of listed.problems) {
+      problems.push({ message: problem.message, fix: trackerProblemFix(problem) });
+    }
+    firstSlice = listed.slices[0]?.key;
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Listing the slices', seconds) ??
+        trackerFailure(config, causeOf(error), 'Listing the slices'),
+    );
+    return section('tracker', lines, problems);
+  }
+
+  if (firstSlice === undefined) {
+    lines.push('There was no slice to read a note from, so reading comments was not tried.');
+  } else {
+    try {
+      await before(deadline, tracker.getNote(firstSlice, NOTE_MARKER));
+      lines.push(`The account can read comments (tried on ${firstSlice}).`);
+    } catch (error) {
+      const doing = `Reading the comments of ${firstSlice}`;
+      problems.push(otherFailure(error, doing, seconds) ?? trackerFailure(config, causeOf(error), doing));
+    }
+  }
+
+  if (config.tracker.kind === 'jira') {
+    lines.push(
+      config.tracker.writes.enabled
+        ? 'Writes are switched on (tracker.writes.enabled). This check did not try to write, so it does not show whether writing works.'
+        : 'Writes are off (tracker.writes.enabled): Rangefinder only reads this tracker.',
+    );
+  }
+  return section('tracker', lines, problems);
+}
+
+/** What a source control outage looks like, as far as its cause says and no further. */
+function sourceControlFailure(config: RangefinderConfig, cause: string, doing: string): CheckProblem {
+  const tokenEnv = config.sourceControl.kind === 'github' ? config.sourceControl.tokenEnv : 'the token';
+  const said = cause ? ` (${cause})` : '';
+  if (/limiting how often/.test(cause)) {
+    return {
+      message: `${doing}: rate limited${said}.`,
+      fix: 'Wait until the time given and run the check again later; nothing is wrong with the setup itself.',
+    };
+  }
+  if (/answered 401\b/.test(cause)) {
+    return {
+      message: `${doing}: GitHub refused the token${said}.`,
+      fix: `Check the token in ${tokenEnv}: it may be mistyped, expired or revoked.`,
+    };
+  }
+  if (/answered 403\b/.test(cause)) {
+    return {
+      message: `${doing}: the token does not have permission for this${said}.`,
+      fix: `Give the token in ${tokenEnv} read access to "Pull requests" and "Contents" for this repository; where the organisation uses single sign-on, authorise the token for it.`,
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: the request timed out${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise sourceControl.timeoutMs.',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: GitHub pointed somewhere else, which usually means the repository was renamed or moved${said}.`,
+      fix: 'List the repository under its new name in sourceControl.repos.',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check sourceControl.apiUrl and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/github.md for what the token needs.',
+  };
+}
+
+async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const kind = config.sourceControl.kind;
+  if (kind === 'none') {
+    return section(
+      'source-control',
+      [
+        'No source control is configured (sourceControl.kind is none): pull requests are not shown or reviewed.',
+      ],
+      [],
+      false,
+    );
+  }
+  const lines: string[] = [];
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  lines.push(
+    kind === 'memory'
+      ? 'Source control is the sample data held in memory; there is no outside system to reach.'
+      : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
+  );
+
+  let sourceControl: SourceControl | null;
+  try {
+    sourceControl = parts.sourceControl();
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Setting up source control', seconds) ??
+        sourceControlFailure(config, causeOf(error), 'Setting up source control'),
+    );
+    return section('source-control', lines, problems);
+  }
+  if (!sourceControl) return section('source-control', lines, problems);
+
+  const all = kind === 'github' ? config.sourceControl.repos : [];
+  const repos = all.slice(0, MAX_REPOS_CHECKED);
+  const reader = sourceControl;
+  // All at once, each on its own: a repo that fails or never answers costs the others nothing.
+  const [who, ...checked] = await Promise.all([
+    before(deadline, reader.whoAmI()).then(
+      (login) => ({ login }),
+      (error: unknown) => ({ error }),
+    ),
+    ...repos.map((repo) =>
+      before(deadline, reader.checkRepo(repo)).then(
+        (found) => ({ repo, found }),
+        (error: unknown) => ({ repo, error }),
+      ),
+    ),
+  ]);
+
+  if (who && 'login' in who && who.login) {
+    lines.push(`${kind === 'memory' ? 'It' : 'The token'} acts as ${who.login}.`);
+  } else if (who && 'login' in who) {
+    problems.push({
+      message:
+        'GitHub will not say which account this token belongs to, so Rangefinder cannot tell its own comments from other people’s.',
+      fix: 'Set sourceControl.login to the login the token acts as, such as my-app[bot]. Until then reviews cannot be published.',
+    });
+  } else if (who) {
+    const doing = 'Asking which account the token acts as';
+    problems.push(
+      otherFailure(who.error, doing, seconds) ?? sourceControlFailure(config, causeOf(who.error), doing),
+    );
+  }
+
+  for (const one of checked) {
+    if ('error' in one) {
+      problems.push(
+        otherFailure(one.error, one.repo, seconds) ??
+          sourceControlFailure(config, causeOf(one.error), one.repo),
+      );
+    } else if (!one.found) {
+      problems.push({
+        message: `${one.repo}: not found. GitHub says the same for a repository that does not exist and for one this token cannot see.`,
+        fix: 'Check the spelling in sourceControl.repos (a renamed repository must be listed by its new name), and that the token has been given access to this repository.',
+      });
+    } else {
+      const count = one.found.more
+        ? `${one.found.openPullRequests} or more open pull requests`
+        : plural(one.found.openPullRequests, 'open pull request');
+      lines.push(`${one.found.repo}: readable, ${count}.`);
+    }
+  }
+  if (all.length > repos.length) {
+    lines.push(
+      `${plural(all.length - repos.length, 'more repository', 'more repositories')} in sourceControl.repos ` +
+        `not checked: only the first ${MAX_REPOS_CHECKED} are tried.`,
+    );
+  }
+  if (kind === 'github') lines.push('This check only read: it left no comment anywhere.');
+  return section('source-control', lines, problems);
+}
+
+function checkAgent(parts: CheckParts): CheckSection {
+  const agent = parts.config.agent;
+  if (agent.kind === 'none') {
+    return section(
+      'agent',
+      ['No agent is configured (agent.kind is none): checks run their rules only.'],
+      [],
+      false,
+    );
+  }
+  const lines = [
+    // Only the program: the arguments are the deployment's own and could hold anything.
+    `A command agent is configured: it runs the program "${agent.command[0] ?? ''}", with a time limit of ${Math.round(agent.timeoutMs / 1000)} seconds.`,
+  ];
+  if (agent.env.length > 0) lines.push(`It may see these environment variables: ${agent.env.join(', ')}.`);
+  try {
+    parts.agent();
+  } catch (error) {
+    const problem = otherFailure(error, 'Setting up the agent', 0);
+    return section('agent', lines, problem ? [problem] : []);
+  }
+  lines.push(
+    'Not run: this check does not start the agent. "rangefinder plan check" without --no-model does.',
+  );
+  return section('agent', lines, []);
+}
+
+function checkNotifier(parts: CheckParts): CheckSection {
+  const notifier = parts.config.notifier;
+  if (notifier.kind === 'none') {
+    return section(
+      'notifier',
+      ['No notifier is configured (notifier.kind is none): the board summary is shown, never sent.'],
+      [],
+      false,
+    );
+  }
+  const what = notifier.kind === 'webhook' ? `a webhook in the ${notifier.format} format` : 'Microsoft Teams';
+  const lines = [
+    `The notifier is ${what}; its address is read from the environment variable ${notifier.urlEnv}.`,
+  ];
+  try {
+    parts.notifier();
+  } catch (error) {
+    const problem = otherFailure(error, 'Setting up the notifier', 0);
+    return section('notifier', lines, problem ? [problem] : []);
+  }
+  lines.push(`${notifier.urlEnv} is set and holds an https address.`);
+  lines.push(
+    'Sending was not tested: checking would post a message. "rangefinder board --send" posts the real one.',
+  );
+  return section('notifier', lines, []);
+}
+
+function checkIdentity({ config }: CheckParts): CheckSection {
+  const lines =
+    config.identity.kind === 'local'
+      ? [
+          'Identity is local: everyone who opens Rangefinder acts as the one person named in the config. That suits your own machine and nothing wider.',
+        ]
+      : [
+          'Identity is trusted-proxy: people sign in at the proxy in front of Rangefinder, which says who they are.',
+          'Not tested: that needs a request signed by the proxy. docs/sign-in.md says how to try it.',
+        ];
+  return section('identity', lines, []);
+}
+
+/** A section that failed in a way nobody planned for is still a section, so the others are still read. */
+async function guarded(
+  name: CheckSectionName,
+  work: () => CheckSection | Promise<CheckSection>,
+): Promise<CheckSection> {
+  try {
+    return await work();
+  } catch (error) {
+    const problem = otherFailure(error, `Checking the ${TITLES[name].toLowerCase()}`, 0);
+    return section(name, [], problem ? [problem] : [{ message: 'The check failed.', fix: 'Run it again.' }]);
+  }
+}
+
+/** Tries each integration on its own, with read-only requests, and says what it found. Never rejects. */
+export async function checkSetup(parts: CheckParts): Promise<CheckReport> {
+  const timeoutMs = parts.sectionTimeoutMs ?? DEFAULT_SECTION_TIMEOUT_MS;
+  // The two that reach outside run side by side, so the whole check is bounded by one section's time.
+  const sections = await Promise.all([
+    guarded('config', () => checkConfig(parts)),
+    guarded('tracker', () => checkTracker(parts, timeoutMs)),
+    guarded('source-control', () => checkSourceControl(parts, timeoutMs)),
+    guarded('agent', () => checkAgent(parts)),
+    guarded('notifier', () => checkNotifier(parts)),
+    guarded('identity', () => checkIdentity(parts)),
+  ]);
+  return { ok: sections.every((s) => s.status !== 'problem'), sections };
+}
+
+/** The report for a config that could not be loaded: there is nothing else to check until it can be. */
+export function configFailure(message: string): CheckReport {
+  return {
+    ok: false,
+    sections: [
+      section(
+        'config',
+        ['Nothing else was checked: the integrations are only known once the config loads.'],
+        [
+          {
+            message,
+            fix: 'Correct the config file, or point --config at the right one; docs/configuration.md describes every setting.',
+          },
+        ],
+      ),
+    ],
+  };
+}
+
+/** The report as lines of plain words, one block per section. */
+export function formatCheck(report: CheckReport): string[] {
+  const out: string[] = [];
+  for (const one of report.sections) {
+    out.push(`${one.title}: ${one.status}`);
+    for (const line of one.lines) out.push(`  ${line}`);
+    for (const problem of one.problems) {
+      out.push(`  Problem: ${problem.message}`);
+      out.push(`    To fix: ${problem.fix}`);
+    }
+    out.push('');
+  }
+  const bad = report.sections.filter((s) => s.status === 'problem');
+  out.push(
+    bad.length === 0
+      ? 'Nothing checked needs attention.'
+      : `${plural(bad.length, 'section needs', 'sections need')} attention: ${bad.map((s) => s.title).join(', ')}.`,
+  );
+  return out;
+}
+
+/** Takes every given secret out of a report. The adapters already keep them out; this is the second lock. */
+export function withoutSecrets(report: CheckReport, secrets: readonly string[]): CheckReport {
+  // Longest first, so a secret that contains another is removed whole.
+  const real = [...new Set(secrets.filter((s) => s.length >= 4))].sort((a, b) => b.length - a.length);
+  if (real.length === 0) return report;
+  const clean = (text: string): string => real.reduce((t, secret) => t.split(secret).join('[removed]'), text);
+  return {
+    ok: report.ok,
+    sections: report.sections.map((s) => ({
+      ...s,
+      lines: s.lines.map(clean),
+      problems: s.problems.map((p) => ({ message: clean(p.message), fix: clean(p.fix) })),
+    })),
+  };
+}

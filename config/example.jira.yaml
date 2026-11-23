@@ -33,6 +33,12 @@ tracker:
     Done: released
   owningTeamField: customfield_10001
   repoLabelPrefix: "repo:"
+  # Which slices are listed at all (docs/jira.md, "Which tickets are listed"). Every part is
+  # optional, and the parts set must all hold. Left out, every slice not yet released is listed.
+  # scope:
+  #   jql: sprint in openSprints() OR updated >= -30d
+  #   label: in-flight
+  #   features: [CLAIM-100, CLAIM-140]
 identity:
   kind: local
   user:

@@ -25,12 +25,14 @@ export const sliceSummary: SliceSummary = {
   featureKey: 'CLAIM',
   stage: 'in-build',
   intent: 'A member can claim for a single item by photographing the receipt.',
+  intentBlocks: [],
   examples: [],
   owningTeam: 'Claims',
   updatedAt: '2026-11-22T00:00:00.000Z',
   blockers: [],
+  url: null,
   progress: { total: 4, teamDone: 1 },
-  feature: { key: 'CLAIM', title: 'Make a claim' },
+  feature: { key: 'CLAIM', title: 'Make a claim', url: null },
 };
 
 export const sliceDetail: SliceDetailResponse = {
@@ -40,6 +42,7 @@ export const sliceDetail: SliceDetailResponse = {
     featureKey: 'CLAIM',
     stage: 'in-build',
     intent: 'A member can claim for a single item by photographing the receipt.',
+    intentBlocks: [],
     examples: [
       {
         id: 'ex-1',
@@ -52,8 +55,9 @@ export const sliceDetail: SliceDetailResponse = {
     owningTeam: 'Claims',
     updatedAt: '2026-11-22T00:00:00.000Z',
     blockers: [],
+    url: null,
   },
-  feature: { key: 'CLAIM', title: 'Make a claim' },
+  feature: { key: 'CLAIM', title: 'Make a claim', url: null },
   tasks: [
     {
       key: 'CLAIM-2',
@@ -62,6 +66,7 @@ export const sliceDetail: SliceDetailResponse = {
       stage: 'in-review',
       repo: 'claims-api',
       blockers: [],
+      url: null,
     },
     {
       key: 'CLAIM-3',
@@ -70,6 +75,7 @@ export const sliceDetail: SliceDetailResponse = {
       stage: 'backlog',
       repo: null,
       blockers: [],
+      url: null,
     },
   ],
   problems: [],

@@ -31,6 +31,8 @@ const config = (overrides: Record<string, unknown> = {}) =>
   });
 
 const credentials = { email: 'bot@example.com', token: 'tok-secret' };
+/** Where the configured site shows an issue. */
+const at = (key: string) => `https://example.atlassian.net/browse/${key}`;
 
 /** The sample data as one Jira project holds it: QUOTE-1 is CLAIM-301, the feature "Make a claim" is CLAIM-102. */
 const seed = () => singleProjectSeed(sampleData());
@@ -160,6 +162,151 @@ describe('what it sends', () => {
   });
 });
 
+describe('scope: which tickets are relevant', () => {
+  const BASE = 'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released")';
+  const sent = async (scope: unknown, options: Parameters<typeof fakeJira>[1] = {}) => {
+    const { jira, tracker } = make(options, { scope });
+    const list = await tracker.listSlices({});
+    return { jql: jira.calls[0]?.body.jql as string, list, jira, tracker };
+  };
+
+  test('with no scope, or an empty one, the query is what it always was', async () => {
+    const { jira, tracker } = make();
+    await tracker.listSlices({});
+    expect(jira.calls[0]?.body.jql).toBe(`${BASE} ORDER BY key ASC`);
+    expect((await sent({})).jql).toBe(`${BASE} ORDER BY key ASC`);
+    expect(config().scope).toBeUndefined();
+  });
+
+  /** The refusal as the config loader words it: the setting's path, then why. */
+  const refusal = (scope: unknown): string => {
+    const parsed = JiraTrackerConfigSchema.safeParse({ ...config(), statusMap, scope });
+    if (parsed.success) return '';
+    return parsed.error.issues.map((i) => `${['tracker', ...i.path].join('.')}: ${i.message}`).join('; ');
+  };
+
+  test("the operator's clause is appended inside its own parentheses, before the adapter's ordering", async () => {
+    const clause = 'sprint in openSprints() OR updated >= -30d';
+    const all = (await make().tracker.listSlices({})).slices.map((s) => s.key);
+    const wanted = all[1] as string;
+    expect(all.length).toBeGreaterThan(2);
+    const { jql, list } = await sent(
+      { jql: clause },
+      { scopeClauses: { [clause]: (issue) => issue.key === wanted } },
+    );
+    expect(jql).toBe(`${BASE} AND (${clause}) ORDER BY key ASC`);
+    expect(list.slices.map((s) => s.key)).toEqual([wanted]);
+  });
+
+  test('a label is asked for as a quoted string', async () => {
+    const extraIssues = [
+      story('CLAIM-900', 'In Dev', { labels: ['team-now'] }),
+      story('CLAIM-901', 'In Dev', { labels: ['old'] }),
+    ];
+    const { jql, list } = await sent({ label: 'team-now' }, { extraIssues });
+    expect(jql).toBe(`${BASE} AND labels = "team-now" ORDER BY key ASC`);
+    expect(list.slices.map((s) => s.key)).toEqual(['CLAIM-900']);
+    expect((await sent({ label: 'a"b\\c' })).jql).toContain('labels = "a\\"b\\\\c"');
+  });
+
+  test('features are asked for as the parents, by key', async () => {
+    const { jql, list } = await sent({ features: ['claim-102', 'OTHER-7'] });
+    expect(jql).toBe(`${BASE} AND parent IN ("CLAIM-102", "OTHER-7") ORDER BY key ASC`);
+    expect(list.slices.length).toBeGreaterThan(0);
+    expect(list.slices.every((s) => s.featureKey === 'CLAIM-102')).toBe(true);
+  });
+
+  test('all parts are combined with AND, the free clause last', async () => {
+    const { jql } = await sent(
+      { jql: 'updated >= -30d', label: 'now', features: ['CLAIM-102'] },
+      { scopeClauses: { 'updated >= -30d': () => true } },
+    );
+    expect(jql).toBe(
+      `${BASE} AND labels = "now" AND parent IN ("CLAIM-102") AND (updated >= -30d) ORDER BY key ASC`,
+    );
+  });
+
+  test('one slice fetched by its key is not scoped, and neither are tasks', async () => {
+    const { jira, tracker } = make({}, { scope: { label: 'nothing-has-this', features: ['OTHER-1'] } });
+    expect((await tracker.listSlices({})).slices).toEqual([]);
+    expect((await tracker.getSlice('CLAIM-301'))?.key).toBe('CLAIM-301');
+    await tracker.listTasks('CLAIM-301');
+    expect(jira.calls.at(-1)?.body.jql).not.toContain('nothing-has-this');
+  });
+
+  test('a clause Jira refuses is an outage whose cause names tracker.scope.jql', async () => {
+    const { tracker } = make({}, { scope: { jql: 'sprint in nowhere()' } });
+    const error = await tracker.listSlices({}).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PortUnavailableError);
+    const cause = String((error as Error).cause);
+    expect(cause).toContain('Jira answered 400');
+    expect(cause).toContain('tracker.scope.jql');
+  });
+
+  test('a refused query does not blame the scope when no clause is set, nor for anything but a 400', async () => {
+    const plain = make({}, { scope: { label: 'now' } });
+    plain.jira.failNext(400, { errorMessages: ['no'] });
+    const first = await plain.tracker.listSlices({}).catch((e: unknown) => e);
+    expect(String((first as Error).cause)).not.toContain('tracker.scope');
+    const scoped = make({}, { scope: { jql: 'updated >= -30d' } });
+    scoped.jira.failNext(500);
+    const second = await scoped.tracker.listSlices({}).catch((e: unknown) => e);
+    expect(String((second as Error).cause)).not.toContain('tracker.scope');
+    // Tasks are not scoped, so a refusal there is not the clause's doing.
+    scoped.jira.failNext(400, { errorMessages: ['no'] });
+    const third = await scoped.tracker.listTasks('CLAIM-301').catch((e: unknown) => e);
+    expect(String((third as Error).cause)).not.toContain('tracker.scope');
+  });
+
+  test.each([
+    ['ORDER BY', 'updated >= -30d ORDER BY created'],
+    ['order by in any case', 'updated >= -30d oRdEr   bY created'],
+    ['a closing parenthesis too many', 'updated >= -30d) OR (project = OTHER'],
+    ['an unclosed parenthesis', 'sprint in openSprints('],
+    ['an unclosed double quote', 'summary ~ "open'],
+    ['an unclosed single quote', "summary ~ 'open"],
+    ['a quote left open by an escape', 'summary ~ "open\\"'],
+    ['two lines', 'updated >= -30d\nOR project = OTHER'],
+    ['a control character', 'updated >= -30d\u0000'],
+    ['nothing', ''],
+    ['only spaces', '   '],
+    ['more than 1000 characters', `summary ~ "${'x'.repeat(1000)}"`],
+  ])('the clause is refused for %s, naming the setting', (_why, jql) => {
+    expect(refusal({ jql })).toMatch(/^tracker\.scope\.jql: /);
+  });
+
+  test('what looks like a break-out inside a quoted string is only text', () => {
+    for (const jql of [
+      'summary ~ "a) order by (b"',
+      "summary ~ 'it\\'s (fine'",
+      '(a = 1 OR b = 2) AND c = "\\""',
+    ]) {
+      expect(config({ scope: { jql } }).scope?.jql).toBe(jql);
+    }
+    expect(config({ scope: { jql: '  updated >= -30d  ' } }).scope?.jql).toBe('updated >= -30d');
+  });
+
+  test('a refused clause is not echoed back in the error', () => {
+    const error = refusal({ jql: 'token = hunter2 ORDER BY key' });
+    expect(error).toContain('tracker.scope.jql');
+    expect(error).not.toContain('hunter2');
+  });
+
+  test('a label is one word; feature keys are issue keys, 1 to 200 of them; nothing else is known', () => {
+    for (const label of ['', 'two words', 'tab\there', 'x'.repeat(256)]) {
+      expect(() => config({ scope: { label } })).toThrow();
+    }
+    for (const features of [[], ['CLAIM'], ['CLAIM-'], ['12'], ['CLAIM-1" OR 1=1'], [7]]) {
+      expect(() => config({ scope: { features } })).toThrow();
+    }
+    expect(() =>
+      config({ scope: { features: Array.from({ length: 201 }, (_, n) => `CLAIM-${n + 1}`) } }),
+    ).toThrow();
+    expect(config({ scope: { features: ['claim-9', 'CLAIM-9'] } }).scope?.features).toEqual(['CLAIM-9']);
+    expect(() => config({ scope: { sprint: 'open' } })).toThrow();
+  });
+});
+
 describe('what it reads', () => {
   test('times are normalised to UTC', async () => {
     const { tracker } = make();
@@ -227,7 +374,11 @@ describe('what it reads', () => {
     expect(await tracker.getSlice('CLAIM-11')).toBeNull(); // a sub-task
     expect(await tracker.getSlice('CLAIM-102')).toBeNull(); // an epic
     expect(await tracker.getSlice('CLAIM')).toBeNull(); // not an issue key
-    expect(await tracker.getFeature('CLAIM-102')).toEqual({ key: 'CLAIM-102', title: 'Make a claim' });
+    expect(await tracker.getFeature('CLAIM-102')).toEqual({
+      key: 'CLAIM-102',
+      title: 'Make a claim',
+      url: at('CLAIM-102'),
+    });
     expect(await tracker.getFeature('CLAIM-1')).toBeNull(); // a story
   });
 
@@ -308,6 +459,129 @@ describe('what it reports instead of guessing', () => {
   });
 });
 
+describe('links out', () => {
+  test('a slice, its feature and its tasks each say where they live in Jira', async () => {
+    const { tracker } = make();
+    const slice = await tracker.getSlice('CLAIM-1');
+    expect(slice?.url).toBe(at('CLAIM-1'));
+    expect((await tracker.listSlices({})).slices.map((s) => s.url)).toEqual(
+      (await tracker.listSlices({})).slices.map((s) => at(s.key)),
+    );
+    expect((await tracker.getFeature('CLAIM-102'))?.url).toBe(at('CLAIM-102'));
+    const { tasks } = await tracker.listTasks('CLAIM-1');
+    expect(tasks.length).toBeGreaterThan(0);
+    for (const task of tasks) expect(task.url).toBe(at(task.key));
+  });
+
+  test('a blocker with a ticket links to it, in another project too; a flag has nowhere to go', async () => {
+    const issue = story('CLAIM-900', 'In Dev', {
+      issuelinks: [blockedByLink('CLAIM-77', 'A ticket'), blockedByLink('PLAT-88', 'Signing certificate')],
+      [FLAG_FIELD]: [{ value: 'Impediment' }],
+    });
+    const { tracker } = make({ extraIssues: [issue] }, { flaggedField: FLAG_FIELD });
+    expect((await tracker.getSlice('CLAIM-900'))?.blockers).toEqual([
+      { key: 'CLAIM-77', title: 'A ticket', url: at('CLAIM-77') },
+      { key: 'PLAT-88', title: 'Signing certificate', url: at('PLAT-88') },
+      { key: null, title: 'Flagged in Jira', url: null },
+    ]);
+  });
+
+  test('the address is built from the configured site and the key, never from text in the issue', async () => {
+    const issue = story('CLAIM-900', 'In Dev', {
+      self: 'https://evil.example/rest/api/3/issue/1',
+      url: 'javascript:alert(1)',
+      summary: 'https://evil.example/browse/CLAIM-900',
+      description: 'See https://evil.example/browse/X-1',
+    });
+    const { tracker } = make({ extraIssues: [{ ...issue, self: 'https://evil.example/x' } as JiraIssue] });
+    const slice = await tracker.getSlice('CLAIM-900');
+    expect(slice?.url).toBe(at('CLAIM-900'));
+    expect(SliceSchema.safeParse(slice).success).toBe(true);
+  });
+
+  test('a key that is not shaped like a key gets no address at all', async () => {
+    // Jira would not send these; a stand-in for it, or something between us and it, might.
+    const odd = ['CLAIM-1/../../x', 'CLAIM-1?x=y', 'CLAIM-1#frag', 'CLAIM-../../secure/admin', 'CLAIM-9 9'];
+    for (const key of odd) {
+      const { tracker } = make({ extraIssues: [story(key, 'In Dev')] });
+      const found = (await tracker.listSlices({})).slices.find((s) => s.key === key);
+      expect(found).toBeDefined();
+      expect(found?.url).toBeNull();
+      expect(SliceSchema.safeParse(found).success).toBe(true);
+    }
+  });
+});
+
+describe('the intent with its structure', () => {
+  const t = (text: string) => ({ type: 'text', text });
+  const p = (text: string) => ({ type: 'paragraph', content: [t(text)] });
+
+  test('the blocks are the description up to its examples; the intent text is as it was', async () => {
+    const description = {
+      type: 'doc',
+      version: 1,
+      content: [
+        { type: 'heading', attrs: { level: 2 }, content: [t('Why')] },
+        p('Members lose receipts.'),
+        {
+          type: 'bulletList',
+          content: [
+            { type: 'listItem', content: [p('one item')] },
+            { type: 'listItem', content: [p('one photo')] },
+          ],
+        },
+        { type: 'heading', attrs: { level: 2 }, content: [t('Examples')] },
+        p('Given a member'),
+        p('When they claim'),
+        p('Then it is lodged'),
+      ],
+    };
+    const { tracker } = make({ extraIssues: [story('CLAIM-900', 'In Dev', { description })] });
+    const slice = await tracker.getSlice('CLAIM-900');
+    expect(slice?.intent).toBe('Why\nMembers lose receipts.\none item\none photo\nExamples');
+    expect(slice?.examples).toHaveLength(1);
+    expect(slice?.intentBlocks).toEqual([
+      { type: 'heading', level: 2, text: 'Why' },
+      { type: 'paragraph', text: 'Members lose receipts.' },
+      {
+        type: 'list',
+        ordered: false,
+        items: [
+          { text: 'one item', depth: 0 },
+          { text: 'one photo', depth: 0 },
+        ],
+      },
+    ]);
+    const listed = (await tracker.listSlices({})).slices.find((s) => s.key === 'CLAIM-900');
+    expect(listed?.intentBlocks).toEqual(slice?.intentBlocks);
+  });
+
+  test('no description gives no blocks, and a hostile one still gives a slice that fits the schema', async () => {
+    let deep: Record<string, unknown> = { type: 'paragraph', content: [t('bottom')] };
+    // As deep and as large as the stand-in for Jira can carry; the reader's own tests go much further.
+    for (let i = 0; i < 400; i += 1)
+      deep = { type: 'bulletList', content: [{ type: 'listItem', content: [deep] }] };
+    const huge = { type: 'doc', content: Array.from({ length: 400 }, () => p('x'.repeat(1000))) };
+    const { tracker } = make({
+      extraIssues: [
+        story('CLAIM-900', 'In Dev', { description: null }),
+        story('CLAIM-901', 'In Dev', { description: { type: 'doc', content: [deep] } }),
+        story('CLAIM-902', 'In Dev', { description: huge }),
+        story('CLAIM-903', 'In Dev', { description: { type: 'doc', content: 'no' } }),
+      ],
+    });
+    expect((await tracker.getSlice('CLAIM-900'))?.intentBlocks).toEqual([]);
+    for (const key of ['CLAIM-901', 'CLAIM-902', 'CLAIM-903']) {
+      const slice = await tracker.getSlice(key);
+      expect(slice?.key).toBe(key);
+      expect(SliceSchema.safeParse(slice).success).toBe(true);
+    }
+    const cut = (await tracker.getSlice('CLAIM-902'))?.intentBlocks ?? [];
+    expect(cut.length).toBeLessThan(400);
+    expect(cut.at(-1)).toMatchObject({ type: 'paragraph', text: expect.stringMatching(/…$/) });
+  });
+});
+
 describe('blockers', () => {
   const blockedStory = (links: unknown, extra: Record<string, unknown> = {}) =>
     story('CLAIM-900', 'In Dev', { issuelinks: links, ...extra });
@@ -320,7 +594,9 @@ describe('blockers', () => {
     const { slice } = await read(
       blockedStory([blockedByLink('CLAIM-77', 'Agree the data retention period')]),
     );
-    expect(slice?.blockers).toEqual([{ key: 'CLAIM-77', title: 'Agree the data retention period' }]);
+    expect(slice?.blockers).toEqual([
+      { key: 'CLAIM-77', title: 'Agree the data retention period', url: at('CLAIM-77') },
+    ]);
   });
 
   test('a blocker that is done is no longer in the way', async () => {
@@ -336,7 +612,7 @@ describe('blockers', () => {
 
   test('a blocker in another project is shown and never fetched', async () => {
     const { jira, slice } = await read(blockedStory([blockedByLink('PLAT-88', 'Signing certificate')]));
-    expect(slice?.blockers).toEqual([{ key: 'PLAT-88', title: 'Signing certificate' }]);
+    expect(slice?.blockers).toEqual([{ key: 'PLAT-88', title: 'Signing certificate', url: at('PLAT-88') }]);
     expect(jira.calls).toHaveLength(1);
     expect(jira.calls.some((call) => call.path.includes('PLAT'))).toBe(false);
   });
@@ -364,10 +640,12 @@ describe('blockers', () => {
     const flagged = blockedStory([blockedByLink('CLAIM-77', 'A ticket')], {
       [FLAG_FIELD]: [{ value: 'Impediment' }],
     });
-    expect((await read(flagged)).slice?.blockers).toEqual([{ key: 'CLAIM-77', title: 'A ticket' }]);
+    expect((await read(flagged)).slice?.blockers).toEqual([
+      { key: 'CLAIM-77', title: 'A ticket', url: at('CLAIM-77') },
+    ]);
     expect((await read(flagged, { flaggedField: FLAG_FIELD })).slice?.blockers).toEqual([
-      { key: 'CLAIM-77', title: 'A ticket' },
-      { key: null, title: 'Flagged in Jira' },
+      { key: 'CLAIM-77', title: 'A ticket', url: at('CLAIM-77') },
+      { key: null, title: 'Flagged in Jira', url: null },
     ]);
   });
 
@@ -378,7 +656,7 @@ describe('blockers', () => {
     }
     for (const set of ['Impediment', { value: 'Impediment' }, [{ value: 'Impediment' }], true]) {
       const { slice } = await read(blockedStory([], { [FLAG_FIELD]: set }), { flaggedField: FLAG_FIELD });
-      expect(slice?.blockers).toEqual([{ key: null, title: 'Flagged in Jira' }]);
+      expect(slice?.blockers).toEqual([{ key: null, title: 'Flagged in Jira', url: null }]);
     }
   });
 
@@ -389,8 +667,8 @@ describe('blockers', () => {
     const { tracker } = make({ extraIssues: [task] }, { flaggedField: FLAG_FIELD });
     const { tasks } = await tracker.listTasks('CLAIM-1');
     expect(tasks.find((t) => t.key === 'CLAIM-950')?.blockers).toEqual([
-      { key: 'PLAT-9', title: 'Firewall change' },
-      { key: null, title: 'Flagged in Jira' },
+      { key: 'PLAT-9', title: 'Firewall change', url: at('PLAT-9') },
+      { key: null, title: 'Flagged in Jira', url: null },
     ]);
     expect(tasks.find((t) => t.key === 'CLAIM-11')?.blockers).toEqual([]);
   });
@@ -399,7 +677,7 @@ describe('blockers', () => {
     const links = Array.from({ length: 500 }, (_, i) => blockedByLink(`PLAT-${i + 1}`, `Blocker ${i + 1}`));
     const { slice } = await read(blockedStory(links, { [FLAG_FIELD]: ['x'] }), { flaggedField: FLAG_FIELD });
     expect(slice?.blockers).toHaveLength(20);
-    expect(slice?.blockers[19]).toEqual({ key: 'PLAT-20', title: 'Blocker 20' });
+    expect(slice?.blockers[19]).toEqual({ key: 'PLAT-20', title: 'Blocker 20', url: at('PLAT-20') });
     SliceSchema.parse(slice);
   });
 
@@ -442,9 +720,9 @@ describe('blockers', () => {
     ];
     const { slice } = await read(blockedStory(hostile));
     expect(slice?.blockers).toEqual([
-      { key: 'CLAIM-77', title: 'Real' },
-      { key: 'CLAIM-81', title: '' },
-      { key: 'CLAIM-82', title: '' },
+      { key: 'CLAIM-77', title: 'Real', url: at('CLAIM-77') },
+      { key: 'CLAIM-81', title: '', url: at('CLAIM-81') },
+      { key: 'CLAIM-82', title: '', url: at('CLAIM-82') },
     ]);
     for (const links of [null, 'x', 7, { length: 3 }, undefined]) {
       expect((await read(blockedStory(links))).slice?.blockers).toEqual([]);

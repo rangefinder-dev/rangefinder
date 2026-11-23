@@ -6,6 +6,18 @@ import { describe, expect, test } from 'vitest';
 const byKey = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
 
 /**
+ * Where a ticket lives, and how its intent was laid out, are each tracker's own to say: one has an
+ * address for every ticket and another has none. They are left out of the comparison with the seed,
+ * and held to the schemas like everything else.
+ */
+function asSeeded<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(asSeeded) as T;
+  if (value === null || typeof value !== 'object') return value;
+  const { url: _url, intentBlocks: _blocks, ...rest } = value as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(rest).map(([name, inner]) => [name, asSeeded(inner)])) as T;
+}
+
+/**
  * The behaviour every Tracker must have. Run it against the in-memory fake and against
  * each real adapter, so the fake cannot drift from what adapters actually do.
  *
@@ -62,7 +74,7 @@ export function trackerContract(
 
     test('getSlice returns the slice as seeded, or null for an unknown key', async () => {
       const tracker = await make(seed);
-      expect(await tracker.getSlice(busy?.key ?? '')).toEqual(busy);
+      expect(asSeeded(await tracker.getSlice(busy?.key ?? ''))).toEqual(asSeeded(busy));
       expect(await tracker.getSlice(unknownSlice)).toBeNull();
     });
 
@@ -73,15 +85,15 @@ export function trackerContract(
 
     test('getFeature returns the feature, or null for an unknown key', async () => {
       const tracker = await make(seed);
-      expect(await tracker.getFeature(feature?.key ?? '')).toEqual(feature);
+      expect(asSeeded(await tracker.getFeature(feature?.key ?? ''))).toEqual(asSeeded(feature));
       expect(await tracker.getFeature(unknownSlice)).toBeNull();
     });
 
     test('listTasks returns only the tasks of that slice, and [] for an unknown slice', async () => {
       const tracker = await make(seed);
       const { tasks } = await tracker.listTasks(busy?.key ?? '');
-      expect([...tasks].sort((a, b) => byKey(a.key, b.key))).toEqual(
-        tasksOf(busy?.key ?? '').sort((a, b) => byKey(a.key, b.key)),
+      expect(asSeeded([...tasks].sort((a, b) => byKey(a.key, b.key)))).toEqual(
+        asSeeded(tasksOf(busy?.key ?? '').sort((a, b) => byKey(a.key, b.key))),
       );
       expect((await tracker.listTasks(unknownSlice)).tasks).toEqual([]);
     });
@@ -99,16 +111,24 @@ export function trackerContract(
     test('a blocked slice says what is in the way, when listed and when fetched', async () => {
       const tracker = await make(seed);
       const listed = (await tracker.listSlices({})).slices;
-      expect(listed.find((s) => s.key === blockedSlice?.key)?.blockers).toEqual(blockedSlice?.blockers);
-      expect((await tracker.getSlice(blockedSlice?.key ?? ''))?.blockers).toEqual(blockedSlice?.blockers);
+      expect(asSeeded(listed.find((s) => s.key === blockedSlice?.key)?.blockers)).toEqual(
+        asSeeded(blockedSlice?.blockers),
+      );
+      expect(asSeeded((await tracker.getSlice(blockedSlice?.key ?? ''))?.blockers)).toEqual(
+        asSeeded(blockedSlice?.blockers),
+      );
     });
 
     test('a blocked task says what is in the way; its slice is not blocked because of it', async () => {
       const tracker = await make(seed);
       const { tasks } = await tracker.listTasks(blockedTask?.sliceKey ?? '');
-      expect(tasks.find((t) => t.key === blockedTask?.key)?.blockers).toEqual(blockedTask?.blockers);
+      expect(asSeeded(tasks.find((t) => t.key === blockedTask?.key)?.blockers)).toEqual(
+        asSeeded(blockedTask?.blockers),
+      );
       const parent = seed.slices.find((s) => s.key === blockedTask?.sliceKey);
-      expect((await tracker.getSlice(parent?.key ?? ''))?.blockers).toEqual(parent?.blockers);
+      expect(asSeeded((await tracker.getSlice(parent?.key ?? ''))?.blockers)).toEqual(
+        asSeeded(parent?.blockers),
+      );
     });
 
     test('work with nothing in its way has an empty list of blockers, never a missing one', async () => {
