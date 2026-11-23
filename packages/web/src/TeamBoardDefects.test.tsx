@@ -276,6 +276,18 @@ describe('the Team board: defects and the column counts', () => {
     expect(screen.getByText(/Limits count tasks, and each defect once at its stage\./)).toBeVisible();
   });
 
+  it('counts the lede’s defects and urgent ones from the server’s counts, not from the cards listed', async () => {
+    // A list that was cut: one card, and columns that count more, more of them urgent.
+    const board = withDefects([defect('CLAIM-71', 'ready')]);
+    const columns = board.columns.map((column) =>
+      column.stage === 'in-build'
+        ? { ...column, count: column.count + 250, defects: 248, defectsNotCounted: 2, defectsUrgent: 240 }
+        : column,
+    );
+    await renderBoard({ ...board, columns });
+    expect(screen.getByText(/^251 defects, 240 urgent\. 6 slices in flight\./)).toBeVisible();
+  });
+
   it('shows the board when there are defects and no slices at all', async () => {
     const board = withDefects([defect('CLAIM-71', 'ready', { owningTeam: null })]);
     await renderBoard({ ...board, cards: [] });
@@ -468,20 +480,29 @@ describe('the Team board: a defect never vanishes', () => {
     expect(within(lane(URGENT)).getByText('1 in backlog, not shown')).toBeVisible();
   });
 
-  it('says how many defects are past this board, from the server’s count', async () => {
+  it('says how many defects are past this board, from the server’s count, as a link to the Release board', async () => {
+    const past = (words: string) => screen.getByRole('link', { name: words });
     const first = await renderBoard({ ...withDefects(), defectsPastBoard: 2 });
-    expect(
-      screen.getByText(
-        /^5 defects, 2 urgent\. 2 defects are past this board, with the release owner\. 6 slices in flight\./,
-      ),
-    ).toBeVisible();
+    expect(past('2 defects are past this board, with the release owner.')).toHaveAttribute(
+      'href',
+      '/release',
+    );
+    expect(document.querySelector('.board-lede')).toHaveTextContent(
+      /^5 defects, 2 urgent\. 2 defects are past this board, with the release owner\. 6 slices in flight\./,
+    );
     first.unmount();
     forgetEverything();
     const second = await renderBoard({ ...boardColumns(), defectsPastBoard: 1 });
-    expect(
-      screen.getByText(/^1 defect is past this board, with the release owner\. 6 slices in flight\./),
-    ).toBeVisible();
+    expect(past('1 defect is past this board, with the release owner.')).toHaveAttribute('href', '/release');
+    expect(document.querySelector('.board-lede')).toHaveTextContent(
+      /^1 defect is past this board, with the release owner\. 6 slices in flight\./,
+    );
     second.unmount();
+    forgetEverything();
+    // With none past the board there is nothing to link to.
+    const third = await renderBoard(withDefects());
+    expect(screen.queryByRole('link', { name: /past this board/ })).not.toBeInTheDocument();
+    third.unmount();
     forgetEverything();
     // Nothing on the board at all: the page that says so still says where the defects are.
     const fetchMock = mockFetch();
@@ -496,7 +517,10 @@ describe('the Team board: a defect never vanishes', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('No slices in flight')).toBeVisible();
-    expect(screen.getByText('3 defects are past this board, with the release owner.')).toBeVisible();
+    expect(past('3 defects are past this board, with the release owner.')).toHaveAttribute(
+      'href',
+      '/release',
+    );
   });
 });
 

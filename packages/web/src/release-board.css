@@ -292,3 +292,20 @@
     grid-row: auto;
   }
 }
+
+/*
+ * Inside the Defects lane the two kinds are sub-headings one level down from the lane's own name:
+ * they look as they do under a column's heading, and the lane's edge already sets the defects apart.
+ */
+.release-lane .board-defect-group h4 {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #586172);
+  overflow-wrap: anywhere;
+}
+
+.release-lane .board-defect-group {
+  padding-bottom: 0;
+  border-bottom: 0;
+}

@@ -274,6 +274,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@rangefinder-dev/adapter-jira':
+        specifier: workspace:*
+        version: link:../adapter-jira
       '@rangefinder-dev/adapter-memory':
         specifier: workspace:*
         version: link:../adapter-memory

@@ -124,7 +124,15 @@ describe('the Team board with a card for each slice', () => {
       ...boardColumns(),
       columns: [
         ...boardColumns().columns,
-        { stage: 'released', count: 1, defects: 0, defectsNotCounted: 0, limit: null, state: 'under' },
+        {
+          stage: 'released',
+          count: 1,
+          defects: 0,
+          defectsNotCounted: 0,
+          defectsUrgent: 0,
+          limit: null,
+          state: 'under',
+        },
       ],
       cards: [...boardColumns().cards, card('CLAIM-9', 'released')],
     });

@@ -215,7 +215,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   app.get('/api/release', async (c) => {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
-    return c.json<ReleaseResponse>(await buildReleaseView(deps, chooseTeam(config, c.req.query('team'))));
+    return c.json<ReleaseResponse>(
+      await buildReleaseView(deps, chooseTeam(config, c.req.query('team')), { logError }),
+    );
   });
 
   // The upstream board: what is committed to, and what went out lately. Read-only, the same module.

@@ -3,7 +3,9 @@ import {
   isReleased,
   MAX_FLAG_DESCRIPTION,
   MAX_RELEASE_SLICES,
+  MAX_RELEASE_STAGE_DEFECTS,
   MAX_RELEASED_LISTED,
+  type ReleaseDefect,
   type ReleasePlan,
   type ReleaseResponse,
   type ReleaseSlice,
@@ -15,8 +17,9 @@ import {
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { blockersOf, featureOf } from './board-views.js';
+import { defectCard, type ReadDefectsOptions, readBoardDefects, urgentFirst } from './defects.js';
 import { storedPlan } from './plan-page.js';
-import { compareSliceKeys, inBatches, readFlightWithReleased } from './slices.js';
+import { compareSliceKeys, inBatches, readFlightWithReleased, uniqueProblems } from './slices.js';
 
 /** Reading a plan is one tracker read per slice. Past this many the view says the rest were not read. */
 export const MAX_PLAN_READS = 30;
@@ -81,16 +84,28 @@ function updatedMs(slice: Slice): number {
   return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
 }
 
+/** The two stages of the Release board that hold defects, in board order, and where each is counted. */
+const RELEASE_DEFECT_STAGES = [
+  { stage: 'ready-for-release', words: 'ready for release', counted: 'readyForRelease' },
+  { stage: 'in-release-testing', words: 'in release testing', counted: 'inReleaseTesting' },
+] as const;
+
 /**
  * The release board, for one team or for all when `team` is null: the slices ready for release, in
- * release testing and released lately, with what each would deploy and what keeps it dark. Work
- * still in testing is the team board's, and is only counted here. It releases nothing.
+ * release testing and released lately, with what each would deploy and what keeps it dark, and the
+ * defects at the first two of those stages. Work still in testing is the team board's, and is only
+ * counted here. It releases nothing.
  */
 export async function buildReleaseView(
   { tracker, config }: Pick<Deps, 'tracker' | 'config'>,
   team: string | null,
+  options: ReadDefectsOptions = {},
 ): Promise<ReleaseResponse> {
-  const flight = await readFlightWithReleased({ tracker, config }, team);
+  // Side by side: the defects are one more search, and need not wait for the slices and their tasks.
+  const [flight, read] = await Promise.all([
+    readFlightWithReleased({ tracker, config }, team),
+    readBoardDefects(tracker, team, options),
+  ]);
   // Nearest to release first: the order the board's detail is read in, and so the order of plans.
   const everyWaiting = flight.slices
     .filter((slice) => slice.stage === 'in-release-testing' || slice.stage === 'ready-for-release')
@@ -103,16 +118,53 @@ export async function buildReleaseView(
   // A tracker with no limit of its own could hand over any number: those furthest from release give way.
   const waiting = everyWaiting.slice(0, MAX_RELEASE_SLICES - released.length);
   const cut = everyWaiting.length - waiting.length;
-  const problems: TrackerProblem[] =
-    cut === 0
-      ? flight.problems
-      : [
-          ...flight.problems,
-          {
-            code: 'too_many_slices',
-            message: `Only ${MAX_RELEASE_SLICES.toLocaleString('en')} slices are listed on the release board, those nearest to release first: ${cut.toLocaleString('en')} more that ${cut === 1 ? 'is' : 'are'} ready for release or in release testing ${cut === 1 ? 'is' : 'are'} not shown.`,
-          },
-        ];
+  // What the tracker said about its defects is carried with the rest, and anything said twice is
+  // said once. Only what concerns this board: a cut of the Team board's list is not said here. Nor
+  // is the tracker's own cut of this board's list, which is said below in the numbers of this page.
+  const problems: TrackerProblem[] = uniqueProblems([
+    ...flight.problems,
+    ...read.problems.release.filter(
+      (problem) => !(problem.code === 'too_many_defects' && problem.cut === 'release-listed'),
+    ),
+  ]);
+  if (cut > 0) {
+    problems.push({
+      code: 'too_many_slices',
+      message: `Only ${MAX_RELEASE_SLICES.toLocaleString('en')} slices are listed on the release board, those nearest to release first: ${cut.toLocaleString('en')} more that ${cut === 1 ? 'is' : 'are'} ready for release or in release testing ${cut === 1 ? 'is' : 'are'} not shown.`,
+    });
+  }
+
+  // Each stage has its own room: any number ready for release squeezes out none in release testing.
+  const orderedDefects = urgentFirst(read.forRelease);
+  const defects: ReleaseDefect[] = RELEASE_DEFECT_STAGES.flatMap(({ stage }) =>
+    orderedDefects
+      .filter((defect) => defect.stage === stage)
+      .slice(0, MAX_RELEASE_STAGE_DEFECTS)
+      .map((defect) => ({ ...defectCard(defect), stage, updatedAt: defect.updatedAt })),
+  );
+  // Back into one order for the page: urgent first across both stages, as the contract says.
+  const place = new Map(orderedDefects.map((defect, index) => [defect.key, index]));
+  defects.sort((a, b) => (place.get(a.key) ?? 0) - (place.get(b.key) ?? 0));
+  // Of every defect at the stage, listed or not: a tracker that cut its list says how many there were.
+  const defectCounts = read.release;
+  // What is counted and not listed, whoever cut it, said from the counts this answer carries: the
+  // sentence is then true of this page, whatever the tracker's own cut was.
+  for (const { stage, words, counted } of RELEASE_DEFECT_STAGES) {
+    const count = defectCounts[counted].count;
+    const listed = defects.filter((defect) => defect.stage === stage).length;
+    const more = count - listed;
+    if (more <= 0) continue;
+    const n = (value: number) => value.toLocaleString('en');
+    problems.push({
+      code: 'too_many_defects',
+      cut: 'release-listed',
+      count: more,
+      message:
+        listed === 0
+          ? `None of the ${n(count)} defects ${words} is listed on the Release board: they are counted but not listed.`
+          : `Only ${n(listed)} of the ${n(count)} defects ${words} ${listed === 1 ? 'is' : 'are'} listed on the Release board, urgent ones first and then the most recently updated: the other ${n(more)} ${more === 1 ? 'is' : 'are'} counted but not listed.`,
+    });
+  }
 
   // What has gone out is not asked about: its flag is history, and each plan costs a tracker read.
   const readPlans = config.modules.plan;
@@ -147,6 +199,9 @@ export async function buildReleaseView(
       ),
       ...released.map((slice) => shown(slice, null)),
     ],
+    defects,
+    defectCounts,
+    teamsKnown: read.teamsKnown,
     released: {
       withinDays: config.board.releasedWithinDays,
       notListed: everyReleased.length - released.length,

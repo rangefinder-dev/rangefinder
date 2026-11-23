@@ -1,12 +1,21 @@
+import type { TrackerProblem } from './contract.js';
 import type { Defect } from './defect.js';
 import { isReleased, STAGES, type Stage, stageIndex } from './stage.js';
 
 /**
  * Whether a defect at this stage is on the Team board, backlog included. Past ready for release it
- * is the release owner's, and on no board.
+ * is the release owner's, and on the Release board.
  */
 export const defectOnTeamBoard = (stage: Stage): boolean =>
   stageIndex(stage) <= stageIndex('ready-for-release');
+
+/**
+ * Whether a defect at this stage is on the Release board. At ready for release it is on both
+ * boards, as a slice there is. A released defect is on neither: there is no Released column for
+ * defects.
+ */
+export const defectOnReleaseBoard = (stage: Stage): boolean =>
+  stage === 'ready-for-release' || stage === 'in-release-testing';
 
 /** Every defect at one stage of the Team board, whether or not a list names each of them. */
 export interface DefectStageCount {
@@ -22,20 +31,39 @@ export interface DefectStageCount {
 export interface DefectTally {
   /** In board order; only stages of the Team board that hold a defect. */
   byStage: DefectStageCount[];
-  /** Past ready for release and not yet released: on no board, with the release owner. */
+  /** Past ready for release and not yet released: on the Release board, with the release owner. */
   pastBoard: number;
+  /** How many of `pastBoard` are to be fixed first. Left out by a tracker that cannot say: read as none. */
+  pastBoardUrgent?: number;
+}
+
+/**
+ * Which board a problem with the defects is about. A cut of the Team board's list is nothing the
+ * Release board should say, and the other way round: each view is given its own and what concerns
+ * both. Only a cut to what is listed belongs to one board; a list not read to its end, a status
+ * that is not mapped and defects that could not be read are short on every board.
+ */
+export function defectProblemBoard(
+  problem: Pick<TrackerProblem, 'code' | 'cut'>,
+): 'team' | 'release' | 'both' {
+  if (problem.code !== 'too_many_defects') return 'both';
+  if (problem.cut === 'listed') return 'team';
+  if (problem.cut === 'release-listed') return 'release';
+  return 'both';
 }
 
 /** The tally of a list that names every defect. A released defect is counted nowhere. */
 export function tallyDefects(
   defects: readonly Pick<Defect, 'stage' | 'urgent' | 'owningTeam'>[],
-): DefectTally {
+): DefectTally & { pastBoardUrgent: number } {
   const held = new Map<Stage, DefectStageCount>();
   let pastBoard = 0;
+  let pastBoardUrgent = 0;
   for (const defect of defects) {
     if (isReleased(defect.stage)) continue;
     if (!defectOnTeamBoard(defect.stage)) {
       pastBoard += 1;
+      if (defect.urgent) pastBoardUrgent += 1;
       continue;
     }
     const at = held.get(defect.stage) ?? { stage: defect.stage, count: 0, urgent: 0, noTeam: 0 };
@@ -44,7 +72,7 @@ export function tallyDefects(
     if (defect.owningTeam === null) at.noTeam += 1;
     held.set(defect.stage, at);
   }
-  return { byStage: STAGES.flatMap((stage) => held.get(stage) ?? []), pastBoard };
+  return { byStage: STAGES.flatMap((stage) => held.get(stage) ?? []), pastBoard, pastBoardUrgent };
 }
 
 export interface LimitCountInput {
