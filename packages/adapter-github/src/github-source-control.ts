@@ -14,7 +14,6 @@ import {
   isSameInlineComment,
   isTicketKey,
   MAX_REVIEW_COMMENTS,
-  PortUnavailableError,
   type PullRequest,
   type PullRequestMatch,
   type PullRequestMatchList,
@@ -35,7 +34,9 @@ import {
   type TextFile,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
-import type { GitHubConfig, GitHubCredentials } from './config.js';
+import { AppAuth, ownerKey } from './app-auth.js';
+import { type GitHubConfig, GitHubConfigError, type GitHubCredentials } from './config.js';
+import { describe, explain, JSON_TYPE, parse, rateLimit, readBounded, unavailable } from './http.js';
 
 const PAGE_SIZE = 100;
 /** GitHub's own ceilings (3000 files, 3000 scanned pull requests) fit in 30 pages; twice that is not a real list. */
@@ -47,9 +48,7 @@ const MAX_DIRECTORY_ENTRIES = 1000;
 const MAX_JSON_BYTES = 16_000_000;
 /** A whole paged listing may take this many times the single-request timeout. */
 const LIST_BUDGET = 4;
-const MAX_EXPLANATION = 200;
 const UNKNOWN_TIME = '1970-01-01T00:00:00.000Z';
-const JSON_TYPE = 'application/vnd.github+json';
 const DIFF_TYPE = 'application/vnd.github.diff';
 /** The one kind of review this adapter leaves. APPROVE and REQUEST_CHANGES appear nowhere in it. */
 const REVIEW_EVENT = 'COMMENT';
@@ -119,6 +118,15 @@ interface Reply {
 
 export interface GitHubSourceControlOptions {
   fetch?: typeof fetch;
+  /** The time, for dating the app's claims and judging when a token is about to expire. */
+  now?: () => Date;
+}
+
+/** Which installation of the app covers an owner. */
+export interface GitHubInstallation {
+  /** The owner, in lower case. */
+  owner: string;
+  installationId: string;
 }
 
 /**
@@ -128,7 +136,9 @@ export interface GitHubSourceControlOptions {
 export class GitHubSourceControl implements SourceControl {
   readonly #config: GitHubConfig;
   readonly #fetch: typeof fetch;
-  readonly #token: string;
+  /** A ready-made token, or the app that mints them. Exactly one is set. */
+  readonly #token: string | null;
+  readonly #app: AppAuth | null;
   /** Lower-cased name to the configured spelling. GitHub ignores letter case in repo names, so we do too. */
   readonly #repos: Map<string, string>;
   #login: string | null;
@@ -140,7 +150,22 @@ export class GitHubSourceControl implements SourceControl {
   ) {
     this.#config = config;
     this.#fetch = options.fetch ?? fetch;
-    this.#token = credentials.token;
+    if (config.app === undefined) {
+      if (!('token' in credentials)) {
+        throw new GitHubConfigError('The config names a token, but an app key was given.', 'tokenEnv');
+      }
+      this.#token = credentials.token;
+      this.#app = null;
+    } else {
+      if (!('privateKey' in credentials)) {
+        throw new GitHubConfigError('The config names a GitHub App, but a token was given.', 'app');
+      }
+      this.#token = null;
+      this.#app = new AppAuth(config, credentials.privateKey, {
+        fetch: this.#fetch,
+        now: options.now ?? (() => new Date()),
+      });
+    }
     this.#repos = new Map(config.repos.map((repo) => [repo.toLowerCase(), repo]));
     this.#login = config.login;
   }
@@ -260,11 +285,29 @@ export class GitHubSourceControl implements SourceControl {
 
   async whoAmI(): Promise<string | null> {
     if (this.#login) return this.#login;
+    if (this.#app) {
+      // An installation token belongs to no user, so the app is asked about itself instead.
+      this.#login = await this.#app.login();
+      return this.#login;
+    }
     const reply = await this.#json('GET', '/user');
     // An app installation token belongs to no user, and GitHub says so with "not found".
     if (!reply) return null;
     this.#login = parse(GhUser, reply.value).login;
     return this.#login;
+  }
+
+  /**
+   * For a GitHub App: which installation covers this repo's owner, having minted (or still holding) a
+   * token for it, so an answer shows the app can authenticate there. Null for a repo off the allow-list,
+   * and when a ready-made token is in use, which has no installation to name.
+   */
+  async installationFor(repo: string): Promise<GitHubInstallation | null> {
+    const allowed = this.#repo(repo);
+    if (!allowed || !this.#app) return null;
+    const owner = ownerKey(allowed);
+    await this.#app.tokenFor(owner);
+    return { owner, installationId: await this.#app.installationFor(owner) };
   }
 
   async listReviewComments(repo: string, number: number): Promise<Comment[] | null> {
@@ -452,11 +495,11 @@ export class GitHubSourceControl implements SourceControl {
 
   /** A JSON answer, or null for 404. */
   async #json(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<Reply | null> {
-    const response = await this.#send(method, path, JSON_TYPE, body);
+    const { response, token } = await this.#request(method, path, JSON_TYPE, body);
     if (response.status === 404) return null;
     if (!response.ok) {
       // Only a refused write explains itself: that text is about what we sent, and is needed to put it right.
-      const why = response.status === 422 ? await explain(response, this.#token) : '';
+      const why = response.status === 422 ? await explain(response, token) : '';
       throw unavailable(`GitHub answered ${response.status}${why}`);
     }
     const { bytes, cut } = await readBounded(response, MAX_JSON_BYTES);
@@ -471,12 +514,40 @@ export class GitHubSourceControl implements SourceControl {
   }
 
   async #send(method: string, path: string, accept: string, body?: unknown): Promise<Response> {
+    return (await this.#request(method, path, accept, body)).response;
+  }
+
+  /** The answer, and the token it was asked with (so that it can be kept out of anything quoted from the answer). */
+  async #request(
+    method: string,
+    path: string,
+    accept: string,
+    body?: unknown,
+  ): Promise<{ response: Response; token: string }> {
+    if (!this.#app) {
+      const token = this.#token ?? '';
+      return { response: await this.#once(method, path, accept, body, token), token };
+    }
+    // Every address this adapter asks for is under a configured repository, whose owner says which installation.
+    const owner = path.match(/^\/repos\/([^/]+)\//)?.[1];
+    if (!owner) throw unavailable('a GitHub App can only ask about a repository');
+    const token = await this.#app.tokenFor(owner);
+    const response = await this.#once(method, path, accept, body, token);
+    if (response.status !== 401) return { response, token };
+    // A token can stop working before its time (the app was suspended, or its access changed).
+    // One new token and one more try; a second refusal is reported as it stands.
+    await response.body?.cancel().catch(() => undefined);
+    const fresh = await this.#app.replace(owner, token);
+    return { response: await this.#once(method, path, accept, body, fresh), token: fresh };
+  }
+
+  async #once(method: string, path: string, accept: string, body: unknown, token: string): Promise<Response> {
     let response: Response;
     try {
       response = await this.#fetch(`${this.#config.apiUrl}${path}`, {
         method,
         headers: {
-          Authorization: `Bearer ${this.#token}`,
+          Authorization: `Bearer ${token}`,
           Accept: accept,
           'X-GitHub-Api-Version': this.#config.apiVersion,
           'User-Agent': 'rangefinder',
@@ -499,74 +570,6 @@ export class GitHubSourceControl implements SourceControl {
     if (retry) throw unavailable(`GitHub is limiting how often this token may ask; ${retry}`);
     return response;
   }
-}
-
-const unavailable = (cause: string): PortUnavailableError =>
-  new PortUnavailableError('source-control', new Error(cause));
-
-function parse<T>(schema: z.ZodType<T>, body: unknown): T {
-  const result = schema.safeParse(body);
-  if (!result.success) throw unavailable('GitHub answered in a shape this adapter does not understand');
-  return result.data;
-}
-
-/**
- * When GitHub says to come back, or null when this is not rate limiting. Both the primary limit
- * (remaining 0, with a reset time) and the secondary one (retry-after) arrive as 403 or 429.
- */
-function rateLimit(response: Response): string | null {
-  if (response.status !== 403 && response.status !== 429) return null;
-  const retryAfter = response.headers.get('retry-after') ?? '';
-  if (/^\d{1,6}$/.test(retryAfter)) return `retry in ${Number(retryAfter)} seconds`;
-  const reset = response.headers.get('x-ratelimit-reset') ?? '';
-  if (response.headers.get('x-ratelimit-remaining') === '0' && /^\d{9,11}$/.test(reset)) {
-    return `retry after ${new Date(Number(reset) * 1000).toISOString()}`;
-  }
-  return response.status === 429 ? 'retry later' : null;
-}
-
-/** As much of the body as allowed, and whether there was more. Stops reading as soon as the limit is passed. */
-async function readBounded(response: Response, max: number): Promise<{ bytes: Buffer; cut: boolean }> {
-  if (!response.body) return { bytes: Buffer.alloc(0), cut: false };
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return { bytes: Buffer.concat(chunks), cut: false };
-      if (total + value.byteLength > max) {
-        chunks.push(value.subarray(0, max - total));
-        await reader.cancel().catch(() => undefined);
-        return { bytes: Buffer.concat(chunks), cut: true };
-      }
-      chunks.push(value);
-      total += value.byteLength;
-    }
-  } catch (error) {
-    throw unavailable(`GitHub could not be reached: ${describe(error)}`);
-  }
-}
-
-/** GitHub's own words for why it refused. Should it ever repeat the token back, the token is taken out. */
-async function explain(response: Response, token: string): Promise<string> {
-  try {
-    const { bytes } = await readBounded(response, 20_000);
-    const body = JSON.parse(bytes.toString('utf8')) as { message?: unknown };
-    if (typeof body.message !== 'string' || body.message === '') return '';
-    const message = token ? body.message.split(token).join('[removed]') : body.message;
-    return `: ${message.replace(/\s+/g, ' ').slice(0, MAX_EXPLANATION)}`;
-  } catch {
-    return '';
-  }
-}
-
-/** A short reason with no request detail in it: a timeout, or the network's own error code. Never the message. */
-function describe(error: unknown): string {
-  if (!(error instanceof Error)) return 'unknown error';
-  if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'the request timed out';
-  const code = (error.cause as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'the request failed';
 }
 
 function time(value: string | null | undefined): string {

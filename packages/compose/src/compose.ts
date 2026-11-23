@@ -1,5 +1,9 @@
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
-import { GitHubSourceControl } from '@rangefinder-dev/adapter-github';
+import {
+  GitHubConfigError,
+  GitHubSourceControl,
+  readGitHubCredentials,
+} from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTracker, JiraTrackerWriter } from '@rangefinder-dev/adapter-jira';
 import {
@@ -92,9 +96,21 @@ function makeSourceControl(config: RangefinderConfig, env: Env): SourceControl |
     case 'memory':
       return new InMemorySourceControl(sampleSourceControl());
     case 'github':
-      return new GitHubSourceControl(sourceControl, {
-        token: secret(env, sourceControl.tokenEnv, 'sourceControl.tokenEnv'),
-      });
+      // A ready-made token keeps the wording every other secret has.
+      if (sourceControl.tokenEnv !== undefined) {
+        return new GitHubSourceControl(sourceControl, {
+          token: secret(env, sourceControl.tokenEnv, 'sourceControl.tokenEnv'),
+        });
+      }
+      try {
+        return new GitHubSourceControl(sourceControl, readGitHubCredentials(sourceControl, env));
+      } catch (error) {
+        // The adapter's message names the variable and never the key.
+        if (error instanceof GitHubConfigError) {
+          throw new ConfigError(`${error.message} (sourceControl.${error.setting})`);
+        }
+        throw error;
+      }
   }
 }
 

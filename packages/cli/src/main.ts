@@ -256,7 +256,10 @@ function checkParts(config: RangefinderConfig, configPath: string, env: Io['env'
 function secretsOf(config: RangefinderConfig, env: Io['env']): string[] {
   const names: string[] = [];
   if (config.tracker.kind === 'jira') names.push(config.tracker.auth.emailEnv, config.tracker.auth.tokenEnv);
-  if (config.sourceControl.kind === 'github') names.push(config.sourceControl.tokenEnv);
+  // An app's key is not among them: it is only ever used to sign, and is sent nowhere.
+  if (config.sourceControl.kind === 'github' && config.sourceControl.tokenEnv !== undefined) {
+    names.push(config.sourceControl.tokenEnv);
+  }
   if (config.notifier.kind !== 'none') names.push(config.notifier.urlEnv);
   const values = names.flatMap((name) => (env[name] ? [env[name]] : []));
   if (config.tracker.kind === 'jira') {

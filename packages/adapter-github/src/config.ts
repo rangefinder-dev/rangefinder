@@ -1,3 +1,4 @@
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { RepoSchema } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 
@@ -40,40 +41,169 @@ const ReposSchema = z
     }
   });
 
+/** YAML reads an unquoted id as a number; it is the same id either way. */
+const id = (pattern: RegExp, message: string) =>
+  z.preprocess(
+    (value) => (typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value),
+    z.string().regex(pattern, message),
+  );
+
+const ONE_KEY = 'give either privateKeyEnv (the key) or privateKeyFileEnv (the path of the .pem file)';
+
+/**
+ * A GitHub App to act as. Its installation tokens last an hour, so Rangefinder mints them itself from
+ * the app's private key. The client secret has no setting here: it signs people in, and is not a key.
+ */
+const AppSchema = z
+  .strictObject({
+    /**
+     * The app's number, or its client id: GitHub takes either as the issuer of the app's signed claim.
+     * Nothing else fits, so a client secret pasted here is refused unseen.
+     */
+    appId: id(
+      /^(?:[1-9]\d{0,19}|Iv[A-Za-z0-9.]{1,62})$/,
+      'must be the app id (a number) or its client id (Iv...)',
+    ),
+    /** Which installation of the app to act as. Left out, GitHub is asked which one covers each owner in `repos`. */
+    installationId: id(/^[1-9]\d{0,19}$/, 'must be the installation id, a number')
+      .nullable()
+      .default(null),
+    /** The NAME of the environment variable that holds the PEM private key. */
+    privateKeyEnv: EnvNameSchema.optional(),
+    /** The NAME of an environment variable that holds the PATH of the .pem file, for where a file is easier to mount. */
+    privateKeyFileEnv: EnvNameSchema.optional(),
+  })
+  .superRefine((app, ctx) => {
+    if (app.privateKeyEnv !== undefined && app.privateKeyFileEnv !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['privateKeyFileEnv'], message: `${ONE_KEY}, not both` });
+    }
+    if (app.privateKeyEnv === undefined && app.privateKeyFileEnv === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['privateKeyEnv'], message: `${ONE_KEY}; neither is set` });
+    }
+  });
+export type GitHubAppConfig = z.infer<typeof AppSchema>;
+
+const ONE_CREDENTIAL = 'give either tokenEnv (a ready-made token) or app (a GitHub App)';
+
 /** How to reach GitHub, and the only repositories Rangefinder may look at there. */
-export const GitHubConfigSchema = z.strictObject({
-  kind: z.literal('github'),
-  /** github.com's API. Only an origin fits here, so the token cannot be pointed at a path on some other service. */
-  apiUrl: ApiUrlSchema.default('https://api.github.com'),
-  /** The NAME of the environment variable that holds the token. The secret never goes in this file. */
-  tokenEnv: EnvNameSchema,
-  /**
-   * The login the token acts as. Left out, GitHub is asked once (GET /user). A token that cannot answer
-   * that question, such as an app installation token, needs it written here, as in my-app[bot].
-   */
-  login: z
-    .string()
-    .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$/, 'must be a GitHub login')
-    .nullable()
-    .default(null),
-  /** owner/name, exactly these. Any other repository is treated as not found and is never requested. */
-  repos: ReposSchema,
-  apiVersion: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a GitHub API version date such as 2022-11-28')
-    .default('2022-11-28'),
-  timeoutMs: z.number().int().min(1).max(120_000).default(15_000),
-  /** A diff larger than this is cut and marked as cut. */
-  maxDiffBytes: z.number().int().min(1024).max(5_000_000).default(400_000),
-  /** GitHub serves a file's text inline only up to one megabyte, so the limit cannot be set above that. */
-  maxFileBytes: z.number().int().min(1024).max(1_000_000).default(256_000),
-  /** GitHub itself lists at most 3000 files of a pull request. */
-  maxChangedFiles: z.number().int().min(1).max(3000).default(1000),
-  /** How many of a repo's most recently updated pull requests are looked through for mentions of a key. */
-  maxPullRequestsScanned: z.number().int().min(1).max(3000).default(300),
-});
+export const GitHubConfigSchema = z
+  .strictObject({
+    kind: z.literal('github'),
+    /** github.com's API. Only an origin fits here, so the token cannot be pointed at a path on some other service. */
+    apiUrl: ApiUrlSchema.default('https://api.github.com'),
+    /** The NAME of the environment variable that holds the token. The secret never goes in this file. */
+    tokenEnv: EnvNameSchema.optional(),
+    /** Instead of a token: the GitHub App to act as. Exactly one of the two is given. */
+    app: AppSchema.optional(),
+    /**
+     * The login comments are written as. Left out, GitHub is asked once: GET /user for a token, GET /app
+     * for an app (whose login is its slug followed by [bot]). An installation token pasted into `tokenEnv`
+     * cannot answer that question, so it needs the login written here, as in my-app[bot].
+     */
+    login: z
+      .string()
+      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$/, 'must be a GitHub login')
+      .nullable()
+      .default(null),
+    /** owner/name, exactly these. Any other repository is treated as not found and is never requested. */
+    repos: ReposSchema,
+    apiVersion: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a GitHub API version date such as 2022-11-28')
+      .default('2022-11-28'),
+    timeoutMs: z.number().int().min(1).max(120_000).default(15_000),
+    /** A diff larger than this is cut and marked as cut. */
+    maxDiffBytes: z.number().int().min(1024).max(5_000_000).default(400_000),
+    /** GitHub serves a file's text inline only up to one megabyte, so the limit cannot be set above that. */
+    maxFileBytes: z.number().int().min(1024).max(1_000_000).default(256_000),
+    /** GitHub itself lists at most 3000 files of a pull request. */
+    maxChangedFiles: z.number().int().min(1).max(3000).default(1000),
+    /** How many of a repo's most recently updated pull requests are looked through for mentions of a key. */
+    maxPullRequestsScanned: z.number().int().min(1).max(3000).default(300),
+  })
+  .superRefine((config, ctx) => {
+    if (config.tokenEnv !== undefined && config.app !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['app'], message: `${ONE_CREDENTIAL}, not both` });
+    }
+    if (config.tokenEnv === undefined && config.app === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['tokenEnv'], message: `${ONE_CREDENTIAL}; neither is set` });
+    }
+  });
 export type GitHubConfig = z.infer<typeof GitHubConfigSchema>;
 
-export interface GitHubCredentials {
-  token: string;
+/** What the adapter authenticates with: a ready-made token, or a GitHub App's private key (PEM text). */
+export type GitHubCredentials = { token: string } | { privateKey: string };
+
+/**
+ * The setup, not GitHub, is what is wrong: a variable is not set, or does not hold what it should.
+ * The message names the variable and never holds what was in it.
+ */
+export class GitHubConfigError extends Error {
+  /** The setting concerned, as a path inside the GitHub config: `tokenEnv`, `app.privateKeyEnv`. */
+  readonly setting: string;
+  constructor(message: string, setting: string) {
+    super(message);
+    this.name = 'GitHubConfigError';
+    this.setting = setting;
+  }
+}
+
+/** A 4096-bit RSA key in PEM form is about 3,300 bytes. Nothing several times that is one. */
+const MAX_KEY_FILE_BYTES = 16_384;
+
+/** The name of the variable that leads to the app's key, and the setting that named it. */
+export function appKeySource(app: GitHubAppConfig): { name: string; setting: string } {
+  return app.privateKeyEnv !== undefined
+    ? { name: app.privateKeyEnv, setting: 'app.privateKeyEnv' }
+    : { name: app.privateKeyFileEnv ?? '', setting: 'app.privateKeyFileEnv' };
+}
+
+/**
+ * The secret the config names, from the environment (and, for a key file, from the one file named there).
+ * Read once, when the adapter is put together. Throws GitHubConfigError.
+ */
+export function readGitHubCredentials(
+  config: GitHubConfig,
+  env: Record<string, string | undefined>,
+): GitHubCredentials {
+  const need = (name: string, setting: string): string => {
+    const value = env[name];
+    if (!value) throw new GitHubConfigError(`The environment variable ${name} is not set.`, setting);
+    return value;
+  };
+  if (config.app === undefined) return { token: need(config.tokenEnv ?? '', 'tokenEnv') };
+  const { name, setting } = appKeySource(config.app);
+  const value = need(name, setting);
+  // A PEM pasted into a one-line setting has its line breaks written out as \n.
+  if (config.app.privateKeyEnv !== undefined) return { privateKey: value.replace(/\\n/g, '\n') };
+  return { privateKey: readKeyFile(value, name, setting) };
+}
+
+function readKeyFile(path: string, name: string, setting: string): string {
+  const refuse = (what: string) => new GitHubConfigError(`The file named by ${name} ${what}.`, setting);
+  let fd: number;
+  try {
+    // Without blocking: a path that turns out to be a pipe must not hang the start.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch (error) {
+    // Only the error's code. Its message repeats the path, which may be a key pasted in the wrong place.
+    const code = (error as { code?: unknown }).code;
+    throw refuse(
+      `could not be read (${typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'unknown error'})`,
+    );
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw refuse('is not a regular file');
+    if (stat.size > MAX_KEY_FILE_BYTES) throw refuse('is too large to be a private key');
+    const bytes = readFileSync(fd);
+    // The size was checked on the same open file, but a file can grow between the two.
+    if (bytes.byteLength > MAX_KEY_FILE_BYTES) throw refuse('is too large to be a private key');
+    return bytes.toString('utf8');
+  } catch (error) {
+    if (error instanceof GitHubConfigError) throw error;
+    throw refuse('could not be read');
+  } finally {
+    closeSync(fd);
+  }
 }
