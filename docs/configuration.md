@@ -138,12 +138,13 @@ audit:
 
 ## Environment variables
 
-| Variable                   | Meaning                                                                                            |
-| :------------------------- | :------------------------------------------------------------------------------------------------- |
-| `RANGEFINDER_CONFIG`       | Path of the config file.                                                                           |
-| `RANGEFINDER_STATIC_DIR`   | Where the built web app is. Set in the image.                                                      |
-| `RANGEFINDER_VERSION`      | Set at build time. Shown by `/healthz` and `--version`.                                            |
-| whatever your config names | The secrets: tracker credentials, source control token, webhook address, anything the agent needs. |
+| Variable                   | Meaning                                                                                                         |
+| :------------------------- | :-------------------------------------------------------------------------------------------------------------- |
+| `RANGEFINDER_CONFIG`       | Path of the config file.                                                                                        |
+| `RANGEFINDER_CONFIG_YAML`  | The config itself, as YAML text, in place of a file. Wins over `RANGEFINDER_CONFIG`; `--config` wins over both. |
+| `RANGEFINDER_STATIC_DIR`   | Where the built web app is. Set in the image.                                                                   |
+| `RANGEFINDER_VERSION`      | Set at build time. Shown by `/healthz` and `--version`.                                                         |
+| whatever your config names | The secrets: tracker credentials, source control token, webhook address, anything the agent needs.              |
 
 ## A whole file
 
