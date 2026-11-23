@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { RepoSchema } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 
@@ -220,14 +220,48 @@ function readKeyFile(path: string, name: string, setting: string): string {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw refuse('is not a regular file');
     if (stat.size > MAX_KEY_FILE_BYTES) throw refuse('is too large to be a private key');
-    const bytes = readFileSync(fd);
-    // The size was checked on the same open file, but a file can grow between the two.
-    if (bytes.byteLength > MAX_KEY_FILE_BYTES) throw refuse('is too large to be a private key');
-    return bytes.toString('utf8');
+    // The size it reported is not trusted to bound the read: a file can grow after it is measured.
+    // One byte past the limit is room enough to see that there is more, and nothing beyond is held.
+    const bytes = Buffer.alloc(MAX_KEY_FILE_BYTES + 1);
+    let held = 0;
+    while (held < bytes.byteLength) {
+      const read = readSync(fd, bytes, held, bytes.byteLength - held, null);
+      if (read <= 0) break;
+      held += read;
+    }
+    if (held > MAX_KEY_FILE_BYTES) throw refuse('is too large to be a private key');
+    return bytes.toString('utf8', 0, held);
   } catch (error) {
     if (error instanceof GitHubConfigError) throw error;
     throw refuse('could not be read');
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * What the first line of a PEM file calls itself, for the kinds people most often put where the
+ * app's key belongs. The list is fixed: a label that is not on it is never repeated to anyone.
+ */
+const WRONG_KEY_KINDS: ReadonlyMap<string, string> = new Map([
+  ['OPENSSH PRIVATE KEY', 'it is an OpenSSH key, the kind used for git over SSH, not the app’s key'],
+  ['PUBLIC KEY', 'it is a public key'],
+  ['RSA PUBLIC KEY', 'it is a public key'],
+  ['CERTIFICATE', 'it is a certificate'],
+  ['ENCRYPTED PRIVATE KEY', 'it is protected by a passphrase, which is not supported'],
+  ['EC PRIVATE KEY', 'it is not an RSA key'],
+  ['DSA PRIVATE KEY', 'it is not an RSA key'],
+]);
+/** Longer than any label on the list, with its dashes; nothing past it is looked at. */
+const MAX_HEADER_CHARS = 64;
+
+/**
+ * What a text that failed to be the app's key recognisably is, in words that can be shown, or null
+ * when its first line says nothing known. Only that line's label is read, and only to look it up:
+ * nothing of the text itself, key or not, is in the answer.
+ */
+export function wrongKeyKind(text: string): string | null {
+  const first = text.trimStart().slice(0, MAX_HEADER_CHARS);
+  const label = /^-----BEGIN ([A-Z0-9 ]{1,40})-----/.exec(first)?.[1];
+  return (label !== undefined && WRONG_KEY_KINDS.get(label)) || null;
 }

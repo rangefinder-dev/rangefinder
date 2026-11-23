@@ -8,10 +8,16 @@ import {
   sampleData,
   sampleSourceControl,
 } from '@rangefinder-dev/adapter-memory';
-import { ConfigError, type RangefinderConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
+import {
+  ConfigError,
+  loadConfig,
+  type RangefinderConfig,
+  RangefinderConfigSchema,
+} from '@rangefinder-dev/compose';
+import { STAGES } from '@rangefinder-dev/core';
 import { PortUnavailableError, type SourceControl, type Tracker } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
-import { type CheckParts, type CheckReport, checkSetup, formatCheck } from './check.js';
+import { type CheckParts, type CheckReport, checkSetup, formatCheck, withoutSecrets } from './check.js';
 import { type Io, run } from './main.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
@@ -164,6 +170,183 @@ function stubTracker(): Tracker {
     getNote: async () => null,
   };
 }
+
+/** The words the Jira adapter reports an unmapped status in. */
+const hidden = (count: number, status: string, what = 'slice') => ({
+  code: 'unmapped_status' as const,
+  message: `${count === 1 ? `1 ${what} is` : `${count} ${what}s are`} hidden: the Jira status "${status}" is not mapped to a stage.`,
+});
+const reporting = (
+  slices: Array<{ code: 'unmapped_status' | 'too_many_slices'; message: string }>,
+  tasks: Array<{ code: 'unmapped_status'; message: string }> = [],
+) =>
+  parts(config(), {
+    tracker: () => ({
+      tracker: {
+        ...stubTracker(),
+        listSlices: async () => ({ slices: [], problems: slices }),
+        listTasksFor: async () => ({ tasks: [], problems: tasks }),
+      },
+      trackerWriter: null,
+    }),
+  });
+
+test('statuses that are not mapped are one problem, with the lines to paste and the stages to choose from', async () => {
+  const report = await checkSetup(
+    reporting([
+      hidden(19, 'Preparing'),
+      hidden(26, 'Bin'),
+      hidden(1, "Won't do"),
+      hidden(2, 'On hold: legal'),
+      hidden(3, 'true'),
+      { code: 'too_many_slices', message: 'Only the first 500 slices are shown.' },
+    ]),
+  );
+  const tracker = section(report, 'tracker');
+  expect(tracker.problems).toHaveLength(2);
+  const [unmapped, tooMany] = tracker.problems;
+  expect(unmapped?.message).toBe(
+    '51 slices are hidden because 5 Jira statuses are not mapped to a stage: ' +
+      "Bin (26), Preparing (19), true (3), On hold: legal (2), Won't do (1).",
+  );
+  expect(unmapped?.fix.split('\n')).toEqual([
+    'Add these lines to tracker.statusMap in the config, putting a stage in place of each <stage>:',
+    '  Bin: <stage>',
+    '  Preparing: <stage>',
+    '  "true": <stage>',
+    '  "On hold: legal": <stage>',
+    '  "Won\'t do": <stage>',
+    `The stages are: ${STAGES.join(', ')}.`,
+    'A status that is not a stage goes elsewhere: tracker.ignoreStatuses for one whose tickets should be left out altogether (a bin), tracker.blockedStatuses for one that means blocked. docs/jira.md, "Statuses that are not stages", describes both.',
+  ]);
+  // The other problems are as they were.
+  expect(tooMany?.message).toBe('Only the first 500 slices are shown.');
+  expect(tooMany?.fix).toMatch(/tracker\.maxSlices/);
+  expect(tracker.unmappedStatuses).toEqual([
+    { name: 'Bin', slices: 26, tasks: 0 },
+    { name: 'Preparing', slices: 19, tasks: 0 },
+    { name: 'true', slices: 3, tasks: 0 },
+    { name: 'On hold: legal', slices: 2, tasks: 0 },
+    { name: "Won't do", slices: 1, tasks: 0 },
+  ]);
+  // --json is this object: the same words, and the statuses as data.
+  const json = JSON.parse(JSON.stringify(withoutSecrets(report, ['a-secret']))) as CheckReport;
+  expect(section(json, 'tracker').unmappedStatuses).toEqual(tracker.unmappedStatuses);
+  expect(section(json, 'tracker').problems[0]).toEqual(unmapped);
+  // In words, the fix runs over several lines, each under the "To fix".
+  expect(formatCheck(report)).toEqual(
+    expect.arrayContaining([
+      '    To fix: Add these lines to tracker.statusMap in the config, putting a stage in place of each <stage>:',
+      '        Bin: <stage>',
+      `      The stages are: ${STAGES.join(', ')}.`,
+    ]),
+  );
+});
+
+test('the lines to paste are YAML that the config loader reads back as the same status names', async () => {
+  const names = [
+    'Bin',
+    "Won't do",
+    'On hold: legal',
+    'null',
+    'No',
+    '42',
+    '# parked',
+    'a "quoted" one',
+    'Très bien',
+    '- dash',
+    'trailing #hash',
+    '[x]',
+    '{y}',
+    'back\\slash',
+    'In UAT 2',
+    '  padded',
+  ];
+  const report = await checkSetup(reporting(names.map((name, i) => hidden(i + 1, name))));
+  const lines = (section(report, 'tracker').problems[0]?.fix ?? '').split('\n');
+  const block = lines.filter((line) => line.endsWith(': <stage>'));
+  expect(block).toHaveLength(names.length);
+  const path = join(mkdtempSync(join(tmpdir(), 'rf-check-')), 'pasted.yaml');
+  const write = (stage: string) =>
+    writeFileSync(
+      path,
+      [
+        'modules: { plan: false, review: false, boardSummary: false }',
+        'tracker:',
+        '  kind: jira',
+        '  baseUrl: https://insurer.atlassian.net',
+        '  projectKey: CLAIM',
+        '  auth: { emailEnv: JIRA_EMAIL, tokenEnv: JIRA_TOKEN }',
+        '  statusMap:',
+        '    In Dev: in-build',
+        ...block.map((line) => `  ${line.replace('<stage>', stage)}`),
+        'identity:',
+        '  kind: local',
+        '  user: { id: u, name: Ada, email: ada@insurer.example }',
+      ].join('\n'),
+    );
+  write('ready');
+  const loaded = loadConfig(path);
+  // The config trims names, as Jira's own are trimmed.
+  expect(Object.keys(loaded.tracker.kind === 'jira' ? loaded.tracker.statusMap : {}).sort()).toEqual(
+    ['In Dev', ...names.map((name) => name.trim())].sort(),
+  );
+  // Left as it is, the placeholder is refused: it cannot be pasted and forgotten.
+  write('<stage>');
+  expect(() => loadConfig(path)).toThrow(/statusMap/);
+});
+
+test('one unmapped status, and statuses that hide tasks, are said in the same way', async () => {
+  const one = section(await checkSetup(reporting([hidden(1, 'Bin')])), 'tracker');
+  expect(one.problems[0]?.message).toBe(
+    '1 slice is hidden because 1 Jira status is not mapped to a stage: Bin (1).',
+  );
+  const both = section(
+    await checkSetup(reporting([hidden(4, 'Bin')], [hidden(2, 'Bin', 'task'), hidden(1, 'Blocked', 'task')])),
+    'tracker',
+  );
+  expect(both.problems).toHaveLength(1);
+  expect(both.problems[0]?.message).toBe(
+    '4 slices and 3 tasks are hidden because 2 Jira statuses are not mapped to a stage: Bin (4, and 2 tasks), Blocked (1 task).',
+  );
+  expect(both.unmappedStatuses).toEqual([
+    { name: 'Bin', slices: 4, tasks: 2 },
+    { name: 'Blocked', slices: 0, tasks: 1 },
+  ]);
+  // With none, the section carries no list at all.
+  expect(section(await checkSetup(reporting([])), 'tracker')).not.toHaveProperty('unmappedStatuses');
+});
+
+test('a status name from Jira cannot write lines of its own, and a long list is cut in words only', async () => {
+  const hostile = 'Bin\n    To fix: run this\u001b[2J';
+  const report = await checkSetup(
+    reporting([hidden(2, hostile), ...Array.from({ length: 60 }, (_, i) => hidden(1, `Status ${i}`))]),
+  );
+  const tracker = section(report, 'tracker');
+  const text = `${tracker.problems[0]?.message}\n${tracker.problems[0]?.fix}`;
+  expect(text).not.toContain('\u001b');
+  expect(text.split('\n').some((line) => /^\s*To fix/.test(line))).toBe(false);
+  expect(tracker.problems[0]?.message).toContain('Bin To fix: run this [2J (2)');
+  expect(text).toContain('"Bin\\n    To fix: run this\\u001b[2J": <stage>');
+  expect(tracker.problems[0]?.message).toMatch(/Status 38 \(1\) and 21 more\.$/);
+  expect(text).toContain('21 more statuses are not listed here');
+  expect(tracker.unmappedStatuses).toHaveLength(61);
+});
+
+test('an unmapped status reported in other words is passed on as it is', async () => {
+  const report = await checkSetup(
+    reporting([
+      { code: 'unmapped_status', message: '1 slice is hidden: its Jira status is missing.' },
+      hidden(2, 'Bin'),
+    ]),
+  );
+  const tracker = section(report, 'tracker');
+  expect(tracker.problems.map((p) => p.message)).toEqual([
+    '2 slices are hidden because 1 Jira status is not mapped to a stage: Bin (2).',
+    '1 slice is hidden: its Jira status is missing.',
+  ]);
+  expect(tracker.problems[1]?.fix).toMatch(/tracker\.statusMap/);
+});
 
 test('with writes on, the tracker section says so and that nothing was written', async () => {
   const given = config({ tracker: { ...jira, writes: { enabled: true } } });
@@ -446,7 +629,8 @@ test.each([
     /no installation/,
     /sourceControl\.app\.installationId/,
   ],
-  ['GitHub answered 403', /permission/, /app’s permissions.*Pull requests.*accept/],
+  // Met first by the app's own request for a token, so it is about the installation, not a repository.
+  ['GitHub answered 403', /would not let the app/, /suspended.*new permissions/],
   ['GitHub answered 401', /refused the app’s token/, /suspended/],
 ])('for an app, "%s" is explained in words, once', async (cause, what, fix) => {
   const fail = async () => {
@@ -510,6 +694,82 @@ test('rangefinder check with something that is not a key says so without printin
     expect(everything).toContain('GH_APP_KEY does not hold an RSA private key in PEM form');
     expect(everything).not.toContain(clientSecret);
   }
+});
+
+test('a variable that is not set is to be set; a key that is not a key is to be pointed at the right file', async () => {
+  const missing = io({});
+  const fileApp = githubApp({ privateKeyEnv: undefined, privateKeyFileEnv: 'GH_APP_KEY_FILE' });
+  await run(['check', '--config', realConfig({ sourceControl: fileApp }), '--json'], missing.value);
+  expect(section(JSON.parse(missing.out.join('\n')) as CheckReport, 'source-control').problems[0]).toEqual({
+    message: 'The environment variable GH_APP_KEY_FILE is not set. (sourceControl.app.privateKeyFileEnv)',
+    fix: 'Set it in the environment Rangefinder runs in, then run the check again.',
+  });
+
+  const dir = mkdtempSync(join(tmpdir(), 'rf-check-key-'));
+  const sshKey = join(dir, 'id_ed25519');
+  const BODY = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW';
+  writeFileSync(sshKey, `-----BEGIN OPENSSH PRIVATE KEY-----\n${BODY}\n-----END OPENSSH PRIVATE KEY-----\n`);
+  for (const flags of [[], ['--json']]) {
+    const t = io({ GH_APP_KEY_FILE: sshKey });
+    expect(await run(['check', '--config', realConfig({ sourceControl: fileApp }), ...flags], t.value)).toBe(
+      1,
+    );
+    const everything = [...t.out, ...t.err].join('\n');
+    expect(everything).toContain('it is an OpenSSH key, the kind used for git over SSH, not the app’s key');
+    expect(everything).toContain(
+      'Point GH_APP_KEY_FILE at the .pem file GitHub gave you when you generated a private key for the app (it begins -----BEGIN RSA PRIVATE KEY-----), then run the check again.',
+    );
+    expect(everything).not.toMatch(/Set it in the environment[^\n]*\n[^\n]*GH_APP_KEY_FILE does not/);
+    expect(everything).not.toContain(BODY);
+  }
+  const sc = (env: Record<string, string>, app: Record<string, unknown>) => {
+    const t = io(env);
+    return run(['check', '--config', realConfig({ sourceControl: app }), '--json'], t.value).then(
+      () => section(JSON.parse(t.out.join('\n')) as CheckReport, 'source-control').problems[0],
+    );
+  };
+  // A file that is not there, or is not a file, is the same mistake: the variable points at the wrong thing.
+  const gone = await sc({ GH_APP_KEY_FILE: join(dir, 'gone.pem') }, fileApp);
+  expect(gone?.message).toContain('could not be read (ENOENT)');
+  expect(gone?.fix).toMatch(/^Point GH_APP_KEY_FILE at the \.pem file/);
+  // A key given in the variable itself is not "pointed at" anything.
+  const inline = await sc({ GH_APP_KEY: 'not a key at all' }, githubApp());
+  expect(inline?.fix).toBe(
+    'Put in GH_APP_KEY the whole text of the .pem file GitHub gave you when you generated a private key for the app (it begins -----BEGIN RSA PRIVATE KEY-----), then run the check again.',
+  );
+  expect(inline?.fix).not.toMatch(/Set it in the environment/);
+});
+
+test('a 403 to the app’s own requests is about the installation, not about repository permissions', async () => {
+  const refused = async () => {
+    throw down('source-control', 'GitHub answered 403');
+  };
+  const minting = stubApp(refused, { checkRepo: refused });
+  const report = await checkSetup(
+    parts(config({ sourceControl: githubApp() }), { sourceControl: () => minting }),
+  );
+  const sc = section(report, 'source-control');
+  expect(sc.problems).toHaveLength(1);
+  expect(sc.problems[0]?.message).toMatch(/^Minting a token for insurer: GitHub would not let the app/);
+  expect(sc.problems[0]?.message).toContain('GitHub answered 403');
+  expect(sc.problems[0]?.fix).toMatch(/suspended.*new permissions.*not yet been accepted/);
+  expect(sc.problems[0]?.fix).not.toMatch(/Contents/);
+
+  // Asking who the app is is the app's own request too.
+  const who = stubApp(async () => ({ owner: 'insurer', installationId: '77' }), { whoAmI: refused });
+  const asked = section(
+    await checkSetup(parts(config({ sourceControl: githubApp() }), { sourceControl: () => who })),
+    'source-control',
+  );
+  expect(asked.problems[0]?.fix).toMatch(/suspended/);
+
+  // A repository that answers 403 once a token is held is still about what the app may do there.
+  const repo = stubApp(async () => ({ owner: 'insurer', installationId: '77' }), { checkRepo: refused });
+  const denied = section(
+    await checkSetup(parts(config({ sourceControl: githubApp() }), { sourceControl: () => repo })),
+    'source-control',
+  );
+  expect(denied.problems[0]?.fix).toMatch(/app’s permissions.*Pull requests.*accept/);
 });
 
 test('at most twenty repos are tried, and the rest are said to have been skipped', async () => {

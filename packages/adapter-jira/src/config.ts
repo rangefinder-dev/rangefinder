@@ -44,6 +44,31 @@ const StatusMapSchema = z
   .transform((entries) => Object.fromEntries(entries))
   .refine((map) => Object.keys(map).length > 0, { message: 'must map at least one Jira status to a stage' });
 
+/**
+ * Jira status names that are not stages. Names ignore letter case, as everywhere else, so one given
+ * twice is kept once. They go into a query and onto the page, so each is one short line.
+ */
+const StatusListSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1, 'a status name must not be blank')
+      .max(255)
+      .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]*$/, 'a status name must be one line'),
+  )
+  .max(100)
+  .transform((names) => {
+    const seen = new Set<string>();
+    return names.filter((name) => {
+      const lower = name.toLowerCase();
+      if (seen.has(lower)) return false;
+      seen.add(lower);
+      return true;
+    });
+  })
+  .default([]);
+
 const FieldIdSchema = z
   .string()
   .regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'must be a Jira field id such as customfield_10001');
@@ -132,42 +157,76 @@ const ScopeSchema = z.strictObject({
 export type JiraScope = z.infer<typeof ScopeSchema>;
 
 /** How to read one Jira Cloud project as features, slices and tasks. */
-export const JiraTrackerConfigSchema = z.strictObject({
-  kind: z.literal('jira'),
-  baseUrl: BaseUrlSchema,
-  projectKey: z.string().regex(/^[A-Z][A-Z0-9_]*$/, 'must be a Jira project key such as CLAIM'),
-  /** The NAMES of the environment variables that hold the credentials. Secrets never go in this file. */
-  auth: z.strictObject({ emailEnv: EnvNameSchema, tokenEnv: EnvNameSchema }),
-  issueTypes: z
-    .strictObject({
-      feature: z.string().min(1).default('Epic'),
-      slice: z.string().min(1).default('Story'),
-      task: z.string().min(1).default('Sub-task'),
-    })
-    .default({ feature: 'Epic', slice: 'Story', task: 'Sub-task' }),
-  /** Jira status name (letter case ignored) to the book's stage. A status not listed here is reported, never guessed. */
-  statusMap: StatusMapSchema,
-  /** The one routing field: the id of the field holding the owning team, such as customfield_10001. */
-  owningTeamField: FieldIdSchema.nullable().default(null),
-  /**
-   * An issue is blocked by the open issues linked to it under this name: the INWARD name of the link
-   * type, as Jira shows it on the blocked issue. Link type names vary by site; this is Jira's default.
-   */
-  blockedByLinkName: z.string().trim().min(1).max(100).default('is blocked by'),
-  /** The id of Jira's "Flagged" field. When set, an issue with anything in it is shown as blocked. */
-  flaggedField: FieldIdSchema.nullable().default(null),
-  /** A task's repo is read from a label with this prefix, such as repo:org/name. */
-  repoLabelPrefix: z.string().min(1).default('repo:'),
-  maxSlices: z.number().int().min(1).max(5000).default(500),
-  /** Narrows the list of slices to the tickets that matter now. Absent, every slice not yet released is listed. */
-  scope: ScopeSchema.optional(),
-  /**
-   * Whether Rangefinder may write to this project at all: a note on a slice, and the tasks of an
-   * approved plan. Off unless switched on, and the writer cannot be built while it is off.
-   */
-  writes: z.strictObject({ enabled: z.boolean().default(false) }).default({ enabled: false }),
-  timeoutMs: z.number().int().min(1).max(120_000).default(15_000),
-});
+export const JiraTrackerConfigSchema = z
+  .strictObject({
+    kind: z.literal('jira'),
+    baseUrl: BaseUrlSchema,
+    projectKey: z.string().regex(/^[A-Z][A-Z0-9_]*$/, 'must be a Jira project key such as CLAIM'),
+    /** The NAMES of the environment variables that hold the credentials. Secrets never go in this file. */
+    auth: z.strictObject({ emailEnv: EnvNameSchema, tokenEnv: EnvNameSchema }),
+    issueTypes: z
+      .strictObject({
+        feature: z.string().min(1).default('Epic'),
+        slice: z.string().min(1).default('Story'),
+        task: z.string().min(1).default('Sub-task'),
+      })
+      .default({ feature: 'Epic', slice: 'Story', task: 'Sub-task' }),
+    /** Jira status name (letter case ignored) to the book's stage. A status not listed here is reported, never guessed. */
+    statusMap: StatusMapSchema,
+    /**
+     * Statuses whose tickets are left out altogether: a "Bin", a "Won't do". They are excluded in the
+     * query, so they cost nothing, and are never reported as unmapped.
+     */
+    ignoreStatuses: StatusListSchema,
+    /**
+     * Statuses that mean "blocked" and are not a place in the flow: a "Blocked" column. A slice or task
+     * in one is shown as blocked by its status, at `blockedStage`.
+     */
+    blockedStatuses: StatusListSchema,
+    /** Where a ticket in a blocked status is shown. Jira does not say where it was when it was blocked. */
+    blockedStage: StageSchema.refine((stage) => stage !== 'released', {
+      message: 'must not be released: work that is blocked has not been released',
+    }).default('in-build'),
+    /** The one routing field: the id of the field holding the owning team, such as customfield_10001. */
+    owningTeamField: FieldIdSchema.nullable().default(null),
+    /**
+     * An issue is blocked by the open issues linked to it under this name: the INWARD name of the link
+     * type, as Jira shows it on the blocked issue. Link type names vary by site; this is Jira's default.
+     */
+    blockedByLinkName: z.string().trim().min(1).max(100).default('is blocked by'),
+    /** The id of Jira's "Flagged" field. When set, an issue with anything in it is shown as blocked. */
+    flaggedField: FieldIdSchema.nullable().default(null),
+    /** A task's repo is read from a label with this prefix, such as repo:org/name. */
+    repoLabelPrefix: z.string().min(1).default('repo:'),
+    maxSlices: z.number().int().min(1).max(5000).default(500),
+    /** Narrows the list of slices to the tickets that matter now. Absent, every slice not yet released is listed. */
+    scope: ScopeSchema.optional(),
+    /**
+     * Whether Rangefinder may write to this project at all: a note on a slice, and the tasks of an
+     * approved plan. Off unless switched on, and the writer cannot be built while it is off.
+     */
+    writes: z.strictObject({ enabled: z.boolean().default(false) }).default({ enabled: false }),
+    timeoutMs: z.number().int().min(1).max(120_000).default(15_000),
+  })
+  .superRefine((config, ctx) => {
+    // A status in two of these would have two meanings, and which one won would be an accident.
+    const settingOf = new Map<string, string>();
+    for (const name of Object.keys(config.statusMap)) settingOf.set(name.toLowerCase(), 'statusMap');
+    for (const setting of ['ignoreStatuses', 'blockedStatuses'] as const) {
+      for (const name of config[setting]) {
+        const lower = name.toLowerCase();
+        const other = settingOf.get(lower);
+        if (other === undefined) settingOf.set(lower, setting);
+        else {
+          ctx.addIssue({
+            code: 'custom',
+            path: [setting],
+            message: `the status "${name}" is in both ${other} and ${setting}: a status has one meaning (names ignore letter case)`,
+          });
+        }
+      }
+    }
+  });
 export type JiraTrackerConfig = z.infer<typeof JiraTrackerConfigSchema>;
 
 export interface JiraCredentials {
