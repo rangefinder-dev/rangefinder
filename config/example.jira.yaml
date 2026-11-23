@@ -39,6 +39,17 @@ tracker:
   #   jql: sprint in openSprints() OR updated >= -30d
   #   label: in-flight
   #   features: [CLAIM-100, CLAIM-140]
+# Source control (docs/github.md). Give exactly one of tokenEnv and app.
+# sourceControl:
+#   kind: github
+#   tokenEnv: RANGEFINDER_GITHUB_TOKEN          # a personal access token, or
+#   # app:                                      # a GitHub App that Rangefinder acts as
+#   #   appId: "123456"                         # the app's number, or its client id (Iv23...)
+#   #   installationId: "7890123"               # optional: left out, GitHub is asked
+#   #   privateKeyEnv: RANGEFINDER_GITHUB_APP_KEY        # NAME of the variable holding the PEM key, or
+#   #   privateKeyFileEnv: RANGEFINDER_GITHUB_APP_KEY_FILE   # NAME of a variable holding the .pem file's path
+#   repos:
+#     - your-org/claims-service
 identity:
   kind: local
   user:

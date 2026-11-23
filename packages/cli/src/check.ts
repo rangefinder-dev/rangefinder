@@ -303,9 +303,33 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
   return section('tracker', lines, problems);
 }
 
+/** For a GitHub App: asks which installation covers a repo's owner, minting a token for it on the way. */
+interface InstallationProbe {
+  installationFor(repo: string): Promise<{ owner: string; installationId: string } | null>;
+}
+
+/** The GitHub adapter offers this; the port does not, because only a GitHub App has installations. */
+function installationProbe(sourceControl: SourceControl): InstallationProbe | null {
+  const probe = sourceControl as Partial<InstallationProbe>;
+  return typeof probe.installationFor === 'function' ? (probe as InstallationProbe) : null;
+}
+
+/** The GitHub App in use, with the variable its key comes from, or null when a token (or no GitHub) is. */
+function appOf(config: RangefinderConfig): { appId: string; keyEnv: string; keyIsFile: boolean } | null {
+  const app = config.sourceControl.kind === 'github' ? config.sourceControl.app : undefined;
+  if (!app) return null;
+  return {
+    appId: app.appId,
+    keyEnv: app.privateKeyEnv ?? app.privateKeyFileEnv ?? '',
+    keyIsFile: app.privateKeyEnv === undefined,
+  };
+}
+
 /** What a source control outage looks like, as far as its cause says and no further. */
 function sourceControlFailure(config: RangefinderConfig, cause: string, doing: string): CheckProblem {
-  const tokenEnv = config.sourceControl.kind === 'github' ? config.sourceControl.tokenEnv : 'the token';
+  const tokenEnv =
+    config.sourceControl.kind === 'github' ? (config.sourceControl.tokenEnv ?? 'the token') : 'the token';
+  const app = appOf(config);
   const said = cause ? ` (${cause})` : '';
   if (/limiting how often/.test(cause)) {
     return {
@@ -313,13 +337,46 @@ function sourceControlFailure(config: RangefinderConfig, cause: string, doing: s
       fix: 'Wait until the time given and run the check again later; nothing is wrong with the setup itself.',
     };
   }
+  if (/refused the app’s key/.test(cause)) {
+    const key = app
+      ? `the private key ${app.keyIsFile ? 'in the file named by' : 'in'} ${app.keyEnv}`
+      : 'the key';
+    return {
+      message: `${doing}: GitHub refused the app’s key${said}.`,
+      fix: `Check sourceControl.app.appId (the app’s number, or its client id) and ${key}: the key must be one generated on that app’s page and not deleted since. The client secret is not a key. A clock that is minutes wrong on this machine has the same effect.`,
+    };
+  }
+  if (/the app is not installed where/.test(cause)) {
+    return {
+      message: `${doing}: the app is not installed there${said}.`,
+      fix: 'Install the app on that account from the app’s page ("Install App"), or add the repository to the ones the installation may see; an owner of the organisation may need to approve it. Check the spelling in sourceControl.repos as well: GitHub says the same for a repository that does not exist.',
+    };
+  }
+  if (/has no installation|no longer has installation/.test(cause)) {
+    return {
+      message: `${doing}: GitHub knows no installation of the app with that id${said}.`,
+      fix: 'Correct sourceControl.app.installationId, or leave it out: Rangefinder then asks GitHub which installation covers each owner in sourceControl.repos.',
+    };
+  }
   if (/answered 401\b/.test(cause)) {
+    if (app) {
+      return {
+        message: `${doing}: GitHub refused the app’s token, and a newly minted one as well${said}.`,
+        fix: 'Check that the app has not been suspended or uninstalled, then run the check again.',
+      };
+    }
     return {
       message: `${doing}: GitHub refused the token${said}.`,
-      fix: `Check the token in ${tokenEnv}: it may be mistyped, expired or revoked.`,
+      fix: `Check the token in ${tokenEnv}: it may be mistyped, expired or revoked. GitHub did not accept this as a token. A GitHub App’s client secret is not a token: use \`sourceControl.app\`, or a personal access token.`,
     };
   }
   if (/answered 403\b/.test(cause)) {
+    if (app) {
+      return {
+        message: `${doing}: the app does not have permission for this${said}.`,
+        fix: 'In the app’s permissions give read access to "Contents" and "Metadata", and read and write access to "Pull requests"; then accept the changed permissions where the app is installed.',
+      };
+    }
     return {
       message: `${doing}: the token does not have permission for this${said}.`,
       fix: `Give the token in ${tokenEnv} read access to "Pull requests" and "Contents" for this repository; where the organisation uses single sign-on, authorise the token for it.`,
@@ -345,7 +402,9 @@ function sourceControlFailure(config: RangefinderConfig, cause: string, doing: s
   }
   return {
     message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
-    fix: 'See docs/github.md for what the token needs.',
+    fix: app
+      ? 'See docs/github.md, "Using a GitHub App", for what the app needs.'
+      : 'See docs/github.md for what the token needs.',
   };
 }
 
@@ -371,6 +430,17 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
       ? 'Source control is the sample data held in memory; there is no outside system to reach.'
       : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
   );
+  const app = appOf(config);
+  if (app) {
+    lines.push(
+      `It authenticates as a GitHub App (app id ${app.appId}), with the private key read from the ` +
+        `${app.keyIsFile ? 'file named by the ' : ''}environment variable ${app.keyEnv}.`,
+    );
+  } else if (config.sourceControl.kind === 'github') {
+    lines.push(
+      `It authenticates with a token, read from the environment variable ${config.sourceControl.tokenEnv ?? ''}.`,
+    );
+  }
 
   let sourceControl: SourceControl | null;
   try {
@@ -387,6 +457,21 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   const all = kind === 'github' ? config.sourceControl.repos : [];
   const repos = all.slice(0, MAX_REPOS_CHECKED);
   const reader = sourceControl;
+  // For an app, one question per owner: an installation covers an owner, however many of its repos are listed.
+  const probe = app ? installationProbe(reader) : null;
+  const firstOfOwner = new Map<string, string>();
+  for (const repo of probe ? repos : []) {
+    const owner = (repo.split('/')[0] ?? '').toLowerCase();
+    if (!firstOfOwner.has(owner)) firstOfOwner.set(owner, repo);
+  }
+  const minting = Promise.all(
+    [...firstOfOwner].map(([owner, repo]) =>
+      before(deadline, (probe as InstallationProbe).installationFor(repo)).then(
+        (found) => ({ owner, found }),
+        (error: unknown) => ({ owner, error }),
+      ),
+    ),
+  );
   // All at once, each on its own: a repo that fails or never answers costs the others nothing.
   const [who, ...checked] = await Promise.all([
     before(deadline, reader.whoAmI()).then(
@@ -401,8 +486,30 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
     ),
   ]);
 
+  // With an app, one refusal (a wrong key, an owner it is not installed for) meets every question that
+  // needs a token. It is said for the first question that met it and not again for each repository.
+  const told = new Set<string>();
+  const fail = (error: unknown, doing: string): void => {
+    const other = otherFailure(error, doing, seconds);
+    const cause = causeOf(error);
+    if (!other && app && cause) {
+      if (told.has(cause)) return;
+      told.add(cause);
+    }
+    problems.push(other ?? sourceControlFailure(config, cause, doing));
+  };
+
+  for (const one of await minting) {
+    if ('error' in one) fail(one.error, `Minting a token for ${one.owner}`);
+    else if (one.found) {
+      lines.push(
+        `A token could be minted for installation ${one.found.installationId} (${one.found.owner}).`,
+      );
+    }
+  }
+
   if (who && 'login' in who && who.login) {
-    lines.push(`${kind === 'memory' ? 'It' : 'The token'} acts as ${who.login}.`);
+    lines.push(`${kind === 'memory' ? 'It' : app ? 'The app' : 'The token'} acts as ${who.login}.`);
   } else if (who && 'login' in who) {
     problems.push({
       message:
@@ -410,22 +517,19 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
       fix: 'Set sourceControl.login to the login the token acts as, such as my-app[bot]. Until then reviews cannot be published.',
     });
   } else if (who) {
-    const doing = 'Asking which account the token acts as';
-    problems.push(
-      otherFailure(who.error, doing, seconds) ?? sourceControlFailure(config, causeOf(who.error), doing),
+    fail(
+      who.error,
+      app ? 'Asking GitHub which account the app acts as' : 'Asking which account the token acts as',
     );
   }
 
   for (const one of checked) {
     if ('error' in one) {
-      problems.push(
-        otherFailure(one.error, one.repo, seconds) ??
-          sourceControlFailure(config, causeOf(one.error), one.repo),
-      );
+      fail(one.error, one.repo);
     } else if (!one.found) {
       problems.push({
-        message: `${one.repo}: not found. GitHub says the same for a repository that does not exist and for one this token cannot see.`,
-        fix: 'Check the spelling in sourceControl.repos (a renamed repository must be listed by its new name), and that the token has been given access to this repository.',
+        message: `${one.repo}: not found. GitHub says the same for a repository that does not exist and for one this ${app ? 'app' : 'token'} cannot see.`,
+        fix: `Check the spelling in sourceControl.repos (a renamed repository must be listed by its new name), and that ${app ? 'the app’s installation includes' : 'the token has been given access to'} this repository.`,
       });
     } else {
       const count = one.found.more

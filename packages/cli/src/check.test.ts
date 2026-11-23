@@ -337,6 +337,161 @@ test.each([
   expect(problem?.fix).toMatch(fix);
 });
 
+test('a token that GitHub answers 401 to gets the hint about client secrets', async () => {
+  const sourceControl = stubSourceControl({
+    whoAmI: async () => {
+      throw down('source-control', 'GitHub answered 401');
+    },
+  });
+  const report = await checkSetup(parts(config(), { sourceControl: () => sourceControl }));
+  expect(section(report, 'source-control').problems[0]?.fix).toContain(
+    'GitHub did not accept this as a token. A GitHub App’s client secret is not a token: use `sourceControl.app`, or a personal access token.',
+  );
+});
+
+test('source control says a token is in use, and which variable holds it', async () => {
+  const text = section(await checkSetup(parts(config())), 'source-control').lines.join('\n');
+  expect(text).toContain('It authenticates with a token, read from the environment variable GH_TOKEN.');
+});
+
+const appRepos = ['insurer/claims-service', 'Partner/ios-app', 'insurer/android-app'];
+const githubApp = (app: Record<string, unknown> = {}) => ({
+  kind: 'github',
+  app: { appId: '123456', privateKeyEnv: 'GH_APP_KEY', ...app },
+  repos: appRepos,
+});
+type Installations = (repo: string) => Promise<{ owner: string; installationId: string } | null>;
+function stubApp(installationFor: Installations, overrides: Partial<SourceControl> = {}): SourceControl {
+  return Object.assign(
+    stubSourceControl({
+      checkRepo: async (repo) => ({ repo, openPullRequests: 1, more: false }),
+      whoAmI: async () => 'rangefinder-lens[bot]',
+      ...overrides,
+    }),
+    { installationFor },
+  );
+}
+
+test('for a GitHub App it names the app, says a token could be minted, and for which installations', async () => {
+  const asked: string[] = [];
+  const sourceControl = stubApp(async (repo) => {
+    asked.push(repo);
+    return repo.startsWith('insurer/')
+      ? { owner: 'insurer', installationId: '77' }
+      : { owner: 'partner', installationId: '88' };
+  });
+  const report = await checkSetup(
+    parts(config({ sourceControl: githubApp() }), { sourceControl: () => sourceControl }),
+  );
+  const sc = section(report, 'source-control');
+  expect(sc.status).toBe('ok');
+  const text = sc.lines.join('\n');
+  expect(text).toContain(
+    'It authenticates as a GitHub App (app id 123456), with the private key read from the environment variable GH_APP_KEY.',
+  );
+  expect(text).toContain('A token could be minted for installation 77 (insurer).');
+  expect(text).toContain('A token could be minted for installation 88 (partner).');
+  expect(text).toContain('The app acts as rangefinder-lens[bot].');
+  // One question per owner, not per repository.
+  expect(asked).toEqual(['insurer/claims-service', 'Partner/ios-app']);
+});
+
+test('a key kept in a file is said to be read from the file a variable names', async () => {
+  const sourceControl = stubApp(async () => ({ owner: 'insurer', installationId: '77' }));
+  const given = config({
+    sourceControl: githubApp({ privateKeyEnv: undefined, privateKeyFileEnv: 'GH_APP_KEY_FILE' }),
+  });
+  const text = section(
+    await checkSetup(parts(given, { sourceControl: () => sourceControl })),
+    'source-control',
+  ).lines.join('\n');
+  expect(text).toContain(
+    'with the private key read from the file named by the environment variable GH_APP_KEY_FILE',
+  );
+});
+
+test.each([
+  [
+    'GitHub refused the app’s key (401): check the app id and private key',
+    /refused the app’s key/,
+    /sourceControl\.app\.appId.*GH_APP_KEY.*client secret is not/,
+  ],
+  [
+    'the app is not installed where it can see insurer',
+    /not installed/,
+    /Install the app.*owner of the organisation may need to approve/,
+  ],
+  [
+    'GitHub has no installation 5 of this app: check app.installationId',
+    /no installation/,
+    /sourceControl\.app\.installationId/,
+  ],
+  ['GitHub answered 403', /permission/, /app’s permissions.*Pull requests.*accept/],
+  ['GitHub answered 401', /refused the app’s token/, /suspended/],
+])('for an app, "%s" is explained in words, once', async (cause, what, fix) => {
+  const fail = async () => {
+    throw down('source-control', cause);
+  };
+  const sourceControl = stubApp(fail, { checkRepo: fail, whoAmI: fail });
+  const report = await checkSetup(
+    parts(config({ sourceControl: githubApp() }), { sourceControl: () => sourceControl }),
+  );
+  const sc = section(report, 'source-control');
+  expect(sc.status).toBe('problem');
+  expect(sc.problems[0]?.message).toMatch(what);
+  expect(sc.problems[0]?.message).toContain(cause);
+  expect(sc.problems[0]?.fix).toMatch(fix);
+  // The same refusal met by every question is said for the first that met it, not once per repository.
+  expect(sc.problems).toHaveLength(1);
+  expect(sc.lines.join('\n')).not.toMatch(/could be minted/);
+});
+
+test('one owner the app is not installed for does not hide the other', async () => {
+  const sourceControl = stubApp(
+    async (repo) => {
+      if (repo.startsWith('insurer/')) return { owner: 'insurer', installationId: '77' };
+      throw down('source-control', 'the app is not installed where it can see partner');
+    },
+    {
+      checkRepo: async (repo) => {
+        if (repo.startsWith('insurer/')) return { repo, openPullRequests: 1, more: false };
+        throw down('source-control', 'the app is not installed where it can see partner');
+      },
+    },
+  );
+  const report = await checkSetup(
+    parts(config({ sourceControl: githubApp() }), { sourceControl: () => sourceControl }),
+  );
+  const sc = section(report, 'source-control');
+  expect(sc.lines.join('\n')).toContain('A token could be minted for installation 77 (insurer).');
+  expect(sc.lines.join('\n')).toContain('insurer/claims-service: readable');
+  expect(sc.problems).toHaveLength(1);
+  expect(sc.problems[0]?.message).toContain('partner');
+});
+
+test('rangefinder check with an app whose key variable is missing names the variable and the setting', async () => {
+  const t = io({});
+  const path = realConfig({ sourceControl: githubApp() });
+  expect(await run(['check', '--config', path, '--json'], t.value)).toBe(1);
+  const body = JSON.parse(t.out.join('\n')) as CheckReport;
+  expect(section(body, 'source-control').problems[0]?.message).toBe(
+    'The environment variable GH_APP_KEY is not set. (sourceControl.app.privateKeyEnv)',
+  );
+});
+
+test('rangefinder check with something that is not a key says so without printing it', async () => {
+  const clientSecret = '0123456789abcdef0123456789abcdef01234567';
+  for (const flags of [[], ['--json']]) {
+    const t = io({ GH_APP_KEY: clientSecret });
+    expect(
+      await run(['check', '--config', realConfig({ sourceControl: githubApp() }), ...flags], t.value),
+    ).toBe(1);
+    const everything = [...t.out, ...t.err].join('\n');
+    expect(everything).toContain('GH_APP_KEY does not hold an RSA private key in PEM form');
+    expect(everything).not.toContain(clientSecret);
+  }
+});
+
 test('at most twenty repos are tried, and the rest are said to have been skipped', async () => {
   const repos = Array.from({ length: 23 }, (_, i) => `insurer/repo-${i}`);
   const asked: string[] = [];
