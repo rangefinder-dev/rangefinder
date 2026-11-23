@@ -1993,7 +1993,7 @@ test('the counts are of every defect, listed or not, and say how many are past t
   const tracker = section(report, 'tracker');
   expect(tracker.defects).toEqual({ onBoard: 205, urgent: 5, listed: 3, pastBoard: 2 });
   expect(tracker.lines).toContain(
-    'Read 207 defects that are not released: 5 urgent. 3 of them are listed. 2 are past ready for release, which no board shows.',
+    'Read 207 defects that are not released: 5 urgent. 3 of them are listed. 2 are past ready for release, on the Release board.',
   );
 });
 

@@ -341,7 +341,7 @@ describe('listing defects', () => {
     ]);
   });
 
-  test('leaves out defects past ready for release before any cut, and counts them apart', async () => {
+  test('lists defects in release testing with the rest, for the Release board, and counts them apart', async () => {
     const { tracker } = over([
       bug('CLAIM-1', 'Ready for Release'),
       bug('CLAIM-2', 'Release Testing'),
@@ -349,7 +349,14 @@ describe('listing defects', () => {
       bug('CLAIM-4', 'In Dev'),
     ]);
     const list = await tracker.listDefects({});
-    expect(list.defects.map((d) => d.key)).toEqual(['CLAIM-1', 'CLAIM-4']);
+    expect(list.defects.map((d) => [d.key, d.stage, d.urgent])).toEqual([
+      ['CLAIM-1', 'ready-for-release', false],
+      ['CLAIM-2', 'in-release-testing', false],
+      ['CLAIM-3', 'in-release-testing', true],
+      ['CLAIM-4', 'in-build', false],
+    ]);
+    for (const defect of list.defects) DefectSchema.parse(defect);
+    // The tally by stage is of the Team board's defects; those past it are one number.
     expect(list.tally).toEqual({
       byStage: [
         { stage: 'in-build', count: 1, urgent: 0, noTeam: 1 },
@@ -360,9 +367,41 @@ describe('listing defects', () => {
     expect(list.problems).toEqual([]);
   });
 
+  test('keeps at most 100 in release testing, urgent first and then the most recently updated, counts them all, and says so', async () => {
+    const issues = Array.from({ length: 103 }, (_, i) =>
+      bug(`CLAIM-${i + 1}`, 'Release Testing', {
+        // The first is urgent and the oldest of all; the next three are old and not urgent, and are cut.
+        priority: { name: i === 0 ? 'High' : 'Medium' },
+        updated:
+          i === 0
+            ? '2025-01-01T10:00:00.000+1100'
+            : i < 4
+              ? '2026-01-01T10:00:00.000+1100'
+              : '2026-11-20T10:00:00.000+1100',
+      }),
+    );
+    const { tracker } = over([...issues, bug('CLAIM-500', 'In Dev')]);
+    const list = await tracker.listDefects({});
+    const keys = list.defects.map((d) => d.key);
+    expect(keys).toHaveLength(101);
+    expect(keys.slice(0, 3)).toEqual(['CLAIM-1', 'CLAIM-5', 'CLAIM-6']);
+    // What the Team board shows keeps its own room.
+    expect(keys.at(-1)).toBe('CLAIM-500');
+    expect(list.tally?.pastBoard).toBe(103);
+    expect(list.problems).toEqual([
+      {
+        code: 'too_many_defects',
+        cut: 'listed',
+        count: 3,
+        message:
+          'Only 100 of the 103 defects in release testing are listed, urgent ones first and then the most recently updated. The 3 not listed are still counted.',
+      },
+    ]);
+  });
+
   test('when there are more than 200, keeps every urgent one first and then the most recently updated, and counts them all', async () => {
     const issues = [
-      // Past the board: never shown, so they must not use up any of the 200.
+      // Past the Team board: they have room of their own, and must not use up any of the 200.
       ...Array.from({ length: 30 }, (_, i) =>
         bug(`CLAIM-${i + 1000}`, 'Release Testing', { updated: '2026-11-23T10:00:00.000+1100' }),
       ),
@@ -384,7 +423,7 @@ describe('listing defects', () => {
     ];
     const { jira, tracker } = over(issues);
     const list = await tracker.listDefects({});
-    expect(list.defects).toHaveLength(200);
+    expect(list.defects).toHaveLength(230);
     const keys = list.defects.map((d) => d.key);
     expect(keys.slice(0, 9)).toEqual([
       'CLAIM-1',
@@ -397,7 +436,7 @@ describe('listing defects', () => {
       'CLAIM-8',
       'CLAIM-14',
     ]);
-    expect(keys.some((key) => Number(key.slice(6)) >= 1000)).toBe(false);
+    expect(keys.filter((key) => Number(key.slice(6)) >= 1000)).toHaveLength(30);
     // Every defect on the board is counted, listed or not.
     expect(list.tally).toEqual({
       byStage: [

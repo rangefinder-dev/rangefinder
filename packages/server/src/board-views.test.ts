@@ -7,6 +7,7 @@ import {
   type Defect,
   MAX_BOARD_DEFECTS,
   MAX_BOARD_TASKS,
+  MAX_RELEASE_DEFECTS,
   MAX_RELEASE_SLICES,
   makeExample,
   ReleaseResponseSchema,
@@ -916,7 +917,7 @@ test('a defect past ready for release is not on the Team board, and is not count
   }).columns();
   expect(body.defects).toEqual([]);
   expect(countsOf(body)).toEqual(without);
-  // It is on no board at all, so the answer says how many there are: a defect must never just vanish.
+  // It is on the Release board, and the answer says how many there are: a defect must never just vanish.
   expect(body.defectsPastBoard).toBe(1);
   expect((await setup().columns()).defectsPastBoard).toBe(0);
 });
@@ -1140,7 +1141,7 @@ test('the board lists at most two hundred defects, urgent first, counts them all
   ]);
 });
 
-test('the upstream and release boards never ask for defects', async () => {
+test('the upstream board and the list of slices never ask for defects; each board that shows them asks once', async () => {
   const { deps } = setup({ seed: withDefects(defect('CLAIM-70', 'ready')) });
   let asked = 0;
   const real = deps.tracker;
@@ -1151,15 +1152,224 @@ test('the upstream and release boards never ask for defects', async () => {
     },
   });
   const app = createApp(deps, quiet);
-  for (const path of ['/api/upstream', '/api/release', '/api/slices']) {
+  for (const path of ['/api/upstream', '/api/slices']) {
     expect((await app.request(path)).status).toBe(200);
   }
   expect(asked).toBe(0);
-  // The Team board and the morning summary of it each ask once.
+  // The Team board, the morning summary of it and the Release board each ask once.
   expect((await app.request('/api/board/columns')).status).toBe(200);
   expect(asked).toBe(1);
   expect((await app.request('/api/board')).status).toBe(200);
   expect(asked).toBe(2);
+  expect((await app.request('/api/release')).status).toBe(200);
+  expect(asked).toBe(3);
+});
+
+// --- defects on the release board ---
+
+test('the release board carries the defects ready for release and in release testing, and no other', async () => {
+  const { release } = setup({
+    seed: withDefects(
+      defect('CLAIM-70', 'in-testing'),
+      defect('CLAIM-71', 'ready-for-release', {
+        url: 'https://tracker.example/browse/CLAIM-71',
+        priority: 'Highest',
+        urgent: true,
+        owningTeam: null,
+        featureKey: 'CLAIM',
+        blockers: Array.from({ length: 7 }, (_, i) => blocker(`OPS-${i}`)),
+      }),
+      defect('CLAIM-72', 'in-release-testing', { updatedAt: null, priority: null }),
+      // Released defects are not shown: there is no Released column for defects.
+      defect('CLAIM-73', 'released'),
+      defect('CLAIM-74', 'closed'),
+    ),
+  });
+  const body = await release();
+  expect(body.defects.map((d) => [d.key, d.stage])).toEqual([
+    ['CLAIM-71', 'ready-for-release'],
+    ['CLAIM-72', 'in-release-testing'],
+  ]);
+  expect(body.defects[0]).toEqual({
+    key: 'CLAIM-71',
+    title: 'Defect CLAIM-71',
+    stage: 'ready-for-release',
+    url: 'https://tracker.example/browse/CLAIM-71',
+    priority: 'Highest',
+    urgent: true,
+    owningTeam: null,
+    featureKey: 'CLAIM',
+    blockers: Array.from({ length: 5 }, (_, i) => ({ on: 'CLAIM-71', key: `OPS-${i}`, title: 'In the way' })),
+    blockerCount: 7,
+    updatedAt: '2026-11-22T00:00:00.000Z',
+  });
+  expect(body.defects[1]).toMatchObject({ priority: null, updatedAt: null, blockerCount: 0 });
+  expect(body.defectCounts).toEqual({ readyForRelease: 1, inReleaseTesting: 1 });
+  expect(body.teamsKnown).toBe(true);
+  expect(body.problems).toEqual([]);
+  // A defect at ready for release is on both boards, as a slice there is.
+  const team = await setup({ seed: withDefects(defect('CLAIM-71', 'ready-for-release')) }).columns();
+  expect(team.defects.map((d) => d.key)).toEqual(['CLAIM-71']);
+});
+
+test('the release board’s defects come urgent first, then the most recently updated, then by key', async () => {
+  const { release } = setup({
+    seed: withDefects(
+      defect('CLAIM-70', 'ready-for-release', { updatedAt: '2026-11-20T00:00:00.000Z' }),
+      defect('CLAIM-71', 'in-release-testing', { updatedAt: '2026-11-21T00:00:00.000Z' }),
+      defect('CLAIM-72', 'in-release-testing', { updatedAt: '2026-11-21T00:00:00.000Z' }),
+      defect('CLAIM-73', 'in-release-testing', { urgent: true, updatedAt: '2026-11-01T00:00:00.000Z' }),
+    ),
+  });
+  expect((await release()).defects.map((d) => d.key)).toEqual([
+    'CLAIM-73',
+    'CLAIM-71',
+    'CLAIM-72',
+    'CLAIM-70',
+  ]);
+});
+
+test('a tracker that reads no defects gives the release board none and is asked nothing; one with none gives none', async () => {
+  expect((await setup().release()).defects).toEqual([]);
+  const { deps } = setup();
+  deps.tracker = over(deps.tracker, {});
+  const res = await createApp(deps, quiet).request('/api/release');
+  const body = ReleaseResponseSchema.parse(await res.json());
+  expect(body.defects).toEqual([]);
+  expect(body.defectCounts).toEqual({ readyForRelease: 0, inReleaseTesting: 0 });
+  expect(body.problems).toEqual([]);
+});
+
+test('for a team, the release board has that team’s defects and those no team owns; for every team, all of them', async () => {
+  const { release } = setup({
+    seed: withDefects(
+      defect('CLAIM-70', 'in-release-testing'),
+      defect('CLAIM-71', 'in-release-testing', { owningTeam: 'sales' }),
+      defect('CLAIM-72', 'ready-for-release', { owningTeam: null }),
+    ),
+  });
+  const keys = async (query: string) => (await release(query)).defects.map((d) => d.key).sort();
+  expect(await keys('?team=claims')).toEqual(['CLAIM-70', 'CLAIM-72']);
+  expect(await keys('?team=sales')).toEqual(['CLAIM-71', 'CLAIM-72']);
+  expect(await keys('?team=*')).toEqual(['CLAIM-70', 'CLAIM-71', 'CLAIM-72']);
+});
+
+test('the release board reads its defects beside the slices, not after them', async () => {
+  const { deps } = setup({ seed: withDefects(defect('CLAIM-70', 'in-release-testing')) });
+  const real = deps.tracker;
+  let asked: () => void = () => undefined;
+  const defectsAsked = new Promise<void>((resolve) => {
+    asked = resolve;
+  });
+  deps.tracker = over(real, {
+    // The slices do not answer until the defects have been asked for: read one after the other,
+    // this would never finish.
+    listSlices: async (query) => {
+      await defectsAsked;
+      return real.listSlices(query);
+    },
+    listDefects: async (query) => {
+      asked();
+      return (await real.listDefects?.(query)) ?? { defects: [], problems: [] };
+    },
+  });
+  const res = await Promise.race([
+    createApp(deps, quiet).request('/api/release'),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000)),
+  ]);
+  expect(res?.status).toBe(200);
+});
+
+test('the release board counts every defect the tracker says there is, and passes on what it says, once', async () => {
+  const { deps } = setup({
+    seed: withDefects(defect('CLAIM-70', 'in-release-testing'), defect('CLAIM-71', 'ready-for-release')),
+  });
+  const real = deps.tracker;
+  const cut = {
+    code: 'too_many_defects' as const,
+    cut: 'listed' as const,
+    count: 3,
+    message:
+      'Only 100 of the 103 defects in release testing are listed, urgent ones first and then the most recently updated. The 3 not listed are still counted.',
+  };
+  deps.tracker = over(real, {
+    listDefects: async (query) => ({
+      defects: ((await real.listDefects?.(query)) ?? { defects: [] }).defects,
+      problems: [cut, cut],
+      tally: {
+        byStage: [
+          { stage: 'ready', count: 5, urgent: 1, noTeam: 2 },
+          { stage: 'ready-for-release', count: 2, urgent: 0, noTeam: 0 },
+        ],
+        pastBoard: 4,
+      },
+      teamsKnown: false,
+    }),
+  });
+  const body = ReleaseResponseSchema.parse(
+    await (await createApp(deps, quiet).request('/api/release')).json(),
+  );
+  expect(body.defects.map((d) => d.key)).toEqual(['CLAIM-70', 'CLAIM-71']);
+  expect(body.defectCounts).toEqual({ readyForRelease: 2, inReleaseTesting: 4 });
+  expect(body.teamsKnown).toBe(false);
+  expect(body.problems).toEqual([cut]);
+});
+
+test('defects that cannot be read leave the release board standing; the page gets the fixed sentence and the cause goes to the log', async () => {
+  const { deps } = setup({ seed: releaseSeed() });
+  const failure = new PortUnavailableError(
+    'tracker',
+    new Error("Jira answered 400: The value 'Bug <script>' does not exist for the field 'issuetype'."),
+  );
+  deps.tracker = over(deps.tracker, {
+    listDefects: async () => {
+      throw failure;
+    },
+  });
+  const logged: unknown[] = [];
+  const res = await createApp(deps, { logError: (error) => logged.push(error) }).request('/api/release');
+  expect(res.status).toBe(200);
+  const text = await res.text();
+  expect(text).not.toMatch(/Jira answered|issuetype|script/);
+  const body = ReleaseResponseSchema.parse(JSON.parse(text));
+  expect(body.slices.length).toBeGreaterThan(0);
+  expect(body.defects).toEqual([]);
+  expect(body.problems).toEqual([
+    {
+      code: 'defects_unavailable',
+      message: 'The defects could not be read, so none are shown. Run `rangefinder check` for the cause.',
+    },
+  ]);
+  expect(logged).toEqual([failure]);
+});
+
+test('a fault in reading the release board’s defects that is not the tracker being unavailable is still a fault', async () => {
+  const { deps } = setup();
+  deps.tracker = over(deps.tracker, {
+    listDefects: async () => {
+      throw new TypeError('a bug');
+    },
+  });
+  expect((await createApp(deps, quiet).request('/api/release')).status).toBe(500);
+});
+
+test('the release board lists at most two hundred defects, urgent first, counts them all, and says what it left out', async () => {
+  const many = Array.from({ length: MAX_RELEASE_DEFECTS + 3 }, (_, i) =>
+    defect(`CLAIM-${1000 + i}`, 'in-release-testing', { urgent: i >= MAX_RELEASE_DEFECTS }),
+  );
+  const body = await setup({ seed: withDefects(...many) }).release();
+  expect(body.defects).toHaveLength(MAX_RELEASE_DEFECTS);
+  expect(body.defects.slice(0, 3).map((d) => d.key)).toEqual(['CLAIM-1200', 'CLAIM-1201', 'CLAIM-1202']);
+  expect(body.defectCounts).toEqual({ readyForRelease: 0, inReleaseTesting: 203 });
+  expect(body.problems).toEqual([
+    {
+      code: 'too_many_defects',
+      cut: 'listed',
+      count: 3,
+      message:
+        'Only 200 of the 203 defects are listed on the release board, urgent ones first and then the most recently updated: the other 3 are counted but not listed.',
+    },
+  ]);
 });
 
 // --- the morning summary agrees with the Team board ---

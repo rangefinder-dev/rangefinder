@@ -3,10 +3,18 @@ import { isReleased, STAGES, type Stage, stageIndex } from './stage.js';
 
 /**
  * Whether a defect at this stage is on the Team board, backlog included. Past ready for release it
- * is the release owner's, and on no board.
+ * is the release owner's, and on the Release board.
  */
 export const defectOnTeamBoard = (stage: Stage): boolean =>
   stageIndex(stage) <= stageIndex('ready-for-release');
+
+/**
+ * Whether a defect at this stage is on the Release board. At ready for release it is on both
+ * boards, as a slice there is. A released defect is on neither: there is no Released column for
+ * defects.
+ */
+export const defectOnReleaseBoard = (stage: Stage): boolean =>
+  stage === 'ready-for-release' || stage === 'in-release-testing';
 
 /** Every defect at one stage of the Team board, whether or not a list names each of them. */
 export interface DefectStageCount {
@@ -22,7 +30,7 @@ export interface DefectStageCount {
 export interface DefectTally {
   /** In board order; only stages of the Team board that hold a defect. */
   byStage: DefectStageCount[];
-  /** Past ready for release and not yet released: on no board, with the release owner. */
+  /** Past ready for release and not yet released: on the Release board, with the release owner. */
   pastBoard: number;
 }
 

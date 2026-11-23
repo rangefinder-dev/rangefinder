@@ -64,7 +64,7 @@ export interface DefectCounts {
   urgent: number;
   /** How many the list names: fewer than `onBoard` when the list was cut. */
   listed: number;
-  /** Past ready for release and not released: on no board. */
+  /** Past ready for release and not released: on the Release board. */
   pastBoard: number;
 }
 
@@ -512,7 +512,7 @@ async function checkDefects(
         `${team === null ? '' : `, for the default team "${team}" (its own and those with no team)`}` +
         `: ${counts.urgent === 0 ? 'none' : counts.urgent} urgent.` +
         `${counts.listed < counts.onBoard ? ` ${counts.listed} of them are listed.` : ''}` +
-        `${counts.pastBoard > 0 ? ` ${counts.pastBoard} ${counts.pastBoard === 1 ? 'is' : 'are'} past ready for release, which no board shows.` : ''}`,
+        `${counts.pastBoard > 0 ? ` ${counts.pastBoard} ${counts.pastBoard === 1 ? 'is' : 'are'} past ready for release, on the Release board.` : ''}`,
     );
     return { problems: list.problems, failures: [], counts };
   } catch (error) {

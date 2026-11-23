@@ -46,8 +46,8 @@ export const TrackerProblemSchema = z.object({
    * list narrowed to a board's sprints: no sprint to go by, or sprints left out that might belong.
    * `sprint_scope_cut` is about the same list when the board has more sprints than are read. `rank_unavailable` hides
    * nothing: the tracker's order of priority could not be read, so the slices carry no rank.
-   * `too_many_defects` is about the defects on the Team board only: some were left out. So is
-   * `defects_unavailable`: they could not be read, and the board is shown without them.
+   * `too_many_defects` is about the defects on the Team and Release boards only: some were left
+   * out. So is `defects_unavailable`: they could not be read, and the board is shown without them.
    */
   code: z.enum([
     'unmapped_status',
@@ -297,7 +297,7 @@ export const BoardColumnsResponseSchema = z.object({
    * past ready for release, and none from a tracker that reads no defects.
    */
   defects: z.array(BoardDefectSchema).max(MAX_BOARD_DEFECTS).default([]),
-  /** Defects past ready for release and not yet released: on no board, and so said in words. */
+  /** Defects past ready for release and not yet released: on the Release board, and said here in words. */
   defectsPastBoard: z.number().int().min(0).default(0),
   /**
    * False when the tracker has no way to say which team owns a defect. A defect with no team is
@@ -416,6 +416,21 @@ export const ReleaseSliceSchema = z.object({
 });
 export type ReleaseSlice = z.infer<typeof ReleaseSliceSchema>;
 
+/** The most defects one release answer lists; the rest are counted, and the answer says so. */
+export const MAX_RELEASE_DEFECTS = 200;
+
+/**
+ * A defect as a card on the Release board: the Team board's card with when it was last updated in
+ * place of how long it has gone without a change, since nothing here is called stale.
+ */
+export const ReleaseDefectSchema = BoardDefectSchema.omit({ staleDays: true }).extend({
+  /** The two columns that hold defects. A released defect is not shown: there is no Released column for defects. */
+  stage: z.enum(['ready-for-release', 'in-release-testing']),
+  /** When the tracker last recorded a change. Null when it does not say. */
+  updatedAt: z.iso.datetime().nullable(),
+});
+export type ReleaseDefect = z.infer<typeof ReleaseDefectSchema>;
+
 /**
  * The release board: what is ready for release, what is in release testing, and what was released
  * lately. Nothing here releases anything.
@@ -426,6 +441,23 @@ export const ReleaseResponseSchema = z.object({
    * plans are read in. Then the released, most recently updated first.
    */
   slices: z.array(ReleaseSliceSchema).max(MAX_RELEASE_SLICES),
+  /**
+   * The defects ready for release and in release testing: urgent first, then the most recently
+   * updated, then by key. None that is released, and none from a tracker that reads no defects.
+   */
+  defects: z.array(ReleaseDefectSchema).max(MAX_RELEASE_DEFECTS).default([]),
+  /** Every defect at each of the two stages, listed or not: never fewer than `defects` holds there. */
+  defectCounts: z
+    .object({
+      readyForRelease: z.number().int().min(0),
+      inReleaseTesting: z.number().int().min(0),
+    })
+    .default({ readyForRelease: 0, inReleaseTesting: 0 }),
+  /**
+   * False when the tracker has no way to say which team owns a defect. A defect with no team is
+   * then nothing to remark on: nobody could have routed it.
+   */
+  teamsKnown: z.boolean().default(true),
   released: z.object({
     /** `board.releasedWithinDays`: how far back a released slice is still listed. */
     withinDays: z.number().int().min(1).max(90),

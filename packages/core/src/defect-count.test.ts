@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { BoardColumnSchema, BoardColumnsResponseSchema, TrackerProblemSchema } from './contract.js';
-import { countAgainstLimits, defectOnTeamBoard, tallyDefects } from './defect-count.js';
+import {
+  BoardColumnSchema,
+  BoardColumnsResponseSchema,
+  ReleaseDefectSchema,
+  ReleaseResponseSchema,
+  TrackerProblemSchema,
+} from './contract.js';
+import { countAgainstLimits, defectOnReleaseBoard, defectOnTeamBoard, tallyDefects } from './defect-count.js';
 import type { Stage } from './stage.js';
 
 const defect = (stage: Stage, urgent = false, owningTeam: string | null = 'claims') => ({
@@ -19,6 +25,16 @@ describe('which defects a board holds', () => {
     // A defect at one of the stages before ready is in the board's Backlog column.
     expect(defectOnTeamBoard('proposed')).toBe(true);
     expect(defectOnTeamBoard('committed')).toBe(true);
+  });
+
+  it('puts a defect on the Release board at ready for release and in release testing, and nowhere else', () => {
+    expect(defectOnReleaseBoard('in-testing')).toBe(false);
+    // Ready for release is on both boards, as a slice there is.
+    expect(defectOnReleaseBoard('ready-for-release')).toBe(true);
+    expect(defectOnReleaseBoard('in-release-testing')).toBe(true);
+    // There is no Released column for defects.
+    expect(defectOnReleaseBoard('released')).toBe(false);
+    expect(defectOnReleaseBoard('closed')).toBe(false);
   });
 
   it('tallies them by stage, with how many are urgent and how many have no team, and counts those past the board apart', () => {
@@ -109,5 +125,37 @@ describe('the board answer', () => {
     expect(
       TrackerProblemSchema.safeParse({ code: 'too_many_defects', message: 'x', cut: 'other' }).success,
     ).toBe(false);
+  });
+
+  it('reads a release answer from before it carried defects: none, none uncounted, and teams known', () => {
+    const release = ReleaseResponseSchema.parse({
+      slices: [],
+      released: { withinDays: 14, notListed: 0 },
+      comingNext: { inTesting: 0 },
+      plans: { read: false, notRead: 0 },
+      problems: [],
+    });
+    expect(release.defects).toEqual([]);
+    expect(release.defectCounts).toEqual({ readyForRelease: 0, inReleaseTesting: 0 });
+    expect(release.teamsKnown).toBe(true);
+  });
+
+  it('holds a defect on the Release board at its two stages only', () => {
+    const card = {
+      key: 'CLAIM-72',
+      title: 'Broken',
+      stage: 'in-release-testing',
+      url: null,
+      priority: 'High',
+      urgent: true,
+      owningTeam: null,
+      featureKey: null,
+      blockers: [],
+      blockerCount: 0,
+      updatedAt: '2026-11-22T00:00:00.000Z',
+    };
+    expect(ReleaseDefectSchema.parse(card)).toEqual(card);
+    expect(ReleaseDefectSchema.safeParse({ ...card, stage: 'released' }).success).toBe(false);
+    expect(ReleaseDefectSchema.safeParse({ ...card, stage: 'in-build' }).success).toBe(false);
   });
 });

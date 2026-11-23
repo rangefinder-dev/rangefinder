@@ -66,6 +66,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const RELEASED_CLOCK_MARGIN_MS = DAY_MS;
 /** The most defects one list holds: the urgent ones are kept first, then the most recently updated. */
 const MAX_DEFECTS = 200;
+/** The most defects past ready for release one list holds beside those: they have room of their own. */
+const MAX_DEFECTS_PAST = 100;
 /** How many defects one list looks through for them: a team's may be few among many. */
 const MAX_DEFECT_SCAN = 2000;
 const PARENTS_PER_QUERY = 100;
@@ -430,10 +432,11 @@ export class JiraTracker implements Tracker {
    * those with no team, which need routing.
    *
    * Looked through from the highest issue number down, which no edit can disturb. A defect past
-   * ready for release is on no board, so it is counted and never listed, and takes no room from one
-   * that is shown. Where there are more than the list holds, the urgent ones are kept first and then
-   * the most recently updated, and the tally still counts every one. A search that the scan limit
-   * or the time allowed ends keeps what it had read, and says the list is partial.
+   * ready for release is on the Release board and not the Team board: it is listed in room of its
+   * own, so it takes none from a defect the Team board shows, and is counted apart. Where there are
+   * more of either than the list holds, the urgent ones are kept first and then the most recently
+   * updated, and the tally still counts every one. A search that the scan limit or the time allowed
+   * ends keeps what it had read, and says the list is partial.
    *
    * A defect raised as a sub-task of a story is not of this type's standing: it stays a task of
    * that story, where it is today.
@@ -456,6 +459,8 @@ export class JiraTracker implements Tracker {
     if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
 
     const found: Defect[] = [];
+    /** Those past ready for release: the Release board's alone. */
+    const past: Defect[] = [];
     const updated = new Map<string, number>();
     const seen = new Set<string>();
     const hidden = new Counter();
@@ -497,14 +502,12 @@ export class JiraTracker implements Tracker {
             hidden.add(statusName(issue));
             return true;
           }
-          // Before any cut: what no board shows must not use up the room of what one does.
-          if (!defectOnTeamBoard(stage)) {
-            pastBoard += 1;
-            return true;
-          }
           const defect = this.#toDefect(issue);
+          // Kept apart before any cut: what only the Release board shows must not use up the room
+          // of what the Team board does.
+          if (!defectOnTeamBoard(stage)) pastBoard += 1;
           if (defect) {
-            found.push(defect);
+            (defectOnTeamBoard(stage) ? found : past).push(defect);
             updated.set(defect.key, updatedMs(issue));
           }
           return true;
@@ -521,12 +524,13 @@ export class JiraTracker implements Tracker {
     const tally = { byStage: tallyDefects(found).byStage, pastBoard };
     const at = (defect: Defect): number => updated.get(defect.key) ?? 0;
     const urgentInAll = found.filter((defect) => defect.urgent).length;
-    const defects =
-      found.length <= MAX_DEFECTS
-        ? found
-        : [...found]
+    const kept = (all: Defect[], max: number): Defect[] =>
+      all.length <= max
+        ? all
+        : [...all]
             .sort((a, b) => Number(b.urgent) - Number(a.urgent) || at(b) - at(a) || compareKeys(a.key, b.key))
-            .slice(0, MAX_DEFECTS);
+            .slice(0, max);
+    const defects = [...kept(found, MAX_DEFECTS), ...kept(past, MAX_DEFECTS_PAST)];
     defects.sort((a, b) => compareKeys(a.key, b.key));
     const problems: TrackerProblem[] = [...hidden].map(([status, count]) =>
       unmapped(count, 'defect', status),
@@ -545,6 +549,15 @@ export class JiraTracker implements Tracker {
         cut: 'listed',
         count: cut,
         message: cutMessage(found.length, urgentInAll),
+      });
+    }
+    if (past.length > MAX_DEFECTS_PAST) {
+      const cut = past.length - MAX_DEFECTS_PAST;
+      problems.push({
+        code: 'too_many_defects',
+        cut: 'listed',
+        count: cut,
+        message: `Only ${MAX_DEFECTS_PAST} of the ${past.length} defects in release testing are listed, urgent ones first and then the most recently updated. The ${cut} not listed ${cut === 1 ? 'is' : 'are'} still counted.`,
       });
     }
     if (beyond) {

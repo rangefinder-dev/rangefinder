@@ -1,8 +1,11 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  type BoardDefect,
   type Defect,
   type DefectStageCount,
+  defectOnReleaseBoard,
   defectOnTeamBoard,
+  MAX_CARD_BLOCKERS,
   STAGES,
   type Stage,
   type TrackerProblem,
@@ -10,16 +13,24 @@ import {
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 
-/** The defects of one team's board, or of every team's: what the Team board and its summary both start from. */
+/**
+ * The defects of one team's boards, or of every team's: what the Team board, its summary and the
+ * Release board all start from.
+ */
 export interface BoardDefects {
   /** Whether the tracker reads defects at all. */
   read: boolean;
-  /** Every defect the tracker listed that is on the board, backlog included. */
+  /** Every defect the tracker listed that is on the Team board, backlog included. */
   listed: Defect[];
-  /** Every defect on the board by stage, listed or not: what a count is made from. */
+  /** Every defect on the Team board by stage, listed or not: what a count is made from. */
   byStage: DefectStageCount[];
-  /** Past ready for release and not released: on no board, so said in words. */
+  /** Past ready for release and not released: the Release board's alone, and said in words on the Team board. */
   pastBoard: number;
+  /**
+   * Every defect the tracker listed that is on the Release board: ready for release, which the Team
+   * board holds too, and in release testing. None that is released.
+   */
+  forRelease: Defect[];
   /** False when the tracker cannot say who owns a defect. */
   teamsKnown: boolean;
   problems: TrackerProblem[];
@@ -34,12 +45,46 @@ const NONE: Omit<BoardDefects, 'problems' | 'read'> = {
   listed: [],
   byStage: [],
   pastBoard: 0,
+  forRelease: [],
   teamsKnown: true,
 };
 
+/** Urgent first, so that a cut never loses what is to be fixed first; then the latest touched, then by key. */
+export function urgentFirst(defects: readonly Defect[]): Defect[] {
+  const updatedMs = (defect: Defect): number => {
+    const at = defect.updatedAt === null ? Number.NaN : Date.parse(defect.updatedAt);
+    return Number.isNaN(at) ? 0 : at;
+  };
+  return [...defects].sort(
+    (a, b) =>
+      Number(b.urgent) - Number(a.urgent) ||
+      updatedMs(b) - updatedMs(a) ||
+      a.key.localeCompare(b.key, 'en', { numeric: true }),
+  );
+}
+
+/** What a defect's card says on any board: a few of its blockers listed, and all of them counted. */
+export function defectCard(defect: Defect): Omit<BoardDefect, 'staleDays'> {
+  const blockers = defect.blockers ?? [];
+  return {
+    key: defect.key,
+    title: defect.title,
+    stage: defect.stage,
+    url: defect.url,
+    priority: defect.priority,
+    urgent: defect.urgent,
+    owningTeam: defect.owningTeam,
+    featureKey: defect.featureKey,
+    blockers: blockers
+      .slice(0, MAX_CARD_BLOCKERS)
+      .map((blocker) => ({ on: defect.key, key: blocker.key, title: blocker.title })),
+    blockerCount: blockers.length,
+  };
+}
+
 /**
- * The defects for the Team board and for the morning summary of it: none from a tracker that reads
- * none. Their failing to be read costs the board its defects and nothing else, and the board says
+ * The one reading of defects, for the Team board, the morning summary of it and the Release board:
+ * none from a tracker that reads none. Their failing to be read costs the board its defects and nothing else, and the board says
  * so: a board that silently showed no defects would be the vanishing the rows are there to prevent.
  *
  * Why they could not be read is the tracker's own text, some of it Jira's. It goes to the log, for
@@ -73,6 +118,7 @@ export async function readBoardDefects(
       listed,
       byStage: STAGES.flatMap((stage) => counts.get(stage) ?? []),
       pastBoard: Math.max(list.tally?.pastBoard ?? 0, own.pastBoard),
+      forRelease: list.defects.filter((defect) => defectOnReleaseBoard(defect.stage)),
       teamsKnown: list.teamsKnown ?? true,
       problems: list.problems,
     };

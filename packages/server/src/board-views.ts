@@ -7,7 +7,6 @@ import {
   type BoardDefect,
   type BoardTask,
   countAgainstLimits,
-  type Defect,
   isNotStarted,
   isReleased,
   isTeamDone,
@@ -22,7 +21,7 @@ import {
   stageIndex,
   type Task,
 } from '@rangefinder-dev/core';
-import { type ReadDefectsOptions, readBoardDefects } from './defects.js';
+import { defectCard, type ReadDefectsOptions, readBoardDefects, urgentFirst } from './defects.js';
 import { compareSliceKeys, type FlightData, readFlight, uniqueProblems } from './slices.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -102,11 +101,6 @@ export function staleDays(
 export const featureOf = (slice: Slice, flight: FlightData) =>
   (slice.featureKey && flight.featureByKey.get(slice.featureKey)) || null;
 
-const updatedMs = (defect: Defect): number => {
-  const at = defect.updatedAt === null ? Number.NaN : Date.parse(defect.updatedAt);
-  return Number.isNaN(at) ? 0 : at;
-};
-
 /**
  * The board to look across, for one team or for all when `team` is null. Read-only: it shows where
  * the work is and what is in its way, and moves nothing. As large as the tracker's own limits allow.
@@ -171,29 +165,11 @@ export async function buildBoardColumns(
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));
 
-  // Urgent first, so that a cut never loses what is to be fixed first; then the latest touched.
-  const ordered = [...read.listed].sort(
-    (a, b) =>
-      Number(b.urgent) - Number(a.urgent) || updatedMs(b) - updatedMs(a) || compareSliceKeys(a.key, b.key),
-  );
-  const defects: BoardDefect[] = ordered.slice(0, MAX_BOARD_DEFECTS).map((defect) => {
-    const blockers = defect.blockers ?? [];
-    return {
-      key: defect.key,
-      title: defect.title,
-      stage: defect.stage,
-      url: defect.url,
-      priority: defect.priority,
-      urgent: defect.urgent,
-      owningTeam: defect.owningTeam,
-      featureKey: defect.featureKey,
-      blockers: blockers
-        .slice(0, MAX_CARD_BLOCKERS)
-        .map((blocker) => ({ on: defect.key, key: blocker.key, title: blocker.title })),
-      blockerCount: blockers.length,
-      staleDays: staleDays(defect, now.getTime(), staleAfterDays),
-    };
-  });
+  const ordered = urgentFirst(read.listed);
+  const defects: BoardDefect[] = ordered.slice(0, MAX_BOARD_DEFECTS).map((defect) => ({
+    ...defectCard(defect),
+    staleDays: staleDays(defect, now.getTime(), staleAfterDays),
+  }));
 
   const problems = uniqueProblems([...flight.problems, ...read.problems]);
   if (ordered.length > defects.length) {
