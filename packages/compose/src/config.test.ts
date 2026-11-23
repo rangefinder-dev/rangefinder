@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import { parse as parseYaml } from 'yaml';
+import { assertSafeToServe } from './compose.js';
 import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
@@ -258,4 +259,9 @@ test('the example plan-draft config in the repo is valid, and its agent can expl
   expect(Object.keys(c.plan.draft?.checkouts ?? {}).length).toBeGreaterThanOrEqual(2);
   // Placeholders, never somebody's real folders.
   expect(Object.values(c.plan.draft?.checkouts ?? {}).every((p) => p.startsWith('/path/to/'))).toBe(true);
+  // It is a config that serve will start, and so is the trial its comments describe: the sample
+  // data in place of Jira, not demo.
+  expect(() => assertSafeToServe(c)).not.toThrow();
+  expect(() => assertSafeToServe({ ...c, tracker: { kind: 'memory' } })).not.toThrow();
+  expect(() => assertSafeToServe({ ...c, tracker: { kind: 'memory' }, demo: true })).toThrow(/plan\.draft/);
 });

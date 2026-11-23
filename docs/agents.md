@@ -169,25 +169,32 @@ Not built: the native APIs of Amazon Bedrock and Google Vertex AI, which need ea
 
 ## Reading repos: the explore capability
 
-Drafting a plan ([plan-check.md](plan-check.md)) needs more than answering a prompt: the agent has to read checked-out repos. That is a separate, optional capability, and it is read-only by contract. An agent that cannot be shown to read and do nothing else does not have it, and drafting then says so instead of falling back to something weaker.
+Drafting a plan ([plan-check.md](plan-check.md)) needs more than answering a prompt: the agent has to read checked-out repos. That is a separate, optional capability, and it is read-only by contract: an agent with no command meant to read and do nothing else does not have it, and drafting then says so instead of falling back to something weaker. The contract is somebody's word, not a proof. For the preset it is this project's, as far as the table and [plan-check.md](plan-check.md) say and no further; for a command written out it is the word of whoever wrote the config.
 
 | Agent                  | Can it read repos?         | Why                                                                                                                              |
 | :--------------------- | :------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
-| `claude-code` preset   | Yes                        | Run with three built-in tools that only read. The command is below.                                                              |
+| `claude-code` preset   | Yes                        | Run with three built-in tools that only read. Not proven to read only what it is given. The command is below.                    |
 | `command`, written out | Only with `exploreCommand` | Rangefinder cannot tell what a command it has never seen can do. Writing an `exploreCommand` is you vouching that it only reads. |
 | `antigravity` preset   | No                         | Nobody on this project has verified a mode of that harness that can read a checkout and change nothing.                          |
 | `api`                  | No                         | A model API is sent a prompt and sends text back. It has no way to read a checkout.                                              |
 | `none`                 | No                         | There is no agent.                                                                                                               |
 
-**`claude-code`.** The command, where `<dir 2>` onwards are the directories after the first:
+**`claude-code`.** The command, with one `--add-dir` for every checkout:
 
 ```
-claude -p --output-format json --tools "Read Grep Glob" --no-session-persistence --disable-slash-commands --strict-mcp-config --permission-mode plan --permission-prompts none --safe-mode --add-dir <dir 2> --add-dir <dir 3>
+claude -p --output-format json --tools "Read Grep Glob" --no-session-persistence --disable-slash-commands --strict-mcp-config --permission-mode plan --permission-prompts none --safe-mode --add-dir <dir 1> --add-dir <dir 2>
 ```
 
-It is run with the first directory as its working directory and the prompt on standard input. `--model <model>` follows `claude` when a model is configured. It is the plain preset's command with one difference: `--tools "Read Grep Glob"` in place of `--tools ""`, so the model has three tools, each of which only reads. There is no Bash, Edit, Write or web tool for it to call. Everything else is as for any agent run: no shell, the same short list of environment variables, the same limit on output, a harness's own error envelope read as a failure, secrets taken out of anything passed on, and the agent and everything it started stopped at the time limit (here `plan.draft.timeoutSeconds`, not `agent.timeoutMs`).
+It is run in a private, empty temporary directory, which is removed afterwards, with the prompt on standard input. `--model <model>` follows `claude` when a model is configured. It is the plain preset's command with one difference: `--tools "Read Grep Glob"` in place of `--tools ""`, so the model is given three tools, each of which only reads. There is no Bash, Edit, Write or web tool for it to call. Everything else is as for any agent run: no shell, the same short list of environment variables, the same limit on output, a harness's own error envelope read as a failure, secrets taken out of anything passed on, and the time limit from `plan.draft.timeoutSeconds`. If the request that asked for the draft is withdrawn, the agent and everything it started are stopped.
 
-Where the flags come from: `--tools` and the rest of the seal were read from `claude --help` of Claude Code 2.1.330, as for the plain preset. That `--tools` takes a list of built-in tool names, and that `--add-dir` adds a working directory, are as the Claude Code CLI reference gives them; which version of the reference was not recorded. **This command has not been run by this project**, against any version.
+Why it never starts inside a checkout: a harness takes settings, hooks, instructions and MCP servers from the directory it starts in, and a checkout holds whatever was last pulled. The Claude Code CLI reference says `--add-dir` grants file access to a directory and that most `.claude/` configuration is not discovered from directories added that way. That is the reason every checkout is passed by flag and none is the working directory. **Read from the online CLI reference, 2026-11-24, not run.**
+
+What is known, and what is not:
+
+- Known from the reference: `--tools` restricts which built-in tools exist, and the reference shows the space-separated form (`--tools "Bash Read"`); `--add-dir` grants file access.
+- The rest of the seal was read from `claude --help` of Claude Code 2.1.330, as for the plain preset.
+- **Not proven: that Claude Code confines Read, Grep and Glob to the directories it is given.** A draft can therefore contain anything the person running Rangefinder can read. Read a draft before keeping it.
+- **This command has not been run by this project**, against any version. [plan-check.md](plan-check.md), "Prove it before you trust it", has the steps for a person to run once by hand.
 
 **A harness written out.** Add `exploreCommand` beside `command`:
 
@@ -204,17 +211,17 @@ agent:
     - "--dir={dirs}"
 ```
 
-- It is run with the first directory as its working directory.
+- It is run in a private, empty temporary directory, never in a checkout, and that directory is removed afterwards. The checkouts reach it only where `{dirs}` puts them.
 - Every entry that holds `{dirs}` is repeated once for each directory: `"{dirs}"` gives each directory as an argument of its own, `"--dir={dirs}"` a flag for each. At least one entry must hold it.
 - The prompt always arrives on standard input. `{prompt}`, `{promptFile}` and `{workDir}` are refused here.
 - It is only used with `command`, never with a preset.
-- Use the harness's own flags for read-only and no tools that write or run. Rangefinder adds no sandbox of its own: what keeps a draft from changing your checkout is this command, so read your harness's help before writing it.
+- Use the harness's own flags for read-only and no tools that write or run. Rangefinder adds no sandbox of its own and cannot check what your command can do: **you vouch that it only reads**, and the slice's page and `rangefinder check` say exactly that, not "read-only". Read your harness's help before writing it, and find out whether it loads configuration from the directories it is given.
 
 ## Run it read-only
 
 The checks only need the agent to read a prompt and answer. Give it no more than that:
 
-- With a preset, this is done for you: under `claude-code` the model has no tools (three that only read, when it is drafting a plan from your checkouts), `antigravity` runs sandboxed, in an empty working directory of its own (its plan mode has no effect when slash commands are off, so it is not asked for).
+- With a preset, this is done for you: under `claude-code` the model has no tools (three that only read, when it is drafting a plan from your checkouts, started outside them), `antigravity` runs sandboxed, in an empty working directory of its own (its plan mode has no effect when slash commands are off, so it is not asked for).
 - With `command`, use the harness's own flags for read-only, no tools and no saved session. Never use a flag that skips its permission checks.
 - With `api`, there is nothing to restrict: the model can only write text back.
 - Name in `env` only the variables the harness needs. It gets no others.
@@ -231,7 +238,7 @@ Text from tickets, plans and diffs is fenced before it reaches the model, and wh
 | `antigravity` preset          | Flags as `agy --help` lists them, `--model` included. Run once from Rangefinder: it started and reached the model platform, which refused the model asked for; **no answer has come back yet.** The variable names in the examples are a guess at what your model platform needs.                                                                                                                                                                                                                                                     |
 | `api`, `anthropic`            | Built from the API's documentation and tested against a stand-in. **No real request has been made.**                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `api`, `openai-compatible`    | The same: from documentation, against a stand-in, **no real request**. Some newer models are documented as wanting `max_completion_tokens` in place of `max_tokens`: `tokenLimitField` chooses, and nothing has shown which real servers need which. The stop reasons and error kinds the adapter knows are likewise from documentation.                                                                                                                                                                                              |
-| Reading repos to draft a plan | The `claude-code` command for it and a written-out `exploreCommand` are tested against stand-in programs. **No real harness has been run to read a repo**, and the claude-code flags for it have not been run at all.                                                                                                                                                                                                                                                                                                                 |
+| Reading repos to draft a plan | The `claude-code` command for it and a written-out `exploreCommand` are tested against stand-in programs. **No real harness has been run to read a repo**, and the claude-code flags for it have not been run at all. Whether Claude Code keeps its reading to the directories it is given is not known.                                                                                                                                                                                                                              |
 | The quality of real findings  | Unknown until the first trial run. The model half is tested with stand-in answers.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 In each case the first real run is the test, and `rangefinder check --agent` is the cheapest way to make it.

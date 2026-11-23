@@ -67,7 +67,8 @@ agent:
 #     - "{promptFile}"
 #   # Optional: how to run it to READ checked-out repos, for drafting a plan (docs/plan-check.md).
 #   # Each entry holding {dirs} is repeated once per directory; the prompt arrives on standard
-#   # input. Writing this is you vouching that the command can only read.
+#   # input, and it is run in an empty directory, never in a checkout. Writing this is you
+#   # vouching that the command can only read: Rangefinder cannot check it.
 #   # exploreCommand:
 #   #   - your-agent
 #   #   - --its-read-only-flag

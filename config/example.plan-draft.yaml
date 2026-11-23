@@ -1,10 +1,21 @@
 # Drafting a plan from a slice's page, on your own machine. As example.jira.yaml, plus the plan
 # module, an agent that can read repos, and where those repos are checked out.
 #
-# Run this on your own machine only (`rangefinder serve`, bound to 127.0.0.1): pressing "Draft a
-# plan" starts the agent here, as you, reading the checkouts below and nothing else, read-only.
+# Run this on your own machine only. `rangefinder serve` refuses to start with plan.draft unless
+# identity is local, server.host is a loopback address and demo is off.
+#
+# Pressing "Draft a plan" starts the agent here, as you. With the claude-code preset it is given
+# three read-only tools and the checkouts below. Whether it keeps its reading to them is not
+# proven, so a draft can hold anything you can read: read a draft before you keep it.
 # The draft lands in the plan box as text. It is never kept, checked or approved by itself.
-# docs/plan-check.md describes it; the paths below are placeholders.
+# docs/plan-check.md describes it ("Prove it before you trust it" is worth ten minutes); the
+# paths below are placeholders.
+#
+# To try it with the sample data in place of Jira, replace the whole tracker section with
+#   tracker:
+#     kind: memory
+# and name the checkouts insurer/claims-service, insurer/ios-app and insurer/android-app.
+# The demo config itself cannot be used: demo and drafting do not start together.
 
 server:
   host: 127.0.0.1
@@ -29,8 +40,8 @@ tracker:
     In Dev: in-build
     Done: released
   repoLabelPrefix: "repo:"
-  # Needed to keep and approve a plan from the page. Drafting itself writes one line to the
-  # slice's gate log and nothing else.
+  # Needed to keep and approve a plan from the page. Drafting and checking work without it;
+  # with it, drafting writes one line to the slice's gate log and nothing else.
   writes:
     enabled: true
 identity:
@@ -48,8 +59,10 @@ agent:
 plan:
   draft:
     # The repo's name, exactly as tasks name it, to where it is checked out on this machine.
+    # These absolute paths are part of the prompt, so the model provider sees them.
     checkouts:
       your-org/claims-service: /path/to/claims-service
       your-org/ios-app: /path/to/ios-app
-    # How long one draft may take: 30 to 1800. The default is 300.
+    # How long one draft may take: 30 to 1800. The default is 300. A browser may drop a response
+    # held longer than about five minutes: above 300, draft long ones with `rangefinder plan draft`.
     timeoutSeconds: 300
