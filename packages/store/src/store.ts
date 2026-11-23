@@ -94,10 +94,13 @@ export type StoreErrorReason =
   | 'newer'
   /** The master key is not the one the store was made with. */
   | 'wrong-key'
-  /** A write was asked of a store opened for reading. */
+  /** The file cannot be written to, or a write was asked of a store opened for reading. */
   | 'read-only'
   /** Another process held the store for too long. */
   | 'busy';
+
+/** How many rows of history are kept: the newest. Older ones go as new ones are added. */
+export const MAX_AUDIT_KEPT = 5000;
 
 /** The store as a whole cannot be used. The message is one plain line and holds no secret. */
 export class StoreError extends Error {
@@ -145,8 +148,13 @@ export class VaultError extends Error {
   }
 }
 
-/** The shape every secret's name has: that of an environment variable's name. */
-export const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/**
+ * The shape every secret's name has: upper-case letters, digits and underscores, starting with a
+ * letter. Narrower than an environment variable's name on purpose: a name is listed to everyone
+ * who can see settings and kept in the history for good, and a value pasted into the wrong box
+ * almost never looks like this.
+ */
+export const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,99}$/;
 export const MAX_SECRET_NAME_CHARS = 100;
 export const MAX_SECRET_VALUE_BYTES = 8192;
 export const MAX_SECRETS = 200;

@@ -1,11 +1,26 @@
-import { chmodSync, mkdtempSync, readFileSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { z } from 'zod';
 import { newKey, readKey } from './seal.js';
 import { openMemoryStore, openStore, STORE_SCHEMA_VERSION } from './sqlite-store.js';
-import { type Actor, SettingRejectedError, type Store, StoreError, VaultError } from './store.js';
+import {
+  type Actor,
+  MAX_AUDIT_KEPT,
+  SettingRejectedError,
+  type Store,
+  StoreError,
+  VaultError,
+} from './store.js';
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
@@ -95,6 +110,9 @@ test('a value the schema refuses is not kept, and the refusal says where and why
   expect(caught).toBeInstanceOf(SettingRejectedError);
   expect(caught?.code).toBe('invalid');
   expect(caught?.issues.map((issue) => issue.path)).toEqual(expect.arrayContaining(['a', '']));
+  // A field that is not part of the setting is said to be there, and not named: its name is the sender's text.
+  expect(JSON.stringify(caught?.issues)).toMatch(/a field that is not part of this setting/);
+  expect(JSON.stringify(caught?.issues)).not.toContain('extra');
   expect(store.settings.all().overrides).toEqual([]);
   expect(store.audit.list()).toEqual([]);
 });
@@ -239,7 +257,22 @@ test('the file on disk holds no secret in the clear', () => {
 
 test('a secret name must look like the name of an environment variable', () => {
   const store = memory();
-  for (const name of ['', '1ABC', 'has space', 'a-b', 'a.b', '__proto__x y', 'é', 'A'.repeat(101), MARKER]) {
+  for (const name of [
+    '',
+    '1ABC',
+    'has space',
+    'A-B',
+    'A.B',
+    'é',
+    'A'.repeat(101),
+    MARKER,
+    // Upper case only: a name is shown to everyone and kept for good, so it is plainly a name.
+    'lower_case',
+    'Mixed_Case',
+    '_LEADING',
+    '__proto__',
+    'constructor',
+  ]) {
     let message = '';
     try {
       store.vault.set(name, 'v', ada);
@@ -251,8 +284,9 @@ test('a secret name must look like the name of an environment variable', () => {
     // A secret pasted where the name goes is refused without being repeated.
     if (name.length > 3) expect(message).not.toContain(name);
   }
-  expect(store.vault.set('__proto__', 'v', ada)).toBe('set');
-  expect(store.vault.list().map((secret) => secret.name)).toEqual(['__proto__']);
+  expect(store.vault.set('A', 'v', ada)).toBe('set');
+  expect(store.vault.set(`A${'9_'.repeat(49)}Z`, 'v', ada)).toBe('set');
+  expect(store.vault.list()).toHaveLength(2);
 });
 
 test('a secret value is bounded, and a refusal never repeats it', () => {
@@ -428,4 +462,227 @@ test('the history cannot be rewritten, even by something with the file open', ()
   raw.close();
   expect(store.audit.list()).toMatchObject([{ by: ada }]);
   store.close();
+});
+
+// --- after review ---
+
+function failure(work: () => unknown): StoreError {
+  try {
+    work();
+  } catch (error) {
+    if (error instanceof StoreError) return error;
+    throw error;
+  }
+  throw new Error('nothing was refused');
+}
+
+test('a store that cannot be written to is refused when it is opened, in words of its own', () => {
+  const path = tmpPath();
+  const k = key();
+  openStore({ path, key: k, schemas: schemas() }).close();
+  // What a file on a read-only volume looks like to SQLite: it opens, and the first write is refused.
+  const refused = failure(() =>
+    openStore({
+      path,
+      key: k,
+      schemas: schemas(),
+      open: (location) => new DatabaseSync(location, { readOnly: true }),
+    }),
+  );
+  expect(refused.reason).toBe('read-only');
+  expect(refused.message).toMatch(/cannot be written to/);
+  expect(refused.message).not.toContain(k.toString('base64'));
+});
+
+test('a file Rangefinder is not permitted to open says so', () => {
+  const path = tmpPath();
+  openStore({ path, key: key(), schemas: schemas() }).close();
+  const denied = Object.assign(new Error('unable to open database file'), { errcode: 14 });
+  const refused = failure(() =>
+    openStore({
+      path,
+      key: key(),
+      schemas: schemas(),
+      open: () => {
+        throw denied;
+      },
+    }),
+  );
+  expect(refused.reason).toBe('unreadable');
+  expect(refused.message).toMatch(/not permitted|permission/i);
+  expect(refused.message).not.toMatch(/unable to open database file/);
+});
+
+test.skipIf(process.getuid?.() === 0)('a real file without permission says so', () => {
+  const path = tmpPath();
+  openStore({ path, key: key(), schemas: schemas() }).close();
+  chmodSync(path, 0o000);
+  const refused = failure(() => openStore({ path, key: key(), schemas: schemas(), readOnly: true }));
+  expect(refused.message).toMatch(/not permitted|permission/i);
+  chmodSync(path, 0o600);
+});
+
+test('a store with a table missing says that tables are missing, and which', () => {
+  const path = tmpPath();
+  const k = key();
+  openStore({ path, key: k, schemas: schemas() }).close();
+  const raw = new DatabaseSync(path);
+  raw.exec('DROP TABLE secrets');
+  raw.close();
+  const refused = failure(() => openStore({ path, key: k, schemas: schemas() }));
+  expect(refused.reason).toBe('damaged');
+  expect(refused.message).toMatch(/missing.*secrets/);
+
+  const none = tmpPath();
+  openStore({ path: none, key: k, schemas: schemas() }).close();
+  const gone = new DatabaseSync(none);
+  gone.exec('DROP TABLE migrations');
+  gone.close();
+  expect(failure(() => openStore({ path: none, key: k, schemas: schemas() })).message).toMatch(
+    /missing.*migrations/,
+  );
+});
+
+test('a store whose version makes no sense says so, apart from one that is merely newer', () => {
+  for (const version of [-3, 0]) {
+    const path = tmpPath();
+    const k = key();
+    openStore({ path, key: k, schemas: schemas() }).close();
+    const raw = new DatabaseSync(path);
+    raw.exec('DELETE FROM migrations');
+    if (version !== 0)
+      raw.prepare('INSERT INTO migrations (version, applied_at) VALUES (?, ?)').run(version, 'x');
+    raw.close();
+    const refused = failure(() => openStore({ path, key: k, schemas: schemas() }));
+    expect(refused.reason).toBe('damaged');
+    expect(refused.message).toMatch(/version/);
+    expect(refused.message).not.toMatch(/newer/);
+  }
+});
+
+test('a store.path that is a symbolic link is refused, whether or not it leads anywhere', () => {
+  const real = tmpPath();
+  const k = key();
+  openStore({ path: real, key: k, schemas: schemas() }).close();
+  const link = join(mkdtempSync(join(tmpdir(), 'rf-store-')), 'link.db');
+  symlinkSync(real, link);
+  const dangling = join(mkdtempSync(join(tmpdir(), 'rf-store-')), 'dangling.db');
+  symlinkSync(join(tmpdir(), 'rf-nowhere-at-all', 'x.db'), dangling);
+  for (const path of [link, dangling]) {
+    for (const readOnly of [false, true]) {
+      const refused = failure(() => openStore({ path, key: k, schemas: schemas(), readOnly }));
+      expect(refused.reason).toBe('unreadable');
+      expect(refused.message).toMatch(/symbolic link/);
+    }
+  }
+  // Nothing was made where the dangling link points.
+  expect(() => statSync(join(tmpdir(), 'rf-nowhere-at-all', 'x.db'))).toThrow();
+});
+
+test("the file is its owner's alone after every open that may write, even when it was made wider in between", () => {
+  const path = tmpPath();
+  writeFileSync(path, '', { mode: 0o666 });
+  chmodSync(path, 0o666);
+  openStore({ path, key: key(), schemas: schemas() }).close();
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+});
+
+test('what is deleted is overwritten, not left in the file: secure_delete is on', () => {
+  const seen: InstanceType<typeof DatabaseSync>[] = [];
+  const store = openStore({
+    path: tmpPath(),
+    key: key(),
+    schemas: schemas(),
+    open: (location, options) => {
+      const db = new DatabaseSync(location, options);
+      seen.push(db);
+      return db;
+    },
+  });
+  expect(seen[0]?.prepare('PRAGMA secure_delete').get()).toEqual({ secure_delete: 1 });
+  store.close();
+});
+
+test('a file locked by another program costs a reader a short wait and a clear refusal, not a hang', () => {
+  const path = tmpPath();
+  const k = key();
+  const store = openStore({ path, key: k, schemas: schemas() });
+  store.settings.set('days', 7, ada);
+  const other = new DatabaseSync(path);
+  other.exec('BEGIN EXCLUSIVE');
+  try {
+    const began = Date.now();
+    expect(reason(() => store.settings.all())).toBe('busy');
+    expect(Date.now() - began).toBeLessThan(900);
+    // A write may wait longer, and is still bounded.
+    const writing = Date.now();
+    expect(reason(() => store.settings.set('days', 8, ada))).toBe('busy');
+    expect(Date.now() - writing).toBeLessThan(5000);
+  } finally {
+    other.exec('ROLLBACK');
+    other.close();
+  }
+  expect(store.settings.all().overrides).toMatchObject([{ value: 7 }]);
+  store.close();
+});
+
+test('the history keeps its newest rows and no more; anything else that deletes or changes a row is still refused', () => {
+  const path = tmpPath();
+  const store = openStore({ path, key: key(), schemas: schemas(), now: clock() });
+  const raw = new DatabaseSync(path);
+  raw.exec('BEGIN');
+  const insert = raw.prepare(
+    "INSERT INTO audit (at, who_name, who_email, kind, target, action, before, after) VALUES ('t', 'n', 'e', 'setting', 'days', 'set', NULL, ?)",
+  );
+  for (let n = 1; n <= MAX_AUDIT_KEPT + 20; n += 1) insert.run(String(n));
+  raw.exec('COMMIT');
+  expect(MAX_AUDIT_KEPT).toBe(5000);
+  // The next change prunes as it is recorded.
+  store.settings.set('days', 7, ada);
+  const count = () => Number(raw.prepare('SELECT COUNT(*) AS n FROM audit').get()?.n);
+  expect(count()).toBe(MAX_AUDIT_KEPT);
+  expect(store.audit.list(1)[0]).toMatchObject({ after: '7', by: ada });
+  expect(
+    raw.prepare('SELECT MIN(CAST(after AS INTEGER)) AS oldest FROM audit WHERE who_name = ?').get('n'),
+  ).toEqual({
+    oldest: 22,
+  });
+  // The rows that are kept cannot be deleted or changed by anything.
+  expect(() => raw.exec('DELETE FROM audit')).toThrow(/append-only/);
+  expect(() => raw.exec('DELETE FROM audit WHERE id = (SELECT MIN(id) FROM audit)')).toThrow(/append-only/);
+  expect(() => raw.exec('DELETE FROM audit WHERE id = (SELECT MAX(id) FROM audit)')).toThrow(/append-only/);
+  expect(() => raw.exec("UPDATE audit SET who_name = 'x' WHERE id = (SELECT MIN(id) FROM audit)")).toThrow(
+    /append-only/,
+  );
+  expect(count()).toBe(MAX_AUDIT_KEPT);
+  raw.close();
+  store.close();
+});
+
+test('a store made before the history was bounded is brought up to date when opened', () => {
+  const path = tmpPath();
+  const k = key();
+  const first = openStore({ path, key: k, schemas: schemas(), now: clock() });
+  first.settings.set('days', 7, ada);
+  first.close();
+  // As version 1 left it: every delete refused, and no record of version 2.
+  const raw = new DatabaseSync(path);
+  raw.exec(`
+    DROP TRIGGER audit_no_delete;
+    CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
+      BEGIN SELECT RAISE(ABORT, 'the history is append-only'); END;
+    DELETE FROM migrations WHERE version = 2;
+  `);
+  raw.close();
+  expect(reason(() => openStore({ path, key: null, schemas: schemas(), readOnly: true }))).toBe('absent');
+  const again = openStore({ path, key: k, schemas: schemas(), now: clock() });
+  again.settings.set('days', 8, ada);
+  expect(again.audit.list()).toHaveLength(2);
+  again.close();
+  const check = new DatabaseSync(path);
+  expect(check.prepare('SELECT MAX(version) AS v FROM migrations').get()).toEqual({
+    v: STORE_SCHEMA_VERSION,
+  });
+  expect(() => check.exec('DELETE FROM audit')).toThrow(/append-only/);
+  check.close();
 });

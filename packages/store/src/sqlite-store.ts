@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, openSync, statSync } from 'node:fs';
+import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { open, seal } from './seal.js';
@@ -10,6 +10,7 @@ import {
   isSecretName,
   MAX_ACTOR_EMAIL_CHARS,
   MAX_ACTOR_NAME_CHARS,
+  MAX_AUDIT_KEPT,
   MAX_AUDIT_LISTED,
   MAX_SECRET_VALUE_BYTES,
   MAX_SECRETS,
@@ -26,20 +27,27 @@ import {
 } from './store.js';
 
 /** The newest schema this code knows. A store that names a later one is refused, never guessed at. */
-export const STORE_SCHEMA_VERSION = 1;
+export const STORE_SCHEMA_VERSION = 2;
 
 /** "RFND", so that a store is told from any other SQLite file before anything in it is believed. */
 const APPLICATION_ID = 0x52464e44;
-/** How long to wait for another process that is writing. Every write here is a few rows. */
-const BUSY_TIMEOUT_MS = 3000;
+/**
+ * How long to wait for another process that holds the file. A read is asked on every request, so
+ * it gives up quickly: a file locked from outside must cost a short wait, not a hung server. A
+ * write is a person pressing Save, and may wait longer; it is still bounded.
+ */
+const READ_BUSY_TIMEOUT_MS = 250;
+const WRITE_BUSY_TIMEOUT_MS = 3000;
+const TABLES = ['meta', 'settings', 'secrets', 'audit'] as const;
 /** No deployment has this many settings; a file that says so is not read without end. */
 const MAX_SETTING_ROWS = 1000;
 const MAX_ISSUES = 10;
 const MAX_ISSUE_CHARS = 300;
 
 /**
- * The history can only grow: a change or a deletion of a row is refused by the database itself, so
- * no later code path can quietly rewrite who did what.
+ * The history cannot be rewritten: a change to a row is refused by the database itself, and so is
+ * the deletion of any of the newest MAX_AUDIT_KEPT rows. Only rows older than those can go, which
+ * is what keeps the file from growing without end (version 2).
  */
 const MIGRATIONS: readonly { version: number; sql: string }[] = [
   {
@@ -66,6 +74,15 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
         BEGIN SELECT RAISE(ABORT, 'the history is append-only'); END;
     `,
   },
+  {
+    version: 2,
+    sql: `
+      DROP TRIGGER audit_no_delete;
+      CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
+        WHEN OLD.id > (SELECT MAX(id) FROM audit) - ${MAX_AUDIT_KEPT}
+        BEGIN SELECT RAISE(ABORT, 'the history is append-only'); END;
+    `,
+  },
 ];
 
 export interface OpenStoreOptions {
@@ -77,6 +94,8 @@ export interface OpenStoreOptions {
   /** Open an existing store without changing it: nothing is made, migrated or written. */
   readOnly?: boolean;
   now?: () => Date;
+  /** Opens the database, in place of node:sqlite's own. For tests. */
+  open?: (location: string, options: { readOnly: boolean }) => DatabaseSync;
 }
 
 /**
@@ -101,7 +120,18 @@ function storeError(error: unknown, doing: string): StoreError {
   if (primary === 5 || primary === 6) {
     return new StoreError('busy', `The store was busy for too long while ${doing}. Try again.`);
   }
-  if (primary === 8) return new StoreError('read-only', `The store cannot be written to (${doing}).`);
+  if (primary === 8) {
+    return new StoreError(
+      'read-only',
+      'The store file cannot be written to: its volume is read-only, or its file or directory is not writable by the user Rangefinder runs as. Rangefinder keeps changes and their history there, so it needs to write.',
+    );
+  }
+  if (primary === 14) {
+    return new StoreError(
+      'unreadable',
+      'The store file could not be opened: permission was refused, or its directory cannot be used. Check that the file and its directory belong to the user Rangefinder runs as.',
+    );
+  }
   if (primary === 11 || primary === 26) {
     return new StoreError(
       'damaged',
@@ -125,10 +155,8 @@ function issuesOf(error: {
     const keys = (issue as { keys?: unknown }).keys;
     const message =
       issue.code === 'unrecognized_keys' && Array.isArray(keys)
-        ? `is not part of this setting: ${keys
-            .slice(0, 5)
-            .map((key) => JSON.stringify(text(key, 60)))
-            .join(', ')}`
+        ? // That there is one, and not what it is called: its name is whatever the sender chose to write.
+          `holds ${keys.length === 1 ? 'a field that is' : 'fields that are'} not part of this setting`
         : issue.message;
     return { path: text(issue.path.map(String).join('.'), 200), message: text(message, MAX_ISSUE_CHARS) };
   });
@@ -158,9 +186,10 @@ class SqliteStore implements Store {
     return this.#db;
   }
 
-  #read<T>(doing: string, work: (db: DatabaseSync) => T): T {
+  #read<T>(doing: string, work: (db: DatabaseSync) => T, wait = READ_BUSY_TIMEOUT_MS): T {
     const db = this.#open();
     try {
+      db.exec(`PRAGMA busy_timeout = ${wait}`);
       return work(db);
     } catch (error) {
       if (error instanceof VaultError || error instanceof SettingRejectedError) throw error;
@@ -175,21 +204,25 @@ class SqliteStore implements Store {
    */
   #write<T>(doing: string, work: (db: DatabaseSync) => T): T {
     if (this.#readOnly) throw new StoreError('read-only', 'The store was opened for reading only.');
-    return this.#read(doing, (db) => {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const result = work(db);
-        db.exec('COMMIT');
-        return result;
-      } catch (error) {
+    return this.#read(
+      doing,
+      (db) => {
+        db.exec('BEGIN IMMEDIATE');
         try {
-          db.exec('ROLLBACK');
-        } catch {
-          // Nothing more to undo: the first failure is the one worth reporting.
+          const result = work(db);
+          db.exec('COMMIT');
+          return result;
+        } catch (error) {
+          try {
+            db.exec('ROLLBACK');
+          } catch {
+            // Nothing more to undo: the first failure is the one worth reporting.
+          }
+          throw error;
         }
-        throw error;
-      }
-    });
+      },
+      WRITE_BUSY_TIMEOUT_MS,
+    );
   }
 
   #record(
@@ -201,6 +234,9 @@ class SqliteStore implements Store {
     db.prepare(
       'INSERT INTO audit (at, who_name, who_email, kind, target, action, before, after) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(entry.at, entry.by.name, entry.by.email, entry.kind, entry.target, entry.action, before, after);
+    // In the same transaction as the row just added: the oldest go as the newest arrive. The
+    // trigger lets exactly these rows be deleted and no others.
+    db.prepare('DELETE FROM audit WHERE id <= (SELECT MAX(id) FROM audit) - ?').run(MAX_AUDIT_KEPT);
   }
 
   readonly settings: Store['settings'] = {
@@ -433,7 +469,9 @@ const KEY_CHECK = 'rangefinder';
 /** Brings a database up to this code's schema, or says why it will not be touched. */
 function prepare(db: DatabaseSync, options: OpenStoreOptions): void {
   const readOnly = options.readOnly === true;
-  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+  db.exec(`PRAGMA busy_timeout = ${WRITE_BUSY_TIMEOUT_MS}`);
+  // What is deleted (a secret, an override) is overwritten in the file, not merely unlinked.
+  db.exec('PRAGMA secure_delete = ON');
   // Nothing in a store's own schema runs code; a file from elsewhere is not allowed to either.
   db.exec('PRAGMA trusted_schema = OFF');
   if (!readOnly) db.exec('BEGIN IMMEDIATE');
@@ -464,12 +502,39 @@ function prepare(db: DatabaseSync, options: OpenStoreOptions): void {
       db.exec(`PRAGMA application_id = ${APPLICATION_ID}`);
       db.exec('CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
     }
-    const current = Number(db.prepare('SELECT COALESCE(MAX(version), 0) AS v FROM migrations').get()?.v ?? 0);
-    if (!Number.isInteger(current) || current > STORE_SCHEMA_VERSION) {
+    const has = (table: string): boolean =>
+      db.prepare("SELECT 1 AS one FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !==
+      undefined;
+    const missingTables = (tables: readonly string[]): StoreError | null => {
+      const missing = tables.filter((table) => !has(table));
+      return missing.length === 0
+        ? null
+        : new StoreError(
+            'damaged',
+            `The store file is missing tables it should have (${missing.join(', ')}). It has not been changed: restore it from a backup, or move it aside to start an empty one.`,
+          );
+    };
+    const noRecord = missingTables(['migrations']);
+    if (noRecord) throw noRecord;
+    const versions = db
+      .prepare('SELECT COUNT(*) AS n, MIN(version) AS low, MAX(version) AS high FROM migrations')
+      .get();
+    const current = fresh ? 0 : Number(versions?.high);
+    if (!fresh && (Number(versions?.n) === 0 || !Number.isInteger(current) || Number(versions?.low) < 1)) {
+      throw new StoreError(
+        'damaged',
+        'The store file records a schema version that makes no sense, so what is in it cannot be trusted. It has not been changed: restore it from a backup, or move it aside to start an empty one.',
+      );
+    }
+    if (current > STORE_SCHEMA_VERSION) {
       throw new StoreError(
         'newer',
-        'The store was written by a newer version of Rangefinder than this one. It has not been changed: run the newer version, or restore a backup made by this one.',
+        `The store was written by a newer version of Rangefinder than this one (its schema is version ${current}; this one knows up to ${STORE_SCHEMA_VERSION}). It has not been changed: run the newer version, or restore a backup made by this one.`,
       );
+    }
+    if (!fresh) {
+      const gone = missingTables(TABLES);
+      if (gone) throw gone;
     }
     if (current < STORE_SCHEMA_VERSION && readOnly) {
       throw new StoreError(
@@ -482,6 +547,13 @@ function prepare(db: DatabaseSync, options: OpenStoreOptions): void {
       if (migration.version <= current) continue;
       db.exec(migration.sql);
       db.prepare('INSERT INTO migrations (version, applied_at) VALUES (?, ?)').run(migration.version, now);
+    }
+    if (!readOnly) {
+      // Proof that the file can be written, found out now and not when an admin first presses
+      // Save: a store on a read-only volume would otherwise look healthy until then.
+      db.prepare(
+        "INSERT INTO meta (name, value) VALUES ('opened', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+      ).run(Buffer.from(now, 'utf8'));
     }
     if (options.key) {
       // A value sealed when the store was first given a key: the wrong key is found out here, at
@@ -517,10 +589,12 @@ function prepare(db: DatabaseSync, options: OpenStoreOptions): void {
 }
 
 function openDatabase(location: string, options: OpenStoreOptions): Store {
-  const { DatabaseSync: Database } = sqlite();
+  const readOnly = options.readOnly === true;
   let db: DatabaseSync | null = null;
   try {
-    db = new Database(location, { readOnly: options.readOnly === true });
+    db = options.open
+      ? options.open(location, { readOnly })
+      : new (sqlite().DatabaseSync)(location, { readOnly });
     prepare(db, options);
     return new SqliteStore(db, options);
   } catch (error) {
@@ -546,18 +620,32 @@ export function openStore(options: OpenStoreOptions): Store {
   if (!isAbsolute(path) || /[\u0000-\u001f]/.test(path)) {
     throw new StoreError('unreadable', 'The store path must be an absolute path to a file.');
   }
-  let mode: number | null = null;
+  let exists = false;
   try {
-    const stat = statSync(path);
+    // lstat, not stat: the path itself is looked at, never what a link at it points to.
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) {
+      throw new StoreError(
+        'unreadable',
+        `The store path ${path} is a symbolic link. The store holds secrets and is opened only at a path that is the file itself: give the real path.`,
+      );
+    }
     if (!stat.isFile()) throw new StoreError('unreadable', `The store path ${path} is not a file.`);
-    mode = stat.mode & 0o777;
+    exists = true;
   } catch (error) {
     if (error instanceof StoreError) throw error;
-    if ((error as { code?: string } | null)?.code !== 'ENOENT') {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'EACCES' || code === 'EPERM') {
+      throw new StoreError(
+        'unreadable',
+        `The store file ${path} cannot be looked at: permission was refused on its directory.`,
+      );
+    }
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
       throw new StoreError('unreadable', `The store file ${path} cannot be read.`);
     }
   }
-  if (mode === null) {
+  if (!exists) {
     if (readOnly) {
       throw new StoreError(
         'absent',
@@ -565,24 +653,35 @@ export function openStore(options: OpenStoreOptions): Store {
       );
     }
     try {
-      // "x": never over a file that appeared in the meantime. It holds secrets, so owner only from the first byte.
+      // "x": never over a file, or through a link, that appeared in the meantime. It holds
+      // secrets, so it is its owner's alone from the first byte.
       closeSync(openSync(path, 'wx', 0o600));
     } catch (error) {
-      if ((error as { code?: string } | null)?.code !== 'EEXIST') {
+      const code = (error as { code?: string } | null)?.code;
+      if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+        throw new StoreError(
+          'unreadable',
+          `The store file ${path} cannot be made: permission was refused. Its directory must be writable by the user Rangefinder runs as.`,
+        );
+      }
+      if (code !== 'EEXIST') {
         throw new StoreError(
           'unreadable',
           `The store file ${path} cannot be made: its directory must exist and be writable by Rangefinder.`,
         );
       }
     }
-  } else if (!readOnly && (mode & 0o077) !== 0) {
+  }
+  const store = openDatabase(path, options);
+  if (!readOnly) {
     try {
+      // Every time, whatever its mode was: a file made wider by hand or by a restore is narrowed again.
       chmodSync(path, 0o600);
     } catch {
-      // Not ours to change: it is still opened, and "rangefinder check" says what its mode is.
+      // Not ours to change: it is still used, and "rangefinder check" says what its mode is.
     }
   }
-  return openDatabase(path, options);
+  return store;
 }
 
 /** The same store, kept in memory and gone when closed. For tests. */
