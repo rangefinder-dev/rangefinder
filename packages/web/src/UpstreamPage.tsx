@@ -1,0 +1,485 @@
+import type { Feature, Stage, UpstreamCard, UpstreamResponse } from '@rangefinder-dev/core/model';
+import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Link } from 'react-router';
+import { z } from 'zod';
+import { api } from './api';
+import { matchingText, ShowMore, useCap, useHeadsHeight } from './board-cells';
+import { ALL_FOLDED, FoldsSchema, isLaneFolded, laneId, NO_FOLDS, withFold } from './board-folds';
+import { BoardLoadError, compareKeys, plural, ScrollRegion, useNarrow } from './board-shared';
+import { Loading, Problems, useLoad, usePageTitle } from './load';
+import { stageLabel } from './stage-label';
+import { TrackerLink } from './TrackerLink';
+import { useTeam } from './team';
+import './upstream.css';
+
+/**
+ * The book's upstream board: what has been committed to, for whoever owns priority. Six columns,
+ * where the team board has one for every stage: how far through delivery a slice is matters less
+ * here than whether it has started and whether it has gone out.
+ */
+type ColumnId = 'backlog' | 'ready' | 'in-delivery' | 'ready-for-release' | 'in-release-testing' | 'released';
+
+interface ColumnSpec {
+  id: ColumnId;
+  /** The column's name where it stands alone: a cell's sub-heading, a list's name. */
+  name: string;
+  /** The column inside a sentence: "2 in backlog, 1 in delivery". */
+  words: string;
+}
+
+const COLUMNS: readonly ColumnSpec[] = [
+  { id: 'backlog', name: 'Backlog', words: 'in backlog' },
+  { id: 'ready', name: 'Ready', words: 'ready' },
+  { id: 'in-delivery', name: 'In delivery', words: 'in delivery' },
+  { id: 'ready-for-release', name: 'Ready for release', words: 'ready for release' },
+  { id: 'in-release-testing', name: 'In release testing', words: 'in release testing' },
+  { id: 'released', name: 'Released', words: 'released' },
+];
+
+/**
+ * Where each stage is drawn. The stages the team works a slice through are one column upstream, and
+ * each chip there says which. Every stage is named, so one added later does not compile until it
+ * has been given a column: nothing is ever drawn under a column that does not exist.
+ */
+const COLUMN_OF: Record<Stage, ColumnId> = {
+  backlog: 'backlog',
+  ready: 'ready',
+  'in-build': 'in-delivery',
+  'in-review': 'in-delivery',
+  handover: 'in-delivery',
+  'in-testing': 'in-delivery',
+  'ready-for-release': 'ready-for-release',
+  'in-release-testing': 'in-release-testing',
+  released: 'released',
+};
+
+const columnOf = (stage: Stage): ColumnId => COLUMN_OF[stage];
+
+const STORAGE_KEY = 'rangefinder.upstream-view';
+
+/**
+ * How one person looks at this board. Each setting falls back on its own, so one bad value (an
+ * older version's, or a hand edit) does not throw the rest away.
+ */
+const MAX_FILTER = 200;
+
+const ViewSchema = z.object({
+  showBacklog: z.boolean().catch(true),
+  showReleased: z.boolean().catch(true),
+  filter: z.string().max(MAX_FILTER).catch(''),
+  /** The rows folded away, by feature key; the row of slices with no feature is ''. */
+  collapsed: FoldsSchema,
+});
+type View = z.infer<typeof ViewSchema>;
+const DEFAULT_VIEW: View = ViewSchema.parse({});
+
+/** What the browser remembered, if it will remember anything at all. */
+function rememberedView(): View {
+  try {
+    const parsed = ViewSchema.safeParse(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'));
+    return parsed.success ? parsed.data : DEFAULT_VIEW;
+  } catch {
+    return DEFAULT_VIEW;
+  }
+}
+
+function rememberView(view: View): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(view));
+  } catch {
+    // Private browsing, or storage switched off: the view lasts for this visit only.
+  }
+}
+
+interface Row {
+  /** The feature's key, cut to what the stored view will hold; '' for slices with no feature. */
+  key: string;
+  name: string;
+  feature: Feature | null;
+  cards: UpstreamCard[];
+}
+
+/** One row per feature, in key order; slices with no feature share a last row. */
+function rowsOf(cards: readonly UpstreamCard[]): Row[] {
+  const rows = new Map<string, Row>();
+  const none: Row = { key: '', name: 'No feature', feature: null, cards: [] };
+  for (const card of cards) {
+    if (card.featureKey === null) {
+      none.cards.push(card);
+      continue;
+    }
+    const row = rows.get(card.featureKey) ?? {
+      key: laneId(card.featureKey),
+      // A feature that could not be read is still a row: its key is all there is to call it.
+      name: card.feature?.title ?? card.featureKey,
+      feature: card.feature,
+      cards: [],
+    };
+    row.cards.push(card);
+    rows.set(card.featureKey, row);
+  }
+  const ordered = [...rows.entries()].sort(([a], [b]) => compareKeys(a, b)).map(([, row]) => row);
+  return none.cards.length > 0 ? [...ordered, none] : ordered;
+}
+
+const inColumn = (cards: readonly UpstreamCard[], id: ColumnId): UpstreamCard[] =>
+  cards.filter((card) => columnOf(card.stage) === id);
+
+/** "2 in backlog, 1 in delivery, 3 released": where the slices are, left to right. */
+function whereInWords(cards: readonly UpstreamCard[]): string[] {
+  return COLUMNS.flatMap((column) => {
+    const count = inColumn(cards, column.id).length;
+    return count === 0 ? [] : [`${count} ${column.words}`];
+  });
+}
+
+/** What a row holds, in words that still say something when it is folded. */
+function summary(cards: readonly UpstreamCard[]): string {
+  const blocked = cards.filter((card) => card.blockerCount > 0).length;
+  const parts = blocked > 0 ? [...whereInWords(cards), `${blocked} blocked`] : whereInWords(cards);
+  return `${plural(cards.length, 'slice')}: ${parts.join(', ')}`;
+}
+
+const windowInWords = (days: number): string => `last ${plural(days, 'day')}`;
+
+/** A column's heading. Released says how far back it goes, so an empty one is not read as "never". */
+const heading = (column: ColumnSpec, releasedWithinDays: number): string =>
+  column.id === 'released' ? `${column.name}, ${windowInWords(releasedWithinDays)}` : column.name;
+
+function Chip({ card, sayStage }: { card: UpstreamCard; sayStage: boolean }) {
+  // A title is shown on two lines at most. Whether this one was cut depends on the width it was
+  // given, so it is asked when the pointer or the keyboard arrives: only then is a tooltip wanted,
+  // and a title that only repeats what is in view would be read out twice.
+  const [cut, setCut] = useState(false);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const measure = () => {
+    const title = titleRef.current;
+    if (title) setCut(title.scrollHeight > title.clientHeight);
+  };
+  return (
+    <li>
+      {/* Ticket text is rendered as text: React escapes it, and nothing here reads it as markup. */}
+      <Link
+        className="upstream-chip"
+        to={`/slices/${encodeURIComponent(card.key)}`}
+        onMouseEnter={measure}
+        onFocus={measure}
+      >
+        <span className="board-key">{card.key}</span>{' '}
+        <span className="upstream-chip-title" ref={titleRef} title={cut ? card.title : undefined}>
+          {card.title}
+        </span>
+        {sayStage && (
+          <>
+            {' '}
+            <span className="upstream-chip-stage">{stageLabel(card.stage)}</span>
+          </>
+        )}
+        {card.blockerCount > 0 && (
+          <>
+            {' '}
+            <span className="upstream-chip-note">blocked</span>
+          </>
+        )}
+        {card.staleDays !== null && (
+          <>
+            {' '}
+            <span className="upstream-chip-note">not updated in {plural(card.staleDays, 'day')}</span>
+          </>
+        )}
+      </Link>
+    </li>
+  );
+}
+
+/** One feature's slices in one column. A very long one shows its first few and a button for the rest. */
+function Cell({
+  column,
+  cards,
+  rowName,
+  label,
+  narrow,
+}: {
+  column: ColumnSpec;
+  /** In key order. */
+  cards: readonly UpstreamCard[];
+  rowName: string;
+  /** The column's heading, for where the rows stack and the shared headings above are gone. */
+  label: string;
+  narrow: boolean;
+}) {
+  const cap = useCap(cards);
+  // Under the feature's own heading, which is a level higher where the rows stack.
+  const Label = narrow ? 'h3' : 'h4';
+  const where = `${column.name}: ${rowName}`;
+  return (
+    <div className="upstream-cell">
+      <Label className="upstream-cell-label">{label}</Label>
+      <ul className="upstream-chips" aria-label={where}>
+        {cap.shown.map((card) => (
+          <Chip key={card.key} card={card} sayStage={column.id === 'in-delivery'} />
+        ))}
+      </ul>
+      <ShowMore cap={cap} where={where} />
+    </div>
+  );
+}
+
+function FeatureRow({
+  row,
+  columns,
+  isShown,
+  filtered,
+  releasedWithinDays,
+  narrow,
+  folded,
+  onFold,
+}: {
+  row: Row;
+  columns: readonly ColumnSpec[];
+  /** Whether a card is drawn: in a column that is shown, and let through by the filter. */
+  isShown: (card: UpstreamCard) => boolean;
+  filtered: boolean;
+  releasedWithinDays: number;
+  narrow: boolean;
+  folded: boolean;
+  onFold: (folded: boolean) => void;
+}) {
+  const headingId = useId();
+  const bodyId = useId();
+  // Where the rows stack there are no column headings above, and the feature comes straight under the page's.
+  const Heading = narrow ? 'h2' : 'h3';
+  const onPage = row.cards.filter((card) => columns.some((column) => column.id === columnOf(card.stage)));
+  return (
+    <section className="upstream-row" aria-labelledby={headingId}>
+      <div className="upstream-row-head">
+        <Heading id={headingId}>
+          <button
+            type="button"
+            className="board-fold upstream-fold"
+            aria-expanded={!folded}
+            aria-controls={bodyId}
+            onClick={() => onFold(!folded)}
+          >
+            {row.name}
+          </button>
+        </Heading>
+        {/* Always of the whole feature: under a filter a feature must not read as nearly empty. */}
+        <p className="upstream-summary">{summary(row.cards)}</p>
+        {filtered && (
+          <p className="upstream-summary upstream-matching">
+            {matchingText(onPage.filter(isShown).length, onPage.length, row.cards.length)}
+          </p>
+        )}
+        {row.feature?.url && (
+          <p className="upstream-out">
+            <TrackerLink url={row.feature.url} name={`Open ${row.name}`}>
+              open in tracker
+            </TrackerLink>
+          </p>
+        )}
+      </div>
+      <div id={bodyId} className="upstream-cells" hidden={folded}>
+        {!folded &&
+          columns.map((column) => {
+            const cards = inColumn(row.cards, column.id)
+              .filter(isShown)
+              .sort((a, b) => compareKeys(a.key, b.key));
+            // An empty cell still holds its place under the column's heading; there is nothing in it to read.
+            if (cards.length === 0)
+              return <div key={column.id} className="upstream-cell upstream-cell-empty" />;
+            return (
+              <Cell
+                key={column.id}
+                column={column}
+                cards={cards}
+                rowName={row.name}
+                label={heading(column, releasedWithinDays)}
+                narrow={narrow}
+              />
+            );
+          })}
+      </div>
+    </section>
+  );
+}
+
+function matches(card: UpstreamCard, needle: string): boolean {
+  return [card.key, card.title, card.feature?.title ?? card.featureKey ?? ''].some((text) =>
+    text.toLowerCase().includes(needle),
+  );
+}
+
+function Board({ board }: { board: UpstreamResponse }) {
+  const [view, setView] = useState<View>(rememberedView);
+  useEffect(() => rememberView(view), [view]);
+  const narrow = useNarrow();
+  const { heads, height } = useHeadsHeight();
+
+  const filterId = useId();
+  const needle = view.filter.trim().toLowerCase();
+  const filtered = needle !== '';
+  const columns = COLUMNS.filter(
+    (column) =>
+      (view.showBacklog || column.id !== 'backlog') && (view.showReleased || column.id !== 'released'),
+  );
+  // The filter works on what is on the page: a slice in a hidden column is neither matched nor counted.
+  const onPage = board.cards.filter((card) => columns.some((column) => column.id === columnOf(card.stage)));
+  const shown = new Set(
+    (filtered ? onPage.filter((card) => matches(card, needle)) : onPage).map((c) => c.key),
+  );
+  const isShown = (card: UpstreamCard) => shown.has(card.key);
+  const allRows = rowsOf(board.cards);
+  // Under a filter, rows with nothing matching are left out. With none, every feature keeps its row,
+  // even one whose slices are all in hidden columns: its summary still says what it holds.
+  const rows = filtered ? allRows.filter((row) => row.cards.some(isShown)) : allRows;
+  const fold = (key: string, folded: boolean) =>
+    setView((current) => ({
+      ...current,
+      collapsed: withFold(
+        current.collapsed,
+        key,
+        folded,
+        allRows.map((row) => row.key),
+      ),
+    }));
+  const within = windowInWords(board.releasedWithinDays);
+  // The count of released slices is only of those inside the window, so the sentence says the window.
+  const lede = whereInWords(board.cards)
+    .map((part) => (part.endsWith(' released') ? `${part} in the ${within}` : part))
+    .join(', ');
+  const boardStyle = {
+    '--upstream-columns': columns.length,
+    ...(height === null ? {} : { '--heads-height': `${height}px` }),
+  } as CSSProperties;
+
+  return (
+    <>
+      <p className="board-lede">
+        {plural(allRows.length, 'feature')}, {plural(board.cards.length, 'slice')}: {lede}.
+      </p>
+      {/* Where the rows stack there are no column headings to carry the counts: they are listed here. */}
+      {narrow && (
+        <ul className="upstream-counts" aria-label="Slices in each column">
+          {columns.map((column) => (
+            <li key={column.id}>
+              {heading(column, board.releasedWithinDays)}:{' '}
+              {plural(inColumn(board.cards, column.id).length, 'slice')}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Problems problems={board.problems} />
+      <div className="board-controls">
+        <span className="board-control">
+          <label htmlFor={filterId}>Filter</label>
+          <input
+            id={filterId}
+            type="search"
+            maxLength={MAX_FILTER}
+            value={view.filter}
+            onChange={(event) => setView({ ...view, filter: event.target.value })}
+          />
+        </span>
+        <span className="board-control">
+          {/* "All", not a list of the rows in view: every row folds, those the filter left out too. */}
+          <button
+            type="button"
+            className="button"
+            onClick={() => setView({ ...view, collapsed: ALL_FOLDED })}
+          >
+            Collapse all
+          </button>
+          <button type="button" className="button" onClick={() => setView({ ...view, collapsed: NO_FOLDS })}>
+            Expand all
+          </button>
+        </span>
+        <label className="board-control">
+          <input
+            type="checkbox"
+            checked={view.showBacklog}
+            onChange={(event) => setView({ ...view, showBacklog: event.target.checked })}
+          />
+          Show backlog
+        </label>
+        <label className="board-control">
+          <input
+            type="checkbox"
+            checked={view.showReleased}
+            onChange={(event) => setView({ ...view, showReleased: event.target.checked })}
+          />
+          Show released
+        </label>
+        {filtered && (
+          <span className="board-control board-shown" role="status">
+            Showing {shown.size} of {plural(onPage.length, 'slice')}
+          </span>
+        )}
+      </div>
+      <ScrollRegion label="Upstream board">
+        <div className="upstream-board" style={boardStyle}>
+          {/* On a phone the rows stack and these are not drawn: a heading that is hidden still breaks the order. */}
+          {!narrow && (
+            <div className="upstream-heads" ref={heads}>
+              <div className="upstream-heads-feature" aria-hidden="true">
+                Feature
+              </div>
+              {columns.map((column) => (
+                <div key={column.id} className="upstream-head">
+                  <h2>{heading(column, board.releasedWithinDays)}</h2>
+                  <span className="board-count">
+                    {plural(inColumn(board.cards, column.id).length, 'slice')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {rows.length === 0 && <p className="board-empty">Nothing matches the filter</p>}
+          {rows.map((row) => (
+            <FeatureRow
+              key={row.key}
+              row={row}
+              columns={columns}
+              isShown={isShown}
+              filtered={filtered}
+              releasedWithinDays={board.releasedWithinDays}
+              narrow={narrow}
+              folded={isLaneFolded(view.collapsed, row.key)}
+              onFold={(folded) => fold(row.key, folded)}
+            />
+          ))}
+        </div>
+      </ScrollRegion>
+      <p className="board-note">
+        Read-only: a chip opens the slice here, and nothing on this page moves a ticket. Within a cell the
+        slices are in key order: the tracker's rank is not read, so this is not an order of priority. A slice
+        is called not updated after {plural(board.staleAfterDays, 'day')} without a change in the tracker.
+      </p>
+    </>
+  );
+}
+
+export function UpstreamPage() {
+  const { query } = useTeam();
+  const load = useCallback(() => api.getUpstream(query), [query]);
+  const { state, retry } = useLoad(load);
+  usePageTitle('Upstream');
+  return (
+    <section className="board-page">
+      <h1>Upstream</h1>
+      {state.status === 'loading' && <Loading>Loading the upstream board</Loading>}
+      {state.status === 'failed' && <BoardLoadError error={state.error} onRetry={retry} />}
+      {state.status === 'loaded' &&
+        (state.data.cards.length === 0 ? (
+          <>
+            <Problems problems={state.data.problems} />
+            <p className="notice">
+              No slices in flight, and none released in the {windowInWords(state.data.releasedWithinDays)}
+            </p>
+          </>
+        ) : (
+          <Board board={state.data} />
+        ))}
+    </section>
+  );
+}

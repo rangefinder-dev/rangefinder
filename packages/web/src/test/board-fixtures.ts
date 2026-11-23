@@ -129,6 +129,8 @@ export function releaseSlice(
     url: null,
     featureKey: 'CLAIM',
     feature: claim,
+    progress: { total: 0, teamDone: 0 },
+    updatedAt: '2026-11-22T12:00:00.000Z',
     repos: [],
     blockers: [],
     blockerCount: 0,
@@ -144,11 +146,25 @@ const releaseTask = (key: string, stage: Stage, url: string | null = null) => ({
   url,
 });
 
+/** A release board with something in every column and every state the page has words for. */
 export const release = (): ReleaseResponse => ({
   slices: [
+    releaseSlice('CLAIM-3', 'in-release-testing', {
+      title: 'Claim status',
+      progress: { total: 1, teamDone: 1 },
+      repos: [{ repo: null, tasks: [releaseTask('CLAIM-31', 'in-release-testing')] }],
+      plan: { state: 'unreadable' },
+    }),
+    releaseSlice('QUOTE-5', 'in-release-testing', {
+      title: 'Pay monthly',
+      featureKey: null,
+      feature: null,
+      plan: { state: 'not-read' },
+    }),
     releaseSlice('CLAIM-4', 'ready-for-release', {
       title: 'Claim receipt',
       url: 'https://tracker.example/browse/CLAIM-4',
+      progress: { total: 2, teamDone: 2 },
       repos: [
         { repo: 'insurer/claims-service', tasks: [releaseTask('CLAIM-41', 'ready-for-release')] },
         {
@@ -164,23 +180,22 @@ export const release = (): ReleaseResponse => ({
       },
     }),
     releaseSlice('CLAIM-6', 'ready-for-release', {
+      progress: { total: 1, teamDone: 1 },
       repos: [{ repo: 'insurer/claims-service', tasks: [releaseTask('CLAIM-61', 'ready-for-release')] }],
       blockers: [{ on: 'CLAIM-6', key: 'OPS-3', title: 'Release window' }],
       blockerCount: 2,
       plan: { state: 'kept', flag: null, tasks: 3, mergeDark: 1 },
     }),
     releaseSlice('CLAIM-8', 'ready-for-release', { plan: { state: 'none' } }),
-    releaseSlice('CLAIM-3', 'in-testing', {
-      title: 'Claim status',
-      repos: [{ repo: null, tasks: [releaseTask('CLAIM-31', 'in-testing')] }],
-      plan: { state: 'unreadable' },
-    }),
-    releaseSlice('QUOTE-5', 'handover', {
-      featureKey: null,
-      feature: null,
-      plan: { state: 'not-read' },
+    releaseSlice('CLAIM-2', 'released', {
+      title: 'Claim by phone',
+      updatedAt: '2026-11-20T12:00:00.000Z',
+      progress: { total: 1, teamDone: 1 },
+      repos: [{ repo: 'insurer/claims-service', tasks: [releaseTask('CLAIM-21', 'released')] }],
     }),
   ],
+  released: { withinDays: 14, notListed: 0 },
+  comingNext: { inTesting: 1 },
   plans: { read: true, notRead: 1 },
   problems: [],
 });

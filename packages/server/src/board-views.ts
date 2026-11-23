@@ -8,10 +8,6 @@ import {
   MAX_BOARD_TASKS,
   MAX_CARD_BLOCKERS,
   MAX_CARD_TASKS,
-  MAX_FLAG_DESCRIPTION,
-  type ReleasePlan,
-  type ReleaseResponse,
-  type ReleaseSlice,
   type Slice,
   STAGES,
   type Stage,
@@ -19,9 +15,7 @@ import {
   stageIndex,
   type Task,
 } from '@rangefinder-dev/core';
-import { PortUnavailableError } from '@rangefinder-dev/ports';
-import { storedPlan } from './plan-page.js';
-import { compareSliceKeys, type FlightData, inBatches, readFlight } from './slices.js';
+import { compareSliceKeys, type FlightData, readFlight } from './slices.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Backlog has not started, and the others are done for the team: nothing there can be stuck. */
@@ -29,21 +23,11 @@ const NEVER_STUCK: readonly Stage[] = ['backlog', 'ready-for-release', 'in-relea
 /** Released slices are not in the tracker's list of work in flight, so there is no column for them. */
 const COLUMN_STAGES = STAGES.filter((stage) => stage !== 'released');
 
-/** Nearest to release first: the order the release view is read in, and the order plans are read in. */
-const RELEASE_STAGES = ['in-release-testing', 'ready-for-release', 'in-testing', 'handover'] as const;
-type ReleaseStage = (typeof RELEASE_STAGES)[number];
-const isReleaseStage = (stage: Stage): stage is ReleaseStage =>
-  (RELEASE_STAGES as readonly Stage[]).includes(stage);
-
-/** Reading a plan is one tracker read per slice. Past this many the view says the rest were not read. */
-export const MAX_PLAN_READS = 30;
-const PLAN_READS_AT_ONCE = 4;
-
 /**
  * What is in the way of a slice: its own blockers first, then its tasks', the task nearest to done
  * first, then by key so the order never depends on the tracker's. A few are listed; all are counted.
  */
-function blockersOf(
+export function blockersOf(
   slice: Slice,
   tasks: readonly Task[],
 ): { blockers: BoardBlocker[]; blockerCount: number } {
@@ -91,7 +75,7 @@ function tasksOf(tasks: readonly Task[], room: number): { tasks: BoardTask[]; ta
  * Whole days since the last recorded change, rounded down, when that is the threshold or more: the
  * same rule the morning summary uses for "stuck", so the two never disagree about one slice.
  */
-function staleDays(slice: Slice, nowMs: number, staleAfterDays: number): number | null {
+export function staleDays(slice: Slice, nowMs: number, staleAfterDays: number): number | null {
   if (NEVER_STUCK.includes(slice.stage) || slice.updatedAt === null) return null;
   const updatedMs = Date.parse(slice.updatedAt);
   // A time that cannot be read is not evidence of anything.
@@ -100,7 +84,7 @@ function staleDays(slice: Slice, nowMs: number, staleAfterDays: number): number 
   return days >= staleAfterDays ? days : null;
 }
 
-const featureOf = (slice: Slice, flight: FlightData) =>
+export const featureOf = (slice: Slice, flight: FlightData) =>
   (slice.featureKey && flight.featureByKey.get(slice.featureKey)) || null;
 
 /**
@@ -168,99 +152,4 @@ export async function buildBoardColumns(
   }
 
   return { asOf: now.toISOString(), countBy, staleAfterDays, columns, cards, problems };
-}
-
-/** What the plan kept on one slice says about releasing it. Never rejects: a failed read is an answer. */
-async function releasePlan(
-  deps: Pick<Deps, 'tracker'>,
-  sliceKey: string,
-  outage: { seen: boolean },
-): Promise<ReleasePlan> {
-  // Once the tracker has stopped answering, the rest are not asked: thirty timeouts one after
-  // another would keep the page waiting minutes for detail it is not going to get.
-  if (outage.seen) return { state: 'unreadable' };
-  try {
-    const stored = await storedPlan(deps, { key: sliceKey });
-    if (!stored) return { state: 'none' };
-    const { flag, tasks } = stored.plan;
-    return {
-      state: 'kept',
-      flag: flag ? { name: flag.name, description: cut(flag.description, MAX_FLAG_DESCRIPTION) } : null,
-      tasks: tasks.length,
-      mergeDark: tasks.filter((task) => task.mergesDark).length,
-    };
-  } catch (error) {
-    // The flag is detail on a row. Whatever went wrong reading it costs that detail, never the page.
-    if (error instanceof PortUnavailableError) outage.seen = true;
-    return { state: 'unreadable' };
-  }
-}
-
-/** Cut between characters, never through one made of two halves. */
-const cut = (text: string, max: number): string =>
-  text.length <= max
-    ? text
-    : `${Array.from(text.slice(0, max))
-        .slice(0, -1)
-        .join('')
-        .replace(/[\uD800-\uDBFF]$/, '')}…`;
-
-/** A slice's tasks by repo, in repo order, each repo's tasks by key. Tasks that name no repo come last. */
-function byRepo(tasks: readonly Task[]): ReleaseSlice['repos'] {
-  const groups = new Map<string | null, Task[]>();
-  for (const task of tasks) {
-    const held = groups.get(task.repo);
-    if (held) held.push(task);
-    else groups.set(task.repo, [task]);
-  }
-  return [...groups.entries()]
-    .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b, 'en')))
-    .map(([repo, held]) => ({
-      repo,
-      tasks: held
-        .sort((a, b) => compareSliceKeys(a.key, b.key))
-        .map(({ key, title, stage, url }) => ({ key, title, stage, url })),
-    }));
-}
-
-/**
- * What is on its way out, for one team or for all when `team` is null: the slices in release testing,
- * ready for release, in testing and handed over, with what each would deploy and what keeps it dark. It releases nothing.
- */
-export async function buildReleaseView(
-  { tracker, config }: Pick<Deps, 'tracker' | 'config'>,
-  team: string | null,
-): Promise<ReleaseResponse> {
-  const flight = await readFlight({ tracker }, team);
-  const found = flight.slices
-    .flatMap((slice) => (isReleaseStage(slice.stage) ? [{ slice, stage: slice.stage }] : []))
-    .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.slice.key, b.slice.key));
-
-  const readPlans = config.modules.plan;
-  const toRead = readPlans ? found.slice(0, MAX_PLAN_READS) : [];
-  const outage = { seen: false };
-  const plans = await inBatches(toRead, PLAN_READS_AT_ONCE, ({ slice }) =>
-    releasePlan({ tracker }, slice.key, outage),
-  );
-
-  const slices: ReleaseSlice[] = found.map(({ slice, stage }, index) => {
-    const tasks = flight.tasksBySlice.get(slice.key) ?? [];
-    return {
-      key: slice.key,
-      title: slice.title,
-      stage,
-      url: slice.url,
-      featureKey: slice.featureKey,
-      feature: featureOf(slice, flight),
-      repos: byRepo(tasks),
-      ...blockersOf(slice, tasks),
-      plan: readPlans ? (plans[index] ?? { state: 'not-read' }) : null,
-    };
-  });
-
-  return {
-    slices,
-    plans: { read: readPlans, notRead: readPlans ? found.length - toRead.length : 0 },
-    problems: flight.problems,
-  };
 }

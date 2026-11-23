@@ -5,6 +5,7 @@ import {
   type Blocker,
   BoardColumnsResponseSchema,
   MAX_BOARD_TASKS,
+  MAX_RELEASE_SLICES,
   makeExample,
   ReleaseResponseSchema,
   type Slice,
@@ -14,8 +15,8 @@ import {
 import { PortUnavailableError, type Tracker } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
-import { MAX_PLAN_READS } from './board-views.js';
 import { keepPlan } from './plan-page.js';
+import { MAX_PLAN_READS } from './release-view.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const quiet = { logError: () => undefined };
@@ -92,7 +93,8 @@ function setup(
 ) {
   const base = loadConfig(DEMO);
   const composed = compose(base);
-  const tracker = new InMemoryTracker(options.seed ?? seed());
+  // The tracker's own clock is the test's, so what counts as recently released never depends on the day.
+  const tracker = new InMemoryTracker(options.seed ?? seed(), { now: () => Date.parse(NOW) });
   const deps: Deps = {
     ...composed,
     tracker,
@@ -370,30 +372,81 @@ test('the tracker being down is said as such', async () => {
   }
 });
 
-// --- the release view ---
+// --- the release board ---
 
-test('the release view holds the four stages nearest to release, nearest first, and nothing else', async () => {
-  const body = await setup({ seed: withReleaseTesting() }).release();
+/** The seed with slices in every column of the release board, and some outside it. */
+const releaseSeed = (): TrackerSeed => {
+  const data = withReleaseTesting();
+  data.slices.push(
+    slice('CLAIM-10', 'ready-for-release', { blockers: [blocker('OPS-1', 'Test data')] }),
+    slice('CLAIM-11', 'released', { updatedAt: '2026-11-20T00:00:00.000Z' }),
+    // Released, but longer ago than the board looks back.
+    slice('CLAIM-12', 'released', { updatedAt: '2026-10-01T00:00:00.000Z' }),
+    slice('CLAIM-13', 'released', { updatedAt: null }),
+  );
+  data.tasks.push(task('T-9', 'CLAIM-8', 'released'), task('T-10', 'CLAIM-9', 'in-release-testing'));
+  return data;
+};
+
+test('the release board holds its three columns and nothing else: nearest to release first, then the released, newest first', async () => {
+  const body = await setup({ seed: releaseSeed() }).release();
   expect(body.slices.map((s) => [s.key, s.stage])).toEqual([
     ['CLAIM-9', 'in-release-testing'],
     ['CLAIM-5', 'ready-for-release'],
-    ['CLAIM-6', 'in-testing'],
-    ['CLAIM-7', 'handover'],
+    ['CLAIM-10', 'ready-for-release'],
+    ['CLAIM-8', 'released'],
+    ['CLAIM-11', 'released'],
   ]);
   expect(body.slices[1]).toMatchObject({
     title: 'Slice CLAIM-5',
     featureKey: 'CLAIM',
     feature: { title: 'Make a claim' },
+    updatedAt: '2026-11-22T00:00:00.000Z',
+    progress: { total: 2, teamDone: 2 },
   });
+  expect(body.slices[3]).toMatchObject({ progress: { total: 1, teamDone: 1 } });
+});
+
+test("released slices are those the tracker last changed within the board's window, and the window is said", async () => {
+  const body = await setup({ seed: releaseSeed() }).release();
+  expect(body.released).toEqual({ withinDays: 14, notListed: 0 });
+  const wide = await setup({ seed: releaseSeed(), board: { releasedWithinDays: 60 } }).release();
+  expect(wide.released.withinDays).toBe(60);
+  expect(wide.slices.filter((s) => s.stage === 'released').map((s) => s.key)).toEqual([
+    'CLAIM-8',
+    'CLAIM-11',
+    'CLAIM-12',
+  ]);
+});
+
+test('at most a hundred released slices are listed, the newest, and the rest are counted', async () => {
+  const data = seed();
+  data.tasks = [];
+  data.slices = Array.from({ length: 103 }, (_, i) =>
+    slice(`R-${i + 1}`, 'released', {
+      updatedAt: new Date(Date.parse(NOW) - (i + 1) * 60_000).toISOString(),
+    }),
+  );
+  const body = await setup({ seed: data }).release();
+  expect(body.slices).toHaveLength(100);
+  expect(body.slices[0]?.key).toBe('R-1');
+  expect(body.slices.at(-1)?.key).toBe('R-100');
+  expect(body.released.notListed).toBe(3);
+});
+
+test('work in testing is counted as coming next, and is not on the board', async () => {
+  const body = await setup({ seed: releaseSeed() }).release();
+  expect(body.comingNext).toEqual({ inTesting: 1 });
+  expect(body.slices.some((s) => s.key === 'CLAIM-6' || s.key === 'CLAIM-7')).toBe(false);
 });
 
 test("a slice's tasks are grouped by repo, in repo order, those with no repo last, each with its stage", async () => {
-  const data = seed();
+  const data = releaseSeed();
   data.tasks.push(
     task('T-8', 'CLAIM-5', 'in-testing', { repo: null, blockers: [blocker('OPS-9', 'Waiting')] }),
   );
   const body = await setup({ seed: data }).release();
-  const first = body.slices[0];
+  const first = body.slices.find((s) => s.key === 'CLAIM-5');
   expect(first?.repos).toEqual([
     {
       repo: 'insurer/claims-service',
@@ -407,18 +460,19 @@ test("a slice's tasks are grouped by repo, in repo order, those with no repo las
   ]);
   expect(first?.blockers).toEqual([{ on: 'T-8', key: 'OPS-9', title: 'Waiting' }]);
   expect(first?.blockerCount).toBe(1);
-  expect(body.slices.find((s) => s.key === 'CLAIM-7')?.blockerCount).toBe(1);
-  expect(body.slices.find((s) => s.key === 'CLAIM-7')?.repos).toEqual([]);
+  expect(first?.progress).toEqual({ total: 3, teamDone: 2 });
+  expect(body.slices.find((s) => s.key === 'CLAIM-10')?.blockerCount).toBe(1);
+  expect(body.slices.find((s) => s.key === 'CLAIM-10')?.repos).toEqual([]);
 });
 
 test('a plan kept on the slice gives its flag and whether every task says it merges dark', async () => {
-  const { deps, release } = setup();
+  const { deps, release } = setup({ seed: releaseSeed() });
   await keep(deps, 'CLAIM-5');
-  await keep(deps, 'CLAIM-6', {
+  await keep(deps, 'CLAIM-9', {
     flag: null,
-    tasks: planFor('CLAIM-6', { id: 'CLAIM-6-E1', hash: '0'.repeat(12) }).tasks.map((t, i) => ({
+    tasks: planFor('CLAIM-9', { id: 'CLAIM-9-E1', hash: '0'.repeat(12) }).tasks.map((t, i) => ({
       ...t,
-      examples: ['CLAIM-6-E1'],
+      examples: ['CLAIM-9-E1'],
       mergesDark: i === 0,
     })),
   });
@@ -430,13 +484,32 @@ test('a plan kept on the slice gives its flag and whether every task says it mer
     tasks: 2,
     mergeDark: 2,
   });
-  expect(body.slices.find((s) => s.key === 'CLAIM-6')?.plan).toEqual({
+  expect(body.slices.find((s) => s.key === 'CLAIM-9')?.plan).toEqual({
     state: 'kept',
     flag: null,
     tasks: 2,
     mergeDark: 1,
   });
-  expect(body.slices.find((s) => s.key === 'CLAIM-7')?.plan).toEqual({ state: 'none' });
+  expect(body.slices.find((s) => s.key === 'CLAIM-10')?.plan).toEqual({ state: 'none' });
+});
+
+test('no plan is ever read for a released slice', async () => {
+  const { deps } = setup({ seed: releaseSeed() });
+  await keep(deps, 'CLAIM-8');
+  const read: string[] = [];
+  const real = deps.tracker;
+  const tracker = over(real, {
+    getNote: async (key: string, marker: string) => {
+      read.push(key);
+      return real.getNote(key, marker);
+    },
+  });
+  const body = ReleaseResponseSchema.parse(
+    await (await createApp({ ...deps, tracker }, quiet).request('/api/release')).json(),
+  );
+  expect([...new Set(read)].sort()).toEqual(['CLAIM-10', 'CLAIM-5', 'CLAIM-9']);
+  expect(body.slices.filter((s) => s.stage === 'released').map((s) => s.plan)).toEqual([null, null]);
+  expect(body.plans).toEqual({ read: true, notRead: 0 });
 });
 
 test('a long flag description is cut, not sent whole', async () => {
@@ -447,19 +520,19 @@ test('a long flag description is cut, not sent whole', async () => {
 });
 
 test('a plan that cannot be read leaves that slice without flag detail and never fails the page', async () => {
-  const { deps } = setup();
+  const { deps } = setup({ seed: releaseSeed() });
   await keep(deps, 'CLAIM-5');
   const real = deps.tracker;
   const tracker = over(real, {
     getNote: async (key: string, marker: string) => {
-      if (key === 'CLAIM-6') throw new PortUnavailableError('tracker');
+      if (key === 'CLAIM-10') throw new PortUnavailableError('tracker');
       return real.getNote(key, marker);
     },
   });
   const res = await createApp({ ...deps, tracker }, quiet).request('/api/release');
   expect(res.status).toBe(200);
   const body = ReleaseResponseSchema.parse(await res.json());
-  expect(body.slices.find((s) => s.key === 'CLAIM-6')?.plan).toEqual({ state: 'unreadable' });
+  expect(body.slices.find((s) => s.key === 'CLAIM-10')?.plan).toEqual({ state: 'unreadable' });
   expect(body.slices.find((s) => s.key === 'CLAIM-5')?.plan).toMatchObject({ state: 'kept' });
 });
 
@@ -484,9 +557,11 @@ test('with the plan module off no plan is read at all', async () => {
 test('plans are read for at most thirty slices, four at a time, nearest to release first, and the rest are said', async () => {
   const data = seed();
   data.slices = [
-    ...Array.from({ length: 28 }, (_, i) => slice(`H-${i + 1}`, 'handover')),
-    ...Array.from({ length: 4 }, (_, i) => slice(`R-${i + 1}`, 'ready-for-release')),
-    slice('T-1', 'in-testing'),
+    ...Array.from({ length: 29 }, (_, i) => slice(`R-${i + 1}`, 'ready-for-release')),
+    ...Array.from({ length: 4 }, (_, i) => slice(`T-${i + 1}`, 'in-release-testing')),
+    // Neither of these is asked about: one is not on this board, the other has gone out.
+    slice('H-1', 'handover'),
+    slice('X-1', 'released'),
   ];
   data.tasks = [];
   const { deps } = setup({ seed: data });
@@ -509,25 +584,36 @@ test('plans are read for at most thirty slices, four at a time, nearest to relea
   );
   expect(MAX_PLAN_READS).toBe(30);
   expect(read).toHaveLength(30);
-  expect(read.slice(0, 5)).toEqual(['R-1', 'R-2', 'R-3', 'R-4', 'T-1']);
+  expect(read.slice(0, 5)).toEqual(['T-1', 'T-2', 'T-3', 'T-4', 'R-1']);
   expect(most).toBeLessThanOrEqual(4);
   expect(most).toBeGreaterThan(1);
-  expect(body.slices).toHaveLength(33);
+  expect(body.slices).toHaveLength(34);
   expect(body.plans).toEqual({ read: true, notRead: 3 });
   expect(body.slices.filter((s) => s.plan?.state === 'not-read').map((s) => s.key)).toEqual([
-    'H-26',
-    'H-27',
-    'H-28',
+    'R-27',
+    'R-28',
+    'R-29',
   ]);
 });
 
-test('the release view is for the team asked for', async () => {
-  const data = seed();
-  data.slices.push(slice('QUOTE-9', 'in-testing', { owningTeam: 'sales' }));
+test('the release board is for the team asked for', async () => {
+  const data = releaseSeed();
+  data.slices.push(
+    slice('QUOTE-9', 'ready-for-release', { owningTeam: 'sales' }),
+    slice('QUOTE-8', 'in-testing', { owningTeam: 'sales' }),
+  );
   const { release, app } = setup({ seed: data, defaultTeam: 'sales' });
-  expect((await release()).slices.map((s) => s.key)).toEqual(['QUOTE-9']);
-  expect((await release('?team=claims')).slices.map((s) => s.key)).toEqual(['CLAIM-5', 'CLAIM-6', 'CLAIM-7']);
-  expect((await release('?team=*')).slices).toHaveLength(4);
+  const sales = await release();
+  expect(sales.slices.map((s) => s.key)).toEqual(['QUOTE-9']);
+  expect(sales.comingNext.inTesting).toBe(1);
+  expect((await release('?team=claims')).slices.map((s) => s.key)).toEqual([
+    'CLAIM-9',
+    'CLAIM-5',
+    'CLAIM-10',
+    'CLAIM-8',
+    'CLAIM-11',
+  ]);
+  expect((await release('?team=*')).slices).toHaveLength(6);
   expect((await app.request('/api/release?team=')).status).toBe(400);
 });
 
@@ -664,4 +750,27 @@ test('the whole answer lists at most two thousand tasks: slices nearest to done 
 test('an answer within the bound says nothing about tasks left out', async () => {
   const body = await setup().columns();
   expect(body.problems.filter((p) => p.code === 'too_many_tasks')).toEqual([]);
+});
+
+test('the release board carries no more slices than the contract allows, and says what was cut', async () => {
+  const data = seed();
+  data.tasks = [];
+  data.slices = [
+    ...Array.from({ length: MAX_RELEASE_SLICES }, (_, i) => slice(`W-${i + 1}`, 'ready-for-release')),
+    slice('T-1', 'in-release-testing'),
+    slice('R-1', 'released'),
+  ];
+  const body = await setup({ seed: data, plan: false }).release();
+  expect(body.slices).toHaveLength(MAX_RELEASE_SLICES);
+  // Nearest to release first, and what went out is kept: the ready for release give way, from the end.
+  expect(body.slices[0]?.key).toBe('T-1');
+  expect(body.slices.at(-1)?.key).toBe('R-1');
+  expect(body.slices.some((s) => s.key === `W-${MAX_RELEASE_SLICES}`)).toBe(false);
+  expect(body.problems).toContainEqual({
+    code: 'too_many_slices',
+    message:
+      'Only 5,100 slices are listed on the release board, those nearest to release first: 2 more that are ready for release or in release testing are not shown.',
+  });
+  const slices = Array.from({ length: MAX_RELEASE_SLICES + 1 }, () => body.slices[0]);
+  expect(ReleaseResponseSchema.safeParse({ ...body, slices }).success).toBe(false);
 });

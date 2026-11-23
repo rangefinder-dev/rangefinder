@@ -20,8 +20,8 @@ Rangefinder points things out. It never moves a ticket, approves, blocks or merg
 | :----------------------------------------------- | :-------------------------------------------- | :------------------------------------------------ |
 | See the slices in flight                         | **Slices** (the home page)                    | `rangefinder slices`                              |
 | Read one slice, its tasks and pull requests      | Click a slice                                 |                                                   |
+| See what is committed to, feature by feature     | **Upstream**                                  |                                                   |
 | Look across the board, column by column          | **Team board**                                |                                                   |
-| See each feature's slices by stage               | **Features**                                  |                                                   |
 | See what is ready for release or nearly so       | **Release**                                   |                                                   |
 | Walk the board at stand-up                       | **Team board**, then **Walk the board**       | `rangefinder board`                               |
 | Post the morning summary to chat                 |                                               | `rangefinder board --send`                        |

@@ -1,11 +1,10 @@
 import type { Modules } from '@rangefinder-dev/core/model';
 import { useEffect, useRef, useState } from 'react';
-import { Link, Route, Routes, useLocation } from 'react-router';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { ApiError, api } from './api';
 import { BoardPage } from './BoardPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { newView, refreshEverything, useCacheStatus } from './cache';
-import { FeatureBoardPage } from './FeatureBoardPage';
 import { ModulesContext } from './modules';
 import { ReleasePage } from './ReleasePage';
 import { ReviewPage } from './ReviewPage';
@@ -13,14 +12,15 @@ import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
 import { TeamPicker, TeamProvider } from './team';
 import { ThemeControl } from './theme';
+import { UpstreamPage } from './UpstreamPage';
 
 /**
  * The views of the board, in the order they are read. All of them are part of the board module.
  * The morning summary is a panel on the Team board; its page at /walk still answers, without a tab.
  */
 const BOARD_LINKS = [
+  ['/upstream', 'Upstream'],
   ['/board', 'Team board'],
-  ['/features', 'Features'],
   ['/release', 'Release'],
 ] as const;
 
@@ -158,7 +158,9 @@ export function App() {
             <Route path="/" element={<SlicesPage />} />
             <Route path="/slices/:key" element={<SlicePage />} />
             <Route path="/board" element={<ColumnBoardPage />} />
-            <Route path="/features" element={<FeatureBoardPage />} />
+            <Route path="/upstream" element={<UpstreamPage />} />
+            {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
+            <Route path="/features" element={<Navigate to="/upstream" replace />} />
             <Route path="/release" element={<ReleasePage />} />
             <Route path="/walk" element={<BoardPage />} />
             <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />

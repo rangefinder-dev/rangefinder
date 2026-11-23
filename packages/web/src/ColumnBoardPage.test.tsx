@@ -403,12 +403,12 @@ describe('the boards in the shell', () => {
         .map((a) => [a.textContent, a.getAttribute('href')]),
     ).toEqual([
       ['Slices', '/'],
+      ['Upstream', '/upstream'],
       ['Team board', '/board'],
-      ['Features', '/features'],
       ['Release', '/release'],
     ]);
     expect(within(nav).getByRole('link', { name: 'Team board' })).toHaveAttribute('aria-current', 'page');
-    expect(within(nav).getByRole('link', { name: 'Features' })).not.toHaveAttribute('aria-current');
+    expect(within(nav).getByRole('link', { name: 'Upstream' })).not.toHaveAttribute('aria-current');
     expect(await screen.findByRole('heading', { level: 1, name: 'Team board' })).toBeVisible();
   });
 
@@ -422,22 +422,22 @@ describe('the boards in the shell', () => {
     expect(nav.querySelector('[aria-current]')).toBeNull();
   });
 
-  it.each([
-    ['/features', 'Features', 'Features'],
-    ['/release', 'Release', 'Release'],
-  ])('serves %s and marks its link', async (path, link, heading) => {
-    mockFetch().mockImplementation(answer(true));
-    renderApp(path);
-    expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeVisible();
-    expect(await screen.findByRole('link', { name: link })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: 'Team board' })).not.toHaveAttribute('aria-current');
-  });
+  it.each([['/release', 'Release', 'Release']])(
+    'serves %s and marks its link',
+    async (path, link, heading) => {
+      mockFetch().mockImplementation(answer(true));
+      renderApp(path);
+      expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeVisible();
+      expect(await screen.findByRole('link', { name: link })).toHaveAttribute('aria-current', 'page');
+      expect(screen.getByRole('link', { name: 'Team board' })).not.toHaveAttribute('aria-current');
+    },
+  );
 
   it('shows none of the board links when the module is off', async () => {
     mockFetch().mockImplementation(answer(false));
     renderApp('/');
     await screen.findByText('Signed in as', { exact: false });
-    for (const name of ['Team board', 'Features', 'Release', 'Walk the board']) {
+    for (const name of ['Upstream', 'Team board', 'Release', 'Walk the board']) {
       expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
     }
   });

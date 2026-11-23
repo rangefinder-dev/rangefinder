@@ -242,6 +242,32 @@ export const BoardColumnsResponseSchema = z.object({
 export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;
 
 /**
+ * The upstream board: what has been committed to. A card for every slice in flight and for every
+ * slice released within `releasedWithinDays`, as many as the tracker's own limits allow; when the
+ * tracker cut either list, `problems` says so.
+ */
+/** A slice on the upstream board: the board card without its tasks, which that board does not draw. */
+export const UpstreamCardSchema = BoardCardSchema.omit({ tasks: true, tasksMore: true });
+export type UpstreamCard = z.infer<typeof UpstreamCardSchema>;
+
+/**
+ * The most cards one upstream answer carries: as many slices in flight as a tracker may be set to
+ * list (5,000) and the hundred released that it lists beside them. The server cuts to this and says so.
+ */
+export const MAX_UPSTREAM_CARDS = 5100;
+
+export const UpstreamResponseSchema = z.object({
+  asOf: z.iso.datetime(),
+  staleAfterDays: z.number().int().min(1),
+  /** How far back the released slices go: the setting `board.releasedWithinDays`. */
+  releasedWithinDays: z.number().int().min(1).max(90),
+  /** By stage, left to right, then by key. The tracker's rank is not read, so this is not an order of priority. */
+  cards: z.array(UpstreamCardSchema).max(MAX_UPSTREAM_CARDS),
+  problems: z.array(TrackerProblemSchema),
+});
+export type UpstreamResponse = z.infer<typeof UpstreamResponseSchema>;
+
+/**
  * What the plan kept on a slice says about releasing it. `none`: no plan is kept there. `unreadable`:
  * the tracker could not be asked. `not-read`: the view reads only so many plans, and this was past them.
  */
@@ -269,33 +295,60 @@ export const ReleaseTaskSchema = z.object({
   url: LinkUrlSchema.nullable(),
 });
 
+/** The most released slices the release board lists, most recently updated first; the rest are counted. */
+export const MAX_RELEASED_LISTED = 100;
+
+/**
+ * The most slices one release answer carries, the released among them: as many slices in flight as
+ * a tracker may be set to list (5,000) and the released that are listed. The server cuts to this and says so.
+ */
+export const MAX_RELEASE_SLICES = 5000 + MAX_RELEASED_LISTED;
+
 export const ReleaseSliceSchema = z.object({
   key: z.string().min(1),
   title: z.string(),
-  stage: z.enum(['in-release-testing', 'ready-for-release', 'in-testing', 'handover']),
+  /** The release board's three columns. A slice in testing or handed over is the team board's. */
+  stage: z.enum(['ready-for-release', 'in-release-testing', 'released']),
   url: LinkUrlSchema.nullable(),
   featureKey: z.string().min(1).nullable(),
   feature: FeatureSchema.nullable(),
+  progress: SliceProgressSchema,
+  /**
+   * When the tracker last recorded a change: for a released slice, the nearest thing there is to
+   * when it was released. Null when the tracker does not say.
+   */
+  updatedAt: z.iso.datetime().nullable(),
   /** The slice's tasks by repo, in repo order; tasks that name no repo come last, under null. */
   repos: z.array(z.object({ repo: z.string().min(1).nullable(), tasks: z.array(ReleaseTaskSchema) })),
   blockers: z.array(BoardBlockerSchema).max(MAX_CARD_BLOCKERS),
   blockerCount: z.number().int().min(0),
-  /** Null when the plan module is off: then no plan is looked for. */
+  /** Null when the plan module is off, and for a released slice: then no plan is looked for. */
   plan: ReleasePlanSchema.nullable(),
 });
 export type ReleaseSlice = z.infer<typeof ReleaseSliceSchema>;
 
 /**
- * What is on its way out: in release testing, ready for release, in testing, and handed over. Nothing
- * here releases anything.
+ * The release board: what is ready for release, what is in release testing, and what was released
+ * lately. Nothing here releases anything.
  */
 export const ReleaseResponseSchema = z.object({
-  /** Nearest to release first, then by key. */
-  slices: z.array(ReleaseSliceSchema),
+  /**
+   * In release testing, then ready for release, each by key: nearest to release first, the order
+   * plans are read in. Then the released, most recently updated first.
+   */
+  slices: z.array(ReleaseSliceSchema).max(MAX_RELEASE_SLICES),
+  released: z.object({
+    /** `board.releasedWithinDays`: how far back a released slice is still listed. */
+    withinDays: z.number().int().min(1).max(90),
+    /** How many released slices in that window were past `MAX_RELEASED_LISTED`. */
+    notListed: z.number().int().min(0),
+  }),
+  /** Work the team still holds that is on its way here: said as a count, shown on the team board. */
+  comingNext: z.object({ inTesting: z.number().int().min(0) }),
   plans: z.object({
     /** False when the plan module is off. */
     read: z.boolean(),
-    /** How many slices were past the number of plans this view reads. */
+    /** How many slices not yet released were past the number of plans this view reads. */
     notRead: z.number().int().min(0),
   }),
   problems: z.array(TrackerProblemSchema),
