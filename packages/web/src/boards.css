@@ -653,3 +653,24 @@
 .board-count {
   text-align: left;
 }
+
+/*
+ * On a wide screen the board scrolls inside itself in both directions, no taller than the window, so
+ * the stage names and their counts stay in view however far down the cards go.
+ */
+@media (min-width: 641px) {
+  .board-scroll:has(.board-grid, .board-lanes) {
+    max-height: calc(100vh - 16px);
+    overflow: auto;
+    padding-top: 0;
+  }
+
+  .board-grid .board-column-head,
+  .board-lane-heads {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding-top: 6px;
+    background: var(--bg, #f5f6f8);
+  }
+}
