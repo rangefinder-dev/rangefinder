@@ -62,7 +62,9 @@ export const MAX_REPOS_CHECKED = 20;
 const DEFAULT_SECTION_TIMEOUT_MS = 60_000;
 /** The marker of the plan note: reading it proves comments can be read, whether or not there is one. */
 const NOTE_MARKER = 'plan';
-const MAX_CAUSE_CHARS = 300;
+// Longer than any cause an adapter writes, so nothing is cut here: a cut made before secrets are
+// taken out could leave part of one behind.
+const MAX_CAUSE_CHARS = 1_000;
 
 const TITLES: Record<CheckSectionName, string> = {
   config: 'Config',
@@ -194,7 +196,10 @@ function trackerFailure(config: RangefinderConfig, cause: string, doing: string)
   if (/answered 400\b/.test(cause)) {
     return {
       message: `${doing} failed: the tracker rejected the query${said}.`,
-      fix: 'Check tracker.projectKey, tracker.issueTypes and tracker.owningTeamField against what the site really has.',
+      fix:
+        config.tracker.kind === 'jira' && config.tracker.scope?.jql
+          ? 'Check the clause in tracker.scope.jql first: it is the one part of the query you wrote. Then tracker.projectKey, tracker.issueTypes and tracker.owningTeamField.'
+          : 'Check tracker.projectKey, tracker.issueTypes and tracker.owningTeamField against what the site really has.',
     };
   }
   if (/timed out|took too long/.test(cause)) {

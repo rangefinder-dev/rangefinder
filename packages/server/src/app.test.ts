@@ -12,6 +12,7 @@ import {
   STAGES,
   TeamsResponseSchema,
 } from '@rangefinder-dev/core';
+import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test, vi } from 'vitest';
 import { createApp } from './app.js';
 import { BoardResponseSchema } from './board.js';
@@ -592,4 +593,25 @@ test('a repo source control may not read is named, not silently passed over', as
       message: expect.stringMatching(/insurer\/ios-app is not a repo Rangefinder is set up to read/),
     },
   ]);
+});
+
+test('a scope clause the tracker refuses is said as such, not as the tracker being down', async () => {
+  const deps = demoDeps();
+  deps.tracker = new Proxy(deps.tracker, {
+    get(target, name) {
+      if (name === 'listSlices') {
+        return async () => {
+          throw new PortUnavailableError(
+            'tracker',
+            new Error('The clause in tracker.scope.jql is the likely cause: Jira answered 400'),
+          );
+        };
+      }
+      const value = Reflect.get(target, name, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const res = await createApp(deps, { logError: () => undefined }).request('/api/slices');
+  expect(res.status).toBe(502);
+  expect(await res.json()).toEqual({ error: 'tracker_scope_rejected' });
 });

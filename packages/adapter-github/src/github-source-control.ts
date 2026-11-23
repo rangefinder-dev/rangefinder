@@ -489,6 +489,10 @@ export class GitHubSourceControl implements SourceControl {
         redirect: 'error',
       });
     } catch (error) {
+      // How a refused redirect arrives from Node's fetch: not an outage, and worth saying apart.
+      if (isRefusedRedirect(error)) {
+        throw unavailable('GitHub answered with a redirect, which is never followed');
+      }
       throw unavailable(`GitHub could not be reached: ${describe(error)}`);
     }
     // In case the fetch we were given does not honour `redirect: 'error'`: still never followed.
@@ -562,6 +566,12 @@ async function explain(response: Response, token: string): Promise<string> {
 }
 
 /** A short reason with no request detail in it: a timeout, or the network's own error code. Never the message. */
+const isRefusedRedirect = (error: unknown): boolean =>
+  error instanceof Error &&
+  error.cause instanceof Error &&
+  /redirect/i.test(error.cause.message) &&
+  (error.cause as { code?: unknown }).code === undefined;
+
 function describe(error: unknown): string {
   if (!(error instanceof Error)) return 'unknown error';
   if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'the request timed out';

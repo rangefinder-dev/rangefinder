@@ -187,7 +187,8 @@ describe('the token goes to the configured address and nowhere else', () => {
       const { github, sourceControl } = make();
       github.failNext('redirect');
       const cause = await causeOf(everyCall(sourceControl)[i]?.() ?? call());
-      expect(cause).toBe('GitHub could not be reached: the request failed');
+      // Said as what it is: a renamed repo is not a network fault.
+      expect(cause).toBe('GitHub answered with a redirect, which is never followed');
       expect(github.calls.filter((c) => c.origin === ELSEWHERE)).toEqual([]);
       expect(github.calls.every((c) => c.origin === API)).toBe(true);
       expect(github.calls).toHaveLength(1);

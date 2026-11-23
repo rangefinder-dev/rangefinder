@@ -472,7 +472,8 @@ function blamingScope(error: unknown): unknown {
   if (!(cause instanceof JiraAnswer) || cause.status !== 400) return error;
   return new PortUnavailableError(
     'tracker',
-    new Error(`${cause.message} (the likely cause is the clause in tracker.scope.jql)`),
+    // First, so that no later cut of a long answer can lose it.
+    new Error(`The clause in tracker.scope.jql is the likely cause: ${cause.message}`),
   );
 }
 
