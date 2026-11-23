@@ -1,10 +1,12 @@
+import { execSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sampleData } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import {
+  PlanCheckResponseSchema,
   PlanContextResponseSchema,
   PlanDraftResponseSchema,
   PlanPageResponseSchema,
@@ -19,6 +21,7 @@ import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog } from './gate-log.js';
 import { agentLabel, DraftGate, draftPlan } from './plan-draft.js';
+import { startServer } from './start.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const JSON_HEADERS = { 'content-type': 'application/json' };
@@ -150,6 +153,7 @@ test('a slice whose tasks name no repo yet has every configured checkout read, a
     repos: Object.keys(checkouts).sort(),
     allCheckouts: true,
     reason: null,
+    readOnlyBy: 'preset',
   });
   expect((await page('CLAIM-1')).draft.allCheckouts).toBe(false);
   await draft('CLAIM-2');
@@ -423,4 +427,289 @@ test('draftPlan can be used without the app, as the command line does', async ()
   );
   expect(result.tookMs).toBe(2500);
   expect(result.draftedBy).toBe('claude-code');
+});
+
+// --- after review ---
+
+test('a host name that is not this machine gets 403 on the draft and context routes, even in demo', async () => {
+  // The demo config answers to any Host name elsewhere; these two start an agent or hand out what
+  // the checkouts hold, so a page that points its own name at 127.0.0.1 is refused here regardless.
+  const { app, deps, calls } = setup();
+  expect(deps.config.demo).toBe(true);
+  for (const host of [
+    'evil.example',
+    'evil.example:4400',
+    '127.0.0.1.evil.example',
+    'localhost.evil.example',
+  ]) {
+    const res = await app.request('/api/slices/CLAIM-2/plan/draft', {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, host },
+      body: '{}',
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'forbidden_host' });
+    const pack = await app.request('/api/slices/CLAIM-2/context', { headers: { host } });
+    expect(pack.status).toBe(403);
+  }
+  expect(calls).toEqual([]);
+  // The rest of the demo is as it was, and a loopback name still drafts.
+  expect((await app.request('/api/me', { headers: { host: 'evil.example' } })).status).toBe(200);
+  const local = await app.request('/api/slices/CLAIM-2/plan/draft', {
+    method: 'POST',
+    headers: { ...JSON_HEADERS, host: '127.0.0.1:4400' },
+    body: '{}',
+  });
+  expect(local.status).toBe(200);
+});
+
+test('a server with drafting configured does not start in demo, on the network, or behind a sign-in', async () => {
+  const base = loadConfig(DEMO);
+  const plan = { draft: { checkouts: { r: checkout() }, timeoutSeconds: 60 } };
+  await expect(startServer({ ...base, plan, server: { host: '127.0.0.1', port: 0 } })).rejects.toThrow(
+    /plan\.draft.*demo is on/is,
+  );
+  // The smallest config that can be tried: sample data, not demo, on this machine.
+  const server = await startServer({ ...base, demo: false, plan, server: { host: '127.0.0.1', port: 0 } });
+  await server.close();
+});
+
+test('a request withdrawn while the agent runs stops it, gives the place back and writes no gate line', async () => {
+  let seen: AbortSignal | undefined;
+  let stopped = false;
+  const { app, deps, calls } = setup({
+    explore: (request) =>
+      new Promise((_resolve, reject) => {
+        seen = request.signal;
+        request.signal?.addEventListener('abort', () => {
+          stopped = true;
+          reject(new PortUnavailableError('agent', new AgentFailure('cancelled', 'withdrawn')));
+        });
+      }),
+  });
+  const tab = new AbortController();
+  const pending = app.request(
+    new Request('http://localhost/api/slices/CLAIM-2/plan/draft', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: '{}',
+      signal: tab.signal,
+    }),
+  );
+  for (let i = 0; i < 200 && calls.length === 0; i += 1) await new Promise((r) => setTimeout(r, 5));
+  expect(seen).toBeDefined();
+  tab.abort();
+  const res = await pending;
+  expect(stopped).toBe(true);
+  expect(res.status).toBe(409);
+  expect(((await res.json()) as { error: string }).error).toBe('draft_cancelled');
+  expect(await readGateLog(deps, 'CLAIM-2')).toEqual([]);
+  // The place is free again: the next draft starts the agent, and is not told one is running.
+  void app.request('/api/slices/CLAIM-2/plan/draft', { method: 'POST', headers: JSON_HEADERS, body: '{}' });
+  for (let i = 0; i < 200 && calls.length < 2; i += 1) await new Promise((r) => setTimeout(r, 5));
+  expect(calls.length).toBe(2);
+});
+
+test('an agent that answers after the request was withdrawn still leaves no gate line', async () => {
+  const tab = new AbortController();
+  const { deps } = setup({
+    // An adapter that takes no notice of the signal: the answer arrives to nobody.
+    explore: async () => {
+      tab.abort();
+      return { text: JSON.stringify(planFor()) };
+    },
+  });
+  await expect(
+    draftPlan(
+      deps,
+      'CLAIM-2',
+      { id: 'u', name: 'A Person', email: 'a@example.com' },
+      {
+        gate: new DraftGate(),
+        signal: tab.signal,
+      },
+    ),
+  ).rejects.toMatchObject({ code: 'draft_cancelled' });
+  expect(await readGateLog(deps, 'CLAIM-2')).toEqual([]);
+});
+
+test('closing the connection stops a stand-in agent started by a real server, and everything it started', async () => {
+  const marker = `rfdraftstub${process.pid}x${Date.now()}`;
+  const base = loadConfig(DEMO);
+  const parsed = RangefinderConfigSchema.parse({
+    ...base,
+    demo: false,
+    modules: { ...base.modules, plan: true },
+    agent: {
+      kind: 'command',
+      command: [process.execPath, '-e', 'process.exit(9)'],
+      // A stand-in that never answers. No real harness is run.
+      exploreCommand: [process.execPath, '-e', 'setTimeout(()=>{},60000)', '--', marker, '{dirs}'],
+    },
+    plan: { draft: { checkouts: { 'insurer/claims-service': checkout() }, timeoutSeconds: 60 } },
+  });
+  const config = { ...parsed, server: { host: '127.0.0.1', port: 0 } };
+  const count = (): string =>
+    execSync(`ps -eo args | grep -c "[r]${marker.slice(1)}" || true`)
+      .toString()
+      .trim();
+  const server = await startServer(config, { logError: () => {} });
+  try {
+    const tab = new AbortController();
+    const pending = fetch(`${server.url}/api/slices/CLAIM-2/plan/draft`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: '{}',
+      signal: tab.signal,
+    }).catch((error: unknown) => error);
+    for (let i = 0; i < 100 && count() === '0'; i += 1) await new Promise((r) => setTimeout(r, 50));
+    expect(count()).toBe('1');
+    tab.abort();
+    await pending;
+    for (let i = 0; i < 100 && count() !== '0'; i += 1) await new Promise((r) => setTimeout(r, 50));
+    expect(count()).toBe('0');
+    // And the slice can be drafted again: its place was given back.
+    const again = new AbortController();
+    const second = fetch(`${server.url}/api/slices/CLAIM-2/plan/draft`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: '{}',
+      signal: again.signal,
+    }).catch((error: unknown) => error);
+    for (let i = 0; i < 100 && count() === '0'; i += 1) await new Promise((r) => setTimeout(r, 50));
+    expect(count()).toBe('1');
+    again.abort();
+    await second;
+    for (let i = 0; i < 100 && count() !== '0'; i += 1) await new Promise((r) => setTimeout(r, 50));
+  } finally {
+    await server.close();
+  }
+}, 30_000);
+
+test('a checkout that resolves to the filesystem root or the home directory is refused, by name', async () => {
+  const link = join(checkout(), 'to-home');
+  const { symlinkSync } = await import('node:fs');
+  symlinkSync(homedir(), link);
+  for (const path of ['/', homedir(), link]) {
+    const { draft, page, calls } = setup({ checkouts: { 'insurer/claims-service': path } });
+    const res = await draft('CLAIM-2');
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string; reason: string };
+    expect(body.error).toBe('checkout_unsafe');
+    expect(body.reason).toContain('insurer/claims-service');
+    expect(body.reason).toMatch(/whole|home/);
+    expect(calls).toEqual([]);
+    expect((await page('CLAIM-2')).draft).toMatchObject({ available: false, reason: body.reason });
+  }
+});
+
+test('the plan page still loads when the tasks cannot be read for drafting, and says drafting is unavailable and why', async () => {
+  const { deps, page, app } = setup();
+  deps.tracker.listTasks = async () => {
+    throw new PortUnavailableError('tracker', new Error('down'));
+  };
+  const res = await app.request('/api/slices/CLAIM-2/plan');
+  expect(res.status).toBe(200);
+  const { draft } = await page();
+  expect(draft.available).toBe(false);
+  expect(draft.reason).toMatch(/tasks could not be read/);
+});
+
+test('guidance is labelled by the repo name the config gives, not by the folder it happens to be in', async () => {
+  const { draft, calls, app } = setup();
+  await draft('CLAIM-1');
+  const prompt = calls[0]?.prompt ?? '';
+  expect(prompt).toMatch(/<<<BEGIN [0-9a-f]{24} guidance insurer\/ios-app\/architecture\.md>>>/);
+  expect(prompt).not.toMatch(/guidance rf-draft-/);
+  const pack = PlanContextResponseSchema.parse(
+    await (await app.request('/api/slices/CLAIM-1/context')).json(),
+  );
+  expect(pack.text).toMatch(/guidance insurer\/claims-service\/architecture\.md>>>/);
+  // What is missing is said by the same name.
+  const bare = realpathSync(mkdtempSync(join(tmpdir(), 'rf-bare-')));
+  const none = setup({ checkouts: { 'insurer/claims-service': bare } });
+  const said = PlanContextResponseSchema.parse(
+    await (await none.app.request('/api/slices/CLAIM-2/context')).json(),
+  );
+  expect(said.notices.join(' ')).toContain('insurer/claims-service has no .rangefinder guidance');
+});
+
+test('the prompt claims no more than is known: it asks the agent to keep to the repos, and does not say it cannot leave them', async () => {
+  const { draft, calls } = setup();
+  await draft('CLAIM-1');
+  const prompt = calls[0]?.prompt ?? '';
+  expect(prompt).not.toMatch(/and only read them|You cannot run anything/);
+  expect(prompt).toContain('Read nothing outside these directories');
+});
+
+test('the page is told who says the command only reads: the preset, or whoever wrote the command out', async () => {
+  expect((await setup().page()).draft.readOnlyBy).toBe('preset');
+  const written = setup({
+    agent: {
+      kind: 'command',
+      command: ['my-agent'],
+      exploreCommand: ['my-agent', '{dirs}'],
+      timeoutMs: 1000,
+      env: [],
+    },
+  });
+  expect((await written.page()).draft).toMatchObject({ available: true, readOnlyBy: 'config' });
+  expect((await setup({ explore: null }).page()).draft.readOnlyBy).toBeNull();
+});
+
+test('a plan can be checked without being kept, with writing switched off, and nothing is written', async () => {
+  const { app, deps } = setup();
+  deps.trackerWriter = null;
+  const check = (text: string, key = 'CLAIM-2') =>
+    app.request(`/api/slices/${key}/plan/check`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ text }),
+    });
+  const res = await check(JSON.stringify({ ...planFor(), extra: 1 }));
+  expect(res.status).toBe(200);
+  const body = PlanCheckResponseSchema.parse(await res.json());
+  expect(body.plan.plan.sliceKey).toBe('CLAIM-2');
+  expect(body.plan.hash).toMatch(/^[0-9a-f]{64}$/);
+  expect(body.plan.approval).toBeNull();
+  expect(body.plan.submittedBy).toBeNull();
+  expect(body.plan.routes.length).toBe(1);
+  expect(body.notices.join(' ')).toContain('extra');
+  expect(await deps.tracker.getNote('CLAIM-2', 'plan')).toBeNull();
+  expect(await readGateLog(deps, 'CLAIM-2')).toEqual([]);
+
+  const bad = await check('not a plan');
+  expect(bad.status).toBe(400);
+  expect(((await bad.json()) as { error: string }).error).toBe('bad_plan');
+  const other = await check(JSON.stringify(planFor('CLAIM-1')));
+  expect(other.status).toBe(400);
+  expect(((await other.json()) as { reason: string }).reason).toContain('not for this slice');
+  expect((await check('x', 'NOPE-1')).status).toBe(404);
+  expect(
+    (
+      await app.request('/api/slices/CLAIM-2/plan/check', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ text: 'x', more: 1 }),
+      })
+    ).status,
+  ).toBe(400);
+  // Checking a kept plan is the same check, with writes on as well.
+  const on = setup();
+  const kept = await on.app.request('/api/slices/CLAIM-2/plan/check', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ text: JSON.stringify(planFor()) }),
+  });
+  expect(kept.status).toBe(200);
+  expect(await on.deps.tracker.getNote('CLAIM-2', 'plan')).toBeNull();
+});
+
+test('with writing switched off a plan is still drafted, and the page says drafting is available', async () => {
+  const { deps, draft, page } = setup();
+  deps.trackerWriter = null;
+  const state = await page();
+  expect(state.canWrite).toBe(false);
+  expect(state.draft.available).toBe(true);
+  expect((await draft()).status).toBe(200);
 });

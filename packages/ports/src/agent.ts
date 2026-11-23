@@ -12,12 +12,18 @@ export interface ExploreRequest {
   /** Everything the agent needs. Untrusted text inside it is already fenced by the caller. */
   prompt: string;
   /**
-   * The directories the agent may read, as absolute paths the caller has already resolved: the first
-   * is where it starts. It is given no others, and may write to none.
+   * The directories the agent is given to read, as absolute paths the caller has already resolved.
+   * It is told of no others and may write to none. It does not start in any of them: what a
+   * directory holds is not the operator's, and a harness takes settings from where it starts.
    */
   dirs: readonly string[];
   /** How long it may take, when the caller has a limit of its own for work this long. */
   timeoutMs?: number;
+  /**
+   * Aborted when whoever asked has gone (a closed tab, say). The agent and anything it started are
+   * then stopped, and the call rejects with the failure code "cancelled".
+   */
+  signal?: AbortSignal | undefined;
 }
 
 /** The most directories one exploration may be given. */
@@ -31,8 +37,9 @@ export interface AgentRuntime {
   run(request: AgentRequest): Promise<AgentResult>;
   /**
    * Answers a prompt after reading files under the given directories. Read-only by contract: an
-   * adapter that cannot guarantee the agent reads and nothing more does not offer this at all, and
-   * a caller that finds it missing says so instead of falling back to `run`.
+   * adapter with no command meant to read and nothing more does not offer this at all, and a caller
+   * that finds it missing says so instead of falling back to `run`. The contract is the adapter's
+   * word, not a proof: what comes back is untrusted text all the same.
    */
   explore?(request: ExploreRequest): Promise<AgentResult>;
 }

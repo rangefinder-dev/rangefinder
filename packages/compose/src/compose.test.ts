@@ -41,6 +41,41 @@ test('local identity on a non-loopback host is refused unless demo', () => {
   }
 });
 
+test('drafting is refused wherever anyone but the person at the keyboard could start the agent', () => {
+  const base = { ...loadConfig(DEMO), demo: false };
+  const draft = { draft: { checkouts: { 'insurer/ios-app': '/repos/ios-app' }, timeoutSeconds: 300 } };
+  const proxy = TrustedProxyIdentityConfigSchema.parse({
+    kind: 'trusted-proxy',
+    header: 'x-proxy-assertion',
+    jwksUrl: 'https://proxy.example/keys',
+    issuer: 'https://proxy.example',
+    audience: 'rangefinder',
+  });
+  // On a person's own machine, as that person, with the memory tracker or any other: allowed.
+  expect(() => assertSafeToServe({ ...base, plan: draft })).not.toThrow();
+  for (const host of ['127.0.0.1', '::1', 'localhost']) {
+    expect(() => assertSafeToServe({ ...base, plan: draft, server: { host, port: 4400 } })).not.toThrow();
+  }
+  // Demo answers to any Host name and switches safety checks off.
+  expect(() => assertSafeToServe({ ...base, plan: draft, demo: true })).toThrow(
+    /plan\.draft.*demo is on.*Set demo to false/is,
+  );
+  // Signed-in people on a shared server would each start an agent as the deployment.
+  expect(() => assertSafeToServe({ ...base, plan: draft, identity: proxy })).toThrow(
+    /plan\.draft.*identity is not local/is,
+  );
+  // Reachable from the network.
+  expect(() =>
+    assertSafeToServe({ ...base, plan: draft, identity: proxy, server: { host: '10.0.0.5', port: 4400 } }),
+  ).toThrow(/plan\.draft/);
+  expect(() =>
+    assertSafeToServe({ ...base, plan: draft, demo: true, server: { host: '0.0.0.0', port: 4400 } }),
+  ).toThrow(/plan\.draft.*0\.0\.0\.0/s);
+  // Without plan.draft none of this applies.
+  expect(() => assertSafeToServe({ ...base, demo: true })).not.toThrow();
+  expect(() => assertSafeToServe({ ...base, identity: proxy })).not.toThrow();
+});
+
 const jiraConfig = (demo = false) => ({
   ...loadConfig(DEMO),
   demo,

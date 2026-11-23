@@ -401,7 +401,7 @@ test('an agent offers to explore only when its config has a command for it', () 
   expect(preset('antigravity').explore).toBeUndefined();
 });
 
-test('exploring runs in the first directory, is told the others, and gets the prompt on standard input', async () => {
+test('exploring runs in a private, empty directory, never in a checkout, and gets the prompt on standard input', async () => {
   const [a, b] = [checkout(), checkout()];
   writeFileSync(join(a, 'here.txt'), 'x');
   const look = `let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.stringify(
@@ -410,15 +410,77 @@ test('exploring runs in the first directory, is told the others, and gets the pr
     prompt: 'read $(touch /tmp/rf-pwned-2) these',
     dirs: [a, b],
   });
-  expect(JSON.parse(result?.text ?? '')).toEqual({
-    cwd: a,
-    args: [a, b],
-    prompt: 'read $(touch /tmp/rf-pwned-2) these',
-    files: ['here.txt'],
-  });
+  const seen = JSON.parse(result?.text ?? '') as { cwd: string; args: string[]; files: string[] };
+  expect(seen).toMatchObject({ args: [a, b], prompt: 'read $(touch /tmp/rf-pwned-2) these', files: [] });
+  // A harness reads its settings, hooks and instructions from where it starts: that is never a
+  // checkout, whose files are not the operator's.
+  expect(seen.cwd).not.toBe(a);
+  expect(seen.cwd).not.toBe(b);
+  expect(seen.cwd).toContain('rangefinder-explore-');
+  expect(existsSync(seen.cwd)).toBe(false);
   expect(existsSync('/tmp/rf-pwned-2')).toBe(false);
-  // Nothing of ours is left in the checkout: no prompt file, no working directory.
+  // Nothing of ours is left in the checkout.
   expect(readdirSync(a)).toEqual(['here.txt']);
+});
+
+test('the private directory is removed when exploring fails, too', async () => {
+  const dir = checkout();
+  const failed = await explorer('console.error(process.cwd());process.exit(3)')
+    .explore?.({ prompt: 'x', dirs: [dir] })
+    .catch((e: unknown) => e);
+  const where = /(\S*rangefinder-explore-\S+)/.exec(String((failed as Error).cause))?.[1] ?? '';
+  expect(where).not.toBe('');
+  expect(existsSync(where)).toBe(false);
+});
+
+test('the claude-code preset starts outside every checkout and names each with the extra-directory flag', async () => {
+  const [a, b] = [checkout(), checkout()];
+  // A stand-in named "claude", first on the PATH: the real harness is never run.
+  const bin = checkout();
+  writeFileSync(
+    join(bin, 'claude'),
+    `#!${node}\nconsole.log(JSON.stringify({type:'result',is_error:false,result:JSON.stringify({cwd:process.cwd(),args:process.argv.slice(2)})}))\n`,
+    { mode: 0o755 },
+  );
+  const preset = new CommandAgent(
+    CommandAgentConfigSchema.parse({ kind: 'command', preset: 'claude-code' }),
+    {
+      PATH: bin,
+    },
+  );
+  const result = await preset.explore?.({ prompt: 'x', dirs: [a, b] });
+  const seen = JSON.parse(result?.text ?? '') as { cwd: string; args: string[] };
+  expect(seen.cwd).toContain('rangefinder-explore-');
+  expect(seen.args.slice(-4)).toEqual(['--add-dir', a, '--add-dir', b]);
+  expect(seen.args).toContain('Read Grep Glob');
+});
+
+test('a withdrawn request stops the agent and everything it started, and is its own kind of failure', async () => {
+  const dir = checkout();
+  const marker = `rfabort${process.pid}x${Date.now()}`;
+  const stopper = new AbortController();
+  const hanging = `require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)','${marker}'],{stdio:'ignore'});setTimeout(()=>{},60000)`;
+  const started = Date.now();
+  const pending = explorer(hanging)
+    .explore?.({ prompt: 'x', dirs: [dir], timeoutMs: 30_000, signal: stopper.signal })
+    .catch((e: unknown) => e);
+  setTimeout(() => stopper.abort(), 300);
+  const failed = await pending;
+  expect((agentFailureOf(failed) as AgentFailure).code).toBe('cancelled');
+  expect(Date.now() - started).toBeLessThan(5_000);
+  // Bracketed, so the search does not find itself.
+  expect(await leftRunning(`[r]${marker.slice(1)}`)).toBe('0');
+});
+
+test('a request withdrawn before the agent starts never starts it', async () => {
+  const dir = checkout();
+  const stopper = new AbortController();
+  stopper.abort();
+  const failed = await explorer(`require('fs').writeFileSync(${JSON.stringify(join(dir, 'ran'))},'')`)
+    .explore?.({ prompt: 'x', dirs: [dir], signal: stopper.signal })
+    .catch((e: unknown) => e);
+  expect((agentFailureOf(failed) as AgentFailure).code).toBe('cancelled');
+  expect(readdirSync(dir)).toEqual([]);
 });
 
 test('exploring gives back the model’s words from a harness envelope, and reads a reported failure as one', async () => {

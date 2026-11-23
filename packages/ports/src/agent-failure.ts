@@ -34,6 +34,8 @@ export const AGENT_FAILURE_CODES = [
   'bad_answer',
   /** A secret the config names is missing or malformed. */
   'not_configured',
+  /** Whoever asked went away before the agent answered, and it was stopped. */
+  'cancelled',
 ] as const;
 export type AgentFailureCode = (typeof AGENT_FAILURE_CODES)[number];
 
@@ -84,6 +86,7 @@ const PHRASES: Record<AgentFailureCode, string> = {
   redirect: 'the model API answered with a redirect, which is never followed',
   bad_answer: 'the agent wrote something that could not be read as an answer',
   not_configured: 'the agent is not configured',
+  cancelled: 'the request was withdrawn before the agent answered, and the agent was stopped',
 };
 
 /**

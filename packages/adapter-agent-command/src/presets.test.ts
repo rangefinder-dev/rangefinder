@@ -102,7 +102,7 @@ test('a model cannot pose as a flag, and is never echoed when refused', () => {
   expect(parse({ preset: 'claude-code', model: 'vendor/model-1.5:latest@2026' }).success).toBe(true);
 });
 
-test('claude-code explores with three reading tools and nothing else, each further directory added', () => {
+test('claude-code explores with three reading tools and nothing else, every directory added by flag', () => {
   const command = resolveExploreCommand({ preset: 'claude-code' }, ['/repos/a', '/repos/b', '/repos/c']);
   expect(command).toEqual([
     'claude',
@@ -120,12 +120,13 @@ test('claude-code explores with three reading tools and nothing else, each furth
     'none',
     '--safe-mode',
     '--add-dir',
+    '/repos/a',
+    '--add-dir',
     '/repos/b',
     '--add-dir',
     '/repos/c',
   ]);
-  // The first directory is where it runs, so it is not named again; and nothing that writes or runs.
-  expect(command).not.toContain('/repos/a');
+  // It never starts inside a checkout, so the first is named like the rest; and nothing that writes or runs.
   expect(command?.join(' ')).not.toMatch(/Bash|Edit|Write|Web|\{|skip-permissions/);
   expect(resolveExploreCommand({ preset: 'claude-code', model: 'm-1' }, ['/a'])?.slice(0, 3)).toEqual([
     'claude',

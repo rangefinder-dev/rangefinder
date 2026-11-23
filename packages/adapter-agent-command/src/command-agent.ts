@@ -57,6 +57,8 @@ const MAX_ARGUMENT_BYTES = 100_000;
 /** Reading repos takes longer than answering a prompt; a caller may ask for up to this. */
 const MAX_EXPLORE_TIMEOUT_MS = 1_800_000;
 
+const WITHDRAWN = 'the request was withdrawn before the agent answered, so the agent was stopped';
+
 const unavailable = (code: AgentFailureCode, why: string, detail?: AgentFailureDetail) =>
   new PortUnavailableError('agent', new AgentFailure(code, why, detail));
 
@@ -75,7 +77,7 @@ export class CommandAgent implements AgentRuntime {
   readonly #secrets: string[];
 
   /**
-   * There only when the config has a command known to read and nothing more: the claude-code
+   * There only when the config has a command meant to read and nothing more: the claude-code
    * preset's, or an `exploreCommand` a person wrote out and so vouches for.
    */
   readonly explore?: (request: ExploreRequest) => Promise<AgentResult>;
@@ -137,10 +139,14 @@ export class CommandAgent implements AgentRuntime {
   }
 
   /**
-   * Runs the harness in the first directory, told of the others, with the prompt on standard input.
+   * Runs the harness to read the given directories, with the prompt on standard input. Like `run`,
+   * it starts in a private, empty temporary directory, removed afterwards: never in a checkout,
+   * because a harness takes settings, hooks and instructions from where it starts, and a checkout's
+   * files are not the operator's. The directories reach the harness only as arguments.
+   *
    * Everything else is as `run`: no shell, the same named environment, the same bounds on output,
    * the same reading of a harness's own failure, the same removal of secrets. What keeps it
-   * read-only is the command itself; this adds no way to write.
+   * read-only is the command itself; this adds no way to write, and no sandbox.
    */
   async #explore(request: ExploreRequest): Promise<AgentResult> {
     const dirs = [...request.dirs];
@@ -164,8 +170,16 @@ export class CommandAgent implements AgentRuntime {
       Math.max(1, Math.trunc(request.timeoutMs ?? this.#config.timeoutMs)),
     );
     const prompt = request.prompt.replaceAll('\u0000', '');
-    const [first = ''] = dirs;
-    return { text: answerOf(await this.#spawn(program, args, first, prompt, timeoutMs)) };
+    if (request.signal?.aborted) throw unavailable('cancelled', WITHDRAWN);
+    const workDir = await mkdtemp(join(tmpdir(), 'rangefinder-explore-'));
+    try {
+      return {
+        text: answerOf(await this.#spawn(program, args, workDir, prompt, timeoutMs, request.signal)),
+      };
+    } finally {
+      // Whatever the agent left behind, clearing up must never replace its answer with an error.
+      await removeTree(workDir);
+    }
   }
 
   #spawn(
@@ -174,6 +188,7 @@ export class CommandAgent implements AgentRuntime {
     cwd: string,
     stdin: string | null,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<string> {
     const { maxOutputBytes } = this.#config;
     const env: Record<string, string> = {};
@@ -185,6 +200,11 @@ export class CommandAgent implements AgentRuntime {
     return new Promise((resolve, reject) => {
       const fail = (code: AgentFailureCode, why: string, detail?: AgentFailureDetail) =>
         reject(unavailable(code, why, detail));
+      // Asked again here, where nothing can come between the question and the start.
+      if (signal?.aborted) {
+        fail('cancelled', WITHDRAWN);
+        return;
+      }
       let child: ReturnType<typeof spawn>;
       try {
         // Its own process group, so the timeout can stop the agent and everything it started.
@@ -213,6 +233,7 @@ export class CommandAgent implements AgentRuntime {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', withdrawn);
         try {
           if (child.pid) process.kill(-child.pid, 'SIGKILL');
         } catch {
@@ -228,6 +249,9 @@ export class CommandAgent implements AgentRuntime {
         () => settle(() => fail('timeout', `the agent timed out after ${timeoutMs} ms`)),
         timeoutMs,
       );
+      // Whoever asked has gone: nobody will read the answer, so the agent stops spending on it.
+      const withdrawn = () => settle(() => fail('cancelled', WITHDRAWN));
+      signal?.addEventListener('abort', withdrawn, { once: true });
 
       child.on('error', (error: NodeJS.ErrnoException) =>
         settle(() =>

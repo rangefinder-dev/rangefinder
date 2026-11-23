@@ -1,5 +1,6 @@
 import { realpath, stat } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, parse } from 'node:path';
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
@@ -12,7 +13,7 @@ import {
   type User,
 } from '@rangefinder-dev/core';
 import { buildContextPack, newMarker, parsePlanText, readGuidance } from '@rangefinder-dev/plan';
-import { agentFailurePhrase, PortUnavailableError } from '@rangefinder-dev/ports';
+import { agentFailureOf, agentFailurePhrase, PortUnavailableError } from '@rangefinder-dev/ports';
 import { recordGate } from './gate-log.js';
 import { PlanRequestError } from './plan-page.js';
 
@@ -64,7 +65,38 @@ interface Checkout {
 
 type Located =
   | { ok: true; checkouts: Checkout[]; allCheckouts: boolean }
-  | { ok: false; code: 'no_checkout' | 'checkout_missing'; reason: string; names: string[] };
+  | {
+      ok: false;
+      code: 'no_checkout' | 'checkout_missing' | 'checkout_unsafe';
+      reason: string;
+      names: string[];
+    };
+
+/** A configured checkout as it is on this machine now. */
+export type CheckoutState =
+  | { ok: true; dir: string }
+  /** `root` and `home`: it is a directory, but far more than a repo, so no agent is pointed at it. */
+  | { ok: false; why: 'missing' | 'root' | 'home' };
+
+/**
+ * Where a configured checkout really is: its path with every link followed, provided that is a
+ * directory and is neither the whole filesystem nor the home directory of whoever runs Rangefinder.
+ * A slip in a config (a path cut short, a link to the wrong place) must not hand an agent a
+ * person's keys and every other project they have.
+ */
+export async function resolveCheckout(path: string): Promise<CheckoutState> {
+  let dir: string;
+  try {
+    dir = await realpath(path);
+    if (!(await stat(dir)).isDirectory()) return { ok: false, why: 'missing' };
+  } catch {
+    return { ok: false, why: 'missing' };
+  }
+  if (parse(dir).root === dir) return { ok: false, why: 'root' };
+  const home = await realpath(homedir()).catch(() => null);
+  if (home !== null && dir === home) return { ok: false, why: 'home' };
+  return { ok: true, dir };
+}
 
 const listed = (names: readonly string[]): string => names.map((name) => brief(name, 80)).join(', ');
 
@@ -92,14 +124,20 @@ async function locate(
   }
   const found: Checkout[] = [];
   const gone: string[] = [];
+  const tooWide: string[] = [];
   for (const name of names) {
-    try {
-      const dir = await realpath(checkouts[name] ?? '');
-      if (!(await stat(dir)).isDirectory()) throw new Error('not a directory');
-      found.push({ name, dir });
-    } catch {
-      gone.push(name);
-    }
+    const state = await resolveCheckout(checkouts[name] ?? '');
+    if (state.ok) found.push({ name, dir: state.dir });
+    else if (state.why === 'missing') gone.push(name);
+    else tooWide.push(name);
+  }
+  if (tooWide.length > 0) {
+    return {
+      ok: false,
+      code: 'checkout_unsafe',
+      names,
+      reason: `The checkout configured for ${listed(tooWide)} is the whole filesystem or your home directory, not a repo, so no agent is given it: correct plan.draft.checkouts.`,
+    };
   }
   if (gone.length > 0) {
     return {
@@ -116,7 +154,12 @@ type Ready =
   | { ok: true; label: string; checkouts: Checkout[]; allCheckouts: boolean; tasks: Task[] }
   | {
       ok: false;
-      code: 'draft_not_configured' | 'agent_cannot_explore' | 'no_checkout' | 'checkout_missing';
+      code:
+        | 'draft_not_configured'
+        | 'agent_cannot_explore'
+        | 'no_checkout'
+        | 'checkout_missing'
+        | 'checkout_unsafe';
       reason: string;
       label: string | null;
       names: string[];
@@ -165,7 +208,24 @@ export async function draftAvailability(
   deps: Deps,
   slice: Pick<Slice, 'key'>,
 ): Promise<PlanDraftAvailability> {
-  const state = await ready(deps, slice);
+  let state: Ready;
+  try {
+    state = await ready(deps, slice);
+  } catch (error) {
+    // Only the tasks are read from outside here. A page that can show the plan must not fail
+    // because what drafting needs could not be read: it says drafting is unavailable, and why.
+    if (!(error instanceof PortUnavailableError)) throw error;
+    return {
+      available: false,
+      agent: agentLabel(deps.config.agent),
+      repos: [],
+      allCheckouts: false,
+      reason:
+        "A plan cannot be drafted just now: this slice's tasks could not be read from the tracker, so the repos to read are not known. Load the page again in a moment.",
+      readOnlyBy: null,
+    };
+  }
+  const readOnlyBy = readOnlyByOf(deps);
   return state.ok
     ? {
         available: true,
@@ -173,8 +233,27 @@ export async function draftAvailability(
         repos: state.checkouts.map((checkout) => checkout.name),
         allCheckouts: state.allCheckouts,
         reason: null,
+        readOnlyBy,
       }
-    : { available: false, agent: state.label, repos: state.names, allCheckouts: false, reason: state.reason };
+    : {
+        available: false,
+        agent: state.label,
+        repos: state.names,
+        allCheckouts: false,
+        reason: state.reason,
+        readOnlyBy,
+      };
+}
+
+/**
+ * Who says the configured agent's command for reading repos only reads. Rangefinder keeps the
+ * preset's command, so it says so of that one; a command written out in the config is the word of
+ * whoever wrote it. Null when the agent has no such command.
+ */
+export function readOnlyByOf(deps: Pick<Deps, 'config' | 'agent'>): 'preset' | 'config' | null {
+  if (typeof deps.agent?.explore !== 'function') return null;
+  const agent = deps.config.agent;
+  return agent.kind === 'command' && agent.preset !== undefined ? 'preset' : 'config';
 }
 
 async function sliceOrFail(deps: Deps, key: string): Promise<Slice> {
@@ -206,7 +285,7 @@ export async function readContextPack(deps: Deps, sliceKey: string): Promise<Pla
     if (located.ok) checkouts = located.checkouts;
     else notices.push(`${located.reason} No guidance files from the repos are included.`);
   }
-  const guidance = await readGuidance(checkouts.map((checkout) => checkout.dir));
+  const guidance = await readGuidance(checkouts);
   notices.push(...guidance.problems);
   return {
     text: buildContextPack({ slice, feature, guidance: guidance.files, marker: newMarker(), tasks }),
@@ -256,7 +335,19 @@ export interface DraftOptions {
   logError?: (error: unknown) => void;
   /** The time in milliseconds, for saying how long it took. Tests pass their own. */
   now?: () => number;
+  /**
+   * Aborted when whoever asked has gone: a closed tab, a dropped connection. The agent is then
+   * stopped, the slice's place given back, and nothing is logged, since nobody received a draft.
+   */
+  signal?: AbortSignal | undefined;
 }
+
+const withdrawn = () =>
+  new PlanRequestError(
+    'draft_cancelled',
+    409,
+    'The request was withdrawn before the draft was ready, so the agent was stopped.',
+  );
 
 /**
  * Has the configured agent read the slice's checked-out repos and write a plan. What comes back is
@@ -270,7 +361,7 @@ export async function draftPlan(
   deps: Deps,
   sliceKey: string,
   actor: User,
-  { gate, logError, now = Date.now }: DraftOptions,
+  { gate, logError, now = Date.now, signal }: DraftOptions,
 ): Promise<PlanDraftResponse> {
   const slice = await sliceOrFail(deps, sliceKey);
   const state = await ready(deps, slice);
@@ -281,14 +372,12 @@ export async function draftPlan(
     throw new PlanRequestError('agent_cannot_explore', 409);
   }
 
+  if (signal?.aborted) throw withdrawn();
   gate.enter(slice.key);
   const started = now();
   let answer: string;
   try {
-    const [feature, guidance] = await Promise.all([
-      featureOf(deps, slice),
-      readGuidance(state.checkouts.map((checkout) => checkout.dir)),
-    ]);
+    const [feature, guidance] = await Promise.all([featureOf(deps, slice), readGuidance(state.checkouts)]);
     // Every untrusted part (the ticket, the tasks, the guidance files) is fenced with a marker made
     // for this one run.
     const prompt = buildContextPack({
@@ -299,16 +388,20 @@ export async function draftPlan(
       tasks: state.tasks,
       repos: state.checkouts,
     });
+    if (signal?.aborted) throw withdrawn();
     try {
       answer = (
         await explore({
           prompt,
           dirs: state.checkouts.map((checkout) => checkout.dir),
           timeoutMs: draft.timeoutSeconds * 1000,
+          signal,
         })
       ).text;
     } catch (error) {
       if (!(error instanceof PortUnavailableError) || error.port !== 'agent') throw error;
+      // Nobody is waiting, and nothing went wrong with the agent: not a failure to log.
+      if (signal?.aborted || agentFailureOf(error)?.code === 'cancelled') throw withdrawn();
       logError?.(error);
       // Words fixed here, chosen by the failure's code: what the agent printed stays in the log.
       throw new PlanRequestError(
@@ -317,10 +410,14 @@ export async function draftPlan(
         `The agent did not produce a draft: ${agentFailurePhrase(error)}.`,
       );
     }
+    // An agent that took no notice of the signal has answered nobody: no draft was received, so
+    // none is logged.
+    if (signal?.aborted) throw withdrawn();
     if (answer.trim() === '') {
       throw new PlanRequestError('draft_failed', 502, 'The agent did not produce a draft: it wrote nothing.');
     }
   } finally {
+    // Whichever way it ended, and only once the agent has: the place is not free while it runs.
     gate.leave(slice.key);
   }
 

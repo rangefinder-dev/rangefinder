@@ -12,10 +12,11 @@ import { PRESET_NAMES, presetTakesModel } from './presets.js';
  * With none of these, the prompt is sent on standard input. There is never a shell in between.
  *
  * `exploreCommand`, beside `command`, is how the same harness is run to read checked-out repos and
- * answer (drafting a plan needs this). It starts in the first directory; every entry holding {dirs}
- * is repeated once per directory; the prompt always arrives on standard input. Writing one is a
- * promise that the command can only read: Rangefinder cannot check that, so without it a
- * hand-written command is never asked to explore.
+ * answer (drafting a plan needs this). It starts in a private, empty directory, never in a checkout;
+ * every entry holding {dirs} is repeated once per directory; the prompt always arrives on standard
+ * input. Writing one is a promise that the command can only read: Rangefinder cannot check that, so
+ * whoever wrote the config vouches for it, and without one a hand-written command is never asked to
+ * explore.
  */
 export const CommandAgentConfigSchema = z
   .strictObject({

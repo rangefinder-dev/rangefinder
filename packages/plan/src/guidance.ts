@@ -14,6 +14,12 @@ export interface Guidance {
   problems: string[];
 }
 
+/** A checked-out repo and the name it goes by, which is what its guidance is labelled with. */
+export interface NamedRepoDir {
+  name: string;
+  dir: string;
+}
+
 export const GUIDANCE_DIR = '.rangefinder';
 const MAX_FILES = 20;
 const MAX_CHARS = 64_000;
@@ -35,13 +41,16 @@ const plain = (name: string): string =>
  * Links are never followed, neither the folder nor a file in it, so a repo cannot point the reader
  * at anything outside itself.
  */
-export async function readGuidance(repoDirs: readonly string[]): Promise<Guidance> {
+export async function readGuidance(repoDirs: readonly (string | NamedRepoDir)[]): Promise<Guidance> {
   const files: GuidanceFile[] = [];
   const problems: string[] = [];
   let total = 0;
 
-  for (const dir of repoDirs) {
-    const repo = plain(basename(resolve(dir)));
+  for (const given of repoDirs) {
+    const dir = typeof given === 'string' ? given : given.dir;
+    // The name the caller knows the repo by, when it has one: a folder can be called anything, and
+    // two checkouts can share a folder name.
+    const repo = plain(typeof given === 'string' ? basename(resolve(dir)) : given.name);
     const folder = join(dir, GUIDANCE_DIR);
     let names: string[] = [];
     try {

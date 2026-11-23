@@ -11,8 +11,9 @@ interface Preset {
   readonly modelFlag: string | null;
   /**
    * How the harness is run to read checked-out repos and answer, or null when nobody here has
-   * verified a way to run it that can read and do nothing else. It starts in the first directory;
-   * `extraDirFlag` precedes each of the others. The prompt always goes on standard input.
+   * verified a way to run it that can read and do nothing else. It starts in a private, empty
+   * directory; `extraDirFlag` precedes every directory it is given. The prompt always goes on
+   * standard input.
    */
   readonly explore: { readonly command: readonly string[]; readonly extraDirFlag: string } | null;
 }
@@ -55,15 +56,24 @@ const PRESETS = {
     /**
      * The same seal as above with one thing let in: `--tools "Read Grep Glob"` leaves the model
      * three built-in tools, all of which only read. There is no Bash, no Edit, no Write and no web
-     * tool for it to call, so there is nothing to deny. `--add-dir <dir>` adds each directory after
-     * the first, which is the working directory.
+     * tool for it to call. The space-separated form is the one the reference shows
+     * (`--tools "Bash Read"`).
      *
-     * Where the flags come from: `--tools` and the rest of the seal are the plain command's, read
-     * from `claude --help` of CLAUDE_CODE_FLAGS_READ_FROM. That `--tools` takes a list of built-in
-     * tool names and that `--add-dir` adds a working directory are as the Claude Code CLI reference
-     * gives them; the version of the reference was not recorded when this was written.
-     * NOT RUN: nobody on this project has run this command against a real Claude Code. The first
-     * real draft is its test.
+     * It never starts inside a checkout. A checkout's files are whatever was last pulled, and a
+     * harness takes settings, hooks, instructions and MCP servers from the directory it starts in.
+     * So it starts in a private, empty temporary directory (as `run` does) and every checkout is
+     * passed with `--add-dir <dir>`. The Claude Code CLI reference says `--add-dir` grants file
+     * access to a directory, and that most `.claude/` configuration is not discovered from
+     * directories added that way: that is the reason for the arrangement. Read from the online CLI
+     * reference, 2026-11-24, not run.
+     *
+     * What is NOT known: whether Claude Code confines the three tools to the directories it is
+     * given. Nothing here assumes it does: docs/plan-check.md, "Prove it before you trust it", has
+     * the steps for a person to find out.
+     *
+     * The rest of the seal is the plain command's, read from `claude --help` of
+     * CLAUDE_CODE_FLAGS_READ_FROM.
+     * NOT RUN: nobody on this project has run this command against a real Claude Code.
      */
     explore: {
       command: [
@@ -155,7 +165,7 @@ export function canExplore(config: ExploreConfig): boolean {
 
 /**
  * The command that explores the given directories, or null when the config offers none. With a
- * preset, each directory after the first follows the preset's flag for one. Written out, every
+ * preset, every directory follows the preset's flag for one. Written out, every
  * entry holding {dirs} is repeated once for each directory, so `{dirs}` gives each as an argument
  * of its own and `--dir={dirs}` gives a flag for each. A directory is only ever a whole argument or
  * the end of one: there is no shell, and nothing in it is read as a flag by Rangefinder.
@@ -166,7 +176,7 @@ export function resolveExploreCommand(config: ExploreConfig, dirs: readonly stri
     if (explore === null) return null;
     const [program = '', ...rest] = explore.command;
     const model = config.model !== undefined && modelFlag !== null ? [modelFlag, config.model] : [];
-    return [program, ...model, ...rest, ...dirs.slice(1).flatMap((dir) => [explore.extraDirFlag, dir])];
+    return [program, ...model, ...rest, ...dirs.flatMap((dir) => [explore.extraDirFlag, dir])];
   }
   if (config.exploreCommand === undefined) return null;
   return config.exploreCommand.flatMap((entry) =>

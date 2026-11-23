@@ -7,6 +7,7 @@ import type {
   ErrorResponse,
   GateLogResponse,
   MeResponse,
+  PlanCheckResponse,
   PlanContextResponse,
   PlanDraftResponse,
   PlanPageResponse,
@@ -19,7 +20,7 @@ import type {
   User,
 } from '@rangefinder-dev/core';
 import { isPullNumber, isRepo, PortUnavailableError } from '@rangefinder-dev/ports';
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
@@ -29,6 +30,7 @@ import { readGateLog } from './gate-log.js';
 import { DraftGate, draftPlan, readContextPack } from './plan-draft.js';
 import {
   approveStoredPlan,
+  checkPlanText,
   PlanApproveSchema,
   PlanRequestError,
   PlanSubmitSchema,
@@ -121,13 +123,20 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   // With local identity everyone is the same user, so a web page that points its own host name at
   // 127.0.0.1 (DNS rebinding) could read the API as that user. Only answer to loopback names.
-  if (config.identity.kind === 'local' && !config.demo) {
-    app.use('*', async (c, next) => {
-      if (!isLoopbackHost(c.req.header('host') ?? new URL(c.req.url).host)) {
-        return c.json<ErrorResponse>({ error: 'forbidden_host' }, 403);
-      }
-      await next();
-    });
+  const loopbackOnly: MiddlewareHandler<Env> = async (c, next) => {
+    if (!isLoopbackHost(c.req.header('host') ?? new URL(c.req.url).host)) {
+      return c.json<ErrorResponse>({ error: 'forbidden_host' }, 403);
+    }
+    await next();
+  };
+  if (config.identity.kind === 'local' && !config.demo) app.use('*', loopbackOnly);
+  // Where drafting is configured, the two routes that touch the checkouts (one starts an agent in
+  // them, the other hands out their guidance files) answer only to loopback names whatever the
+  // rest of the config says. A server with drafting does not start in demo at all
+  // (assertSafeToServe); this holds even for an app built some other way.
+  if (config.plan.draft !== undefined) {
+    app.use('/api/slices/:key/plan/draft', loopbackOnly);
+    app.use('/api/slices/:key/context', loopbackOnly);
   }
 
   app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
@@ -307,8 +316,22 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const request = DraftRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<PlanDraftResponse>(
-      await draftPlan(deps, c.req.param('key'), c.get('user'), { gate: drafts, logError }),
+      await draftPlan(deps, c.req.param('key'), c.get('user'), {
+        gate: drafts,
+        logError,
+        // Aborted when the connection closes before the answer: a closed tab stops the agent.
+        signal: c.req.raw.signal,
+      }),
     );
+  });
+
+  // The rules' view of a plan in a text. Nothing is kept or logged, so it needs no writing.
+  app.post('/api/slices/:key/plan/check', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = PlanSubmitSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<PlanCheckResponse>(await checkPlanText(deps, c.req.param('key'), request.data.text));
   });
 
   app.get('/api/slices/:key/plan', async (c) =>
