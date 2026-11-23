@@ -109,14 +109,15 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(190px, 1fr);
-  gap: 14px;
-  align-items: start;
+  /* Every column's heading sits in the first row, so the cards start level whatever a heading wraps to. */
+  grid-template-rows: auto 1fr;
+  gap: var(--gap, 8px) 14px;
 }
 
 .board-column {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap, 8px);
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
   min-width: 0;
 }
 
@@ -125,6 +126,7 @@
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  align-content: end;
   gap: 4px var(--gap, 8px);
   padding-bottom: 6px;
   border-bottom: 2px solid var(--border, #dde1e7);
@@ -413,7 +415,7 @@
 }
 
 .release-plan code {
-  padding: 1px 6px;
+  padding: 1px 4px;
   border-radius: var(--radius, 6px);
   background: var(--chip, #edf0f5);
   color: var(--text, #161a22);
@@ -422,7 +424,7 @@
 
 .release-repos {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
   gap: var(--gap, 8px) 16px;
 }
 
@@ -458,6 +460,24 @@
 /* --- a phone: everything stacks, and nothing needs to scroll sideways --- */
 
 @media (max-width: 640px) {
+  /*
+   * Five links do not fit beside the team picker on a phone. Until the restyle of the header lands,
+   * give them a row of their own instead of letting them push the page wider than the screen.
+   */
+  .site-header-inner {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-top: var(--gap, 8px);
+    padding-bottom: var(--gap, 8px);
+  }
+
+  .site-nav {
+    order: 1;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
   .board-scroll {
     position: static;
     width: auto;
@@ -470,7 +490,15 @@
     grid-auto-flow: row;
     grid-auto-columns: auto;
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
     gap: 16px;
+  }
+
+  .board-column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap, 8px);
+    grid-row: auto;
   }
 
   .feature-board {
@@ -490,15 +518,15 @@
     border-radius: var(--radius, 6px);
   }
 
-  .feature-cell-empty {
-    display: none;
-  }
-
   .feature-cell {
     display: grid;
     grid-template-columns: 7.5rem minmax(0, 1fr);
     gap: var(--gap, 8px);
     align-items: start;
+  }
+
+  .feature-cell-empty {
+    display: none;
   }
 
   .feature-cell-label {
