@@ -419,7 +419,8 @@ input[type="number"] {
   background: var(--chip);
 }
 
-.button:disabled {
+.button:disabled,
+.button.is-unavailable {
   color: var(--muted);
   cursor: default;
 }

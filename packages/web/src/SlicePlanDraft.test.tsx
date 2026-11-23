@@ -80,7 +80,12 @@ describe('drafting a plan on a slice', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       'Drafting with claude-code: reading insurer/claims-service, insurer/ios-app. This can take a few minutes.',
     );
-    expect(draftButton()).toBeDisabled();
+    // Unavailable while it runs, and pressing it again starts nothing; but it keeps the focus,
+    // which a button that disabled itself would drop.
+    expect(draftButton()).toHaveAttribute('aria-disabled', 'true');
+    await user.click(draftButton());
+    expect(posts()).toHaveLength(1);
+    expect(draftButton()).toHaveFocus();
     // The rest stays usable while it runs.
     expect(box()).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Keep this plan on the slice' })).toBeEnabled();
@@ -88,8 +93,9 @@ describe('drafting a plan on a slice', () => {
     draft.release(jsonResponse(200, drafted()));
     await waitFor(() => expect(box()).toHaveValue('{\n  "sliceKey": "CLAIM-2"\n}'));
     expect(screen.getByText(MARK)).toBeVisible();
-    expect(draftButton()).toBeEnabled();
+    expect(draftButton()).toHaveAttribute('aria-disabled', 'false');
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(draftButton()).toHaveFocus();
     // Focus is where the person left it: on the button they pressed, not pulled into the box.
     expect(box()).not.toHaveFocus();
     // Nothing was kept: the only write was the request for a draft.

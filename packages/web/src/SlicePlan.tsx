@@ -169,6 +169,8 @@ function SubmitPlan({
     }
   };
   const running = drafting.step === 'running';
+  /** While a draft runs, or a question about one is open, another cannot be started. */
+  const unavailable = running || drafting.step === 'confirming' || drafting.step === 'waiting';
 
   return (
     <form
@@ -193,9 +195,13 @@ function SubmitPlan({
         <p>
           <button
             type="button"
-            className="button"
-            disabled={running || drafting.step === 'confirming' || drafting.step === 'waiting'}
+            className={unavailable ? 'button is-unavailable' : 'button'}
+            // Not the disabled attribute: a button that disables itself under the person's finger
+            // drops the focus to the top of the page. This way it is announced as unavailable, does
+            // nothing, and their place is kept.
+            aria-disabled={unavailable}
             onClick={() => {
+              if (unavailable) return;
               if (text.trim() === '') void startDraft();
               else setDrafting({ step: 'confirming' });
             }}
@@ -203,8 +209,8 @@ function SubmitPlan({
             Draft a plan
           </button>{' '}
           <span className="muted">
-            {draft.agent ?? 'The agent'} reads the checked-out repos on this machine, read-only, and writes a
-            draft into the box below. Nothing is kept until you keep it.
+            Your agent{draft.agent ? ` (${draft.agent})` : ''} reads the checked-out repos on this machine,
+            read-only, and writes a draft into the box below. Nothing is kept until you keep it.
           </span>
         </p>
       )}
@@ -307,7 +313,7 @@ function DraftUnavailable({ reason, contextPath }: { reason: string; contextPath
         setState({ step: 'shown', text: pack.text });
       }
     } catch (error) {
-      setState({ step: 'failed', why: errorMessage(error) });
+      setState({ step: 'failed', why: explain(error) });
     }
   };
   return (
