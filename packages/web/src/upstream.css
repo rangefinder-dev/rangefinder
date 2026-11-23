@@ -259,3 +259,10 @@
     color: var(--muted, #586172);
   }
 }
+
+/* Which order the board is in: said above it, quietly, in words. */
+.upstream-order {
+  margin: 0 0 var(--gap, 8px);
+  font-size: 13px;
+  color: var(--muted, #586172);
+}
