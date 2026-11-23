@@ -21,7 +21,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
-import { buildBoardColumns, buildReleaseView } from './board-views.js';
+import { buildBoardColumns } from './board-views.js';
 import { readGateLog } from './gate-log.js';
 import {
   approveStoredPlan,
@@ -32,6 +32,7 @@ import {
   submitPlan,
 } from './plan-page.js';
 import { listSlicePullRequests } from './pull-requests.js';
+import { buildReleaseView } from './release-view.js';
 import { ReviewInputError } from './review-run.js';
 import {
   DecisionRequestSchema,

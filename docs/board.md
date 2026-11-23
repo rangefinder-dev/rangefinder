@@ -68,18 +68,29 @@ Released slices are not shown, because the tracker lists only work in flight. A 
 
 ### Release (`/release`)
 
-What is on its way out, in four sections: in release testing; ready for release; in testing; handed over, waiting for testing. It opens with one line, such as "3 slices ready for release across 2 repos; 1 is blocked", which counts only the slices that are ready for release, followed by how many are in release testing when any are ("1 slice in release testing.").
+The book has three boards, each answering one question: upstream (what have we committed to, and in what order?), team (what are we working on now, and what is stuck?) and release. This is the **Release board**: what is in the next release, and is it ready? It is for the release owner, testers and product owners.
 
-For each slice: its key, title and feature; its blockers; and its tasks grouped by repo, each with its stage, so it is plain what would deploy from where.
+Three columns of slices: **Ready for release**, **In release testing** and **Released**. Work that is handed over or in testing is not here; it is the team's, on the Board. When any is in testing the page says how many, as "coming next", with a link there.
 
-When `modules.plan` is on and a plan is kept on the slice, the row also gives the plan's flag ("Dark behind claims.photo", with its description) and whether every task in the plan says it merges dark. That is what the plan says, not a check of the code or of the flag.
+- **The opening line** says it in words: "3 slices ready for release across 2 repos; 1 is blocked. 1 slice in release testing. 2 slices released in the last 14 days." The repos and the blocked count are of the slices that are ready for release.
+- **Released** holds the slices released within `board.releasedWithinDays`, and its heading says the window: "Released, last 14 days". **"Released" is dated by the tracker's last update** to the ticket, not by a release date, which trackers rarely keep: a released ticket that someone comments on comes back into the window, and one released and never touched since drops out after it (for Jira, see "Recently released slices" in [jira.md](jira.md)). Each released card says the day of that last update. At most 100 are listed, the most recently updated first, and the page says how many more there were.
+- **A card** is a slice: its key (the link to its page), title and feature; what is blocked and by what; a thin bar for "n of m tasks done"; "open in tracker" when the tracker gave an address; and its tasks grouped by repo, each with its stage, so it is plain what would deploy from where.
+- **Plan detail.** When `modules.plan` is on and a plan is kept on the slice, the card also gives the plan's flag ("Dark behind claims.photo", with its description) and whether every task in the plan says it merges dark. That is what the plan says, not a check of the code or of the flag.
+- **Headings stay in view:** on a wide screen the board scrolls inside itself, no taller than the window, and the column names with their counts stay at the top.
+- **Controls**, remembered in the browser, per person:
+  - a text filter over key, title and feature, which says how many slices match. It narrows the cards, never the counts in the headings.
+  - "Group by repo" (off to begin with) turns the board into one lane per repo across the columns, in name order with "No repo" last. A slice with tasks in two repos is in both lanes; in each it lists that repo's tasks and says where the others are ("Also in insurer/ios-app"). A slice with no tasks is under "No repo". Each lane has a one-line count of what it holds, and folds on its own or all at once with "Collapse all" and "Expand all".
+  - "Show released" (on to begin with) hides the Released column when unticked. The opening line still counts what was released.
+
+On a phone the columns stack as sections, each of which can be folded away, and with "Group by repo" the repos are sub-headings inside each column.
 
 Its limits:
 
-- Reading a plan costs at least one tracker read per slice (more on a ticket with many comments), and none after the tracker stops answering, so plans are read only for the slices in these four sections, for at most 30 of them, nearest to release first, four at a time. Past 30 the page says how many were not read.
+- Reading a plan costs at least one tracker read per slice (more on a ticket with many comments), and none after the tracker stops answering. So plans are read only for slices that are ready for release or in release testing, never for released ones; for at most 30 of them, nearest to release first (in release testing, then ready for release), four at a time. Past 30 the page says how many were not read.
 - A plan that cannot be read leaves that one slice without flag detail ("The plan could not be read"); it never fails the page.
 - A flag's description is cut at 300 characters.
 - With `modules.plan` off no plan is looked for and the page says nothing about flags.
+- Released slices are asked of the tracker with a cap of their own; when the tracker cuts its list, the page carries its message.
 
 ## Settings
 
@@ -96,7 +107,7 @@ board:
 
 All optional; those are the defaults, and they are the book's. The columns are `ready`, `in-build`, `in-review`, `handover` and `in-testing`; review and handover have no limit unless you give one. A column left out keeps its default; set it to `null` to lift its limit. `countBy` is `task` (the team board holds the tasks of the slices in build) or `slice`. `in-release-testing`, like `ready-for-release`, is not a column a limit can be set on.
 
-`releasedWithinDays` is how long a released slice stays listed for the boards that show released work (upstream and release, which are being built; no page shows released slices yet): a whole number of days from 1 to 90. The morning summary does not use it. What "released within" means depends on the tracker: for Jira it is the ticket's last update, see "Recently released slices" in [jira.md](jira.md).
+`releasedWithinDays` is how long a released slice stays listed for the boards that show released work (the Release board today; the upstream board is being built): a whole number of days from 1 to 90. The morning summary does not use it. What "released within" means depends on the tracker: for Jira it is the ticket's last update, see "Recently released slices" in [jira.md](jira.md).
 
 ## Post it to chat
 
