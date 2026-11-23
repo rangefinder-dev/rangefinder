@@ -1,5 +1,5 @@
 import { ConfigError, type RangefinderConfig } from '@rangefinder-dev/compose';
-import type { TrackerProblem } from '@rangefinder-dev/core';
+import { STAGES, type TrackerProblem } from '@rangefinder-dev/core';
 import {
   type AgentRuntime,
   type Notifier,
@@ -27,6 +27,14 @@ export interface CheckProblem {
   fix: string;
 }
 
+/** A tracker status that no setting gives a meaning to, and how much work it hides. */
+export interface UnmappedStatus {
+  /** The status as the tracker names it. */
+  name: string;
+  slices: number;
+  tasks: number;
+}
+
 export interface CheckSection {
   name: CheckSectionName;
   title: string;
@@ -34,6 +42,8 @@ export interface CheckSection {
   /** What was found, and anything worth pointing out that is not a failure. */
   lines: string[];
   problems: CheckProblem[];
+  /** On the tracker section only, and only when there are any: the same statuses its problem names, as data. */
+  unmappedStatuses?: UnmappedStatus[];
 }
 
 export interface CheckReport {
@@ -66,6 +76,9 @@ const NOTE_MARKER = 'plan';
 // taken out could leave part of one behind.
 const MAX_ALSO_NAMED = 20;
 const MAX_CAUSE_CHARS = 1_000;
+/** A workflow with more unmapped statuses than this is named in full only in --json. */
+const MAX_STATUSES_NAMED = 40;
+const MAX_STATUS_CHARS = 100;
 
 const TITLES: Record<CheckSectionName, string> = {
   config: 'Config',
@@ -197,10 +210,11 @@ function trackerFailure(config: RangefinderConfig, cause: string, doing: string)
   if (/answered 400\b/.test(cause)) {
     return {
       message: `${doing} failed: the tracker rejected the query${said}.`,
-      fix:
-        config.tracker.kind === 'jira' && config.tracker.scope?.jql
+      fix: /tracker\.ignoreStatuses/.test(cause)
+        ? 'Check the names in tracker.ignoreStatuses, and the statuses mapped to "released" in tracker.statusMap: each must be a status the site really has, spelled as Jira spells it.'
+        : config.tracker.kind === 'jira' && config.tracker.scope?.jql
           ? 'Check the clause in tracker.scope.jql first: it is the one part of the query you wrote. Then tracker.projectKey, tracker.issueTypes and tracker.owningTeamField.'
-          : 'Check tracker.projectKey, tracker.issueTypes and tracker.owningTeamField against what the site really has.',
+          : 'Check tracker.projectKey, tracker.issueTypes, tracker.owningTeamField and the status names in tracker.ignoreStatuses against what the site really has.',
     };
   }
   if (/timed out|took too long/.test(cause)) {
@@ -242,6 +256,83 @@ function trackerProblemFix(problem: TrackerProblem): string {
   }
 }
 
+/** The unmapped statuses among the problems, most work hidden first, and the problems that are not that. */
+function unmappedStatuses(problems: readonly TrackerProblem[]): {
+  statuses: UnmappedStatus[];
+  rest: TrackerProblem[];
+} {
+  const byName = new Map<string, UnmappedStatus>();
+  const rest: TrackerProblem[] = [];
+  for (const problem of problems) {
+    // What the problem carries, never its words: a reworded message must not undo the grouping.
+    if (problem.code !== 'unmapped_status' || !problem.status || problem.count === undefined) {
+      rest.push(problem);
+      continue;
+    }
+    const name = problem.status;
+    const status = byName.get(name) ?? { name, slices: 0, tasks: 0 };
+    status[problem.of === 'task' ? 'tasks' : 'slices'] += problem.count;
+    byName.set(name, status);
+  }
+  // A sort keeps the order they were met in where the counts are equal.
+  const statuses = [...byName.values()].sort((a, b) => b.slices + b.tasks - (a.slices + a.tasks));
+  return { statuses, rest };
+}
+
+/** A status name on one line of a terminal: it is the tracker's text, and may hold anything. */
+const shown = (name: string): string =>
+  name
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .slice(0, MAX_STATUS_CHARS);
+
+/** Words YAML reads as something other than text, in one version of it or another. */
+const YAML_WORDS = /^(?:true|false|null|yes|no|on|off|y|n)$/i;
+
+/** A status name as a key in YAML: as it is when that is plainly safe, otherwise in double quotes. */
+function yamlKey(name: string): string {
+  if (/^[A-Za-z](?:[A-Za-z0-9 _-]*[A-Za-z0-9_-])?$/.test(name) && !YAML_WORDS.test(name)) return name;
+  // JSON's quoting is YAML's double-quoted form, and writes every control character as an escape.
+  return JSON.stringify(name).replace(
+    /[\u007f-\u009f\u2028\u2029]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
+/** Every unmapped status as one problem: what is hidden, the lines that would map it, and the other ways out. */
+function unmappedProblem(statuses: readonly UnmappedStatus[]): CheckProblem {
+  const slices = statuses.reduce((sum, s) => sum + s.slices, 0);
+  const tasks = statuses.reduce((sum, s) => sum + s.tasks, 0);
+  const counted = [
+    ...(slices > 0 ? [plural(slices, 'slice')] : []),
+    ...(tasks > 0 ? [plural(tasks, 'task')] : []),
+  ].join(' and ');
+  const count = (s: UnmappedStatus): string =>
+    s.slices === 0
+      ? plural(s.tasks, 'task')
+      : s.tasks === 0
+        ? String(s.slices)
+        : `${s.slices}, and ${plural(s.tasks, 'task')}`;
+  const named = statuses.slice(0, MAX_STATUSES_NAMED);
+  const more = statuses.length - named.length;
+  return {
+    message:
+      `${counted} ${slices + tasks === 1 ? 'is' : 'are'} hidden because ` +
+      `${plural(statuses.length, 'Jira status is', 'Jira statuses are')} not mapped to a stage: ` +
+      `${named.map((s) => `${shown(s.name)} (${count(s)})`).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
+    fix: [
+      'Add these lines to tracker.statusMap in the config, putting a stage in place of each <stage>:',
+      ...named.map((s) => `  ${yamlKey(s.name)}: <stage>`),
+      ...(more > 0
+        ? [`${plural(more, 'more status is', 'more statuses are')} not listed here; --json lists them all.`]
+        : []),
+      // The stages are the book's, read from where they are defined, so this list cannot fall behind.
+      `The stages are: ${STAGES.join(', ')}.`,
+      'A status that is not a stage goes elsewhere: tracker.ignoreStatuses for one whose tickets should be left out altogether (a bin), tracker.blockedStatuses for one that means blocked. docs/jira.md, "Statuses that are not stages", describes both.',
+    ].join('\n'),
+  };
+}
+
 async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
   if (config.tracker.kind === 'none') {
@@ -260,6 +351,7 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
   else lines.push(`The tracker is Jira, project ${config.tracker.projectKey}.`);
 
   let firstSlice: string | undefined;
+  let unmapped: UnmappedStatus[] = [];
   let tracker: Tracker;
   try {
     tracker = parts.tracker().tracker;
@@ -270,7 +362,11 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
       `Read ${plural(listed.slices.length, 'slice')} in flight, across ${plural(features, 'feature')}` +
         `${team === null ? '' : `, for the default team "${team}"`}.`,
     );
-    for (const problem of listed.problems) {
+    const { statuses, rest } = unmappedStatuses(listed.problems);
+    unmapped = statuses;
+    // One status or thirty, the fix is one edit to one setting, so it is one problem.
+    if (statuses.length > 0) problems.push(unmappedProblem(statuses));
+    for (const problem of rest) {
       problems.push({ message: problem.message, fix: trackerProblemFix(problem) });
     }
     firstSlice = listed.slices[0]?.key;
@@ -301,7 +397,8 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
         : 'Writes are off (tracker.writes.enabled): Rangefinder only reads this tracker.',
     );
   }
-  return section('tracker', lines, problems);
+  const result = section('tracker', lines, problems);
+  return unmapped.length > 0 ? { ...result, unmappedStatuses: unmapped } : result;
 }
 
 /** For a GitHub App: asks which installation covers a repo's owner, minting a token for it on the way. */
@@ -326,8 +423,31 @@ function appOf(config: RangefinderConfig): { appId: string; keyEnv: string; keyI
   };
 }
 
+const PEM_FILE =
+  'the .pem file GitHub gave you when you generated a private key for the app (it begins -----BEGIN RSA PRIVATE KEY-----)';
+
+/**
+ * The app's key variable is set, and what it leads to is not the key: the wrong file, or no file.
+ * Setting the variable is not the fix for that, so it gets words of its own. Null for anything else.
+ */
+function keyFault(error: unknown, app: ReturnType<typeof appOf>): CheckProblem | null {
+  if (!(error instanceof ConfigError) || !app) return null;
+  // The GitHub adapter's own words for a key that does not parse, and for a key file it could not use.
+  if (!/ does not hold an RSA private key|^The file named by /.test(error.message)) return null;
+  return {
+    message: error.message,
+    fix: `${app.keyIsFile ? `Point ${app.keyEnv} at` : `Put in ${app.keyEnv} the whole text of`} ${PEM_FILE}, then run the check again.`,
+  };
+}
+
 /** What a source control outage looks like, as far as its cause says and no further. */
-function sourceControlFailure(config: RangefinderConfig, cause: string, doing: string): CheckProblem {
+function sourceControlFailure(
+  config: RangefinderConfig,
+  cause: string,
+  doing: string,
+  /** Whether the request was one the app makes as itself (minting a token, saying who it is), not one about a repository. */
+  appsOwn = false,
+): CheckProblem {
   const tokenEnv =
     config.sourceControl.kind === 'github' ? (config.sourceControl.tokenEnv ?? 'the token') : 'the token';
   const app = appOf(config);
@@ -372,6 +492,13 @@ function sourceControlFailure(config: RangefinderConfig, cause: string, doing: s
     };
   }
   if (/answered 403\b/.test(cause)) {
+    if (app && appsOwn) {
+      // No token is held yet, so this is not about what the app may do in a repository.
+      return {
+        message: `${doing}: GitHub would not let the app do this${said}.`,
+        fix: 'The installation may be suspended, or the app may have been given new permissions that have not yet been accepted where it is installed: an owner of the organisation can check both in its settings, under "GitHub Apps". Then run the check again.',
+      };
+    }
     if (app) {
       return {
         message: `${doing}: the app does not have permission for this${said}.`,
@@ -448,7 +575,8 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
     sourceControl = parts.sourceControl();
   } catch (error) {
     problems.push(
-      otherFailure(error, 'Setting up source control', seconds) ??
+      keyFault(error, app) ??
+        otherFailure(error, 'Setting up source control', seconds) ??
         sourceControlFailure(config, causeOf(error), 'Setting up source control'),
     );
     return section('source-control', lines, problems);
@@ -492,21 +620,25 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   // It is said once, and everything else that met the same answer is named with it: left out, those
   // would read as fine.
   const told = new Map<string, { problem: CheckProblem; also: string[] }>();
-  const fail = (error: unknown, doing: string): void => {
+  // `appsOwn`: the answer was to the app itself (minting, saying who it is), or is that answer met
+  // again by a repository of an owner no token could be minted for. The same words from GitHub about
+  // a repository, with a token in hand, are a different answer and are told apart from it.
+  const fail = (error: unknown, doing: string, appsOwn = false): void => {
     const other = otherFailure(error, doing, seconds);
     const cause = causeOf(error);
     if (!other && app && cause) {
-      const before = told.get(cause);
+      const id = `${appsOwn ? 'app' : 'repo'}\u0001${cause}`;
+      const before = told.get(id);
       if (before) {
         before.also.push(doing);
         return;
       }
-      const problem = sourceControlFailure(config, cause, doing);
-      told.set(cause, { problem, also: [] });
+      const problem = sourceControlFailure(config, cause, doing, appsOwn);
+      told.set(id, { problem, also: [] });
       problems.push(problem);
       return;
     }
-    problems.push(other ?? sourceControlFailure(config, cause, doing));
+    problems.push(other ?? sourceControlFailure(config, cause, doing, appsOwn));
   };
   const nameTheRest = (): void => {
     for (const { problem, also } of told.values()) {
@@ -516,9 +648,13 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
     }
   };
 
+  const noToken = new Set<string>();
   for (const one of await minting) {
-    if ('error' in one) fail(one.error, `Minting a token for ${one.owner}`);
-    else if (one.found) {
+    if ('error' in one) {
+      noToken.add(one.owner);
+      fail(one.error, `Minting a token for ${one.owner}`, true);
+    }
+    if ('found' in one && one.found) {
       lines.push(
         `A token could be minted for installation ${one.found.installationId} (${one.found.owner}).`,
       );
@@ -537,12 +673,13 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
     fail(
       who.error,
       app ? 'Asking GitHub which account the app acts as' : 'Asking which account the token acts as',
+      app !== null,
     );
   }
 
   for (const one of checked) {
     if ('error' in one) {
-      fail(one.error, one.repo);
+      fail(one.error, one.repo, noToken.has((one.repo.split('/')[0] ?? '').toLowerCase()));
     } else if (!one.found) {
       problems.push({
         message: `${one.repo}: not found. GitHub says the same for a repository that does not exist and for one this ${app ? 'app' : 'token'} cannot see.`,
@@ -688,7 +825,10 @@ export function formatCheck(report: CheckReport): string[] {
     for (const line of one.lines) out.push(`  ${line}`);
     for (const problem of one.problems) {
       out.push(`  Problem: ${problem.message}`);
-      out.push(`    To fix: ${problem.fix}`);
+      // A fix may run over several lines (lines to paste, say): each stays under the first.
+      const [first = '', ...others] = problem.fix.split('\n');
+      out.push(`    To fix: ${first}`);
+      for (const line of others) out.push(`      ${line}`);
     }
     out.push('');
   }
@@ -713,6 +853,9 @@ export function withoutSecrets(report: CheckReport, secrets: readonly string[]):
       ...s,
       lines: s.lines.map(clean),
       problems: s.problems.map((p) => ({ message: clean(p.message), fix: clean(p.fix) })),
+      ...(s.unmappedStatuses
+        ? { unmappedStatuses: s.unmappedStatuses.map((u) => ({ ...u, name: clean(u.name) })) }
+        : {}),
     })),
   };
 }

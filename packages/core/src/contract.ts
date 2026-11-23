@@ -34,6 +34,13 @@ export const TrackerProblemSchema = z.object({
   /** The last is not the tracker's: it says a view could not check the work against source control. */
   code: z.enum(['unmapped_status', 'too_many_slices', 'too_many_tasks', 'evidence_unavailable']),
   message: z.string().min(1),
+  /**
+   * For `unmapped_status`: which status, how many it hides, and of what. Carried as data so that
+   * nothing has to read them back out of the message's words.
+   */
+  status: z.string().max(300).optional(),
+  count: z.number().int().min(0).optional(),
+  of: z.enum(['slice', 'task']).optional(),
 });
 export type TrackerProblem = z.infer<typeof TrackerProblemSchema>;
 

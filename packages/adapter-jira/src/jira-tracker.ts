@@ -69,6 +69,9 @@ export class JiraTracker implements Tracker {
   readonly #fetch: typeof fetch;
   readonly #authorization: string;
   readonly #stages: Map<string, Stage>;
+  /** In lower case: Jira compares status names without regard to letter case. */
+  readonly #ignored: Set<string>;
+  readonly #blocked: Set<string>;
 
   constructor(config: JiraTrackerConfig, credentials: JiraCredentials, options: JiraTrackerOptions = {}) {
     this.#config = config;
@@ -77,15 +80,21 @@ export class JiraTracker implements Tracker {
     this.#stages = new Map(
       Object.entries(config.statusMap).map(([name, stage]) => [name.toLowerCase(), stage]),
     );
+    this.#ignored = new Set(config.ignoreStatuses.map((name) => name.toLowerCase()));
+    this.#blocked = new Set(config.blockedStatuses.map((name) => name.toLowerCase()));
   }
 
   async listSlices(query: SliceQuery): Promise<SliceList> {
     const { projectKey, issueTypes, maxSlices } = this.#config;
-    const released = Object.entries(this.#config.statusMap)
-      .filter(([, stage]) => stage === 'released')
-      .map(([name]) => jqlString(name));
+    // Released work and ignored statuses are left out by Jira itself, so neither costs a page.
+    const excluded = [
+      ...Object.entries(this.#config.statusMap)
+        .filter(([, stage]) => stage === 'released')
+        .map(([name]) => name),
+      ...this.#config.ignoreStatuses,
+    ].map(jqlString);
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
-    if (released.length > 0) clauses.push(`status NOT IN (${released.join(', ')})`);
+    if (excluded.length > 0) clauses.push(`status NOT IN (${excluded.join(', ')})`);
     const scope = this.#config.scope;
     if (scope?.label !== undefined) clauses.push(`labels = ${jqlString(scope.label)}`);
     if (scope?.features !== undefined)
@@ -106,6 +115,9 @@ export class JiraTracker implements Tracker {
       looked += 1;
       if (seen.has(issue.key)) return true;
       seen.add(issue.key);
+      // The query already leaves these out. Checked again here, so that an answer looser than the
+      // question cannot bring an ignored ticket back, or have it counted as unmapped.
+      if (this.#isIgnored(issue)) return true;
       if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
       found.push(issue);
       return true;
@@ -113,7 +125,7 @@ export class JiraTracker implements Tracker {
     try {
       await this.#search(jql, this.#sliceFields(), MAX_SCAN, visit);
     } catch (error) {
-      throw scope?.jql !== undefined ? blamingScope(error) : error;
+      throw scope?.jql !== undefined ? blamingScope(error) : blamingStatus(error);
     }
 
     // If the list must be cut, what is left out is the work longest untouched, never the newest slices.
@@ -148,6 +160,8 @@ export class JiraTracker implements Tracker {
     const issue = await this.#issue(key, this.#sliceFields());
     if (!issue || !same(typeName(issue), this.#config.issueTypes.slice)) return null;
     // In an unmapped status it has no stage we can stand behind, so it is not shown as if it had one.
+    // An ignored status is the same: the config says it is no stage, so there is none to give it.
+    if (this.#isIgnored(issue)) return null;
     return this.#toSlice(issue);
   }
 
@@ -164,6 +178,8 @@ export class JiraTracker implements Tracker {
   async listTasksFor(sliceKeys: readonly string[]): Promise<TaskList> {
     const parents = [...new Set(sliceKeys.flatMap((key) => this.#ownKey(key) ?? []))];
     const { projectKey, issueTypes } = this.#config;
+    const ignored = this.#config.ignoreStatuses.map(jqlString);
+    const notIgnored = ignored.length > 0 ? `AND status NOT IN (${ignored.join(', ')}) ` : '';
     const tasks: Task[] = [];
     const hidden = new Counter();
     const seen = new Set<string>();
@@ -174,6 +190,7 @@ export class JiraTracker implements Tracker {
       const asked = new Set(group);
       const jql =
         `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(issueTypes.task)} ` +
+        notIgnored +
         `AND parent IN (${group.map(jqlString).join(', ')}) ORDER BY key ASC`;
       await this.#search(jql, this.#taskFields(), MAX_SCAN, (issue) => {
         if (seen.has(issue.key)) return true;
@@ -181,11 +198,12 @@ export class JiraTracker implements Tracker {
         const sliceKey = text((issue.fields.parent as { key?: unknown } | undefined)?.key).toUpperCase();
         // Only tasks of the slices asked about: anything else is not ours to show here.
         if (!asked.has(sliceKey)) return true;
+        if (this.#isIgnored(issue)) return true;
         if (tasks.length + hidden.total === MAX_TASKS) {
           cut = true;
           return false;
         }
-        const stage = this.#stages.get(statusName(issue).toLowerCase());
+        const stage = this.#stage(issue);
         if (!stage) hidden.add(statusName(issue));
         else
           tasks.push({
@@ -279,6 +297,12 @@ export class JiraTracker implements Tracker {
    */
   #blockers(issue: Issue): Blocker[] {
     const blockers: Blocker[] = [];
+    const status = statusName(issue);
+    if (this.#blocked.has(status.toLowerCase())) {
+      // First, so that it is never the one cut: it is why the issue stands where it does. Like a
+      // flag, it is on the issue itself and there is no other ticket to open.
+      blockers.push({ key: null, title: bounded(`In the "${status}" status`, MAX_BLOCKER_TITLE), url: null });
+    }
     const seen = new Set<string>();
     const wanted = this.#config.blockedByLinkName.toLowerCase();
     const links = Array.isArray(issue.fields.issuelinks) ? issue.fields.issuelinks : [];
@@ -307,8 +331,21 @@ export class JiraTracker implements Tracker {
     return blockers;
   }
 
+  #isIgnored(issue: Issue): boolean {
+    return this.#ignored.has(statusName(issue).toLowerCase());
+  }
+
+  /**
+   * The stage a status stands for. A blocked status is not a place in the flow, and Jira does not
+   * say where the issue was when it was blocked, so it gets the one stage the config names.
+   */
+  #stage(issue: Issue): Stage | undefined {
+    const status = statusName(issue).toLowerCase();
+    return this.#stages.get(status) ?? (this.#blocked.has(status) ? this.#config.blockedStage : undefined);
+  }
+
   #toSlice(issue: Issue): Slice | null {
-    const stage = this.#stages.get(statusName(issue).toLowerCase());
+    const stage = this.#stage(issue);
     if (!stage) return null;
     const parent = issue.fields.parent as
       | { key?: unknown; fields?: { issuetype?: { name?: unknown } } }
@@ -466,10 +503,28 @@ class JiraAnswer extends Error {
  * The same failure, saying where to look when Jira refused the query that lists slices (a 400) and
  * a scope clause is set: that clause is the one part of the query the adapter did not write.
  */
+const STATUS_REFUSED = /field ['"]?status['"]?/i;
+
+/** The same failure, saying where to look when Jira refused a status name: the query names only ours. */
+function blamingStatus(error: unknown): unknown {
+  if (!(error instanceof PortUnavailableError)) return error;
+  const cause = error.cause;
+  if (!(cause instanceof JiraAnswer) || cause.status !== 400 || !STATUS_REFUSED.test(cause.message))
+    return error;
+  return new PortUnavailableError(
+    'tracker',
+    new Error(
+      `A status name in tracker.ignoreStatuses or tracker.statusMap that the site does not have is the likely cause: ${cause.message}`,
+    ),
+  );
+}
+
 function blamingScope(error: unknown): unknown {
   if (!(error instanceof PortUnavailableError)) return error;
   const cause = error.cause;
   if (!(cause instanceof JiraAnswer) || cause.status !== 400) return error;
+  // Jira names the field it choked on. A status it does not have is one of ours, not the scope's.
+  if (STATUS_REFUSED.test(cause.message)) return blamingStatus(error);
   return new PortUnavailableError(
     'tracker',
     // First, so that no later cut of a long answer can lose it.
@@ -541,7 +596,13 @@ function utc(value: unknown): string | null {
 function unmapped(count: number, what: 'slice' | 'task', status: string): TrackerProblem {
   const subject = count === 1 ? `1 ${what} is` : `${count} ${what}s are`;
   const named = status ? `the Jira status "${status}" is` : 'its Jira status is missing and so';
-  return { code: 'unmapped_status', message: `${subject} hidden: ${named} not mapped to a stage.` };
+  return {
+    code: 'unmapped_status',
+    message: `${subject} hidden: ${named} not mapped to a stage.`,
+    ...(status ? { status: status.slice(0, 300) } : {}),
+    count,
+    of: what,
+  };
 }
 
 /** Counts by name, remembering first-seen order. */

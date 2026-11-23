@@ -13,23 +13,46 @@ Rangefinder reads one Jira Cloud project as features, slices and tasks. It never
 
 Copy `config/example.jira.yaml` and change it. It lives outside this repository, with your other settings.
 
-| Setting                                          | Meaning                                                                                                                |
-| :----------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
-| `tracker.baseUrl`                                | The site address. Must be https, with no path.                                                                         |
-| `tracker.projectKey`                             | The project to read.                                                                                                   |
-| `tracker.auth.emailEnv`, `tracker.auth.tokenEnv` | The **names** of the environment variables holding the account's email and API token. The values never go in the file. |
-| `tracker.issueTypes`                             | Which issue types are a feature, a slice and a task. Default: Epic, Story, Sub-task.                                   |
-| `tracker.statusMap`                              | Each Jira status name and the stage it means. Letter case is ignored.                                                  |
-| `tracker.owningTeamField`                        | The field id of the team field, such as `customfield_10001`. Leave it out for no team filter.                          |
-| `tracker.blockedByLinkName`                      | The name of the link that means "blocked", as shown on the blocked issue. Default `is blocked by`. See "Blockers".     |
-| `tracker.flaggedField`                           | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                     |
-| `tracker.repoLabelPrefix`                        | A task's repo is read from a label such as `repo:org/name`.                                                            |
-| `tracker.maxSlices`                              | The most slices listed. Default 500.                                                                                   |
-| `tracker.scope`                                  | Which slices are listed at all: a JQL clause, a label, a list of features. Optional. See "Which tickets are listed".   |
-| `tracker.writes.enabled`                         | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                           |
-| `defaultTeam` (top level)                        | The team shown until a person chooses another. Exact match against the team field.                                     |
+| Setting                                           | Meaning                                                                                                                |
+| :------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------- |
+| `tracker.baseUrl`                                 | The site address. Must be https, with no path.                                                                         |
+| `tracker.projectKey`                              | The project to read.                                                                                                   |
+| `tracker.auth.emailEnv`, `tracker.auth.tokenEnv`  | The **names** of the environment variables holding the account's email and API token. The values never go in the file. |
+| `tracker.issueTypes`                              | Which issue types are a feature, a slice and a task. Default: Epic, Story, Sub-task.                                   |
+| `tracker.statusMap`                               | Each Jira status name and the stage it means. Letter case is ignored.                                                  |
+| `tracker.ignoreStatuses`                          | Statuses whose tickets are left out altogether, such as a bin. Optional. See "Statuses that are not stages".           |
+| `tracker.blockedStatuses`, `tracker.blockedStage` | Statuses that mean "blocked", and the stage their tickets are shown in (default `in-build`). Optional. Same section.   |
+| `tracker.owningTeamField`                         | The field id of the team field, such as `customfield_10001`. Leave it out for no team filter.                          |
+| `tracker.blockedByLinkName`                       | The name of the link that means "blocked", as shown on the blocked issue. Default `is blocked by`. See "Blockers".     |
+| `tracker.flaggedField`                            | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                     |
+| `tracker.repoLabelPrefix`                         | A task's repo is read from a label such as `repo:org/name`.                                                            |
+| `tracker.maxSlices`                               | The most slices listed. Default 500.                                                                                   |
+| `tracker.scope`                                   | Which slices are listed at all: a JQL clause, a label, a list of features. Optional. See "Which tickets are listed".   |
+| `tracker.writes.enabled`                          | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                           |
+| `defaultTeam` (top level)                         | The team shown until a person chooses another. Exact match against the team field.                                     |
 
 The stages are the book's: `backlog`, `ready`, `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `released`. Map "ready for release" to `ready-for-release`, not to `released`: it is done for the team, and the wait for a release should not count against them.
+
+## Statuses that are not stages
+
+Most workflows have a status or two that is not a place in the flow. Mapping one to a stage would be a guess, and leaving it out of the config hides its tickets and reports them. Two optional settings say what such a status is instead:
+
+```yaml
+tracker:
+  # Tickets in these statuses are left out altogether:
+  ignoreStatuses: [Bin, "Won't do"]
+  # Tickets in these are shown as blocked:
+  blockedStatuses: [Blocked, On hold]
+  # ...in this stage (the default):
+  blockedStage: in-build
+```
+
+- **`tracker.ignoreStatuses`** is for a bin: "Bin", "Won't do", "Duplicate". Slices and tasks in one of these statuses are not listed, not counted and not reported as unmapped. They are excluded in the query itself (`status NOT IN (...)`, next to the released statuses), so a bin with thousands of tickets costs nothing. One slice opened by its key while in an ignored status shows as not found, exactly as one in an unmapped status does: the config says the status is no stage, so there is no stage to show it in. Its tasks are still listed if asked for by that key, less any that are themselves in an ignored status.
+- **`tracker.blockedStatuses`** is for a "Blocked" or "On hold" column. A slice or task in one is shown with the blocker `In the "<status>" status`, listed first, alongside any blocking links and the flag (see "Blockers"). **Jira does not say where a ticket was when it was moved to a blocked status, so Rangefinder cannot know its real stage.** Every such ticket is shown in the one stage named by `tracker.blockedStage`, `in-build` unless you say otherwise. If your team blocks work mostly in testing, say `in-testing`; whichever you choose, some blocked tickets will stand in a column they were never in. `blockedStage` may be any stage but `released`.
+
+Names are compared ignoring letter case, as in `statusMap`. Up to 100 names in each list. A status may be in only one of `statusMap`, `ignoreStatuses` and `blockedStatuses`: the config is refused at start-up, naming both settings, if one is in two.
+
+List only statuses your site has. Jira may reject a query that names a status it does not know, and then nothing can be listed (`Jira answered 400`, with Jira's explanation).
 
 ## Which tickets are listed
 
@@ -74,10 +97,10 @@ To see in one go whether Jira and everything else you connected is working, run 
 
 `slices` lists the slices in flight. What Rangefinder had to hide or cut is printed as a warning, and shown in the web app as "This view is incomplete":
 
-- **A status that is not in `statusMap`.** Slices and tasks in it are hidden and counted, never guessed into a stage. Add the status to the map.
+- **A status that is not in `statusMap`.** Slices and tasks in it are hidden and counted, never guessed into a stage. Add the status to the map, or, if it is not a stage at all, to `ignoreStatuses` or `blockedStatuses` (see "Statuses that are not stages"). `check` reports all of them as one problem, with the lines to paste into `statusMap`, one per status, and the stages to choose from; with `--json` the tracker section also carries them as `unmappedStatuses`, each with its `name` and how many `slices` and `tasks` it hides.
 - **More slices than `maxSlices`,** or more than 5,000 tasks for the slices shown. The list is cut and says so.
 
-Not reported today: examples that are missing a part, and a slice opened by its address while in an unmapped status (it shows as not found).
+Not reported today: examples that are missing a part, and a slice opened by its address while in an unmapped or ignored status (it shows as not found).
 
 List only statuses that exist on your site in `statusMap`. The example file maps both "Released" and "Done"; remove whichever your workflow lacks.
 
@@ -86,7 +109,8 @@ If Jira cannot be reached, the command says why (for example `Jira answered 401`
 ## How things are read
 
 - **Slice intent and examples** come from the story's description. The words before the first example are the intent. Each example is a `Given`, a `When` and a `Then`, one per line; `And` and `But` lines join the line above. Any other line ends the example, so notes after it are not part of it. An example missing one of the three parts is not counted.
-- **The intent keeps its structure, as plain text.** Headings, bulleted and numbered lists with their nesting, code blocks, quotes, rules and line breaks inside a paragraph are kept, up to where the first whole example begins. A table becomes one line per row, the cells joined by `|`. Panels and expands give what is inside them. Mentions, emoji, status lozenges, dates and smart links become their text. Dropped: bold, italics and every other mark, links (the words stay, the address does not), images, attachments and media. A list nested inside one of the other kind reads as part of the outer list, and a task list reads as bullets. At most 200 blocks, 200 items in a list and about 60,000 characters are kept; anything cut ends in an ellipsis. The examples are still read from the plain words, exactly as before.
+- **The intent keeps its structure, as plain text.** Headings, bulleted and numbered lists with their nesting, code blocks, quotes, rules and line breaks inside a paragraph are kept, up to where the first whole example begins. A table becomes one line per row, the cells joined by `|`. Panels and expands give what is inside them. Mentions, emoji, status lozenges and dates become their text. Dropped: bold, italics and every other mark, images, attachments and media. A list nested inside one of the other kind reads as part of the outer list, and a task list reads as bullets. At most 200 blocks, 200 items in a list and about 60,000 characters are kept; anything cut ends in an ellipsis. The examples are still read from the plain words, exactly as before.
+- **Addresses in the description are shown as links, https only, and the link text is always the address.** A link with a label is read as `the label (https://the.address)`, so the address is never hidden behind words its author chose; a link whose text is already its address is written once. A smart link (an inline, block or embed card) gives its address. Only an absolute `https://` address with no user name in it is kept: for anything else (`http://`, a relative address, a script) the label stays and the address is dropped, and a smart link to a plain `http://` address is kept as words, never as a link; one to anything else says nothing. The host must be written in plain letters, digits, dots and hyphens: an address whose host uses look-alike characters is left as words, so what you read is always where a link goes. This applies to the intent as shown on the slice's page. The examples (Given, When, Then) and the plain `intent` text are still read from the words alone, so a labelled link inside an example shows its label only, and no example's hash changes.
 - **Links out** are `<tracker.baseUrl>/browse/<KEY>` for a slice, its feature, each task and each blocker that names a ticket (one in another project too; a flag has no ticket and no link). The address is built from the configured site and the key only, never from anything written in the issue.
 - **Only the configured project** is read. A key from another project is treated as not found.
 - **A slice's feature** is its parent, when the parent is of the feature issue type.
@@ -95,14 +119,15 @@ If Jira cannot be reached, the command says why (for example `Jira answered 401`
 
 ## Blockers
 
-A slice or a task is shown as blocked by what Jira itself says is in its way. Two sources, both read from the issue, with no extra request:
+A slice or a task is shown as blocked by what Jira itself says is in its way. Three sources, all read from the issue, with no extra request:
 
+- **Its status.** With the status listed in `tracker.blockedStatuses`, the issue is shown as blocked by `In the "<status>" status`. See "Statuses that are not stages" for the stage it is then shown in.
 - **Links.** Each issue linked to it under the name in `tracker.blockedByLinkName`, as long as that issue is not done (its status category is anything but "done"). The blocker is shown by its key and summary. One in another project is shown the same way; it is never fetched, so the account needs no access to that project beyond what Jira already puts in the link.
 - **The flag.** With `tracker.flaggedField` set, an issue with anything in that field is shown as blocked by "Flagged in Jira". The flag carries no reason, so none is shown.
 
 The link name is compared ignoring letter case and surrounding spaces. It is the **inward** name of the link type: the words Jira shows on the blocked issue. "is blocked by" is Jira's default for the "Blocks" link type, but link type names vary by site and can be renamed or translated, so check yours under Jira's issue linking settings. Only one name is read.
 
-At most 20 blockers are kept for an issue, the links first, and only its first 200 links are looked through. A link in a shape that is not understood is passed over without an error. A linked issue whose status cannot be read is kept as a blocker: an unreadable status is not evidence that it is done.
+At most 20 blockers are kept for an issue, a blocked status first, then the links, then the flag, and only its first 200 links are looked through. A link in a shape that is not understood is passed over without an error. A linked issue whose status cannot be read is kept as a blocker: an unreadable status is not evidence that it is done.
 
 Rangefinder only shows these. It never adds, removes or resolves a link or a flag.
 
@@ -135,4 +160,4 @@ The requests it makes, and no others: ask which account it is; read the story's 
 
 ## Not yet proved
 
-The adapter is tested against a stand-in for Jira's API built from Jira's documented shapes. It has not yet been run against a real Jira site. The write requests (comments and creating issues) are written from memory of Jira Cloud's v3 API and are likewise unverified: try them first on a test project. Jira's search can lag a few seconds behind a write, so before creating tasks Rangefinder also reads the story's own list of sub-tasks, which does not lag; that this list is immediately up to date on your site is an assumption to check. Whether your task type can be created under a story with `parent` depends on your project's issue type scheme. The blocker shapes are from memory of Jira Cloud and unverified against a real site: that `issuelinks` entries carry `type.inward` and an `inwardIssue` with `fields.summary` and `fields.status.statusCategory.key`, that the blocking issue is the `inwardIssue` on the blocked one, that search returns `issuelinks` when asked for the field, and that the Flagged field is empty (null or an empty list) when the flag is off. If a blocked issue shows no blocker, compare one issue's raw `issuelinks` with this and tell us. Known unknowns for reading: whether your site rejects a query naming a status or issue type it does not have, and the exact shape of your team field. The first run of the check above against the trial project is that test; expect to adjust the status map, and tell us if the team field's shape is not understood.
+The adapter is tested against a stand-in for Jira's API built from Jira's documented shapes. It has not yet been run against a real Jira site. The write requests (comments and creating issues) are written from memory of Jira Cloud's v3 API and are likewise unverified: try them first on a test project. Jira's search can lag a few seconds behind a write, so before creating tasks Rangefinder also reads the story's own list of sub-tasks, which does not lag; that this list is immediately up to date on your site is an assumption to check. Whether your task type can be created under a story with `parent` depends on your project's issue type scheme. The blocker shapes are from memory of Jira Cloud and unverified against a real site: that `issuelinks` entries carry `type.inward` and an `inwardIssue` with `fields.summary` and `fields.status.statusCategory.key`, that the blocking issue is the `inwardIssue` on the blocked one, that search returns `issuelinks` when asked for the field, and that the Flagged field is empty (null or an empty list) when the flag is off. If a blocked issue shows no blocker, compare one issue's raw `issuelinks` with this and tell us. Known unknowns for reading: whether your site rejects a query naming a status or issue type it does not have (this now matters for `ignoreStatuses` as it already did for the released statuses), and the exact shape of your team field. The first run of the check above against the trial project is that test; expect to adjust the status map, and tell us if the team field's shape is not understood.

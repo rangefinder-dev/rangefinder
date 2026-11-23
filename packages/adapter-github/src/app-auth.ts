@@ -1,6 +1,6 @@
 import { createPrivateKey, type KeyObject, sign } from 'node:crypto';
 import { z } from 'zod';
-import { appKeySource, type GitHubConfig, GitHubConfigError } from './config.js';
+import { appKeySource, type GitHubConfig, GitHubConfigError, wrongKeyKind } from './config.js';
 import {
   describe,
   isRefusedRedirect,
@@ -258,9 +258,11 @@ function parseKey(pem: string, source: { name: string; setting: string }): KeyOb
     // Whatever the parser said is dropped: it was said about the secret.
   }
   if (key?.asymmetricKeyType !== 'rsa') {
+    // Said only when the first line names something known; otherwise the words are as they always were.
+    const kind = wrongKeyKind(pem);
     throw new GitHubConfigError(
-      `${source.name} does not hold an RSA private key in PEM form. It is the .pem file GitHub gives you ` +
-        'under "Private keys" on the app’s page; the client secret is not a key.',
+      `${source.name} does not hold an RSA private key in PEM form${kind ? `: ${kind}. The app’s key is` : '. It is'} ` +
+        'the .pem file GitHub gives you under "Private keys" on the app’s page; the client secret is not a key.',
       source.setting,
     );
   }

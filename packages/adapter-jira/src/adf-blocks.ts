@@ -1,5 +1,6 @@
 import {
   type IntentBlock,
+  isLinkUrl,
   MAX_INTENT_BLOCK_TEXT,
   MAX_INTENT_BLOCKS,
   MAX_INTENT_BLOCKS_TEXT,
@@ -15,9 +16,14 @@ import {
  * Only text comes through. There is no code here that makes a link, an image or a mark, so a
  * description cannot put one on a page whatever it holds. Anything unexpected is passed over or read
  * for its words; nothing throws, and every size is bounded: a strange description must not hide a slice.
+ *
+ * Where a link goes is kept as words too. In a description the address often hides behind a label
+ * ("the design doc"), so it is written out after the label; whoever shows the text decides what to
+ * make of an address, and a label never stands in for one. Only an address that may be a link
+ * (`isLinkUrl`) is written: anything else is left out and the label stays.
  */
 
-type Node = { type?: unknown; text?: unknown; content?: unknown; attrs?: unknown };
+type Node = { type?: unknown; text?: unknown; content?: unknown; attrs?: unknown; marks?: unknown };
 
 /** Deeper than any real description; beyond it the rest is ignored. */
 const MAX_DEPTH = 100;
@@ -26,6 +32,8 @@ const MAX_NODES = 50_000;
 /** Text is gathered to a little past what a block may hold, so a cut can be seen and marked. */
 const GATHER_CAP = MAX_INTENT_BLOCK_TEXT * 2;
 const MAX_CELLS = 100;
+/** How many marks on one piece of text are looked at for a link. Real text carries a handful. */
+const MAX_MARKS = 20;
 const ELLIPSIS = '…';
 
 const LISTS = new Set(['bulletList', 'orderedList', 'taskList', 'decisionList']);
@@ -306,9 +314,13 @@ function inlineText(node: Node): string | null {
       return dateText(attrs?.timestamp);
     case 'inlineCard':
     case 'blockCard':
-    case 'embedCard':
-      // The address as words. Nothing downstream can make it a link: a block holds text and no more.
-      return str(attrs?.url);
+    case 'embedCard': {
+      // The address as words: a card has no label to fall back on.
+      const url = str(attrs?.url);
+      if (isLinkUrl(url)) return url;
+      // A plain http address is still where the ticket points: kept as words, never as a link.
+      return /^http:\/\/[^\s\p{Cc}]{1,200}$/u.test(url) ? url : '';
+    }
     default:
       return null;
   }
@@ -350,7 +362,56 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
   isNode(value) ? (value as Record<string, unknown>) : undefined;
 /** The node's children that are nodes, or null when it has no list of children at all. */
 const childrenOf = (node: Node): Node[] | null =>
-  Array.isArray(node.content) ? node.content.filter(isNode) : null;
+  Array.isArray(node.content) ? withAddresses(node.content.filter(isNode)) : null;
+
+/** Where a piece of text links to, when that is an address that may be a link. Otherwise null. */
+function linkOf(node: Node): string | null {
+  if (node.type !== 'text' || !Array.isArray(node.marks)) return null;
+  for (const mark of node.marks.slice(0, MAX_MARKS)) {
+    const fields = record(mark);
+    if (fields?.type !== 'link') continue;
+    const href = str(record(fields.attrs)?.href);
+    if (isLinkUrl(href)) return href;
+  }
+  return null;
+}
+
+/**
+ * The same children, with the address of each link written after its label: `label (address)`.
+ *
+ * One link is often several pieces of text (part of it bold, say), each carrying the same mark, so
+ * the address goes once after the last piece. When the label already holds the address it is not
+ * said twice. What comes back is plain text with no marks; nothing given in is changed.
+ */
+function withAddresses(children: Node[]): Node[] {
+  if (!children.some((child) => Array.isArray(child.marks))) return children;
+  const hrefs = children.map(linkOf);
+  const out = children.slice();
+  let at = 0;
+  while (at < out.length) {
+    const href = hrefs[at];
+    if (href === null || href === undefined) {
+      at += 1;
+      continue;
+    }
+    let last = at;
+    let label = str(out[at]?.text);
+    while (hrefs[last + 1] === href) {
+      last += 1;
+      // Only whether the label holds the address matters, so it need not grow without end.
+      if (label.length <= href.length * 2) label += str(out[last]?.text);
+    }
+    if (!label.includes(href)) {
+      const text = str(out[last]?.text);
+      const words = text.trimEnd();
+      // The address goes before any space that ended the label, so the sentence reads on after it.
+      const joined = label.trim() === '' ? href : `${words} (${href})`;
+      out[last] = { type: 'text', text: `${joined}${text.slice(words.length)}` };
+    }
+    at = last + 1;
+  }
+  return out;
+}
 
 const normalise = (text: string): string => text.replace(/\r\n?/g, '\n');
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();

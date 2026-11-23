@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { api } from './api';
+import { LinkedText } from './LinkedText';
 import { errorMessage, TableRegion, useLoad } from './load';
 
 /** The log keeps time to the minute in UTC; it is shown the same way, so it reads alike for everyone. */
@@ -8,7 +9,8 @@ const when = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC
 /**
  * What passed through Rangefinder's gates for the slice. It loads apart from the slice, so a failure
  * here leaves only its own message. Everything in it is shown as plain text: it is read back from a
- * note on the ticket that people can edit.
+ * note on the ticket that people can edit. An https address in what was recorded is a link that
+ * shows that address.
  */
 export function SliceGateLog({ sliceKey }: { sliceKey: string }) {
   const load = useCallback(() => api.getSliceGateLog(sliceKey), [sliceKey]);
@@ -51,7 +53,9 @@ export function SliceGateLog({ sliceKey }: { sliceKey: string }) {
                       <time dateTime={entry.at}>{when(entry.at)}</time>
                     </td>
                     <td>{entry.by}</td>
-                    <td>{entry.what}</td>
+                    <td>
+                      <LinkedText text={entry.what} />
+                    </td>
                   </tr>
                 ))}
               </tbody>

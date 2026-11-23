@@ -91,3 +91,24 @@ describe('intentBlocksOf', () => {
     expect(intentBlocksOf('S-1', 42)).toEqual([]);
   });
 });
+
+describe('link addresses and where the examples begin', () => {
+  const link = (text: string, href: string) => ({
+    type: 'text',
+    text,
+    marks: [{ type: 'link', attrs: { href } }],
+  });
+  const para = (...content: unknown[]) => ({ type: 'paragraph', content });
+
+  test('the intent keeps a link address; the examples still begin where they did', () => {
+    const description = doc(
+      para(t('Because of '), link('the design', 'https://example.com/design'), t('.')),
+      para(t('Given '), link('the policy', 'https://example.com/policy')),
+      para(t('When b')),
+      para(t('Then c')),
+    );
+    expect(intentBlocksOf('S-1', description)).toEqual([
+      { type: 'paragraph', text: 'Because of the design (https://example.com/design).' },
+    ]);
+  });
+});

@@ -200,3 +200,62 @@ describe('walk the board', () => {
     expect(screen.queryByRole('link', { name: 'Walk the board' })).not.toBeInTheDocument();
   });
 });
+
+describe('addresses on the board', () => {
+  it('are links where free text from the tracker is shown, beside the link to the slice', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        summary: {
+          ...board.summary,
+          stuck: [
+            {
+              key: 'CLAIM-2',
+              title: 'Stuck https://example.com/stuck',
+              stage: 'in-build',
+              daysSinceUpdate: 5,
+            },
+          ],
+          nearlyDone: [
+            {
+              key: 'CLAIM-1',
+              title: 'Near https://example.com/near',
+              stage: 'in-testing',
+              progress: { total: 4, teamDone: 3 },
+            },
+          ],
+          blocked: [
+            {
+              key: 'CLAIM-3',
+              title: 'Blocked https://example.com/blocked',
+              stage: 'in-build',
+              blockers: [{ on: 'CLAIM-3', key: 'OPS-1', title: 'Waiting on https://example.com/blocker' }],
+            },
+          ],
+          statusDisagrees: [
+            {
+              taskKey: 'CLAIM-9',
+              sliceKey: 'CLAIM-1',
+              title: 'Task https://example.com/disagrees',
+              stage: 'in-build',
+              pullRequests: [{ repo: 'insurer/claims', number: 4 }],
+            },
+          ],
+          startNothingNewReasons: ['Too much, see https://example.com/reason'],
+        },
+        problems: [{ code: 'unmapped_status', message: 'Cut short: https://example.com/problem' }],
+      }),
+    );
+    renderBoard();
+    await screen.findByText(board.summary.headline);
+    for (const end of ['stuck', 'near', 'blocked', 'blocker', 'disagrees', 'reason', 'problem']) {
+      const address = `https://example.com/${end}`;
+      expect(screen.getByRole('link', { name: `${address} (opens in a new tab)` })).toHaveAttribute(
+        'href',
+        address,
+      );
+    }
+    expect(screen.getByRole('link', { name: 'CLAIM-2' })).toHaveAttribute('href', '/slices/CLAIM-2');
+    expect(document.querySelector('a a, button a')).toBeNull();
+  });
+});

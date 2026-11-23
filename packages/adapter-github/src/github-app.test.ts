@@ -466,6 +466,46 @@ describe('reading the credentials', () => {
     );
   });
 
+  test('a key that is recognisably the wrong thing is named for what it is, from its first line alone', () => {
+    const config = appConfig({ privateKeyFileEnv: 'GH_APP_KEY_FILE' });
+    const BODY = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAABlwAAAAdzc2gtcn';
+    const said = (label: string) => {
+      const pem = `-----BEGIN ${label}-----\n${BODY}\n-----END ${label}-----\n`;
+      const error = refused(() => new GitHubSourceControl(config, { privateKey: pem }));
+      expect(error.setting).toBe('app.privateKeyFileEnv');
+      expect(`${error.message}${error.stack}`).not.toContain(BODY);
+      expect(error.message).toMatch(/^GH_APP_KEY_FILE does not hold an RSA private key in PEM form/);
+      return error.message;
+    };
+    expect(said('OPENSSH PRIVATE KEY')).toBe(
+      'GH_APP_KEY_FILE does not hold an RSA private key in PEM form: it is an OpenSSH key, the kind used for git over SSH, not the app’s key. ' +
+        'The app’s key is the .pem file GitHub gives you under "Private keys" on the app’s page; the client secret is not a key.',
+    );
+    expect(said('PUBLIC KEY')).toContain(': it is a public key. ');
+    expect(said('RSA PUBLIC KEY')).toContain(': it is a public key. ');
+    expect(said('CERTIFICATE')).toContain(': it is a certificate. ');
+    expect(said('ENCRYPTED PRIVATE KEY')).toContain(
+      ': it is protected by a passphrase, which is not supported. ',
+    );
+    expect(said('EC PRIVATE KEY')).toContain(': it is not an RSA key. ');
+    // A label that is not on the list is not repeated: it is whatever the file's author wrote.
+    const unknown = said('SECRET sauce 42');
+    expect(unknown).not.toContain('SECRET');
+    expect(unknown).toBe(
+      'GH_APP_KEY_FILE does not hold an RSA private key in PEM form. It is the .pem file GitHub gives you under "Private keys" on the app’s page; the client secret is not a key.',
+    );
+    // Blank lines and Windows line ends before the header change nothing.
+    const padded = `\r\n\r\n-----BEGIN OPENSSH PRIVATE KEY-----\r\n${BODY}\r\n`;
+    expect(refused(() => new GitHubSourceControl(config, { privateKey: padded })).message).toContain(
+      'it is an OpenSSH key',
+    );
+    // Only the first line is read: a header further down is not looked for.
+    const buried = `${BODY}\n-----BEGIN OPENSSH PRIVATE KEY-----\n`;
+    expect(refused(() => new GitHubSourceControl(config, { privateKey: buried })).message).not.toContain(
+      'OpenSSH',
+    );
+  });
+
   test('the credentials must be the kind the config asks for', () => {
     expect(() => new GitHubSourceControl(tokenConfig, { privateKey: PEM })).toThrow(GitHubConfigError);
     expect(() => new GitHubSourceControl(appConfig({ privateKeyEnv: 'K' }), { token: TOKEN })).toThrow(

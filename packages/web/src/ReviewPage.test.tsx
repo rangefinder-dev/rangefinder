@@ -261,3 +261,47 @@ describe('the review screen', () => {
     expect(await screen.findByText('Review is not switched on for this deployment.')).toBeVisible();
   });
 });
+
+describe('addresses in a review', () => {
+  const link = (address: string) => screen.getByRole('link', { name: `${address} (opens in a new tab)` });
+
+  it('are links in what a finding says, what it suggests, the notes on decisions and the notices', async () => {
+    const decision = (note: string) => ({
+      decision: 'dismissed',
+      note,
+      by: 'Ana Lima',
+      at: '2026-11-23T09:05:00.000Z',
+    });
+    start(() =>
+      jsonResponse(
+        200,
+        page(
+          { notices: ['Kept, see https://example.com/notice'] },
+          {
+            findings: [
+              finding({
+                title: 'As https://example.com/title says',
+                body: 'See https://example.com/body.\n<b>not markup</b>',
+                action: 'Follow https://example.com/action',
+                decision: decision('Agreed in https://example.com/note'),
+              }),
+            ],
+            earlier: [
+              {
+                title: 'Old https://example.com/earlier',
+                decision: decision('per https://example.com/earlier-note'),
+              },
+            ],
+          },
+        ),
+      ),
+    );
+    await screen.findByRole('heading', { level: 1 });
+    for (const end of ['notice', 'title', 'body', 'action', 'note', 'earlier', 'earlier-note']) {
+      const address = `https://example.com/${end}`;
+      expect(link(address)).toHaveAttribute('href', address);
+    }
+    expect(document.querySelector('b')).toBeNull();
+    expect(document.querySelector('a a, button a')).toBeNull();
+  });
+});

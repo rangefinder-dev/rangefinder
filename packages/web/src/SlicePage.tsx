@@ -2,6 +2,7 @@ import type { Blocker, SliceDetailResponse } from '@rangefinder-dev/core/model';
 import { useCallback } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from './api';
+import { LinkedText } from './LinkedText';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
 import { SliceGateLog } from './SliceGateLog';
 import { SliceIntent } from './SliceIntent';
@@ -28,7 +29,7 @@ function Blockers({ blockers, label, lead }: { blockers: Blocker[]; label: strin
               </span>{' '}
             </>
           )}
-          {blocker.title}
+          <LinkedText text={blocker.title} />
         </li>
       ))}
     </ul>
@@ -39,7 +40,7 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
   return (
     <article>
       <h1>
-        {slice.title}{' '}
+        <LinkedText text={slice.title} />{' '}
         <span className="heading-key">
           <TrackerLink url={slice.url} name={slice.key}>
             {slice.key}
@@ -95,11 +96,17 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
               <li key={example.id}>
                 <dl className="example">
                   <dt>Given</dt>
-                  <dd>{example.given}</dd>
+                  <dd>
+                    <LinkedText text={example.given} />
+                  </dd>
                   <dt>When</dt>
-                  <dd>{example.when}</dd>
+                  <dd>
+                    <LinkedText text={example.when} />
+                  </dd>
                   <dt>Then</dt>
-                  <dd>{example.then}</dd>
+                  <dd>
+                    <LinkedText text={example.then} />
+                  </dd>
                 </dl>
               </li>
             ))}
@@ -132,7 +139,7 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
                       </TrackerLink>
                     </td>
                     <td>
-                      {task.title}
+                      <LinkedText text={task.title} />
                       {task.blockers.length > 0 && (
                         <Blockers
                           blockers={task.blockers}
