@@ -1,10 +1,12 @@
 import { parseArgs } from 'node:util';
 import {
   BadTeamError,
+  CONFIG_TEXT_ENV,
   ConfigError,
   chooseTeam,
   compose,
-  loadConfig,
+  loadConfig as loadConfigFile,
+  loadConfigText,
   type RangefinderConfig,
 } from '@rangefinder-dev/compose';
 import type { SlicesResponse } from '@rangefinder-dev/core';
@@ -49,7 +51,8 @@ Commands:
   serve                        Start the web app and API
 
 Options:
-  --config <path>    Config file (default: $RANGEFINDER_CONFIG). "serve" requires one;
+  --config <path>    Config file (default: $RANGEFINDER_CONFIG, or the config itself as
+                     YAML in $RANGEFINDER_CONFIG_YAML, which wins). "serve" requires one;
                      the others fall back to the demo in config/demo.yaml
   --guidance <dir>   A checked-out repo whose .rangefinder/ guidance to include. Repeatable
   --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
@@ -104,7 +107,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const guidanceDirs = values.guidance ?? [];
 
   try {
-    const given = values.config ?? io.env.RANGEFINDER_CONFIG;
+    // The config itself, as text in a variable, for a host that sets variables more easily than it
+    // mounts files. A flag still wins; an empty value is as if it were not set.
+    const inline = values.config === undefined ? io.env[CONFIG_TEXT_ENV]?.trim() || undefined : undefined;
+    const given = values.config ?? (inline !== undefined ? `$${CONFIG_TEXT_ENV}` : io.env.RANGEFINDER_CONFIG);
+    const loadConfig = (path: string) =>
+      inline !== undefined && path === `$${CONFIG_TEXT_ENV}`
+        ? loadConfigText(inline, `The config in ${CONFIG_TEXT_ENV}`)
+        : loadConfigFile(path);
     const demoDeps = () => {
       if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
       return compose(loadConfig(given ?? DEMO_CONFIG), io.env);
@@ -206,7 +216,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
 
     if (command === 'serve') {
       // Never start a server on a guessed config: the demo config switches safety checks off.
-      if (!given) throw new ConfigError('No config given: use --config or RANGEFINDER_CONFIG.');
+      if (!given) {
+        throw new ConfigError(`No config given: use --config, RANGEFINDER_CONFIG or ${CONFIG_TEXT_ENV}.`);
+      }
       const staticDir = io.env.RANGEFINDER_STATIC_DIR;
       const server = await startWithStatic(loadConfig(given), staticDir, io.env, (line) => io.err(line));
       io.out(`Rangefinder is listening on ${server.url}`);
@@ -298,7 +310,7 @@ function secretsOf(config: RangefinderConfig, env: Io['env']): string[] {
 }
 
 async function startWithStatic(
-  config: ReturnType<typeof loadConfig>,
+  config: ReturnType<typeof loadConfigFile>,
   staticDir: string | undefined,
   env: Io['env'],
   log: (line: string) => void,

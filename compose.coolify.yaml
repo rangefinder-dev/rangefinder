@@ -1,0 +1,38 @@
+# Rangefinder on Coolify, behind Cloudflare Access. Read docs/deploy-coolify.md first.
+#
+# Two services. `rangefinder` is the whole app: the web pages, the API and the command line are one
+# image, so there is no separate front end to deploy. `cloudflared` is the way in: a Cloudflare
+# Tunnel, so the app is published on no port and has no address of its own. People sign in at
+# Cloudflare Access, and Rangefinder checks Cloudflare's signature on every request.
+#
+# Nothing about your site belongs in this file. The config and the secrets are Coolify environment
+# variables: the ${NAME} references below are what Coolify asks you for.
+services:
+  rangefinder:
+    build: .
+    restart: unless-stopped
+    environment:
+      # The whole config file, as YAML (docs/configuration.md). It names the secrets below; it holds none.
+      RANGEFINDER_CONFIG_YAML: ${RANGEFINDER_CONFIG_YAML:?Paste your Rangefinder config here}
+      # The secrets your config names. Leave unset whichever you do not use; add any others your
+      # config names in the same way.
+      RANGEFINDER_JIRA_EMAIL: ${RANGEFINDER_JIRA_EMAIL:-}
+      RANGEFINDER_JIRA_TOKEN: ${RANGEFINDER_JIRA_TOKEN:-}
+      RANGEFINDER_GITHUB_TOKEN: ${RANGEFINDER_GITHUB_TOKEN:-}
+      RANGEFINDER_GITHUB_APP_KEY: ${RANGEFINDER_GITHUB_APP_KEY:-}
+      RANGEFINDER_MODEL_KEY: ${RANGEFINDER_MODEL_KEY:-}
+    # Reachable by the other service only. Do not give this service a domain in Coolify, and do
+    # not publish a port: the tunnel is the only way in.
+    expose:
+      - "4400"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      # The tunnel's token, from Cloudflare Zero Trust. Its public hostname points at http://rangefinder:4400.
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?The token of your Cloudflare Tunnel}
+    depends_on:
+      rangefinder:
+        condition: service_healthy
