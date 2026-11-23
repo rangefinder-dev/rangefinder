@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CommandAgentConfigSchema } from './config.js';
-import { expandPreset, PRESET_NAMES, resolveCommand } from './presets.js';
+import { CLAUDE_CODE_FLAGS_READ_FROM, expandPreset, PRESET_NAMES, resolveCommand } from './presets.js';
 
 const parse = (extra: Record<string, unknown>) =>
   CommandAgentConfigSchema.safeParse({ kind: 'command', ...extra });
@@ -20,7 +20,13 @@ test('claude-code expands to a print-mode call with no tools, the prompt on stan
     '--strict-mcp-config',
     '--permission-mode',
     'plan',
+    '--permission-prompts',
+    'none',
+    '--safe-mode',
   ]);
+  // Bare mode would skip the sign-in a person has already done.
+  expect(expandPreset('claude-code')).not.toContain('--bare');
+  expect(CLAUDE_CODE_FLAGS_READ_FROM).toBe('2.1.330');
   // No placeholder anywhere: that is what sends the prompt on standard input.
   expect(expandPreset('claude-code').join(' ')).not.toMatch(/\{/);
 });

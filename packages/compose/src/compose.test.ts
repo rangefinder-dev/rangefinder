@@ -9,9 +9,11 @@ import {
 } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTracker, JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
+import { agentFailureOf, PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { assertSafeToServe, compose } from './compose.js';
 import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
+import { UnconfiguredAgent } from './unconfigured-agent.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 
@@ -280,16 +282,38 @@ test('an agent by preset, and an agent over a model API, are built from config',
   expect(compose(gateway, { MODEL_KEY: 'sk-a-key' }).agent).toBeInstanceOf(ApiAgent);
 });
 
-test('an API agent whose key is missing or malformed is a config error that names the variable only', () => {
+test('an API agent whose key is missing or malformed does not stop the rest: it is an agent that cannot answer', async () => {
   const base = loadConfig(DEMO);
   const config = RangefinderConfigSchema.parse({
     ...base,
     agent: { kind: 'api', provider: 'anthropic', model: 'some-model', apiKeyEnv: 'MODEL_KEY' },
   });
-  expect(() => compose(config, {})).toThrow(ConfigError);
-  expect(() => compose(config, {})).toThrow(/MODEL_KEY.*agent\.apiKeyEnv/);
-  const broken = () => compose(config, { MODEL_KEY: 'sk-SECRET with spaces' });
-  expect(broken).toThrow(ConfigError);
-  expect(broken).toThrow(/MODEL_KEY.*agent\.apiKeyEnv/);
-  expect(broken).not.toThrow(/SECRET/);
+  for (const [env, problem] of [
+    [{}, 'the environment variable MODEL_KEY (agent.apiKeyEnv) is not set'],
+    [{ MODEL_KEY: '' }, 'the environment variable MODEL_KEY (agent.apiKeyEnv) is not set'],
+    [
+      { MODEL_KEY: 'sk-SECRET with spaces' },
+      'the environment variable MODEL_KEY (agent.apiKeyEnv) does not hold an API key: a key is one line of plain characters with no spaces',
+    ],
+  ] as const) {
+    // The tracker, the board and the rules-only half of every check need no model.
+    const deps = compose(config, env);
+    expect((await deps.tracker.listSlices({})).slices.length).toBeGreaterThan(0);
+    expect(deps.agent).toBeInstanceOf(UnconfiguredAgent);
+    expect((deps.agent as UnconfiguredAgent).problem).toBe(problem);
+    const error = await deps.agent?.run({ prompt: 'p' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PortUnavailableError);
+    const failure = agentFailureOf(error);
+    expect(failure?.code).toBe('not_configured');
+    expect(failure?.message).toBe(problem);
+    expect(`${String(error)} ${failure?.stack}`).not.toContain('SECRET');
+  }
+});
+
+test('a command agent whose named variable is unset is built all the same: the variable is simply not passed', () => {
+  const config = RangefinderConfigSchema.parse({
+    ...loadConfig(DEMO),
+    agent: { kind: 'command', command: ['my-agent'], env: ['NOT_SET_ANYWHERE'] },
+  });
+  expect(compose(config, {}).agent).toBeInstanceOf(CommandAgent);
 });

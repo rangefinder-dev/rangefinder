@@ -1,7 +1,17 @@
-import { apiBaseUrl, ConfigError, type RangefinderConfig, resolveCommand } from '@rangefinder-dev/compose';
+import {
+  apiBaseUrl,
+  apiTokenLimitField,
+  CLAUDE_CODE_FLAGS_READ_FROM,
+  ConfigError,
+  type RangefinderConfig,
+  resolveCommand,
+  UnconfiguredAgent,
+} from '@rangefinder-dev/compose';
 import { STAGES, type TrackerProblem } from '@rangefinder-dev/core';
 import {
+  type AgentFailure,
   type AgentRuntime,
+  agentFailureOf,
   type Notifier,
   PortUnavailableError,
   type SourceControl,
@@ -715,7 +725,7 @@ type AgentConfig = RangefinderConfig['agent'];
 
 /** What is configured, in words. Only what the config itself says: no argument and no secret. */
 function describeAgent(agent: Exclude<AgentConfig, { kind: 'none' }>): string[] {
-  const limit = `a time limit of ${Math.round(agent.timeoutMs / 1000)} seconds`;
+  const limit = `a time limit of ${Math.round(agent.timeoutMs / 1000)} seconds for one answer`;
   if (agent.kind === 'api') {
     return [
       `A model API is configured (${agent.provider}): the model ${agent.model} at ${apiBaseUrl(agent)}, with ${limit}.`,
@@ -734,48 +744,102 @@ function describeAgent(agent: Exclude<AgentConfig, { kind: 'none' }>): string[] 
   return lines;
 }
 
+/** What a harness prints when it is not signed in, as Claude Code words it. Matched only to add how to sign in. */
+const NOT_SIGNED_IN = [/authentication error/i, /not logged in/i];
+
+/** A little over the agent's own limit, which covers the whole of one answer, a retry included. */
+export function agentAllowanceMs(agent: Exclude<AgentConfig, { kind: 'none' }>): number {
+  return agent.timeoutMs + 5_000;
+}
+
+/**
+ * What to do about a tried agent that did not answer. Chosen by the failure's code alone: the words
+ * beside it may be a harness's or an API's own, and text from outside must not steer the advice.
+ */
+function agentFix(agent: Exclude<AgentConfig, { kind: 'none' }>, failure: AgentFailure | null): string {
+  const byHand =
+    'Run the same command by hand to see what it prints; docs/agents.md shows the command each preset stands for.';
+  const general =
+    agent.kind === 'api'
+      ? 'docs/agents.md describes the request that is sent and what each answer means.'
+      : byHand;
+  const model =
+    agent.kind === 'api'
+      ? 'The model was not found. Check agent.model against the ids the API lists, and that agent.baseUrl is the API’s address with its path prefix.'
+      : general;
+  switch (failure?.code) {
+    case 'program_not_found':
+      return 'Install the program, or give it by absolute path: it is looked for on the PATH of the environment Rangefinder runs in.';
+    case 'not_started':
+      return 'The program is there but could not be started. Check that it is executable by the user Rangefinder runs as.';
+    case 'timeout':
+      return agent.kind === 'api'
+        ? 'Check the network between this machine and agent.baseUrl, or raise agent.timeoutMs (how long one answer may take, retry included), then run the check again.'
+        : 'A harness that is waiting to be signed in, or for a question to be answered, looks like this. Run it by hand to see; otherwise raise agent.timeoutMs.';
+    case 'exit':
+      return agent.kind === 'command' && agent.preset === 'claude-code'
+        ? `${byHand} The preset’s flags were read from Claude Code ${CLAUDE_CODE_FLAGS_READ_FROM}: an older version may refuse some of them.`
+        : byHand;
+    case 'reported': {
+      const signIn = NOT_SIGNED_IN.some((phrase) => phrase.test(failure.said ?? ''))
+        ? ' If it is not signed in: sign in to it as the user Rangefinder runs as, or name the variable holding its key in agent.env.'
+        : '';
+      return `The harness ran and reported a failure of its own. ${byHand}${signIn}`;
+    }
+    case 'http_401':
+    case 'http_403':
+      return agent.kind === 'api'
+        ? `The key was refused. Check that ${agent.apiKeyEnv} holds a key for this API that is still valid and may use the model.`
+        : general;
+    case 'http_404':
+      return model;
+    case 'http_429':
+      return 'The model is busy or the allowance is used up. Wait a while and run the check again later.';
+    case 'http_5xx':
+      return 'The API is failing or busy. Wait a while and run the check again later.';
+    case 'http_4xx':
+      // The API's own name for the kind of error: a short token of its choosing, not its prose.
+      if (failure.kind === 'model_not_found') return model;
+      if (
+        failure.kind === 'unsupported_parameter' &&
+        agent.kind === 'api' &&
+        agent.provider === 'openai-compatible'
+      ) {
+        const other = apiTokenLimitField(agent) === 'max_tokens' ? 'max_completion_tokens' : 'max_tokens';
+        return `The API refused a parameter of the request. If it is the limit on the answer, set agent.tokenLimitField to ${other}: models differ in the name they take for it.`;
+      }
+      return general;
+    case 'cut_off':
+      return 'Raise agent.maxOutputTokens.';
+    case 'declined':
+      return 'The model, or a filter in front of it, refused a harmless prompt. Look at the content filter of the gateway, or try another model.';
+    case 'unreachable':
+      return 'Check agent.baseUrl and the network (and any proxy) between this machine and it, then run the check again.';
+    case 'redirect':
+      return 'Set agent.baseUrl to the address the API itself answers at: a redirect is never followed, since the key would follow it.';
+    case 'bad_answer':
+      return agent.kind === 'api'
+        ? 'Check that agent.baseUrl is the address of a model API of the kind agent.provider names; docs/agents.md describes the answer that is expected.'
+        : byHand;
+    case 'not_configured':
+      return 'Set it in the environment Rangefinder runs in, then run the check again.';
+    default:
+      return general;
+  }
+}
+
 /**
  * Why a tried agent did not answer, with what to do about it. The cause is the adapter's own short
- * account; what a harness said of itself is inside it, already cut to one bounded line.
+ * account; what a harness or an API said of itself is one bounded line, and is marked as theirs.
  */
-function agentFailure(agent: Exclude<AgentConfig, { kind: 'none' }>, cause: string): CheckProblem {
+function agentFailure(agent: Exclude<AgentConfig, { kind: 'none' }>, error: unknown): CheckProblem {
+  const failure = agentFailureOf(error);
+  const cause =
+    failure?.code === 'reported' && failure.said !== undefined
+      ? `the harness said: ${failure.said.replace(/\s+/g, ' ').slice(0, MAX_CAUSE_CHARS)}`
+      : causeOf(error);
   const message = `The agent did not answer: ${cause || 'no reason was given'}.`.replace(/\.\.$/, '.');
-  const api = agent.kind === 'api';
-  const fix = ((): string => {
-    if (/was not found$/.test(cause)) {
-      return 'Install the program, or give it by absolute path: it is looked for on the PATH of the environment Rangefinder runs in.';
-    }
-    if (/timed out/.test(cause)) {
-      return api
-        ? 'Check the network between this machine and agent.baseUrl, or raise agent.timeoutMs, then run the check again.'
-        : 'A harness that is waiting to be signed in, or for a question to be answered, looks like this. Run it by hand to see; otherwise raise agent.timeoutMs.';
-    }
-    if (
-      /\b(401|403)\b|authenticat|permission_error|not logged in|invalid api key|unauthori[sz]ed|\/login\b/i.test(
-        cause,
-      )
-    ) {
-      return api
-        ? `The key was refused. Check that ${agent.apiKeyEnv} holds a key for this API that is still valid and may use the model.`
-        : 'The harness is not signed in, or its key was refused. Sign in to it as the user Rangefinder runs as, or name the variable holding its key in agent.env.';
-    }
-    if (/\b404\b|model_not_found|not_found_error|model.{0,40}(not found|does not exist)/i.test(cause)) {
-      return api
-        ? 'The model was not found. Check agent.model against the ids the API lists, and that agent.baseUrl is the API’s address with its path prefix.'
-        : 'The model was not found. Check agent.model against the names the harness accepts.';
-    }
-    if (/\b(429|503|529)\b|rate.?limit|overloaded/i.test(cause)) {
-      return 'The model is busy or the allowance is used up. Wait a while and run the check again later.';
-    }
-    if (/cut off at maxOutputTokens/.test(cause)) return 'Raise agent.maxOutputTokens.';
-    if (/could not be reached/.test(cause)) {
-      return 'Check agent.baseUrl and the network (and any proxy) between this machine and it, then run the check again.';
-    }
-    return api
-      ? 'docs/agents.md describes the request that is sent and what each answer means.'
-      : 'Run the same command by hand to see what it prints; docs/agents.md shows the command each preset stands for.';
-  })();
-  return { message, fix };
+  return { message, fix: agentFix(agent, failure) };
 }
 
 async function checkAgent(parts: CheckParts): Promise<CheckSection> {
@@ -801,15 +865,24 @@ async function checkAgent(parts: CheckParts): Promise<CheckSection> {
     const problem = otherFailure(error, 'Setting up the agent', 0);
     return section('agent', lines, problem ? [problem] : []);
   }
+  if (runtime instanceof UnconfiguredAgent) {
+    // Said whether or not the agent was to be tried: nothing can be sent, and every check that
+    // would ask the model will run its rules only until this is put right.
+    return section('agent', lines, [
+      {
+        message: `The agent cannot answer: ${runtime.problem}.`,
+        fix: 'Set it in the environment Rangefinder runs in, then run the check again. Until then the checks run their rules only.',
+      },
+    ]);
+  }
   if (!parts.testAgent || runtime === null) {
     lines.push(
       'Not tested: run with --agent to send one small prompt. That is off by default because it costs money and time.',
     );
     return section('agent', lines, []);
   }
-  // The agent's own limits decide how long this may take: one try for a command, two and a wait for an API.
-  const allowed =
-    parts.sectionTimeoutMs ?? (agent.kind === 'api' ? agent.timeoutMs * 2 + 25_000 : agent.timeoutMs + 5_000);
+  // The agent's own limit decides how long this may take.
+  const allowed = parts.sectionTimeoutMs ?? agentAllowanceMs(agent);
   const now = parts.now ?? Date.now;
   const started = now();
   try {
@@ -824,8 +897,7 @@ async function checkAgent(parts: CheckParts): Promise<CheckSection> {
     return section('agent', lines, []);
   } catch (error) {
     const problem =
-      otherFailure(error, 'Asking the agent', Math.round(allowed / 1000)) ??
-      agentFailure(agent, causeOf(error));
+      otherFailure(error, 'Asking the agent', Math.round(allowed / 1000)) ?? agentFailure(agent, error);
     return section('agent', lines, [problem]);
   }
 }

@@ -11,10 +11,22 @@ interface Preset {
   readonly modelFlag: string | null;
 }
 
+/**
+ * The version of Claude Code whose `claude --help` the claude-code preset's flags were read from.
+ * An older version may not know some of them (`--safe-mode` and `--permission-prompts` are the
+ * newest) and will then refuse to start, which shows as the agent exiting with an error.
+ */
+export const CLAUDE_CODE_FLAGS_READ_FROM = '2.1.330';
+
 const PRESETS = {
   /**
-   * Claude Code in print mode, flags as `claude --help` (2.1.x) gives them. `--tools ""` leaves it no
-   * tools at all, and with no placeholder the prompt goes on standard input, so its length is no matter.
+   * Claude Code in print mode, flags as `claude --help` (CLAUDE_CODE_FLAGS_READ_FROM) gives them.
+   * With no placeholder the prompt goes on standard input, so its length is no matter. The seal:
+   *   --tools ""                  the model has no tools at all
+   *   --permission-prompts none   anything that would still ask for permission is denied
+   *   --safe-mode                 no CLAUDE.md, skills, plugins, hooks, MCP servers, custom commands
+   *                               or agents of the person's own, while sign-in works as usual
+   * Not `--bare`: it would skip the sign-in a person has already done.
    */
   'claude-code': {
     command: [
@@ -29,10 +41,17 @@ const PRESETS = {
       '--strict-mcp-config',
       '--permission-mode',
       'plan',
+      '--permission-prompts',
+      'none',
+      '--safe-mode',
     ],
     modelFlag: '--model',
   },
-  /** Antigravity, as in config/example.plan-check.yaml: from earlier work with it, not yet tried from here. */
+  /**
+   * Antigravity, as in config/example.plan-check.yaml: from earlier work with it, not yet tried from
+   * here. It takes the prompt as an argument, so the prompt can be seen by other users of the same
+   * machine in the process list while it runs, and a very long prompt is refused.
+   */
   antigravity: {
     command: [
       'agy',

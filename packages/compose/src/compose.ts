@@ -28,6 +28,7 @@ import type {
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 import { NoTracker } from './no-tracker.js';
+import { UnconfiguredAgent } from './unconfigured-agent.js';
 
 export interface Deps {
   config: RangefinderConfig;
@@ -36,7 +37,10 @@ export interface Deps {
   trackerWriter: TrackerWriter | null;
   identity: Identity;
   clock: Clock;
-  /** Null when no agent is configured: checks then run their rules only. */
+  /**
+   * Null when no agent is configured: checks then run their rules only. An agent that is configured
+   * but cannot be built (its key is not set) is an UnconfiguredAgent, which never answers.
+   */
   agent: AgentRuntime | null;
   /** Null when no source control is configured: views that need it say so and show nothing. */
   sourceControl: SourceControl | null;
@@ -126,8 +130,13 @@ function makeAgent(config: RangefinderConfig, env: Env): AgentRuntime | null {
       try {
         return ApiAgent.fromEnv(agent, env);
       } catch (error) {
-        // The adapter's message names the variable and never the key.
-        if (error instanceof ApiAgentConfigError) throw new ConfigError(`${error.message} (agent.apiKeyEnv)`);
+        // Not thrown on: a missing key must not stop what needs no model. The adapter's words name
+        // the variable and never the key.
+        if (error instanceof ApiAgentConfigError) {
+          return new UnconfiguredAgent(
+            `the environment variable ${error.variable} (agent.apiKeyEnv) ${error.problem}`,
+          );
+        }
         throw error;
       }
   }

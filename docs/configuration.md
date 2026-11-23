@@ -87,7 +87,7 @@ agent:
 | `command`        | In place of `preset`, for any other harness: the program and its arguments, as a list (no shell is involved). `{prompt}` is replaced by the prompt, `{promptFile}` by the path of a file holding it, `{workDir}` by an empty temporary directory. With none, the prompt goes on standard input. |
 | `model`          | With `preset` only: the model's name, passed with the preset's model flag.                                                                                                                                                                                                                      |
 | `timeoutMs`      | The agent and everything it started are stopped after this long. Default 180,000.                                                                                                                                                                                                               |
-| `env`            | The **names** of the environment variables passed through to the agent. It gets no others.                                                                                                                                                                                                      |
+| `env`            | The **names** of the environment variables passed through to the agent. Beyond `PATH`, `HOME`, `TMPDIR` and the locale it gets no others, so behind a company proxy name `HTTPS_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS` here.                                                              |
 | `maxOutputBytes` | Output beyond this is refused. At most 2,000,000.                                                                                                                                                                                                                                               |
 
 ```yaml
@@ -99,18 +99,20 @@ agent:
   baseUrl: https://api.anthropic.com
   maxOutputTokens: 4000
   timeoutMs: 120000
+  tokenLimitField: max_tokens # openai-compatible only
 ```
 
-| Setting           | Meaning                                                                                                                                                             |
-| :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `provider`        | The shape of the API: `anthropic`, or `openai-compatible` for OpenAI, gateways and local model servers.                                                             |
-| `model`           | The model's id. Required; no default is guessed.                                                                                                                    |
-| `apiKeyEnv`       | The **name** of the environment variable holding the key.                                                                                                           |
-| `baseUrl`         | Where the API is, https only (http for localhost). Optional for `anthropic`; required for `openai-compatible`, with its path, such as `https://gateway.example/v1`. |
-| `maxOutputTokens` | The most the model may write, 256 to 32,000. Default 4000. A cut-off answer is refused.                                                                             |
-| `timeoutMs`       | How long one request may take. Default 120,000.                                                                                                                     |
+| Setting           | Meaning                                                                                                                                                                                                                          |
+| :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`        | The shape of the API: `anthropic`, or `openai-compatible` for OpenAI, gateways and local model servers.                                                                                                                          |
+| `model`           | The model's id. Required; no default is guessed.                                                                                                                                                                                 |
+| `apiKeyEnv`       | The **name** of the environment variable holding the key.                                                                                                                                                                        |
+| `baseUrl`         | Where the API is, https only (http for `localhost`, `127.0.0.1` and `[::1]`), without the request's own path. Optional for `anthropic`; required for `openai-compatible`, with its prefix, such as `https://gateway.example/v1`. |
+| `maxOutputTokens` | The most the model may write, 256 to 32,000. Default 4000. A cut-off answer is refused.                                                                                                                                          |
+| `timeoutMs`       | How long one answer may take, retry included. Default 120,000.                                                                                                                                                                   |
+| `tokenLimitField` | `openai-compatible` only: `max_tokens` (the default) or `max_completion_tokens`, the name the limit goes under in the request.                                                                                                   |
 
-Run a harness read-only and sandboxed; the presets do. `rangefinder check --agent` sends one small prompt to see whether the agent answers. `config/example.agents.yaml` shows every shape.
+Run a harness read-only and sandboxed; the presets do. A model API whose key is not set stops nothing but the model half of the checks, and `rangefinder check` says so. `rangefinder check --agent` sends one small prompt to see whether the agent answers. `config/example.agents.yaml` shows every shape.
 
 ## `board`, `notifier` and `schedule`
 

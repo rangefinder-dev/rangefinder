@@ -67,8 +67,9 @@ agent:
 
 - Secrets are named by environment variable, never written in the config.
 - Run the agent read-only. The check only needs it to read a prompt and answer; the presets do this for you, and an API has no tools at all.
+- A harness sees only the environment variables named in `env` (and `PATH`, `HOME`, `TMPDIR`, the locale): behind a company proxy, name the proxy's there.
 - `rangefinder check --agent` sends one small prompt and says whether the agent answered, or why not.
-- No agent, or one that fails: the rules still stand and the report says the model pass did not run.
+- No agent, one that fails, or a model API whose key is not set: the rules still stand and the report says the model pass did not run.
 
 ## Where it runs
 

@@ -3,10 +3,15 @@ import { chmod, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  AgentFailure,
+  type AgentFailureCode,
+  type AgentFailureDetail,
   type AgentRequest,
   type AgentResult,
   type AgentRuntime,
   PortUnavailableError,
+  shownLine,
+  withoutValues,
 } from '@rangefinder-dev/ports';
 import type { CommandAgentConfig } from './config.js';
 import { resolveCommand } from './presets.js';
@@ -14,10 +19,20 @@ import { resolveCommand } from './presets.js';
 const ALWAYS_PASSED = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'SystemRoot'];
 const PLACEHOLDER = /\{(prompt|promptFile|workDir)\}/g;
 const MAX_REASON = 300;
+/**
+ * How much of standard error is kept to make that reason from. Far more than is shown: secrets are
+ * taken out of the whole before it is made one line and cut, and a cut made first could split one.
+ */
+const MAX_STDERR_BYTES = 64_000;
+/** A named value shorter than this is not searched for: replacing it would garble the words and protect nothing. */
+const MIN_SECRET_CHARS = 8;
 /** How much of a harness's own account of its failure is passed on. */
 const MAX_REPORTED = 200;
 /** Operating systems limit one argument to about 128 KB. */
 const MAX_ARGUMENT_BYTES = 100_000;
+
+const unavailable = (code: AgentFailureCode, why: string, detail?: AgentFailureDetail) =>
+  new PortUnavailableError('agent', new AgentFailure(code, why, detail));
 
 /**
  * Runs a headless agent as a child process: no shell, a private working directory holding only the
@@ -26,10 +41,25 @@ const MAX_ARGUMENT_BYTES = 100_000;
 export class CommandAgent implements AgentRuntime {
   readonly #config: CommandAgentConfig;
   readonly #env: Record<string, string | undefined>;
+  /**
+   * The values of the variables the config names: a harness's key, most often. A harness may repeat
+   * one in what it prints, and a failure's cause is written to tickets and pull requests, so they
+   * are taken out here, where every caller is covered.
+   */
+  readonly #secrets: string[];
 
   constructor(config: CommandAgentConfig, env: Record<string, string | undefined> = process.env) {
     this.#config = config;
     this.#env = env;
+    this.#secrets = config.env
+      .map((name) => env[name])
+      .filter((value): value is string => value !== undefined && value.length >= MIN_SECRET_CHARS);
+  }
+
+  /** Text the agent wrote, fit to pass on: secrets out first, then one line, then the cut. */
+  #shown(text: string, max: number): string {
+    // Again after the line is made: taking characters out could bring the two halves of one together.
+    return withoutValues(shownLine(withoutValues(text, this.#secrets)), this.#secrets).slice(0, max);
   }
 
   async run(request: AgentRequest): Promise<AgentResult> {
@@ -46,11 +76,13 @@ export class CommandAgent implements AgentRuntime {
         template.some((arg) => arg.includes('{prompt}')) &&
         Buffer.byteLength(prompt) > MAX_ARGUMENT_BYTES
       ) {
-        throw new PortUnavailableError(
-          'agent',
-          new Error(
-            'the prompt is too long to pass as a command argument: use {promptFile} in the agent command instead of {prompt}',
-          ),
+        const { preset } = this.#config;
+        throw unavailable(
+          'prompt_too_long',
+          preset === undefined
+            ? 'the prompt is too long to pass as a command argument: use {promptFile} in the agent command instead of {prompt}'
+            : // Someone using a preset has no {prompt} to change: say what is theirs to do.
+              `the prompt is too long for the ${preset} preset, which passes it as a command argument: in place of the preset, write the agent's "command" out with {promptFile} where the preset has the prompt (docs/agents.md shows what the preset stands for), or use an agent that takes the prompt another way`,
         );
       }
       const args = template.map((arg) =>
@@ -72,7 +104,8 @@ export class CommandAgent implements AgentRuntime {
     }
 
     return new Promise((resolve, reject) => {
-      const fail = (why: string) => reject(new PortUnavailableError('agent', new Error(why)));
+      const fail = (code: AgentFailureCode, why: string, detail?: AgentFailureDetail) =>
+        reject(unavailable(code, why, detail));
       let child: ReturnType<typeof spawn>;
       try {
         // Its own process group, so the timeout can stop the agent and everything it started.
@@ -86,13 +119,16 @@ export class CommandAgent implements AgentRuntime {
         });
       } catch (error) {
         fail(
+          'not_started',
           `the agent could not be started: ${error instanceof Error ? ((error as NodeJS.ErrnoException).code ?? error.name) : 'unknown error'}`,
         );
         return;
       }
       const chunks: Buffer[] = [];
       let size = 0;
-      let stderr = '';
+      const complaints: Buffer[] = [];
+      let complaintBytes = 0;
+      let complaintsCut = false;
       let settled = false;
       const settle = (act: () => void) => {
         if (settled) return;
@@ -110,27 +146,32 @@ export class CommandAgent implements AgentRuntime {
         act();
       };
       const timer = setTimeout(
-        () => settle(() => fail(`the agent timed out after ${timeoutMs} ms`)),
+        () => settle(() => fail('timeout', `the agent timed out after ${timeoutMs} ms`)),
         timeoutMs,
       );
 
       child.on('error', (error: NodeJS.ErrnoException) =>
         settle(() =>
-          fail(
-            error.code === 'ENOENT'
-              ? `the agent command "${program}" was not found`
-              : `the agent could not be started: ${error.code ?? error.name}`,
-          ),
+          error.code === 'ENOENT'
+            ? fail('program_not_found', `the agent command "${program}" was not found`)
+            : fail('not_started', `the agent could not be started: ${error.code ?? error.name}`),
         ),
       );
       child.stdout?.on('data', (chunk: Buffer) => {
         size += chunk.length;
         if (size > maxOutputBytes)
-          settle(() => fail(`the agent wrote more output than the ${maxOutputBytes} byte limit`));
+          settle(() =>
+            fail('bad_answer', `the agent wrote more output than the ${maxOutputBytes} byte limit`),
+          );
         else chunks.push(chunk);
       });
       child.stderr?.on('data', (chunk: Buffer) => {
-        if (stderr.length < MAX_REASON) stderr += chunk.toString('utf8');
+        const room = MAX_STDERR_BYTES - complaintBytes;
+        if (chunk.length > room) complaintsCut = true;
+        if (room <= 0) return;
+        const kept = chunk.subarray(0, room);
+        complaints.push(kept);
+        complaintBytes += kept.length;
       });
       // "exit", not "close": the agent has answered when it ends, even if something it started lingers.
       child.on('exit', (code, signal) =>
@@ -140,13 +181,24 @@ export class CommandAgent implements AgentRuntime {
             const output = Buffer.concat(chunks).toString('utf8');
             // Asked first: a harness that says it failed has failed, whatever code it exits with,
             // and its own words say more than the code does.
-            const reported = reportedError(output);
-            if (reported !== null) fail(`the agent reported an error: ${reported}`);
-            else if (code === 0) resolve(output);
-            else
+            const reported = reportedError(output, this.#secrets);
+            if (reported !== null) {
+              fail('reported', `the agent reported an error: ${reported}`, { said: reported });
+            } else if (code === 0) resolve(output);
+            else {
+              let complaint = Buffer.concat(complaints).toString('utf8');
+              // Where the keeping stopped, part of a secret may be the last thing kept: let go of
+              // as much as the longest of them, since no search for the whole would find the part.
+              if (complaintsCut) {
+                const longest = Math.max(0, ...this.#secrets.map((secret) => secret.length));
+                complaint = complaint.slice(0, Math.max(0, complaint.length - longest));
+              }
+              const said = this.#shown(complaint, MAX_REASON);
               fail(
-                `the agent exited with ${code === null ? `signal ${signal}` : `code ${code}`}: ${printable(stderr).slice(0, MAX_REASON)}`,
+                'exit',
+                `the agent exited with ${code === null ? `signal ${signal}` : `code ${code}`}${said ? `: ${said}` : ''}`,
               );
+            }
           }),
         ),
       );
@@ -157,36 +209,54 @@ export class CommandAgent implements AgentRuntime {
   }
 }
 
-/** One line, with nothing in it that could redraw a terminal. */
-const oneLine = (text: string): string => printable(text).replace(/\s+/g, ' ');
+/** The harness's own envelope saying it failed, as Claude Code writes one. */
+function failedEnvelope(value: unknown): { result: unknown; subtype: string | null } | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { type, is_error: isError, subtype, result } = value as Record<string, unknown>;
+  // Only the harness's envelope counts. A model may be asked for JSON of its own, and an object in
+  // its answer that happens to say "is_error" is an answer, not a failure of the harness.
+  if (type !== 'result') return null;
+  const failedSubtype = typeof subtype === 'string' && subtype.startsWith('error');
+  if (isError !== true && !failedSubtype) return null;
+  return { result, subtype: failedSubtype ? subtype : null };
+}
 
 /**
  * What a harness said went wrong, when its output is its own JSON envelope reporting a failure
- * (`is_error: true`, or a `subtype` starting "error", as Claude Code writes them). Null otherwise.
- * The envelope's text is then an error message, and must never be read as the model's answer.
+ * (`type: "result"` with `is_error: true`, or with a `subtype` starting "error", as Claude Code
+ * writes them). Null otherwise. The envelope's text is then an error message, and must never be
+ * read as the model's answer.
+ *
+ * `secrets` are taken out of the words before they are made one line and cut to length.
  */
-export function reportedError(output: string): string | null {
+export function reportedError(output: string, secrets: readonly string[] = []): string | null {
   const whole = output.trim();
-  // A stream of JSON lines ends with the result, so the last line is tried when the whole is not one value.
-  for (const candidate of [whole, whole.slice(whole.lastIndexOf('\n') + 1)]) {
-    if (!candidate.startsWith('{')) continue;
+  const candidates = [whole];
+  // A stream of JSON lines ends with the result, perhaps with a plain line or two after it: the
+  // last line that opens an object is tried when the whole is not the envelope.
+  const at = whole.lastIndexOf('\n{');
+  if (at !== -1) {
+    const end = whole.indexOf('\n', at + 1);
+    candidates.push(whole.slice(at + 1, end === -1 ? undefined : end));
+  }
+  for (const candidate of candidates) {
+    if (!candidate.startsWith('{') && !candidate.startsWith('[')) continue;
     let value: unknown;
     try {
       value = JSON.parse(candidate);
     } catch {
       continue;
     }
-    if (typeof value !== 'object' || value === null) continue;
-    const { is_error: isError, subtype, result } = value as Record<string, unknown>;
-    const failedSubtype = typeof subtype === 'string' && subtype.startsWith('error');
-    if (isError !== true && !failedSubtype) return null;
-    const said = typeof result === 'string' ? oneLine(result) : '';
-    return (said || (failedSubtype ? oneLine(subtype) : '') || 'it gave no reason').slice(0, MAX_REPORTED);
+    // The same stream written as one array: the result is its last element.
+    const envelope = failedEnvelope(Array.isArray(value) ? value.at(-1) : value);
+    if (envelope === null) continue;
+    const shown = (text: string) =>
+      withoutValues(shownLine(withoutValues(text, secrets, 1)), secrets, 1).slice(0, MAX_REPORTED);
+    const said = typeof envelope.result === 'string' ? shown(envelope.result) : '';
+    return said || (envelope.subtype === null ? '' : shown(envelope.subtype)) || 'it gave no reason';
   }
   return null;
 }
-
-const printable = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
 
 /** Removes a directory tree even if parts of it were made unreadable. Never throws. */
 async function removeTree(dir: string): Promise<void> {

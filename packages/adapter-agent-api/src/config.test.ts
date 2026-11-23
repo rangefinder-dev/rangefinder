@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ApiAgentConfigSchema, apiBaseUrl } from './config.js';
+import { ApiAgentConfigError, ApiAgentConfigSchema, apiBaseUrl, apiTokenLimitField } from './config.js';
 
 const anthropic = { kind: 'api', provider: 'anthropic', model: 'some-model', apiKeyEnv: 'MODEL_KEY' };
 const compatible = { ...anthropic, provider: 'openai-compatible', baseUrl: 'https://gateway.example/v1' };
@@ -70,4 +70,70 @@ test('the answer’s length and the time limit are bounded', () => {
 test('unknown settings and unknown providers are refused', () => {
   expect(problems({ ...anthropic, temperature: 1 })).toMatch(/temperature/);
   expect(ApiAgentConfigSchema.safeParse({ ...anthropic, provider: 'bedrock' }).success).toBe(false);
+});
+
+test('the address is kept as its origin and path, with nothing odd let through', () => {
+  const kept = (baseUrl: string) => ApiAgentConfigSchema.parse({ ...compatible, baseUrl }).baseUrl;
+  expect(kept('https://Gateway.Example:443/v1///')).toBe('https://gateway.example/v1');
+  expect(kept('https://gateway.example')).toBe('https://gateway.example');
+  expect(kept('https://gateway.example/a/../v1')).toBe('https://gateway.example/v1');
+  expect(kept('http://[::1]:8000/v1/')).toBe('http://[::1]:8000/v1');
+  for (const baseUrl of [
+    ' https://gateway.example/v1',
+    'https://gateway.example/v1 ',
+    'https://gateway.example/v1\n',
+    'https://gateway.example/a b',
+    'https://gate\tway.example/v1',
+    'https://gateway.example/v1\u0000',
+    'https://secret-pass@gateway.example/v1',
+    'https://gateway.example/@secret-pass',
+    'https://gateway.example\\@evil.example/v1',
+    'https:\\\\gateway.example\\v1',
+  ]) {
+    const said = problems({ ...compatible, baseUrl });
+    expect(said, JSON.stringify(baseUrl)).toMatch(/^baseUrl: /);
+    expect(said).not.toContain('secret-pass');
+  }
+});
+
+test('an address that already ends in the request’s own path is refused, naming the setting', () => {
+  for (const baseUrl of [
+    'https://gateway.example/v1/chat/completions',
+    'https://gateway.example/v1/chat/completions/',
+    'https://gateway.example/v1/Chat/Completions',
+  ]) {
+    expect(problems({ ...compatible, baseUrl }), baseUrl).toMatch(
+      /^baseUrl: .*agent\.baseUrl.*\/chat\/completions/,
+    );
+  }
+  for (const baseUrl of [
+    'https://api.anthropic.com/v1',
+    'https://api.anthropic.com/v1/',
+    'https://api.anthropic.com/v1/messages',
+    'https://proxy.example/anthropic/V1/Messages',
+  ]) {
+    expect(problems({ ...anthropic, baseUrl }), baseUrl).toMatch(/^baseUrl: .*agent\.baseUrl.*\/v1/);
+  }
+  // Each ending is only wrong for the API that adds it.
+  expect(problems({ ...compatible, baseUrl: 'https://gateway.example/v1' })).toBe('');
+  expect(problems({ ...anthropic, baseUrl: 'https://proxy.example/v1/chat/completions' })).toBe('');
+  expect(problems({ ...anthropic, baseUrl: 'https://proxy.example/v1beta' })).toBe('');
+});
+
+test('the name of the token limit can be chosen for openai-compatible, and only there', () => {
+  expect(ApiAgentConfigSchema.parse(compatible).tokenLimitField).toBeUndefined();
+  expect(apiTokenLimitField(ApiAgentConfigSchema.parse(compatible))).toBe('max_tokens');
+  const newer = ApiAgentConfigSchema.parse({ ...compatible, tokenLimitField: 'max_completion_tokens' });
+  expect(apiTokenLimitField(newer)).toBe('max_completion_tokens');
+  expect(problems({ ...compatible, tokenLimitField: 'max_output_tokens' })).toMatch(/^tokenLimitField: /);
+  expect(problems({ ...anthropic, tokenLimitField: 'max_tokens' })).toMatch(
+    /^tokenLimitField: .*openai-compatible/,
+  );
+  expect(apiTokenLimitField(ApiAgentConfigSchema.parse(anthropic))).toBe('max_tokens');
+});
+
+test('a missing or malformed key is named by its variable, in words that fit a sentence once', () => {
+  const missing = new ApiAgentConfigError('MODEL_KEY', 'is not set');
+  expect(missing.message).toBe('The environment variable MODEL_KEY is not set.');
+  expect(missing).toMatchObject({ variable: 'MODEL_KEY', problem: 'is not set' });
 });
