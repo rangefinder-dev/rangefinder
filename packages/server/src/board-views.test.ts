@@ -9,6 +9,7 @@ import {
   MAX_BOARD_TASKS,
   MAX_RELEASE_DEFECTS,
   MAX_RELEASE_SLICES,
+  MAX_RELEASE_STAGE_DEFECTS,
   makeExample,
   ReleaseResponseSchema,
   type Slice,
@@ -239,6 +240,7 @@ test('a column counts what the board config counts, against its limit, and says 
     count: 2,
     defects: 0,
     defectsNotCounted: 0,
+    defectsUrgent: 0,
     limit: 1,
     state: 'over',
   });
@@ -264,6 +266,7 @@ test('a column counts what the board config counts, against its limit, and says 
     count: 3,
     defects: 0,
     defectsNotCounted: 0,
+    defectsUrgent: 0,
     limit: null,
     state: 'under',
   });
@@ -280,6 +283,7 @@ test('a column counts what the board config counts, against its limit, and says 
     count: 2,
     defects: 0,
     defectsNotCounted: 0,
+    defectsUrgent: 0,
     limit: 1,
     state: 'over',
   });
@@ -1049,6 +1053,13 @@ test('counts every defect the tracker says there is, when its list does not name
   expect(body.defectsPastBoard).toBe(3);
   expect(body.defects.map((d) => d.key)).toEqual(['CLAIM-70']);
   expect(body.problems).toEqual([cut]);
+  // How many are urgent is of every defect at the stage, not of the one card listed.
+  expect(body.columns.find((c) => c.stage === 'ready')?.defectsUrgent).toBe(1);
+  // A cut of the Team board's list is nothing the Release board says.
+  const release = ReleaseResponseSchema.parse(
+    await (await createApp(deps, quiet).request('/api/release')).json(),
+  );
+  expect(release.problems.map((p) => p.message).join(' ')).not.toMatch(/206|Team board/);
   // For one team, the two with no team are shown elsewhere in the tally and are not counted.
   const mine = BoardColumnsResponseSchema.parse(
     await (await createApp(deps, quiet).request('/api/board/columns?team=claims')).json(),
@@ -1136,7 +1147,7 @@ test('the board lists at most two hundred defects, urgent first, counts them all
       cut: 'listed',
       count: 3,
       message:
-        'Only 200 of the 203 defects are listed on the board, urgent ones first and then the most recently updated: the other 3 are counted but not listed.',
+        'Only 200 of the 203 defects are listed on the Team board, urgent ones first and then the most recently updated: the other 3 are counted but not listed.',
     },
   ]);
 });
@@ -1204,7 +1215,8 @@ test('the release board carries the defects ready for release and in release tes
     updatedAt: '2026-11-22T00:00:00.000Z',
   });
   expect(body.defects[1]).toMatchObject({ priority: null, updatedAt: null, blockerCount: 0 });
-  expect(body.defectCounts).toEqual({ readyForRelease: 1, inReleaseTesting: 1 });
+  expect(body.defectCounts.readyForRelease.count).toBe(1);
+  expect(body.defectCounts.inReleaseTesting.count).toBe(1);
   expect(body.teamsKnown).toBe(true);
   expect(body.problems).toEqual([]);
   // A defect at ready for release is on both boards, as a slice there is.
@@ -1236,7 +1248,10 @@ test('a tracker that reads no defects gives the release board none and is asked 
   const res = await createApp(deps, quiet).request('/api/release');
   const body = ReleaseResponseSchema.parse(await res.json());
   expect(body.defects).toEqual([]);
-  expect(body.defectCounts).toEqual({ readyForRelease: 0, inReleaseTesting: 0 });
+  expect(body.defectCounts).toEqual({
+    readyForRelease: { count: 0, urgent: 0 },
+    inReleaseTesting: { count: 0, urgent: 0 },
+  });
   expect(body.problems).toEqual([]);
 });
 
@@ -1280,39 +1295,86 @@ test('the release board reads its defects beside the slices, not after them', as
   expect(res?.status).toBe(200);
 });
 
-test('the release board counts every defect the tracker says there is, and passes on what it says, once', async () => {
+test('each view is given its own problems with the defects: no board shows the other board’s cut', async () => {
   const { deps } = setup({
-    seed: withDefects(defect('CLAIM-70', 'in-release-testing'), defect('CLAIM-71', 'ready-for-release')),
+    seed: withDefects(
+      defect('CLAIM-70', 'in-release-testing'),
+      defect('CLAIM-71', 'ready-for-release'),
+      defect('CLAIM-72', 'in-build'),
+    ),
   });
   const real = deps.tracker;
-  const cut = {
+  const teamCut = {
     code: 'too_many_defects' as const,
     cut: 'listed' as const,
+    count: 5,
+    message:
+      'Only 200 of the 205 defects on the Team board are listed: the urgent ones first, then the most recently updated. The 5 not listed are still counted.',
+  };
+  const releaseCut = {
+    code: 'too_many_defects' as const,
+    cut: 'release-listed' as const,
     count: 3,
     message:
-      'Only 100 of the 103 defects in release testing are listed, urgent ones first and then the most recently updated. The 3 not listed are still counted.',
+      'Only 200 of the 203 defects in release testing are listed on the Release board, the urgent ones first and then the most recently updated. The 3 not listed are still counted.',
+  };
+  const hidden = {
+    code: 'unmapped_status' as const,
+    message: '2 defects are hidden: the Jira status "Triage" is not mapped to a stage.',
+    status: 'Triage',
+    count: 2,
+    of: 'defect' as const,
   };
   deps.tracker = over(real, {
     listDefects: async (query) => ({
       defects: ((await real.listDefects?.(query)) ?? { defects: [] }).defects,
-      problems: [cut, cut],
+      problems: [hidden, teamCut, releaseCut, hidden],
       tally: {
         byStage: [
-          { stage: 'ready', count: 5, urgent: 1, noTeam: 2 },
-          { stage: 'ready-for-release', count: 2, urgent: 0, noTeam: 0 },
+          { stage: 'in-build', count: 5, urgent: 1, noTeam: 2 },
+          { stage: 'ready-for-release', count: 2, urgent: 1, noTeam: 0 },
         ],
         pastBoard: 4,
+        pastBoardUrgent: 2,
       },
       teamsKnown: false,
     }),
   });
-  const body = ReleaseResponseSchema.parse(
-    await (await createApp(deps, quiet).request('/api/release')).json(),
-  );
-  expect(body.defects.map((d) => d.key)).toEqual(['CLAIM-70', 'CLAIM-71']);
-  expect(body.defectCounts).toEqual({ readyForRelease: 2, inReleaseTesting: 4 });
-  expect(body.teamsKnown).toBe(false);
-  expect(body.problems).toEqual([cut]);
+  const app = createApp(deps, quiet);
+  const release = ReleaseResponseSchema.parse(await (await app.request('/api/release')).json());
+  expect(release.defects.map((d) => d.key)).toEqual(['CLAIM-70', 'CLAIM-71']);
+  // Every defect at the stage and how many are urgent, though only one card of each is listed and neither is urgent.
+  expect(release.defectCounts).toEqual({
+    readyForRelease: { count: 2, urgent: 1 },
+    inReleaseTesting: { count: 4, urgent: 2 },
+  });
+  expect(release.teamsKnown).toBe(false);
+  // What concerns both boards, once; then this board's own cut, in the numbers this page shows.
+  expect(release.problems).toEqual([
+    hidden,
+    {
+      code: 'too_many_defects',
+      cut: 'release-listed',
+      count: 1,
+      message:
+        'Only 1 of the 2 defects ready for release is listed on the Release board, urgent ones first and then the most recently updated: the other 1 is counted but not listed.',
+    },
+    {
+      code: 'too_many_defects',
+      cut: 'release-listed',
+      count: 3,
+      message:
+        'Only 1 of the 4 defects in release testing is listed on the Release board, urgent ones first and then the most recently updated: the other 3 are counted but not listed.',
+    },
+  ]);
+  expect(JSON.stringify(release.problems)).not.toContain('Team board');
+
+  const columns = BoardColumnsResponseSchema.parse(await (await app.request('/api/board/columns')).json());
+  expect(columns.problems).toEqual([hidden, teamCut]);
+  expect(JSON.stringify(columns.problems)).not.toMatch(/release testing|Release board/);
+  const summary = await walk(app);
+  expect(summary.problems).toEqual([hidden, teamCut]);
+  expect(JSON.stringify(summary.problems)).not.toMatch(/release testing|Release board/);
 });
 
 test('defects that cannot be read leave the release board standing; the page gets the fixed sentence and the cause goes to the log', async () => {
@@ -1353,21 +1415,69 @@ test('a fault in reading the release board’s defects that is not the tracker b
   expect((await createApp(deps, quiet).request('/api/release')).status).toBe(500);
 });
 
-test('the release board lists at most two hundred defects, urgent first, counts them all, and says what it left out', async () => {
-  const many = Array.from({ length: MAX_RELEASE_DEFECTS + 3 }, (_, i) =>
-    defect(`CLAIM-${1000 + i}`, 'in-release-testing', { urgent: i >= MAX_RELEASE_DEFECTS }),
+test('the release board lists at most two hundred defects of each stage, urgent first, counts them all, and says what it left out', async () => {
+  // More ready for release than one stage holds, and the urgent ones the last by key: they must
+  // not squeeze out those in release testing, which have room of their own.
+  const ready = Array.from({ length: MAX_RELEASE_STAGE_DEFECTS + 3 }, (_, i) =>
+    defect(`CLAIM-${1000 + i}`, 'ready-for-release', { urgent: i >= MAX_RELEASE_STAGE_DEFECTS }),
   );
-  const body = await setup({ seed: withDefects(...many) }).release();
+  const testing = Array.from({ length: MAX_RELEASE_STAGE_DEFECTS + 1 }, (_, i) =>
+    defect(`CLAIM-${3000 + i}`, 'in-release-testing', { urgent: i === MAX_RELEASE_STAGE_DEFECTS }),
+  );
+  const body = await setup({ seed: withDefects(...ready, ...testing) }).release();
+  const at = (stage: string) => body.defects.filter((d) => d.stage === stage).map((d) => d.key);
+  expect(at('ready-for-release')).toHaveLength(MAX_RELEASE_STAGE_DEFECTS);
+  expect(at('ready-for-release').slice(0, 3)).toEqual(['CLAIM-1200', 'CLAIM-1201', 'CLAIM-1202']);
+  expect(at('in-release-testing')).toHaveLength(MAX_RELEASE_STAGE_DEFECTS);
+  expect(at('in-release-testing')[0]).toBe('CLAIM-3200');
   expect(body.defects).toHaveLength(MAX_RELEASE_DEFECTS);
-  expect(body.defects.slice(0, 3).map((d) => d.key)).toEqual(['CLAIM-1200', 'CLAIM-1201', 'CLAIM-1202']);
-  expect(body.defectCounts).toEqual({ readyForRelease: 0, inReleaseTesting: 203 });
+  expect(body.defectCounts).toEqual({
+    readyForRelease: { count: 203, urgent: 3 },
+    inReleaseTesting: { count: 201, urgent: 1 },
+  });
+  // Each stage's cut in its own words, made from the counts this page shows.
   expect(body.problems).toEqual([
     {
       code: 'too_many_defects',
-      cut: 'listed',
+      cut: 'release-listed',
       count: 3,
       message:
-        'Only 200 of the 203 defects are listed on the release board, urgent ones first and then the most recently updated: the other 3 are counted but not listed.',
+        'Only 200 of the 203 defects ready for release are listed on the Release board, urgent ones first and then the most recently updated: the other 3 are counted but not listed.',
+    },
+    {
+      code: 'too_many_defects',
+      cut: 'release-listed',
+      count: 1,
+      message:
+        'Only 200 of the 201 defects in release testing are listed on the Release board, urgent ones first and then the most recently updated: the other 1 is counted but not listed.',
+    },
+  ]);
+  const tooMany = Array.from({ length: MAX_RELEASE_DEFECTS + 1 }, () => body.defects[0]);
+  expect(ReleaseResponseSchema.safeParse({ ...body, defects: tooMany }).success).toBe(false);
+});
+
+test('a stage whose defects are counted and none listed says so of the Release board, and never nothing', async () => {
+  const { deps } = setup({ seed: withDefects() });
+  const real = deps.tracker;
+  deps.tracker = over(real, {
+    listDefects: async () => ({
+      defects: [],
+      problems: [],
+      tally: { byStage: [{ stage: 'ready-for-release', count: 3, urgent: 2, noTeam: 0 }], pastBoard: 0 },
+    }),
+  });
+  const body = ReleaseResponseSchema.parse(
+    await (await createApp(deps, quiet).request('/api/release')).json(),
+  );
+  expect(body.defects).toEqual([]);
+  expect(body.defectCounts.readyForRelease).toEqual({ count: 3, urgent: 2 });
+  expect(body.problems).toEqual([
+    {
+      code: 'too_many_defects',
+      cut: 'release-listed',
+      count: 3,
+      message:
+        'None of the 3 defects ready for release is listed on the Release board: they are counted but not listed.',
     },
   ]);
 });

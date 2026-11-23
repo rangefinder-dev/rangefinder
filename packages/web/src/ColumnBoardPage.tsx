@@ -135,7 +135,23 @@ function lede(
 ): { defects: string; rest: string } {
   // Defects first, as on the board: they are what is fixed before anything new is started.
   const urgent = defects.filter((defect) => defect.urgent);
-  const said = defects.length === 0 ? [] : [`${plural(defects.length, 'defect')}, ${urgent.length} urgent.`];
+  // How many there are, and how many are urgent, are the server's counts of every defect on the
+  // board, listed or not: a list that was cut holds only some of them, and never more than the count.
+  const counted = columns.filter((column) => isBoardStage(column.stage));
+  const sum = (pick: (column: BoardColumn) => number) =>
+    counted.reduce((total, column) => total + pick(column), 0);
+  const all = Math.max(
+    defects.length,
+    sum((column) => column.defects + column.defectsNotCounted),
+  );
+  const urgentInAll = Math.min(
+    all,
+    Math.max(
+      urgent.length,
+      sum((column) => column.defectsUrgent),
+    ),
+  );
+  const said = all === 0 ? [] : [`${plural(all, 'defect')}, ${urgentInAll} urgent.`];
   // What is to be fixed first and has no column on the page is the defect most easily lost.
   const hidden = showBacklog ? 0 : urgent.filter((defect) => defect.stage === 'backlog').length;
   if (hidden > 0) said.push(`${are(hidden, 'urgent defect')} in backlog, not shown.`);

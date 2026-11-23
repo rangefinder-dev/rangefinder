@@ -73,10 +73,12 @@ export const TrackerProblemSchema = z.object({
   of: z.enum(['slice', 'task', 'defect']).optional(),
   /**
    * For `too_many_defects`: what cut the list. `listed`: every defect was read and counted, and not
-   * all are listed. `scanned`: there were more than are looked through, and the rest are neither
-   * listed nor counted. `partial`: the reading ran out of time, and what was read by then is kept.
+   * all are listed on the Team board. `release-listed`: the same of the Release board, whose
+   * defects have room of their own. `scanned`: there were more than are looked through, and the
+   * rest are neither listed nor counted. `partial`: the reading ran out of time, and what was read
+   * by then is kept. The first two concern one board each, and only that board says them.
    */
-  cut: z.enum(['listed', 'scanned', 'partial']).optional(),
+  cut: z.enum(['listed', 'release-listed', 'scanned', 'partial']).optional(),
   /**
    * For `unmapped_status` of tasks: the slices that had a task hidden. Left out when the tracker
    * cannot say or there are too many to name, which must be read as "any slice".
@@ -275,6 +277,11 @@ export const BoardColumnSchema = z.object({
    * team's board. Zero when every team is shown, and where the tracker knows no teams.
    */
   defectsNotCounted: z.number().int().min(0).default(0),
+  /**
+   * How many of the defects at this stage are to be fixed first, counted against the limit or not
+   * and listed or not: what the page says of "urgent" is never made from the listed cards alone.
+   */
+  defectsUrgent: z.number().int().min(0).default(0),
   /** Null when the column has no limit. */
   limit: z.number().int().min(1).nullable(),
   /** An unlimited column is always 'under'. */
@@ -416,8 +423,19 @@ export const ReleaseSliceSchema = z.object({
 });
 export type ReleaseSlice = z.infer<typeof ReleaseSliceSchema>;
 
-/** The most defects one release answer lists; the rest are counted, and the answer says so. */
-export const MAX_RELEASE_DEFECTS = 200;
+/**
+ * The most defects one release answer lists at each of its two stages; the rest are counted, and
+ * the answer says so. Each stage has its own room, so that neither can squeeze the other out.
+ */
+export const MAX_RELEASE_STAGE_DEFECTS = 200;
+/** The most defects one release answer lists in all: both stages full. */
+export const MAX_RELEASE_DEFECTS = 2 * MAX_RELEASE_STAGE_DEFECTS;
+
+/** Every defect at one stage of the Release board, listed or not, and how many of them are urgent. */
+const ReleaseStageDefectsSchema = z.object({
+  count: z.number().int().min(0),
+  urgent: z.number().int().min(0),
+});
 
 /**
  * A defect as a card on the Release board: the Team board's card with when it was last updated in
@@ -443,16 +461,23 @@ export const ReleaseResponseSchema = z.object({
   slices: z.array(ReleaseSliceSchema).max(MAX_RELEASE_SLICES),
   /**
    * The defects ready for release and in release testing: urgent first, then the most recently
-   * updated, then by key. None that is released, and none from a tracker that reads no defects.
+   * updated, then by key, at most `MAX_RELEASE_STAGE_DEFECTS` of each stage. None that is released,
+   * and none from a tracker that reads no defects.
    */
   defects: z.array(ReleaseDefectSchema).max(MAX_RELEASE_DEFECTS).default([]),
-  /** Every defect at each of the two stages, listed or not: never fewer than `defects` holds there. */
+  /**
+   * Every defect at each of the two stages, listed or not, and how many of them are urgent: never
+   * fewer than `defects` holds there. What the page counts comes from here, not from the cards.
+   */
   defectCounts: z
     .object({
-      readyForRelease: z.number().int().min(0),
-      inReleaseTesting: z.number().int().min(0),
+      readyForRelease: ReleaseStageDefectsSchema,
+      inReleaseTesting: ReleaseStageDefectsSchema,
     })
-    .default({ readyForRelease: 0, inReleaseTesting: 0 }),
+    .default({
+      readyForRelease: { count: 0, urgent: 0 },
+      inReleaseTesting: { count: 0, urgent: 0 },
+    }),
   /**
    * False when the tracker has no way to say which team owns a defect. A defect with no team is
    * then nothing to remark on: nobody could have routed it.

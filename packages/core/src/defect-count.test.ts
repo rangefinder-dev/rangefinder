@@ -6,7 +6,13 @@ import {
   ReleaseResponseSchema,
   TrackerProblemSchema,
 } from './contract.js';
-import { countAgainstLimits, defectOnReleaseBoard, defectOnTeamBoard, tallyDefects } from './defect-count.js';
+import {
+  countAgainstLimits,
+  defectOnReleaseBoard,
+  defectOnTeamBoard,
+  defectProblemBoard,
+  tallyDefects,
+} from './defect-count.js';
 import type { Stage } from './stage.js';
 
 const defect = (stage: Stage, urgent = false, owningTeam: string | null = 'claims') => ({
@@ -54,7 +60,31 @@ describe('which defects a board holds', () => {
         { stage: 'in-build', count: 2, urgent: 1, noTeam: 1 },
       ],
       pastBoard: 2,
+      // Of those past the board, how many are to be fixed first: the Release board says so.
+      pastBoardUrgent: 1,
     });
+  });
+
+  it('says which board a problem with the defects concerns, so that no board shows another board’s cut', () => {
+    const cut = (value?: 'listed' | 'release-listed' | 'scanned' | 'partial') =>
+      TrackerProblemSchema.parse({
+        code: 'too_many_defects',
+        message: 'm',
+        ...(value ? { cut: value } : {}),
+      });
+    expect(defectProblemBoard(cut('listed'))).toBe('team');
+    expect(defectProblemBoard(cut('release-listed'))).toBe('release');
+    // A list that was not read to its end is short on every board.
+    expect(defectProblemBoard(cut('scanned'))).toBe('both');
+    expect(defectProblemBoard(cut('partial'))).toBe('both');
+    expect(defectProblemBoard(cut())).toBe('both');
+    expect(defectProblemBoard({ code: 'defects_unavailable' })).toBe('both');
+    expect(defectProblemBoard({ code: 'unmapped_status' })).toBe('both');
+  });
+
+  it('carries on a column how many of its defects are urgent: none from a server that does not say', () => {
+    const column = BoardColumnSchema.parse({ stage: 'in-build', count: 1, limit: null, state: 'under' });
+    expect(column.defectsUrgent).toBe(0);
   });
 });
 
@@ -119,7 +149,7 @@ describe('the board answer', () => {
   });
 
   it('lets a cut list of defects say what cut it', () => {
-    for (const cut of ['listed', 'scanned', 'partial']) {
+    for (const cut of ['listed', 'release-listed', 'scanned', 'partial']) {
       expect(TrackerProblemSchema.parse({ code: 'too_many_defects', message: 'x', cut }).cut).toBe(cut);
     }
     expect(
@@ -136,7 +166,10 @@ describe('the board answer', () => {
       problems: [],
     });
     expect(release.defects).toEqual([]);
-    expect(release.defectCounts).toEqual({ readyForRelease: 0, inReleaseTesting: 0 });
+    expect(release.defectCounts).toEqual({
+      readyForRelease: { count: 0, urgent: 0 },
+      inReleaseTesting: { count: 0, urgent: 0 },
+    });
     expect(release.teamsKnown).toBe(true);
   });
 

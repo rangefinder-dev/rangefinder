@@ -8,6 +8,7 @@ import {
   UnconfiguredAgent,
 } from '@rangefinder-dev/compose';
 import {
+  defectOnReleaseBoard,
   defectOnTeamBoard,
   isReleased,
   STAGES,
@@ -60,12 +61,16 @@ export interface UnmappedStatus {
 export interface DefectCounts {
   /** Every defect on the Team board, backlog included, listed or not. */
   onBoard: number;
-  /** How many of those are urgent. */
+  /** How many of every defect read are urgent: those on the Team board and those past it. */
   urgent: number;
-  /** How many the list names: fewer than `onBoard` when the list was cut. */
+  /** How many of `onBoard` the list names: fewer when the Team board's list was cut. */
   listed: number;
   /** Past ready for release and not released: on the Release board. */
   pastBoard: number;
+  /** Every defect on the Release board, listed or not: those ready for release and those past it. */
+  onReleaseBoard: number;
+  /** How many of `onReleaseBoard` the list names: fewer when the Release board's list was cut. */
+  releaseListed: number;
 }
 
 export interface CheckSection {
@@ -337,12 +342,14 @@ function trackerProblemFix(problem: TrackerProblem): string {
     case 'sprint_scope_cut':
       return 'The board has more sprints than Rangefinder reads (1,000 active and future, 1,000 closed), and no setting raises that: starting a sprint or a higher tracker.scope.sprints.closed does not help. Point tracker.scope.sprints.board at a board with fewer sprints, or have old sprints removed in Jira; until then, add tracker.scope.sprints.orJql for the work that is missing. See docs/jira.md, "Scope by sprints".';
     case 'too_many_defects':
-      // Three different cuts, and what cures one does nothing for another.
+      // Four different cuts, and what cures one does nothing for another.
+      if (problem.cut === 'release-listed')
+        return "This is the Release board's list, not the Team board's: it lists 200 defects at most in each of its two columns, ready for release and in release testing, the urgent ones first and then the most recently updated, and no setting raises that. Every one is still counted in the column's heading. To see them all, release the defects that have gone out, so that their status is one mapped to released. See docs/jira.md, \"Defects\".";
       if (problem.cut === 'scanned')
         return 'Rangefinder looks through 2,000 defects at most, those with the highest issue numbers, and no setting raises that. What is past them is neither shown nor counted, so the board\'s counts are short until fewer are open: release or close the defects that are done with, and give the abandoned ones a status named in tracker.ignoreStatuses, which takes them out of the search itself. See docs/jira.md, "Defects".';
       if (problem.cut === 'partial')
         return 'Jira was too slow for the whole list to be read in the time allowed, which is four times tracker.timeoutMs. Run the check again; if it repeats, raise tracker.timeoutMs, or have fewer defects open (released ones and those in tracker.ignoreStatuses are never read). See docs/jira.md, "Defects".';
-      return 'Only 200 are listed, the urgent ones first and then the most recently updated, and no setting raises that; every one is still counted against the limits. To see them all, release or close the defects that are done with, or give the abandoned ones a status named in tracker.ignoreStatuses. See docs/jira.md, "Defects".';
+      return 'This is the Team board\'s list: only 200 are listed, those ready for release first, then the urgent ones and then the most recently updated, and no setting raises that; every one is still counted against the limits. To see them all, release or close the defects that are done with, or give the abandoned ones a status named in tracker.ignoreStatuses. See docs/jira.md, "Defects".';
     case 'defects_unavailable':
       return 'Set tracker.defects.issueType to the issue type the site raises defects as on their own (Jira\'s is "Bug"; it must not be a sub-task type), or remove tracker.defects to leave defects unread. See docs/jira.md, "Defects".';
     case 'too_many_tasks':
@@ -500,19 +507,25 @@ async function checkDefects(
     const list = await before(deadline, tracker.listDefects(team === null ? {} : { owningTeam: team }));
     // Of every defect, listed or not: a tracker that cut its list says how many there were.
     const tally = list.tally ?? tallyDefects(list.defects);
+    const ready = tally.byStage.find((at) => at.stage === 'ready-for-release')?.count ?? 0;
     const counts: DefectCounts = {
       onBoard: tally.byStage.reduce((sum, at) => sum + at.count, 0),
-      urgent: tally.byStage.reduce((sum, at) => sum + at.urgent, 0),
+      // Over every defect read, as the sentence says: one past the board is urgent too.
+      urgent: tally.byStage.reduce((sum, at) => sum + at.urgent, 0) + (tally.pastBoardUrgent ?? 0),
       listed: list.defects.filter((defect) => defectOnTeamBoard(defect.stage)).length,
       pastBoard: tally.pastBoard,
+      onReleaseBoard: ready + tally.pastBoard,
+      releaseListed: list.defects.filter((defect) => defectOnReleaseBoard(defect.stage)).length,
     };
     const read = counts.onBoard + counts.pastBoard;
     lines.push(
       `Read ${plural(read, 'defect')} that ${read === 1 ? 'is' : 'are'} not released` +
         `${team === null ? '' : `, for the default team "${team}" (its own and those with no team)`}` +
         `: ${counts.urgent === 0 ? 'none' : counts.urgent} urgent.` +
-        `${counts.listed < counts.onBoard ? ` ${counts.listed} of them are listed.` : ''}` +
-        `${counts.pastBoard > 0 ? ` ${counts.pastBoard} ${counts.pastBoard === 1 ? 'is' : 'are'} past ready for release, on the Release board.` : ''}`,
+        // Each board has a list of its own, so "listed" is said of each, and only where it was cut.
+        `${counts.listed < counts.onBoard ? ` ${counts.listed} of the ${counts.onBoard} on the Team board are listed.` : ''}` +
+        `${counts.pastBoard > 0 ? ` ${counts.pastBoard} ${counts.pastBoard === 1 ? 'is' : 'are'} past ready for release, on the Release board.` : ''}` +
+        `${counts.releaseListed < counts.onReleaseBoard ? ` ${counts.releaseListed} of the ${counts.onReleaseBoard} on the Release board are listed.` : ''}`,
     );
     return { problems: list.problems, failures: [], counts };
   } catch (error) {

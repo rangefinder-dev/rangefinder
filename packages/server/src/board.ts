@@ -147,7 +147,7 @@ export async function buildBoard(
     }),
     // The walk of the board is in no order of priority, so a tracker with no rank is nothing to say here.
     problems: splitRankProblems(
-      uniqueProblems([...list.problems, ...taskList.problems, ...defects.problems, ...notes]),
+      uniqueProblems([...list.problems, ...taskList.problems, ...defects.problems.team, ...notes]),
     ).problems,
   };
 }

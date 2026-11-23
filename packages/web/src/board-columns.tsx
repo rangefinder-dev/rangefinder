@@ -53,6 +53,7 @@ export function teamColumns(columns: readonly BoardColumn[], showBacklog: boolea
         count: sum((column) => column.count),
         defects: sum((column) => column.defects),
         defectsNotCounted: sum((column) => column.defectsNotCounted),
+        defectsUrgent: sum((column) => column.defectsUrgent),
         limit: null,
         state: 'under',
       };
@@ -63,6 +64,7 @@ export function teamColumns(columns: readonly BoardColumn[], showBacklog: boolea
         count: 0,
         defects: 0,
         defectsNotCounted: 0,
+        defectsUrgent: 0,
         limit: null,
         state: 'under',
       }

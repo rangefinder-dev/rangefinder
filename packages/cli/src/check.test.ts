@@ -1868,12 +1868,12 @@ test('a Jira tracker with no tracker.defects says defects are not read, names th
 test('with tracker.defects, the check says how many defects were read and how many are urgent', async () => {
   const report = await checkSetup(parts(withDefects()));
   expect(section(report, 'tracker').lines).toContain(
-    'Read 5 defects that are not released: 1 urgent. 1 is past ready for release, on the Release board.',
+    'Read 5 defects that are not released: 2 urgent. 1 is past ready for release, on the Release board.',
   );
   expect(section(report, 'tracker').status).toBe('ok');
   const sample = await checkSetup(parts(loadConfig(DEMO)));
   expect(section(sample, 'tracker').lines).toContain(
-    'Read 5 defects that are not released: 1 urgent. 1 is past ready for release, on the Release board.',
+    'Read 5 defects that are not released: 2 urgent. 1 is past ready for release, on the Release board.',
   );
 });
 
@@ -1959,14 +1959,29 @@ test('defects that cannot be read are a problem that names the setting, and the 
 
 test('the defect counts are on the tracker section as fields, for --json, and not only in a sentence', async () => {
   const report = await checkSetup(parts(withDefects()));
-  expect(section(report, 'tracker').defects).toEqual({ onBoard: 4, urgent: 1, listed: 4, pastBoard: 1 });
+  expect(section(report, 'tracker').defects).toEqual({
+    onBoard: 4,
+    // Of every defect read: the one in release testing is urgent too.
+    urgent: 2,
+    listed: 4,
+    pastBoard: 1,
+    onReleaseBoard: 2,
+    releaseListed: 2,
+  });
   const forTeam = await checkSetup(parts(withDefects({ defaultTeam: 'sales' })));
-  expect(section(forTeam, 'tracker').defects).toEqual({ onBoard: 3, urgent: 0, listed: 3, pastBoard: 0 });
+  expect(section(forTeam, 'tracker').defects).toEqual({
+    onBoard: 3,
+    urgent: 0,
+    listed: 3,
+    pastBoard: 0,
+    onReleaseBoard: 1,
+    releaseListed: 1,
+  });
   // They survive the second lock on secrets, which rebuilds each section.
   expect(section(withoutSecrets(report, ['a-secret']), 'tracker').defects).toEqual(
     section(report, 'tracker').defects,
   );
-  expect(JSON.parse(JSON.stringify(report)).sections[1].defects.urgent).toBe(1);
+  expect(JSON.parse(JSON.stringify(report)).sections[1].defects.urgent).toBe(2);
   // A tracker that reads none has no such field: absent is not the same as zero.
   expect(section(await checkSetup(parts(config())), 'tracker').defects).toBeUndefined();
 });
@@ -1985,8 +2000,10 @@ test('the counts are of every defect, listed or not, and say how many are past t
               byStage: [
                 { stage: 'ready' as const, count: 150, urgent: 4, noTeam: 0 },
                 { stage: 'in-build' as const, count: 55, urgent: 1, noTeam: 0 },
+                { stage: 'ready-for-release' as const, count: 3, urgent: 0, noTeam: 0 },
               ],
               pastBoard: 2,
+              pastBoardUrgent: 1,
             },
           }),
         },
@@ -1995,14 +2012,22 @@ test('the counts are of every defect, listed or not, and say how many are past t
     }),
   );
   const tracker = section(report, 'tracker');
-  expect(tracker.defects).toEqual({ onBoard: 205, urgent: 5, listed: 4, pastBoard: 2 });
+  // Urgent is of every defect read, the one past the board among them; "listed" is said of each board.
+  expect(tracker.defects).toEqual({
+    onBoard: 208,
+    urgent: 6,
+    listed: 4,
+    pastBoard: 2,
+    onReleaseBoard: 5,
+    releaseListed: 2,
+  });
   expect(tracker.lines).toContain(
-    'Read 207 defects that are not released: 5 urgent. 4 of them are listed. 2 are past ready for release, on the Release board.',
+    'Read 210 defects that are not released: 6 urgent. 4 of the 208 on the Team board are listed. 2 are past ready for release, on the Release board. 2 of the 5 on the Release board are listed.',
   );
 });
 
 test('each way a list of defects is cut has a fix of its own', async () => {
-  const fixFor = async (cut: 'listed' | 'scanned' | 'partial') => {
+  const fixFor = async (cut: 'listed' | 'release-listed' | 'scanned' | 'partial') => {
     const report = await checkSetup(
       parts(withDefects(), {
         tracker: () => ({
@@ -2024,6 +2049,10 @@ test('each way a list of defects is cut has a fix of its own', async () => {
   expect(await fixFor('scanned')).toMatch(/2,000.*neither shown nor counted/);
   expect(await fixFor('scanned')).not.toMatch(/200 are listed/);
   expect(await fixFor('partial')).toMatch(/tracker\.timeoutMs/);
+  // The Release board's cut is not the Team board's: nothing there is counted against a limit.
+  expect(await fixFor('release-listed')).toMatch(/Release board.*200.*each of its two columns/);
+  expect(await fixFor('release-listed')).not.toMatch(/counted against the limits/);
+  expect(await fixFor('listed')).toMatch(/Team board/);
 });
 
 test('a defect type that is a sub-task type is a problem with a fix that names the setting', async () => {

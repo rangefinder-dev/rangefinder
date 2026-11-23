@@ -19,10 +19,14 @@ import { Loading, Problems, useLoad, usePageTitle } from './load';
 import {
   DEFECTS_LANE,
   defectMatches,
+  defectsAt,
   defectsCountText,
+  defectsInAll,
   defectsLine,
+  NotListed,
   ReleaseDefectGroups,
   ReleaseDefectLane,
+  repoLaneKey,
 } from './ReleaseDefects';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
@@ -178,7 +182,7 @@ function PlanLine({ plan }: { plan: ReleasePlan }) {
 }
 
 /** A lane's key: the repo's name, or '' for work that names no repo. Bounded, as it is remembered. */
-const laneKey = (repo: string | null): string => laneId(repo ?? '');
+const laneKey = (repo: string | null): string => laneId(repoLaneKey(repo));
 const repoName = (repo: string | null): string => repo ?? 'No repo';
 /** The repos a slice is in. One with no tasks at all is in none, which is the "No repo" lane. */
 const reposOf = (slice: ReleaseSlice): Array<string | null> =>
@@ -306,6 +310,7 @@ function Column({
   column,
   shown,
   defects,
+  data,
   routing,
   filtered,
   grouped,
@@ -318,6 +323,8 @@ function Column({
   shown: ReleaseSlice[];
   /** The defects at this stage that the filter lets through: the first cards in the column. */
   defects: ReleaseDefect[];
+  /** The whole answer, for how many defects the column counts and does not list. */
+  data: ReleaseResponse;
   routing: boolean;
   filtered: boolean;
   grouped: boolean;
@@ -327,6 +334,8 @@ function Column({
 }) {
   const headingId = useId();
   const bodyId = useId();
+  // Every defect the column counts, listed or not. Released holds none.
+  const defectsHere = column.stage === 'released' ? 0 : defectsAt(data, column.stage).all;
   return (
     <section className="release-column" aria-labelledby={headingId}>
       <div className="release-column-head">
@@ -349,11 +358,17 @@ function Column({
       </div>
       <div id={bodyId} className="release-column-body" hidden={foldable && folded}>
         {!(foldable && folded) && (
-          <ReleaseDefectGroups defects={defects} column={column.name} routing={routing} level={3} />
+          <>
+            <ReleaseDefectGroups defects={defects} column={column.name} routing={routing} level={3} />
+            <NotListed data={data} stage={column.stage} />
+          </>
         )}
         {foldable && folded ? null : shown.length === 0 ? (
-          // A column that holds only defects is not empty.
-          defects.length === 0 && (
+          // A column that holds only defects is not empty, and nor is one whose defects are counted
+          // and not listed: that one says how many, just above. Under a filter, nothing matching
+          // is still said, since what is not listed could not be looked through.
+          defects.length === 0 &&
+          (filtered || defectsHere === 0) && (
             <p className="board-empty">{filtered ? 'Nothing matches the filter' : 'Nothing here'}</p>
           )
         ) : grouped ? (
@@ -473,11 +488,7 @@ function Lanes({
   /** The lanes to draw, each with all it holds in the columns shown. */
   groups: readonly RepoGroup[];
   /** The Defects lane, which comes before every repo's: null when it is not drawn. */
-  defects: {
-    all: readonly ReleaseDefect[];
-    isShown: (defect: ReleaseDefect) => boolean;
-    routing: boolean;
-  } | null;
+  defects: { data: ReleaseResponse; isShown: (defect: ReleaseDefect) => boolean } | null;
   isShown: (slice: ReleaseSlice) => boolean;
   filtered: boolean;
   folds: Folds;
@@ -500,11 +511,10 @@ function Lanes({
       </div>
       {defects && (
         <ReleaseDefectLane
-          defects={defects.all}
+          data={defects.data}
           isShown={defects.isShown}
           filtered={filtered}
           columns={columns}
-          routing={defects.routing}
           folded={isLaneFolded(folds, DEFECTS_LANE)}
           onFold={(folded) => onFold(DEFECTS_LANE, folded)}
         />
@@ -581,7 +591,7 @@ function Release({ data }: { data: ReleaseResponse }) {
     setView((current) => ({
       ...current,
       collapsedLanes: withFold(current.collapsedLanes, key, folded, [
-        ...(data.defects.length > 0 ? [DEFECTS_LANE] : []),
+        ...(defectsInAll(data) > 0 ? [DEFECTS_LANE] : []),
         ...allGroups.map((group) => laneKey(group.repo)),
       ]),
     }));
@@ -669,10 +679,11 @@ function Release({ data }: { data: ReleaseResponse }) {
           <Lanes
             columns={columns}
             groups={groups}
-            // As a repo's lane: left out when the filter lets none of its defects through.
+            // As a repo's lane: left out when the filter lets none of its defects through. With no
+            // filter it is there whenever a defect is counted, listed or not: it then says how many are not.
             defects={
-              shownDefects.length > 0
-                ? { all: data.defects, isShown: defectShown, routing: data.teamsKnown }
+              shownDefects.length > 0 || (!filtered && defectsInAll(data) > 0)
+                ? { data, isShown: defectShown }
                 : null
             }
             isShown={isShown}
@@ -688,6 +699,7 @@ function Release({ data }: { data: ReleaseResponse }) {
                 column={column}
                 shown={shown.filter((slice) => columnOf(slice.stage) === column.stage)}
                 defects={shownDefects.filter((defect) => defect.stage === column.stage)}
+                data={data}
                 routing={data.teamsKnown}
                 filtered={filtered}
                 grouped={view.groupByRepo}

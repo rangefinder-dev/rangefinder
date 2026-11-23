@@ -1,3 +1,4 @@
+import type { TrackerProblem } from './contract.js';
 import type { Defect } from './defect.js';
 import { isReleased, STAGES, type Stage, stageIndex } from './stage.js';
 
@@ -32,18 +33,37 @@ export interface DefectTally {
   byStage: DefectStageCount[];
   /** Past ready for release and not yet released: on the Release board, with the release owner. */
   pastBoard: number;
+  /** How many of `pastBoard` are to be fixed first. Left out by a tracker that cannot say: read as none. */
+  pastBoardUrgent?: number;
+}
+
+/**
+ * Which board a problem with the defects is about. A cut of the Team board's list is nothing the
+ * Release board should say, and the other way round: each view is given its own and what concerns
+ * both. Only a cut to what is listed belongs to one board; a list not read to its end, a status
+ * that is not mapped and defects that could not be read are short on every board.
+ */
+export function defectProblemBoard(
+  problem: Pick<TrackerProblem, 'code' | 'cut'>,
+): 'team' | 'release' | 'both' {
+  if (problem.code !== 'too_many_defects') return 'both';
+  if (problem.cut === 'listed') return 'team';
+  if (problem.cut === 'release-listed') return 'release';
+  return 'both';
 }
 
 /** The tally of a list that names every defect. A released defect is counted nowhere. */
 export function tallyDefects(
   defects: readonly Pick<Defect, 'stage' | 'urgent' | 'owningTeam'>[],
-): DefectTally {
+): DefectTally & { pastBoardUrgent: number } {
   const held = new Map<Stage, DefectStageCount>();
   let pastBoard = 0;
+  let pastBoardUrgent = 0;
   for (const defect of defects) {
     if (isReleased(defect.stage)) continue;
     if (!defectOnTeamBoard(defect.stage)) {
       pastBoard += 1;
+      if (defect.urgent) pastBoardUrgent += 1;
       continue;
     }
     const at = held.get(defect.stage) ?? { stage: defect.stage, count: 0, urgent: 0, noTeam: 0 };
@@ -52,7 +72,7 @@ export function tallyDefects(
     if (defect.owningTeam === null) at.noTeam += 1;
     held.set(defect.stage, at);
   }
-  return { byStage: STAGES.flatMap((stage) => held.get(stage) ?? []), pastBoard };
+  return { byStage: STAGES.flatMap((stage) => held.get(stage) ?? []), pastBoard, pastBoardUrgent };
 }
 
 export interface LimitCountInput {

@@ -522,6 +522,7 @@ const boardOf = (
       ...column,
       defects: 0,
       defectsNotCounted: 0,
+      defectsUrgent: 0,
       state:
         column.limit === null || column.count < column.limit
           ? ('under' as const)

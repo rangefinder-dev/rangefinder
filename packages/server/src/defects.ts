@@ -5,6 +5,7 @@ import {
   type DefectStageCount,
   defectOnReleaseBoard,
   defectOnTeamBoard,
+  defectProblemBoard,
   MAX_CARD_BLOCKERS,
   STAGES,
   type Stage,
@@ -31,9 +32,32 @@ export interface BoardDefects {
    * board holds too, and in release testing. None that is released.
    */
   forRelease: Defect[];
+  /**
+   * Every defect at each of the Release board's two stages, listed or not, and how many of them are
+   * urgent: what that board counts, so that it never has to count its cards.
+   */
+  release: { readyForRelease: ReleaseStageCount; inReleaseTesting: ReleaseStageCount };
   /** False when the tracker cannot say who owns a defect. */
   teamsKnown: boolean;
-  problems: TrackerProblem[];
+  /**
+   * What the tracker said about its defects, by the board it concerns: a cut of one board's list is
+   * given to that board alone, and what is short on both is in both. `team` is the Team board's and
+   * the morning summary's; `release` the Release board's.
+   */
+  problems: { team: TrackerProblem[]; release: TrackerProblem[] };
+}
+
+interface ReleaseStageCount {
+  count: number;
+  urgent: number;
+}
+
+/** Each board's own problems, and those that concern both in both, in the order they were said. */
+export function splitDefectProblems(problems: readonly TrackerProblem[]): BoardDefects['problems'] {
+  return {
+    team: problems.filter((problem) => defectProblemBoard(problem) !== 'release'),
+    release: problems.filter((problem) => defectProblemBoard(problem) !== 'team'),
+  };
 }
 
 export interface ReadDefectsOptions {
@@ -46,6 +70,7 @@ const NONE: Omit<BoardDefects, 'problems' | 'read'> = {
   byStage: [],
   pastBoard: 0,
   forRelease: [],
+  release: { readyForRelease: { count: 0, urgent: 0 }, inReleaseTesting: { count: 0, urgent: 0 } },
   teamsKnown: true,
 };
 
@@ -95,7 +120,7 @@ export async function readBoardDefects(
   team: string | null,
   options: ReadDefectsOptions = {},
 ): Promise<BoardDefects> {
-  if (!tracker.listDefects) return { ...NONE, read: false, problems: [] };
+  if (!tracker.listDefects) return { ...NONE, read: false, problems: splitDefectProblems([]) };
   try {
     const list = await tracker.listDefects(team === null ? {} : { owningTeam: team });
     const listed = list.defects.filter((defect) => defectOnTeamBoard(defect.stage));
@@ -113,14 +138,24 @@ export async function readBoardDefects(
         noTeam: Math.max(said.noTeam, held?.noTeam ?? 0),
       });
     }
+    const pastBoard = Math.max(list.tally?.pastBoard ?? 0, own.pastBoard);
+    const ready = counts.get('ready-for-release');
     return {
       read: true,
       listed,
       byStage: STAGES.flatMap((stage) => counts.get(stage) ?? []),
-      pastBoard: Math.max(list.tally?.pastBoard ?? 0, own.pastBoard),
+      pastBoard,
       forRelease: list.defects.filter((defect) => defectOnReleaseBoard(defect.stage)),
+      release: {
+        readyForRelease: { count: ready?.count ?? 0, urgent: ready?.urgent ?? 0 },
+        inReleaseTesting: {
+          count: pastBoard,
+          // Never more urgent than there are, whatever a tracker says.
+          urgent: Math.min(pastBoard, Math.max(list.tally?.pastBoardUrgent ?? 0, own.pastBoardUrgent)),
+        },
+      },
       teamsKnown: list.teamsKnown ?? true,
-      problems: list.problems,
+      problems: splitDefectProblems(list.problems),
     };
   } catch (error) {
     if (!(error instanceof PortUnavailableError)) throw error;
@@ -128,12 +163,13 @@ export async function readBoardDefects(
     return {
       ...NONE,
       read: true,
-      problems: [
+      // Missing from every board that shows defects, so said on each.
+      problems: splitDefectProblems([
         {
           code: 'defects_unavailable',
           message: 'The defects could not be read, so none are shown. Run `rangefinder check` for the cause.',
         },
-      ],
+      ]),
     };
   }
 }

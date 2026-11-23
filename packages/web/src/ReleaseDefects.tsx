@@ -7,8 +7,18 @@ import { DefectCard } from './TeamBoardDefects';
 /** The two columns that hold defects. A released defect is not shown, so Released holds none. */
 export type DefectStage = ReleaseDefect['stage'];
 
-/** The Defects lane's key among the lanes that fold. A repo's name holds no colon, so it is no repo's. */
-export const DEFECTS_LANE = 'defects:';
+/**
+ * The Defects lane's key among the lanes that fold. A repo may be named anything, so no repo's lane
+ * is ever keyed by a name that starts as this does: `repoLaneKey` puts one more colon before such a
+ * name, and so this key is no repo's whatever the repo is called.
+ */
+export const DEFECTS_LANE = ':defects';
+
+/** A repo's lane key: its name, set apart from the Defects lane's key. '' is the lane of no repo. */
+export const repoLaneKey = (repo: string | null): string =>
+  repo === null ? '' : repo.startsWith(':') ? `:${repo}` : repo;
+
+const DEFECT_STAGES = ['ready-for-release', 'in-release-testing'] as const;
 
 /** The book's two kinds of defect, as the Team board names them: what is fixed first, then the rest. */
 const KINDS = [
@@ -20,31 +30,47 @@ const KINDS = [
 export const defectMatches = (defect: ReleaseDefect, needle: string): boolean =>
   [defect.key, defect.title].some((text) => text.toLowerCase().includes(needle));
 
-/** Every defect at a stage, listed or not: the server's count, and never fewer than are listed. */
-export function defectsAt(data: ReleaseResponse, stage: DefectStage): { listed: number; all: number } {
-  const listed = data.defects.filter((defect) => defect.stage === stage).length;
+/**
+ * Every defect at a stage, listed or not, and how many of them are urgent: the server's counts, and
+ * never fewer than are listed. Nothing here is counted off the cards alone, since a list that was
+ * cut holds only some of them.
+ */
+export function defectsAt(
+  data: ReleaseResponse,
+  stage: DefectStage,
+): { listed: number; all: number; urgent: number; notListed: number } {
+  const here = data.defects.filter((defect) => defect.stage === stage);
   const said =
     stage === 'ready-for-release' ? data.defectCounts.readyForRelease : data.defectCounts.inReleaseTesting;
-  return { listed, all: Math.max(listed, said) };
+  const all = Math.max(here.length, said.count);
+  const urgent = Math.max(here.filter((defect) => defect.urgent).length, said.urgent);
+  return { listed: here.length, all, urgent: Math.min(urgent, all), notListed: all - here.length };
 }
+
+/** How many defects the board has in all, listed or not. */
+export const defectsInAll = (data: ReleaseResponse): number =>
+  DEFECT_STAGES.reduce((sum, stage) => sum + defectsAt(data, stage).all, 0);
+
+/** "3 defects are not listed": what a column says of those it counts and cannot show. */
+export const notListedText = (count: number): string =>
+  `${plural(count, 'defect')} ${count === 1 ? 'is' : 'are'} not listed`;
 
 /**
  * The defects of a column's heading, before its slices: "2 defects", or "2 defects listed, 3 not
  * listed" where the answer does not name every one. Null when the column has none.
  */
 export function defectsCountText(data: ReleaseResponse, stage: DefectStage): string | null {
-  const { listed, all } = defectsAt(data, stage);
+  const { listed, all, notListed } = defectsAt(data, stage);
   if (all === 0) return null;
-  return all > listed
-    ? `${plural(listed, 'defect')} listed, ${all - listed} not listed`
+  return notListed > 0
+    ? `${plural(listed, 'defect')} listed, ${notListed} not listed`
     : plural(listed, 'defect');
 }
 
 /** One sentence of the opening line: " 2 defects in release testing, 1 urgent." Empty when there are none. */
 export function defectsLine(data: ReleaseResponse, stage: DefectStage): string {
-  const { all } = defectsAt(data, stage);
+  const { all, urgent } = defectsAt(data, stage);
   if (all === 0) return '';
-  const urgent = data.defects.filter((defect) => defect.stage === stage && defect.urgent).length;
   return ` ${plural(all, 'defect')} ${stageInWords(stage)}, ${urgent} urgent.`;
 }
 
@@ -126,19 +152,39 @@ export function ReleaseDefectGroups({
   });
 }
 
-/** What the lane holds, in words that still say something when it is folded. Always of the whole lane. */
-function laneSummary(defects: readonly ReleaseDefect[], routing: boolean): string {
-  const where = (['ready-for-release', 'in-release-testing'] as const)
-    .map((stage) => ({ stage, count: defects.filter((defect) => defect.stage === stage).length }))
-    .filter((at) => at.count > 0)
-    .map((at) => `${at.count} ${stageInWords(at.stage)}`);
-  const urgent = defects.filter((defect) => defect.urgent).length;
-  const blocked = defects.filter((defect) => defect.blockerCount > 0).length;
-  const unrouted = routing ? defects.filter((defect) => defect.owningTeam === null).length : 0;
-  if (urgent > 0) where.push(`${urgent} urgent`);
-  if (blocked > 0) where.push(`${blocked} blocked`);
-  if (unrouted > 0) where.push(`${unrouted} with no team`);
-  return `${plural(defects.length, 'defect')}: ${where.join(', ')}`;
+/**
+ * What the lane holds, in words that still say something when it is folded. Always of the whole
+ * lane, and of every defect, listed or not: how many there are, where, and how many are urgent come
+ * from the server's counts. What only a card can say (blocked, no team) is said of those listed.
+ */
+function laneSummary(data: ReleaseResponse): string {
+  const at = DEFECT_STAGES.map((stage) => ({ stage, ...defectsAt(data, stage) }));
+  const all = at.reduce((sum, here) => sum + here.all, 0);
+  const urgent = at.reduce((sum, here) => sum + here.urgent, 0);
+  const notListed = at.reduce((sum, here) => sum + here.notListed, 0);
+  const said = at.filter((here) => here.all > 0).map((here) => `${here.all} ${stageInWords(here.stage)}`);
+  if (urgent > 0) said.push(`${urgent} urgent`);
+  if (notListed > 0) said.push(`${notListed} not listed`);
+  const blocked = data.defects.filter((defect) => defect.blockerCount > 0).length;
+  const unrouted = data.teamsKnown ? data.defects.filter((defect) => defect.owningTeam === null).length : 0;
+  const ofListed: string[] = [];
+  if (blocked > 0) ofListed.push(`${blocked} blocked`);
+  if (unrouted > 0) ofListed.push(`${unrouted} with no team`);
+  const head = `${plural(all, 'defect')}: ${said.join(', ')}`;
+  if (ofListed.length === 0) return head;
+  return notListed > 0
+    ? `${head}; of those listed, ${ofListed.join(', ')}`
+    : `${head}, ${ofListed.join(', ')}`;
+}
+
+/**
+ * Under a column's defects: how many more it counts than it lists. A column or cell whose defects
+ * are all past the end of the list still says they are there, and is never called empty.
+ */
+export function NotListed({ data, stage }: { data: ReleaseResponse; stage: string }) {
+  const here = DEFECT_STAGES.find((held) => held === stage);
+  const notListed = here ? defectsAt(data, here).notListed : 0;
+  return notListed > 0 ? <p className="board-empty board-not-listed">{notListedText(notListed)}</p> : null;
 }
 
 /**
@@ -146,25 +192,25 @@ function laneSummary(defects: readonly ReleaseDefect[], routing: boolean): strin
  * names no repo. Each is in the column of its own stage; the Released column's cell is empty.
  */
 export function ReleaseDefectLane({
-  defects,
+  data,
   isShown,
   filtered,
   columns,
-  routing,
   folded,
   onFold,
 }: {
-  /** Every defect on the board, whatever the filter lets through. */
-  defects: readonly ReleaseDefect[];
+  /** The whole answer: every defect listed, whatever the filter lets through, and the counts of all there are. */
+  data: ReleaseResponse;
   isShown: (defect: ReleaseDefect) => boolean;
   filtered: boolean;
   columns: readonly { stage: string; name: string }[];
-  routing: boolean;
   folded: boolean;
   onFold: (folded: boolean) => void;
 }) {
   const headingId = useId();
   const bodyId = useId();
+  const defects = data.defects;
+  const routing = data.teamsKnown;
   const matching = defects.filter(isShown);
   return (
     <section className="release-lane board-defect-lane" aria-labelledby={headingId}>
@@ -181,7 +227,7 @@ export function ReleaseDefectLane({
               Defects
             </button>
           </h3>
-          <span className="release-lane-summary">{laneSummary(defects, routing)}</span>
+          <span className="release-lane-summary">{laneSummary(data)}</span>
           {filtered && (
             <span className="release-lane-summary release-lane-matching">
               {matching.length} of {plural(defects.length, 'defect')}{' '}
@@ -200,6 +246,7 @@ export function ReleaseDefectLane({
                 routing={routing}
                 level={4}
               />
+              <NotListed data={data} stage={column.stage} />
             </div>
           ))}
       </div>

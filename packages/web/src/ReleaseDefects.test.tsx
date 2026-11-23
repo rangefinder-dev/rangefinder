@@ -12,6 +12,12 @@ const URGENT = 'Urgent defects';
 const OTHER = 'Other defects';
 const VIEW_KEY = 'rangefinder.release-view';
 
+/** Every defect at each stage and how many are urgent, as the server counts them: listed or not. */
+const counts = (ready: number, readyUrgent: number, testing: number, testingUrgent: number) => ({
+  readyForRelease: { count: ready, urgent: readyUrgent },
+  inReleaseTesting: { count: testing, urgent: testingUrgent },
+});
+
 /** The release board of the fixtures with defects in both of the columns that hold them. */
 const withDefects = (over: Partial<ReleaseResponse> = {}): ReleaseResponse => ({
   ...release(),
@@ -28,7 +34,7 @@ const withDefects = (over: Partial<ReleaseResponse> = {}): ReleaseResponse => ({
     releaseDefect('CLAIM-73', 'in-release-testing', { title: 'Typo on the receipt screen', priority: null }),
     releaseDefect('QUOTE-71', 'ready-for-release', { title: 'Quote total is rounded down', updatedAt: null }),
   ],
-  defectCounts: { readyForRelease: 1, inReleaseTesting: 2 },
+  defectCounts: counts(1, 0, 2, 1),
   ...over,
 });
 
@@ -127,7 +133,7 @@ describe('defects on the release board', () => {
     expect(within(column(/^Released/)).getByText('1 slice')).toBeVisible();
     view.unmount();
     forgetEverything();
-    await renderRelease(withDefects({ defectCounts: { readyForRelease: 1, inReleaseTesting: 5 } }));
+    await renderRelease(withDefects({ defectCounts: counts(1, 0, 5, 1) }));
     expect(
       within(column('In release testing')).getByText('2 defects listed, 3 not listed, 2 slices'),
     ).toBeVisible();
@@ -138,10 +144,15 @@ describe('defects on the release board', () => {
       '3 slices ready for release across 2 repos; 1 is blocked. 1 defect ready for release, 0 urgent. 2 slices in release testing. 2 defects in release testing, 1 urgent. 1 slice released in the last 14 days.',
     );
     // Every defect at the stage is counted, listed or not, and never fewer than are listed.
-    expect(
-      releaseLine(withDefects({ slices: [], defectCounts: { readyForRelease: 0, inReleaseTesting: 5 } })),
-    ).toBe(
+    expect(releaseLine(withDefects({ slices: [], defectCounts: counts(0, 0, 5, 1) }))).toBe(
       'No slice is ready for release. 1 defect ready for release, 0 urgent. 5 defects in release testing, 1 urgent.',
+    );
+    // How many are urgent is the server's count of every defect there, not a count of the cards listed.
+    expect(releaseLine(withDefects({ slices: [], defectCounts: counts(4, 3, 9, 6) }))).toBe(
+      'No slice is ready for release. 4 defects ready for release, 3 urgent. 9 defects in release testing, 6 urgent.',
+    );
+    expect(releaseLine(withDefects({ slices: [], defects: [], defectCounts: counts(0, 0, 2, 2) }))).toBe(
+      'No slice is ready for release. 2 defects in release testing, 2 urgent.',
     );
     expect(releaseLine(release())).not.toMatch(/defect/);
   });
@@ -166,6 +177,26 @@ describe('defects on the release board', () => {
     await renderRelease(withDefects({ slices: [] }));
     expect(within(column('In release testing')).queryByText('Nothing here')).not.toBeInTheDocument();
     expect(within(column(/^Released/)).getByText('Nothing here')).toBeVisible();
+  });
+
+  it('never says "Nothing here" of a column whose defects are counted and not listed: it says how many are not listed', async () => {
+    await renderRelease(withDefects({ slices: [], defects: [], defectCounts: counts(3, 1, 0, 0) }));
+    const ready = column('Ready for release');
+    expect(within(ready).queryByText('Nothing here')).not.toBeInTheDocument();
+    expect(within(ready).getByText('0 defects listed, 3 not listed, 0 slices')).toBeVisible();
+    expect(within(ready).getByText('3 defects are not listed')).toBeVisible();
+    // A column with none at all is still empty, and says so.
+    expect(within(column('In release testing')).getByText('Nothing here')).toBeVisible();
+    // Under a filter the cards that are not listed cannot be looked through, and the column still says they are there.
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'payout');
+    expect(within(ready).getByText('Nothing matches the filter')).toBeVisible();
+    expect(within(ready).getByText('3 defects are not listed')).toBeVisible();
+  });
+
+  it('says in a column how many defects are not listed, under those that are', async () => {
+    await renderRelease(withDefects({ defectCounts: counts(1, 0, 3, 1) }));
+    expect(within(column('In release testing')).getByText('1 defect is not listed')).toBeVisible();
+    expect(within(column('Ready for release')).queryByText(/not listed/)).not.toBeInTheDocument();
   });
 
   it('says under the board that released defects are not shown', async () => {
@@ -208,7 +239,7 @@ describe('defects on the release board grouped by repo', () => {
     expect(within(lane('Defects')).getByText(/^3 defects: /)).toBeVisible();
     expect(JSON.parse(localStorage.getItem(VIEW_KEY) ?? 'null').collapsedLanes).toEqual({
       all: false,
-      except: ['defects:'],
+      except: [':defects'],
     });
     await userEvent.click(screen.getByRole('button', { name: 'Expand all' }));
     expect(fold).toHaveAttribute('aria-expanded', 'true');
@@ -230,6 +261,56 @@ describe('defects on the release board grouped by repo', () => {
     await userEvent.clear(filter);
     await userEvent.type(filter, 'no such thing');
     expect(screen.getByText('Nothing matches the filter')).toBeVisible();
+  });
+
+  it('says in the Defects lane’s heading how many are not listed, and in each column of it', async () => {
+    await renderRelease(withDefects({ defectCounts: counts(1, 0, 5, 2) }));
+    await userEvent.click(tick('Group by repo'));
+    expect(
+      within(lane('Defects')).getByText(
+        '6 defects: 1 ready for release, 5 in release testing, 2 urgent, 3 not listed; of those listed, 1 blocked, 1 with no team',
+      ),
+    ).toBeVisible();
+    expect(within(lane('Defects')).getByText('3 defects are not listed')).toBeVisible();
+    // Folded, the heading still says so.
+    await userEvent.click(screen.getByRole('button', { name: 'Defects' }));
+    expect(within(lane('Defects')).getByText(/3 not listed/)).toBeVisible();
+  });
+
+  it('draws the Defects lane when defects are counted and none is listed', async () => {
+    await renderRelease(withDefects({ slices: [], defects: [], defectCounts: counts(0, 0, 4, 1) }));
+    await userEvent.click(tick('Group by repo'));
+    expect(headings(3)).toEqual(['Defects']);
+    expect(screen.queryByText('Nothing here')).not.toBeInTheDocument();
+    expect(
+      within(lane('Defects')).getByText('4 defects: 4 in release testing, 1 urgent, 4 not listed'),
+    ).toBeVisible();
+    expect(within(lane('Defects')).getByText('4 defects are not listed')).toBeVisible();
+  });
+
+  it('keeps the Defects lane’s fold apart from that of a repo of any name', async () => {
+    const base = withDefects();
+    const [first, ...rest] = base.slices;
+    if (!first) throw new Error('the fixture has slices');
+    // Two repos named as the lane's own key might be: neither folds with it.
+    const named = (repo: string, key: string) => ({
+      ...first,
+      key,
+      repos: [{ repo, tasks: first.repos[0]?.tasks ?? [] }],
+    });
+    await renderRelease({
+      ...base,
+      slices: [named(':defects', 'CLAIM-90'), named('defects:', 'CLAIM-91'), first, ...rest],
+    });
+    await userEvent.click(tick('Group by repo'));
+    await userEvent.click(screen.getByRole('button', { name: 'Defects' }));
+    expect(screen.getByRole('button', { name: 'Defects' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: ':defects' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'defects:' })).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(screen.getByRole('button', { name: 'Defects' }));
+    await userEvent.click(screen.getByRole('button', { name: ':defects' }));
+    expect(screen.getByRole('button', { name: 'Defects' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: ':defects' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('draws the Defects lane when no slice is on the board at all', async () => {

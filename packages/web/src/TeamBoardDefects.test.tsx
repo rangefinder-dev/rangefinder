@@ -276,6 +276,18 @@ describe('the Team board: defects and the column counts', () => {
     expect(screen.getByText(/Limits count tasks, and each defect once at its stage\./)).toBeVisible();
   });
 
+  it('counts the lede’s defects and urgent ones from the server’s counts, not from the cards listed', async () => {
+    // A list that was cut: one card, and columns that count more, more of them urgent.
+    const board = withDefects([defect('CLAIM-71', 'ready')]);
+    const columns = board.columns.map((column) =>
+      column.stage === 'in-build'
+        ? { ...column, count: column.count + 250, defects: 248, defectsNotCounted: 2, defectsUrgent: 240 }
+        : column,
+    );
+    await renderBoard({ ...board, columns });
+    expect(screen.getByText(/^251 defects, 240 urgent\. 6 slices in flight\./)).toBeVisible();
+  });
+
   it('shows the board when there are defects and no slices at all', async () => {
     const board = withDefects([defect('CLAIM-71', 'ready', { owningTeam: null })]);
     await renderBoard({ ...board, cards: [] });
