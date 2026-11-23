@@ -28,7 +28,13 @@ import {
   formatCheck,
   withoutSecrets,
 } from './check.js';
-import { contextCommand, InputError, planCheckCommand, planTasksCommand } from './plan-commands.js';
+import {
+  contextCommand,
+  InputError,
+  planCheckCommand,
+  planDraftCommand,
+  planTasksCommand,
+} from './plan-commands.js';
 import { reviewCommand } from './review-command.js';
 
 export interface Io {
@@ -43,6 +49,8 @@ Commands:
   slices                       List the slices in flight
   check                        Try each configured integration, reading only, and say what works
   context <slice>              Print what to give your agent to get a plan for the slice
+  plan draft <slice>           Have the configured agent read the checked-out repos and print a plan.
+                               Needs plan.draft in the config. Keeps, checks and approves nothing
   plan check <slice> --file F  Check a plan against the slice. Advises; changes nothing
   plan tasks <slice> --file F  Show the tasks a plan would create; --apply creates them and records your approval
   review <owner/name#N>        Review a pull request. Advises; --publish leaves comments, nothing more
@@ -127,9 +135,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     if (command === 'plan') {
       const [sub, sliceKey, ...extra] = rest;
-      if (sub !== 'check' && sub !== 'tasks')
-        return usage(sub ? `Unknown plan command: ${sub}` : 'plan needs a sub-command: check or tasks.');
+      if (sub !== 'check' && sub !== 'tasks' && sub !== 'draft')
+        return usage(
+          sub ? `Unknown plan command: ${sub}` : 'plan needs a sub-command: draft, check or tasks.',
+        );
       if (!sliceKey || extra.length > 0) return usage(`plan ${sub} needs exactly one slice key.`);
+      if (sub === 'draft') return emit(await planDraftCommand(demoDeps(), sliceKey));
       if (!values.file) return usage(`plan ${sub} needs --file <path>.`);
       if (sub === 'tasks') {
         return emit(await planTasksCommand(demoDeps(), sliceKey, { file: values.file, apply: values.apply }));

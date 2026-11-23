@@ -2047,3 +2047,65 @@ test('a defect type that is a sub-task type is a problem with a fix that names t
   expect(tracker.status).toBe('problem');
   expect(tracker.problems[0]?.fix).toMatch(/tracker\.defects\.issueType/);
 });
+
+// --- drafting a plan: described in the agent section, and nothing is run for it ---
+
+const draftDir = () => mkdtempSync(join(tmpdir(), 'rf-check-draft-'));
+
+test('with the plan module on and no plan.draft, the agent section says drafting is off', async () => {
+  const text = section(await checkSetup(parts(config())), 'agent').lines.join('\n');
+  expect(text).toMatch(/Drafting a plan from a slice’s page is off: plan.draft is not set/);
+  const off = config({ modules: { plan: false, review: true, boardSummary: true } });
+  expect(section(await checkSetup(parts(off)), 'agent').lines.join('\n')).not.toMatch(/Drafting/);
+});
+
+test('drafting says which checkouts are found and which are missing, by repo name, and that the agent can explore, without running it', async () => {
+  const here = draftDir();
+  const { prompts, agent } = standIn(async () => {
+    throw new Error('must not run');
+  });
+  let explored = 0;
+  const explorer = {
+    ...agent,
+    explore: async () => {
+      explored += 1;
+      return { text: '' };
+    },
+  };
+  const given = config({
+    agent: { kind: 'command', preset: 'claude-code' },
+    plan: { draft: { checkouts: { 'insurer/api': here, 'insurer/ios': '/no/such/checkout' } } },
+  });
+  for (const testAgent of [false, true]) {
+    const run = { ...agent, run: async () => ({ text: 'ready' }), explore: explorer.explore };
+    const section_ = section(await checkSetup(parts(given, { agent: () => run, testAgent })), 'agent');
+    const text = section_.lines.join('\n');
+    expect(text).toContain(`Drafting: insurer/api is checked out at ${here}.`);
+    expect(text).toMatch(
+      /Drafting: the configured agent can read repos, read-only, with a time limit of 300 seconds/,
+    );
+    expect(section_.status).toBe('problem');
+    expect(section_.problems.map((p) => p.message).join('\n')).toContain(
+      'Drafting: the checkout for insurer/ios is missing. /no/such/checkout is not a directory on this machine.',
+    );
+    expect(section_.problems[0]?.fix).toMatch(/plan\.draft\.checkouts/);
+  }
+  expect(explored).toBe(0);
+  expect(prompts).toHaveLength(0);
+});
+
+test('drafting with an agent that cannot explore, or none, is a problem that says what can', async () => {
+  const draft = { draft: { checkouts: { 'insurer/api': draftDir() } } };
+  const { agent } = standIn(async () => ({ text: 'ready' }));
+  const cannot = section(
+    await checkSetup(parts(config({ agent: commandAgent, plan: draft }), { agent: () => agent })),
+    'agent',
+  );
+  expect(cannot.status).toBe('problem');
+  expect(cannot.problems[0]?.message).toBe(
+    'Drafting: plan.draft is set, but the configured agent has no read-only way to read repos.',
+  );
+  expect(cannot.problems[0]?.fix).toMatch(/claude-code preset.*exploreCommand/);
+  const none = section(await checkSetup(parts(config({ plan: draft }))), 'agent');
+  expect(none.problems[0]?.message).toMatch(/no agent is configured to draft with/);
+});

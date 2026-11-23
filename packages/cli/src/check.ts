@@ -1,3 +1,4 @@
+import { realpath, stat } from 'node:fs/promises';
 import {
   apiBaseUrl,
   apiTokenLimitField,
@@ -23,6 +24,7 @@ import {
   PortUnavailableError,
   type RankSource,
   type SourceControl,
+  shownLine,
   type Tracker,
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
@@ -1096,7 +1098,80 @@ function agentFailure(agent: Exclude<AgentConfig, { kind: 'none' }>, error: unkn
   return { message, fix: agentFix(agent, failure) };
 }
 
+/**
+ * Whether a plan can be drafted here: each configured checkout, found or not, and whether the agent
+ * can read repos. Nothing is run for this, with --agent or without.
+ */
+async function describeDrafting(
+  parts: CheckParts,
+  runtime: AgentRuntime | null,
+): Promise<{ lines: string[]; problems: CheckProblem[] }> {
+  const draft = parts.config.plan.draft;
+  if (draft === undefined) {
+    return {
+      lines: parts.config.modules.plan
+        ? [
+            'Drafting a plan from a slice’s page is off: plan.draft is not set. docs/plan-check.md says how to set it.',
+          ]
+        : [],
+      problems: [],
+    };
+  }
+  const lines: string[] = [];
+  const problems: CheckProblem[] = [];
+  const shown = (text: string) => shownLine(text).slice(0, 300);
+  for (const [repo, path] of Object.entries(draft.checkouts)) {
+    let found = false;
+    try {
+      found = (await stat(await realpath(path))).isDirectory();
+    } catch {
+      found = false;
+    }
+    if (found) lines.push(`Drafting: ${shown(repo)} is checked out at ${shown(path)}.`);
+    else {
+      problems.push({
+        message: `Drafting: the checkout for ${shown(repo)} is missing. ${shown(path)} is not a directory on this machine.`,
+        fix: 'Correct its path in plan.draft.checkouts, or check the repo out there. A slice whose tasks name this repo cannot have a plan drafted until then.',
+      });
+    }
+  }
+  if (typeof runtime?.explore === 'function') {
+    lines.push(
+      `Drafting: the configured agent can read repos, read-only, with a time limit of ${draft.timeoutSeconds} seconds for one draft. It was not run for this.`,
+    );
+  } else {
+    problems.push({
+      message:
+        parts.config.agent.kind === 'none'
+          ? 'Drafting: plan.draft is set, but no agent is configured to draft with.'
+          : 'Drafting: plan.draft is set, but the configured agent has no read-only way to read repos.',
+      fix: 'Use the claude-code preset, or give a written-out command an "exploreCommand". A model API and the antigravity preset cannot draft. docs/agents.md says why.',
+    });
+  }
+  return { lines, problems };
+}
+
+/** The agent section: whether it answers, then whether it can draft. */
 async function checkAgent(parts: CheckParts): Promise<CheckSection> {
+  const answers = await checkAgentAnswers(parts);
+  let runtime: AgentRuntime | null = null;
+  try {
+    runtime = parts.config.agent.kind === 'none' ? null : parts.agent();
+  } catch {
+    // Already said by the part above.
+  }
+  const drafting = await describeDrafting(parts, runtime);
+  if (drafting.lines.length === 0 && drafting.problems.length === 0) return answers;
+  const problems = [...answers.problems, ...drafting.problems];
+  return {
+    ...answers,
+    lines: [...answers.lines, ...drafting.lines],
+    problems,
+    status: problems.length > 0 ? 'problem' : answers.status,
+  };
+}
+
+async function checkAgentAnswers(parts: CheckParts): Promise<CheckSection> {
   const agent = parts.config.agent;
   if (agent.kind === 'none') {
     return section(
