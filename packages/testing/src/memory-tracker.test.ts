@@ -147,3 +147,26 @@ describe('the sample dated from the day it is shown', () => {
     expect(sampleData(new Date(Number.NaN))).toEqual(sampleData());
   });
 });
+
+test('the sample data has defects for the Team board’s rows: an urgent one in build, another in ready, one with no team', () => {
+  const { defects = [] } = sampleData();
+  expect(defects.some((d) => d.urgent && d.stage === 'in-build')).toBe(true);
+  expect(defects.some((d) => !d.urgent && d.stage === 'ready')).toBe(true);
+  expect(defects.some((d) => d.owningTeam === null)).toBe(true);
+});
+
+test('a defect’s time moves with the day the sample is shown as of, as a slice’s does', () => {
+  const written = sampleData().defects ?? [];
+  const later = sampleData(new Date(SAMPLE_TODAY + 2 * 24 * 3600_000)).defects ?? [];
+  expect(Date.parse(later[0]?.updatedAt ?? '') - Date.parse(written[0]?.updatedAt ?? '')).toBe(
+    2 * 24 * 3600_000,
+  );
+});
+
+test('a seed with no defects lists none, and a released defect is not listed', async () => {
+  const { defects: _none, ...bare } = sampleData();
+  expect(await new InMemoryTracker(bare).listDefects({})).toEqual({ defects: [], problems: [] });
+  const seed = sampleData();
+  for (const defect of seed.defects ?? []) defect.stage = 'released';
+  expect((await new InMemoryTracker(seed).listDefects({})).defects).toEqual([]);
+});

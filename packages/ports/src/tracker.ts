@@ -1,4 +1,4 @@
-import type { Feature, Slice, Task, TrackerProblem } from '@rangefinder-dev/core';
+import type { Defect, Feature, Slice, Task, TrackerProblem } from '@rangefinder-dev/core';
 import { z } from 'zod';
 import { MAX_NOTE_CHARS } from './tracker-writer.js';
 
@@ -40,6 +40,21 @@ export interface SliceList {
 
 export interface TaskList {
   tasks: Task[];
+  problems: TrackerProblem[];
+}
+
+export interface DefectQuery {
+  /**
+   * That team's defects and, with them, the defects no team owns: those need routing, and every
+   * team is shown them until someone does. Omitted means every defect.
+   */
+  owningTeam?: string;
+}
+
+export interface DefectList {
+  /** In key order, numbers compared as numbers. */
+  defects: Defect[];
+  /** Anything that hid a defect or cut the list short. Never guessed around. */
   problems: TrackerProblem[];
 }
 
@@ -109,4 +124,11 @@ export interface Tracker {
    * there is nothing to say. A tracker without this has nothing to say.
    */
   scopeNotes?(): Promise<string[]>;
+  /**
+   * The defects that are not yet released, for the Team board's rows of defects. Whatever narrows
+   * the list of slices (a sprint, a label, a feature) does not narrow this: a defect raised with no
+   * sprint and no team is exactly the one that must not vanish. Read-only. A tracker without this
+   * has no defects.
+   */
+  listDefects?(query: DefectQuery): Promise<DefectList>;
 }

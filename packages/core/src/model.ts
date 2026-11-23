@@ -1,5 +1,6 @@
 /** Browser-safe part of core: schemas and types only, no Node APIs. */
 export * from './contract.js';
+export * from './defect.js';
 export * from './example.js';
 export * from './plan.js';
 export * from './platform-title.js';

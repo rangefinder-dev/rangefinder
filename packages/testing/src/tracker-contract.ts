@@ -1,5 +1,5 @@
 import { sampleData, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
-import { FeatureSchema, SliceSchema, TaskSchema } from '@rangefinder-dev/core';
+import { DefectSchema, FeatureSchema, SliceSchema, TaskSchema } from '@rangefinder-dev/core';
 import type { SliceQuery, Tracker } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
 
@@ -26,6 +26,8 @@ function asSeeded<T>(value: T): T {
  * tasks and a time it was last updated, a slice in release testing,
  * two teams, a slice with a feature and several tasks, a slice with no feature, a slice in flight
  * with a blocker and a task with a blocker. Blockers in the seed are still open, and name a ticket.
+ * For a tracker that reads defects, the seed must also hold an urgent defect, one that is not, one
+ * with a team and one with none.
  */
 export function trackerContract(
   name: string,
@@ -226,6 +228,42 @@ export function trackerContract(
       const tracker = await make(seed);
       const keys = (await tracker.listSlices({})).slices.map((s) => s.key);
       expect(keys).toEqual([...keys].sort(byKey));
+    });
+
+    const defects = (seed.defects ?? []).filter((d) => d.stage !== 'released');
+
+    test('listDefects, where the tracker reads defects, returns every seeded defect that is not released, in key order', async () => {
+      const tracker = await make(seed);
+      if (!tracker.listDefects) return;
+      expect(defects.some((d) => d.urgent) && defects.some((d) => !d.urgent)).toBe(true);
+      expect(defects.some((d) => d.owningTeam === null)).toBe(true);
+      const list = await tracker.listDefects({});
+      expect(asSeeded(list.defects)).toEqual(asSeeded([...defects].sort((a, b) => byKey(a.key, b.key))));
+      expect(list.problems).toEqual([]);
+      for (const defect of list.defects) DefectSchema.parse(defect);
+    });
+
+    test('listDefects for a team returns that team’s defects and those no team owns, and no other team’s', async () => {
+      const tracker = await make(seed);
+      if (!tracker.listDefects) return;
+      const owner = defects.find((d) => d.owningTeam !== null)?.owningTeam ?? '';
+      expect(owner).not.toBe('');
+      expect(defects.some((d) => d.owningTeam !== null && d.owningTeam !== owner)).toBe(true);
+      const mine = (await tracker.listDefects({ owningTeam: owner })).defects;
+      expect(mine.map((d) => d.key)).toEqual(
+        defects
+          .filter((d) => d.owningTeam === owner || d.owningTeam === null)
+          .map((d) => d.key)
+          .sort(byKey),
+      );
+      // A team that owns nothing is still shown what needs routing.
+      const other = (await tracker.listDefects({ owningTeam: `${owner}-no-such-team` })).defects;
+      expect(other.map((d) => d.key)).toEqual(
+        defects
+          .filter((d) => d.owningTeam === null)
+          .map((d) => d.key)
+          .sort(byKey),
+      );
     });
 
     test('callers cannot change tracker state through returned values', async () => {

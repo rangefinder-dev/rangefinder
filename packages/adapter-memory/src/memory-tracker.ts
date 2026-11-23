@@ -1,5 +1,7 @@
 import type { Feature, Slice } from '@rangefinder-dev/core';
 import {
+  type DefectList,
+  type DefectQuery,
   MAX_NOTE_CHARS,
   MAX_NOTE_NAME_CHARS,
   NoteMarkerSchema,
@@ -88,6 +90,20 @@ export class InMemoryTracker implements Tracker {
     this.#maybeFail();
     const wanted = new Set(sliceKeys);
     return { tasks: structuredClone(this.#seed.tasks.filter((t) => wanted.has(t.sliceKey))), problems: [] };
+  }
+
+  /** The seed's defects that are not released: a team's own, and with them those no team owns. */
+  async listDefects(query: DefectQuery): Promise<DefectList> {
+    this.#maybeFail();
+    const defects = structuredClone(
+      (this.#seed.defects ?? []).filter(
+        (d) =>
+          d.stage !== 'released' &&
+          (query.owningTeam === undefined || d.owningTeam === null || d.owningTeam === query.owningTeam),
+      ),
+    );
+    defects.sort((x, y) => x.key.localeCompare(y.key, 'en', { numeric: true }));
+    return { defects, problems: [] };
   }
 
   async getNote(sliceKey: string, marker: string): Promise<TrackerNote | null> {

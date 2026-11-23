@@ -1,10 +1,12 @@
 import {
   type Blocker,
+  type Defect,
   type Feature,
   isLinkUrl,
   MAX_BLOCKER_TITLE,
   MAX_BLOCKERS,
   MAX_GROUPED_FROM,
+  MAX_PRIORITY_NAME,
   MAX_PROBLEM_SLICE_KEYS,
   nearMissKey,
   type PlatformPrefixes,
@@ -17,6 +19,8 @@ import {
   type TrackerProblem,
 } from '@rangefinder-dev/core';
 import {
+  type DefectList,
+  type DefectQuery,
   NoteMarkerSchema,
   PortUnavailableError,
   type RankSource,
@@ -56,6 +60,10 @@ const MAX_RELEASED_DAYS = 36_500;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How far this host's clock and Jira's may differ before a released ticket Jira sent is doubted. */
 const RELEASED_CLOCK_MARGIN_MS = DAY_MS;
+/** The most defects one list holds: the most recently updated are kept. */
+const MAX_DEFECTS = 200;
+/** How many defects one list looks through for them: a team's may be few among many. */
+const MAX_DEFECT_SCAN = 2000;
 const PARENTS_PER_QUERY = 100;
 /** A whole search may take this many times the single-request timeout. */
 const SEARCH_BUDGET = 4;
@@ -160,6 +168,8 @@ export class JiraTracker implements Tracker {
   readonly #rank: RankFinder;
   /** Null without `tracker.scope.sprints`: the board is then never asked for anything. */
   readonly #sprints: SprintScope | null;
+  /** The priority names that mean "fix first", in lower case. */
+  readonly #urgent: Set<string>;
 
   constructor(config: JiraTrackerConfig, credentials: JiraCredentials, options: JiraTrackerOptions = {}) {
     this.#config = config;
@@ -171,6 +181,7 @@ export class JiraTracker implements Tracker {
     );
     this.#ignored = new Set(config.ignoreStatuses.map((name) => name.toLowerCase()));
     this.#blocked = new Set(config.blockedStatuses.map((name) => name.toLowerCase()));
+    this.#urgent = new Set((config.defects?.urgentPriorities ?? []).map((name) => name.toLowerCase()));
     const platforms = config.platformStories ? Object.entries(config.platformStories.platforms) : null;
     this.#platforms = platforms?.map(([platform, { prefixes }]) => ({ platform, prefixes })) ?? null;
     this.#platformRepos = new Map(platforms?.map(([platform, { repo }]) => [platform, repo]));
@@ -403,6 +414,114 @@ export class JiraTracker implements Tracker {
     if (this.#platforms) problems.push(TOO_SLOW);
     slices.sort((a, b) => compareKeys(a.key, b.key));
     return { slices, problems };
+  }
+
+  /**
+   * The defects that are not released: issues of the defect type, in one bounded search. Without
+   * `tracker.defects` there are none, and Jira is asked nothing.
+   *
+   * Nothing in `tracker.scope` is applied, sprints included, and the board is never asked for its
+   * sprints: a defect raised in release testing with no sprint, label, epic or team is the one a
+   * scope would hide, and it is the one that must not vanish. A team is shown its own defects and
+   * those with no team, which need routing.
+   *
+   * Looked through from the highest issue number down, which no edit can disturb, and the most
+   * recently updated are kept. A defect raised as a sub-task of a story is not of this type's
+   * standing: it stays a task of that story, where it is today.
+   */
+  async listDefects(query: DefectQuery): Promise<DefectList> {
+    const setting = this.#config.defects;
+    if (!setting) return { defects: [], problems: [] };
+    const { projectKey } = this.#config;
+    // Released defects and ignored statuses are left out by Jira itself, as for slices.
+    const excluded = [
+      ...Object.entries(this.#config.statusMap)
+        .filter(([, stage]) => stage === 'released')
+        .map(([name]) => name),
+      ...this.#config.ignoreStatuses,
+    ].map(jqlString);
+    const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(setting.issueType)}`];
+    if (excluded.length > 0) clauses.push(`status NOT IN (${excluded.join(', ')})`);
+    const fields = ['summary', 'status', 'issuetype', 'priority', 'updated', 'parent', 'issuelinks'];
+    if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
+    if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
+
+    const found: Issue[] = [];
+    const seen = new Set<string>();
+    const hidden = new Counter();
+    let looked = 0;
+    let beyond = false;
+    try {
+      await this.#search(
+        `${clauses.join(' AND ')} ORDER BY key DESC`,
+        fields,
+        // One past the limit, and that one only counted: it is how "exactly the limit" is told from "more".
+        MAX_DEFECT_SCAN + 1,
+        (issue) => {
+          if (looked >= MAX_DEFECT_SCAN) {
+            beyond = true;
+            return false;
+          }
+          looked += 1;
+          if (seen.has(issue.key)) return true;
+          seen.add(issue.key);
+          // Checked again here, so that an answer looser than the question cannot list a ticket
+          // that is not a defect of this project, is ignored, or has been released.
+          if (this.#ownKey(issue.key) !== issue.key || !same(typeName(issue), setting.issueType)) return true;
+          if (record(issue.fields.issuetype)?.subtask === true) return true;
+          if (this.#isIgnored(issue)) return true;
+          const team = this.#team(issue);
+          if (query.owningTeam !== undefined && team !== null && team !== query.owningTeam) return true;
+          const stage = this.#stage(issue);
+          if (stage === 'released') return true;
+          // In a status that is not mapped it has no stage to stand at: hidden, and counted.
+          if (!stage) hidden.add(statusName(issue));
+          else found.push(issue);
+          return true;
+        },
+      );
+    } catch (error) {
+      throw blamingDefects(error);
+    }
+
+    const kept = mostRecent(found, updatedMs, (issue) => issue.key, MAX_DEFECTS);
+    const defects = kept.flatMap((issue) => this.#toDefect(issue) ?? []);
+    defects.sort((a, b) => compareKeys(a.key, b.key));
+    const problems: TrackerProblem[] = [...hidden].map(([status, count]) =>
+      unmapped(count, 'defect', status),
+    );
+    if (found.length > MAX_DEFECTS) {
+      problems.push({
+        code: 'too_many_defects',
+        message: `Only the ${MAX_DEFECTS} most recently updated defects are shown: Jira has more that are not released.`,
+      });
+    }
+    if (beyond) {
+      problems.push({
+        code: 'too_many_defects',
+        message: `Only the ${MAX_DEFECT_SCAN} defects with the highest issue numbers were looked through: Jira has more that are not released, and those are not shown.`,
+      });
+    }
+    return { defects, problems };
+  }
+
+  #toDefect(issue: Issue): Defect | null {
+    const stage = this.#stage(issue);
+    if (!stage) return null;
+    // The name as Jira shows it, on one line. A priority that cannot be read is no priority.
+    const priority = oneLine(text(record(issue.fields.priority)?.name), MAX_PRIORITY_NAME) || null;
+    return {
+      key: issue.key,
+      title: text(issue.fields.summary),
+      stage,
+      url: this.#browseUrl(issue.key),
+      priority,
+      urgent: priority !== null && this.#urgent.has(priority.toLowerCase()),
+      owningTeam: this.#team(issue),
+      updatedAt: utc(issue.fields.updated),
+      blockers: this.#blockers(issue),
+      featureKey: this.#featureKey(issue),
+    };
   }
 
   async getSlice(key: string): Promise<Slice | null> {
@@ -1422,12 +1541,15 @@ function releasedDays(query: SliceQuery): number | null {
   return days === null ? null : Math.min(days, MAX_RELEASED_DAYS);
 }
 
-/** The most recently updated of them, up to the cap on released slices; the lowest keys among equals. */
-function mostRecent<T>(items: readonly T[], updated: (item: T) => number, key: (item: T) => string): T[] {
-  if (items.length <= MAX_RELEASED) return [...items];
-  return [...items]
-    .sort((a, b) => updated(b) - updated(a) || compareKeys(key(a), key(b)))
-    .slice(0, MAX_RELEASED);
+/** The most recently updated of them, up to `max` (the cap on released slices unless said); the lowest keys among equals. */
+function mostRecent<T>(
+  items: readonly T[],
+  updated: (item: T) => number,
+  key: (item: T) => string,
+  max = MAX_RELEASED,
+): T[] {
+  if (items.length <= max) return [...items];
+  return [...items].sort((a, b) => updated(b) - updated(a) || compareKeys(key(a), key(b))).slice(0, max);
 }
 
 const inDays = (days: number): string => (days === 1 ? 'day' : `${days} days`);
@@ -1519,6 +1641,23 @@ function blamingStatus(error: unknown): unknown {
   );
 }
 
+/**
+ * The same failure, saying where to look when Jira refused the query that lists defects (a 400):
+ * apart from the status names, the issue type is the one part of it the config names for defects.
+ */
+function blamingDefects(error: unknown): unknown {
+  if (!(error instanceof PortUnavailableError)) return error;
+  const cause = error.cause;
+  if (!(cause instanceof JiraAnswer) || cause.status !== 400) return error;
+  if (STATUS_REFUSED.test(cause.message)) return blamingStatus(error);
+  return new PortUnavailableError(
+    'tracker',
+    new Error(
+      `The issue type in tracker.defects.issueType, if the site has no type of that name, is the likely cause: ${cause.message}`,
+    ),
+  );
+}
+
 function blamingScope(error: unknown, setting: string, sprints: boolean): unknown {
   if (!(error instanceof PortUnavailableError)) return error;
   const cause = error.cause;
@@ -1601,7 +1740,7 @@ function utc(value: unknown): string | null {
   return Number.isNaN(time) ? null : new Date(time).toISOString();
 }
 
-function unmapped(count: number, what: 'slice' | 'task', status: string): TrackerProblem {
+function unmapped(count: number, what: 'slice' | 'task' | 'defect', status: string): TrackerProblem {
   const subject = count === 1 ? `1 ${what} is` : `${count} ${what}s are`;
   const named = status ? `the Jira status "${status}" is` : 'its Jira status is missing and so';
   return {

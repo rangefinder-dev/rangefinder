@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_PRIORITY_NAME } from './defect.js';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema } from './plan.js';
 import { RankSchema } from './rank.js';
 import { FeatureSchema, LinkUrlSchema, SliceSchema, TaskSchema } from './slice.js';
@@ -45,6 +46,8 @@ export const TrackerProblemSchema = z.object({
    * list narrowed to a board's sprints: no sprint to go by, or sprints left out that might belong.
    * `sprint_scope_cut` is about the same list when the board has more sprints than are read. `rank_unavailable` hides
    * nothing: the tracker's order of priority could not be read, so the slices carry no rank.
+   * `too_many_defects` is about the defects on the Team board only: some were left out. So is
+   * `defects_unavailable`: they could not be read, and the board is shown without them.
    */
   code: z.enum([
     'unmapped_status',
@@ -57,6 +60,8 @@ export const TrackerProblemSchema = z.object({
     'rank_unavailable',
     'sprint_scope',
     'sprint_scope_cut',
+    'too_many_defects',
+    'defects_unavailable',
   ]),
   message: z.string().min(1),
   /**
@@ -65,7 +70,7 @@ export const TrackerProblemSchema = z.object({
    */
   status: z.string().max(300).optional(),
   count: z.number().int().min(0).optional(),
-  of: z.enum(['slice', 'task']).optional(),
+  of: z.enum(['slice', 'task', 'defect']).optional(),
   /**
    * For `unmapped_status` of tasks: the slices that had a task hidden. Left out when the tracker
    * cannot say or there are too many to name, which must be read as "any slice".
@@ -223,10 +228,42 @@ export const BoardCardSchema = z.object({
 });
 export type BoardCard = z.infer<typeof BoardCardSchema>;
 
+/** The most defects one board answer lists; the rest are counted, and the answer says so. */
+export const MAX_BOARD_DEFECTS = 200;
+
+/** A defect as a card on the Team board, in the column of its own stage. */
+export const BoardDefectSchema = z.object({
+  key: z.string().min(1),
+  /** As the tracker gave it: untrusted text. */
+  title: z.string(),
+  stage: StageSchema,
+  /** The defect's ticket in the tracker. Null when there is nowhere to open it. */
+  url: LinkUrlSchema.nullable(),
+  /** The tracker's name for the priority. Null when it gives none. */
+  priority: z.string().min(1).max(MAX_PRIORITY_NAME).nullable(),
+  /** Fix first: it goes in the first row of the board. */
+  urgent: z.boolean(),
+  /** Null when no team owns it: it needs routing, and is shown to every team until it has one. */
+  owningTeam: z.string().min(1).nullable(),
+  featureKey: z.string().min(1).nullable(),
+  /** The defect's own blockers, the first few of them. */
+  blockers: z.array(BoardBlockerSchema).max(MAX_CARD_BLOCKERS),
+  /** Every blocker the defect has, listed or not. */
+  blockerCount: z.number().int().min(0),
+  /** As a slice's: whole days since the last recorded change, when that is the threshold or more. */
+  staleDays: z.number().int().min(0).nullable(),
+});
+export type BoardDefect = z.infer<typeof BoardDefectSchema>;
+
 export const BoardColumnSchema = z.object({
   stage: StageSchema,
-  /** How many tasks or slices (by `countBy`) are at this stage: what a limit is held against. */
+  /**
+   * What a limit is held against: how many tasks or slices (by `countBy`) are at this stage, and
+   * every defect at it, each counted once.
+   */
   count: z.number().int().min(0),
+  /** How many of `count` are defects. Zero from a server that reads none. */
+  defects: z.number().int().min(0).default(0),
   /** Null when the column has no limit. */
   limit: z.number().int().min(1).nullable(),
   /** An unlimited column is always 'under'. */
@@ -244,6 +281,11 @@ export const BoardColumnsResponseSchema = z.object({
   columns: z.array(BoardColumnSchema),
   /** By stage, left to right, then by key. */
   cards: z.array(BoardCardSchema),
+  /**
+   * The defects on the Team board: urgent first, then the most recently updated, then by key. None
+   * past ready for release, and none from a tracker that reads no defects.
+   */
+  defects: z.array(BoardDefectSchema).max(MAX_BOARD_DEFECTS).default([]),
   problems: z.array(TrackerProblemSchema),
 });
 export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;
