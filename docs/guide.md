@@ -52,7 +52,7 @@ The **Theme** menu beside it switches the app between light and dark. "System", 
 The row of controls above the list is yours alone: what you choose is remembered in your browser and changes nothing for anyone else.
 
 - **Group by** Feature (the default), Stage or None. Each group is a section you can close and open by its heading, which gives the group's name and how many slices are in it; **Expand all** and **Collapse all** do the lot. Inside a group the slices run in stage order, then by key. Which groups you closed is remembered.
-- **Hide stale** leaves out slices in backlog or ready that have not been updated in the number of days you give (30 unless you change it; 1 to 365). A slice in build or later is never hidden, and neither is one whose last update is unknown. The page says how many are hidden ("12 stale slices hidden") and **Show them** brings them back.
+- **Hide stale** leaves out slices that have not started (backlog, proposed, being sliced, committed or ready) and have not been updated in the number of days you give (30 unless you change it; 1 to 365). A slice in build or later is never hidden, and neither is one whose last update is unknown. The page says how many are hidden ("12 stale slices hidden") and **Show them** brings them back.
 - **Filter** keeps the slices whose key, title or feature title contains what you type, whatever the letter case.
 
 A slice whose page says "Shown as one slice by Rangefinder from 2 stories" is held in the tracker as one story per platform; Rangefinder shows those stories as its tasks and changes nothing in the tracker: see "Stories that are really tasks" in [jira.md](jira.md).

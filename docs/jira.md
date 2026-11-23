@@ -15,27 +15,28 @@ For what the Jira project itself needs (statuses, fields, sprints), written for 
 
 Copy `config/example.jira.yaml` and change it. It lives outside this repository, with your other settings.
 
-| Setting                                           | Meaning                                                                                                                                 |
-| :------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------- |
-| `tracker.baseUrl`                                 | The site address. Must be https, with no path.                                                                                          |
-| `tracker.projectKey`                              | The project to read.                                                                                                                    |
-| `tracker.auth.emailEnv`, `tracker.auth.tokenEnv`  | The **names** of the environment variables holding the account's email and API token. The values never go in the file.                  |
-| `tracker.issueTypes`                              | Which issue types are a feature, a slice and a task. Default: Epic, Story, Sub-task.                                                    |
-| `tracker.statusMap`                               | Each Jira status name and the stage it means. Letter case is ignored.                                                                   |
-| `tracker.ignoreStatuses`                          | Statuses whose tickets are left out altogether, such as a bin. Optional. See "Statuses that are not stages".                            |
-| `tracker.blockedStatuses`, `tracker.blockedStage` | Statuses that mean "blocked", and the stage their tickets are shown in (default `in-build`). Optional. Same section.                    |
-| `tracker.owningTeamField`                         | The field id of the team field, such as `customfield_10001`. Leave it out for no team filter.                                           |
-| `tracker.blockedByLinkName`                       | The name of the link that means "blocked", as shown on the blocked issue. Default `is blocked by`. See "Blockers".                      |
-| `tracker.flaggedField`                            | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                                      |
-| `tracker.rankField`                               | The field id of Jira Software's rank field, such as `customfield_10019`. Leave it out and it is looked for. See "Rank".                 |
-| `tracker.repoLabelPrefix`                         | A task's repo is read from a label such as `repo:org/name`.                                                                             |
-| `tracker.maxSlices`                               | The most slices in flight listed. Default 500. Recently released slices have a cap of their own: see "Recently released slices".        |
-| `tracker.scope`                                   | Which slices are listed at all: a JQL clause, a label, a list of features, a board's sprints. Optional. See "Which tickets are listed". |
-| `tracker.platformStories`                         | For a project with one story per platform for the same work: shows them as one slice. Optional. See "Stories that are really tasks".    |
-| `tracker.writes.enabled`                          | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                                            |
-| `defaultTeam` (top level)                         | The team shown until a person chooses another. Exact match against the team field.                                                      |
+| Setting                                           | Meaning                                                                                                                                                          |
+| :------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tracker.baseUrl`                                 | The site address. Must be https, with no path.                                                                                                                   |
+| `tracker.projectKey`                              | The project to read.                                                                                                                                             |
+| `tracker.auth.emailEnv`, `tracker.auth.tokenEnv`  | The **names** of the environment variables holding the account's email and API token. The values never go in the file.                                           |
+| `tracker.issueTypes`                              | Which issue types are a feature, a slice and a task. Default: Epic, Story, Sub-task.                                                                             |
+| `tracker.statusMap`                               | Each Jira status name and the stage it means. Letter case is ignored.                                                                                            |
+| `tracker.ignoreStatuses`                          | Statuses whose tickets are left out altogether, such as a bin. Optional. See "Statuses that are not stages".                                                     |
+| `tracker.blockedStatuses`, `tracker.blockedStage` | Statuses that mean "blocked", and the stage their tickets are shown in (default `in-build`). Optional. Same section.                                             |
+| `tracker.stageLabels`                             | A label that says an upstream stage (proposed, being sliced, committed, closed) where the workflow has no status for it. Optional. See "Stages said by a label". |
+| `tracker.owningTeamField`                         | The field id of the team field, such as `customfield_10001`. Leave it out for no team filter.                                                                    |
+| `tracker.blockedByLinkName`                       | The name of the link that means "blocked", as shown on the blocked issue. Default `is blocked by`. See "Blockers".                                               |
+| `tracker.flaggedField`                            | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                                                               |
+| `tracker.rankField`                               | The field id of Jira Software's rank field, such as `customfield_10019`. Leave it out and it is looked for. See "Rank".                                          |
+| `tracker.repoLabelPrefix`                         | A task's repo is read from a label such as `repo:org/name`.                                                                                                      |
+| `tracker.maxSlices`                               | The most slices in flight listed. Default 500. Recently released slices have a cap of their own: see "Recently released slices".                                 |
+| `tracker.scope`                                   | Which slices are listed at all: a JQL clause, a label, a list of features, a board's sprints. Optional. See "Which tickets are listed".                          |
+| `tracker.platformStories`                         | For a project with one story per platform for the same work: shows them as one slice. Optional. See "Stories that are really tasks".                             |
+| `tracker.writes.enabled`                          | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                                                                     |
+| `defaultTeam` (top level)                         | The team shown until a person chooses another. Exact match against the team field.                                                                               |
 
-The stages are the book's: `backlog`, `ready`, `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `in-release-testing`, `released`. Map "ready for release" to `ready-for-release`, not to `released`: it is done for the team, and the wait for a release should not count against them. `in-release-testing` is for a status that means the release owner is testing the slice for release (a "Release Testing", "UAT" or "Staging" column): the slice is still done for the team, it is never called stuck or stale there, and the column has no limit. A workflow with no such status simply maps nothing to it.
+The stages are the book's: `backlog`, `proposed`, `being-sliced`, `committed`, `ready`, `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `in-release-testing`, `released`, `closed`. `proposed`, `being-sliced`, `committed` and `closed` are the upstream board's own and are optional: a status is mapped to one like any other stage, and a workflow with no such status maps nothing to it, or says it with a label (see "Stages said by a label"). `backlog` means "not ready, and Jira says no more than that". Work at any stage before `ready` has not started: it is never called stuck or stale and no limit counts it. `closed` is released work that has since been reviewed: wherever this page says "released", closed work is treated the same way. Map "ready for release" to `ready-for-release`, not to `released`: it is done for the team, and the wait for a release should not count against them. `in-release-testing` is for a status that means the release owner is testing the slice for release (a "Release Testing", "UAT" or "Staging" column): the slice is still done for the team, it is never called stuck or stale there, and the column has no limit. A workflow with no such status simply maps nothing to it.
 
 ## Statuses that are not stages
 
@@ -52,11 +53,48 @@ tracker:
 ```
 
 - **`tracker.ignoreStatuses`** is for a bin: "Bin", "Won't do", "Duplicate". Slices and tasks in one of these statuses are not listed, not counted and not reported as unmapped. They are excluded in the query itself (`status NOT IN (...)`, next to the released statuses), so a bin with thousands of tickets costs nothing. One slice opened by its key while in an ignored status shows as not found, exactly as one in an unmapped status does: the config says the status is no stage, so there is no stage to show it in. Its tasks are still listed if asked for by that key, less any that are themselves in an ignored status.
-- **`tracker.blockedStatuses`** is for a "Blocked" or "On hold" column. A slice or task in one is shown with the blocker `In the "<status>" status`, listed first, alongside any blocking links and the flag (see "Blockers"). **Jira does not say where a ticket was when it was moved to a blocked status, so Rangefinder cannot know its real stage.** Every such ticket is shown in the one stage named by `tracker.blockedStage`, `in-build` unless you say otherwise. If your team blocks work mostly in testing, say `in-testing`; whichever you choose, some blocked tickets will stand in a column they were never in. `blockedStage` may be any stage but `released`.
+- **`tracker.blockedStatuses`** is for a "Blocked" or "On hold" column. A slice or task in one is shown with the blocker `In the "<status>" status`, listed first, alongside any blocking links and the flag (see "Blockers"). **Jira does not say where a ticket was when it was moved to a blocked status, so Rangefinder cannot know its real stage.** Every such ticket is shown in the one stage named by `tracker.blockedStage`, `in-build` unless you say otherwise. If your team blocks work mostly in testing, say `in-testing`; whichever you choose, some blocked tickets will stand in a column they were never in. `blockedStage` may be any stage but `released` and `closed`.
 
 Names are compared ignoring letter case, as in `statusMap`. Up to 100 names in each list. A status may be in only one of `statusMap`, `ignoreStatuses` and `blockedStatuses`: the config is refused at start-up, naming both settings, if one is in two.
 
 List only statuses your site has. Jira may reject a query that names a status it does not know, and then nothing can be listed (`Jira answered 400`, with Jira's explanation).
+
+## Stages said by a label
+
+The book's upstream board has four stages most Jira workflows have no status for: proposed, being sliced, committed and closed. The state lives in Jira, never in Rangefinder, and the best place for it is a status (see "The upstream board's stages" in [jira-setup.md](jira-setup.md)). Where the workflow cannot be changed, a label can say it instead:
+
+```yaml
+tracker:
+  statusMap:
+    Backlog: backlog
+    To Do: ready
+    Released: released
+  stageLabels:
+    proposed: rf-proposed
+    being-sliced: rf-slicing
+    committed: rf-committed
+    closed: rf-closed
+```
+
+Each of the four is optional; any other name is refused, so a label can never say "ready" or "in build". A label name is one Jira label: 1 to 255 characters with no spaces, and one label cannot be given for two stages. Labels are compared ignoring letter case.
+
+**A label refines the stage the status gives. It does two things and no others:**
+
+- **Before ready.** A ticket whose status maps to `backlog`, `proposed`, `being-sliced` or `committed` takes the furthest-along of those stages named by its status or by its labels. With the config above, a story in "Backlog" carrying `rf-committed` is committed; carrying both `rf-proposed` and `rf-slicing` it is being sliced; carrying neither it stays backlog.
+- **Released to closed.** A ticket whose status maps to `released` and that carries the `closed` label is closed.
+
+**What a label cannot do:**
+
+- It never moves a ticket that is at `ready` or beyond. A story in "In Dev" that still carries `rf-committed` is in build: nobody has to remove the label when work starts. The one exception is released to closed.
+- It never moves anything backwards. A story in a status mapped to `committed` that carries `rf-proposed` is committed.
+- The `closed` label does nothing on a ticket that is not in a released status.
+- It applies to slices only (and, with `tracker.platformStories`, to each platform's story before the stories are put together, so the slice stands at the least advanced of them). A task's stage is its status and nothing else.
+
+Jira is asked for nothing more because of this setting. A slice's labels are already read with it, so no query, order or cut changes; the one difference is that with `tracker.platformStories` the reading of the stories asks for the `labels` field too, since that reading is where a story's stage is decided. A label name is never put into a query: it is compared with what Jira returned.
+
+A closed slice is not work in flight. It is listed where released work is listed (see "Recently released slices"), for as long as Jira says it was updated within the window; adding the label is itself an update, so a slice closed today is in the Closed column today.
+
+`rangefinder check` counts a stage a label can say as reached, and lists the optional stages that neither a status nor a label says.
 
 ## Which tickets are listed
 
@@ -129,10 +167,10 @@ tracker:
 
 ## Recently released slices
 
-Every list in the app but the upstream and release boards' is of work in flight: every slice not yet released. The adapter can also list the slices released within `board.releasedWithinDays` days (default 14, from 1 to 90; see [board.md](board.md)), for those two boards, which show them in a Released column. A view that does not ask for them costs Jira exactly the requests it always did. `rangefinder check` does ask, once, with the configured days, and says "Read N slices released in the last N days", so the query below is tried before any board depends on it.
+Every list in the app but the upstream and release boards' is of work in flight: every slice not yet released (closed work is released work, here and below: a status mapped to `closed`, or the closed label of "Stages said by a label"). The adapter can also list the slices released within `board.releasedWithinDays` days (default 14, from 1 to 90; see [board.md](board.md)), for those two boards, which show them in a Released column. A view that does not ask for them costs Jira exactly the requests it always did. `rangefinder check` does ask, once, with the configured days, and says "Read N slices released in the last N days", so the query below is tried before any board depends on it.
 
 - **"Released within N days" means "in a released status, and updated within N days".** Jira does not record when a ticket was released in any way that can be read reliably across sites, so the time Jira last updated the ticket stands in for the release date. Usually the last thing that happens to a ticket is the move to its released status, and the two agree. But any edit counts: a comment or a label on a ticket released months ago brings it back onto those boards for N days. A released ticket with no update time is not listed.
-- **They are read with a query of their own:** the project, the slice issue type, the statuses mapped to `released`, `updated >= "-Nd"`, and then `tracker.scope` exactly as for the list of work in flight. With no status mapped to `released`, nothing is asked.
+- **They are read with a query of their own:** the project, the slice issue type, the statuses mapped to `released` or to `closed`, `updated >= "-Nd"`, and then `tracker.scope` exactly as for the list of work in flight. With no status mapped to either, nothing is asked. The list of work in flight leaves the same statuses out.
 - **Jira's clock decides the window, and a day is allowed for it differing from this host's.** Jira answers `updated >= "-Nd"` by its own clock. The adapter checks each ticket's update time again by the clock of the machine Rangefinder runs on, so that an answer looser than the question cannot list old work, and in that check it allows one day more than N. A ticket Jira counts inside the window is therefore not dropped at the edge because the two clocks disagree by some hours; the price is that a ticket up to a day outside the window would be listed if Jira ever sent one. With `tracker.platformStories` there is no such query (see below): the window is then measured by this host's clock alone, with no allowance.
 - **If that query fails, the work in flight is still listed.** The list then holds the slices in flight and a problem, shown like any other reason a view is incomplete: "Recently released slices are not shown: the query for released slices failed (cause). Work in flight was read and is shown." When Jira refuses the query (a 400) it says "Jira refused the query for released slices" with Jira's own words. It does not point at `tracker.scope.jql` or the status names: the list of work in flight has just been read with the same ones. `check` reports it as a problem with the cause. If the list of work in flight itself fails, the whole list fails, as it always did.
 - **They have a cap of their own, 100,** and never use up `tracker.maxSlices`. When more were released in the window, the 100 most recently updated are kept and the view says so: "Only the 100 most recently updated released slices are shown". At most 1,000 released tickets are looked through for one list (ten requests, and an eleventh for a single ticket to learn whether there are more); for a team with few slices among many that can cut the list too, and it says so: "Only the 1000 released tickets with the highest issue numbers were looked through". Exactly 1,000 with nothing beyond them is not a cut and is not reported as one. When both happen, both are said. A narrower `tracker.scope`, or fewer days, is the cure.

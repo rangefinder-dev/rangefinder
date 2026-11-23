@@ -10,7 +10,7 @@ Three rules hold everywhere:
 
 Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`.
 
-The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder starts: each sample slice was last updated as long before then as it was written to be. So the demo shows the same stale slices, and one released slice inside the default `board.releasedWithinDays` and one outside it, whatever the real date is. Left running for days, it ages like any tracker nobody touches; start it again for the sample as written. The sample pull requests keep the dates they were written with.
+The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder starts: each sample slice was last updated as long before then as it was written to be. So the demo shows the same stale slices, and one released slice and one closed slice inside the default `board.releasedWithinDays` and one released slice outside it, whatever the real date is. Left running for days, it ages like any tracker nobody touches; start it again for the sample as written. The sample pull requests keep the dates they were written with.
 
 ## Top level
 
@@ -119,7 +119,18 @@ Run a harness read-only and sandboxed; the presets do. A model API whose key is 
 
 ## `board`, `notifier` and `schedule`
 
-See [board.md](board.md).
+See [board.md](board.md). Among the `board` settings:
+
+| Setting                    | Meaning                                                                                                                                                                                                                                  |
+| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `board.upstreamLimit`      | The book's limit on the Upstream board's In delivery column: the most slices that may be in delivery at once. A whole number from 1 to 1000, or `null` (the default) for no limit. With it the heading says "5 of 4 slices, over limit". |
+| `board.releasedWithinDays` | How long a released or closed slice stays on the Upstream and Release boards: 1 to 90 days, default 14.                                                                                                                                  |
+| `board.limits`             | The Team board's work-in-progress limits, by column.                                                                                                                                                                                     |
+
+```yaml
+board:
+  upstreamLimit: 4
+```
 
 ## `audit`
 
