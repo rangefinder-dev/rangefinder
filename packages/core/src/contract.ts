@@ -250,13 +250,19 @@ export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;
 export const UpstreamCardSchema = BoardCardSchema.omit({ tasks: true, tasksMore: true });
 export type UpstreamCard = z.infer<typeof UpstreamCardSchema>;
 
+/**
+ * The most cards one upstream answer carries: as many slices in flight as a tracker may be set to
+ * list (5,000) and the hundred released that it lists beside them. The server cuts to this and says so.
+ */
+export const MAX_UPSTREAM_CARDS = 5100;
+
 export const UpstreamResponseSchema = z.object({
   asOf: z.iso.datetime(),
   staleAfterDays: z.number().int().min(1),
   /** How far back the released slices go: the setting `board.releasedWithinDays`. */
   releasedWithinDays: z.number().int().min(1).max(90),
   /** By stage, left to right, then by key. The tracker's rank is not read, so this is not an order of priority. */
-  cards: z.array(UpstreamCardSchema),
+  cards: z.array(UpstreamCardSchema).max(MAX_UPSTREAM_CARDS),
   problems: z.array(TrackerProblemSchema),
 });
 export type UpstreamResponse = z.infer<typeof UpstreamResponseSchema>;
@@ -292,6 +298,12 @@ export const ReleaseTaskSchema = z.object({
 /** The most released slices the release board lists, most recently updated first; the rest are counted. */
 export const MAX_RELEASED_LISTED = 100;
 
+/**
+ * The most slices one release answer carries, the released among them: as many slices in flight as
+ * a tracker may be set to list (5,000) and the released that are listed. The server cuts to this and says so.
+ */
+export const MAX_RELEASE_SLICES = 5000 + MAX_RELEASED_LISTED;
+
 export const ReleaseSliceSchema = z.object({
   key: z.string().min(1),
   title: z.string(),
@@ -324,7 +336,7 @@ export const ReleaseResponseSchema = z.object({
    * In release testing, then ready for release, each by key: nearest to release first, the order
    * plans are read in. Then the released, most recently updated first.
    */
-  slices: z.array(ReleaseSliceSchema),
+  slices: z.array(ReleaseSliceSchema).max(MAX_RELEASE_SLICES),
   released: z.object({
     /** `board.releasedWithinDays`: how far back a released slice is still listed. */
     withinDays: z.number().int().min(1).max(90),

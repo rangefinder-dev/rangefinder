@@ -5,6 +5,7 @@ import {
   type Blocker,
   BoardColumnsResponseSchema,
   MAX_BOARD_TASKS,
+  MAX_RELEASE_SLICES,
   makeExample,
   ReleaseResponseSchema,
   type Slice,
@@ -749,4 +750,27 @@ test('the whole answer lists at most two thousand tasks: slices nearest to done 
 test('an answer within the bound says nothing about tasks left out', async () => {
   const body = await setup().columns();
   expect(body.problems.filter((p) => p.code === 'too_many_tasks')).toEqual([]);
+});
+
+test('the release board carries no more slices than the contract allows, and says what was cut', async () => {
+  const data = seed();
+  data.tasks = [];
+  data.slices = [
+    ...Array.from({ length: MAX_RELEASE_SLICES }, (_, i) => slice(`W-${i + 1}`, 'ready-for-release')),
+    slice('T-1', 'in-release-testing'),
+    slice('R-1', 'released'),
+  ];
+  const body = await setup({ seed: data, plan: false }).release();
+  expect(body.slices).toHaveLength(MAX_RELEASE_SLICES);
+  // Nearest to release first, and what went out is kept: the ready for release give way, from the end.
+  expect(body.slices[0]?.key).toBe('T-1');
+  expect(body.slices.at(-1)?.key).toBe('R-1');
+  expect(body.slices.some((s) => s.key === `W-${MAX_RELEASE_SLICES}`)).toBe(false);
+  expect(body.problems).toContainEqual({
+    code: 'too_many_slices',
+    message:
+      'Only 5,100 slices are listed on the release board, those nearest to release first: 2 more that are ready for release or in release testing are not shown.',
+  });
+  const slices = Array.from({ length: MAX_RELEASE_SLICES + 1 }, () => body.slices[0]);
+  expect(ReleaseResponseSchema.safeParse({ ...body, slices }).success).toBe(false);
 });

@@ -48,7 +48,7 @@ The summary above is a reading for the stand-up. These are the boards themselves
 
 ### Team board (`/board`)
 
-The book has three boards, each answering one question. This is the **Team board**: what are we working on now, and what is stuck? The other two are the **Upstream board** (what have we committed to, and in what order: a row for each feature from backlog to released, which the Features view will become) and the **Release board** (what is in the next release, and is it ready: ready for release, in release testing and released, which the Release view will become).
+The book has three boards, each answering one question. This is the **Team board**: what are we working on now, and what is stuck? The other two are the **Upstream board** (what have we committed to, and in what order: a row for each feature from backlog to released) and the **Release board** (what is in the next release, and is it ready: ready for release, in release testing and released). Both are described below.
 
 Its columns are ready, in build, in review, handover, in testing and ready for release. "Show backlog", off unless asked for and remembered, adds backlog on the left. A slice that is past ready for release is not on this board at all: from there it is the release owner's concern, and belongs to the other two boards. The board decides this by naming its own stages, so a stage added to the workflow later stays off it.
 
@@ -102,16 +102,17 @@ One row per feature, in key order, with slices that have no feature last. The sl
 | In release testing    | with the release owner                                                                |
 | Released, last N days | slices released within `board.releasedWithinDays`                                     |
 
-- **Filter** narrows the chips by key, title or feature and says how many match; a row with nothing matching is left out. It never narrows the counts in the headings. It is remembered in the browser.
+- **Filter** narrows the chips by key, title or feature and says how many match, as in "Showing 3 of 9 slices"; a row with nothing matching is left out. It works on what is on the page: a slice in a hidden column is neither matched nor counted, so the count and "Nothing matches the filter" are about the columns shown. It never narrows the counts in the headings, and a feature's row keeps the summary of the whole feature and adds how many of its slices match, as in "2 of 7 slices match the filter" (or "2 of the 5 slices in the columns shown match the filter" when a column is hidden). It is remembered in the browser.
 - **A column's heading** counts the slices in it across every feature. The Released heading says the window, as in "Released, last 14 days".
 - **A feature's row** opens with its title, its shape in words, left to right, as in "6 slices: 2 in backlog, 1 in delivery, 3 released", then how many are blocked when any are, and "open in tracker" when the tracker gave the feature an address. A feature whose every slice has been released keeps its row for as long as one of them is inside the window.
-- **A chip** is a slice: its key and title, linking to its page. It says "blocked" when the slice or one of its tasks has an open blocker, and "not updated in N days" by the same rule as the team board.
-- **Rows fold.** Each feature's name is a button that folds its row down to the one line that says what it holds; "Collapse all" and "Expand all" do every row at once.
+- **A chip** is a slice: its key and title, linking to its page. It says "blocked" when the slice or one of its tasks has an open blocker, and "not updated in N days" by the same rule as the team board. A title is shown on two lines at most; when it is cut, the whole of it is the chip's tooltip.
+- **A very long cell** shows its first 20 chips and a "Show N more" button for the rest. The button stays, as "Show first 20 only", to put them away again. Which cells are opened this way is not remembered.
+- **Rows fold.** Each feature's name is a button that folds its row down to the one line that says what it holds; "Collapse all" and "Expand all" do every row at once, however many there are and whether or not a filter is hiding some of them.
 - **Backlog and Released can be hidden** with "Show backlog" and "Show released". Both show unless switched off. Hiding a column takes its chips off the page and nothing out of the counts: a row still says "2 in backlog".
-- **Headings stay in view:** on a wide screen the board scrolls inside itself, no taller than the window, and the column names with their counts stay at the top.
-- **On a phone** the rows stack: each feature is a section, with its slices listed under the name of each column it has something in.
+- **Headings stay in view:** on a wide screen the board scrolls inside itself, no taller than the window, and the column names with their counts stay at the top. A feature's name and summary stay in view too, just under them, for as long as any of its row is on screen.
+- **On a phone** the rows stack: each feature is a section, with its slices listed under the name of each column it has something in. There are no column headings there, so how many slices each column holds is a short list under the opening line.
 
-Which rows are folded and which columns are hidden is remembered in the browser, per person. The board follows the team chosen in the header, and says so when the tracker hid work or cut a list short (released slices have a cap of their own).
+Which rows are folded and which columns are hidden is remembered in the browser, per person. The board follows the team chosen in the header, and says so when the tracker hid work or cut a list short (released slices have a cap of their own: Jira lists at most 100 of them). One answer carries at most 5,100 slices; past that the board keeps those furthest along and says how many it left out.
 
 What "released within" means depends on the tracker: for Jira it is the ticket's last update, see "Recently released slices" in [jira.md](jira.md).
 
@@ -120,7 +121,6 @@ It is served by `GET /api/upstream` (with `?team=` as the other boards), which i
 **Not yet:**
 
 - **Order of commitment.** The book's upstream board is read top to bottom as the order things were committed to. The tracker's rank is not read today, so nothing here is in priority order: features are in key order, and so are the chips within a cell. The page says so.
-- **A text filter.** The Features page had none, and this one has none.
 
 ### Release (`/release`)
 
@@ -129,13 +129,13 @@ The book has three boards, each answering one question: upstream (what have we c
 Three columns of slices: **Ready for release**, **In release testing** and **Released**. Work that is handed over or in testing is not here; it is the team's, on the Board. When any is in testing the page says how many, as "coming next", with a link there.
 
 - **The opening line** says it in words: "3 slices ready for release across 2 repos; 1 is blocked. 1 slice in release testing. 2 slices released in the last 14 days." The repos and the blocked count are of the slices that are ready for release.
-- **Released** holds the slices released within `board.releasedWithinDays`, and its heading says the window: "Released, last 14 days". **"Released" is dated by the tracker's last update** to the ticket, not by a release date, which trackers rarely keep: a released ticket that someone comments on comes back into the window, and one released and never touched since drops out after it (for Jira, see "Recently released slices" in [jira.md](jira.md)). Each released card says the day of that last update. At most 100 are listed, the most recently updated first, and the page says how many more there were.
-- **A card** is a slice: its key (the link to its page), title and feature; what is blocked and by what; a thin bar for "n of m tasks done"; "open in tracker" when the tracker gave an address; and its tasks grouped by repo, each with its stage, so it is plain what would deploy from where.
+- **Released** holds the slices released within `board.releasedWithinDays`, and its heading says the window: "Released, last 14 days". **"Released" is dated by the tracker's last update** to the ticket, not by a release date, which trackers rarely keep: a released ticket that someone comments on comes back into the window, and one released and never touched since drops out after it (for Jira, see "Recently released slices" in [jira.md](jira.md)). Each released card says the day of that last update, in UTC and saying so ("last updated 20 Nov 2026 UTC"), so that people in different time zones read the same day. At most 100 are listed, the most recently updated first; when there were more, the column's heading says so ("100 of 130 slices") and a line above the board says how many are not listed. That line is about the Released column, and is not shown while the column is hidden.
+- **A card** is a slice: its key (the link to its page), title and feature; what is blocked and by what; a thin bar for "n of m tasks done" ("No tasks yet" for a slice with none, "No tasks recorded" once it is released); "open in tracker" when the tracker gave an address; and its tasks grouped by repo, each with its stage, so it is plain what would deploy from where.
 - **Plan detail.** When `modules.plan` is on and a plan is kept on the slice, the card also gives the plan's flag ("Dark behind claims.photo", with its description) and whether every task in the plan says it merges dark. That is what the plan says, not a check of the code or of the flag.
-- **Headings stay in view:** on a wide screen the board scrolls inside itself, no taller than the window, and the column names with their counts stay at the top.
+- **Headings stay in view:** on a wide screen the board scrolls inside itself, no taller than the window, and the column names with their counts stay at the top. With "Group by repo" a lane's name and summary stay in view too, just under them, for as long as any of the lane is on screen.
 - **Controls**, remembered in the browser, per person:
-  - a text filter over key, title and feature, which says how many slices match. It narrows the cards, never the counts in the headings.
-  - "Group by repo" (off to begin with) turns the board into one lane per repo across the columns, in name order with "No repo" last. A slice with tasks in two repos is in both lanes; in each it lists that repo's tasks and says where the others are ("Also in insurer/ios-app"). A slice with no tasks is under "No repo". Each lane has a one-line count of what it holds, and folds on its own or all at once with "Collapse all" and "Expand all".
+  - a text filter over key, title and feature, which says how many slices match. It narrows the cards, never the counts in the headings. A column or board with nothing left says "Nothing matches the filter".
+  - "Group by repo" (off to begin with) turns the board into one lane per repo across the columns, in name order with "No repo" last. A slice with tasks in two repos is in both lanes; in each it lists that repo's tasks and says where the others are ("Also in insurer/ios-app"). A slice with no tasks is under "No repo". Each lane has a one-line count of all it holds, which under a filter adds how many match ("1 of 3 slices matches the filter"), and folds on its own or all at once with "Collapse all" and "Expand all", however many lanes there are and whether or not a filter is hiding some of them. A very long cell of a lane shows its first 20 cards and a "Show N more" button for the rest, which is not remembered.
   - "Show released" (on to begin with) hides the Released column when unticked. The opening line still counts what was released.
 
 On a phone the columns stack as sections, each of which can be folded away, and with "Group by repo" the repos are sub-headings inside each column.
@@ -146,7 +146,8 @@ Its limits:
 - A plan that cannot be read leaves that one slice without flag detail ("The plan could not be read"); it never fails the page.
 - A flag's description is cut at 300 characters.
 - With `modules.plan` off no plan is looked for and the page says nothing about flags.
-- Released slices are asked of the tracker with a cap of their own; when the tracker cuts its list, the page carries its message.
+- Released slices are asked of the tracker with a cap of their own; when the tracker cuts its list, the page carries its message (Jira lists at most 100), and this board lists at most 100 of them, the most recently updated first.
+- One answer carries at most 5,100 slices; past that the board keeps those nearest to release and says how many it left out.
 
 ## Settings
 

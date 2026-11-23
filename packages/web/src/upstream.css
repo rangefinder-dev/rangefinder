@@ -57,6 +57,7 @@
   min-width: 0;
 }
 
+.upstream-row-head h2,
 .upstream-row-head h3 {
   margin: 0 0 2px;
   font-size: 14px;
@@ -83,6 +84,11 @@
   font-size: 12px;
   color: var(--muted, #586172);
   overflow-wrap: anywhere;
+}
+
+/* Under a filter: how many of the feature's slices are showing, beside the summary of all of them. */
+.upstream-matching {
+  color: var(--text, #161a22);
 }
 
 /* The cells take the row's columns as their own, so they sit under the shared headings. */
@@ -184,6 +190,28 @@
     z-index: 2;
     background: var(--bg, #f5f6f8);
   }
+
+  /*
+   * A feature with many slices is taller than the window: its name and summary follow down the row,
+   * just under the column headings, for as long as any of the row is in view. The page measures the
+   * headings, which wrap; the number here is their height on one line, until it has.
+   */
+  .upstream-row-head {
+    position: sticky;
+    top: calc(var(--heads-height, 49px) + 8px);
+  }
+}
+
+/* A phone has no column headings, so what each column holds is a short list under the opening line. */
+.upstream-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 0 0 var(--gap, 8px);
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted, #586172);
 }
 
 /* A phone: each feature is a section, its slices listed under the name of each column. */

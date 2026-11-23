@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { InMemoryTracker, InMemoryTrackerWriter, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
 import {
+  MAX_UPSTREAM_CARDS,
   makeExample,
   type Slice,
   type Stage,
@@ -66,13 +67,27 @@ const seed = (): TrackerSeed => ({
   ],
 });
 
-function setup(options: { boardSummary?: boolean; board?: Record<string, unknown> } = {}) {
+function setup(
+  options: { boardSummary?: boolean; board?: Record<string, unknown>; seed?: TrackerSeed } = {},
+) {
   const composed = compose(loadConfig(DEMO));
-  const tracker = new InMemoryTracker(seed(), { now: () => Date.parse(NOW) });
+  const real = new InMemoryTracker(options.seed ?? seed(), { now: () => Date.parse(NOW) });
+  /** Every call made of the tracker, by method name: a board must cost the same however many slices there are. */
+  const calls: string[] = [];
+  const tracker = new Proxy(real, {
+    get(target, name) {
+      const value = Reflect.get(target, name, target) as unknown;
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]) => {
+        calls.push(String(name));
+        return (value as (...given: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
   const deps: Deps = {
     ...composed,
     tracker,
-    trackerWriter: new InMemoryTrackerWriter(tracker),
+    trackerWriter: new InMemoryTrackerWriter(real),
     clock: { now: () => new Date(NOW) },
     config: {
       ...composed.config,
@@ -87,7 +102,7 @@ function setup(options: { boardSummary?: boolean; board?: Record<string, unknown
     expect(res.status).toBe(200);
     return UpstreamResponseSchema.parse(await res.json());
   };
-  return { app, upstream };
+  return { app, upstream, calls };
 }
 
 test('lists the slices in flight and those released within the window, by stage then key', async () => {
@@ -150,4 +165,62 @@ test('leaves the column board as it was: no released slices there', async () => 
   const res = await setup().app.request('/api/board/columns');
   const body = (await res.json()) as { cards: { stage: string }[] };
   expect(body.cards.some((card) => card.stage === 'released')).toBe(false);
+});
+
+test('asks the tracker three things, and once for each feature, however many slices there are', async () => {
+  const { upstream, calls } = setup();
+  await upstream();
+  expect([...calls].sort()).toEqual(['getFeature', 'getFeature', 'listSlices', 'listTasksFor']);
+
+  const many = seed();
+  many.slices = Array.from({ length: 300 }, (_, i) => slice(`CLAIM-${i + 1}`, 'ready'));
+  many.tasks = [];
+  const large = setup({ seed: many });
+  expect((await large.upstream()).cards).toHaveLength(300);
+  expect([...large.calls].sort()).toEqual(['getFeature', 'listSlices', 'listTasksFor']);
+});
+
+test('carries no more cards than the contract allows, keeps those furthest along, and says what was cut', async () => {
+  const many = seed();
+  many.tasks = [];
+  many.slices = [
+    ...Array.from({ length: MAX_UPSTREAM_CARDS }, (_, i) => slice(`CLAIM-${i + 1}`, 'backlog')),
+    slice('CLAIM-9001', 'in-build'),
+    slice('CLAIM-9002', 'released', { updatedAt: '2026-11-21T00:00:00.000Z' }),
+  ];
+  const board = await setup({ seed: many }).upstream();
+  expect(board.cards).toHaveLength(MAX_UPSTREAM_CARDS);
+  expect(board.cards.slice(-2).map((card) => card.key)).toEqual(['CLAIM-9001', 'CLAIM-9002']);
+  // The backlog gives way, from its end.
+  expect(board.cards[0]?.key).toBe('CLAIM-1');
+  expect(board.cards.some((card) => card.key === `CLAIM-${MAX_UPSTREAM_CARDS}`)).toBe(false);
+  expect(board.problems).toContainEqual({
+    code: 'too_many_slices',
+    message:
+      'Only 5,100 slices are listed on the upstream board, those furthest along first: 2 more are not shown.',
+  });
+});
+
+test('the contract refuses an answer with more cards than the server sends', () => {
+  const one = {
+    key: 'A-1',
+    title: 'A',
+    stage: 'ready',
+    url: null,
+    featureKey: null,
+    feature: null,
+    progress: { total: 0, teamDone: 0 },
+    blockers: [],
+    blockerCount: 0,
+    staleDays: null,
+  };
+  const answer = (count: number) => ({
+    asOf: NOW,
+    staleAfterDays: 3,
+    releasedWithinDays: 14,
+    cards: Array.from({ length: count }, () => one),
+    problems: [],
+  });
+  expect(UpstreamResponseSchema.safeParse(answer(MAX_UPSTREAM_CARDS)).success).toBe(true);
+  expect(UpstreamResponseSchema.safeParse(answer(MAX_UPSTREAM_CARDS + 1)).success).toBe(false);
 });

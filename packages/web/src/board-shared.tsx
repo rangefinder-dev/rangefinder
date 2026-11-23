@@ -2,6 +2,7 @@ import type { BoardBlocker, Stage } from '@rangefinder-dev/core/model';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { ApiError } from './api';
 import { LoadError } from './load';
+import { useModules } from './modules';
 import { stageLabel } from './stage-label';
 import './boards.css';
 
@@ -10,8 +11,16 @@ export const compareKeys = (a: string, b: string): number => a.localeCompare(b, 
 
 export const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
-export function progressText({ total, teamDone }: { total: number; teamDone: number }): string {
-  return total === 0 ? 'No tasks yet' : `${teamDone} of ${plural(total, 'task')} done`;
+/**
+ * How far a slice's tasks are. `released` is for a slice that has gone out: if it has no tasks then
+ * none were recorded, and "yet" would promise some.
+ */
+export function progressText(
+  { total, teamDone }: { total: number; teamDone: number },
+  released = false,
+): string {
+  if (total === 0) return released ? 'No tasks recorded' : 'No tasks yet';
+  return `${teamDone} of ${plural(total, 'task')} done`;
 }
 
 /** A stage inside a sentence: "2 in build, 1 ready". */
@@ -37,10 +46,17 @@ export function blockedText(
 }
 
 /** The thin bar on a card. Its name is the words, so nothing is said by its length alone. */
-export function ProgressBar({ progress }: { progress: { total: number; teamDone: number } }) {
+export function ProgressBar({
+  progress,
+  released = false,
+}: {
+  progress: { total: number; teamDone: number };
+  /** The slice has gone out: see `progressText`. */
+  released?: boolean;
+}) {
   const share = progress.total === 0 ? 0 : Math.min(1, progress.teamDone / progress.total);
   return (
-    <div className="board-progress" role="img" aria-label={progressText(progress)}>
+    <div className="board-progress" role="img" aria-label={progressText(progress, released)}>
       <div className="board-progress-done" style={{ width: `${Math.round(share * 100)}%` }} />
     </div>
   );
@@ -48,7 +64,31 @@ export function ProgressBar({ progress }: { progress: { total: number; teamDone:
 
 /** A view of the board that could not be loaded. Each view fails on its own. */
 export function BoardLoadError({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+  const modules = useModules();
   if (error.status === 404) {
+    if (modules?.boardSummary) {
+      // The server itself said the boards are on, so they are not off: it does not have this one.
+      // That is a page newer than the server it is talking to (or the other way round).
+      return (
+        <div className="notice notice-error" role="alert">
+          <p>
+            The page and the server are different versions: the server does not have this board. Reload the
+            page; if it still says this, the server needs to be rebuilt and restarted.
+          </p>
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              onRetry();
+              // The button is about to disappear; keep keyboard focus on the page instead of losing it.
+              document.querySelector<HTMLElement>('main')?.focus();
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
     // The module is off: there is nothing to retry, and nothing has gone wrong.
     return <p className="muted">The boards are not switched on for this deployment.</p>;
   }

@@ -91,7 +91,14 @@
   background: var(--chip, #edf0f5);
 }
 
+/* The band across the top of a lane: as wide as the lane, so that it can stay in view down it. */
 .release-lane-head {
+  min-width: 0;
+  border-radius: var(--radius, 6px);
+  background: var(--chip, #edf0f5);
+}
+
+.release-lane-head-inner {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -117,6 +124,11 @@
 .release-lane-summary {
   font-size: 12px;
   color: var(--muted, #586172);
+}
+
+/* Under a filter: how many of the lane's slices are showing, beside the summary of all of them. */
+.release-lane-matching {
+  color: var(--text, #161a22);
 }
 
 .release-lane-cells {
@@ -248,6 +260,17 @@
     z-index: 2;
     padding-top: 6px;
     background: var(--bg, #f5f6f8);
+  }
+
+  /*
+   * A repo with many slices is taller than the window: its name and summary follow down the lane,
+   * just under the column headings, for as long as any of the lane is in view. The page measures
+   * the headings, which wrap; the number here is their height on one line, until it has.
+   */
+  .release-lane-head {
+    position: sticky;
+    top: var(--heads-height, 56px);
+    z-index: 1;
   }
 }
 

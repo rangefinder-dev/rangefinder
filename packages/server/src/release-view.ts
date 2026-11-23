@@ -1,6 +1,7 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   MAX_FLAG_DESCRIPTION,
+  MAX_RELEASE_SLICES,
   MAX_RELEASED_LISTED,
   type ReleasePlan,
   type ReleaseResponse,
@@ -9,6 +10,7 @@ import {
   sliceProgress,
   stageIndex,
   type Task,
+  type TrackerProblem,
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { blockersOf, featureOf } from './board-views.js';
@@ -89,13 +91,26 @@ export async function buildReleaseView(
 ): Promise<ReleaseResponse> {
   const flight = await readFlightWithReleased({ tracker, config }, team);
   // Nearest to release first: the order the board's detail is read in, and so the order of plans.
-  const waiting = flight.slices
+  const everyWaiting = flight.slices
     .filter((slice) => slice.stage === 'in-release-testing' || slice.stage === 'ready-for-release')
     .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.key, b.key));
   const everyReleased = flight.slices
     .filter((slice) => slice.stage === 'released')
     .sort((a, b) => updatedMs(b) - updatedMs(a) || compareSliceKeys(a.key, b.key));
   const released = everyReleased.slice(0, MAX_RELEASED_LISTED);
+  // A tracker with no limit of its own could hand over any number: those furthest from release give way.
+  const waiting = everyWaiting.slice(0, MAX_RELEASE_SLICES - released.length);
+  const cut = everyWaiting.length - waiting.length;
+  const problems: TrackerProblem[] =
+    cut === 0
+      ? flight.problems
+      : [
+          ...flight.problems,
+          {
+            code: 'too_many_slices',
+            message: `Only ${MAX_RELEASE_SLICES.toLocaleString('en')} slices are listed on the release board, those nearest to release first: ${cut.toLocaleString('en')} more that ${cut === 1 ? 'is' : 'are'} ready for release or in release testing ${cut === 1 ? 'is' : 'are'} not shown.`,
+          },
+        ];
 
   // What has gone out is not asked about: its flag is history, and each plan costs a tracker read.
   const readPlans = config.modules.plan;
@@ -136,6 +151,6 @@ export async function buildReleaseView(
     },
     comingNext: { inTesting: flight.slices.filter((slice) => slice.stage === 'in-testing').length },
     plans: { read: readPlans, notRead: readPlans ? waiting.length - toRead.length : 0 },
-    problems: flight.problems,
+    problems,
   };
 }

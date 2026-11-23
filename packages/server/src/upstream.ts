@@ -1,5 +1,12 @@
 import type { Deps } from '@rangefinder-dev/compose';
-import { sliceProgress, stageIndex, type UpstreamCard, type UpstreamResponse } from '@rangefinder-dev/core';
+import {
+  MAX_UPSTREAM_CARDS,
+  sliceProgress,
+  stageIndex,
+  type TrackerProblem,
+  type UpstreamCard,
+  type UpstreamResponse,
+} from '@rangefinder-dev/core';
 import { blockersOf, featureOf, staleDays } from './board-views.js';
 import { compareSliceKeys, readFlightWithReleased } from './slices.js';
 
@@ -36,5 +43,28 @@ export async function buildUpstream(
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));
 
-  return { asOf: now.toISOString(), staleAfterDays, releasedWithinDays, cards, problems: flight.problems };
+  // A tracker with no limit of its own could hand over any number. What has gone furthest is kept:
+  // the backlog gives way first, from its end.
+  const cut = Math.max(0, cards.length - MAX_UPSTREAM_CARDS);
+  const kept =
+    cut === 0
+      ? cards
+      : cards
+          .map((card, index) => ({ card, index }))
+          .sort((a, b) => stageIndex(b.card.stage) - stageIndex(a.card.stage) || a.index - b.index)
+          .slice(0, MAX_UPSTREAM_CARDS)
+          .sort((a, b) => a.index - b.index)
+          .map(({ card }) => card);
+  const problems: TrackerProblem[] =
+    cut === 0
+      ? flight.problems
+      : [
+          ...flight.problems,
+          {
+            code: 'too_many_slices',
+            message: `Only ${MAX_UPSTREAM_CARDS.toLocaleString('en')} slices are listed on the upstream board, those furthest along first: ${cut.toLocaleString('en')} more ${cut === 1 ? 'is' : 'are'} not shown.`,
+          },
+        ];
+
+  return { asOf: now.toISOString(), staleAfterDays, releasedWithinDays, cards: kept, problems };
 }
