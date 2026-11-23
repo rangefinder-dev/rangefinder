@@ -106,8 +106,11 @@ export async function listTeams({
   tracker,
   config,
 }: Pick<Deps, 'tracker' | 'config'>): Promise<TeamsResponse> {
-  const { slices } = await tracker.listSlices({});
-  const teams = [...new Set(slices.flatMap((slice) => (slice.owningTeam ? [slice.owningTeam] : [])))];
+  // A tracker that shows several tickets as one slice knows more teams than the slices' owners show.
+  const named = tracker.listTeams
+    ? await tracker.listTeams()
+    : (await tracker.listSlices({})).slices.map((slice) => slice.owningTeam);
+  const teams = [...new Set(named.flatMap((team) => (team ? [team] : [])))];
   return {
     teams: teams.sort((a, b) => a.localeCompare(b, 'en')).slice(0, 200),
     defaultTeam: config.defaultTeam,

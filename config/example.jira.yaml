@@ -50,7 +50,12 @@ tracker:
   # One story per platform for the same work, told apart by a title prefix ("[iOS] Status polling",
   # "[And] - Status polling")? Show them as one slice whose tasks are the stories (docs/jira.md,
   # "Stories that are really tasks"). Jira is not changed; remove the setting to turn it off.
-  # Released stories are then read too, so bound the read with scope.jql (updated >= -180d).
+  # Released stories are then read too, so bound the read with scope. The slice is known by the key
+  # of its lowest-numbered story in scope: a rolling clause (updated >= -180d, open sprints) drops a
+  # story finished long ago while its sibling is still in flight, and the slice then changes key and
+  # its notes and approved plan seem to be gone. Keep finished stories in scope longer than any piece
+  # of work takes, for example: sprint in openSprints() OR updated >= -365d
+  # Not allowed together with writes.enabled: true (such slices are read-only for now).
   # platformStories:
   #   platforms:
   #     ios:

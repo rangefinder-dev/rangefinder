@@ -282,6 +282,16 @@ export const JiraTrackerConfigSchema = z
         }
       }
     }
+    // A note, an approved plan and its sub-tasks are kept on the story a slice is shown under. For
+    // stories shown as one slice that story can change, and the writer does not know the group.
+    if (config.platformStories && config.writes.enabled) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['platformStories'],
+        message:
+          'cannot be used together with tracker.writes.enabled: slices shown from several stories are read-only for now, because the story a slice is kept on can change and its sub-tasks would be created twice. Set tracker.writes.enabled to false, or remove tracker.platformStories',
+      });
+    }
   });
 export type JiraTrackerConfig = z.infer<typeof JiraTrackerConfigSchema>;
 
