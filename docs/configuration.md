@@ -21,7 +21,7 @@ Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/
 | `defaultTeam`   | no       | The team shown until a person chooses another. Leave out, or `null`, for every team. See below.                                                        |
 | `sourceControl` | no       | Where code and pull requests live. Default: none.                                                                                                      |
 | `agent`         | no       | What answers the model part of the checks: a harness run as a command, or a model API. See [agents.md](agents.md). Default: none, so rules only.       |
-| `board`         | no       | Limits and the stuck threshold for walk the board.                                                                                                     |
+| `board`         | no       | Limits, the stuck threshold, and how long released work is listed.                                                                                     |
 | `audit`         | no       | When `rangefinder audit` points a ticket out. See below.                                                                                               |
 | `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                                                                        |
 | `notifier`      | no       | Where the morning summary is posted. Default: none.                                                                                                    |

@@ -1298,3 +1298,142 @@ describe('with the setting absent', () => {
     expect(jira.calls.map((call) => call.method)).toEqual(['GET']);
   });
 });
+
+describe('recently released slices, with platform stories shown as one', () => {
+  const NOW = Date.parse('2026-11-23T00:00:00.000Z');
+  const on = (day: number) => ({ updated: `2026-11-${String(day).padStart(2, '0')}T10:00:00.000+1100` });
+  const within = (days: number) => ({ released: { withinDays: days } });
+  function given(issues: JiraIssue[], overrides: Record<string, unknown> = {}) {
+    const made = make(issues, overrides, { pageSize: 100 });
+    made.clock.now = NOW;
+    return made;
+  }
+  const releasedKeys = (list: { slices: Array<{ key: string; stage: string }> }) =>
+    list.slices.filter((s) => s.stage === 'released').map((s) => s.key);
+
+  const issues = [
+    // One slice, every platform out: iOS three weeks ago, Android last week.
+    story('CLAIM-10', '[iOS] Saved quotes', 'Released', { ...on(1), ...team('Mobile') }),
+    story('CLAIM-11', '[And] Saved quotes', 'Released', { ...on(18), ...team('Droid') }),
+    // One slice with a platform still in build: in flight, as it always was.
+    story('CLAIM-12', '[iOS] Price breakdown', 'Released', on(18)),
+    story('CLAIM-13', '[And] Price breakdown', 'In Dev', on(18)),
+    // Every platform out, and long ago.
+    story('CLAIM-14', '[iOS] Card payment', 'Released', on(2)),
+    story('CLAIM-15', '[And] Card payment', 'Released', on(3)),
+    // Stories with no platform: one released last week, one long ago, one in flight.
+    story('CLAIM-16', 'Policy email', 'Released', { ...on(17), ...team('Mobile') }),
+    story('CLAIM-17', 'Old thing', 'Released', on(1)),
+    story('CLAIM-18', 'New thing', 'In Dev', on(20)),
+    subtask('CLAIM-30', 'CLAIM-11', 'Released'),
+  ];
+
+  test('not asked for, the list and what is requested are as before', async () => {
+    const plain = given(issues);
+    const list = await plain.tracker.listSlices({});
+    expect(list.slices.map((s) => [s.key, s.stage])).toEqual([
+      ['CLAIM-12', 'in-build'],
+      ['CLAIM-18', 'in-build'],
+    ]);
+    const asked = given(issues);
+    await asked.tracker.listSlices(within(0));
+    expect(jqls(asked.jira)).toEqual(jqls(plain.jira));
+  });
+
+  test('a group all of whose stories are released is a released slice, dated by its latest story', async () => {
+    const { tracker, jira, scans } = given(issues);
+    const list = await tracker.listSlices(within(14));
+    expect(list.slices.map((s) => [s.key, s.stage])).toEqual([
+      ['CLAIM-10', 'released'],
+      ['CLAIM-12', 'in-build'],
+      ['CLAIM-16', 'released'],
+      ['CLAIM-18', 'in-build'],
+    ]);
+    const slice = list.slices[0];
+    expect(SliceSchema.parse(slice)).toMatchObject({
+      title: 'Saved quotes',
+      grouped: { from: ['CLAIM-10', 'CLAIM-11'] },
+      updatedAt: '2026-11-17T23:00:00.000Z',
+      url: at('CLAIM-10'),
+    });
+    // What is said of any group is said of a released one: here, that its stories name two teams.
+    expect(list.problems.map((p) => p.code)).toEqual(['platform_stories']);
+    expect(list.problems[0]?.message).toContain('different owning teams');
+    // No search of their own: the one reading of the stories already holds them.
+    expect(scans()).toBe(1);
+    expect(jqls(jira).some((jql) => jql.includes('status IN') || jql.includes('updated >='))).toBe(false);
+  });
+
+  test('a wider window brings in the older ones, groups and single stories alike', async () => {
+    const { tracker } = given(issues);
+    expect(releasedKeys(await tracker.listSlices(within(90)))).toEqual([
+      'CLAIM-10',
+      'CLAIM-14',
+      'CLAIM-16',
+      'CLAIM-17',
+    ]);
+    expect(releasedKeys(await tracker.listSlices(within(5)))).toEqual([]);
+  });
+
+  test('a released group is listed for each team that owns one of its stories', async () => {
+    const { tracker } = given(issues);
+    expect(releasedKeys(await tracker.listSlices({ owningTeam: 'Droid', ...within(14) }))).toEqual([
+      'CLAIM-10',
+    ]);
+    expect(releasedKeys(await tracker.listSlices({ owningTeam: 'Mobile', ...within(14) }))).toEqual([
+      'CLAIM-10',
+      'CLAIM-16',
+    ]);
+    expect(releasedKeys(await tracker.listSlices({ owningTeam: 'Nobody', ...within(14) }))).toEqual([]);
+  });
+
+  test('a group with a story hidden by its status is never a released slice', async () => {
+    const hidden = [
+      story('CLAIM-20', '[iOS] Hidden', 'Released', on(20)),
+      story('CLAIM-21', '[And] Hidden', 'Mystery', on(20)),
+    ];
+    const { tracker } = given(hidden);
+    const list = await tracker.listSlices(within(14));
+    expect(list.slices.map((s) => [s.key, s.stage])).toEqual([['CLAIM-20', 'ready-for-release']]);
+  });
+
+  test('the tasks of a released slice are read the same way as any slice’s', async () => {
+    const { tracker } = given(issues);
+    const { tasks } = await tracker.listTasksFor(['CLAIM-10']);
+    expect(
+      TaskSchema.array()
+        .parse(tasks)
+        .map((t) => [t.key, t.sliceKey, t.stage]),
+    ).toEqual([
+      ['CLAIM-10', 'CLAIM-10', 'released'],
+      ['CLAIM-11', 'CLAIM-10', 'released'],
+      ['CLAIM-30', 'CLAIM-10', 'released'],
+    ]);
+  });
+
+  test('they have a cap of their own, keep the most recent, and never use up tracker.maxSlices', async () => {
+    const many = Array.from({ length: 103 }, (_, i) => [
+      story(`CLAIM-${1000 + 2 * i}`, `[iOS] Thing ${i}`, 'Released', on(20)),
+      story(`CLAIM-${1001 + 2 * i}`, `[And] Thing ${i}`, 'Released', on(20)),
+    ]).flat();
+    const { tracker } = given([...issues, ...many], { maxSlices: 2 });
+    const list = await tracker.listSlices(within(14));
+    expect(list.slices.filter((s) => s.stage !== 'released').map((s) => s.key)).toEqual([
+      'CLAIM-12',
+      'CLAIM-18',
+    ]);
+    const kept = releasedKeys(list);
+    expect(kept).toHaveLength(100);
+    // The two released before the 20th are the ones left out, then the highest key of the rest.
+    expect(kept).not.toContain('CLAIM-10');
+    expect(kept).not.toContain('CLAIM-16');
+    expect(kept).not.toContain('CLAIM-1204');
+    expect(list.problems).toEqual([
+      {
+        code: 'too_many_released',
+        message:
+          'Only the 100 most recently updated released slices are shown: Jira has more that were updated in the last 14 days.',
+      },
+    ]);
+  });
+});

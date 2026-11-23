@@ -47,6 +47,13 @@ const task = (key: string, sliceKey: string, stage: Stage, over: Partial<Task> =
 });
 const blocker = (key: string | null, title = 'In the way'): Blocker => ({ key, title, url: null });
 
+/** The seed with one more slice, in release testing and three weeks untouched. */
+const withReleaseTesting = (): TrackerSeed => {
+  const data = seed();
+  data.slices.push(slice('CLAIM-9', 'in-release-testing', { updatedAt: '2026-11-01T00:00:00.000Z' }));
+  return data;
+};
+
 const seed = (): TrackerSeed => ({
   features: [{ key: 'CLAIM', title: 'Make a claim', url: 'https://tracker.example/browse/CLAIM' }],
   slices: [
@@ -181,6 +188,7 @@ test('the column board has every stage but released, in workflow order, and a ca
     'handover',
     'in-testing',
     'ready-for-release',
+    'in-release-testing',
   ]);
   expect(body.cards.map((c) => c.key)).toEqual([
     'CLAIM-4',
@@ -250,6 +258,22 @@ test("a card is stale by the board's own threshold, in whole days, and never in 
   const tighter = await setup({ board: { staleAfterDays: 1 } }).columns();
   expect(tighter.cards.find((c) => c.key === 'CLAIM-1')?.staleDays).toBe(1);
   expect(tighter.cards.find((c) => c.key === 'CLAIM-5')?.staleDays).toBeNull();
+});
+
+test('a slice in release testing has a card, and is never called stale', async () => {
+  const body = await setup({ seed: withReleaseTesting(), board: { staleAfterDays: 1 } }).columns();
+  // It is the release owner's by then: three weeks untouched there is not the team's stale work.
+  expect(body.cards.at(-1)).toMatchObject({ key: 'CLAIM-9', stage: 'in-release-testing', staleDays: null });
+});
+
+test('in release testing is a column with no limit, whatever the board counts', async () => {
+  for (const countBy of ['task', 'slice']) {
+    const body = await setup({ board: { countBy } }).columns();
+    expect(body.columns.find((c) => c.stage === 'in-release-testing')).toMatchObject({
+      limit: null,
+      state: 'under',
+    });
+  }
 });
 
 test('a slice whose update time is unknown is never called stale', async () => {
@@ -347,14 +371,15 @@ test('the tracker being down is said as such', async () => {
 
 // --- the release view ---
 
-test('the release view holds the three stages nearest to release, nearest first, and nothing else', async () => {
-  const body = await setup().release();
+test('the release view holds the four stages nearest to release, nearest first, and nothing else', async () => {
+  const body = await setup({ seed: withReleaseTesting() }).release();
   expect(body.slices.map((s) => [s.key, s.stage])).toEqual([
+    ['CLAIM-9', 'in-release-testing'],
     ['CLAIM-5', 'ready-for-release'],
     ['CLAIM-6', 'in-testing'],
     ['CLAIM-7', 'handover'],
   ]);
-  expect(body.slices[0]).toMatchObject({
+  expect(body.slices[1]).toMatchObject({
     title: 'Slice CLAIM-5',
     featureKey: 'CLAIM',
     feature: { title: 'Make a claim' },

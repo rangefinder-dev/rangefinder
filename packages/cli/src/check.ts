@@ -269,6 +269,8 @@ function trackerProblemFix(problem: TrackerProblem): string {
       return 'Add each status named to tracker.statusMap, with the stage it stands for.';
     case 'too_many_slices':
       return 'Raise tracker.maxSlices, or set defaultTeam so that fewer slices are asked for.';
+    case 'too_many_released':
+      return 'Lower board.releasedWithinDays, or narrow tracker.scope: recently released slices have a cap of their own, which no setting raises.';
     case 'too_many_tasks':
       return 'Some tasks were left out because there are too many; fewer slices in flight would bring them back.';
     default:

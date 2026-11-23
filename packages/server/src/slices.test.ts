@@ -94,3 +94,84 @@ test('the teams offered are the tracker’s own list when it has one, and the sl
     defaultTeam: null,
   });
 });
+
+import { InMemoryTracker, sampleData } from '@rangefinder-dev/adapter-memory';
+import type { SliceQuery, Tracker } from '@rangefinder-dev/ports';
+import { readFlight, readFlightWithReleased } from './slices.js';
+
+const SAMPLE_NOW = Date.parse('2026-11-23T00:00:00.000Z');
+/** The sample tracker at the sample's today, noting what each list was asked for. */
+function sample(releasedWithinDays = 14) {
+  const real = new InMemoryTracker(sampleData(), { now: () => SAMPLE_NOW });
+  const asked: SliceQuery[] = [];
+  const tracker: Tracker = {
+    listSlices: (query) => {
+      asked.push(query);
+      return real.listSlices(query);
+    },
+    getSlice: (key) => real.getSlice(key),
+    getFeature: (key) => real.getFeature(key),
+    listTasks: (key) => real.listTasks(key),
+    listTasksFor: (keys) => real.listTasksFor(keys),
+    getNote: (key, marker) => real.getNote(key, marker),
+  };
+  const config = { defaultTeam: null, board: { releasedWithinDays } } as Deps['config'];
+  return { tracker, config, asked };
+}
+
+test('the views that show released work get the work in flight and what was released within the configured days', async () => {
+  const { tracker, config, asked } = sample();
+  const flight = await readFlightWithReleased({ tracker, config }, null);
+  expect(asked).toEqual([{ released: { withinDays: 14 } }]);
+  const inFlight = (await readFlight({ tracker }, null)).slices.map((s) => s.key);
+  expect(flight.slices.filter((s) => s.stage !== 'released').map((s) => s.key)).toEqual(inFlight);
+  expect(flight.slices.filter((s) => s.stage === 'released').map((s) => s.key)).toEqual(['QUOTE-6']);
+  // A released slice's tasks and feature are read like any other's.
+  expect(flight.tasksBySlice.get('QUOTE-6')?.map((t) => [t.key, t.stage])).toEqual([
+    ['QUOTE-61', 'released'],
+  ]);
+  expect(flight.featureByKey.get('QUOTE')?.title).toBe('Get a quote and buy');
+  expect(flight.slices.map((s) => s.key)).toEqual(
+    [...flight.slices.map((s) => s.key)].sort(compareSliceKeys),
+  );
+});
+
+test('the number of days is the board setting, and the team is asked for as in any other view', async () => {
+  const wide = sample(90);
+  const flight = await readFlightWithReleased(wide, 'sales');
+  expect(wide.asked).toEqual([{ owningTeam: 'sales', released: { withinDays: 90 } }]);
+  expect(flight.slices.filter((s) => s.stage === 'released').map((s) => s.key)).toEqual([
+    'QUOTE-1',
+    'QUOTE-6',
+  ]);
+  expect(flight.slices.every((s) => s.owningTeam === 'sales')).toBe(true);
+  const other = sample(90);
+  expect((await readFlightWithReleased(other, 'claims')).slices.some((s) => s.stage === 'released')).toBe(
+    false,
+  );
+});
+
+test('every other view asks for work in flight only, exactly as before', async () => {
+  const { tracker, config, asked } = sample();
+  await readFlight({ tracker }, null);
+  await readFlight({ tracker }, 'sales', 'oldest');
+  await listSliceSummaries({ tracker }, null);
+  expect(asked).toEqual([{}, { owningTeam: 'sales', keep: 'oldest' }, {}]);
+  expect(
+    (await listSliceSummaries({ tracker, config } as never, null)).slices.some((s) => s.stage === 'released'),
+  ).toBe(false);
+});
+
+test('a problem with the released list is carried with the rest, once', async () => {
+  const { tracker, config } = sample();
+  const cut = { code: 'too_many_released' as const, message: 'Only some released slices are shown.' };
+  const noisy: Tracker = {
+    ...tracker,
+    listSlices: async (query) => {
+      const list = await tracker.listSlices(query);
+      return { ...list, problems: query.released ? [cut, cut] : [] };
+    },
+  };
+  expect((await readFlightWithReleased({ tracker: noisy, config }, null)).problems).toEqual([cut]);
+  expect((await readFlight({ tracker: noisy }, null)).problems).toEqual([]);
+});

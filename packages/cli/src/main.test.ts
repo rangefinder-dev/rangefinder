@@ -18,7 +18,7 @@ function io(env: Record<string, string | undefined> = { RANGEFINDER_CONFIG: DEMO
 test('slices prints a line per slice', async () => {
   const t = io();
   expect(await run(['slices'], t.value)).toBe(0);
-  expect(t.out).toHaveLength(11);
+  expect(t.out).toHaveLength(12);
   expect(t.out.some((l) => /^CLAIM-1\s+in-build\s+1\/4\s+Claim for one item/.test(l))).toBe(true);
 });
 
@@ -27,6 +27,7 @@ test('slices --json matches the API shape', async () => {
   expect(await run(['slices', '--json'], t.value)).toBe(0);
   const body = SlicesResponseSchema.parse(JSON.parse(t.out.join('\n')));
   expect(body.slices.map((s) => s.key)).toEqual([
+    'QUOTE-5',
     'QUOTE-3',
     'QUOTE-4',
     'CLAIM-4',

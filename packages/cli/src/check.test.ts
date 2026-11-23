@@ -160,6 +160,10 @@ test('the tracker section reports every problem the tracker reported, and is the
           message: '2 slices are hidden: status "In UAT" is not mapped to a stage.',
         },
         { code: 'too_many_slices', message: 'Only the first 500 slices are shown.' },
+        {
+          code: 'too_many_released',
+          message: 'Only the 100 most recently updated released slices are shown.',
+        },
       ],
     }),
   };
@@ -170,6 +174,11 @@ test('the tracker section reports every problem the tracker reported, and is the
   expect(tracker.status).toBe('problem');
   expect(tracker.problems.map((p) => p.message).join('\n')).toContain('"In UAT"');
   expect(tracker.problems.map((p) => p.message).join('\n')).toContain('first 500');
+  // Each cut names the setting that would cure it: the two lists have separate caps.
+  expect(tracker.problems.find((p) => p.message.includes('first 500'))?.fix).toContain('tracker.maxSlices');
+  const released = tracker.problems.find((p) => p.message.includes('released slices'));
+  expect(released?.fix).toContain('board.releasedWithinDays');
+  expect(released?.fix).not.toContain('maxSlices');
   expect(tracker.problems.every((p) => p.fix.length > 0)).toBe(true);
   expect(tracker.lines.join('\n')).toMatch(/no slice to read a note from/i);
   expect(report.ok).toBe(false);

@@ -89,6 +89,7 @@ describe('the feature board', () => {
       'Handover',
       'In testing',
       'Ready for release',
+      'In release testing',
     ]);
   });
 

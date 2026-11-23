@@ -11,6 +11,22 @@ export interface SliceQuery {
    * a caller looking for forgotten work. A tracker that never cuts its list ignores this.
    */
   keep?: 'newest' | 'oldest';
+  /**
+   * Also list slices released within this many days, for the views that show what went out lately.
+   * Omitted, only work in flight is listed and the tracker is asked for nothing more. A tracker
+   * that cannot tell when a slice was released goes by when it was last updated, and leaves out a
+   * released slice with no such time. A window that is not a number of days of 1 or more lists none.
+   * Released slices have a cap of their own and never use up the room of work in flight; when they
+   * are cut, the list says so with a `too_many_released` problem.
+   */
+  released?: { withinDays: number };
+}
+
+/** The window as whole days, or null when it is not a number of days of 1 or more. */
+export function releasedWindowDays(released: SliceQuery['released']): number | null {
+  const days = released?.withinDays;
+  if (typeof days !== 'number' || !Number.isFinite(days) || days < 1) return null;
+  return Math.floor(days);
 }
 
 export interface SliceList {
@@ -48,7 +64,10 @@ export type TrackerNote = z.infer<typeof TrackerNoteSchema>;
  * Every method rejects with PortUnavailableError when the system cannot be reached.
  */
 export interface Tracker {
-  /** Slices in flight: every slice that is not yet released. */
+  /**
+   * Slices in flight: every slice that is not yet released. With `query.released`, the slices
+   * released within that many days as well.
+   */
   listSlices(query: SliceQuery): Promise<SliceList>;
   getSlice(key: string): Promise<Slice | null>;
   getFeature(key: string): Promise<Feature | null>;

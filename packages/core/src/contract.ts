@@ -38,10 +38,13 @@ export const TrackerProblemSchema = z.object({
   /**
    * `evidence_unavailable` is not the tracker's: it says a view could not check the work against
    * source control. `platform_stories` is about stories an adapter shows together as one slice.
+   * `too_many_released` is about recently released slices only, where a view asked for them: the
+   * list of work in flight is whole.
    */
   code: z.enum([
     'unmapped_status',
     'too_many_slices',
+    'too_many_released',
     'too_many_tasks',
     'evidence_unavailable',
     'platform_stories',
@@ -235,7 +238,7 @@ export const ReleaseTaskSchema = z.object({
 export const ReleaseSliceSchema = z.object({
   key: z.string().min(1),
   title: z.string(),
-  stage: z.enum(['ready-for-release', 'in-testing', 'handover']),
+  stage: z.enum(['in-release-testing', 'ready-for-release', 'in-testing', 'handover']),
   url: LinkUrlSchema.nullable(),
   featureKey: z.string().min(1).nullable(),
   feature: FeatureSchema.nullable(),
@@ -248,7 +251,10 @@ export const ReleaseSliceSchema = z.object({
 });
 export type ReleaseSlice = z.infer<typeof ReleaseSliceSchema>;
 
-/** What is on its way out: ready for release, in testing, and handed over. Nothing here releases anything. */
+/**
+ * What is on its way out: in release testing, ready for release, in testing, and handed over. Nothing
+ * here releases anything.
+ */
 export const ReleaseResponseSchema = z.object({
   /** Nearest to release first, then by key. */
   slices: z.array(ReleaseSliceSchema),

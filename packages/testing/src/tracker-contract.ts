@@ -22,7 +22,8 @@ function asSeeded<T>(value: T): T {
  * each real adapter, so the fake cannot drift from what adapters actually do.
  *
  * Expectations are worked out from the seed, so an adapter can be given a seed in the shape
- * its system allows (one project, real issue keys). The seed must hold: a released slice,
+ * its system allows (one project, real issue keys). The seed must hold: a released slice with
+ * tasks and a time it was last updated, a slice in release testing,
  * two teams, a slice with a feature and several tasks, a slice with no feature, a slice in flight
  * with a blocker and a task with a blocker. Blockers in the seed are still open, and name a ticket.
  */
@@ -51,6 +52,9 @@ export function trackerContract(
       expect(blockedSlice && blockedTask).toBeTruthy();
       expect(inFlight.some((s) => s.blockers.length === 0)).toBe(true);
       expect(seed.tasks.some((t) => t.blockers.length === 0)).toBe(true);
+      expect(inFlight.some((s) => s.stage === 'in-release-testing')).toBe(true);
+      expect(released?.updatedAt).toBeTruthy();
+      expect(tasksOf(released?.key ?? '').length).toBeGreaterThan(0);
     });
 
     test('listSlices returns every seeded slice except released ones', async () => {
@@ -70,6 +74,41 @@ export function trackerContract(
       );
       expect((await tracker.listSlices({ owningTeam: team.slice(0, -1) })).slices).toEqual([]);
       expect((await tracker.listSlices({ owningTeam: team.toUpperCase() })).slices).toEqual([]);
+    });
+
+    // A century: every seeded release is inside it, whenever the test is run.
+    const EVER = { withinDays: 36_500 };
+    const everReleased = seed.slices.filter((s) => s.stage === 'released' && s.updatedAt !== null);
+
+    test('listSlices also returns recently released slices when asked, in the same key order', async () => {
+      const tracker = await make(seed);
+      const list = await tracker.listSlices({ released: EVER });
+      expect(list.slices.map((s) => s.key)).toEqual(
+        [...inFlight, ...everReleased].map((s) => s.key).sort(byKey),
+      );
+      expect(asSeeded(list.slices.find((s) => s.key === released?.key))).toEqual(asSeeded(released));
+      expect(list.problems).toEqual([]);
+    });
+
+    test('released slices are filtered by owningTeam like any other', async () => {
+      const tracker = await make(seed);
+      const mine = (await tracker.listSlices({ owningTeam: team, released: EVER })).slices;
+      expect(mine.map((s) => s.key)).toEqual(
+        [...inFlight, ...everReleased]
+          .filter((s) => s.owningTeam === team)
+          .map((s) => s.key)
+          .sort(byKey),
+      );
+    });
+
+    test("the tasks of a released slice are read like any slice's", async () => {
+      const tracker = await make(seed);
+      const got = await tracker.listTasks(released?.key ?? '');
+      expect(got.tasks.map((t) => t.key).sort(byKey)).toEqual(
+        tasksOf(released?.key ?? '')
+          .map((t) => t.key)
+          .sort(byKey),
+      );
     });
 
     test('getSlice returns the slice as seeded, or null for an unknown key', async () => {

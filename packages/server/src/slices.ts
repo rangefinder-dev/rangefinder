@@ -43,7 +43,10 @@ export function uniqueProblems(problems: readonly TrackerProblem[]): TrackerProb
   });
 }
 
-/** What every board and list starts from: the slices in flight, their tasks and their features. */
+/**
+ * What every board and list starts from: the slices in flight, their tasks and their features. From
+ * `readFlightWithReleased`, the slices released lately are among them, at the stage `released`.
+ */
 export interface FlightData {
   /** In key order, as the tracker lists them. */
   slices: Slice[];
@@ -62,10 +65,13 @@ export async function readFlight(
   team: string | null,
   /** Which slices to keep should the tracker have to cut its list: see `SliceQuery.keep`. */
   keep?: SliceQuery['keep'],
+  /** Also the slices released within so many days: see `SliceQuery.released`. Left out by every view but two. */
+  released?: SliceQuery['released'],
 ): Promise<FlightData> {
   const list = await tracker.listSlices({
     ...(team === null ? {} : { owningTeam: team }),
     ...(keep === undefined ? {} : { keep }),
+    ...(released === undefined ? {} : { released }),
   });
   const featureKeys = [...new Set(list.slices.flatMap((s) => (s.featureKey ? [s.featureKey] : [])))];
   const [taskList, features] = await Promise.all([
@@ -88,6 +94,19 @@ export async function readFlight(
     featureByKey,
     problems: uniqueProblems([...list.problems, ...taskList.problems]),
   };
+}
+
+/**
+ * For the upstream and release boards, which show what went out lately: the slices in flight and
+ * those released within `board.releasedWithinDays`, for one team or for every team when `team` is
+ * null, with their tasks and features. The same number of tracker calls as `readFlight`; what the
+ * tracker asks of its own system for the released ones is its business, and bounded there.
+ */
+export function readFlightWithReleased(
+  { tracker, config }: Pick<Deps, 'tracker' | 'config'>,
+  team: string | null,
+): Promise<FlightData> {
+  return readFlight({ tracker }, team, undefined, { withinDays: config.board.releasedWithinDays });
 }
 
 /** The slices in flight, nearest to done first: a board is read from the right. */

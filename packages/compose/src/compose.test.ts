@@ -161,8 +161,40 @@ test("board limits come from config, with the book's defaults", () => {
   expect(loadConfig(DEMO).board.staleAfterDays).toBe(3);
 });
 
+test('released work is listed for fourteen days unless the config says otherwise, from 1 to 90', () => {
+  const base = loadConfig(DEMO);
+  expect(base.board.releasedWithinDays).toBe(14);
+  const withDays = (releasedWithinDays: unknown) =>
+    RangefinderConfigSchema.parse({ ...base, board: { releasedWithinDays } }).board.releasedWithinDays;
+  expect(withDays(30)).toBe(30);
+  for (const bad of [0, 91, 2.5, '14']) expect(() => withDays(bad)).toThrow();
+});
+
+test('the Jira status map takes the stage in release testing', () => {
+  const tracker = {
+    kind: 'jira',
+    baseUrl: 'https://example.atlassian.net',
+    projectKey: 'CLAIM',
+    auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+    statusMap: { 'Release Testing': 'in-release-testing', Done: 'released' },
+  };
+  const config = RangefinderConfigSchema.parse({ ...loadConfig(DEMO), demo: false, tracker });
+  expect(config.tracker.kind === 'jira' && config.tracker.statusMap['Release Testing']).toBe(
+    'in-release-testing',
+  );
+  // It is done for the team, so it is not a column a limit can be set on.
+  expect(() =>
+    RangefinderConfigSchema.parse({ ...loadConfig(DEMO), board: { limits: { 'in-release-testing': 2 } } }),
+  ).toThrow();
+});
+
 test('tracker "none" reads as an empty tracker and can never be written to', async () => {
   const deps = compose({ ...loadConfig(DEMO), tracker: { kind: 'none' }, demo: false });
+  // Asked for released work too, it still has none.
+  expect(await deps.tracker.listSlices({ released: { withinDays: 14 } })).toEqual({
+    slices: [],
+    problems: [],
+  });
   expect(await deps.tracker.listSlices({})).toEqual({ slices: [], problems: [] });
   expect(await deps.tracker.getSlice('CLAIM-1')).toBeNull();
   expect(await deps.tracker.getFeature('CLAIM-100')).toBeNull();
