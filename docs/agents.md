@@ -68,13 +68,21 @@ A preset stands for a command, kept in one table in `packages/adapter-agent-comm
 
 ### What the harness can see of the environment
 
-Whether by preset or written out, the child process gets `PATH`, `HOME`, `TMPDIR`, the locale (`LANG`, `LC_ALL`) and the variables named in `env`. Nothing else is passed, and that includes what a company network needs. Behind a proxy, name them:
+Whether by preset or written out, the child process gets:
+
+- `PATH`, `HOME`, `TMPDIR` and the locale (`LANG`, `LC_ALL`);
+- who it runs as and where that person keeps things (`USER`, `LOGNAME`, the `XDG_*` directories, and their Windows equivalents). A harness that keeps its sign-in in the system keychain finds it by user name; without this it reports an expired or missing sign-in even though it works when you run it by hand;
+- how to reach the network (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`). A proxy address can hold a password, so its value is taken out of anything the agent says before it is shown;
+- the variables named in `env`.
+
+Nothing else is passed: none of Rangefinder's own secrets (the tracker's and source control's tokens) reach it. If a harness works by hand and not from Rangefinder, the difference is a variable it needs that is not in this list: name it in `env`.
 
 ```yaml
-env:
-  - HTTPS_PROXY
-  - NO_PROXY
-  - NODE_EXTRA_CA_CERTS # the company's certificate authority, for a harness that runs on Node
+agent:
+  kind: command
+  preset: claude-code
+  env:
+    - SOME_VARIABLE_THE_HARNESS_NEEDS
 ```
 
 A harness that cannot reach its model for want of these fails with a network error of its own, or times out.
@@ -100,7 +108,7 @@ agent:
 
 - The first entry is the program. There is never a shell in between.
 - `{prompt}` is the prompt as one argument (at most about 100 KB). `{promptFile}` is a private file holding it. `{workDir}` is the directory the agent runs in. With none of these, the prompt arrives on standard input.
-- The agent sees `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, and only the other variables you name (see above for a proxy).
+- The agent sees the short list above (path, home, who it runs as, the network settings) and only the other variables you name.
 - It runs in a private temporary directory that holds only the prompt file and is removed afterwards. Give the program by name (found on `PATH`) or by absolute path: a relative path would be looked up in that temporary directory.
 - When it times out, the agent and anything it started are stopped.
 - Its answer is found whether it comes bare, in a code fence, in prose, or inside the harness's own JSON envelope.
