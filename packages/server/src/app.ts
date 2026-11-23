@@ -13,6 +13,7 @@ import type {
   SlicePullRequestsResponse,
   SlicesResponse,
   TeamsResponse,
+  UpstreamResponse,
   User,
 } from '@rangefinder-dev/core';
 import { isPullNumber, isRepo, PortUnavailableError } from '@rangefinder-dev/ports';
@@ -43,6 +44,7 @@ import {
   runReviewPage,
 } from './reviews.js';
 import { listSliceSummaries, listTeams } from './slices.js';
+import { buildUpstream } from './upstream.js';
 
 /** The largest thing sent is a pasted plan; this leaves room for one and no more. */
 const MAX_BODY_BYTES = 1_000_000;
@@ -211,6 +213,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/release', async (c) => {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<ReleaseResponse>(await buildReleaseView(deps, chooseTeam(config, c.req.query('team'))));
+  });
+
+  // The upstream board: what is committed to, and what went out lately. Read-only, the same module.
+  app.get('/api/upstream', async (c) => {
+    if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<UpstreamResponse>(await buildUpstream(deps, chooseTeam(config, c.req.query('team'))));
   });
 
   // --- reviews: everything is read from, and written to, the pull request itself ---

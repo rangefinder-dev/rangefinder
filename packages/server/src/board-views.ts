@@ -40,7 +40,7 @@ const PLAN_READS_AT_ONCE = 4;
  * What is in the way of a slice: its own blockers first, then its tasks', the task nearest to done
  * first, then by key so the order never depends on the tracker's. A few are listed; all are counted.
  */
-function blockersOf(
+export function blockersOf(
   slice: Slice,
   tasks: readonly Task[],
 ): { blockers: BoardBlocker[]; blockerCount: number } {
@@ -64,7 +64,7 @@ function blockersOf(
  * Whole days since the last recorded change, rounded down, when that is the threshold or more: the
  * same rule the morning summary uses for "stuck", so the two never disagree about one slice.
  */
-function staleDays(slice: Slice, nowMs: number, staleAfterDays: number): number | null {
+export function staleDays(slice: Slice, nowMs: number, staleAfterDays: number): number | null {
   if (NEVER_STUCK.includes(slice.stage) || slice.updatedAt === null) return null;
   const updatedMs = Date.parse(slice.updatedAt);
   // A time that cannot be read is not evidence of anything.
@@ -73,7 +73,7 @@ function staleDays(slice: Slice, nowMs: number, staleAfterDays: number): number 
   return days >= staleAfterDays ? days : null;
 }
 
-const featureOf = (slice: Slice, flight: FlightData) =>
+export const featureOf = (slice: Slice, flight: FlightData) =>
   (slice.featureKey && flight.featureByKey.get(slice.featureKey)) || null;
 
 /**

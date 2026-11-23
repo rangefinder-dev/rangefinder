@@ -382,18 +382,17 @@ describe('the boards in the shell', () => {
         .map((a) => [a.textContent, a.getAttribute('href')]),
     ).toEqual([
       ['Slices', '/'],
+      ['Upstream', '/upstream'],
       ['Board', '/board'],
-      ['Features', '/features'],
       ['Release', '/release'],
       ['Walk the board', '/walk'],
     ]);
     expect(within(nav).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
-    expect(within(nav).getByRole('link', { name: 'Features' })).not.toHaveAttribute('aria-current');
+    expect(within(nav).getByRole('link', { name: 'Upstream' })).not.toHaveAttribute('aria-current');
     expect(await screen.findByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
   });
 
   it.each([
-    ['/features', 'Features', 'Features'],
     ['/release', 'Release', 'Release'],
     ['/walk', 'Walk the board', 'Walk the board'],
   ])('serves %s and marks its link', async (path, link, heading) => {
@@ -408,7 +407,7 @@ describe('the boards in the shell', () => {
     mockFetch().mockImplementation(answer(false));
     renderApp('/');
     await screen.findByText('Signed in as', { exact: false });
-    for (const name of ['Board', 'Features', 'Release', 'Walk the board']) {
+    for (const name of ['Upstream', 'Board', 'Release', 'Walk the board']) {
       expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
     }
   });

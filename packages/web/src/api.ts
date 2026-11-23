@@ -13,6 +13,8 @@ import {
   SlicePullRequestsResponseSchema,
   type SlicesResponse,
   SlicesResponseSchema,
+  type UpstreamResponse,
+  UpstreamResponseSchema,
 } from '@rangefinder-dev/core/model';
 
 import { remembered } from './cache';
@@ -80,9 +82,12 @@ export const api = {
     get(`/api/slices/${encodeURIComponent(key)}/pull-requests`, SlicePullRequestsResponseSchema),
   getSliceGateLog: (key: string): Promise<GateLogResponse> =>
     get(`/api/slices/${encodeURIComponent(key)}/gate-log`, GateLogResponseSchema),
-  /** The board to look across: the column board and the feature board are two readings of it. */
+  /** The board to look across, for the team board. */
   getBoardColumns: (teamQuery = ''): Promise<BoardColumnsResponse> =>
     get(`/api/board/columns${teamQuery}`, BoardColumnsResponseSchema),
   getRelease: (teamQuery = ''): Promise<ReleaseResponse> =>
     get(`/api/release${teamQuery}`, ReleaseResponseSchema),
+  /** The upstream board: the slices in flight and those released lately. */
+  getUpstream: (teamQuery = ''): Promise<UpstreamResponse> =>
+    get(`/api/upstream${teamQuery}`, UpstreamResponseSchema),
 };
