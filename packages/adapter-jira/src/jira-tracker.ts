@@ -34,7 +34,7 @@ import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { accountOf, findOwnNote, readNote } from './notes.js';
 import { listed, sharedFeature } from './platform-stories.js';
-import { SprintScope } from './sprint-scope.js';
+import { type SprintCall, SprintScope } from './sprint-scope.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
 const KEY = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/;
@@ -111,6 +111,8 @@ interface Scan {
   groupOf: Map<string, Group>;
   /** Pairs of groups whose titles differ only in punctuation, spacing or the form of a character. */
   nearMisses: Array<[Group, Group]>;
+  /** The sprints the reading was scoped by, so that a list made from it reports their problems and no others. */
+  sprints?: SprintCall['answer'];
 }
 /** One line of the list of slices before it is cut and filled in: a group, or a story on its own. */
 interface Entry {
@@ -180,10 +182,15 @@ export class JiraTracker implements Tracker {
   }
 
   async listSlices(query: SliceQuery): Promise<SliceList> {
-    const list = await this.#listScoped(query);
-    if (!this.#sprints) return list;
+    // Null when the stories could not be read in time: the list is then read as with the setting off.
+    const grouped = this.#platforms ? await this.#listGroupedSlices(query) : null;
+    if (grouped) return grouped;
+    // The sprints are asked for once, and that answer serves every query of this list and its
+    // problems: a held answer running out between two queries cannot make the list contradict itself.
+    const call = await this.#scopeCall();
+    const list = await this.#listScoped(query, call);
     // What the sprints in scope left out or could not say goes with every list they narrowed.
-    return { slices: list.slices, problems: [...list.problems, ...(await this.#sprints.resolve()).problems] };
+    return { slices: list.slices, problems: [...list.problems, ...(call.answer?.problems ?? [])] };
   }
 
   /** What the tracker's scope lets through just now, for `rangefinder check`. Nothing is asked without sprints. */
@@ -191,11 +198,8 @@ export class JiraTracker implements Tracker {
     return this.#sprints ? await this.#sprints.notes() : [];
   }
 
-  async #listScoped(query: SliceQuery): Promise<SliceList> {
-    // Null when the stories could not be read in time: the list is then read as with the setting off.
-    const grouped = this.#platforms ? await this.#listGroupedSlices(query) : null;
-    if (grouped) return grouped;
-    const list = await this.#listInFlight(query);
+  async #listScoped(query: SliceQuery, call: SprintCall): Promise<SliceList> {
+    const list = await this.#listInFlight(query, call);
     const days = releasedDays(query);
     if (days === null) return list;
     // Read after the work in flight, with a query and a cap of their own, so that neither list can
@@ -204,7 +208,7 @@ export class JiraTracker implements Tracker {
     // and is told the released work is missing and why.
     let recent: SliceList;
     try {
-      recent = await this.#listReleased(query, days);
+      recent = await this.#listReleased(query, days, call);
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
       return { slices: list.slices, problems: [...list.problems, releasedUnavailable(error)] };
@@ -224,22 +228,19 @@ export class JiraTracker implements Tracker {
    * A failure is thrown as it is, with no guess at a setting to blame: the work in flight has just
    * been read with the same scope and the same status names, so neither is the likely cause.
    */
-  async #listReleased(query: SliceQuery, days: number): Promise<SliceList> {
+  async #listReleased(query: SliceQuery, days: number, call: SprintCall): Promise<SliceList> {
     const { projectKey, issueTypes } = this.#config;
     const statuses = Object.entries(this.#config.statusMap)
       .filter(([, stage]) => stage === 'released')
       .map(([name]) => jqlString(name));
     // Nothing says "released" on this site, so there is nothing to ask for.
     if (statuses.length === 0) return { slices: [], problems: [] };
-    const scoped = await this.#scopeClauses();
-    if (scoped === null) return { slices: [], problems: [] };
     const clauses = [
       `project = ${jqlString(projectKey)}`,
       `issuetype = ${jqlString(issueTypes.slice)}`,
       `status IN (${statuses.join(', ')})`,
       // Days back from now. Believed to be how Jira reads it; not checked against a real site.
       `updated >= "-${days}d"`,
-      ...scoped,
     ];
     // Jira decides the window by its own clock. Checking it again by this host's, a day is allowed
     // for the two clocks differing, so that a ticket Jira rightly sent is not dropped at the edge.
@@ -248,8 +249,10 @@ export class JiraTracker implements Tracker {
     const seen = new Set<string>();
     let looked = 0;
     let beyond = false;
-    await this.#search(
-      `${clauses.join(' AND ')} ORDER BY key DESC`,
+    const scoped = await this.#searchScoped(
+      call,
+      clauses,
+      'ORDER BY key DESC',
       this.#sliceFields(),
       // One past the limit, and that one only counted: it is how "exactly the limit" is told from "more".
       MAX_RELEASED_SCAN + 1,
@@ -271,6 +274,7 @@ export class JiraTracker implements Tracker {
         return true;
       },
     );
+    if (!scoped) return { slices: [], problems: [] };
     const kept = mostRecent(found, updatedMs, (issue) => issue.key);
     const slices = kept.flatMap((issue) => this.#toSlice(issue) ?? []);
     // Two different cuts, and each is said when it was made: one does not stand for the other.
@@ -286,7 +290,7 @@ export class JiraTracker implements Tracker {
   }
 
   /** The slices in flight when every story is a slice: what the list was before released work could be asked for. */
-  async #listInFlight(query: SliceQuery): Promise<SliceList> {
+  async #listInFlight(query: SliceQuery, call: SprintCall): Promise<SliceList> {
     const { projectKey, issueTypes, maxSlices } = this.#config;
     // Released work and ignored statuses are left out by Jira itself, so neither costs a page.
     const excluded = [
@@ -297,13 +301,9 @@ export class JiraTracker implements Tracker {
     ].map(jqlString);
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
     if (excluded.length > 0) clauses.push(`status NOT IN (${excluded.join(', ')})`);
-    // Asked for before the search and outside its handling: a board that cannot be read is not a refused query.
-    const scoped = await this.#scopeClauses();
-    if (scoped === null) return { slices: [], problems: [] };
-    clauses.push(...scoped);
     // Paged in key order, which no edit can disturb: ordered by last update, a slice edited between
     // two pages would jump ahead of the page already read and be missed altogether.
-    const jql = `${clauses.join(' AND ')} ORDER BY key ASC`;
+    const order = 'ORDER BY key ASC';
 
     const found: Issue[] = [];
     const seen = new Set<string>();
@@ -322,9 +322,10 @@ export class JiraTracker implements Tracker {
       return true;
     };
     try {
-      await this.#search(jql, this.#sliceFields(), MAX_SCAN, visit);
+      const scoped = await this.#searchScoped(call, clauses, order, this.#sliceFields(), MAX_SCAN, visit);
+      if (!scoped) return { slices: [], problems: [] };
     } catch (error) {
-      throw this.#blaming(error);
+      throw this.#blaming(error, call);
     }
 
     // If the list must be cut, what is left out is the work longest untouched, never the newest slices:
@@ -566,6 +567,8 @@ export class JiraTracker implements Tracker {
     }
     if (unavailable) problems.push(unavailable);
     else if (days !== null && released.length > MAX_RELEASED) problems.push(tooManyReleased(days));
+    // Those of the sprints the reading was scoped by, whatever a later look at the board would say.
+    problems.push(...(scan.sprints?.problems ?? []));
     slices.sort((a, b) => compareKeys(a.key, b.key));
     return { slices, problems };
   }
@@ -703,51 +706,103 @@ export class JiraTracker implements Tracker {
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
     const ignored = this.#config.ignoreStatuses.map(jqlString);
     if (ignored.length > 0) clauses.push(`status NOT IN (${ignored.join(', ')})`);
-    const scoped = await this.#scopeClauses();
-    // No sprint to go by: there is no story to read, and so no group.
-    if (scoped === null) return this.#sortStories([], false);
-    clauses.push(...scoped);
+    // Asked for before the search and outside its handling: a board that cannot be read is not a refused query.
+    const call = await this.#scopeCall();
     const fields = ['summary', 'status', 'issuetype', 'parent', 'updated'];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     const issues: Issue[] = [];
     const seen = new Set<string>();
     let looked = 0;
     try {
-      await this.#search(`${clauses.join(' AND ')} ORDER BY key DESC`, fields, MAX_SCAN, (issue) => {
-        looked += 1;
-        if (seen.has(issue.key)) return true;
-        seen.add(issue.key);
-        // Checked again here, so that an answer looser than the question cannot bring in an ignored
-        // ticket, one of another project or one that is no story.
-        if (this.#isIgnored(issue) || this.#ownKey(issue.key) !== issue.key) return true;
-        if (same(typeName(issue), issueTypes.slice)) issues.push(issue);
-        return true;
-      });
+      const scoped = await this.#searchScoped(
+        call,
+        clauses,
+        'ORDER BY key DESC',
+        fields,
+        MAX_SCAN,
+        (issue) => {
+          looked += 1;
+          if (seen.has(issue.key)) return true;
+          seen.add(issue.key);
+          // Checked again here, so that an answer looser than the question cannot bring in an ignored
+          // ticket, one of another project or one that is no story.
+          if (this.#isIgnored(issue) || this.#ownKey(issue.key) !== issue.key) return true;
+          if (same(typeName(issue), issueTypes.slice)) issues.push(issue);
+          return true;
+        },
+      );
+      // No sprint to go by: there is no story to read, and so no group.
+      if (!scoped) return { ...this.#sortStories([], false), sprints: call.answer };
     } catch (error) {
       // Too slow is not the same as down: the stories can still be shown, only not put together.
       if (error instanceof PortUnavailableError && error.cause instanceof TookTooLong) {
         return { degraded: true, cut: false, groups: [], plain: [], groupOf: new Map(), nearMisses: [] };
       }
-      throw this.#blaming(error);
+      throw this.#blaming(error, call);
     }
-    return this.#sortStories(issues, looked >= MAX_SCAN);
+    return { ...this.#sortStories(issues, looked >= MAX_SCAN), sprints: call.answer };
+  }
+
+  /** The sprints in scope as one list call sees them: asked for once, and null without the setting. */
+  async #scopeCall(): Promise<SprintCall> {
+    return { answer: this.#sprints ? await this.#sprints.resolve() : null, retried: false };
+  }
+
+  /**
+   * One search for stories with the scope's conditions added. False when the scope is by sprints
+   * and there is none to go by: nothing was asked for.
+   *
+   * Jira refuses a query that names a sprint it no longer has, and a sprint deleted since the board
+   * was read is named until the held answer runs out. So when a query that named sprints is refused
+   * before any issue came back, the board is read again and the query sent once more, once in a
+   * list call; the fresh answer then serves the rest of that call.
+   */
+  async #searchScoped(
+    call: SprintCall,
+    clauses: readonly string[],
+    order: string,
+    fields: string[],
+    limit: number,
+    visit: (issue: Issue) => boolean,
+  ): Promise<boolean> {
+    const scoped = this.#scopeClauses(call);
+    if (scoped === null) return false;
+    let visited = 0;
+    try {
+      await this.#search(`${[...clauses, ...scoped].join(' AND ')} ${order}`, fields, limit, (issue) => {
+        visited += 1;
+        return visit(issue);
+      });
+      return true;
+    } catch (error) {
+      const stale = call.answer;
+      const refused =
+        error instanceof PortUnavailableError &&
+        error.cause instanceof JiraAnswer &&
+        error.cause.status === 400 &&
+        // A status Jira does not have is ours to answer for, and no fresh look at the board cures it.
+        !STATUS_REFUSED.test(error.cause.message);
+      if (!this.#sprints || !stale || stale.sprints.length === 0 || call.retried || visited > 0 || !refused)
+        throw error;
+      call.retried = true;
+      call.answer = await this.#sprints.again(stale);
+      return await this.#searchScoped(call, clauses, order, fields, limit, visit);
+    }
   }
 
   /**
    * The conditions `tracker.scope` adds to a query that lists stories, or null when the scope is by
    * sprints and there is none to go by: nothing can then be in scope, and nothing is asked for.
-   * Rejects when the board's sprints cannot be read: the list fails, and is never read unscoped.
    */
-  async #scopeClauses(): Promise<string[] | null> {
+  #scopeClauses(call: SprintCall): string[] | null {
     const scope = this.#config.scope;
     const clauses: string[] = [];
     if (scope?.label !== undefined) clauses.push(`labels = ${jqlString(scope.label)}`);
     if (scope?.features !== undefined)
       clauses.push(`parent IN (${scope.features.map(jqlString).join(', ')})`);
-    if (this.#sprints) {
-      const { clause } = await this.#sprints.resolve();
-      if (clause === null) return null;
-      clauses.push(clause);
+    if (call.answer) {
+      if (call.answer.clause === null) return null;
+      clauses.push(call.answer.clause);
     }
     // The operator's own condition goes last and inside parentheses, so an OR in it cannot widen
     // the conditions before it. The config has already refused anything that could close them early.
@@ -756,14 +811,17 @@ export class JiraTracker implements Tracker {
   }
 
   /** A failed listing of stories, saying where to look when Jira refused the query. */
-  #blaming(error: unknown): unknown {
+  #blaming(error: unknown, call: SprintCall): unknown {
     const scope = this.#config.scope;
     // The parts of the query the adapter did not write.
     const clauses = [
       ...(scope?.jql !== undefined ? ['tracker.scope.jql'] : []),
       ...(scope?.sprints?.orJql !== undefined ? ['tracker.scope.sprints.orJql'] : []),
     ];
-    return clauses.length > 0 ? blamingScope(error, clauses.join(' or ')) : blamingStatus(error);
+    // The sprints it named are Jira's too: one deleted since the board was read is refused.
+    const sprints = (call.answer?.sprints.length ?? 0) > 0;
+    if (clauses.length === 0 && !sprints) return blamingStatus(error);
+    return blamingScope(error, clauses.join(' or '), sprints);
   }
 
   /**
@@ -1411,16 +1469,21 @@ function blamingStatus(error: unknown): unknown {
   );
 }
 
-function blamingScope(error: unknown, setting: string): unknown {
+function blamingScope(error: unknown, setting: string, sprints: boolean): unknown {
   if (!(error instanceof PortUnavailableError)) return error;
   const cause = error.cause;
   if (!(cause instanceof JiraAnswer) || cause.status !== 400) return error;
   // Jira names the field it choked on. A status it does not have is one of ours, not the scope's.
   if (STATUS_REFUSED.test(cause.message)) return blamingStatus(error);
+  const clause = setting ? `the clause in ${setting}` : '';
+  // The board was read again before this refusal, so a deleted sprint is the less likely of the two.
+  const likely = !sprints
+    ? `The clause in ${setting} is the likely cause`
+    : `The likely cause is ${clause ? `${clause}, or ` : ''}a sprint named from tracker.scope.sprints that Jira no longer has`;
   return new PortUnavailableError(
     'tracker',
     // First, so that no later cut of a long answer can lose it.
-    new Error(`The clause in ${setting} is the likely cause: ${cause.message}`),
+    new Error(`${likely}: ${cause.message}`),
   );
 }
 

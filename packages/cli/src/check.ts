@@ -253,6 +253,16 @@ function trackerFailure(config: RangefinderConfig, cause: string, doing: string)
       ...(scope?.jql ? ['tracker.scope.jql'] : []),
       ...(scope?.sprints?.orJql ? ['tracker.scope.sprints.orJql'] : []),
     ];
+    // The query named sprints, and Jira refused it even after the board was read again. The project
+    // and the issue types are not in doubt here more than in any query, so they are not offered.
+    if (/named from tracker\.scope\.sprints\b/.test(cause)) {
+      return {
+        message: `${doing} failed: the tracker rejected the query${said}.`,
+        fix: `Run the check again: a sprint deleted a moment ago is read afresh. If it repeats${
+          written.length > 0 ? `, check the clause in ${written.join(' and ')}: you wrote it. Then` : ','
+        } check that the site knows the field "sprint" (it comes with Jira Software) and that the account may see every sprint of the board in tracker.scope.sprints.board. See docs/jira.md, "Scope by sprints".`,
+      };
+    }
     return {
       message: `${doing} failed: the tracker rejected the query${said}.`,
       fix: /tracker\.ignoreStatuses/.test(cause)
@@ -300,6 +310,8 @@ function trackerProblemFix(problem: TrackerProblem): string {
       return 'Only the query for released slices failed: the work in flight was read with the same credentials, scope and status names, so those are not the cause. The cause is given above; if it is an outage, run the check again. If Jira refused the query, see docs/jira.md, "Recently released slices", and report it with the cause. Until then the boards show work in flight without what was released lately.';
     case 'sprint_scope':
       return 'Work is listed only from the board\'s active and future sprints and the closed sprints that ended last. If that leaves too little: start or plan a sprint on the board, raise tracker.scope.sprints.closed (10 at most), or add tracker.scope.sprints.orJql for work to show whatever its sprint. See docs/jira.md, "Scope by sprints".';
+    case 'sprint_scope_cut':
+      return 'The board has more sprints than Rangefinder reads (1,000 active and future, 1,000 closed), and no setting raises that: starting a sprint or a higher tracker.scope.sprints.closed does not help. Point tracker.scope.sprints.board at a board with fewer sprints, or have old sprints removed in Jira; until then, add tracker.scope.sprints.orJql for the work that is missing. See docs/jira.md, "Scope by sprints".';
     case 'too_many_tasks':
       return 'Some tasks were left out because there are too many; fewer slices in flight would bring them back.';
     default:

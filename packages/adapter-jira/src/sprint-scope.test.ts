@@ -28,6 +28,8 @@ const config = (overrides: Record<string, unknown> = {}) =>
   JiraTrackerConfigSchema.parse({ ...base, ...overrides });
 const credentials = { email: 'bot@example.com', token: 'tok-secret' };
 const BOARD = 12;
+const NOW = Date.parse('2026-11-23T00:00:00.000Z');
+const SEARCH = '/rest/api/3/search/jql';
 const BASE = 'project = "CLAIM" AND issuetype = "Story" AND status NOT IN ("Released")';
 
 const sprint = (id: number, state: string, extra: Record<string, unknown> = {}) => ({
@@ -63,7 +65,9 @@ function make(
   scope: Record<string, unknown> | undefined,
   options: FakeJiraOptions = {},
   overrides: Record<string, unknown> = {},
-  clock: { now: number } = { now: Date.parse('2026-11-23T00:00:00.000Z') },
+  clock: { now: number } = { now: NOW },
+  /** Called before each request reaches Jira, with its path: where a test changes the world mid-list. */
+  before: (path: string) => void = () => undefined,
 ) {
   const jira = fakeJira(singleProjectSeed(sampleData()), {
     pageSize: 50,
@@ -71,7 +75,10 @@ function make(
     ...options,
   });
   const tracker = new JiraTracker(config({ ...(scope ? { scope } : {}), ...overrides }), credentials, {
-    fetch: jira.fetch,
+    fetch: (async (input, init) => {
+      before(new URL(String(input)).pathname);
+      return jira.fetch(input, init);
+    }) as typeof fetch,
     now: () => clock.now,
   });
   const agile = () => jira.calls.filter((call) => call.path.startsWith('/rest/agile/'));
@@ -139,7 +146,9 @@ describe('tracker.scope.sprints: the setting', () => {
 
 describe('which sprints are chosen', () => {
   const ids = (sprints: Array<Record<string, unknown>>, closed: number) =>
-    chooseSprints(sprints as never, closed).map((s) => s.id);
+    chooseSprints(sprints as never, { board: BOARD, closed, now: NOW }).chosen.map((s) => s.id);
+  const undated = (sprints: Array<Record<string, unknown>>, closed: number) =>
+    chooseSprints(sprints as never, { board: BOARD, closed, now: NOW }).undated;
 
   test('every active and future sprint, and the closed ones that ended last', () => {
     expect(ids(usual(), 2)).toEqual([40, 41, 42, 43]);
@@ -178,6 +187,83 @@ describe('which sprints are chosen', () => {
     expect(ids([sprint(5, 'closed', when), sprint(7, 'closed', when), sprint(6, 'closed', when)], 2)).toEqual(
       [6, 7],
     );
+  });
+
+  test('a closed sprint with no completion date and a planned end still to come ended now, not then', () => {
+    const sprints = [
+      // Closed early: its plan ran to next year, and that is not when it ended.
+      sprint(1, 'closed', { endDate: '2027-06-01T00:00:00.000Z' }),
+      sprint(2, 'closed', { completeDate: '2026-11-20T00:00:00.000Z' }),
+      sprint(3, 'closed', { completeDate: '2026-11-10T00:00:00.000Z' }),
+    ];
+    expect(ids(sprints, 2)).toEqual([2, 1]);
+    // "Now" is no later than a sprint completed at this very moment: the id then decides.
+    expect(
+      ids(
+        [
+          sprint(1, 'closed', { endDate: '2027-06-01T00:00:00.000Z' }),
+          sprint(2, 'closed', { completeDate: new Date(NOW).toISOString() }),
+        ],
+        1,
+      ),
+    ).toEqual([2]);
+  });
+
+  test('a date given as a number of milliseconds is read', () => {
+    const sprints = [
+      sprint(1, 'closed', { completeDate: Date.parse('2026-11-01T00:00:00.000Z') }),
+      sprint(2, 'closed', { completeDate: '2026-10-01T00:00:00.000Z' }),
+      sprint(3, 'closed', { endDate: Date.parse('2026-10-15T00:00:00.000Z') }),
+      sprint(4, 'closed', { completeDate: Number.NaN, endDate: Number.POSITIVE_INFINITY }),
+    ];
+    expect(ids(sprints, 3)).toEqual([2, 3, 1]);
+  });
+
+  test('closed sprints left out with no date at all are counted, and those chosen or dated are not', () => {
+    const sprints = [
+      sprint(9, 'closed'),
+      sprint(8, 'closed', { completeDate: 'not a date', endDate: null }),
+      sprint(2, 'closed', { completeDate: '2020-01-01T00:00:00.000Z' }),
+      sprint(1, 'closed', { completeDate: '2019-01-01T00:00:00.000Z' }),
+    ];
+    expect(undated(sprints, 1)).toBe(2);
+    expect(undated(sprints, 3)).toBe(1);
+    expect(undated(sprints, 4)).toBe(0);
+    // With no closed sprint wanted, none was left out for want of a date.
+    expect(undated(sprints, 0)).toBe(0);
+    expect(undated(usual(), 1)).toBe(0);
+  });
+
+  test('the last closed sprints are chosen among those made on this board', () => {
+    const sprints = [
+      sprint(1, 'closed', { completeDate: '2026-09-01T00:00:00.000Z' }),
+      sprint(2, 'closed', { completeDate: '2026-10-01T00:00:00.000Z' }),
+      // Another team's, closed later than either: listed here because it held some of this board's work.
+      sprint(3, 'closed', { completeDate: '2026-11-01T00:00:00.000Z', originBoardId: 31 }),
+      sprint(4, 'closed', { completeDate: '2026-11-15T00:00:00.000Z', originBoardId: 31 }),
+      // One that does not say where it was made is not known to be this board's.
+      sprint(5, 'closed', { completeDate: '2026-11-16T00:00:00.000Z', originBoardId: undefined }),
+      sprint(6, 'active', { originBoardId: 31 }),
+      sprint(7, 'future', { originBoardId: 31 }),
+      sprint(8, 'future'),
+    ];
+    // Active and future sprints of other boards stay: they hold this board's work.
+    expect(ids(sprints, 2)).toEqual([1, 2, 6, 7, 8]);
+    expect(ids(sprints, 10)).toEqual([1, 2, 6, 7, 8]);
+  });
+
+  test('where no sprint says which board made it, all closed sprints are chosen among, as before', () => {
+    const bare = (id: number, state: string, completeDate?: string) =>
+      sprint(id, state, { originBoardId: undefined, ...(completeDate ? { completeDate } : {}) });
+    const sprints = [
+      bare(1, 'closed', '2026-09-01T00:00:00.000Z'),
+      bare(2, 'closed', '2026-10-01T00:00:00.000Z'),
+      bare(3, 'closed', '2026-11-01T00:00:00.000Z'),
+      bare(4, 'active'),
+    ];
+    expect(ids(sprints, 2)).toEqual([2, 3, 4]);
+    // An origin that is no board id says nothing.
+    expect(ids([...sprints, sprint(5, 'future', { originBoardId: 'x' })], 2)).toEqual([2, 3, 4, 5]);
   });
 
   test('a state it does not know is left out, and a sprint listed twice counts once', () => {
@@ -396,7 +482,7 @@ describe('paging through the sprints', () => {
     expect(agile()).toHaveLength(21);
     expect(list.problems).toEqual([
       {
-        code: 'sprint_scope',
+        code: 'sprint_scope_cut',
         message:
           'Board 12 has more closed sprints than the 1000 that were read, so which of them closed last is not known and no closed sprint is in scope: work that is only in a closed sprint is not shown. Active and future sprints are not affected.',
       },
@@ -423,7 +509,7 @@ describe('paging through the sprints', () => {
     expect(queries()[0]).toContain(', 1000) ORDER');
     expect(list.problems).toEqual([
       {
-        code: 'sprint_scope',
+        code: 'sprint_scope_cut',
         message:
           'Only the first 1000 active and future sprints of board 12 were read: Jira has more, and work that is only in the rest is not shown.',
       },
@@ -438,6 +524,8 @@ describe('paging through the sprints', () => {
     const list = await tracker.listSlices({});
     expect(list.slices).toEqual([]);
     expect(queries()).toEqual([]);
+    // The bound and the empty list are two problems with two cures, and so two codes.
+    expect(list.problems.map((p) => p.code)).toEqual(['sprint_scope_cut', 'sprint_scope']);
     expect(list.problems.map((p) => p.message)).toEqual([
       expect.stringContaining('more closed sprints than the 1000 that were read'),
       'No slices are listed: board 12 (tracker.scope.sprints.board) has no active or future sprint, its closed sprints could not be told apart, and only work in those sprints is in scope.',
@@ -461,7 +549,7 @@ describe('paging through the sprints', () => {
     );
     const list = await tracker.listSlices({});
     expect(asked).toBe(20);
-    expect(list.problems.map((p) => p.code)).toEqual(['sprint_scope']);
+    expect(list.problems.map((p) => p.code)).toEqual(['sprint_scope_cut']);
   });
 });
 
@@ -486,11 +574,17 @@ describe('holding the answer', () => {
   });
 
   test('a failure is not kept: the next list asks again', async () => {
-    const { tracker, jira, agile } = make({ sprints: { board: BOARD } });
+    const { tracker, jira, agile, queries } = make(
+      { sprints: { board: BOARD } },
+      { extraIssues: [story('CLAIM-900'), story('CLAIM-901')], sprintsOf: { 'CLAIM-900': [42] } },
+    );
     jira.failNext(503);
     await expect(tracker.listSlices({})).rejects.toBeInstanceOf(PortUnavailableError);
+    expect(queries()).toEqual([]);
     const list = await tracker.listSlices({});
-    expect(list.slices.length).toBeGreaterThanOrEqual(0);
+    // The second list is the scoped one, made from a reading of its own: the failed one and both lists of this.
+    expect(list.slices.map((s) => s.key)).toEqual(['CLAIM-900']);
+    expect(list.problems).toEqual([]);
     expect(agile()).toHaveLength(3);
   });
 
@@ -622,12 +716,22 @@ describe('a board that cannot be read', () => {
     const orJql = 'status changed after -30d';
     const { tracker } = make({ sprints: { board: BOARD, orJql } });
     expect(await causeOf(tracker.listSlices({}))).toMatch(
-      /^The clause in tracker\.scope\.sprints\.orJql is the likely cause: Jira answered 400/,
+      /^The likely cause is the clause in tracker\.scope\.sprints\.orJql, or a sprint named from tracker\.scope\.sprints that Jira no longer has: Jira answered 400/,
     );
     const both = make({ sprints: { board: BOARD, orJql }, jql: 'updated >= -30d' });
     expect(await causeOf(both.tracker.listSlices({}))).toMatch(
-      /^The clause in tracker\.scope\.jql or tracker\.scope\.sprints\.orJql is the likely cause: /,
+      /^The likely cause is the clause in tracker\.scope\.jql or tracker\.scope\.sprints\.orJql, or a sprint named from /,
     );
+    // With no sprint in the query there is none to doubt, and the board is not read again.
+    const alone = make(
+      { sprints: { board: BOARD, closed: 0, orJql } },
+      { boards: { [BOARD]: { sprints: [] } } },
+    );
+    expect(await causeOf(alone.tracker.listSlices({}))).toMatch(
+      /^The clause in tracker\.scope\.sprints\.orJql is the likely cause: Jira answered 400/,
+    );
+    expect(alone.agile()).toHaveLength(1);
+    expect(alone.queries()).toHaveLength(1);
   });
 });
 
@@ -637,7 +741,7 @@ describe('what check is told', () => {
     await tracker.listSlices({});
     expect(await tracker.scopeNotes()).toEqual([
       'Scope by sprints: board 12, "Claims board" (tracker.scope.sprints).',
-      'Sprints in scope: Sprint 40 (closed), Sprint 41 (closed), Sprint 42 (active), Sprint 43 (future).',
+      'Sprints in scope: "Sprint 40" (closed), "Sprint 41" (closed), "Sprint 42" (active), "Sprint 43" (future).',
     ]);
     // The sprints came from the reading already held; only the name was asked for.
     expect(agile().map((call) => call.path)).toHaveLength(3);
@@ -648,7 +752,7 @@ describe('what check is told', () => {
     const orJql = 'status changed after -30d';
     const some = make({ sprints: { board: BOARD, closed: 0, orJql } });
     expect((await some.tracker.scopeNotes()).slice(1)).toEqual([
-      'Sprints in scope: Sprint 42 (active), Sprint 43 (future).',
+      'Sprints in scope: "Sprint 42" (active), "Sprint 43" (future).',
       'Also in scope: whatever matches tracker.scope.sprints.orJql.',
     ]);
     const none = make({ sprints: { board: BOARD, closed: 0 } }, { boards: { [BOARD]: { sprints: [] } } });
@@ -664,7 +768,7 @@ describe('what check is told', () => {
     jira.failNext(500);
     expect(await tracker.scopeNotes()).toEqual([
       'Scope by sprints: board 12 (tracker.scope.sprints).',
-      'Sprints in scope: Sprint 40 (closed), Sprint 41 (closed), Sprint 42 (active), Sprint 43 (future).',
+      'Sprints in scope: "Sprint 40" (closed), "Sprint 41" (closed), "Sprint 42" (active), "Sprint 43" (future).',
     ]);
   });
 
@@ -683,9 +787,9 @@ describe('what check is told', () => {
     expect(board).toMatch(/^Scope by sprints: board 12, "Board 'quoted' y+…" \(tracker\.scope\.sprints\)\.$/);
     expect((board ?? '').length).toBeLessThan(160);
     expect(named).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202e]/);
-    expect(named).toContain('Evil [31m name');
+    expect(named).toMatch(/^Sprints in scope: "Evil \[31m name x{45}…" \(active\), /);
     expect(named).toContain('sprint 2 (active), sprint 3 (active)');
-    expect(named).toMatch(/Sprint 36 \(future\) and 13 more\.$/);
+    expect(named).toMatch(/"Sprint 36" \(future\) and 13 more\.$/);
     expect((named ?? '').length).toBeLessThan(1500);
   });
 
@@ -693,5 +797,401 @@ describe('what check is told', () => {
     const { tracker, jira } = make({ sprints: { board: BOARD } });
     jira.failNext(404);
     expect(await causeOf(tracker.scopeNotes())).toContain('tracker.scope.sprints.board');
+  });
+});
+
+describe('a sprint deleted while the answer is held', () => {
+  const stories = [story('CLAIM-900'), story('CLAIM-901'), story('CLAIM-902', 'Released')];
+  const sprintsOf = { 'CLAIM-900': [42], 'CLAIM-901': [43], 'CLAIM-902': [41] };
+  const world = (sprints = usual()) => {
+    const boards = { [BOARD]: { name: 'Claims board', sprints } };
+    const remove = (id: number) => {
+      boards[BOARD].sprints = boards[BOARD].sprints.filter((s) => s.id !== id);
+    };
+    return {
+      boards,
+      remove,
+      options: { boards, refuseUnknownSprints: true, extraIssues: stories, sprintsOf },
+    };
+  };
+
+  test('the fake refuses a query naming a sprint no board lists', async () => {
+    const { options } = world();
+    const { jira } = make(undefined, options);
+    const ask = (jql: string) =>
+      jira.fetch('https://example.atlassian.net/rest/api/3/search/jql', {
+        method: 'POST',
+        headers: { authorization: 'Basic x', 'content-type': 'application/json' },
+        body: JSON.stringify({ jql, fields: ['summary'], maxResults: 50 }),
+      });
+    expect((await ask(`${BASE} AND sprint in (42, 43) ORDER BY key ASC`)).status).toBe(200);
+    const refused = await ask(`${BASE} AND sprint in (42, 44) ORDER BY key ASC`);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(await refused.json())).toContain("Sprint with id '44' does not exist");
+  });
+
+  test('a deleted future sprint: the board is read again, the query sent once more, and the list is whole', async () => {
+    const { options, remove } = world();
+    const { tracker, queries, agile } = make({ sprints: { board: BOARD } }, options);
+    expect((await tracker.listSlices({})).slices.map((s) => s.key)).toEqual(['CLAIM-900', 'CLAIM-901']);
+    remove(43);
+    const list = await tracker.listSlices({});
+    expect(queries()).toEqual([
+      `${BASE} AND sprint in (40, 41, 42, 43) ORDER BY key ASC`,
+      `${BASE} AND sprint in (40, 41, 42, 43) ORDER BY key ASC`,
+      `${BASE} AND sprint in (40, 41, 42) ORDER BY key ASC`,
+    ]);
+    expect(list.slices.map((s) => s.key)).toEqual(['CLAIM-900']);
+    expect(list.problems).toEqual([]);
+    // Two requests for the first reading and two for the one after the refusal.
+    expect(agile()).toHaveLength(4);
+    // The fresh reading is the one held now: the next list asks the board nothing and is not refused.
+    await tracker.listSlices({});
+    expect(agile()).toHaveLength(4);
+    expect(queries()).toHaveLength(4);
+    expect((await tracker.scopeNotes())[1]).toBe(
+      'Sprints in scope: "Sprint 40" (closed), "Sprint 41" (closed), "Sprint 42" (active).',
+    );
+  });
+
+  test('the rest of the list call goes by the fresh answer, problems included', async () => {
+    const { options, remove } = world([sprint(41, 'closed'), sprint(43, 'future')]);
+    const { tracker, queries } = make({ sprints: { board: BOARD, closed: 0 } }, options);
+    await tracker.listSlices({});
+    remove(43);
+    const list = await tracker.listSlices({ released: { withinDays: 14 } });
+    // The one sprint is gone, so there is none to go by: no third query, and the list says why.
+    expect(queries()).toHaveLength(2);
+    expect(list.slices).toEqual([]);
+    expect(list.problems.map((p) => p.message)).toEqual([
+      expect.stringMatching(/^No slices are listed: board 12 /),
+    ]);
+  });
+
+  test('a refused query for released slices is sent again too', async () => {
+    const { options, remove } = world();
+    let searches = 0;
+    const { tracker, queries } = make(
+      { sprints: { board: BOARD } },
+      { ...options, now: () => NOW },
+      {},
+      { now: NOW },
+      // The sprint goes after the work in flight was read and before the released work is.
+      (path) => {
+        if (path === SEARCH && ++searches === 2) remove(43);
+      },
+    );
+    const list = await tracker.listSlices({ released: { withinDays: 14 } });
+    expect(queries().map((jql) => jql.match(/sprint in \(([^)]*)\)/)?.[1])).toEqual([
+      '40, 41, 42, 43',
+      '40, 41, 42, 43',
+      '40, 41, 42',
+    ]);
+    expect(list.slices.map((s) => s.key)).toEqual(['CLAIM-900', 'CLAIM-901', 'CLAIM-902']);
+    expect(list.problems).toEqual([]);
+  });
+
+  test('with platform stories the reading is sent again in the same way', async () => {
+    const { options, remove } = world();
+    const platformStories = { platforms: { ios: { prefixes: ['[iOS]'] } } };
+    const clock = { now: NOW };
+    const { tracker, queries, agile } = make(
+      { sprints: { board: BOARD } },
+      options,
+      { platformStories },
+      clock,
+    );
+    await tracker.listSlices({});
+    remove(43);
+    // Past the few seconds the stories are held for, and well inside the sprints' five minutes.
+    clock.now += 60_000;
+    const list = await tracker.listSlices({});
+    // The stories' words are read by key after, and carry no scope.
+    expect(queries().flatMap((jql) => jql.match(/sprint in \(([^)]*)\)/)?.[1] ?? [])).toEqual([
+      '40, 41, 42, 43',
+      '40, 41, 42, 43',
+      '40, 41, 42',
+    ]);
+    expect(list.slices.map((s) => s.key)).toEqual(['CLAIM-900']);
+    expect(list.problems).toEqual([]);
+    expect(agile()).toHaveLength(4);
+  });
+
+  test('refused again: one retry and no more, and the message names tracker.scope.sprints', async () => {
+    const jira = fakeJira(singleProjectSeed(sampleData()), {
+      pageSize: 50,
+      boards: { [BOARD]: { sprints: usual() } },
+    });
+    const refusing = (scope: Record<string, unknown>) => {
+      const asked = { board: 0, search: 0 };
+      const tracker = new JiraTracker(config({ scope }), credentials, {
+        fetch: (async (input, init) => {
+          if (String(input).includes('/rest/agile/')) asked.board += 1;
+          if (!String(input).endsWith(SEARCH)) return jira.fetch(input, init);
+          asked.search += 1;
+          return new Response(JSON.stringify({ errorMessages: ["Sprint with id '43' does not exist."] }), {
+            status: 400,
+          });
+        }) as typeof fetch,
+      });
+      return { tracker, asked };
+    };
+    const plain = refusing({ sprints: { board: BOARD } });
+    expect(await causeOf(plain.tracker.listSlices({}))).toBe(
+      "The likely cause is a sprint named from tracker.scope.sprints that Jira no longer has: Jira answered 400: Sprint with id '43' does not exist.",
+    );
+    expect(plain.asked).toEqual({ board: 4, search: 2 });
+    const all = refusing({ sprints: { board: BOARD, orJql: 'a = 1' }, jql: 'b = 2' });
+    expect(await causeOf(all.tracker.listSlices({}))).toMatch(
+      /^The likely cause is the clause in tracker\.scope\.jql or tracker\.scope\.sprints\.orJql, or a sprint named from tracker\.scope\.sprints that Jira no longer has: Jira answered 400: /,
+    );
+    expect(all.asked).toEqual({ board: 4, search: 2 });
+  });
+
+  test('a refusal that names a status is not the sprints, and the board is not read again', async () => {
+    const { tracker, jira, agile, queries } = make({ sprints: { board: BOARD } });
+    await tracker.listSlices({});
+    jira.failNext(400, { errorMessages: ["The value 'Bin' does not exist for the field 'status'."] });
+    expect(await causeOf(tracker.listSlices({}))).toMatch(/^A status name in tracker\.ignoreStatuses/);
+    expect(agile()).toHaveLength(2);
+    expect(queries()).toHaveLength(2);
+  });
+
+  test('an outage is not a refusal: nothing is retried', async () => {
+    const { tracker, jira, agile, queries } = make({ sprints: { board: BOARD } });
+    await tracker.listSlices({});
+    jira.failNext(503);
+    expect(await causeOf(tracker.listSlices({}))).toBe('Jira answered 503');
+    expect(agile()).toHaveLength(2);
+    expect(queries()).toHaveLength(2);
+  });
+});
+
+describe('one answer for one list', () => {
+  const stories = [story('CLAIM-900'), story('CLAIM-910', 'Released')];
+  const sprintsOf = { 'CLAIM-900': [42], 'CLAIM-910': [41] };
+
+  test('a hold that runs out mid-list changes neither the queries after it nor the problems', async () => {
+    const boards = { [BOARD]: { sprints: usual() } };
+    const clock = { now: NOW };
+    let searches = 0;
+    const { tracker, queries, agile } = make(
+      { sprints: { board: BOARD } },
+      { boards, extraIssues: stories, sprintsOf, now: () => NOW },
+      {},
+      clock,
+      (path) => {
+        if (path !== SEARCH || ++searches !== 1) return;
+        // While the work in flight is being read, the five minutes pass and the board loses every sprint.
+        clock.now += 5 * 60_000 + 1;
+        boards[BOARD].sprints = [];
+      },
+    );
+    const list = await tracker.listSlices({ released: { withinDays: 14 } });
+    expect(queries()).toHaveLength(2);
+    expect(queries().every((jql) => jql.includes(' AND sprint in (40, 41, 42, 43) ORDER BY '))).toBe(true);
+    // A good list is kept whole, and is not told that nothing is listed.
+    expect(list.slices.map((s) => s.key)).toEqual(['CLAIM-900', 'CLAIM-910']);
+    expect(list.problems).toEqual([]);
+    expect(agile()).toHaveLength(2);
+    // The next list is another call, and goes by the board as it now is.
+    const next = await tracker.listSlices({});
+    expect(next.slices).toEqual([]);
+    expect(next.problems.map((p) => p.code)).toEqual(['sprint_scope']);
+  });
+
+  test('the same on the grouped path: the problems are those of the sprints the stories were read by', async () => {
+    const boards = { [BOARD]: { sprints: usual() } };
+    const clock = { now: NOW };
+    let searches = 0;
+    const platformStories = { platforms: { ios: { prefixes: ['[iOS]'] }, android: { prefixes: ['[And]'] } } };
+    const { tracker, agile } = make(
+      { sprints: { board: BOARD } },
+      {
+        boards,
+        extraIssues: [
+          story('CLAIM-920', 'In Dev', { summary: '[iOS] Polling' }),
+          story('CLAIM-921', 'In Dev', { summary: '[And] Polling' }),
+        ],
+        sprintsOf: { 'CLAIM-920': [42], 'CLAIM-921': [43] },
+      },
+      { platformStories },
+      clock,
+      (path) => {
+        if (path !== SEARCH || ++searches !== 1) return;
+        clock.now += 5 * 60_000 + 1;
+        boards[BOARD].sprints = [];
+      },
+    );
+    const list = await tracker.listSlices({});
+    expect(list.slices.map((s) => s.key)).toEqual(['CLAIM-920']);
+    expect(list.problems).toEqual([]);
+    expect(agile()).toHaveLength(2);
+  });
+
+  test('problems with the sprints go with a grouped list as with any other', async () => {
+    const platformStories = { platforms: { ios: { prefixes: ['[iOS]'] }, android: { prefixes: ['[And]'] } } };
+    const { tracker } = make(
+      { sprints: { board: BOARD, closed: 1 } },
+      {
+        boards: { [BOARD]: { sprints: [...usual(), sprint(30, 'closed')] } },
+        extraIssues: [
+          story('CLAIM-920', 'In Dev', { summary: '[iOS] Polling' }),
+          story('CLAIM-921', 'In Dev', { summary: '[And] Polling' }),
+        ],
+        sprintsOf: { 'CLAIM-920': [42], 'CLAIM-921': [43] },
+      },
+      { platformStories },
+    );
+    const list = await tracker.listSlices({ released: { withinDays: 14 } });
+    expect(list.slices.map((s) => s.key)).toEqual(['CLAIM-920']);
+    expect(list.problems).toEqual([
+      {
+        code: 'sprint_scope',
+        message:
+          '1 closed sprint of board 12 gives no completion or end date that could be read, so it was taken for the oldest and left out of the last 1 closed: if one of them closed lately, work that is only in it is not shown.',
+      },
+    ]);
+  });
+});
+
+describe('sprints that are left out and might belong', () => {
+  test('sprints in a state it does not know are counted, once each, and the list says how many', async () => {
+    const jira = fakeJira(singleProjectSeed(sampleData()), {});
+    const tracker = new JiraTracker(config({ scope: { sprints: { board: BOARD } } }), credentials, {
+      fetch: (async (input, init) => {
+        const url = new URL(String(input));
+        if (!url.pathname.startsWith('/rest/agile/')) return jira.fetch(input, init);
+        // An answer looser than the question: both listings carry sprints in states nobody asked for.
+        const values = [
+          sprint(50, 'archived'),
+          sprint(51, 'PAUSED'),
+          sprint(52, 'active'),
+          sprint(50, 'archived'),
+        ];
+        return new Response(JSON.stringify({ isLast: true, values }), { status: 200 });
+      }) as typeof fetch,
+    });
+    const list = await tracker.listSlices({});
+    expect(list.problems).toEqual([
+      {
+        code: 'sprint_scope',
+        message:
+          '2 sprints of board 12 are in a state that is not active, future or closed, and were left out: work that is only there is not shown.',
+      },
+    ]);
+    expect((await tracker.scopeNotes())[1]).toBe('Sprints in scope: "Sprint 52" (active).');
+  });
+
+  test('a closed sprint with no dates that the chosen ones leave out is said', async () => {
+    const { tracker, queries } = make(
+      { sprints: { board: BOARD } },
+      {
+        boards: {
+          [BOARD]: { sprints: [...usual(), sprint(30, 'closed'), sprint(31, 'closed', { endDate: '' })] },
+        },
+      },
+    );
+    const list = await tracker.listSlices({});
+    expect(queries()[0]).toContain('sprint in (40, 41, 42, 43)');
+    expect(list.problems).toEqual([
+      {
+        code: 'sprint_scope',
+        message:
+          '2 closed sprints of board 12 give no completion or end date that could be read, so they were taken for the oldest and left out of the last 2 closed: if one of them closed lately, work that is only in it is not shown.',
+      },
+    ]);
+    // Chosen all the same, it is not left out and nothing is said.
+    const wide = make(
+      { sprints: { board: BOARD, closed: 10 } },
+      { boards: { [BOARD]: { sprints: [...usual(), sprint(30, 'closed')] } } },
+    );
+    expect((await wide.tracker.listSlices({})).problems).toEqual([]);
+  });
+
+  test('a closed sprint whose planned end is still to come is among the last closed, by the clock given', async () => {
+    const { tracker, queries } = make(
+      { sprints: { board: BOARD, closed: 1 } },
+      {
+        boards: {
+          [BOARD]: { sprints: [...usual(), sprint(38, 'closed', { endDate: '2027-01-01T00:00:00.000Z' })] },
+        },
+      },
+    );
+    await tracker.listSlices({});
+    expect(queries()[0]).toContain('sprint in (38, 42, 43)');
+  });
+});
+
+describe('sprints of other boards', () => {
+  const shared = () => [
+    ...usual(),
+    sprint(60, 'closed', { completeDate: '2026-11-20T03:00:00.000Z', originBoardId: 31 }),
+    sprint(61, 'active', { originBoardId: 31, name: 'Sprint 9' }),
+    sprint(62, 'future', { originBoardId: 31 }),
+  ];
+
+  test("another board's closed sprint does not push out this board's, and its open ones stay in scope", async () => {
+    const { tracker, queries } = make(
+      { sprints: { board: BOARD } },
+      { boards: { [BOARD]: { sprints: shared() } } },
+    );
+    const list = await tracker.listSlices({});
+    expect(queries()[0]).toBe(`${BASE} AND sprint in (40, 41, 42, 61, 43, 62) ORDER BY key ASC`);
+    expect(list.problems).toEqual([]);
+  });
+
+  test('check marks the ones that are from another board', async () => {
+    const { tracker } = make({ sprints: { board: BOARD } }, { boards: { [BOARD]: { sprints: shared() } } });
+    expect((await tracker.scopeNotes())[1]).toBe(
+      'Sprints in scope: "Sprint 40" (closed), "Sprint 41" (closed), "Sprint 42" (active), "Sprint 9" (active, from board 31), "Sprint 43" (future), "Sprint 62" (future, from board 31).',
+    );
+  });
+
+  test('an origin that is not a board id marks nothing', async () => {
+    const sprints = [
+      sprint(1, 'active', { originBoardId: '31) OR (1 = 1' }),
+      sprint(2, 'active', { originBoardId: -4 }),
+    ];
+    const { tracker } = make({ sprints: { board: BOARD, closed: 0 } }, { boards: { [BOARD]: { sprints } } });
+    expect((await tracker.scopeNotes())[1]).toBe(
+      'Sprints in scope: "Sprint 1" (active), "Sprint 2" (active).',
+    );
+  });
+});
+
+describe('the line that names the sprints', () => {
+  test('long names never push "and N more" past what the CLI keeps of a line', async () => {
+    const sprints = Array.from({ length: 45 }, (_, n) =>
+      sprint(100 + n, 'future', { name: `Sprint ${100 + n} ${'w'.repeat(300)}`, originBoardId: 987_654_321 }),
+    );
+    const { tracker } = make({ sprints: { board: BOARD, closed: 0 } }, { boards: { [BOARD]: { sprints } } });
+    const [, named] = await tracker.scopeNotes();
+    // The CLI cuts a line at 2,000 characters; this one ends well inside that, with its count.
+    expect((named ?? '').length).toBeLessThanOrEqual(1_600);
+    const [, shown, more] = (named ?? '').match(/^Sprints in scope: (.*) and (\d+) more\.$/) ?? [];
+    const count = (shown ?? '').split('), ').length;
+    expect(count).toBeGreaterThan(5);
+    expect(count + Number(more)).toBe(45);
+    expect(shown).toMatch(/^"Sprint 100 w+…" \(future, from board 987654321\), "Sprint 101 /);
+  });
+
+  test('a name is quoted, holds no quote of its own, and nothing that cannot be seen', async () => {
+    const hidden = '؜­͏​‮⁦﻿\u{e0001}\u{e0041}\u{e007f}᠎ㅤ';
+    const sprints = [
+      sprint(1, 'active', { name: `Spr${hidden}int "A"  one\u0085two` }),
+      sprint(2, 'active', { name: hidden }),
+      // Cut inside a pair: the half is dropped, not shown.
+      sprint(3, 'active', { name: `${'z'.repeat(59)}\u{1f600}` }),
+    ];
+    const { tracker } = make(
+      { sprints: { board: BOARD, closed: 0 } },
+      { boards: { [BOARD]: { name: `Cla${hidden}ims`, sprints } } },
+    );
+    const [board, named] = await tracker.scopeNotes();
+    expect(board).toBe('Scope by sprints: board 12, "Claims" (tracker.scope.sprints).');
+    expect(named).toBe(
+      `Sprints in scope: "Sprint 'A' one two" (active), sprint 2 (active), "${'z'.repeat(59)}…" (active).`,
+    );
   });
 });

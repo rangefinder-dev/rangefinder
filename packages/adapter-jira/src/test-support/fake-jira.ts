@@ -80,6 +80,12 @@ export interface FakeJiraOptions {
   boards?: Record<number, { name?: string; sprints: Array<Record<string, unknown>> }>;
   /** The ids of the sprints an issue is in, by issue key: what `sprint in (...)` is answered from. */
   sprintsOf?: Record<string, number[]>;
+  /**
+   * Refuse a query that names a sprint id no board lists, as Jira is believed to (a 400, "Sprint
+   * with id ... does not exist"): what a query sees when a sprint was deleted after it was read.
+   * The boards are looked at when the query arrives, so a test may take a sprint away between two.
+   */
+  refuseUnknownSprints?: boolean;
 }
 
 /** The query is one Jira would answer with a 400. */
@@ -204,6 +210,8 @@ function runJql(
   scopeClauses: Record<string, (issue: JiraIssue) => boolean> = {},
   now: () => number = Date.now,
   sprintsOf: Record<string, number[]> = {},
+  /** The sprint ids that exist, when a query naming any other is to be refused. */
+  knownSprints: ReadonlySet<number> | null = null,
 ): JiraIssue[] {
   const byUpdated = / ORDER BY updated DESC, key ASC$/.test(jql);
   const descending = / ORDER BY key DESC$/.test(jql);
@@ -217,6 +225,12 @@ function runJql(
   };
   const inSprint = (ids: string) => {
     const wanted = ids.split(', ').map(Number);
+    const gone = knownSprints ? wanted.find((id) => !knownSprints.has(id)) : undefined;
+    if (gone !== undefined) {
+      throw new RefusedJql(
+        `Sprint with id '${gone}' does not exist or you do not have permission to view it.`,
+      );
+    }
     return (i: JiraIssue) => (sprintsOf[i.key] ?? []).some((id) => wanted.includes(id));
   };
   // The sprints of a scope, with or without the operator's alternative. The alternative is read to
@@ -372,6 +386,13 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           options.scopeClauses,
           options.now,
           options.sprintsOf,
+          options.refuseUnknownSprints
+            ? new Set(
+                Object.values(options.boards ?? {}).flatMap((board) =>
+                  board.sprints.map((sprint) => Number(sprint.id)),
+                ),
+              )
+            : null,
         );
       } catch (error) {
         if (error instanceof RefusedJql) return json(400, { errorMessages: [error.message] });

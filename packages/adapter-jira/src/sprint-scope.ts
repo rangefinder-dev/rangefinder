@@ -27,7 +27,13 @@ const READING_BUDGET = 4;
 export const SPRINTS_KEPT_MS = 5 * 60_000;
 /** How many sprints `check` names; the rest are counted. */
 const MAX_SPRINTS_NAMED = 30;
-const MAX_SPRINT_NAME = 80;
+const MAX_SPRINT_NAME = 60;
+/**
+ * The most characters of names in the line that names the sprints. The CLI cuts a line of a
+ * tracker's at 2,000 characters, and a cut there would lose "and N more" from the end: so the line
+ * is bounded here, where what is left out can still be counted.
+ */
+const MAX_SPRINTS_LINE = 1_500;
 const MAX_BOARD_NAME = 100;
 
 /** One sprint as the board lists it. Only the id ever reaches a query; the name is only ever shown. */
@@ -37,6 +43,8 @@ const BoardSprintSchema = z.object({
   name: z.unknown().optional(),
   endDate: z.unknown().optional(),
   completeDate: z.unknown().optional(),
+  /** The board the sprint was made on. A board also lists sprints of other boards that hold its work. */
+  originBoardId: z.unknown().optional(),
 });
 export type BoardSprint = z.infer<typeof BoardSprintSchema>;
 
@@ -52,6 +60,8 @@ export interface SprintInScope {
   /** As Jira gave it: untrusted, and made plain before it is shown. */
   name: string;
   state: SprintState;
+  /** The board the sprint was made on, when Jira says and it is not the board asked. */
+  fromBoard?: number;
 }
 
 export interface SprintScopeAnswer {
@@ -62,32 +72,67 @@ export interface SprintScopeAnswer {
   problems: TrackerProblem[];
 }
 
+/**
+ * The sprints as one list call sees them. The answer is asked for once and serves every query of
+ * the call and its problems; it changes only when Jira refuses a query that names a sprint, and
+ * the board is then read again, once.
+ */
+export interface SprintCall {
+  /** Null without `tracker.scope.sprints`. */
+  answer: SprintScopeAnswer | null;
+  retried: boolean;
+}
+
 const stateOf = (sprint: BoardSprint): SprintState | null => {
   const state = sprint.state.toLowerCase();
   return state === 'closed' || state === 'active' || state === 'future' ? state : null;
 };
 
-/** When a closed sprint ended: when it was completed, else its planned end, else never (the oldest). */
-function endedMs(sprint: BoardSprint): number {
-  for (const value of [sprint.completeDate, sprint.endDate]) {
-    const time = typeof value === 'string' ? Date.parse(value) : Number.NaN;
-    if (Number.isFinite(time)) return time;
-  }
-  return Number.NEGATIVE_INFINITY;
+/** A time as Jira gives it: text, or milliseconds since 1970 as a number. NaN when it is neither. */
+function timeMs(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : Number.NaN;
+  return typeof value === 'string' ? Date.parse(value) : Number.NaN;
 }
 
-const olderFirst = (a: BoardSprint, b: BoardSprint): number => {
-  const [x, y] = [endedMs(a), endedMs(b)];
-  // Ids are given out in order, so among equals the higher id is taken for the later sprint.
-  return x === y ? a.id - b.id : x < y ? -1 : 1;
-};
+/**
+ * When a closed sprint ended: when it was completed, else its planned end, else never (the oldest).
+ * A planned end still to come is not when a sprint that is already closed ended: it counts as
+ * ended now, so that it does not sort ahead of every sprint that says when it was completed.
+ */
+function endedMs(sprint: BoardSprint, now: number): number {
+  const completed = timeMs(sprint.completeDate);
+  if (Number.isFinite(completed)) return completed;
+  const planned = timeMs(sprint.endDate);
+  return Number.isFinite(planned) ? Math.min(planned, now) : Number.NEGATIVE_INFINITY;
+}
+
+/** The board a sprint was made on, or null when the answer does not say. */
+function originOf(sprint: BoardSprint): number | null {
+  const origin = sprint.originBoardId;
+  return typeof origin === 'number' && Number.isSafeInteger(origin) && origin > 0 ? origin : null;
+}
+
+export interface SprintChoice {
+  /** Closed sprints oldest first, then active, then future, each by id. */
+  chosen: BoardSprint[];
+  /** Closed sprints left out that give no date at all: taken for the oldest, which they may not be. */
+  undated: number;
+}
 
 /**
  * The sprints in scope among those a board lists: every active and future one, and the `closed`
- * closed ones that ended last. Closed sprints come first, oldest first, then active, then future,
- * each by id. A sprint listed twice counts once, and one in a state not asked about is left out.
+ * closed ones that ended last. A sprint listed twice counts once, and one in a state not asked
+ * about is left out.
+ *
+ * A board lists sprints made on other boards too, when they hold its work. The active and future
+ * ones stay: that work is this board's. The last closed sprints are chosen among the board's own,
+ * or another team's cadence would push this team's out. Where no sprint listed says which board it
+ * was made on, there is nothing to tell them apart by, and all closed sprints are chosen among.
  */
-export function chooseSprints(sprints: readonly BoardSprint[], closed: number): BoardSprint[] {
+export function chooseSprints(
+  sprints: readonly BoardSprint[],
+  { board, closed, now }: { board: number; closed: number; now: number },
+): SprintChoice {
   const seen = new Set<number>();
   const byState: Record<SprintState, BoardSprint[]> = { closed: [], active: [], future: [] };
   for (const sprint of sprints) {
@@ -96,9 +141,20 @@ export function chooseSprints(sprints: readonly BoardSprint[], closed: number): 
     seen.add(sprint.id);
     byState[state].push(sprint);
   }
-  const recent = closed > 0 ? byState.closed.sort(olderFirst).slice(-closed) : [];
+  const origins = sprints.some((sprint) => originOf(sprint) !== null);
+  const own = origins ? byState.closed.filter((sprint) => originOf(sprint) === board) : byState.closed;
+  const ended = new Map(own.map((sprint) => [sprint, endedMs(sprint, now)]));
+  const when = (sprint: BoardSprint) => ended.get(sprint) ?? Number.NEGATIVE_INFINITY;
+  // Ids are given out in order, so among equals the higher id is taken for the later sprint.
+  own.sort((a, b) => (when(a) === when(b) ? a.id - b.id : when(a) < when(b) ? -1 : 1));
+  const recent = closed > 0 ? own.slice(-closed) : [];
+  // With none wanted, none was left out for want of a date.
+  const undated =
+    closed > 0
+      ? own.slice(0, -closed).filter((sprint) => when(sprint) === Number.NEGATIVE_INFINITY).length
+      : 0;
   const byId = (a: BoardSprint, b: BoardSprint) => a.id - b.id;
-  return [...recent, ...byState.active.sort(byId), ...byState.future.sort(byId)];
+  return { chosen: [...recent, ...byState.active.sort(byId), ...byState.future.sort(byId)], undated };
 }
 
 /**
@@ -119,18 +175,31 @@ export function sprintClause(ids: readonly number[], orJql?: string): string | n
   return sprints;
 }
 
+/**
+ * What cannot be seen and can hide or reorder text. There is no shared helper for this that an
+ * adapter can reach, so this follows the two the repo has: every format character, as the title
+ * helper in the ports package drops them (U+00AD, U+061C, the zero-width and direction marks, the
+ * tag block), and the joiner and blank fillers the server's audit names beside them.
+ */
+// U+034F is a combining mark, and stands outside the class so that it is matched on its own.
+const UNSEEN = /\p{Cf}|\u034f|[\u115f\u1160\u3164\uffa0]/gu;
+
 /** Jira's text on one line of plain text, cut to length: it is shown in a terminal. */
 function plain(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
   const line = value
     .slice(0, max * 4)
     // Characters that reorder or hide text are dropped; control characters become a space.
-    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .replace(UNSEEN, '')
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')
     .replace(/ {2,}/g, ' ')
     .trim();
-  return line.length > max ? `${line.slice(0, max)}…` : line;
+  if (line.length <= max) return line;
+  // Never half of a pair: the cut end is shown, and a lone half is no character.
+  return `${line.slice(0, max).replace(/[\ud800-\udbff]$/, '')}…`;
 }
+
+const many = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`;
 
 export interface SprintScopeHttp {
   baseUrl: string;
@@ -179,6 +248,20 @@ export class SprintScope {
   }
 
   /**
+   * A fresh reading for a caller whose query, naming the sprints of `stale`, Jira has just refused:
+   * a sprint deleted since the board was read is still named until the held answer runs out, and
+   * Jira refuses a query that names a sprint it no longer has. The held answer is dropped only if
+   * it is still the stale one, so callers refused together share one new reading.
+   */
+  async again(stale: SprintScopeAnswer): Promise<SprintScopeAnswer> {
+    const held = this.#held;
+    if (held && held.until !== null && (await held.reading) === stale && this.#held === held) {
+      this.#held = null;
+    }
+    return await this.resolve();
+  }
+
+  /**
    * For `rangefinder check`: the board, by name where Jira gives it, and the sprints in scope by
    * name and state. Every name is made plain and cut, and only so many sprints are named.
    */
@@ -187,12 +270,21 @@ export class SprintScope {
     const answer = await this.resolve();
     const name = await this.#boardName();
     const lines = [`Scope by sprints: board ${board}${name ? `, "${name}"` : ''} (tracker.scope.sprints).`];
-    const named = answer.sprints
-      .slice(0, MAX_SPRINTS_NAMED)
-      .map((sprint) => `${plain(sprint.name, MAX_SPRINT_NAME) || `sprint ${sprint.id}`} (${sprint.state})`);
+    const named: string[] = [];
+    let length = 0;
+    for (const sprint of answer.sprints.slice(0, MAX_SPRINTS_NAMED)) {
+      // Between double quotes, as the board's name is, so it holds none of its own.
+      const name = plain(sprint.name, MAX_SPRINT_NAME).replace(/"/g, "'");
+      const state =
+        sprint.fromBoard === undefined ? sprint.state : `${sprint.state}, from board ${sprint.fromBoard}`;
+      const text = `${name ? `"${name}"` : `sprint ${sprint.id}`} (${state})`;
+      if (length + text.length > MAX_SPRINTS_LINE) break;
+      named.push(text);
+      length += text.length + 2;
+    }
     const more = answer.sprints.length - named.length;
     lines.push(
-      named.length === 0
+      answer.sprints.length === 0
         ? 'No sprint is in scope.'
         : `Sprints in scope: ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
     );
@@ -216,18 +308,21 @@ export class SprintScope {
     const { board, closed, orJql } = this.#settings;
     const deadline = this.#http.now() + this.#http.timeoutMs * READING_BUDGET;
     const problems: TrackerProblem[] = [];
+    // Sprints in a state that is none of the three, by id: counted once however often listed.
+    const unknown = new Set<number>();
     let open: { sprints: BoardSprint[]; cut: boolean };
     // With none wanted, the closed sprints are not asked for: an old board has hundreds.
     let ended: { sprints: BoardSprint[]; cut: boolean } = { sprints: [], cut: false };
     try {
-      open = await this.#list(['active', 'future'], deadline);
-      if (closed > 0) ended = await this.#list(['closed'], deadline);
+      open = await this.#list(['active', 'future'], deadline, unknown);
+      if (closed > 0) ended = await this.#list(['closed'], deadline, unknown);
     } catch (error) {
       throw unreadable(board, error);
     }
+    // The two cuts have a code of their own: nothing done to the sprints or to `closed` cures them.
     if (open.cut) {
       problems.push({
-        code: 'sprint_scope',
+        code: 'sprint_scope_cut',
         message: `Only the first ${open.sprints.length} active and future sprints of board ${board} were read: Jira has more, and work that is only in the rest is not shown.`,
       });
     }
@@ -235,11 +330,27 @@ export class SprintScope {
     // order it lists them in. So none is chosen: old work shown as recent would be a guess.
     if (ended.cut) {
       problems.push({
-        code: 'sprint_scope',
+        code: 'sprint_scope_cut',
         message: `Board ${board} has more closed sprints than the ${ended.sprints.length} that were read, so which of them closed last is not known and no closed sprint is in scope: work that is only in a closed sprint is not shown. Active and future sprints are not affected.`,
       });
     }
-    const chosen = chooseSprints([...open.sprints, ...(ended.cut ? [] : ended.sprints)], closed);
+    if (unknown.size > 0) {
+      problems.push({
+        code: 'sprint_scope',
+        message: `${many(unknown.size, 'sprint')} of board ${board} ${unknown.size === 1 ? 'is' : 'are'} in a state that is not active, future or closed, and ${unknown.size === 1 ? 'was' : 'were'} left out: work that is only there is not shown.`,
+      });
+    }
+    const { chosen, undated } = chooseSprints([...open.sprints, ...(ended.cut ? [] : ended.sprints)], {
+      board,
+      closed,
+      now: this.#http.now(),
+    });
+    if (undated > 0) {
+      problems.push({
+        code: 'sprint_scope',
+        message: `${many(undated, 'closed sprint')} of board ${board} ${undated === 1 ? 'gives' : 'give'} no completion or end date that could be read, so ${undated === 1 ? 'it was' : 'they were'} taken for the oldest and left out of the last ${closed} closed: if one of them closed lately, work that is only in it is not shown.`,
+      });
+    }
     const clause = sprintClause(
       chosen.map((sprint) => sprint.id),
       orJql,
@@ -252,22 +363,28 @@ export class SprintScope {
           : `No slices are listed: board ${board} (tracker.scope.sprints.board) has no active, future or recent closed sprint, and only work in those sprints is in scope.`,
       });
     }
-    const sprints = chosen.map((sprint) => ({
-      id: sprint.id,
-      name: typeof sprint.name === 'string' ? sprint.name.slice(0, MAX_SPRINT_NAME * 4) : '',
-      // chooseSprints keeps only the three states.
-      state: stateOf(sprint) as SprintState,
-    }));
+    const sprints = chosen.map((sprint) => {
+      const origin = originOf(sprint);
+      return {
+        id: sprint.id,
+        name: typeof sprint.name === 'string' ? sprint.name.slice(0, MAX_SPRINT_NAME * 4) : '',
+        // chooseSprints keeps only the three states.
+        state: stateOf(sprint) as SprintState,
+        ...(origin !== null && origin !== board ? { fromBoard: origin } : {}),
+      };
+    });
     return { clause, sprints, problems };
   }
 
   /**
-   * The board's sprints in these states, page by page, each once. `cut` when the pages allowed ran
+   * The board's sprints in these states, page by page, each once; one in a state that is none of
+   * the three is noted in `unknown` and left out. `cut` when the pages allowed ran
    * out before Jira said there were no more: the sprints read are then only a part.
    */
   async #list(
     states: readonly SprintState[],
     deadline: number,
+    unknown: Set<number>,
   ): Promise<{ sprints: BoardSprint[]; cut: boolean }> {
     const sprints: BoardSprint[] = [];
     const seen = new Set<number>();
@@ -290,6 +407,7 @@ export class SprintScope {
         // Checked again here, so that an answer looser than the question cannot bring in a sprint
         // in a state that was not asked for.
         const state = stateOf(sprint);
+        if (state === null) unknown.add(sprint.id);
         if (state === null || !states.includes(state) || seen.has(sprint.id)) continue;
         seen.add(sprint.id);
         sprints.push(sprint);
