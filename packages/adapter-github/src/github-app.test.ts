@@ -292,7 +292,7 @@ describe('when the app cannot authenticate', () => {
     [{ token: '', expires_at: '2026-11-23T01:00:00Z' }],
     [{ token: 'ghs_x', expires_at: 'soon' }],
     [{ token: 'ghs_x\r\nX-Injected: 1', expires_at: '2026-11-23T01:00:00Z' }],
-    [{ token: 'x'.repeat(5000), expires_at: '2026-11-23T01:00:00Z' }],
+    [{ token: 'x'.repeat(9000), expires_at: '2026-11-23T01:00:00Z' }],
     [[]],
   ])('a minted token in a shape that makes no sense is refused (%#)', async (body) => {
     const { github, sourceControl } = make({ appConfig: { installationId: '77' } });
