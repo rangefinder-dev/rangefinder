@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
 import { AuditReportSchema } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { auditCommand, outDirRefusal } from './audit-command.js';
 import { type Io, run } from './main.js';
 import { InputError } from './plan-commands.js';
@@ -47,7 +47,7 @@ test('audit --json prints the report and nothing else', async () => {
   expect(await run(['audit', '--json'], t.value)).toBe(0);
   const report = AuditReportSchema.parse(JSON.parse(t.out.join('\n')));
   expect(report.searched.sourceControl).toBe('searched');
-  expect(report.searched.slices).toBe(11);
+  expect(report.searched.slices).toBe(12);
 });
 
 test('audit --no-source-control reads the tracker only', async () => {
@@ -93,6 +93,10 @@ test('audit with a config that will not load exits 1', async () => {
 test('audit --out writes audit.csv and audit.md, making the directory and overwriting', async () => {
   const dir = join(scratch(), 'made', 'here');
   const t = io();
+  // The demo's sample is dated from the moment it is started, so the two runs compared below
+  // must start at the same moment. Only the date is held still: files and timers are real.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-23T00:00:00.000Z') });
+  onTestFinished(() => void vi.useRealTimers());
   expect(await run(['audit', '--out', dir], t.value)).toBe(0);
   const csv = readFileSync(join(dir, 'audit.csv'), 'utf8');
   expect(csv).toMatch(/^kind,key,title,/);
@@ -188,7 +192,7 @@ test('a write that fails after the audit has run still prints the report, and ex
     expect(await run(['audit', '--out', dir, ...flags], t.value)).toBe(5);
     const said = t.out.join('\n');
     if (flags.length === 0) expect(said).toMatch(/Findings by kind/);
-    else expect(AuditReportSchema.parse(JSON.parse(said)).searched.slices).toBe(11);
+    else expect(AuditReportSchema.parse(JSON.parse(said)).searched.slices).toBe(12);
     expect(t.err.join('\n')).toMatch(/Could not write audit\.md to .*The report is printed/);
     expect(t.err.join('\n')).not.toMatch(/^Wrote audit\.csv and audit\.md/m);
   }

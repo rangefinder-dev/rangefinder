@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 /**
  * The columns a team works in, in board order. Backlog is not yet in flight, and "ready for release"
- * is done for the team, so neither is a column here.
+ * and "in release testing" are done for the team, so none of them is a column here.
  */
 export const BOARD_COLUMNS = ['ready', 'in-build', 'in-review', 'handover', 'in-testing'] as const;
 export const BoardColumnSchema = z.enum(BOARD_COLUMNS);
@@ -31,6 +31,11 @@ export const BoardSummaryConfigSchema = z.strictObject({
   staleAfterDays: z.number().int().min(1).max(365).default(3),
   /** What a limit counts. The team board holds the tasks of slices in build, so tasks by default. */
   countBy: z.enum(['task', 'slice']).default('task'),
+  /**
+   * How long a released slice stays on the boards that show released work (upstream and release).
+   * The morning summary does not use it: it is here because it is a setting of the board.
+   */
+  releasedWithinDays: z.number().int().min(1).max(90).default(14),
 });
 export type BoardSummaryConfig = z.infer<typeof BoardSummaryConfigSchema>;
 export type BoardSummaryConfigInput = z.input<typeof BoardSummaryConfigSchema>;

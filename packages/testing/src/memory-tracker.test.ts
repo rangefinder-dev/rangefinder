@@ -1,6 +1,6 @@
-import { InMemoryTracker, sampleData } from '@rangefinder-dev/adapter-memory';
+import { InMemoryTracker, SAMPLE_TODAY, sampleData } from '@rangefinder-dev/adapter-memory';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { trackerContract } from './tracker-contract.js';
 
 trackerContract('InMemoryTracker', async (seed) => new InMemoryTracker(seed));
@@ -23,4 +23,107 @@ test('sample data is the insurer example', () => {
 
 test('sample data carries nothing but the invented insurer', () => {
   expect(JSON.stringify(sampleData())).not.toMatch(/https?:\/\//);
+});
+
+const DAY = 24 * 60 * 60 * 1000;
+const NOW = Date.parse('2026-11-23T00:00:00.000Z');
+
+describe('recently released slices', () => {
+  const tracker = () => new InMemoryTracker(sampleData(), { now: () => NOW });
+  const releasedKeys = async (withinDays: number) =>
+    (await tracker().listSlices({ released: { withinDays } })).slices
+      .filter((s) => s.stage === 'released')
+      .map((s) => s.key);
+
+  test('the sample holds one slice in release testing, listed as work in flight', async () => {
+    const inFlight = (await tracker().listSlices({})).slices;
+    expect(inFlight.filter((s) => s.stage === 'in-release-testing').map((s) => s.key)).toEqual(['QUOTE-5']);
+    expect(inFlight.some((s) => s.stage === 'released')).toBe(false);
+  });
+
+  test('the sample holds two released slices, one inside the default fourteen days and one outside', async () => {
+    expect(await releasedKeys(14)).toEqual(['QUOTE-6']);
+    expect(await releasedKeys(90)).toEqual(['QUOTE-1', 'QUOTE-6']);
+  });
+
+  test('the window is counted from the time the slice was last updated, to the millisecond', async () => {
+    const seed = sampleData();
+    const slice = seed.slices.find((s) => s.key === 'QUOTE-6');
+    if (!slice) throw new Error('no QUOTE-6');
+    const at = (ms: number) => {
+      slice.updatedAt = new Date(ms).toISOString();
+      return new InMemoryTracker(seed, { now: () => NOW }).listSlices({ released: { withinDays: 2 } });
+    };
+    const keys = async (ms: number) => (await at(ms)).slices.map((s) => s.key);
+    expect(await keys(NOW - 2 * DAY)).toContain('QUOTE-6');
+    expect(await keys(NOW - 2 * DAY - 1)).not.toContain('QUOTE-6');
+    // A time ahead of the clock is a clock disagreement, not an old release.
+    expect(await keys(NOW + DAY)).toContain('QUOTE-6');
+  });
+
+  test('a released slice whose time is unknown, or cannot be read, is not listed as recent', async () => {
+    for (const updatedAt of [null, 'not a time']) {
+      const seed = sampleData();
+      for (const slice of seed.slices) if (slice.stage === 'released') slice.updatedAt = updatedAt;
+      const list = await new InMemoryTracker(seed, { now: () => NOW }).listSlices({
+        released: { withinDays: 90 },
+      });
+      expect(list.slices.some((s) => s.stage === 'released')).toBe(false);
+    }
+  });
+
+  test('a window that is no number of days lists no released slice', async () => {
+    for (const withinDays of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(await releasedKeys(withinDays)).toEqual([]);
+    }
+  });
+});
+
+describe('the sample dated from the day it is shown', () => {
+  const ages = (seed: ReturnType<typeof sampleData>, today: number) =>
+    seed.slices.map((s) => [s.key, s.updatedAt === null ? null : today - Date.parse(s.updatedAt)]);
+
+  test('as written, it is dated from its own fixed today, which is after everything in it', () => {
+    expect(sampleData()).toEqual(sampleData(new Date(SAMPLE_TODAY)));
+    expect(SAMPLE_TODAY).toBe(NOW);
+    for (const slice of sampleData().slices) {
+      expect(Date.parse(slice.updatedAt ?? '')).toBeLessThanOrEqual(SAMPLE_TODAY);
+    }
+  });
+
+  test.each([
+    '2026-11-23T00:00:00.000Z',
+    '2027-03-01T09:30:00.000Z',
+    '2031-07-15T13:00:00.000Z',
+    '2024-02-29T23:59:59.999Z',
+  ])('given today as %s, every slice is as old as it was written to be', async (iso) => {
+    const today = Date.parse(iso);
+    const seed = sampleData(new Date(today));
+    expect(ages(seed, today)).toEqual(ages(sampleData(), SAMPLE_TODAY));
+    // So one released slice is inside the default fourteen days and one outside, whatever the date.
+    const tracker = new InMemoryTracker(seed, { now: () => today });
+    const releasedIn = async (withinDays: number) =>
+      (await tracker.listSlices({ released: { withinDays } })).slices
+        .filter((s) => s.stage === 'released')
+        .map((s) => s.key);
+    expect(await releasedIn(14)).toEqual(['QUOTE-6']);
+    expect(await releasedIn(90)).toEqual(['QUOTE-1', 'QUOTE-6']);
+    // And the slices long untouched are still the same ones.
+    const untouched = (s: { updatedAt: string | null }) => today - Date.parse(s.updatedAt ?? '') >= 3 * DAY;
+    expect(seed.slices.filter(untouched).map((s) => s.key)).toEqual(
+      sampleData()
+        .slices.filter((s) => SAMPLE_TODAY - Date.parse(s.updatedAt ?? '') >= 3 * DAY)
+        .map((s) => s.key),
+    );
+  });
+
+  test('nothing but the times is changed, and a date that is none leaves the sample as written', () => {
+    const moved = sampleData(new Date('2031-07-15T13:00:00.000Z'));
+    const still = <T extends { updatedAt: string | null }>(slices: T[]) =>
+      slices.map(({ updatedAt: _at, ...rest }) => rest);
+    expect(still(moved.slices)).toEqual(still(sampleData().slices));
+    expect(moved.tasks).toEqual(sampleData().tasks);
+    expect(moved.features).toEqual(sampleData().features);
+    expect(sampleData(new Date(Number.NaN))).toEqual(sampleData());
+  });
 });

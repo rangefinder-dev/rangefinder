@@ -30,8 +30,8 @@ The same switch turns on three views to look across the work, described under [T
   Blocked comes after an over-full column, which is the whole team's problem, and before stuck: a stuck slice needs someone to find out why, a blocked one already says why, so it can be acted on this morning.
 - **Start nothing new** when any limited column is at or over its limit, with the reason.
 - **Columns** against their limits: ready, in build, in review, handover, in testing.
-- **Nearly done:** slices in testing, handover or review, with their task progress.
-- **Stuck:** slices not updated for `staleAfterDays` whole days, oldest first. Backlog, ready for release and released are never stuck.
+- **Nearly done:** slices in testing, handover or review, with their task progress. A slice in release testing is past that: like one that is ready for release, it is done for the team, so it is not listed here and a task there counts as done.
+- **Stuck:** slices not updated for `staleAfterDays` whole days, oldest first. Backlog, ready for release, in release testing and released are never stuck.
 
 - **Blocked:** slices not yet released that have something in the way, of their own or of one of their tasks, and what it is: the blocking ticket's key and title, or the tracker's flag. Most advanced stage first. At most 10 slices, and 10 blockers of each, are listed; the rest are counted. The chat message shows five slices and names two blockers of each.
 - **Status disagrees with the evidence:** tasks whose pull requests are all merged while the ticket is still in backlog, ready, in build or in review, such as "CLAIM-12 is in build, but its pull request insurer/claims-service #41 is merged". At most 20. It needs `sourceControl` configured, and a task is matched to a pull request that mentions its key. This section appears only when source control was looked at; when it was not, the summary says nothing on the subject, which is not the same as finding nothing.
@@ -95,7 +95,7 @@ Released slices are not shown, because the tracker lists only work in flight. A 
 
 ### Release (`/release`)
 
-What is on its way out, in three sections: ready for release; in testing; handed over, waiting for testing. It opens with one line, such as "3 slices ready for release across 2 repos; 1 is blocked", which counts only the slices that are ready for release.
+What is on its way out, in four sections: in release testing; ready for release; in testing; handed over, waiting for testing. It opens with one line, such as "3 slices ready for release across 2 repos; 1 is blocked", which counts only the slices that are ready for release, followed by how many are in release testing when any are ("1 slice in release testing.").
 
 For each slice: its key, title and feature; its blockers; and its tasks grouped by repo, each with its stage, so it is plain what would deploy from where.
 
@@ -103,7 +103,7 @@ When `modules.plan` is on and a plan is kept on the slice, the row also gives th
 
 Its limits:
 
-- Reading a plan costs at least one tracker read per slice (more on a ticket with many comments), and none after the tracker stops answering, so plans are read only for the slices in these three sections, for at most 30 of them, nearest to release first, four at a time. Past 30 the page says how many were not read.
+- Reading a plan costs at least one tracker read per slice (more on a ticket with many comments), and none after the tracker stops answering, so plans are read only for the slices in these four sections, for at most 30 of them, nearest to release first, four at a time. Past 30 the page says how many were not read.
 - A plan that cannot be read leaves that one slice without flag detail ("The plan could not be read"); it never fails the page.
 - A flag's description is cut at 300 characters.
 - With `modules.plan` off no plan is looked for and the page says nothing about flags.
@@ -118,9 +118,12 @@ board:
     in-testing: 3
   staleAfterDays: 3
   countBy: task
+  releasedWithinDays: 14
 ```
 
-All optional; those are the defaults, and they are the book's. The columns are `ready`, `in-build`, `in-review`, `handover` and `in-testing`; review and handover have no limit unless you give one. A column left out keeps its default; set it to `null` to lift its limit. `countBy` is `task` (the team board holds the tasks of the slices in build) or `slice`.
+All optional; those are the defaults, and they are the book's. The columns are `ready`, `in-build`, `in-review`, `handover` and `in-testing`; review and handover have no limit unless you give one. A column left out keeps its default; set it to `null` to lift its limit. `countBy` is `task` (the team board holds the tasks of the slices in build) or `slice`. `in-release-testing`, like `ready-for-release`, is not a column a limit can be set on.
+
+`releasedWithinDays` is how long a released slice stays listed for the boards that show released work (upstream and release, which are being built; no page shows released slices yet): a whole number of days from 1 to 90. The morning summary does not use it. What "released within" means depends on the tracker: for Jira it is the ticket's last update, see "Recently released slices" in [jira.md](jira.md). The tasks of released slices count towards the same task cap as the tasks of work in flight. `rangefinder check` reads the released slices once with this setting and says how many it found.
 
 ## Post it to chat
 

@@ -22,8 +22,8 @@ const MAX_KEY = 40;
 
 /** The stages where a slice is close enough to done that finishing it comes before starting anything. */
 const NEARLY_DONE: readonly Stage[] = ['in-testing', 'handover', 'in-review'];
-/** Backlog has not started, and the other two are done for the team: nothing there can be stuck. */
-const NEVER_STUCK: readonly Stage[] = ['backlog', 'ready-for-release', 'released'];
+/** Backlog has not started, and the others are done for the team: nothing there can be stuck. */
+const NEVER_STUCK: readonly Stage[] = ['backlog', 'ready-for-release', 'in-release-testing', 'released'];
 
 export const ColumnSummarySchema = z.object({
   stage: BoardColumnSchema,
@@ -390,6 +390,7 @@ const STAGE_LABELS: Record<Stage, string> = {
   handover: 'handover',
   'in-testing': 'in testing',
   'ready-for-release': 'ready for release',
+  'in-release-testing': 'in release testing',
   released: 'released',
 };
 

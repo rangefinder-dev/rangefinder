@@ -5,7 +5,7 @@ import {
   STAGES,
   type Stage,
 } from '@rangefinder-dev/core/model';
-import { useCallback } from 'react';
+import { type CSSProperties, useCallback } from 'react';
 import { Link } from 'react-router';
 import { api } from './api';
 import { BoardLoadError, compareKeys, plural, ScrollRegion, stageInWords } from './board-shared';
@@ -116,7 +116,8 @@ function Features({ board }: { board: BoardColumnsResponse }) {
       </p>
       <Problems problems={board.problems} />
       <ScrollRegion label="Features by stage">
-        <div className="feature-board">
+        {/* The stylesheet lays out as many stage columns as it is told of here. */}
+        <div className="feature-board" style={{ '--feature-stages': SHOWN_STAGES.length } as CSSProperties}>
           {/* Each row's lists carry their stage as a name, so these headings are for the eye only. */}
           <div className="feature-stages" aria-hidden="true">
             <span>Feature</span>

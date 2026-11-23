@@ -29,6 +29,9 @@ tracker:
     Handover: handover
     In QA: in-testing
     Ready for Release: ready-for-release
+    # Handed to the release owner and being tested for release. Remove it if your workflow has no
+    # such status: list only statuses your site has.
+    Release Testing: in-release-testing
     Released: released
     Done: released
   # Statuses that are not stages (docs/jira.md, "Statuses that are not stages"). Both are optional.

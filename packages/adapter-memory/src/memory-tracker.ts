@@ -4,6 +4,7 @@ import {
   MAX_NOTE_NAME_CHARS,
   NoteMarkerSchema,
   PortUnavailableError,
+  releasedWindowDays,
   type SliceList,
   type SliceQuery,
   type TaskList,
@@ -16,13 +17,22 @@ import type { TrackerSeed } from './sample-data.js';
 /** The line `noteAttribution` writes, with the name it carries. */
 const ATTRIBUTION = /^Recorded by Rangefinder on behalf of (.+)\.$/;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface InMemoryTrackerOptions {
+  /** The time in milliseconds, for tests of what counts as recently released. Default: the clock. */
+  now?: () => number;
+}
+
 /** A Tracker held in memory, for tests and for the demo. */
 export class InMemoryTracker implements Tracker {
   readonly #seed: TrackerSeed;
   readonly #store: MemoryStore;
+  readonly #now: () => number;
   #failNext = false;
 
-  constructor(seed: TrackerSeed) {
+  constructor(seed: TrackerSeed, options: InMemoryTrackerOptions = {}) {
+    this.#now = options.now ?? Date.now;
     this.#seed = structuredClone(seed);
     // So that a writer built from this tracker writes to what this tracker reads.
     this.#store = shareStore(this, this.#seed);
@@ -35,10 +45,19 @@ export class InMemoryTracker implements Tracker {
 
   async listSlices(query: SliceQuery): Promise<SliceList> {
     this.#maybeFail();
+    const days = releasedWindowDays(query.released);
+    // Like a real tracker, the seed says when a slice last changed, not when it was released.
+    const since = days === null ? null : this.#now() - days * DAY_MS;
+    const recent = (s: Slice): boolean => {
+      if (since === null || s.updatedAt === null) return false;
+      const updated = Date.parse(s.updatedAt);
+      return !Number.isNaN(updated) && updated >= since;
+    };
     const slices = structuredClone(
       this.#seed.slices.filter(
         (s) =>
-          s.stage !== 'released' && (query.owningTeam === undefined || s.owningTeam === query.owningTeam),
+          (s.stage !== 'released' || recent(s)) &&
+          (query.owningTeam === undefined || s.owningTeam === query.owningTeam),
       ),
     );
     slices.sort((x, y) => x.key.localeCompare(y.key, 'en', { numeric: true }));

@@ -8,6 +8,7 @@ const LABELS: Record<Stage, string> = {
   handover: 'Handover',
   'in-testing': 'In testing',
   'ready-for-release': 'Ready for release',
+  'in-release-testing': 'In release testing',
   released: 'Released',
 };
 

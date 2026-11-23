@@ -269,6 +269,10 @@ function trackerProblemFix(problem: TrackerProblem): string {
       return 'Add each status named to tracker.statusMap, with the stage it stands for.';
     case 'too_many_slices':
       return 'Raise tracker.maxSlices, or set defaultTeam so that fewer slices are asked for.';
+    case 'too_many_released':
+      return 'Lower board.releasedWithinDays, or narrow tracker.scope: recently released slices have a cap of their own, which no setting raises.';
+    case 'released_unavailable':
+      return 'Only the query for released slices failed: the work in flight was read with the same credentials, scope and status names, so those are not the cause. The cause is given above; if it is an outage, run the check again. If Jira refused the query, see docs/jira.md, "Recently released slices", and report it with the cause. Until then the boards show work in flight without what was released lately.';
     case 'too_many_tasks':
       return 'Some tasks were left out because there are too many; fewer slices in flight would bring them back.';
     default:
@@ -376,12 +380,22 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
   try {
     tracker = parts.tracker().tracker;
     const team = config.defaultTeam;
-    const listed = await before(deadline, listSliceSummaries({ tracker }, team));
-    const features = new Set(listed.slices.flatMap((s) => (s.featureKey ? [s.featureKey] : []))).size;
+    // One listing, asked as the boards that show released work ask it, so that the query for
+    // released slices is tried here and not first met on a page.
+    const days = config.board.releasedWithinDays;
+    const listed = await before(deadline, listSliceSummaries({ tracker }, team, { withinDays: days }));
+    const inFlight = listed.slices.filter((s) => s.stage !== 'released');
+    const features = new Set(inFlight.flatMap((s) => (s.featureKey ? [s.featureKey] : []))).size;
     lines.push(
-      `Read ${plural(listed.slices.length, 'slice')} in flight, across ${plural(features, 'feature')}` +
+      `Read ${plural(inFlight.length, 'slice')} in flight, across ${plural(features, 'feature')}` +
         `${team === null ? '' : `, for the default team "${team}"`}.`,
     );
+    // Said only of what was read: when they could not be, the problem below says so instead.
+    if (!listed.problems.some((problem) => problem.code === 'released_unavailable')) {
+      lines.push(
+        `Read ${plural(listed.slices.length - inFlight.length, 'slice')} released in the last ${days === 1 ? 'day' : `${days} days`}.`,
+      );
+    }
     const { statuses, rest } = unmappedStatuses(listed.problems);
     unmapped = statuses;
     // One status or thirty, the fix is one edit to one setting, so it is one problem.
@@ -389,7 +403,7 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     for (const problem of rest) {
       problems.push({ message: problem.message, fix: trackerProblemFix(problem) });
     }
-    firstSlice = listed.slices[0]?.key;
+    firstSlice = (inFlight[0] ?? listed.slices[0])?.key;
   } catch (error) {
     problems.push(
       otherFailure(error, 'Listing the slices', seconds) ??

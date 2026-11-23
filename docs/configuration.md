@@ -10,6 +10,8 @@ Three rules hold everywhere:
 
 Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`.
 
+The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder starts: each sample slice was last updated as long before then as it was written to be. So the demo shows the same stale slices, and one released slice inside the default `board.releasedWithinDays` and one outside it, whatever the real date is. Left running for days, it ages like any tracker nobody touches; start it again for the sample as written. The sample pull requests keep the dates they were written with.
+
 ## Top level
 
 | Setting         | Required | Meaning                                                                                                                                                |
@@ -21,7 +23,7 @@ Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/
 | `defaultTeam`   | no       | The team shown until a person chooses another. Leave out, or `null`, for every team. See below.                                                        |
 | `sourceControl` | no       | Where code and pull requests live. Default: none.                                                                                                      |
 | `agent`         | no       | What answers the model part of the checks: a harness run as a command, or a model API. See [agents.md](agents.md). Default: none, so rules only.       |
-| `board`         | no       | Limits and the stuck threshold for walk the board.                                                                                                     |
+| `board`         | no       | Limits, the stuck threshold, and how long released work is listed.                                                                                     |
 | `audit`         | no       | When `rangefinder audit` points a ticket out. See below.                                                                                               |
 | `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                                                                        |
 | `notifier`      | no       | Where the morning summary is posted. Default: none.                                                                                                    |

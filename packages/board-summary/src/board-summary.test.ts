@@ -44,6 +44,7 @@ describe('config', () => {
       limits: { ready: 6, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
       staleAfterDays: 3,
       countBy: 'task',
+      releasedWithinDays: 14,
     });
   });
 
@@ -65,6 +66,55 @@ describe('config', () => {
     expect(() =>
       summariseBoard({ slices: [], tasks: [], now: NOW, config: { countBy: 'person' as never } }),
     ).toThrow();
+  });
+});
+
+describe('how long released work is listed for', () => {
+  it('is a whole number of days from 1 to 90', () => {
+    expect(BoardSummaryConfigSchema.parse({ releasedWithinDays: 1 }).releasedWithinDays).toBe(1);
+    expect(BoardSummaryConfigSchema.parse({ releasedWithinDays: 90 }).releasedWithinDays).toBe(90);
+    for (const bad of [0, 91, 1.5, '14', null]) {
+      expect(() => BoardSummaryConfigSchema.parse({ releasedWithinDays: bad })).toThrow();
+    }
+  });
+});
+
+describe('in release testing', () => {
+  it('is treated as ready for release is: not a column, never stuck, not nearly done', () => {
+    const held = slice('in-release-testing', { updatedAt: ago(40 * DAY) });
+    const summary = summariseBoard({
+      slices: [held],
+      tasks: tasks('in-release-testing', 9, held.key),
+      now: NOW,
+    });
+    expect(summary.columns.map((c) => c.stage)).toEqual([
+      'ready',
+      'in-build',
+      'in-review',
+      'handover',
+      'in-testing',
+    ]);
+    expect(summary.stuck).toEqual([]);
+    expect(summary.nearlyDone).toEqual([]);
+    expect(summary.startNothingNew).toBe(false);
+    expect(() => BoardSummaryConfigSchema.parse({ limits: { 'in-release-testing': 3 } })).toThrow();
+  });
+
+  it('counts as done for the team in the progress of a slice that is nearly done', () => {
+    const near = slice('in-testing');
+    const summary = summariseBoard({
+      slices: [near],
+      tasks: [...tasks('in-release-testing', 2, near.key), ...tasks('in-testing', 1, near.key)],
+      now: NOW,
+    });
+    expect(summary.nearlyDone[0]?.progress).toEqual({ total: 3, teamDone: 2 });
+  });
+
+  it('is named in words when a blocked slice is there', () => {
+    const held = slice('in-release-testing', { blockers: [{ key: 'OPS-1', title: 'Window', url: null }] });
+    const summary = summariseBoard({ slices: [held], tasks: [], now: NOW });
+    expect(summary.blocked.map((b) => b.stage)).toEqual(['in-release-testing']);
+    expect(renderBoardSummary(summary, { format: 'text' })).toContain('in release testing');
   });
 });
 
