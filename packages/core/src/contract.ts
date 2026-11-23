@@ -40,7 +40,9 @@ export const TrackerProblemSchema = z.object({
    * source control. `platform_stories` is about stories an adapter shows together as one slice.
    * `too_many_released` is about recently released slices only, where a view asked for them: the
    * list of work in flight is whole. `released_unavailable` is about them too: they were asked for
-   * and could not be read, and the work in flight is shown without them.
+   * and could not be read, and the work in flight is shown without them. `sprint_scope` is about a
+   * list narrowed to a board's sprints: no sprint to go by, or sprints left out that might belong.
+   * `sprint_scope_cut` is about the same list when the board has more sprints than are read.
    */
   code: z.enum([
     'unmapped_status',
@@ -50,6 +52,8 @@ export const TrackerProblemSchema = z.object({
     'too_many_tasks',
     'evidence_unavailable',
     'platform_stories',
+    'sprint_scope',
+    'sprint_scope_cut',
   ]),
   message: z.string().min(1),
   /**

@@ -73,6 +73,19 @@ export interface FakeJiraOptions {
   scopeClauses?: Record<string, (issue: JiraIssue) => boolean>;
   /** The time Jira takes it to be, for a query that asks for what was updated lately. Default: the clock. */
   now?: () => number;
+  /**
+   * Boards and their sprints, by board id, as the agile API lists them. Like the adapter that reads
+   * them, these shapes are written from memory of Jira Software Cloud and are NOT verified.
+   */
+  boards?: Record<number, { name?: string; sprints: Array<Record<string, unknown>> }>;
+  /** The ids of the sprints an issue is in, by issue key: what `sprint in (...)` is answered from. */
+  sprintsOf?: Record<string, number[]>;
+  /**
+   * Refuse a query that names a sprint id no board lists, as Jira is believed to (a 400, "Sprint
+   * with id ... does not exist"): what a query sees when a sprint was deleted after it was read.
+   * The boards are looked at when the query arrives, so a test may take a sprint away between two.
+   */
+  refuseUnknownSprints?: boolean;
 }
 
 /** The query is one Jira would answer with a 400. */
@@ -196,20 +209,53 @@ function runJql(
   issues: JiraIssue[],
   scopeClauses: Record<string, (issue: JiraIssue) => boolean> = {},
   now: () => number = Date.now,
+  sprintsOf: Record<string, number[]> = {},
+  /** The sprint ids that exist, when a query naming any other is to be refused. */
+  knownSprints: ReadonlySet<number> | null = null,
 ): JiraIssue[] {
   const byUpdated = / ORDER BY updated DESC, key ASC$/.test(jql);
   const descending = / ORDER BY key DESC$/.test(jql);
   let rest = jql.replace(/\s+ORDER BY (?:(?:updated DESC, )?key ASC|key DESC)$/, '');
   if (rest === jql) throw new Error(`fake Jira: query has no known "ORDER BY": ${jql}`);
   const filters: Array<(i: JiraIssue) => boolean> = [];
+  const known = (clause: string): ((issue: JiraIssue) => boolean) => {
+    const allows = Object.hasOwn(scopeClauses, clause) ? scopeClauses[clause] : undefined;
+    if (!allows) throw new RefusedJql(`Error in the JQL Query: the fake cannot read '${clause}'.`);
+    return allows;
+  };
+  const inSprint = (ids: string) => {
+    const wanted = ids.split(', ').map(Number);
+    const gone = knownSprints ? wanted.find((id) => !knownSprints.has(id)) : undefined;
+    if (gone !== undefined) {
+      throw new RefusedJql(
+        `Sprint with id '${gone}' does not exist or you do not have permission to view it.`,
+      );
+    }
+    return (i: JiraIssue) => (sprintsOf[i.key] ?? []).some((id) => wanted.includes(id));
+  };
+  // The sprints of a scope, with or without the operator's alternative. The alternative is read to
+  // the parenthesis that closes it, so a clause with parentheses of its own is taken whole.
+  const either = rest.match(/ AND \(sprint in \((\d+(?:, \d+)*)\) OR \(/);
+  if (either && either.index !== undefined) {
+    const from = either.index + either[0].length;
+    let depth = 1;
+    let to = from;
+    for (; to < rest.length && depth > 0; to += 1) {
+      if (rest[to] === '(') depth += 1;
+      if (rest[to] === ')') depth -= 1;
+    }
+    if (depth !== 0 || rest[to] !== ')') throw new Error(`fake Jira: unsupported JQL: ${jql}`);
+    const alternative = known(rest.slice(from, to - 1));
+    const sprint = inSprint(either[1] ?? '');
+    filters.push((i) => sprint(i) || alternative(i));
+    rest = rest.slice(0, either.index) + rest.slice(to + 1);
+  }
   // A scope clause is the one condition that stands in parentheses of its own, and it comes last.
   const scopeAt = rest.indexOf(' AND (');
   if (scopeAt !== -1) {
     if (!rest.endsWith(')')) throw new Error(`fake Jira: unsupported JQL: ${jql}`);
     const clause = rest.slice(scopeAt + ' AND ('.length, -1);
-    const allows = Object.hasOwn(scopeClauses, clause) ? scopeClauses[clause] : undefined;
-    if (!allows) throw new RefusedJql(`Error in the JQL Query: the fake cannot read '${clause}'.`);
-    filters.push(allows);
+    filters.push(known(clause));
     rest = rest.slice(0, scopeAt);
   }
   const take = (pattern: RegExp, make: (m: RegExpMatchArray) => (i: JiraIssue) => boolean) => {
@@ -224,6 +270,7 @@ function runJql(
   const parentOf = (i: JiraIssue) => (i.fields.parent as { key: string } | undefined)?.key;
   const updatedOf = (i: JiraIssue) =>
     Date.parse(String(i.fields.updated ?? '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) || 0;
+  take(/sprint in \((\d+(?:, \d+)*)\)/, (m) => inSprint(m[1] ?? ''));
   take(/project = "([A-Z][A-Z0-9_]*)"/, (m) => (i) => i.key.startsWith(`${m[1]}-`));
   take(/issuetype = ("(?:[^"\\]|\\.)*")/, (m) => (i) => typeOf(i) === quoted(m[1] ?? '')[0]);
   take(/key IN \(([^)]*)\)/, (m) => {
@@ -338,6 +385,14 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           options.searchLag ? issues.filter((i) => !createdHere.has(i.key)) : issues,
           options.scopeClauses,
           options.now,
+          options.sprintsOf,
+          options.refuseUnknownSprints
+            ? new Set(
+                Object.values(options.boards ?? {}).flatMap((board) =>
+                  board.sprints.map((sprint) => Number(sprint.id)),
+                ),
+              )
+            : null,
         );
       } catch (error) {
         if (error instanceof RefusedJql) return json(400, { errorMessages: [error.message] });
@@ -354,6 +409,26 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           fields: Object.fromEntries(Object.entries(i.fields).filter(([name]) => wanted.includes(name))),
         })),
         ...(next < matches.length ? { nextPageToken: String(next) } : { isLast: true }),
+      });
+    }
+    const board = url.pathname.match(/^\/rest\/agile\/1\.0\/board\/(\d+)(\/sprint)?$/);
+    if (method === 'GET' && board) {
+      const found = options.boards?.[Number(board[1])];
+      if (!found) return json(404, { errorMessages: ['The requested board cannot be viewed'] });
+      if (!board[2]) return json(200, { id: Number(board[1]), name: found.name, type: 'scrum' });
+      const unknown = [...url.searchParams.keys()].filter(
+        (name) => !['state', 'startAt', 'maxResults'].includes(name),
+      );
+      if (unknown.length) throw new Error(`fake Jira: unexpected sprint query ${url.search}`);
+      const states = (url.searchParams.get('state') ?? 'active,future,closed').split(',');
+      const all = found.sprints.filter((sprint) => states.includes(String(sprint.state)));
+      const startAt = Number(url.searchParams.get('startAt') ?? 0);
+      const size = Math.min(pageSize, Number(url.searchParams.get('maxResults') ?? pageSize));
+      return json(200, {
+        maxResults: size,
+        startAt,
+        isLast: startAt + size >= all.length,
+        values: all.slice(startAt, startAt + size),
       });
     }
     const one = url.pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)$/);

@@ -25,7 +25,7 @@ Pull requests are looked for in the repos that a slice's tasks name, using the s
 
 ### When the tracker has more than it returned
 
-**Read the first line of the report.** If the tracker has more slices in flight than `tracker.maxSlices`, the report opens with a warning (the first line of the text and of `audit.md`, and the `warning` field of the JSON) that tickets are missing from it. The audit asks the tracker to keep the least recently updated slices when it has to cut, which the Jira adapter does, so what is left out is the newest work, not the oldest. Even so the report is incomplete: raise `tracker.maxSlices` (up to its maximum) or narrow `tracker.scope`, and run it again. See [jira.md](jira.md).
+**Read the first line of the report.** If the tracker has more slices in flight than `tracker.maxSlices`, the report opens with a warning (the first line of the text and of `audit.md`, and the `warning` field of the JSON) that tickets are missing from it. The audit asks the tracker to keep the least recently updated slices when it has to cut, which the Jira adapter does, so what is left out is the newest work, not the oldest. Even so the report is incomplete: raise `tracker.maxSlices` (up to its maximum) or narrow `tracker.scope`, and run it again. See [jira.md](jira.md). The audit only looks at slices in `tracker.scope`: with `tracker.scope.sprints`, stale tickets outside the sprints are not in the report.
 
 The audit holds a finding back when it would rest on something the tracker did not show, and the notes under "What was read" say which kinds were held back and why:
 
