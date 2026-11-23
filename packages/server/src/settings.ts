@@ -1,0 +1,181 @@
+import { type EffectiveSetting, isAdmin, type Live, settingOf } from '@rangefinder-dev/compose';
+import type { User } from '@rangefinder-dev/core';
+import {
+  type AuditEntry,
+  DEFAULT_AUDIT_LISTED,
+  MAX_AUDIT_LISTED,
+  type SecretSummary,
+  type SettingIssue,
+  SettingRejectedError,
+  type Store,
+  StoreError,
+  type StoreProblem,
+  VaultError,
+} from '@rangefinder-dev/store';
+import { z } from 'zod';
+
+/**
+ * The settings page's API: what may be changed from the app, who changed it, and the vault.
+ *
+ * Nothing here returns a secret's value, and nothing here can change a setting that is not in the
+ * registry: the key in the address is looked up there and nowhere else, and the body is only ever
+ * the one value, checked by that key's own schema.
+ */
+
+export interface SettingsResponse {
+  /** Whether the person asking may change anything. The server checks again on every write. */
+  admin: boolean;
+  store: {
+    /** False when the config names no store: nothing can be changed from the app. */
+    configured: boolean;
+    /** Why the store cannot be read just now, when it cannot: the file's values are then in use. */
+    problem: string | null;
+  };
+  settings: EffectiveSetting[];
+  /** Stored values that were left out because they no longer fit. */
+  problems: StoreProblem[];
+}
+
+export interface SecretsResponse {
+  secrets: SecretSummary[];
+}
+
+export interface AuditResponse {
+  entries: AuditEntry[];
+}
+
+/** A refusal: the status, a code the page can turn into words, and for a value that does not fit, where and why. */
+export class SettingsRequestError extends Error {
+  readonly status: 400 | 403 | 404 | 409 | 503;
+  readonly code: string;
+  readonly issues: SettingIssue[] | undefined;
+  constructor(status: 400 | 403 | 404 | 409 | 503, code: string, issues?: SettingIssue[]) {
+    super(code);
+    this.name = 'SettingsRequestError';
+    this.status = status;
+    this.code = code;
+    this.issues = issues;
+  }
+}
+
+/** Exactly the one value. Anything else in the body is refused, so nothing can ride along with it. */
+const SettingBodySchema = z.strictObject({ value: z.json() });
+const SecretBodySchema = z.strictObject({ value: z.string() });
+
+/**
+ * Names that mean something to JavaScript itself. No setting has a part called any of these, so a
+ * body that holds one, at any depth, is refused outright and never reaches a schema: some parsers
+ * drop such a key quietly, and a value must be kept exactly as sent or not at all.
+ */
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_BODY_DEPTH = 8;
+
+function isPlain(value: unknown, depth = 0): boolean {
+  if (value === null || typeof value !== 'object') return true;
+  if (depth >= MAX_BODY_DEPTH) return false;
+  if (Array.isArray(value)) return value.every((item) => isPlain(item, depth + 1));
+  return Object.entries(value).every(([key, item]) => !RESERVED_KEYS.has(key) && isPlain(item, depth + 1));
+}
+
+const actor = (user: User) => ({ name: user.name, email: user.email });
+
+function mustBeAdmin(live: Live, user: User): void {
+  if (!isAdmin(live.file, user)) throw new SettingsRequestError(403, 'not_admin');
+}
+
+/** The store, for a write: an admin of a deployment with no store is told so plainly. */
+function storeFor(live: Live, user: User): Store {
+  mustBeAdmin(live, user);
+  if (!live.store) throw new SettingsRequestError(409, 'no_store');
+  return live.store;
+}
+
+/** A failure of the store itself is the deployment's, not the caller's: said as such, and without its cause. */
+function guarded<T>(work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if (error instanceof StoreError) throw new SettingsRequestError(503, 'store_unavailable');
+    throw error;
+  }
+}
+
+export function readSettings(live: Live, user: User): SettingsResponse {
+  const { settings, problems } = live.settings();
+  return {
+    admin: isAdmin(live.file, user),
+    store: { configured: live.store !== null, problem: live.storeProblem() },
+    settings,
+    problems,
+  };
+}
+
+export function putSetting(live: Live, user: User, key: string, body: unknown): SettingsResponse {
+  const store = storeFor(live, user);
+  const setting = settingOf(key);
+  if (!setting) throw new SettingsRequestError(404, 'unknown_setting');
+  const sent = isPlain(body) ? SettingBodySchema.safeParse(body) : null;
+  if (!sent?.success) throw new SettingsRequestError(400, 'bad_request');
+  // Whether defects are read, or which tracker is in use, is the file's to say: the app cannot
+  // switch a setting on by giving it a value.
+  if ('whyNot' in setting.read(live.file)) throw new SettingsRequestError(409, 'setting_not_applicable');
+  guarded(() => {
+    try {
+      store.settings.set(setting.key, sent.data.value, actor(user));
+    } catch (error) {
+      if (error instanceof SettingRejectedError) {
+        if (error.code === 'unknown_setting') throw new SettingsRequestError(404, 'unknown_setting');
+        throw new SettingsRequestError(400, 'invalid_setting', error.issues);
+      }
+      throw error;
+    }
+  });
+  return readSettings(live, user);
+}
+
+export function deleteSetting(live: Live, user: User, key: string): SettingsResponse {
+  const store = storeFor(live, user);
+  const setting = settingOf(key);
+  if (!setting) throw new SettingsRequestError(404, 'unknown_setting');
+  guarded(() => store.settings.remove(setting.key, actor(user)));
+  return readSettings(live, user);
+}
+
+export function listSecrets(live: Live, user: User): SecretsResponse {
+  mustBeAdmin(live, user);
+  return { secrets: live.store ? guarded(() => live.store?.vault.list() ?? []) : [] };
+}
+
+export function putSecret(live: Live, user: User, name: string, body: unknown): SecretsResponse {
+  const store = storeFor(live, user);
+  const sent = isPlain(body) ? SecretBodySchema.safeParse(body) : null;
+  // Why the body was refused is not said: the words of a parse failure can repeat what was sent.
+  if (!sent?.success) throw new SettingsRequestError(400, 'bad_request');
+  guarded(() => {
+    try {
+      store.vault.set(name, sent.data.value, actor(user));
+    } catch (error) {
+      if (!(error instanceof VaultError)) throw error;
+      if (error.code === 'bad_name') throw new SettingsRequestError(400, 'bad_secret_name');
+      if (error.code === 'bad_value') throw new SettingsRequestError(400, 'bad_secret_value');
+      if (error.code === 'too_many') throw new SettingsRequestError(409, 'too_many_secrets');
+      throw new SettingsRequestError(503, 'store_unavailable');
+    }
+  });
+  return listSecrets(live, user);
+}
+
+export function deleteSecret(live: Live, user: User, name: string): SecretsResponse {
+  const store = storeFor(live, user);
+  if (!guarded(() => store.vault.delete(name, actor(user)))) {
+    throw new SettingsRequestError(404, 'secret_not_found');
+  }
+  return listSecrets(live, user);
+}
+
+export function listAudit(live: Live, user: User, limit: string | undefined): AuditResponse {
+  mustBeAdmin(live, user);
+  const asked = limit !== undefined && /^[0-9]{1,6}$/.test(limit) ? Number(limit) : DEFAULT_AUDIT_LISTED;
+  const bounded = Math.min(MAX_AUDIT_LISTED, Math.max(1, asked));
+  return { entries: live.store ? guarded(() => live.store?.audit.list(bounded) ?? []) : [] };
+}

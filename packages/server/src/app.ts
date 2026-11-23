@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { BadTeamError, ConfigError, chooseTeam, type Deps } from '@rangefinder-dev/compose';
+import {
+  BadTeamError,
+  ConfigError,
+  chooseTeam,
+  type Deps,
+  fixedLive,
+  type Live,
+} from '@rangefinder-dev/compose';
 import type {
   BoardColumnsResponse,
   ErrorResponse,
@@ -49,6 +56,19 @@ import {
   readReviewPage,
   runReviewPage,
 } from './reviews.js';
+import {
+  type AuditResponse,
+  deleteSecret,
+  deleteSetting,
+  listAudit,
+  listSecrets,
+  putSecret,
+  putSetting,
+  readSettings,
+  type SecretsResponse,
+  SettingsRequestError,
+  type SettingsResponse,
+} from './settings.js';
 import { listSliceSummaries, listTeams } from './slices.js';
 import { buildUpstream } from './upstream.js';
 
@@ -65,14 +85,25 @@ export interface AppOptions {
   logError?: (error: unknown) => void;
   /** Shown by /healthz so a deployment can be confirmed. */
   version?: string;
+  /**
+   * The composition that follows the store: asked on every request, so a setting changed in the
+   * app is in use at once. Left out, the Deps given are used as they are and there is no store.
+   */
+  live?: Live;
 }
 
 export const DEV_VERSION = '0.0.0-dev';
 
-type Env = { Variables: { user: User }; Bindings: { incoming?: { socket?: { remoteAddress?: string } } } };
+type Env = {
+  Variables: { user: User; deps: Deps };
+  Bindings: { incoming?: { socket?: { remoteAddress?: string } } };
+};
 
 export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
-  const { tracker, identity, config } = deps;
+  // What the app may not change is read from here, once: who people are, which modules are on,
+  // whether this is a demo. Everything a request is answered with comes from `live`, per request.
+  const { identity, config } = deps;
+  const live = options.live ?? fixedLive(deps);
   const logError = options.logError ?? ((error: unknown) => console.error(error));
   const app = new Hono<Env>();
 
@@ -90,6 +121,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     }
     if (error instanceof ReviewInputError)
       return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
+    // A refused change to a setting or a secret: a code, and for a value that does not fit, where
+    // and why. Never logged and never with what was sent: that could be a secret.
+    if (error instanceof SettingsRequestError) {
+      return c.json({ error: error.code, ...(error.issues ? { issues: error.issues } : {}) }, error.status);
+    }
     // The response says nothing about why; the log is where an operator finds out.
     logError(error);
     if (error instanceof PortUnavailableError) {
@@ -153,6 +189,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     });
     if (!user) return c.json<ErrorResponse>({ error: 'unauthenticated' }, 401);
     c.set('user', user);
+    // Asked once per request: every part of one answer is made with the same settings.
+    c.set('deps', live.deps());
     await next();
   });
 
@@ -167,21 +205,23 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   app.get('/api/me', (c) => c.json<MeResponse>({ user: c.get('user'), modules: config.modules }));
 
-  app.get('/api/teams', async (c) => c.json<TeamsResponse>(await listTeams(deps)));
+  app.get('/api/teams', async (c) => c.json<TeamsResponse>(await listTeams(c.get('deps'))));
 
   app.get('/api/slices', async (c) => {
-    return c.json<SlicesResponse>(await listSliceSummaries(deps, chooseTeam(config, c.req.query('team'))));
+    return c.json<SlicesResponse>(
+      await listSliceSummaries(c.get('deps'), chooseTeam(config, c.req.query('team'))),
+    );
   });
 
   app.get('/api/slices/:key', async (c) => {
     const key = c.req.param('key');
-    const slice = await tracker.getSlice(key);
+    const slice = await c.get('deps').tracker.getSlice(key);
     if (!slice) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
     const [taskList, feature] = await Promise.all([
-      tracker.listTasks(slice.key),
-      slice.featureKey ? tracker.getFeature(slice.featureKey) : null,
+      c.get('deps').tracker.listTasks(slice.key),
+      slice.featureKey ? c.get('deps').tracker.getFeature(slice.featureKey) : null,
     ]);
     return c.json<SliceDetailResponse>({
       slice,
@@ -193,29 +233,29 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   app.get('/api/slices/:key/pull-requests', async (c) => {
     const key = c.req.param('key');
-    const slice = await tracker.getSlice(key);
+    const slice = await c.get('deps').tracker.getSlice(key);
     if (!slice) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
-    const { tasks } = await tracker.listTasks(slice.key);
-    return c.json<SlicePullRequestsResponse>(await listSlicePullRequests(deps, slice, tasks));
+    const { tasks } = await c.get('deps').tracker.listTasks(slice.key);
+    return c.json<SlicePullRequestsResponse>(await listSlicePullRequests(c.get('deps'), slice, tasks));
   });
 
   // Part of the slice, not of a module: whichever gates are switched on, what they recorded is read here.
   app.get('/api/slices/:key/gate-log', async (c) => {
     const key = c.req.param('key');
-    const slice = await tracker.getSlice(key);
+    const slice = await c.get('deps').tracker.getSlice(key);
     if (!slice) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
-    return c.json<GateLogResponse>({ entries: await readGateLog(deps, slice.key) });
+    return c.json<GateLogResponse>({ entries: await readGateLog(c.get('deps'), slice.key) });
   });
 
   app.get('/api/board', async (c) => {
     // A module that is switched off is simply not there.
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<BoardResponse>(
-      await buildBoard(deps, chooseTeam(config, c.req.query('team')), { logError }),
+      await buildBoard(c.get('deps'), chooseTeam(config, c.req.query('team')), { logError }),
     );
   });
 
@@ -223,21 +263,23 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/board/columns', async (c) => {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<BoardColumnsResponse>(
-      await buildBoardColumns(deps, chooseTeam(config, c.req.query('team')), { logError }),
+      await buildBoardColumns(c.get('deps'), chooseTeam(config, c.req.query('team')), { logError }),
     );
   });
 
   app.get('/api/release', async (c) => {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<ReleaseResponse>(
-      await buildReleaseView(deps, chooseTeam(config, c.req.query('team')), { logError }),
+      await buildReleaseView(c.get('deps'), chooseTeam(config, c.req.query('team')), { logError }),
     );
   });
 
   // The upstream board: what is committed to, and what went out lately. Read-only, the same module.
   app.get('/api/upstream', async (c) => {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
-    return c.json<UpstreamResponse>(await buildUpstream(deps, chooseTeam(config, c.req.query('team'))));
+    return c.json<UpstreamResponse>(
+      await buildUpstream(c.get('deps'), chooseTeam(config, c.req.query('team'))),
+    );
   });
 
   // --- reviews: everything is read from, and written to, the pull request itself ---
@@ -269,7 +311,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/reviews/:owner/:repo/:number', async (c) => {
     const target = reviewTarget(c.req.param('owner'), c.req.param('repo'), c.req.param('number'));
     if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
-    return c.json<ReviewPageResponse>(await readReviewPage(deps, target));
+    return c.json<ReviewPageResponse>(await readReviewPage(c.get('deps'), target));
   });
 
   app.post('/api/reviews/:owner/:repo/:number/run', async (c) => {
@@ -279,7 +321,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
     const request = RunRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
-    return c.json<ReviewPageResponse>(await runReviewPage(deps, target, request.data, c.get('user')));
+    return c.json<ReviewPageResponse>(
+      await runReviewPage(c.get('deps'), target, request.data, c.get('user')),
+    );
   });
 
   app.post('/api/reviews/:owner/:repo/:number/decisions', async (c) => {
@@ -289,7 +333,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
     const request = DecisionRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
-    return c.json<ReviewPageResponse>(await decideOnFinding(deps, target, request.data, c.get('user')));
+    return c.json<ReviewPageResponse>(
+      await decideOnFinding(c.get('deps'), target, request.data, c.get('user')),
+    );
   });
 
   // --- plans: kept on the slice's ticket, checked afresh on every read ---
@@ -306,7 +352,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // The context pack, for a person who gives it to an agent of their own by hand. Reads only.
   app.get('/api/slices/:key/context', async (c) => {
     if (!config.modules.plan) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
-    return c.json<PlanContextResponse>(await readContextPack(deps, c.req.param('key')));
+    return c.json<PlanContextResponse>(await readContextPack(c.get('deps'), c.req.param('key')));
   });
 
   // Drafting starts the configured agent on this machine. The request names the slice and carries
@@ -318,7 +364,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const request = DraftRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<PlanDraftResponse>(
-      await draftPlan(deps, c.req.param('key'), c.get('user'), {
+      await draftPlan(c.get('deps'), c.req.param('key'), c.get('user'), {
         gate: drafts,
         logError,
         // Aborted when the connection closes before the answer: a closed tab stops the agent.
@@ -333,11 +379,13 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
     const request = PlanSubmitSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
-    return c.json<PlanCheckResponse>(await checkPlanText(deps, c.req.param('key'), request.data.text));
+    return c.json<PlanCheckResponse>(
+      await checkPlanText(c.get('deps'), c.req.param('key'), request.data.text),
+    );
   });
 
   app.get('/api/slices/:key/plan', async (c) =>
-    c.json<PlanPageResponse>(await readPlanPage(deps, c.req.param('key'))),
+    c.json<PlanPageResponse>(await readPlanPage(c.get('deps'), c.req.param('key'))),
   );
 
   app.post('/api/slices/:key/plan', async (c) => {
@@ -346,7 +394,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const request = PlanSubmitSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<PlanPageResponse>(
-      await submitPlan(deps, c.req.param('key'), request.data.text, c.get('user')),
+      await submitPlan(c.get('deps'), c.req.param('key'), request.data.text, c.get('user')),
     );
   });
 
@@ -356,9 +404,57 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const request = PlanApproveSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<PlanPageResponse>(
-      await approveStoredPlan(deps, c.req.param('key'), request.data.hash, c.get('user')),
+      await approveStoredPlan(c.get('deps'), c.req.param('key'), request.data.hash, c.get('user')),
     );
   });
+
+  // --- settings, the vault and their history: see ./settings.ts ---
+
+  app.get('/api/settings', (c) => c.json<SettingsResponse>(readSettings(live, c.get('user'))));
+
+  /**
+   * A write to a setting or a secret. As for every other write, it must be JSON sent as JSON, which
+   * a form on another site cannot do; a DELETE has no body and must say so all the same.
+   */
+  const settingsWrite = async (c: {
+    req: { header(name: string): string | undefined; json(): Promise<unknown>; method: string };
+  }): Promise<{ status: 200; body: unknown } | { status: 400 | 415 }> => {
+    if (c.req.method === 'DELETE') {
+      return /^application\/json\b/i.test(c.req.header('content-type') ?? '')
+        ? { status: 200, body: undefined }
+        : { status: 415 };
+    }
+    return jsonBody(c);
+  };
+  const refused = (status: 400 | 415): ErrorResponse => ({
+    error: status === 415 ? 'json_needed' : 'bad_request',
+  });
+
+  app.put('/api/settings/:key', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json<SettingsResponse>(putSetting(live, c.get('user'), c.req.param('key'), sent.body));
+  });
+  app.delete('/api/settings/:key', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json<SettingsResponse>(deleteSetting(live, c.get('user'), c.req.param('key')));
+  });
+
+  // Names, who and when. There is no route that gives a value, and none is to be added.
+  app.get('/api/secrets', (c) => c.json<SecretsResponse>(listSecrets(live, c.get('user'))));
+  app.put('/api/secrets/:name', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json<SecretsResponse>(putSecret(live, c.get('user'), c.req.param('name'), sent.body));
+  });
+  app.delete('/api/secrets/:name', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json<SecretsResponse>(deleteSecret(live, c.get('user'), c.req.param('name')));
+  });
+
+  app.get('/api/audit', (c) => c.json<AuditResponse>(listAudit(live, c.get('user'), c.req.query('limit'))));
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));
 

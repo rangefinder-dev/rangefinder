@@ -1,5 +1,5 @@
 import { serve } from '@hono/node-server';
-import { assertSafeToServe, compose, type RangefinderConfig } from '@rangefinder-dev/compose';
+import { assertSafeToServe, composeLive, type RangefinderConfig } from '@rangefinder-dev/compose';
 import { type AppOptions, createApp } from './app.js';
 import { startSchedule } from './schedule.js';
 
@@ -45,22 +45,39 @@ export async function startServer(
   options: StartOptions = {},
 ): Promise<RunningServer> {
   assertSafeToServe(config);
-  const deps = compose(config, options.env);
-  const app = createApp(deps, options);
+  // The store is opened here, before anything listens: one that is configured and cannot be used
+  // (no key, the wrong key, a damaged or foreign file) stops start-up with a ConfigError that says so.
+  const live = composeLive(config, options.env, {
+    ...(options.log ? { logError: options.log } : {}),
+  });
+  const deps = live.deps();
+  const app = createApp(deps, { ...options, live });
   const { host, port } = config.server;
   return new Promise((resolve, reject) => {
     const server = serve({ fetch: app.fetch, hostname: host, port }, (info) => {
       const shown = host.includes(':') ? `[${host}]` : host;
       // Only once it is listening: a server that failed to start must not post anything.
-      const schedule = startSchedule(deps, options.log ? { log: options.log } : {});
+      const schedule = startSchedule(deps, {
+        ...(options.log ? { log: options.log } : {}),
+        current: () => live.deps(),
+      });
       resolve({
         url: `http://${shown}:${info.port}`,
         close: () => {
           schedule?.stop();
-          return new Promise<void>((done, fail) => server.close((error) => (error ? fail(error) : done())));
+          return new Promise<void>((done, fail) =>
+            server.close((error) => {
+              live.close();
+              if (error) fail(error);
+              else done();
+            }),
+          );
         },
       });
     });
-    server.on('error', (error) => reject(describeListenError(error, host, port)));
+    server.on('error', (error) => {
+      live.close();
+      reject(describeListenError(error, host, port));
+    });
   });
 }

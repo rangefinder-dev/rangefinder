@@ -247,6 +247,11 @@ export interface ScheduleOptions {
   log?: (line: string) => void;
   /** Runs `fn` after `ms`; returns a way to cancel. For tests. */
   setTimer?: (fn: () => void, ms: number) => () => void;
+  /**
+   * The Deps as they stand when a summary is due, so that it is made with the settings then in
+   * use (a limit changed in the app, say). Left out, the Deps given at the start are used.
+   */
+  current?: () => Deps;
 }
 
 /**
@@ -280,8 +285,10 @@ export function startSchedule(deps: Deps, options: ScheduleOptions = {}): { stop
     try {
       // Why the defects could not be read stays out of the log line: a cause can carry an address.
       const logError = () => log('Scheduled board summary: the defects could not be read, so it has none.');
+      // When and where it is posted is the file's to say; what it says follows the settings now in use.
+      const now = options.current?.() ?? deps;
       await notifier.send(
-        boardMessage(await buildBoard(deps, deps.config.defaultTeam, { logError }), deps.config),
+        boardMessage(await buildBoard(now, now.config.defaultTeam, { logError }), now.config),
       );
       log('Scheduled board summary sent.');
     } catch (error) {

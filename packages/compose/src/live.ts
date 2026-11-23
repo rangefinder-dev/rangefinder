@@ -179,3 +179,17 @@ export function composeLive(
     close: () => store?.close(),
   };
 }
+
+/** Deps that are already made, as a Live with no store: for an app built without one, and for tests. */
+export function fixedLive(deps: Deps, env: Env = {}): Live {
+  const effective = effectiveConfig(deps.config, { overrides: [], problems: [] });
+  return {
+    file: deps.config,
+    store: null,
+    deps: () => deps,
+    settings: () => effective,
+    storeProblem: () => null,
+    secretOf: secretResolver(null, env),
+    close: () => undefined,
+  };
+}
