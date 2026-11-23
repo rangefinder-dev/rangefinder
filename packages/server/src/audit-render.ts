@@ -4,18 +4,53 @@ import { plainLine } from './audit.js';
 /** No line of the text report is longer than this, whatever a ticket holds. */
 const MAX_LINE = 200;
 const MAX_TITLE_SHOWN = 80;
+/** Repos named in one sentence; the rest are counted. The JSON report lists them all. */
+const MAX_REPOS_NAMED = 5;
+
+function named(names: readonly string[]): string {
+  const extra = names.length - MAX_REPOS_NAMED;
+  return names.slice(0, MAX_REPOS_NAMED).join(', ') + (extra > 0 ? ` and ${extra} more` : '');
+}
+
+/**
+ * Plain text over as many lines as it needs, none longer than `width`, broken between words. A word
+ * longer than a line is cut. For what must be read whole, where `plainLine` would cut it short.
+ */
+function wrap(text: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of plainLine(text, 10_000).split(' ')) {
+    // Bounded by the length of the word: each turn takes a line's worth off it.
+    let rest = Array.from(word);
+    while (rest.length > width) {
+      if (line !== '') lines.push(line);
+      lines.push(rest.slice(0, width).join(''));
+      line = '';
+      rest = rest.slice(width);
+    }
+    const piece = rest.join('');
+    if (line === '') line = piece;
+    else if (Array.from(line).length + 1 + rest.length <= width) line += ` ${piece}`;
+    else {
+      lines.push(line);
+      line = piece;
+    }
+  }
+  if (line !== '') lines.push(line);
+  return lines;
+}
 
 const many = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`;
 
 function meanings(t: AuditReport['searched']['thresholds']): Record<AuditKind, string> {
   return {
-    merged_but_open: `every pull request found was merged ${t.mergedButOpenDays} days ago or more, and the ticket is not yet ready for release`,
+    merged_but_open: `every pull request found that mentions the ticket was merged ${t.mergedButOpenDays} days ago or more, and the ticket is not yet ready for release`,
     no_activity: `not updated for ${t.noActivityDays} days or more`,
     started_no_code: `in build or in review, not updated for ${t.startedNoCodeDays} days or more, and no pull request found`,
     tasks_done_slice_open: 'every task is ready for release or beyond, and the slice is behind them',
     no_feature: 'a slice with no feature',
-    same_title: 'slices with the same title',
-    feature_all_idle: 'a feature all of whose slices in flight have had no activity',
+    same_title: 'slices read that have the same title',
+    feature_all_idle: 'a feature all of whose slices read have had no activity',
   };
 }
 
@@ -25,8 +60,10 @@ const NOTHING_CHANGED =
 /** What was and was not read, as sentences both the text and the Markdown use. */
 function readLines({ searched }: AuditReport): string[] {
   const { slicesSearched: yes, slicesNotSearched: no } = searched;
+  // Only a repo that answered in full counts as looked in; the others are named apart, below.
+  const where = searched.repos.length > 0 ? ` (${named(searched.repos)})` : '';
   const sourceControl = {
-    searched: `Source control: pull requests were looked for in ${many(searched.repos.length, 'repo')}; ${many(yes, 'slice was', 'slices were')} checked against them and ${no} ${no === 1 ? 'was' : 'were'} not.`,
+    searched: `Source control: pull requests were looked for in ${many(searched.repos.length, 'repo')}${where}; ${many(yes, 'slice was', 'slices were')} checked against them and ${no} ${no === 1 ? 'was' : 'were'} not.`,
     off: 'Source control: switched off for this run, so no ticket was checked against pull requests.',
     'not-configured': 'Source control: none is configured, so no ticket was checked against pull requests.',
     unavailable: 'Source control: could not be reached, so no ticket was checked against pull requests.',
@@ -35,6 +72,9 @@ function readLines({ searched }: AuditReport): string[] {
   return [
     `Tracker: ${many(searched.slices, 'slice')}, ${many(searched.tasks, 'task')} and ${many(searched.features, 'feature')} read for ${searched.team === null ? 'every team' : `team ${plainLine(searched.team, 60)}`}, backlog included.`,
     sourceControl,
+    ...(searched.reposNotSearched.length > 0
+      ? [`Not searched in full: ${named(searched.reposNotSearched)}. The notes say why.`]
+      : []),
     `Thresholds: merged for ${t.mergedButOpenDays} days, no activity for ${t.noActivityDays} days, started for ${t.startedNoCodeDays} days.`,
   ];
 }
@@ -46,14 +86,16 @@ export function formatAuditText(report: AuditReport): string[] {
   const line = (text: string) => plainLine(text, MAX_LINE);
   const width = Math.max(...AUDIT_KINDS.map((kind) => kind.length));
   const out = [
-    line(`Audit as of ${report.asOf.slice(0, 10)}. ${NOTHING_CHANGED}`),
+    // Before anything else: a reader who stops at the first line must still know tickets are missing.
+    ...(report.warning === null ? [] : [...wrap(`WARNING: ${report.warning}`, MAX_LINE), '']),
+    line(`Audit as of ${report.asOf.slice(0, 10)} UTC. ${NOTHING_CHANGED}`),
     '',
     'Findings by kind',
     ...AUDIT_KINDS.map((kind) => `  ${kind.padEnd(width)}  ${report.counts[kind]}`),
     `  ${'total'.padEnd(width)}  ${total(report)}`,
     '',
     'What was read',
-    ...readLines(report).map((text) => `  ${line(text)}`),
+    ...readLines(report).map((text) => `  ${plainLine(text, MAX_LINE - 2)}`),
     ...report.searched.notes.map((note) => `  ${plainLine(`Note: ${note}`, MAX_LINE - 2)}`),
   ];
   if (total(report) === 0) return [...out, '', 'No findings.'];
@@ -68,7 +110,8 @@ export function formatAuditText(report: AuditReport): string[] {
       out.push(
         Array.from(`  ${head}  ${plainLine(f.title, MAX_TITLE_SHOWN)}`)
           .slice(0, MAX_LINE)
-          .join(''),
+          .join('')
+          .trimEnd(),
       );
       out.push(`    ${plainLine(`${f.evidence} ${f.suggestion}`, MAX_LINE - 4)}`);
     }
@@ -76,14 +119,21 @@ export function formatAuditText(report: AuditReport): string[] {
   return out;
 }
 
+/** The full-width signs a spreadsheet may read as the plain ones, and what they are read as. */
+const FULL_WIDTH: Record<string, string> = { '\uff1d': '=', '\uff0b': '+', '\uff0d': '-', '\uff20': '@' };
+
 /**
- * One cell, by RFC 4180. A cell a spreadsheet would read as a formula (one starting with `=`, `+`,
- * `-`, `@`, a tab or a carriage return) is given a leading single quote first, so opening the file
- * never runs anything a ticket's author wrote.
+ * One cell, by RFC 4180. A cell a spreadsheet would read as a formula is given a leading single
+ * quote first, so opening the file never runs anything a ticket's author wrote. That is a cell
+ * starting with `=`, `+`, `-`, `@`, a tab or a carriage return, and also one with any of the four
+ * signs straight after a `;`: where the list separator is a semicolon, a spreadsheet may split the
+ * cell there. The full-width forms of the signs count as the signs. A cell with a `;` is always
+ * quoted, so that a reader which honours quotes does not split it at all.
  */
 export function csvCell(value: string): string {
-  const guarded = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return /[",\r\n]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded;
+  const read = value.replace(/[\uff1d\uff0b\uff0d\uff20]/g, (sign) => FULL_WIDTH[sign] ?? sign);
+  const guarded = /^[=+\-@\t\r]|;[=+\-@]/.test(read) ? `'${value}` : value;
+  return /[",;\r\n]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded;
 }
 
 const CSV_HEADER = [
@@ -125,11 +175,16 @@ export function auditCsv(report: AuditReport): string {
  * table cell. An address is broken at its colon so that a viewer does not link it either.
  */
 function md(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/[\\`*_[\](){}<>|~#!]/g, '\\$&')
-    .replace(/:\/\//g, '\\://')
-    .replace(/www\./gi, 'www\\.');
+  return (
+    text
+      .replace(/&/g, '&amp;')
+      .replace(/[\\`*_[\](){}<>|~#!]/g, '\\$&')
+      .replace(/:\/\//g, '\\://')
+      .replace(/www\./gi, 'www\\.')
+      // An address like a@b.example is linked by viewers that follow GitHub, and a backslash does
+      // not stop them. A code span around the "@" does: the text either side is no longer one run.
+      .replace(/(?<=[^\s@`])@(?=[^\s@`])/g, '`@`')
+  );
 }
 
 /** A link only to an address already checked as safe to link, and that cannot end the link early. */
@@ -141,7 +196,9 @@ function mdKey(f: AuditFinding): string {
 export function auditMarkdown(report: AuditReport): string {
   const what = meanings(report.searched.thresholds);
   const out = [
-    `# Rangefinder audit, ${report.asOf.slice(0, 10)}`,
+    // The first line of the file, above its title: tickets are missing, and nothing below says so sooner.
+    ...(report.warning === null ? [] : [`**Warning:** ${md(report.warning)}`, '']),
+    `# Rangefinder audit, ${report.asOf.slice(0, 10)} UTC`,
     '',
     NOTHING_CHANGED,
     '',

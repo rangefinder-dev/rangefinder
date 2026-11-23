@@ -80,7 +80,10 @@ export const AuditSearchedSchema = z.strictObject({
   /** Slices whose every named repo answered in full: only these can have a finding about pull requests. */
   slicesSearched: z.number().int().min(0),
   slicesNotSearched: z.number().int().min(0),
+  /** The repos that answered in full, in name order. */
   repos: z.array(z.string()),
+  /** The repos tasks name that were not asked, or did not answer in full. Their slices are not searched. */
+  reposNotSearched: z.array(z.string()),
   /** What was not looked at and why, and what the tracker hid, as plain sentences. */
   notes: z.array(z.string().max(MAX_AUDIT_SENTENCE)),
   thresholds: AuditConfigSchema,
@@ -89,6 +92,11 @@ export type AuditSearched = z.infer<typeof AuditSearchedSchema>;
 
 export const AuditReportSchema = z.strictObject({
   asOf: z.iso.datetime(),
+  /**
+   * Set when the tracker has more slices in flight than it returned, so that tickets are missing
+   * from the whole report. Every form of the report says this before anything else. Null otherwise.
+   */
+  warning: z.string().min(1).max(MAX_AUDIT_SENTENCE).nullable(),
   searched: AuditSearchedSchema,
   counts: z.strictObject({
     merged_but_open: z.number().int().min(0),
