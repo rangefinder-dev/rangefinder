@@ -1,0 +1,351 @@
+import type { StoredOverride } from '@rangefinder-dev/store';
+import { expect, test } from 'vitest';
+import { z } from 'zod';
+import { isAdmin } from './admins.js';
+import { type RangefinderConfig, RangefinderConfigSchema } from './config.js';
+import {
+  effectiveConfig,
+  hintOf,
+  SETTING_KEYS,
+  SETTINGS,
+  settingSchemas,
+  settingsAsConfig,
+} from './settings.js';
+
+const base = (over: Record<string, unknown> = {}): RangefinderConfig =>
+  RangefinderConfigSchema.parse({
+    modules: { plan: false, review: false, boardSummary: true },
+    tracker: { kind: 'memory' },
+    identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
+    ...over,
+  });
+const jira = (tracker: Record<string, unknown> = {}): RangefinderConfig =>
+  base({
+    tracker: {
+      kind: 'jira',
+      baseUrl: 'https://example.atlassian.net',
+      projectKey: 'CLAIM',
+      auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+      statusMap: { 'To Do': 'ready' },
+      ...tracker,
+    },
+  });
+const proxy = {
+  kind: 'trusted-proxy',
+  header: 'x-proxy-assertion',
+  jwksUrl: 'https://proxy.example/keys',
+  issuer: 'https://proxy.example',
+  audience: 'rangefinder',
+};
+const ada = { name: 'Ada', email: 'ada@example.com' };
+const override = (key: string, value: unknown): StoredOverride => ({
+  key,
+  value,
+  by: ada,
+  at: '2026-11-24T09:00:00.000Z',
+});
+const none = { overrides: [], problems: [] };
+const find = (settings: ReturnType<typeof effectiveConfig>['settings'], key: string) => {
+  const found = settings.find((setting) => setting.key === key);
+  if (!found) throw new Error(`no setting ${key}`);
+  return found;
+};
+
+// --- the registry ---
+
+test('the registry is exactly the settings that may be changed in the app', () => {
+  expect([...SETTING_KEYS].sort()).toEqual([
+    'board.limits',
+    'board.releasedWithinDays',
+    'board.upstreamLimit',
+    'tracker.defects.urgentPriorities',
+    'tracker.stageLabels',
+  ]);
+});
+
+test('every entry has a label, a one-line description, a schema and a form hint that is not the fallback', () => {
+  for (const setting of SETTINGS) {
+    expect(setting.label.length).toBeGreaterThan(2);
+    expect(setting.description).not.toMatch(/\n/);
+    expect(setting.description.length).toBeGreaterThan(10);
+    expect(hintOf(setting.schema).kind).not.toBe('json');
+    expect(settingSchemas().get(setting.key)).toBe(setting.schema);
+  }
+});
+
+test('every entry reads from a config what it writes to it', () => {
+  const samples: Record<string, unknown> = {
+    'board.limits': { ready: 2, 'in-build': null, 'in-review': 9, handover: 1, 'in-testing': 5 },
+    'board.releasedWithinDays': 30,
+    'board.upstreamLimit': 7,
+    'tracker.defects.urgentPriorities': ['Blocker'],
+    'tracker.stageLabels': { committed: 'rf-committed' },
+  };
+  const config = jira({ defects: {} });
+  for (const setting of SETTINGS) {
+    expect(Object.keys(samples)).toContain(setting.key);
+    const value = setting.schema.parse(samples[setting.key]);
+    const written = setting.write(config, value);
+    expect(setting.read(written)).toEqual({ value });
+    // Nothing else moved, and the config given was not changed.
+    expect(setting.read(config)).not.toEqual({ value });
+    expect(RangefinderConfigSchema.safeParse(JSON.parse(JSON.stringify(written))).success).toBe(true);
+  }
+});
+
+test('the form hints come from the schemas themselves', () => {
+  const hints = Object.fromEntries(SETTINGS.map((setting) => [setting.key, hintOf(setting.schema)]));
+  expect(hints['board.releasedWithinDays']).toEqual({ kind: 'number', min: 1, max: 90, nullable: false });
+  expect(hints['board.upstreamLimit']).toEqual({ kind: 'number', min: 1, max: 1000, nullable: true });
+  expect(hints['board.limits']).toEqual({
+    kind: 'number-map',
+    keys: ['ready', 'in-build', 'in-review', 'handover', 'in-testing'],
+    min: 1,
+    max: 1000,
+    nullable: true,
+  });
+  expect(hints['tracker.defects.urgentPriorities']).toEqual({
+    kind: 'text-list',
+    maxItems: 10,
+    maxLength: 100,
+  });
+  expect(hints['tracker.stageLabels']).toEqual({
+    kind: 'text-map',
+    keys: ['proposed', 'being-sliced', 'committed', 'closed'],
+  });
+  expect(hintOf(z.strictObject({ a: z.boolean() }))).toEqual({ kind: 'json' });
+});
+
+// --- the effective config ---
+
+test("with nothing stored, every setting is the file's own", () => {
+  const file = base({ board: { releasedWithinDays: 21 } });
+  const { config, settings, problems } = effectiveConfig(file, none);
+  expect(config).toEqual(file);
+  expect(problems).toEqual([]);
+  expect(find(settings, 'board.releasedWithinDays')).toMatchObject({
+    value: 21,
+    fileValue: 21,
+    source: 'file',
+    by: null,
+    at: null,
+    applies: true,
+  });
+});
+
+test('a stored value overrides the file, and says who changed it and when', () => {
+  const file = base({ board: { releasedWithinDays: 21 } });
+  const { config, settings } = effectiveConfig(file, {
+    overrides: [override('board.releasedWithinDays', 5), override('board.upstreamLimit', 4)],
+    problems: [],
+  });
+  expect(config.board.releasedWithinDays).toBe(5);
+  expect(config.board.upstreamLimit).toBe(4);
+  // The file's config is not touched: removing the override returns to it.
+  expect(file.board.releasedWithinDays).toBe(21);
+  expect(find(settings, 'board.releasedWithinDays')).toMatchObject({
+    value: 5,
+    fileValue: 21,
+    source: 'app',
+    by: ada,
+    at: '2026-11-24T09:00:00.000Z',
+  });
+  expect(find(settings, 'board.limits').source).toBe('file');
+});
+
+test("only the registry's own keys are ever changed, whatever a store holds", () => {
+  const file = jira({ defects: {} });
+  const { config, problems } = effectiveConfig(file, {
+    overrides: [
+      override('server.port', 1),
+      override('demo', true),
+      override('tracker.writes.enabled', true),
+      override('tracker', { kind: 'memory' }),
+      override('admins', ['mallory@example.com']),
+      override('__proto__', { polluted: true }),
+      override('constructor', {}),
+      override('board', { limits: {} }),
+      override('board.limits.ready', 1),
+    ],
+    problems: [],
+  });
+  expect(config).toEqual(file);
+  expect(problems).toHaveLength(9);
+  expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+});
+
+test('a stored value that does not fit is left out here too, even if a store let it through', () => {
+  const file = base();
+  const { config, problems } = effectiveConfig(file, {
+    overrides: [
+      override('board.releasedWithinDays', 100_000),
+      override('board.limits', { ready: 2, extra: 1 }),
+    ],
+    problems: [{ key: 'board.upstreamLimit', message: 'no longer fits the setting' }],
+  });
+  expect(config).toEqual(file);
+  expect(problems.map((problem) => problem.key).sort()).toEqual([
+    'board.limits',
+    'board.releasedWithinDays',
+    'board.upstreamLimit',
+  ]);
+});
+
+test('the Jira settings apply to a Jira tracker and are built into its config', () => {
+  const file = jira({ defects: {}, stageLabels: { proposed: 'rf-proposed' } });
+  const { config, settings } = effectiveConfig(file, {
+    overrides: [
+      override('tracker.defects.urgentPriorities', ['Blocker']),
+      override('tracker.stageLabels', { committed: 'rf-committed' }),
+    ],
+    problems: [],
+  });
+  if (config.tracker.kind !== 'jira') throw new Error('not jira');
+  expect(config.tracker.defects).toEqual({ issueType: 'Bug', urgentPriorities: ['Blocker'] });
+  expect(config.tracker.stageLabels).toEqual({ committed: 'rf-committed' });
+  // Everything else about the connection is the file's.
+  expect({ ...config.tracker, defects: undefined, stageLabels: undefined }).toEqual({
+    ...file.tracker,
+    defects: undefined,
+    stageLabels: undefined,
+  });
+  expect(find(settings, 'tracker.stageLabels')).toMatchObject({
+    fileValue: { proposed: 'rf-proposed' },
+    value: { committed: 'rf-committed' },
+  });
+});
+
+test('a setting that does not apply here says why, and a stored value for it changes nothing', () => {
+  const memory = effectiveConfig(base(), {
+    overrides: [override('tracker.stageLabels', { committed: 'x' })],
+    problems: [],
+  });
+  expect(memory.config).toEqual(base());
+  expect(find(memory.settings, 'tracker.stageLabels')).toMatchObject({
+    applies: false,
+    source: 'file',
+    value: null,
+  });
+  expect(find(memory.settings, 'tracker.stageLabels').whyNot).toMatch(/Jira/);
+  expect(memory.problems).toMatchObject([{ key: 'tracker.stageLabels' }]);
+  // Defects are read only where the file says which issue type they are: the app cannot switch them on.
+  const noDefects = effectiveConfig(jira(), {
+    overrides: [override('tracker.defects.urgentPriorities', ['Blocker'])],
+    problems: [],
+  });
+  expect(noDefects.config).toEqual(jira());
+  expect(find(noDefects.settings, 'tracker.defects.urgentPriorities').whyNot).toMatch(/tracker\.defects/);
+});
+
+test('the effective values can be written out in the shape of the config file', () => {
+  const { settings } = effectiveConfig(jira({ defects: {} }), {
+    overrides: [override('board.upstreamLimit', 4)],
+    problems: [],
+  });
+  expect(settingsAsConfig(settings)).toEqual({
+    board: {
+      limits: { ready: 6, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
+      releasedWithinDays: 14,
+      upstreamLimit: 4,
+    },
+    tracker: { defects: { urgentPriorities: ['Highest', 'High'] }, stageLabels: {} },
+  });
+  // What does not apply is left out: pasting it into the file would be refused.
+  expect(settingsAsConfig(effectiveConfig(base(), none).settings)).toEqual({
+    board: expect.any(Object),
+  });
+});
+
+// --- config: admins and store ---
+
+test('admins is a bounded list of email addresses, kept in lower case; absent means nobody', () => {
+  expect(base().admins).toEqual([]);
+  expect(base({ admins: ['Ada@Example.COM', 'ada@example.com', 'bob@example.com'] }).admins).toEqual([
+    'ada@example.com',
+    'bob@example.com',
+  ]);
+  for (const bad of [
+    ['not an email'],
+    'ada@example.com',
+    [7],
+    Array.from({ length: 201 }, (_, n) => `a${n}@example.com`),
+    [`${'a'.repeat(250)}@example.com`],
+  ]) {
+    expect(RangefinderConfigSchema.safeParse({ ...base(), admins: bad }).success).toBe(false);
+  }
+});
+
+test('store names an absolute path and the NAME of the variable holding the key', () => {
+  expect(base().store).toBeUndefined();
+  expect(base({ store: { path: '/data/store.db', keyEnv: 'RANGEFINDER_STORE_KEY' } }).store).toEqual({
+    path: '/data/store.db',
+    keyEnv: 'RANGEFINDER_STORE_KEY',
+  });
+  const pasted = 'q83vEjRWeJASNFZ4kKvN7wEjRWeJq83vEjRWeJASNFY=';
+  for (const bad of [
+    { path: 'store.db', keyEnv: 'K' },
+    { path: '/data/store.db' },
+    { path: '/data/store.db', keyEnv: pasted },
+    { path: '/data/store.db', keyEnv: 'K', wal: true },
+    { path: '/data/\nstore.db', keyEnv: 'K' },
+  ]) {
+    const parsed = RangefinderConfigSchema.safeParse({ ...base(), store: bad });
+    expect(parsed.success).toBe(false);
+    // A key pasted where its variable's name goes is refused without being repeated.
+    expect(JSON.stringify(parsed.error?.issues)).not.toContain(pasted);
+  }
+});
+
+test('a store cannot be set in demo mode', () => {
+  const parsed = RangefinderConfigSchema.safeParse({
+    ...base(),
+    demo: true,
+    store: { path: '/data/store.db', keyEnv: 'K' },
+  });
+  expect(parsed.success).toBe(false);
+  expect(parsed.error?.issues[0]?.message).toMatch(/demo/);
+});
+
+// --- who is an admin ---
+
+test('with local identity the one local person is an admin', () => {
+  expect(isAdmin(base(), { email: 'u@example.com' })).toBe(true);
+});
+
+test('behind a proxy only the listed people are admins, and an empty list means nobody', () => {
+  const nobody = base({ identity: proxy });
+  expect(isAdmin(nobody, { email: 'ada@example.com' })).toBe(false);
+  const config = base({ identity: proxy, admins: ['ada@example.com'] });
+  expect(isAdmin(config, { email: 'ada@example.com' })).toBe(true);
+  expect(isAdmin(config, { email: 'bob@example.com' })).toBe(false);
+});
+
+test('an address that differs only by letter case is the same person', () => {
+  const config = base({ identity: proxy, admins: ['Ada.Admin@Example.com'] });
+  expect(isAdmin(config, { email: 'ADA.ADMIN@EXAMPLE.COM' })).toBe(true);
+  expect(isAdmin(config, { email: 'ada.admin@example.com' })).toBe(true);
+});
+
+test('a look-alike address is somebody else', () => {
+  const config = base({ identity: proxy, admins: ['kate@example.com', 'ada@example.com'] });
+  for (const other of [
+    // The Kelvin sign lower-cases to an ordinary k in Unicode: it must not here.
+    'Kate@example.com',
+    // Cyrillic a, full-width letters, a dotless i's neighbour.
+    'аda@example.com',
+    'ａda@example.com',
+    'ada@example.com ',
+    ' ada@example.com',
+    'ada@example.com\n',
+    'ada@example.com.evil.example',
+    'xada@example.com',
+    'ada+x@example.com',
+    'ada@example.co',
+    'ada@exa­mple.com',
+    'ad́a@example.com',
+    '',
+  ]) {
+    expect(isAdmin(config, { email: other })).toBe(false);
+  }
+  expect(isAdmin(config, { email: undefined as unknown as string })).toBe(false);
+});

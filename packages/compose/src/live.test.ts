@@ -1,0 +1,272 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { JiraTracker } from '@rangefinder-dev/adapter-jira';
+import { newKey, openMemoryStore, readKey, type Store } from '@rangefinder-dev/store';
+import { expect, test } from 'vitest';
+import { ConfigError, type RangefinderConfig, RangefinderConfigSchema } from './config.js';
+import { composeLive, openConfiguredStore, secretResolver } from './live.js';
+import { settingSchemas } from './settings.js';
+
+const MARKER = 'MARKER-s3cret-7f3a9c';
+const ada = { name: 'Ada', email: 'ada@example.com' };
+const base = (over: Record<string, unknown> = {}): RangefinderConfig =>
+  RangefinderConfigSchema.parse({
+    modules: { plan: false, review: false, boardSummary: true },
+    tracker: { kind: 'memory' },
+    identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
+    ...over,
+  });
+const jira = (tracker: Record<string, unknown> = {}, over: Record<string, unknown> = {}): RangefinderConfig =>
+  base({
+    tracker: {
+      kind: 'jira',
+      baseUrl: 'https://example.atlassian.net',
+      projectKey: 'CLAIM',
+      auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+      statusMap: { 'To Do': 'ready' },
+      defects: {},
+      ...tracker,
+    },
+    ...over,
+  });
+const jiraEnv = { JIRA_EMAIL: 'bot@example.com', JIRA_TOKEN: 'token-value' };
+const memoryStore = (): Store => openMemoryStore({ key: readKey(newKey(), 'K'), schemas: settingSchemas() });
+const tmpPath = () => join(mkdtempSync(join(tmpdir(), 'rf-live-')), 'store.db');
+const withStore = (path: string) => ({ store: { path, keyEnv: 'RF_STORE_KEY' } });
+
+function configError(work: () => unknown): string {
+  try {
+    work();
+  } catch (error) {
+    if (error instanceof ConfigError) return error.message;
+    throw error;
+  }
+  return '';
+}
+
+// --- with no store ---
+
+test('with no store configured, everything is as the file says and nothing is opened', () => {
+  const live = composeLive(base(), {});
+  expect(live.store).toBeNull();
+  expect(live.deps().config).toEqual(base());
+  expect(live.settings().settings.every((setting) => setting.source === 'file')).toBe(true);
+  expect(live.storeProblem()).toBeNull();
+  // The same Deps each time: nothing is rebuilt per request.
+  expect(live.deps()).toBe(live.deps());
+});
+
+// --- settings take effect without a restart ---
+
+test('a setting changed in the store is in the config of the next request, and gone again when removed', () => {
+  const store = memoryStore();
+  const live = composeLive(base(), {}, { store });
+  expect(live.deps().config.board.releasedWithinDays).toBe(14);
+  store.settings.set('board.releasedWithinDays', 3, ada);
+  expect(live.deps().config.board.releasedWithinDays).toBe(3);
+  expect(live.settings().settings.find((s) => s.key === 'board.releasedWithinDays')).toMatchObject({
+    source: 'app',
+    by: ada,
+  });
+  store.settings.remove('board.releasedWithinDays', ada);
+  expect(live.deps().config.board.releasedWithinDays).toBe(14);
+});
+
+test('while nothing changes, the same Deps are handed out and the tracker is not rebuilt', () => {
+  const store = memoryStore();
+  const live = composeLive(jira(), jiraEnv, { store });
+  const first = live.deps();
+  expect(live.deps()).toBe(first);
+  // A board setting changes the config, and leaves the tracker that is already built alone.
+  store.settings.set('board.upstreamLimit', 2, ada);
+  const second = live.deps();
+  expect(second).not.toBe(first);
+  expect(second.tracker).toBe(first.tracker);
+  expect(second.identity).toBe(first.identity);
+});
+
+test('a tracker setting rebuilds the Jira tracker with it, and nothing else', () => {
+  const store = memoryStore();
+  const live = composeLive(jira({ writes: { enabled: true } }), jiraEnv, { store });
+  const first = live.deps();
+  store.settings.set('tracker.stageLabels', { committed: 'rf-committed' }, ada);
+  const second = live.deps();
+  expect(second.tracker).toBeInstanceOf(JiraTracker);
+  expect(second.tracker).not.toBe(first.tracker);
+  expect(second.trackerWriter).not.toBeNull();
+  expect(second.trackerWriter).not.toBe(first.trackerWriter);
+  expect(second.config.tracker).toMatchObject({ stageLabels: { committed: 'rf-committed' } });
+  expect(second.identity).toBe(first.identity);
+  expect(second.clock).toBe(first.clock);
+  // Back to the file's value: rebuilt once more, then left alone.
+  store.settings.remove('tracker.stageLabels', ada);
+  const third = live.deps();
+  expect(third.tracker).not.toBe(second.tracker);
+  expect(live.deps().tracker).toBe(third.tracker);
+});
+
+test('the sample tracker is never rebuilt: what was written to it in memory is kept', () => {
+  const store = memoryStore();
+  const live = composeLive(base(), {}, { store });
+  const first = live.deps();
+  store.settings.set('board.limits', { ready: 1 }, ada);
+  expect(live.deps().tracker).toBe(first.tracker);
+  expect(live.deps().trackerWriter).toBe(first.trackerWriter);
+});
+
+test("a stored value that does not fit is reported and the file's value is used", () => {
+  const store = memoryStore();
+  const live = composeLive(base(), {}, { store });
+  store.settings.set('tracker.stageLabels', { committed: 'x' }, ada);
+  expect(live.deps().config).toEqual(base());
+  expect(live.settings().problems).toMatchObject([{ key: 'tracker.stageLabels' }]);
+});
+
+test("a store that stops answering leaves the file's values in use, says so once, and recovers", () => {
+  const errors: string[] = [];
+  let broken = false;
+  const real = memoryStore();
+  const store: Store = {
+    ...real,
+    hasKey: true,
+    settings: {
+      ...real.settings,
+      all: () => {
+        if (broken) throw new Error(`disk on fire ${MARKER}`);
+        return real.settings.all();
+      },
+    },
+  };
+  const live = composeLive(base(), {}, { store, logError: (line) => errors.push(line) });
+  real.settings.set('board.releasedWithinDays', 3, ada);
+  expect(live.deps().config.board.releasedWithinDays).toBe(3);
+  broken = true;
+  expect(live.deps().config.board.releasedWithinDays).toBe(14);
+  expect(live.deps().config.board.releasedWithinDays).toBe(14);
+  expect(live.storeProblem()).toMatch(/could not be read/);
+  expect(errors).toHaveLength(1);
+  expect(errors.join()).not.toContain(MARKER);
+  broken = false;
+  expect(live.deps().config.board.releasedWithinDays).toBe(3);
+  expect(live.storeProblem()).toBeNull();
+});
+
+// --- opening the configured store ---
+
+test('the configured store is opened with the key the environment holds, and made when missing', () => {
+  const path = tmpPath();
+  const env = { RF_STORE_KEY: newKey() };
+  const store = openConfiguredStore(base(withStore(path)), env);
+  store?.vault.set('A_SECRET', MARKER, ada);
+  store?.close();
+  const again = openConfiguredStore(base(withStore(path)), env);
+  expect(again?.vault.reveal('A_SECRET')).toBe(MARKER);
+  again?.close();
+  expect(openConfiguredStore(base(), env)).toBeNull();
+});
+
+test("a store with no key, or a key that is not one, stops start-up by the variable's name alone", () => {
+  const config = base(withStore(tmpPath()));
+  expect(configError(() => openConfiguredStore(config, {}))).toMatch(/RF_STORE_KEY.*store\.keyEnv/);
+  const bad = 'this-is-not-a-key-but-could-be-a-password';
+  const message = configError(() => openConfiguredStore(config, { RF_STORE_KEY: bad }));
+  expect(message).toMatch(/RF_STORE_KEY/);
+  expect(message).toMatch(/32 bytes/);
+  expect(message).not.toContain(bad);
+  const short = Buffer.alloc(31, 1).toString('base64');
+  expect(configError(() => openConfiguredStore(config, { RF_STORE_KEY: short }))).not.toContain(short);
+});
+
+test('a store that cannot be used stops start-up and says which setting names it', () => {
+  const garbage = tmpPath();
+  writeFileSync(garbage, 'not a database '.repeat(500));
+  const env = { RF_STORE_KEY: newKey() };
+  expect(configError(() => composeLive(base(withStore(garbage)), env))).toMatch(/store\.path.*damaged/s);
+
+  const path = tmpPath();
+  openConfiguredStore(base(withStore(path)), env)?.close();
+  const other = newKey();
+  const message = configError(() => composeLive(base(withStore(path)), { RF_STORE_KEY: other }));
+  expect(message).toMatch(/key is not the one/);
+  expect(message).not.toContain(other);
+
+  expect(configError(() => composeLive(base(withStore('/nowhere/at/all/store.db')), env))).toMatch(
+    /store\.path/,
+  );
+});
+
+test('a command that only reads needs no key, makes no file, and reads what is stored', () => {
+  const path = tmpPath();
+  const config = base(withStore(path));
+  // Not made yet: as if there were no store.
+  const before = composeLive(config, {}, { mode: 'read' });
+  expect(before.store).toBeNull();
+  expect(before.deps().config.board.releasedWithinDays).toBe(14);
+  const store = openConfiguredStore(config, { RF_STORE_KEY: newKey() });
+  store?.settings.set('board.releasedWithinDays', 9, ada);
+  store?.close();
+  const after = composeLive(config, {}, { mode: 'read' });
+  expect(after.deps().config.board.releasedWithinDays).toBe(9);
+  expect(after.store?.hasKey).toBe(false);
+  after.close();
+});
+
+// --- one place to ask for a secret ---
+
+test('a secret is looked for in the vault first and then in the environment', () => {
+  const store = memoryStore();
+  store.vault.set('IN_BOTH', 'from-the-vault', ada);
+  store.vault.set('ONLY_VAULT', 'vault-only', ada);
+  const secretOf = secretResolver(store, { IN_BOTH: 'from-the-env', ONLY_ENV: 'env-only', EMPTY: '' });
+  expect(secretOf('IN_BOTH')).toBe('from-the-vault');
+  expect(secretOf('ONLY_VAULT')).toBe('vault-only');
+  expect(secretOf('ONLY_ENV')).toBe('env-only');
+  expect(secretOf('EMPTY')).toBeUndefined();
+  expect(secretOf('NOWHERE')).toBeUndefined();
+  // Deleting from the vault returns to the environment's.
+  store.vault.delete('IN_BOTH', ada);
+  expect(secretOf('IN_BOTH')).toBe('from-the-env');
+});
+
+test("only a name shaped like a variable's is ever looked up", () => {
+  const secretOf = secretResolver(memoryStore(), { 'has space': 'x', PATH: '/bin' });
+  for (const name of ['has space', '', 'a-b', '__proto__', 'constructor', 'toString', '1X']) {
+    expect(secretOf(name)).toBeUndefined();
+  }
+  expect(secretOf('PATH')).toBe('/bin');
+});
+
+test('with no store, or a store without its key, the environment alone answers', () => {
+  expect(secretResolver(null, { A: 'env' })('A')).toBe('env');
+  const path = tmpPath();
+  const config = base(withStore(path));
+  const store = openConfiguredStore(config, { RF_STORE_KEY: newKey() });
+  store?.vault.set('A', 'vault', ada);
+  store?.close();
+  const keyless = composeLive(config, { A: 'env' }, { mode: 'read' });
+  expect(keyless.secretOf('A')).toBe('env');
+  keyless.close();
+});
+
+test('a vault row that cannot be read is an error naming the secret, never a quiet fall back to the environment', () => {
+  // A row sealed under another name is what a swapped or damaged row looks like.
+  const path = tmpPath();
+  const config = base(withStore(path));
+  const env = { RF_STORE_KEY: newKey(), BROKEN: `env-${MARKER}` };
+  const first = openConfiguredStore(config, env);
+  first?.vault.set('BROKEN', MARKER, ada);
+  first?.vault.set('OTHER', `${MARKER}-other`, ada);
+  first?.close();
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const raw = new DatabaseSync(path);
+  raw.exec(
+    "UPDATE secrets SET sealed = (SELECT sealed FROM secrets WHERE name = 'OTHER') WHERE name = 'BROKEN'",
+  );
+  raw.close();
+  const live = composeLive(config, env);
+  const message = configError(() => live.secretOf('BROKEN'));
+  expect(message).toMatch(/BROKEN/);
+  expect(message).not.toContain(MARKER);
+  live.close();
+});
