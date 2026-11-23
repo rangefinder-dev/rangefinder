@@ -192,27 +192,27 @@ export class ConfigError extends Error {
 const MAX_CONFIG_BYTES = 64_000;
 
 /** YAML as plain data only: one document, the YAML 1.2 core types, no custom tags, few aliases. */
-function parseYaml(text: string, path: string): unknown {
+function parseYaml(text: string, from: string): unknown {
   const documents = parseAllDocuments(text, {
     version: '1.2',
     schema: 'core',
     uniqueKeys: true,
     customTags: [],
   });
-  if (documents.length > 1) throw new ConfigError(`Config file ${path} must hold one document, not several`);
+  if (documents.length > 1) throw new ConfigError(`${from} must hold one document, not several`);
   const document = documents[0];
   if (!document) return null;
   const problem = [...document.errors, ...document.warnings][0];
   if (problem) {
     // Where, never what: the line could hold a secret someone pasted in by mistake.
     const line = problem.linePos?.[0].line;
-    throw new ConfigError(`Config file ${path} is not valid YAML${line ? ` (line ${line})` : ''}`);
+    throw new ConfigError(`${from} is not valid YAML${line ? ` (line ${line})` : ''}`);
   }
   try {
     // A config has no need of aliases beyond a handful; many is how a small file becomes a huge value.
     return document.toJS({ maxAliasCount: 20 });
   } catch {
-    throw new ConfigError(`Config file ${path} is not valid YAML: it repeats itself too many times over`);
+    throw new ConfigError(`${from} is not valid YAML: it repeats itself too many times over`);
   }
 }
 
@@ -238,12 +238,29 @@ export function loadConfig(path: string): RangefinderConfig {
       throw new ConfigError(`Config file ${path} is not valid JSON`);
     }
   } else {
-    raw = parseYaml(text, path);
+    raw = parseYaml(text, `Config file ${path}`);
   }
+  return checked(raw, `Config file ${path}`);
+}
+
+/** The name of the environment variable that may hold the config itself, as YAML. */
+export const CONFIG_TEXT_ENV = 'RANGEFINDER_CONFIG_YAML';
+
+/**
+ * Reads a config given as text, not as a file: for a host that sets environment variables more
+ * easily than it mounts files. `from` names where the text came from, for the messages. The same
+ * bounds and checks as a file; the text is never echoed.
+ */
+export function loadConfigText(text: string, from: string): RangefinderConfig {
+  if (Buffer.byteLength(text, 'utf8') > MAX_CONFIG_BYTES) throw new ConfigError(`${from} is too large`);
+  return checked(parseYaml(text, from), from);
+}
+
+function checked(raw: unknown, from: string): RangefinderConfig {
   const parsed = RangefinderConfigSchema.safeParse(raw);
   if (!parsed.success) {
     const problems = parsed.error.issues.map(describeIssue).join('; ');
-    throw new ConfigError(`Config file ${path} is invalid: ${problems}`);
+    throw new ConfigError(`${from} is invalid: ${problems}`);
   }
   return parsed.data;
 }
