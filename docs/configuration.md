@@ -22,6 +22,7 @@ Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/
 | `sourceControl` | no       | Where code and pull requests live. Default: none.                                                                                                      |
 | `agent`         | no       | What answers the model part of the checks: a harness run as a command, or a model API. See [agents.md](agents.md). Default: none, so rules only.       |
 | `board`         | no       | Limits and the stuck threshold for walk the board.                                                                                                     |
+| `audit`         | no       | When `rangefinder audit` points a ticket out. See below.                                                                                               |
 | `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                                                                        |
 | `notifier`      | no       | Where the morning summary is posted. Default: none.                                                                                                    |
 | `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.                                                                              |
@@ -117,6 +118,21 @@ Run a harness read-only and sandboxed; the presets do. A model API whose key is 
 ## `board`, `notifier` and `schedule`
 
 See [board.md](board.md).
+
+## `audit`
+
+The thresholds [`rangefinder audit`](audit.md) uses. Every setting is optional, a whole number of days from 1 to 3650, and any other setting is refused.
+
+| Setting             | Default | Meaning                                                                                                                              |
+| :------------------ | :------ | :----------------------------------------------------------------------------------------------------------------------------------- |
+| `mergedButOpenDays` | 14      | `merged_but_open`: every pull request found for the ticket has been merged for at least this long, and the ticket is still open.     |
+| `noActivityDays`    | 90      | `no_activity` and `feature_all_idle`: the slice has not been updated for at least this long.                                         |
+| `startedNoCodeDays` | 30      | `started_no_code`: the slice is in build or in review, has not been updated for at least this long, and no pull request mentions it. |
+
+```yaml
+audit:
+  noActivityDays: 180
+```
 
 ## Environment variables
 

@@ -4,6 +4,7 @@ import {
   isLinkUrl,
   MAX_BLOCKER_TITLE,
   MAX_BLOCKERS,
+  MAX_PROBLEM_SLICE_KEYS,
   type Slice,
   type Stage,
   type Task,
@@ -128,12 +129,18 @@ export class JiraTracker implements Tracker {
       throw scope?.jql !== undefined ? blamingScope(error) : blamingStatus(error);
     }
 
-    // If the list must be cut, what is left out is the work longest untouched, never the newest slices.
+    // If the list must be cut, what is left out is the work longest untouched, never the newest slices:
+    // that is what a board wants. A caller looking for forgotten work asks for the cut the other way.
+    const oldest = query.keep === 'oldest';
     const more = found.length > maxSlices || looked >= MAX_SCAN;
     const kept =
       found.length > maxSlices
         ? [...found]
-            .sort((a, b) => updatedMs(b) - updatedMs(a) || compareKeys(a.key, b.key))
+            .sort(
+              (a, b) =>
+                (oldest ? updatedMs(a) - updatedMs(b) : updatedMs(b) - updatedMs(a)) ||
+                compareKeys(a.key, b.key),
+            )
             .slice(0, maxSlices)
         : found;
 
@@ -149,7 +156,11 @@ export class JiraTracker implements Tracker {
     if (more) {
       problems.push({
         code: 'too_many_slices',
-        message: `Only the ${maxSlices} most recently updated slices are shown: Jira has more in flight than the configured limit.`,
+        message: !oldest
+          ? `Only the ${maxSlices} most recently updated slices are shown: Jira has more in flight than the configured limit.`
+          : found.length > maxSlices
+            ? `Only the ${maxSlices} least recently updated slices are shown: Jira has more in flight than the configured limit, and the more recently updated were left out.`
+            : `Only the first ${MAX_SCAN} tickets by key were looked through: Jira has more, and any slices among the rest are not shown.`,
       });
     }
     slices.sort((a, b) => compareKeys(a.key, b.key));
@@ -182,6 +193,8 @@ export class JiraTracker implements Tracker {
     const notIgnored = ignored.length > 0 ? `AND status NOT IN (${ignored.join(', ')}) ` : '';
     const tasks: Task[] = [];
     const hidden = new Counter();
+    /** The slices each unmapped status hid a task of, so that a caller can doubt those and no others. */
+    const hiddenIn = new Map<string, Set<string>>();
     const seen = new Set<string>();
     let cut = false;
 
@@ -204,8 +217,11 @@ export class JiraTracker implements Tracker {
           return false;
         }
         const stage = this.#stage(issue);
-        if (!stage) hidden.add(statusName(issue));
-        else
+        if (!stage) {
+          const status = statusName(issue);
+          hidden.add(status);
+          hiddenIn.set(status, (hiddenIn.get(status) ?? new Set()).add(sliceKey));
+        } else
           tasks.push({
             key: issue.key,
             sliceKey,
@@ -219,7 +235,14 @@ export class JiraTracker implements Tracker {
       });
     }
 
-    const problems: TrackerProblem[] = [...hidden].map(([status, count]) => unmapped(count, 'task', status));
+    const problems: TrackerProblem[] = [...hidden].map(([status, count]) => {
+      const sliceKeys = [...(hiddenIn.get(status) ?? [])].sort(compareKeys);
+      // Too many to name is left unnamed, which a reader must take to mean "any of them".
+      return {
+        ...unmapped(count, 'task', status),
+        ...(sliceKeys.length <= MAX_PROBLEM_SLICE_KEYS ? { sliceKeys } : {}),
+      };
+    });
     if (cut) {
       problems.push({
         code: 'too_many_tasks',

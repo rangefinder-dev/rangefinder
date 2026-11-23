@@ -10,6 +10,7 @@ import {
   type TeamsResponse,
   type TrackerProblem,
 } from '@rangefinder-dev/core';
+import type { SliceQuery } from '@rangefinder-dev/ports';
 
 /** CLAIM-2 comes before CLAIM-10, whatever the machine's locale. */
 export function compareSliceKeys(a: string, b: string): number {
@@ -59,8 +60,13 @@ export interface FlightData {
 export async function readFlight(
   { tracker }: Pick<Deps, 'tracker'>,
   team: string | null,
+  /** Which slices to keep should the tracker have to cut its list: see `SliceQuery.keep`. */
+  keep?: SliceQuery['keep'],
 ): Promise<FlightData> {
-  const list = await tracker.listSlices(team === null ? {} : { owningTeam: team });
+  const list = await tracker.listSlices({
+    ...(team === null ? {} : { owningTeam: team }),
+    ...(keep === undefined ? {} : { keep }),
+  });
   const featureKeys = [...new Set(list.slices.flatMap((s) => (s.featureKey ? [s.featureKey] : [])))];
   const [taskList, features] = await Promise.all([
     tracker.listTasksFor(list.slices.map((s) => s.key)),

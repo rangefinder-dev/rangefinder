@@ -448,6 +448,29 @@ describe('what it reports instead of guessing', () => {
         status: 'Blocked',
         count: 1,
         of: 'task',
+        sliceKeys: ['CLAIM-1'],
+      },
+    ]);
+  });
+
+  test('hidden tasks say which slices they belong to, when asked about several', async () => {
+    const { tracker } = make({
+      pageSize: 50,
+      extraIssues: [
+        subtask('CLAIM-15', 'CLAIM-1', 'Blocked'),
+        subtask('CLAIM-16', 'CLAIM-1', 'Blocked'),
+        subtask('CLAIM-25', 'CLAIM-2', 'Blocked'),
+      ],
+    });
+    const { problems } = await tracker.listTasksFor(['CLAIM-1', 'CLAIM-2', 'CLAIM-3']);
+    expect(problems).toEqual([
+      {
+        code: 'unmapped_status',
+        message: '3 tasks are hidden: the Jira status "Blocked" is not mapped to a stage.',
+        status: 'Blocked',
+        count: 3,
+        of: 'task',
+        sliceKeys: ['CLAIM-1', 'CLAIM-2'],
       },
     ]);
   });
@@ -947,6 +970,34 @@ describe('review findings', () => {
     const { slices } = await tracker.listSlices({ owningTeam: 'night-shift' });
     // The newest work is kept, and the list is still in key order.
     expect(slices.map((s) => s.key)).toEqual(['CLAIM-902', 'CLAIM-903', 'CLAIM-904']);
+  });
+
+  test('asked to keep the oldest, a cut list leaves out the newest instead, and says which it kept', async () => {
+    const at = (day: number) => ({
+      updated: `2026-11-${String(day).padStart(2, '0')}T10:00:00.000+1100`,
+      [TEAM_FIELD]: { name: 'night-shift' },
+    });
+    const mine = [
+      story('CLAIM-901', 'In Dev', at(1)),
+      story('CLAIM-902', 'In Dev', at(21)),
+      story('CLAIM-903', 'In Dev', at(22)),
+      story('CLAIM-904', 'In Dev', at(20)),
+    ];
+    const { tracker } = make({ extraIssues: mine, pageSize: 2 }, { maxSlices: 3 });
+    const { slices, problems } = await tracker.listSlices({ owningTeam: 'night-shift', keep: 'oldest' });
+    expect(slices.map((s) => s.key)).toEqual(['CLAIM-901', 'CLAIM-902', 'CLAIM-904']);
+    expect(problems).toEqual([
+      {
+        code: 'too_many_slices',
+        message:
+          'Only the 3 least recently updated slices are shown: Jira has more in flight than the configured limit, and the more recently updated were left out.',
+      },
+    ]);
+    // Under the limit, the question makes no difference.
+    const all = make({ extraIssues: mine }, { maxSlices: 50 }).tracker;
+    expect(await all.listSlices({ owningTeam: 'night-shift', keep: 'oldest' })).toEqual(
+      await all.listSlices({ owningTeam: 'night-shift' }),
+    );
   });
 
   test('a slice edited while the list is being paged is not lost from it', async () => {

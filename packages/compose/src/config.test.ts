@@ -209,3 +209,17 @@ test('every agent shown in the example agents config is valid when uncommented',
     expect(parsed.success, lines.join('\n')).toBe(true);
   }
 });
+
+test('the audit thresholds have defaults, can be set, and refuse what they do not know', () => {
+  const parse = (audit?: unknown) =>
+    RangefinderConfigSchema.safeParse({ ...valid(), ...(audit === undefined ? {} : { audit }) });
+  expect(parse().data?.audit).toEqual({ mergedButOpenDays: 14, noActivityDays: 90, startedNoCodeDays: 30 });
+  expect(parse({ noActivityDays: 180 }).data?.audit).toEqual({
+    mergedButOpenDays: 14,
+    noActivityDays: 180,
+    startedNoCodeDays: 30,
+  });
+  expect(parse({ noActivityDay: 180 }).success).toBe(false);
+  expect(parse({ noActivityDays: 0 }).success).toBe(false);
+  expect(parse({ startedNoCodeDays: 1.5 }).success).toBe(false);
+});

@@ -111,12 +111,15 @@
   min-width: 0;
 }
 
+/* The count always sits under the column's name, so every heading is the same height. */
 .board-column-head {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  align-content: end;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
   gap: 4px var(--gap, 8px);
   padding-bottom: 6px;
   border-bottom: 2px solid var(--border, #dde1e7);
@@ -600,7 +603,6 @@
  * pushed cards and headings into the next column. Every level gives that up, and the two things that
  * were kept on one line now shorten or wrap instead.
  */
-.board-column-head,
 .board-column-body,
 .board-group,
 .board-cards,
@@ -646,14 +648,6 @@
 .board-card-top > :first-child {
   flex: none;
   min-width: auto;
-}
-
-/* The count always sits under the column's name, so every heading is the same height. */
-.board-column-head {
-  flex-direction: column;
-  flex-wrap: nowrap;
-  align-items: flex-start;
-  justify-content: flex-end;
 }
 
 .board-count {
