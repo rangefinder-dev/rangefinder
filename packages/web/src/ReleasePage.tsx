@@ -188,28 +188,25 @@ function Card({ slice, lane }: { slice: ReleaseSlice; lane?: string | null }) {
           </TrackerLink>
         )}
       </div>
-      {slice.repos.length === 0 ? (
-        <p className="board-empty">No tasks recorded.</p>
-      ) : (
-        repos.map(({ repo, tasks }) => (
-          <div key={repo ?? ''} className="release-repo">
-            <div className="release-repo-name">{repoName(repo)}</div>
-            <ul className="release-tasks" aria-label={repo ? `Tasks in ${repo}` : 'Tasks with no repo'}>
-              {tasks.map((task) => (
-                <li key={task.key}>
-                  <span className="board-key">
-                    <TrackerLink url={task.url} name={task.key}>
-                      {task.key}
-                    </TrackerLink>
-                  </span>
-                  <span className="release-task-title">{task.title}</span>
-                  <span className="board-stage">{stageLabel(task.stage)}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))
-      )}
+      {/* A slice with no tasks has nothing to list: the line above already says "No tasks yet". */}
+      {repos.map(({ repo, tasks }) => (
+        <div key={repo ?? ''} className="release-repo">
+          <div className="release-repo-name">{repoName(repo)}</div>
+          <ul className="release-tasks" aria-label={repo ? `Tasks in ${repo}` : 'Tasks with no repo'}>
+            {tasks.map((task) => (
+              <li key={task.key}>
+                <span className="board-key">
+                  <TrackerLink url={task.url} name={task.key}>
+                    {task.key}
+                  </TrackerLink>
+                </span>
+                <span className="release-task-title">{task.title}</span>
+                <span className="board-stage">{stageLabel(task.stage)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </li>
   );
 }

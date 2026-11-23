@@ -146,7 +146,9 @@ describe('the release board', () => {
     expect(within(item('CLAIM-3')).getByRole('list', { name: 'Tasks with no repo' })).toHaveTextContent(
       'In release testing',
     );
-    expect(within(item('CLAIM-8')).getByText('No tasks recorded.')).toBeVisible();
+    // No tasks: it says so once, and lists nothing.
+    expect(within(item('CLAIM-8')).getByText('No tasks yet')).toBeVisible();
+    expect(within(item('CLAIM-8')).queryByRole('list')).not.toBeInTheDocument();
   });
 
   it('says how far the tasks are, in words', async () => {
