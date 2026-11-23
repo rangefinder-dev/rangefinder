@@ -315,10 +315,11 @@ function inlineText(node: Node): string | null {
     case 'inlineCard':
     case 'blockCard':
     case 'embedCard': {
-      // The address as words, and only one that may be a link: a card has no label to fall back on,
-      // so one that points anywhere else says nothing.
+      // The address as words: a card has no label to fall back on.
       const url = str(attrs?.url);
-      return isLinkUrl(url) ? url : '';
+      if (isLinkUrl(url)) return url;
+      // A plain http address is still where the ticket points: kept as words, never as a link.
+      return /^http:\/\/[^\s\p{Cc}]{1,200}$/u.test(url) ? url : '';
     }
     default:
       return null;

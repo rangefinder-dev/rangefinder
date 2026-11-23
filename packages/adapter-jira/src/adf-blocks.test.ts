@@ -451,16 +451,14 @@ describe('where a link goes', () => {
       expect(textOf(doc(p('see ', { type, attrs: { url: 'https://example.com/card' } })))).toEqual([
         'see https://example.com/card',
       ]);
-      for (const url of [
-        'javascript:alert(1)',
-        'http://example.com/x',
-        'https://u:p@example.com/',
-        5,
-        null,
-      ]) {
+      for (const url of ['javascript:alert(1)', 'https://u:p@example.com/', 5, null]) {
         expect(textOf(doc(p('see ', { type, attrs: { url } }, 'this')))).toEqual(['see this']);
       }
     }
+    // A plain http address is kept as words; the page never makes a link of it.
+    expect(textOf(doc(p('see ', { type: 'inlineCard', attrs: { url: 'http://example.com/x' } })))).toEqual([
+      'see http://example.com/x',
+    ]);
     // A card can sit among the blocks, not only inside a line.
     expect(textOf(doc({ type: 'blockCard', attrs: { url: 'https://example.com/block' } }))).toEqual([
       'https://example.com/block',
