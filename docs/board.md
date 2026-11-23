@@ -60,11 +60,39 @@ A column for each stage in workflow order: ready, in build, in review, handover,
 
 On a wide screen every column shows; when they do not fit, the board scrolls sideways inside itself. On a phone the columns stack and each can be folded away.
 
-### Features (`/features`)
+### Upstream (`/upstream`)
 
-One row per feature, in key order, with slices that have no feature last. Each row opens with the feature's title (a link to the tracker when it has an address) and its shape in words, nearest to done first: "5 slices: 1 in testing, 2 in build, 2 ready". Its slices are then laid out left to right under the stage headings, as chips that link to the slice; a blocked slice says "blocked".
+Of the book's three boards (upstream, team and release), this is the upstream board: "what have we committed to, and in what order?", for whoever owns priority. It replaces the Features page, and `/features` now leads here.
 
-Released slices are not shown, because the tracker lists only work in flight. A feature with nothing on the right may still have released slices.
+One row per feature, in key order, with slices that have no feature last. The slices are chips under six columns:
+
+| Column                | Holds                                                                                 |
+| :-------------------- | :------------------------------------------------------------------------------------ |
+| Backlog               | slices not yet ready                                                                  |
+| Ready                 | slices ready to start                                                                 |
+| In delivery           | in build, in review, handover and in testing together; each chip says which, in words |
+| Ready for release     | done for the team                                                                     |
+| In release testing    | with the release owner                                                                |
+| Released, last N days | slices released within `board.releasedWithinDays`                                     |
+
+- **A column's heading** counts the slices in it across every feature. The Released heading says the window, as in "Released, last 14 days".
+- **A feature's row** opens with its title, its shape in words, left to right, as in "6 slices: 2 in backlog, 1 in delivery, 3 released", then how many are blocked when any are, and "open in tracker" when the tracker gave the feature an address. A feature whose every slice has been released keeps its row for as long as one of them is inside the window.
+- **A chip** is a slice: its key and title, linking to its page. It says "blocked" when the slice or one of its tasks has an open blocker, and "not updated in N days" by the same rule as the team board.
+- **Rows fold.** Each feature's name is a button that folds its row down to the one line that says what it holds; "Collapse all" and "Expand all" do every row at once.
+- **Backlog and Released can be hidden** with "Show backlog" and "Show released". Both show unless switched off. Hiding a column takes its chips off the page and nothing out of the counts: a row still says "2 in backlog".
+- **Headings stay in view:** on a wide screen the board scrolls inside itself, no taller than the window, and the column names with their counts stay at the top.
+- **On a phone** the rows stack: each feature is a section, with its slices listed under the name of each column it has something in.
+
+Which rows are folded and which columns are hidden is remembered in the browser, per person. The board follows the team chosen in the header, and says so when the tracker hid work or cut a list short (released slices have a cap of their own).
+
+What "released within" means depends on the tracker: for Jira it is the ticket's last update, see "Recently released slices" in [jira.md](jira.md).
+
+It is served by `GET /api/upstream` (with `?team=` as the other boards), which is not there when `modules.boardSummary` is off.
+
+**Not yet:**
+
+- **Order of commitment.** The book's upstream board is read top to bottom as the order things were committed to. The tracker's rank is not read today, so nothing here is in priority order: features are in key order, and so are the chips within a cell. The page says so.
+- **A text filter.** The Features page had none, and this one has none.
 
 ### Release (`/release`)
 
@@ -96,7 +124,7 @@ board:
 
 All optional; those are the defaults, and they are the book's. The columns are `ready`, `in-build`, `in-review`, `handover` and `in-testing`; review and handover have no limit unless you give one. A column left out keeps its default; set it to `null` to lift its limit. `countBy` is `task` (the team board holds the tasks of the slices in build) or `slice`. `in-release-testing`, like `ready-for-release`, is not a column a limit can be set on.
 
-`releasedWithinDays` is how long a released slice stays listed for the boards that show released work (upstream and release, which are being built; no page shows released slices yet): a whole number of days from 1 to 90. The morning summary does not use it. What "released within" means depends on the tracker: for Jira it is the ticket's last update, see "Recently released slices" in [jira.md](jira.md).
+`releasedWithinDays` is how long a released slice stays listed for the boards that show released work (the upstream board today; the release board is being built): a whole number of days from 1 to 90. The morning summary does not use it. What "released within" means depends on the tracker: for Jira it is the ticket's last update, see "Recently released slices" in [jira.md](jira.md).
 
 ## Post it to chat
 

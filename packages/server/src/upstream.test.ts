@@ -1,7 +1,13 @@
 import { fileURLToPath } from 'node:url';
 import { InMemoryTracker, InMemoryTrackerWriter, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
-import { makeExample, type Slice, type Stage, type Task, UpstreamResponseSchema } from '@rangefinder-dev/core';
+import {
+  makeExample,
+  type Slice,
+  type Stage,
+  type Task,
+  UpstreamResponseSchema,
+} from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 
