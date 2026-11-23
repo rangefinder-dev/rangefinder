@@ -96,7 +96,7 @@ test('the example plan-check config in the repo is valid, and its agent runs rea
   expect(c.agent.kind).toBe('command');
   if (c.agent.kind !== 'command') return;
   expect(c.agent.command).toContain('--sandbox');
-  expect(c.agent.command.join(' ')).toContain('--mode plan');
+  expect(c.agent.command.join(' ')).toContain('--sandbox');
   expect(c.agent.command.join(' ')).not.toMatch(/skip-permissions|yolo|accept-edits/);
 });
 

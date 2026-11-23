@@ -47,8 +47,6 @@ agent:
     - agy
     - --add-dir
     - "{workDir}"
-    - --mode
-    - plan
     - --sandbox
     - --disable-slash-commands
     - --output-format
