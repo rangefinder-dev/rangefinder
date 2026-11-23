@@ -19,6 +19,7 @@ import {
 import {
   NoteMarkerSchema,
   PortUnavailableError,
+  type RankSource,
   releasedWindowDays,
   type SliceList,
   type SliceQuery,
@@ -34,6 +35,7 @@ import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { accountOf, findOwnNote, readNote } from './notes.js';
 import { listed, sharedFeature } from './platform-stories.js';
+import { listFields, RankFinder, type RankReading } from './rank-field.js';
 import { type SprintCall, SprintScope } from './sprint-scope.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
@@ -154,6 +156,8 @@ export class JiraTracker implements Tracker {
   /** Null when stories are not regrouped: every story is then a slice, exactly as before. */
   readonly #platforms: PlatformPrefixes[] | null;
   readonly #platformRepos: Map<string, string | null>;
+  /** Which field holds the rank: named in the config, or found once in the site's list of fields. */
+  readonly #rank: RankFinder;
   /** Null without `tracker.scope.sprints`: the board is then never asked for anything. */
   readonly #sprints: SprintScope | null;
 
@@ -170,6 +174,12 @@ export class JiraTracker implements Tracker {
     const platforms = config.platformStories ? Object.entries(config.platformStories.platforms) : null;
     this.#platforms = platforms?.map(([platform, { prefixes }]) => ({ platform, prefixes })) ?? null;
     this.#platformRepos = new Map(platforms?.map(([platform, { repo }]) => [platform, repo]));
+    const site = { fetch: this.#fetch, baseUrl: config.baseUrl, authorization: this.#authorization };
+    this.#rank = new RankFinder(
+      config.rankField,
+      () => listFields({ ...site, timeoutMs: config.timeoutMs }),
+      this.#now,
+    );
     this.#sprints = config.scope?.sprints
       ? new SprintScope(config.scope.sprints, {
           baseUrl: config.baseUrl,
@@ -181,14 +191,30 @@ export class JiraTracker implements Tracker {
       : null;
   }
 
+  /**
+   * The list, each slice with its rank where Jira gave one. The rank field is taken once, here, and
+   * handed down, so that every search of one list asks for the same fields and reads the same one;
+   * when the ranks cannot be had or cannot be trusted, the list is the same without them, and says
+   * so in one line.
+   */
   async listSlices(query: SliceQuery): Promise<SliceList> {
+    const rank = await this.#rank.take();
+    return rank.settle(await this.#list(query, rank));
+  }
+
+  /** Where rank is read from, or why it is not: for a check to say. Costs nothing once a list has been read. */
+  rankSource(): Promise<RankSource> {
+    return this.#rank.source();
+  }
+
+  async #list(query: SliceQuery, rank: RankReading): Promise<SliceList> {
     // Null when the stories could not be read in time: the list is then read as with the setting off.
-    const grouped = this.#platforms ? await this.#listGroupedSlices(query) : null;
+    const grouped = this.#platforms ? await this.#listGroupedSlices(query, rank) : null;
     if (grouped) return grouped;
     // The sprints are asked for once, and that answer serves every query of this list and its
     // problems: a held answer running out between two queries cannot make the list contradict itself.
     const call = await this.#scopeCall();
-    const list = await this.#listScoped(query, call);
+    const list = await this.#listScoped(query, call, rank);
     // What the sprints in scope left out or could not say goes with every list they narrowed.
     return { slices: list.slices, problems: [...list.problems, ...(call.answer?.problems ?? [])] };
   }
@@ -198,8 +224,8 @@ export class JiraTracker implements Tracker {
     return this.#sprints ? await this.#sprints.notes() : [];
   }
 
-  async #listScoped(query: SliceQuery, call: SprintCall): Promise<SliceList> {
-    const list = await this.#listInFlight(query, call);
+  async #listScoped(query: SliceQuery, call: SprintCall, rank: RankReading): Promise<SliceList> {
+    const list = await this.#listInFlight(query, call, rank);
     const days = releasedDays(query);
     if (days === null) return list;
     // Read after the work in flight, with a query and a cap of their own, so that neither list can
@@ -208,7 +234,7 @@ export class JiraTracker implements Tracker {
     // and is told the released work is missing and why.
     let recent: SliceList;
     try {
-      recent = await this.#listReleased(query, days, call);
+      recent = await this.#listReleased(query, days, call, rank);
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
       return { slices: list.slices, problems: [...list.problems, releasedUnavailable(error)] };
@@ -228,7 +254,12 @@ export class JiraTracker implements Tracker {
    * A failure is thrown as it is, with no guess at a setting to blame: the work in flight has just
    * been read with the same scope and the same status names, so neither is the likely cause.
    */
-  async #listReleased(query: SliceQuery, days: number, call: SprintCall): Promise<SliceList> {
+  async #listReleased(
+    query: SliceQuery,
+    days: number,
+    call: SprintCall,
+    rank: RankReading,
+  ): Promise<SliceList> {
     const { projectKey, issueTypes } = this.#config;
     const statuses = Object.entries(this.#config.statusMap)
       .filter(([, stage]) => stage === 'released')
@@ -253,7 +284,7 @@ export class JiraTracker implements Tracker {
       call,
       clauses,
       'ORDER BY key DESC',
-      this.#sliceFields(),
+      this.#sliceFields(rank.field),
       // One past the limit, and that one only counted: it is how "exactly the limit" is told from "more".
       MAX_RELEASED_SCAN + 1,
       (issue) => {
@@ -276,7 +307,7 @@ export class JiraTracker implements Tracker {
     );
     if (!scoped) return { slices: [], problems: [] };
     const kept = mostRecent(found, updatedMs, (issue) => issue.key);
-    const slices = kept.flatMap((issue) => this.#toSlice(issue) ?? []);
+    const slices = kept.flatMap((issue) => this.#toSlice(issue, rank) ?? []);
     // Two different cuts, and each is said when it was made: one does not stand for the other.
     const problems: TrackerProblem[] = [];
     if (found.length > MAX_RELEASED) problems.push(tooManyReleased(days));
@@ -290,7 +321,7 @@ export class JiraTracker implements Tracker {
   }
 
   /** The slices in flight when every story is a slice: what the list was before released work could be asked for. */
-  async #listInFlight(query: SliceQuery, call: SprintCall): Promise<SliceList> {
+  async #listInFlight(query: SliceQuery, call: SprintCall, rank: RankReading): Promise<SliceList> {
     const { projectKey, issueTypes, maxSlices } = this.#config;
     // Released work and ignored statuses are left out by Jira itself, so neither costs a page.
     const excluded = [
@@ -322,7 +353,14 @@ export class JiraTracker implements Tracker {
       return true;
     };
     try {
-      const scoped = await this.#searchScoped(call, clauses, order, this.#sliceFields(), MAX_SCAN, visit);
+      const scoped = await this.#searchScoped(
+        call,
+        clauses,
+        order,
+        this.#sliceFields(rank.field),
+        MAX_SCAN,
+        visit,
+      );
       if (!scoped) return { slices: [], problems: [] };
     } catch (error) {
       throw this.#blaming(error, call);
@@ -346,7 +384,7 @@ export class JiraTracker implements Tracker {
     const slices: Slice[] = [];
     const hidden = new Counter();
     for (const issue of kept) {
-      const slice = this.#toSlice(issue);
+      const slice = this.#toSlice(issue, rank);
       if (slice) slices.push(slice);
       else hidden.add(statusName(issue));
     }
@@ -368,7 +406,12 @@ export class JiraTracker implements Tracker {
   }
 
   async getSlice(key: string): Promise<Slice | null> {
-    const issue = await this.#issue(key, this.#sliceFields());
+    const rank = await this.#rank.take();
+    return rank.settleOne(await this.#slice(key, rank));
+  }
+
+  async #slice(key: string, rank: RankReading): Promise<Slice | null> {
+    const issue = await this.#issue(key, this.#sliceFields(rank.field));
     if (!issue || !same(typeName(issue), this.#config.issueTypes.slice)) return null;
     // In an unmapped status it has no stage we can stand behind, so it is not shown as if it had one.
     // An ignored status is the same: the config says it is no stage, so there is none to give it.
@@ -380,10 +423,10 @@ export class JiraTracker implements Tracker {
       const group = (await this.#scanOrNull())?.groupOf.get(issue.key);
       if (group) {
         const keys = group.members.map((member) => member.issue.key);
-        return this.#groupSlice(group, await this.#details(keys, true));
+        return this.#groupSlice(group, await this.#details(keys, true), rank);
       }
     }
-    return this.#toSlice(issue);
+    return this.#toSlice(issue, rank);
   }
 
   /**
@@ -491,7 +534,7 @@ export class JiraTracker implements Tracker {
    * which team's they are, and where the list is cut. Only then are the words and links of the
    * stories that are shown read, a bounded number of keys at a time.
    */
-  async #listGroupedSlices(query: SliceQuery): Promise<SliceList | null> {
+  async #listGroupedSlices(query: SliceQuery, rank: RankReading): Promise<SliceList | null> {
     const { maxSlices } = this.#config;
     const scan = await this.#scan();
     if (scan.degraded) return null;
@@ -528,8 +571,8 @@ export class JiraTracker implements Tracker {
     const shown = new Set<Group>();
     for (const entry of kept) {
       const slice = entry.group
-        ? this.#groupSlice(entry.group, details)
-        : this.#toSlice(detailed(entry.issue, details));
+        ? this.#groupSlice(entry.group, details, rank)
+        : this.#toSlice(detailed(entry.issue, details), rank);
       if (slice) slices.push(slice);
       else hiddenSlices.add(statusName(entry.issue));
       if (!entry.group) continue;
@@ -708,8 +751,11 @@ export class JiraTracker implements Tracker {
     if (ignored.length > 0) clauses.push(`status NOT IN (${ignored.join(', ')})`);
     // Asked for before the search and outside its handling: a board that cannot be read is not a refused query.
     const call = await this.#scopeCall();
+    // Settled before the reading, whoever asked for it: a slice's rank is taken from these stories.
+    const rankField = (await this.#rank.find()).field;
     const fields = ['summary', 'status', 'issuetype', 'parent', 'updated'];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
+    if (rankField) fields.push(rankField);
     const issues: Issue[] = [];
     const seen = new Set<string>();
     let looked = 0;
@@ -960,11 +1006,11 @@ export class JiraTracker implements Tracker {
    * (title, intent, examples) is the lead's; where it stands is the least advanced of its stories,
    * since the work is not done until every platform is.
    */
-  #groupSlice(group: Group, details: ReadonlyMap<string, Issue>): Slice | null {
+  #groupSlice(group: Group, details: ReadonlyMap<string, Issue>, rank: RankReading): Slice | null {
     const { members } = group;
     const lead = group.all[0];
     if (group.stage === null) return null;
-    const base = this.#toSlice(detailed(lead.issue, details), group.stage);
+    const base = this.#toSlice(detailed(lead.issue, details), rank, group.stage);
     if (!base) return null;
     const blockers: Blocker[] = [];
     const seen = new Set<string>();
@@ -983,6 +1029,8 @@ export class JiraTracker implements Tracker {
       featureKey: sharedFeature(members.map((m) => this.#featureKey(m.issue))),
       updatedAt: updated === 0 ? null : new Date(updated).toISOString(),
       blockers,
+      // The work is as urgent as the most urgent of its stories still to go out, over every story read.
+      rank: rank.best(group.all.map((m) => ({ fields: m.issue.fields, released: m.stage === 'released' }))),
       grouped: { from: members.map((m) => m.issue.key) },
     };
   }
@@ -1136,7 +1184,7 @@ export class JiraTracker implements Tracker {
     return key.toUpperCase();
   }
 
-  #sliceFields(): string[] {
+  #sliceFields(rankField: string | null): string[] {
     const fields = [
       'summary',
       'status',
@@ -1149,6 +1197,7 @@ export class JiraTracker implements Tracker {
     ];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
+    if (rankField) fields.push(rankField);
     return fields;
   }
 
@@ -1215,7 +1264,7 @@ export class JiraTracker implements Tracker {
     return this.#stages.get(status) ?? (this.#blocked.has(status) ? this.#config.blockedStage : undefined);
   }
 
-  #toSlice(issue: Issue, stage: Stage | undefined = this.#stage(issue)): Slice | null {
+  #toSlice(issue: Issue, rank: RankReading, stage: Stage | undefined = this.#stage(issue)): Slice | null {
     if (!stage) return null;
     const { intent, examples } = splitDescription(issue.key, adfToText(issue.fields.description));
     return {
@@ -1230,6 +1279,7 @@ export class JiraTracker implements Tracker {
       updatedAt: utc(issue.fields.updated),
       blockers: this.#blockers(issue),
       url: this.#browseUrl(issue.key),
+      rank: rank.of(issue.fields),
       grouped: null,
     };
   }

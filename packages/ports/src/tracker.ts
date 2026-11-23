@@ -60,6 +60,13 @@ export const TrackerNoteSchema = z.strictObject({
 export type TrackerNote = z.infer<typeof TrackerNoteSchema>;
 
 /**
+ * Where the rank on slices is read from (a field's id, or a few words), or why the slices last
+ * listed carry none. `settable: false` says that no setting would change it (the tracker is
+ * reordering its own ranks, say), so a check names none.
+ */
+export type RankSource = { from: string } | { from: null; why: string; settable?: false };
+
+/**
  * The system of record for features, slices and tasks (Jira, Trello, ...).
  * Rangefinder reads it and, in later plans, writes gate results back to it. It never moves a ticket.
  *
@@ -91,6 +98,11 @@ export interface Tracker {
    * a slice names only one. Without this, the teams are the owners of `listSlices({})`.
    */
   listTeams?(): Promise<string[]>;
+  /**
+   * Where `Slice.rank` comes from, for a check of the setup to say. A tracker without this says
+   * nothing either way. It never rejects for want of a rank: that is an answer, with its reason.
+   */
+  rankSource?(): Promise<RankSource>;
   /**
    * What the tracker's own narrowing of the list currently lets through, as a few short lines of
    * plain text for `rangefinder check`: for a tracker scoped to sprints, which sprints. Empty when

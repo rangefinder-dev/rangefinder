@@ -8,6 +8,7 @@ import {
   type FakeJiraOptions,
   fakeJira,
   type JiraIssue,
+  RANK_FIELD,
   STAGE_TO_STATUS,
   singleProjectSeed,
   TEAM_FIELD,
@@ -23,6 +24,8 @@ const base = {
   auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
   statusMap,
   owningTeamField: TEAM_FIELD,
+  // Named, so that no test here pays for finding it: rank has its own suite.
+  rankField: RANK_FIELD,
 };
 const config = (overrides: Record<string, unknown> = {}) =>
   JiraTrackerConfigSchema.parse({ ...base, ...overrides });
@@ -57,6 +60,7 @@ const story = (key: string, status = 'In Dev', extra: Record<string, unknown> = 
     updated: '2026-11-20T10:00:00.000+1100',
     labels: [],
     description: null,
+    [RANK_FIELD]: `0|r${key.replace(/\D/g, '').padStart(5, '0')}:`,
     ...extra,
   },
 });

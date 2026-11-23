@@ -14,6 +14,7 @@ import {
   agentFailureOf,
   type Notifier,
   PortUnavailableError,
+  type RankSource,
   type SourceControl,
   type Tracker,
   type TrackerWriter,
@@ -351,7 +352,7 @@ const oneLine = (text: string, max: number): string =>
     .slice(0, max);
 
 /** A status name on one line of a terminal. */
-const shown = (name: string): string => oneLine(name, MAX_STATUS_CHARS);
+const shown = (name: string, max = MAX_STATUS_CHARS): string => oneLine(name, max);
 
 /** Words YAML reads as something other than text, in one version of it or another. */
 const YAML_WORDS = /^(?:true|false|null|yes|no|on|off|y|n)$/i;
@@ -398,6 +399,38 @@ function unmappedProblem(statuses: readonly UnmappedStatus[]): CheckProblem {
       'A status that is not a stage goes elsewhere: tracker.ignoreStatuses for one whose tickets should be left out altogether (a bin), tracker.blockedStatuses for one that means blocked. docs/jira.md, "Statuses that are not stages", describes both.',
     ].join('\n'),
   };
+}
+
+const RANK_FIX =
+  'If the site does rank its backlog, set tracker.rankField to the id of that field (such as customfield_10019) and run the check again: docs/jira.md, "Rank", says how to find it.';
+
+/**
+ * Whether the tracker's order of priority was read, in one line. No rank is not a failure: nothing
+ * is hidden by it, and a site that keeps no rank has nothing to fix. The Upstream board is then in
+ * key order, and the line says why and what to set where there is something to set. This line is
+ * all the check says of rank: the tracker's own `rank_unavailable` line never reaches it, because
+ * the list of slices it reads is one that claims no order of priority.
+ */
+function rankLine(source: RankSource | null, slices: readonly { rank: string | null }[]): string {
+  const ranked = slices.some((slice) => slice.rank !== null);
+  if (source === null) {
+    // A tracker that does not say where its rank comes from: its slices are the only evidence.
+    return ranked
+      ? 'Rank: read from the tracker.'
+      : 'Rank: not available: the tracker gave none. The Upstream board is in key order.';
+  }
+  const why =
+    source.from === null
+      ? shown(source.why, MAX_CAUSE_CHARS)
+      : slices.length > 0 && !ranked
+        ? `none of the ${slices.length} slices read holds a rank in ${shown(source.from)}`
+        : null;
+  if (why === null) return `Rank: read from ${shown(source.from ?? '')}.`;
+  // The tracker is reordering its own ranks, or they cannot be compared: nothing here is to be set.
+  if (source.from === null && source.settable === false) {
+    return `Rank: not available: ${why}. No setting changes this: run the check again later, and see docs/jira.md, "Rank".`;
+  }
+  return `Rank: not available: ${why}. The Upstream board is in key order until it is. ${RANK_FIX}`;
 }
 
 async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
@@ -447,6 +480,10 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
       problems.push({ message: problem.message, fix: trackerProblemFix(problem) });
     }
     firstSlice = (inFlight[0] ?? listed.slices[0])?.key;
+    // Asked after the list, so that an adapter which looks its rank field up has already done so.
+    // A tracker that cannot say is not a failed check: the line is then made from the slices alone.
+    const source = tracker.rankSource ? await before(deadline, tracker.rankSource()).catch(() => null) : null;
+    lines.push(rankLine(source, listed.slices));
   } catch (error) {
     problems.push(
       otherFailure(error, 'Listing the slices', seconds) ??

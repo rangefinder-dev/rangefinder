@@ -21,6 +21,7 @@ import {
   type AgentFailureCode,
   type AgentFailureDetail,
   PortUnavailableError,
+  type RankSource,
   type SourceControl,
   type Tracker,
 } from '@rangefinder-dev/ports';
@@ -1442,6 +1443,98 @@ test('unmapped statuses are grouped from what the problem carries, whatever its 
   expect(section_.problems[0]?.message).toMatch(
     /45 slices are hidden because 2 Jira statuses.*Bin \(26\), Preparing \(19\)/,
   );
+});
+
+/** The sample tracker, saying of its rank what it is told to and listing slices with the ranks given. */
+function rankedTracker(source: RankSource | undefined, rank: (key: string) => string | null): Tracker {
+  const real = new InMemoryTracker(sampleData());
+  const tracker: Tracker = {
+    listSlices: async (query) => {
+      const list = await real.listSlices(query);
+      return { ...list, slices: list.slices.map((slice) => ({ ...slice, rank: rank(slice.key) })) };
+    },
+    getSlice: (key) => real.getSlice(key),
+    getFeature: (key) => real.getFeature(key),
+    listTasks: (key) => real.listTasks(key),
+    listTasksFor: (keys) => real.listTasksFor(keys),
+    getNote: (key, marker) => real.getNote(key, marker),
+  };
+  if (source !== undefined) tracker.rankSource = async () => source;
+  return tracker;
+}
+const rankLines = async (tracker: Tracker) => {
+  const report = await checkSetup(parts(config(), { tracker: () => ({ tracker, trackerWriter: null }) }));
+  const found = section(report, 'tracker');
+  return { found, lines: found.lines.filter((line) => line.startsWith('Rank: ')) };
+};
+
+test('the tracker section says where rank is read from', async () => {
+  const sample = await checkSetup(parts(config()));
+  expect(section(sample, 'tracker').lines).toContain('Rank: read from the sample data.');
+  const jiraLike = await rankLines(rankedTracker({ from: 'customfield_10019' }, () => '0|a:'));
+  expect(jiraLike.lines).toEqual(['Rank: read from customfield_10019.']);
+  expect(jiraLike.found.status).toBe('ok');
+});
+
+test('with no rank it says why and names the setting, and that is not a failure', async () => {
+  const why =
+    'Jira lists 2 rank fields (customfield_1, customfield_2) and does not say which one the boards use';
+  const { found, lines } = await rankLines(rankedTracker({ from: null, why }, () => null));
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain(`Rank: not available: ${why}.`);
+  expect(lines[0]).toContain('The Upstream board is in key order');
+  expect(lines[0]).toMatch(/set tracker\.rankField to the id of that field/);
+  expect(found.status).toBe('ok');
+  expect(found.problems).toEqual([]);
+});
+
+test('a rank field that holds a rank on no slice read is said too', async () => {
+  const { lines } = await rankLines(rankedTracker({ from: 'customfield_404' }, () => null));
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(
+    /^Rank: not available: none of the \d+ slices read holds a rank in customfield_404\./,
+  );
+  expect(lines[0]).toContain('tracker.rankField');
+});
+
+test('where no setting would bring the rank back, none is named', async () => {
+  const why = 'Jira is rebalancing its ranks, so the board is in key order for now';
+  const { found, lines } = await rankLines(rankedTracker({ from: null, why, settable: false }, () => null));
+  expect(lines).toEqual([
+    `Rank: not available: ${why}. No setting changes this: run the check again later, and see docs/jira.md, "Rank".`,
+  ]);
+  expect(found.status).toBe('ok');
+});
+
+test('the line the tracker adds to its list about rank is not reported as a problem as well', async () => {
+  const tracker = rankedTracker({ from: null, why: 'Jira lists no rank field on this site' }, () => null);
+  const listSlices = tracker.listSlices.bind(tracker);
+  tracker.listSlices = async (query) => {
+    const list = await listSlices(query);
+    const said = { code: 'rank_unavailable' as const, message: "The tracker's rank is not available." };
+    return { ...list, problems: [...list.problems, said] };
+  };
+  const { found, lines } = await rankLines(tracker);
+  expect(lines).toHaveLength(1);
+  expect(found.problems).toEqual([]);
+  expect(found.status).toBe('ok');
+});
+
+test('a tracker that does not say where its rank comes from is taken at its slices', async () => {
+  expect((await rankLines(rankedTracker(undefined, () => '0|a:'))).lines).toEqual([
+    'Rank: read from the tracker.',
+  ]);
+  const none = await rankLines(rankedTracker(undefined, () => null));
+  expect(none.lines).toEqual([
+    'Rank: not available: the tracker gave none. The Upstream board is in key order.',
+  ]);
+});
+
+test('text from the tracker in the reason for no rank is kept to one line', async () => {
+  const { lines } = await rankLines(
+    rankedTracker({ from: null, why: 'line one\nline two\u001b[31m' }, () => null),
+  );
+  expect(lines[0]).not.toMatch(/[\n\u001b]/);
 });
 
 const BOARD_UNREAD = 'The sprints of board 12 (tracker.scope.sprints.board) could not be read: ';

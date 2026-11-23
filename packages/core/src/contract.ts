@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema } from './plan.js';
+import { RankSchema } from './rank.js';
 import { FeatureSchema, LinkUrlSchema, SliceSchema, TaskSchema } from './slice.js';
 import { StageSchema } from './stage.js';
 import { UserSchema } from './user.js';
@@ -42,7 +43,8 @@ export const TrackerProblemSchema = z.object({
    * list of work in flight is whole. `released_unavailable` is about them too: they were asked for
    * and could not be read, and the work in flight is shown without them. `sprint_scope` is about a
    * list narrowed to a board's sprints: no sprint to go by, or sprints left out that might belong.
-   * `sprint_scope_cut` is about the same list when the board has more sprints than are read.
+   * `sprint_scope_cut` is about the same list when the board has more sprints than are read. `rank_unavailable` hides
+   * nothing: the tracker's order of priority could not be read, so the slices carry no rank.
    */
   code: z.enum([
     'unmapped_status',
@@ -52,6 +54,7 @@ export const TrackerProblemSchema = z.object({
     'too_many_tasks',
     'evidence_unavailable',
     'platform_stories',
+    'rank_unavailable',
     'sprint_scope',
     'sprint_scope_cut',
   ]),
@@ -250,8 +253,14 @@ export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;
  * slice released within `releasedWithinDays`, as many as the tracker's own limits allow; when the
  * tracker cut either list, `problems` says so.
  */
-/** A slice on the upstream board: the board card without its tasks, which that board does not draw. */
-export const UpstreamCardSchema = BoardCardSchema.omit({ tasks: true, tasksMore: true });
+/**
+ * A slice on the upstream board: the board card without its tasks, which that board does not draw,
+ * and with the slice's rank, which is what puts that board in the order of commitment.
+ */
+export const UpstreamCardSchema = BoardCardSchema.omit({ tasks: true, tasksMore: true }).extend({
+  /** Where the slice stands in the tracker's order of priority: see `compareRank`. Null when it has none. */
+  rank: RankSchema.nullable(),
+});
 export type UpstreamCard = z.infer<typeof UpstreamCardSchema>;
 
 /**
@@ -265,7 +274,10 @@ export const UpstreamResponseSchema = z.object({
   staleAfterDays: z.number().int().min(1),
   /** How far back the released slices go: the setting `board.releasedWithinDays`. */
   releasedWithinDays: z.number().int().min(1).max(90),
-  /** By stage, left to right, then by key. The tracker's rank is not read, so this is not an order of priority. */
+  /**
+   * By stage, left to right, then by key: not an order of priority. Each card carries its rank,
+   * and whoever draws the board puts the cards in that order with `compareRank`.
+   */
   cards: z.array(UpstreamCardSchema).max(MAX_UPSTREAM_CARDS),
   problems: z.array(TrackerProblemSchema),
 });

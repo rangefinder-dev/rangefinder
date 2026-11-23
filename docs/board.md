@@ -91,7 +91,7 @@ On a wide screen every column shows; when they do not fit, the board scrolls sid
 
 Of the book's three boards (upstream, team and release), this is the upstream board: "what have we committed to, and in what order?", for whoever owns priority. It replaces the Features page, and `/features` now leads here.
 
-One row per feature, in key order, with slices that have no feature last. The slices are chips under six columns:
+One row per feature, in the order of commitment (see "Order" below), with slices that have no feature last. The slices are chips under six columns:
 
 | Column                | Holds                                                                                 |
 | :-------------------- | :------------------------------------------------------------------------------------ |
@@ -102,6 +102,13 @@ One row per feature, in key order, with slices that have no feature last. The sl
 | In release testing    | with the release owner                                                                |
 | Released, last N days | slices released within `board.releasedWithinDays`                                     |
 
+- **Order.** The board is read top to bottom as the order things were committed to, and that order is the tracker's own rank: for Jira, the ranking of Jira Software's backlog, which changes when someone drags a card up or down (see "Rank" in [jira.md](jira.md)). When any slice on the board has a rank:
+  - **features (the rows)** are in the order of their best-ranked slice that is not yet released and is in a column that is shown. A released slice is done, however high it once ranked, so it does not lift its feature; and a slice in a hidden column does not either, so with "Show backlog" off no feature is first for a backlog slice that is not on the page (the filter works on the columns shown in the same way). Typing in the filter does not reorder the rows. Features with no such ranked slice come after, in key order, and "No feature" stays last whatever its slices rank;
+  - **the chips in a cell** are in rank order, any with no rank after those that have one, and then by key;
+  - the line above the board says **"In the tracker's rank order"**, and when some of the slices shown have no rank, how many: "In the tracker's rank order. 3 slices have no rank and come last". The line is announced to a screen reader when the order is changed;
+  - a control, **"Order: Rank / Key"**, puts the board in key order instead ("In key order"). Rank is the choice until someone changes it, and the choice is remembered in the browser.
+
+  When no slice has a rank (the tracker keeps none, or it could not be read) there is no such control, the board is in key order, which is not an order of priority, and the line says **"In key order: the tracker gave no rank"**. When the tracker says why it has none, that is among the reasons the view is incomplete: for Jira that includes a site that is rebalancing its ranks, during which the board is in key order rather than in an order that may be wrong. Only this board says so: the Team board, the Release board and the slice list are in the orders they always were, and do not mention rank.
 - **Filter** narrows the chips by key, title or feature and says how many match, as in "Showing 3 of 9 slices"; a row with nothing matching is left out. It works on what is on the page: a slice in a hidden column is neither matched nor counted, so the count and "Nothing matches the filter" are about the columns shown. It never narrows the counts in the headings, and a feature's row keeps the summary of the whole feature and adds how many of its slices match, as in "2 of 7 slices match the filter" (or "2 of the 5 slices in the columns shown match the filter" when a column is hidden). It is remembered in the browser.
 - **A column's heading** counts the slices in it across every feature. The Released heading says the window, as in "Released, last 14 days".
 - **A feature's row** opens with its title, its shape in words, left to right, as in "6 slices: 2 in backlog, 1 in delivery, 3 released", then how many are blocked when any are, and "open in tracker" when the tracker gave the feature an address. A feature whose every slice has been released keeps its row for as long as one of them is inside the window.
@@ -112,7 +119,7 @@ One row per feature, in key order, with slices that have no feature last. The sl
 - **Headings stay in view:** on a wide screen the board scrolls inside itself, no taller than the window, and the column names with their counts stay at the top. A feature's name and summary stay in view too, just under them, for as long as any of its row is on screen.
 - **On a phone** the rows stack: each feature is a section, with its slices listed under the name of each column it has something in. There are no column headings there, so how many slices each column holds is a short list under the opening line.
 
-Which rows are folded and which columns are hidden is remembered in the browser, per person. The board follows the team chosen in the header, and says so when the tracker hid work or cut a list short (released slices have a cap of their own: Jira lists at most 100 of them). One answer carries at most 5,100 slices; past that the board keeps those furthest along and says how many it left out.
+Which rows are folded, which columns are hidden and which order was chosen is remembered in the browser, per person. The board follows the team chosen in the header, and says so when the tracker hid work or cut a list short (released slices have a cap of their own: Jira lists at most 100 of them). One answer carries at most 5,100 slices; past that the board keeps those furthest along and says how many it left out.
 
 What "released within" means depends on the tracker: for Jira it is the ticket's last update, see "Recently released slices" in [jira.md](jira.md).
 
@@ -120,7 +127,8 @@ It is served by `GET /api/upstream` (with `?team=` as the other boards), which i
 
 **Not yet:**
 
-- **Order of commitment.** The book's upstream board is read top to bottom as the order things were committed to. The tracker's rank is not read today, so nothing here is in priority order: features are in key order, and so are the chips within a cell. The page says so.
+- **A rank for features.** A feature has no rank of its own: its place is worked out from its slices. A feature ranked on a roadmap or a plan above the backlog is not read.
+- **Rank anywhere else.** The Team board, the Release board and the slice list do not use it.
 
 ### Release (`/release`)
 

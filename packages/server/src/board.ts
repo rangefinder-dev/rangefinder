@@ -3,7 +3,7 @@ import type { Deps } from '@rangefinder-dev/compose';
 import { stageIndex, type Task, type TrackerProblem, TrackerProblemSchema } from '@rangefinder-dev/core';
 import { isRepo, PortUnavailableError, type SourceControl } from '@rangefinder-dev/ports';
 import { z } from 'zod';
-import { uniqueProblems } from './slices.js';
+import { splitRankProblems, uniqueProblems } from './slices.js';
 
 export const BoardResponseSchema = z.object({
   summary: BoardSummarySchema,
@@ -125,6 +125,7 @@ export async function buildBoard(
       config: config.board,
       ...(merged ? { mismatches: findStatusMismatches({ tasks: taskList.tasks, merged }) } : {}),
     }),
-    problems: uniqueProblems([...list.problems, ...taskList.problems, ...notes]),
+    // The walk of the board is in no order of priority, so a tracker with no rank is nothing to say here.
+    problems: splitRankProblems(uniqueProblems([...list.problems, ...taskList.problems, ...notes])).problems,
   };
 }

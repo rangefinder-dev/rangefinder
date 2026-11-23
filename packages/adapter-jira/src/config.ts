@@ -1,6 +1,7 @@
 import { StageSchema } from '@rangefinder-dev/core';
 import { RepoSchema } from '@rangefinder-dev/ports';
 import { z } from 'zod';
+import { RANK_FIELD_ID } from './rank-field.js';
 
 const BaseUrlSchema = z.string().transform((value, ctx) => {
   let url: URL;
@@ -263,6 +264,15 @@ export const JiraTrackerConfigSchema = z
     blockedByLinkName: z.string().trim().min(1).max(100).default('is blocked by'),
     /** The id of Jira's "Flagged" field. When set, an issue with anything in it is shown as blocked. */
     flaggedField: FieldIdSchema.nullable().default(null),
+    /**
+     * The id of the field Jira Software keeps its board ranking in. Absent, it is looked for once in
+     * the site's list of fields. See docs/jira.md, "Rank".
+     */
+    rankField: z
+      .string()
+      .regex(RANK_FIELD_ID, 'must be the id of a custom field, such as customfield_10019')
+      .nullable()
+      .default(null),
     /** A task's repo is read from a label with this prefix, such as repo:org/name. */
     repoLabelPrefix: z.string().min(1).default('repo:'),
     maxSlices: z.number().int().min(1).max(5000).default(500),

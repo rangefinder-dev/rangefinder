@@ -3,7 +3,13 @@ import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
 import { JiraTrackerConfigSchema } from './config.js';
 import { JiraTracker } from './jira-tracker.js';
-import { type FakeJiraOptions, fakeJira, type JiraIssue, TEAM_FIELD } from './test-support/fake-jira.js';
+import {
+  type FakeJiraOptions,
+  fakeJira,
+  type JiraIssue,
+  RANK_FIELD,
+  TEAM_FIELD,
+} from './test-support/fake-jira.js';
 
 const statusMap = {
   Backlog: 'backlog',
@@ -26,6 +32,8 @@ const base = {
   auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
   statusMap,
   owningTeamField: TEAM_FIELD,
+  // Named, so that these tests cost no look through the fields list: jira-rank.test.ts has those.
+  rankField: RANK_FIELD,
 };
 const config = (overrides: Record<string, unknown> = {}) =>
   JiraTrackerConfigSchema.parse({ ...base, platformStories: { platforms }, ...overrides });
@@ -51,6 +59,8 @@ const story = (
     updated: '2026-11-20T10:00:00.000+1100',
     labels: [],
     description: null,
+    // Jira Software ranks every issue. Any rank will do here: the order is not what these tests are about.
+    [RANK_FIELD]: `0|r${key.replace(/\D/g, '').padStart(5, '0')}:`,
     ...extra,
   },
 });
@@ -1068,7 +1078,7 @@ describe('the one reading of the stories', () => {
     expect(jira.calls.map((call) => [call.body.jql, call.body.fields])).toEqual([
       [
         'project = "CLAIM" AND issuetype = "Story" ORDER BY key DESC',
-        ['summary', 'status', 'issuetype', 'parent', 'updated', TEAM_FIELD],
+        ['summary', 'status', 'issuetype', 'parent', 'updated', TEAM_FIELD, RANK_FIELD],
       ],
       // The lead and the story on its own: what a slice says. Not the released one.
       [

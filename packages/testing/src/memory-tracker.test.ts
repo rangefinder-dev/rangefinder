@@ -1,4 +1,5 @@
 import { InMemoryTracker, SAMPLE_TODAY, sampleData } from '@rangefinder-dev/adapter-memory';
+import { compareRank } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
 import { trackerContract } from './tracker-contract.js';
@@ -23,6 +24,25 @@ test('sample data is the insurer example', () => {
 
 test('sample data carries nothing but the invented insurer', () => {
   expect(JSON.stringify(sampleData())).not.toMatch(/https?:\/\//);
+});
+
+test('every sample slice has a rank of its own, and rank order is not key order', async () => {
+  const { slices } = sampleData();
+  expect(slices.every((s) => s.rank !== null)).toBe(true);
+  expect(new Set(slices.map((s) => s.rank)).size).toBe(slices.length);
+  const byKey = (await new InMemoryTracker(sampleData()).listSlices({})).slices;
+  const byRank = [...byKey].sort((a, b) => compareRank(a.rank, b.rank));
+  expect(byRank.map((s) => s.key)).not.toEqual(byKey.map((s) => s.key));
+  // The feature committed to first is not the first by key, so the rows of the Upstream board move too.
+  expect(byRank[0]?.featureKey).toBe('QUOTE');
+  expect(byKey[0]?.featureKey).toBe('CLAIM');
+});
+
+test('the in-memory tracker says where its rank comes from, and lists in key order whatever the ranks', async () => {
+  const tracker = new InMemoryTracker(sampleData());
+  expect(await tracker.rankSource()).toEqual({ from: 'the sample data' });
+  const keys = (await tracker.listSlices({})).slices.map((s) => s.key);
+  expect(keys).toEqual([...keys].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })));
 });
 
 const DAY = 24 * 60 * 60 * 1000;

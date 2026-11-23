@@ -5,9 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { refreshEverything } from './cache';
 import { ModulesContext } from './modules';
-import { card } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
-import { upstream } from './test/upstream-fixtures';
+import { card, rankedUpstream, upstream } from './test/upstream-fixtures';
 import { UpstreamPage } from './UpstreamPage';
 
 const STORAGE_KEY = 'rangefinder.upstream-view';
@@ -49,6 +48,8 @@ function narrow() {
     removeEventListener: () => undefined,
   }));
 }
+/** What the filter says it shows. The line that says the board's order is a status too. */
+const shownSaid = () => document.querySelector('.board-shown');
 const filterBy = (text: string) => userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), text);
 const stored = (): Record<string, unknown> => JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
 
@@ -79,7 +80,7 @@ describe('the upstream board', () => {
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
       'Get a quote and buy',
     ]);
-    expect(screen.getByRole('status')).toHaveTextContent(/^Showing \d+ of \d+ slices$/);
+    expect(shownSaid()).toHaveTextContent(/^Showing \d+ of \d+ slices$/);
     // The headings still count everything: the filter narrows what is drawn, never the counts.
     expect(all).toBeGreaterThan(1);
     expect(JSON.parse(localStorage.getItem('rangefinder.upstream-view') ?? '{}').filter).toBe('quote');
@@ -342,9 +343,10 @@ describe('the upstream board', () => {
     expect(classes.join(' ')).not.toMatch(/pass|fail|success|danger|error|green|red\b|good|bad/);
   });
 
-  it('says it is read-only and that the order is by key, not by priority', async () => {
+  it('says it is read-only, and no longer that rank is not read', async () => {
     await renderUpstream();
-    expect(screen.getByText(/read-only/i)).toHaveTextContent(/in key order.*rank is not read/i);
+    expect(screen.getByText(/read-only/i)).toHaveTextContent(/nothing on this page moves a ticket/i);
+    expect(document.body).not.toHaveTextContent(/rank is not read/i);
   });
 
   it('shows what the tracker hid or cut short', async () => {
@@ -413,13 +415,232 @@ describe('the upstream board', () => {
   });
 });
 
+describe('the order of commitment', () => {
+  const rowNames = () => screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+  const keysIn = (rowName: string, cell: string) =>
+    within(within(row(rowName)).getByRole('list', { name: `${cell}: ${rowName}` }))
+      .getAllByRole('link')
+      .map((a) => a.querySelector('.board-key')?.textContent);
+  const order = () => screen.getByRole('group', { name: 'Order' });
+  const orderSaid = () => document.querySelector('.upstream-order')?.textContent;
+
+  describe('when the tracker gave no rank', () => {
+    it('is in key order, says so and why, and offers no choice of order', async () => {
+      await renderUpstream();
+      expect(orderSaid()).toBe('In key order: the tracker gave no rank');
+      expect(screen.queryByRole('group', { name: 'Order' })).toBeNull();
+      expect(screen.queryByRole('radio')).toBeNull();
+      expect(rowNames()).toEqual(['Make a claim', 'All out', 'Get a quote and buy', 'No feature']);
+      expect(keysIn('Make a claim', 'In delivery')).toEqual(['CLAIM-1', 'CLAIM-3', 'CLAIM-5', 'CLAIM-10']);
+      expect(screen.getByText(/read-only/i)).toHaveTextContent(
+        /key order, which is not an order of priority/,
+      );
+    });
+
+    it('a remembered choice of rank order changes nothing', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ order: 'rank' }));
+      await renderUpstream();
+      expect(orderSaid()).toBe('In key order: the tracker gave no rank');
+      expect(rowNames()).toEqual(['Make a claim', 'All out', 'Get a quote and buy', 'No feature']);
+    });
+  });
+
+  describe('when slices have a rank', () => {
+    it("says it is in the tracker's rank order, and how many slices have no rank to be ordered by", async () => {
+      await renderUpstreamAt('Make a claim', rankedUpstream());
+      // CLAIM-10, CLAIM-4 and CLAIM-6 have none.
+      expect(orderSaid()).toBe("In the tracker's rank order. 3 slices have no rank and come last");
+      expect(screen.getByText(/read-only/i)).toHaveTextContent(
+        /features are in the order of their highest-ranked slice that is not yet released/i,
+      );
+    });
+
+    const allRankedBut = (unranked: readonly string[]) => {
+      const board = rankedUpstream();
+      board.cards.forEach((c, i) => {
+        c.rank = unranked.includes(c.key) ? null : (c.rank ?? `0|x${i}:`);
+      });
+      return board;
+    };
+
+    it('says nothing of slices with no rank when every slice has one', async () => {
+      await renderUpstreamAt('Make a claim', allRankedBut([]));
+      expect(orderSaid()).toBe("In the tracker's rank order");
+    });
+
+    it('says "1 slice has no rank" of one', async () => {
+      await renderUpstreamAt('Make a claim', allRankedBut(['CLAIM-10']));
+      expect(orderSaid()).toBe("In the tracker's rank order. 1 slice has no rank and comes last");
+    });
+
+    it('counts the slices with no rank among those shown: not in a hidden column, not left out by the filter', async () => {
+      const board = rankedUpstream();
+      board.cards.push(card('CLAIM-8', 'backlog', { title: 'Not yet looked at' }));
+      await renderUpstreamAt('Make a claim', board);
+      expect(orderSaid()).toBe("In the tracker's rank order. 4 slices have no rank and come last");
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Show backlog' }));
+      expect(orderSaid()).toBe("In the tracker's rank order. 3 slices have no rank and come last");
+      await filterBy('phone');
+      expect(orderSaid()).toBe("In the tracker's rank order. 1 slice has no rank and comes last");
+      await userEvent.click(within(order()).getByRole('radio', { name: 'Key' }));
+      expect(orderSaid()).toBe('In key order');
+    });
+
+    it('announces the order: the line is a status, so a change of order is read out', async () => {
+      await renderUpstreamAt('Make a claim', rankedUpstream());
+      const said = document.querySelector('.upstream-order');
+      expect(said).toHaveAttribute('role', 'status');
+      await userEvent.click(within(order()).getByRole('radio', { name: 'Key' }));
+      // The same element, with new words: that is what a status announces.
+      expect(document.querySelector('.upstream-order')).toBe(said);
+      expect(said).toHaveTextContent('In key order');
+    });
+
+    it('orders the features by the slices in the columns shown: a hidden backlog slice lifts no feature', async () => {
+      const board = rankedUpstream();
+      // The best rank of any feature's slice in flight, and it is in the backlog.
+      board.cards.push(card('CLAIM-8', 'backlog', { title: 'Not yet looked at', rank: '0|b:' }));
+      await renderUpstreamAt('Make a claim', board);
+      expect(rowNames()).toEqual(['Make a claim', 'Get a quote and buy', 'All out', 'No feature']);
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Show backlog' }));
+      // With the backlog hidden, CLAIM's best slice on the page is CLAIM-5, below QUOTE-2.
+      expect(rowNames()).toEqual(['Get a quote and buy', 'Make a claim', 'All out', 'No feature']);
+      expect(screen.getByText(/read-only/i)).toHaveTextContent(/in a column that is shown/i);
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Show backlog' }));
+      expect(rowNames()).toEqual(['Make a claim', 'Get a quote and buy', 'All out', 'No feature']);
+    });
+
+    it('a filter does not reorder the features: only hiding a column does', async () => {
+      const board = rankedUpstream();
+      board.cards.push(card('CLAIM-8', 'backlog', { title: 'Not yet looked at', rank: '0|b:' }));
+      await renderUpstreamAt('Make a claim', board);
+      // Matches QUOTE's slices and CLAIM-1 only: CLAIM is still first, for its backlog slice in a column shown.
+      await filterBy('p');
+      expect(rowNames().slice(0, 2)).toEqual(['Make a claim', 'Get a quote and buy']);
+    });
+
+    it('orders the features by their best slice not yet released; those with none after, by key; "No feature" last', async () => {
+      await renderUpstreamAt('Make a claim', rankedUpstream());
+      // QUOTE-2 outranks every CLAIM slice in flight. DONE's only slice is out, however high its rank.
+      // OPS-7 has the best rank on the board and no feature: that row stays last.
+      expect(rowNames()).toEqual(['Get a quote and buy', 'Make a claim', 'All out', 'No feature']);
+    });
+
+    it('a released slice does not lift its feature, whatever its rank', async () => {
+      const board = rankedUpstream();
+      const out = board.cards.find((c) => c.key === 'CLAIM-2');
+      if (out) out.rank = '0|1:';
+      await renderUpstreamAt('Make a claim', board);
+      expect(rowNames()).toEqual(['Get a quote and buy', 'Make a claim', 'All out', 'No feature']);
+    });
+
+    it('features with nothing ranked in flight come after, in key order', async () => {
+      const board = rankedUpstream();
+      for (const c of board.cards) if (c.featureKey === 'CLAIM') c.rank = null;
+      await renderUpstreamAt('Make a claim', board);
+      expect(rowNames()).toEqual(['Get a quote and buy', 'Make a claim', 'All out', 'No feature']);
+    });
+
+    it('puts the chips of a cell in rank order, those with no rank last and by key', async () => {
+      const board = rankedUpstream();
+      board.cards.push({
+        ...(board.cards.find((c) => c.key === 'CLAIM-10') ?? board.cards[0]),
+        key: 'CLAIM-9',
+      } as never);
+      await renderUpstreamAt('Make a claim', board);
+      expect(keysIn('Make a claim', 'In delivery')).toEqual([
+        'CLAIM-5',
+        'CLAIM-3',
+        'CLAIM-1',
+        'CLAIM-9',
+        'CLAIM-10',
+      ]);
+      expect(keysIn('Get a quote and buy', 'In delivery')).toEqual(['QUOTE-4']);
+    });
+
+    it('compares ranks as plain strings, not as a locale would', async () => {
+      const board = rankedUpstream();
+      const set = (key: string, rank: string) => {
+        const found = board.cards.find((c) => c.key === key);
+        if (found) found.rank = rank;
+      };
+      // By code unit a capital comes before any small letter, and "10" before "9".
+      set('CLAIM-1', '0|b:');
+      set('CLAIM-3', '0|B:');
+      set('CLAIM-5', '0|a:');
+      await renderUpstreamAt('Make a claim', board);
+      expect(keysIn('Make a claim', 'In delivery')).toEqual(['CLAIM-3', 'CLAIM-5', 'CLAIM-1', 'CLAIM-10']);
+    });
+
+    it('offers the order as a choice, Rank first and chosen', async () => {
+      await renderUpstreamAt('Make a claim', rankedUpstream());
+      const radios = within(order()).getAllByRole('radio');
+      expect(radios.map((radio) => radio.closest('label')?.textContent)).toEqual(['Rank', 'Key']);
+      expect(within(order()).getByRole('radio', { name: 'Rank' })).toBeChecked();
+      expect(within(order()).getByRole('radio', { name: 'Key' })).not.toBeChecked();
+    });
+
+    it('goes back to key order when asked, says so, and remembers', async () => {
+      const first = await renderUpstreamAt('Make a claim', rankedUpstream());
+      await userEvent.click(within(order()).getByRole('radio', { name: 'Key' }));
+      expect(orderSaid()).toBe('In key order');
+      expect(rowNames()).toEqual(['Make a claim', 'All out', 'Get a quote and buy', 'No feature']);
+      expect(keysIn('Make a claim', 'In delivery')).toEqual(['CLAIM-1', 'CLAIM-3', 'CLAIM-5', 'CLAIM-10']);
+      expect(stored().order).toBe('key');
+      first.unmount();
+
+      await renderUpstreamAt('Make a claim', rankedUpstream());
+      expect(within(order()).getByRole('radio', { name: 'Key' })).toBeChecked();
+      expect(orderSaid()).toBe('In key order');
+      await userEvent.click(within(order()).getByRole('radio', { name: 'Rank' }));
+      expect(orderSaid()).toBe("In the tracker's rank order. 3 slices have no rank and come last");
+      expect(rowNames()).toEqual(['Get a quote and buy', 'Make a claim', 'All out', 'No feature']);
+      expect(stored().order).toBe('rank');
+    });
+
+    it('a remembered order that is none it knows is rank order, and the rest of the view is kept', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ order: 'updated', showBacklog: false }));
+      await renderUpstreamAt('Make a claim', rankedUpstream());
+      expect(within(order()).getByRole('radio', { name: 'Rank' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Show backlog' })).not.toBeChecked();
+    });
+
+    it('keeps the order under a filter and on a phone', async () => {
+      narrow();
+      mockFetch(jsonResponse(200, rankedUpstream()));
+      renderPage();
+      await screen.findByRole('heading', { level: 2, name: 'Make a claim' });
+      expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+        'Get a quote and buy',
+        'Make a claim',
+        'All out',
+        'No feature',
+      ]);
+      await filterBy('claim');
+      const list = within(row2('Make a claim')).getByRole('list', { name: 'In delivery: Make a claim' });
+      expect(hrefs(list)).toEqual([
+        '/slices/CLAIM-5',
+        '/slices/CLAIM-3',
+        '/slices/CLAIM-1',
+        '/slices/CLAIM-10',
+      ]);
+    });
+  });
+});
+
+const row2 = (name: string) => {
+  const section = screen.getByRole('heading', { level: 2, name }).closest('section');
+  if (!section) throw new Error(`no row ${name}`);
+  return section;
+};
+
 describe('the upstream board, filtered', () => {
   it('filters what is in the columns shown: a hidden column is neither matched nor counted', async () => {
     await renderUpstream();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show released' }));
     await filterBy('make a claim');
     // Seven slices of the feature, one of them released and so not on the page; two released of eleven.
-    expect(screen.getByRole('status')).toHaveTextContent('Showing 6 of 9 slices');
+    expect(shownSaid()).toHaveTextContent('Showing 6 of 9 slices');
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Make a claim']);
   });
 
@@ -430,7 +651,7 @@ describe('the upstream board, filtered', () => {
     await filterBy('export');
     expect(screen.queryAllByRole('heading', { level: 3 })).toEqual([]);
     expect(screen.getByText('Nothing matches the filter')).toBeVisible();
-    expect(screen.getByRole('status')).toHaveTextContent('Showing 0 of 10 slices');
+    expect(shownSaid()).toHaveTextContent('Showing 0 of 10 slices');
   });
 
   it('keeps the summary of the whole feature and says how many of its slices match', async () => {

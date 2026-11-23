@@ -19,6 +19,9 @@ export const SAMPLE_TODAY = Date.parse('2026-11-23T00:00:00.000Z');
  * Given `today`, every slice's time is moved to be as long before it as it was written before
  * SAMPLE_TODAY, so that a demo shows the same stale and recently released work whatever the real
  * date is. Without it (or with a date that is none) the times are as written, for tests.
+ *
+ * Each slice carries a rank, written the way Jira writes its own, and the ranks do not follow the
+ * keys: the order of commitment on the Upstream board is then plainly not the order of the keys.
  */
 export function sampleData(today?: Date): TrackerSeed {
   const seed = writtenSample();
@@ -60,6 +63,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-02T03:10:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|hzzzzb:',
       grouped: null,
     },
     {
@@ -89,6 +93,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-20T22:45:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|i0001j:',
       grouped: null,
     },
     {
@@ -111,6 +116,7 @@ function writtenSample(): TrackerSeed {
       // Automatic approval needs the claims history, and that is still an open question in OPS-7.
       blockers: [{ key: 'OPS-7', title: 'Look into the old claims system export', url: null }],
       url: null,
+      rank: '0|i00027:',
       grouped: null,
     },
     {
@@ -132,6 +138,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-18T05:00:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|i0001r:',
       grouped: null,
     },
     {
@@ -146,6 +153,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-10T00:30:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|i0002f:',
       grouped: null,
     },
     {
@@ -167,6 +175,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-21T04:15:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|i0001b:',
       grouped: null,
     },
     {
@@ -188,6 +197,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-22T01:05:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|i0000v:',
       grouped: null,
     },
     {
@@ -210,6 +220,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-21T23:40:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|i00013:',
       grouped: null,
     },
     {
@@ -231,6 +242,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-22T06:30:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|i0000n:',
       grouped: null,
     },
     {
@@ -253,6 +265,7 @@ function writtenSample(): TrackerSeed {
       // Built and tested, but the terms a customer agrees to are not yet signed off.
       blockers: [{ key: 'LEGAL-4', title: 'Agree the wording of the discount terms', url: null }],
       url: null,
+      rank: '0|i0000f:',
       grouped: null,
     },
     {
@@ -275,6 +288,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-21T05:10:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|i00007:',
       grouped: null,
     },
     {
@@ -298,6 +312,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-17T04:00:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|hzzzzj:',
       grouped: null,
     },
     {
@@ -320,6 +335,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-20T03:00:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|i0001z:',
       grouped: null,
     },
     {
@@ -342,6 +358,7 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-09T05:45:00.000Z',
       blockers: [],
       url: null,
+      rank: '0|i0002n:',
       grouped: null,
     },
   ];

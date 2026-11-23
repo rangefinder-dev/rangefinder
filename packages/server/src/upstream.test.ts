@@ -7,8 +7,10 @@ import {
   type Slice,
   type Stage,
   type Task,
+  type TrackerProblem,
   UpstreamResponseSchema,
 } from '@rangefinder-dev/core';
+import type { SliceList } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 
@@ -68,7 +70,13 @@ const seed = (): TrackerSeed => ({
 });
 
 function setup(
-  options: { boardSummary?: boolean; board?: Record<string, unknown>; seed?: TrackerSeed } = {},
+  options: {
+    boardSummary?: boolean;
+    board?: Record<string, unknown>;
+    seed?: TrackerSeed;
+    /** Problems the tracker reports with every list of slices, beside its own. */
+    listProblems?: TrackerProblem[];
+  } = {},
 ) {
   const composed = compose(loadConfig(DEMO));
   const real = new InMemoryTracker(options.seed ?? seed(), { now: () => Date.parse(NOW) });
@@ -78,9 +86,12 @@ function setup(
     get(target, name) {
       const value = Reflect.get(target, name, target) as unknown;
       if (typeof value !== 'function') return value;
-      return (...args: unknown[]) => {
+      return async (...args: unknown[]) => {
         calls.push(String(name));
-        return (value as (...given: unknown[]) => unknown).apply(target, args);
+        const answer = await (value as (...given: unknown[]) => unknown).apply(target, args);
+        if (name !== 'listSlices' || !options.listProblems) return answer;
+        const list = answer as SliceList;
+        return { ...list, problems: [...list.problems, ...options.listProblems] };
       };
     },
   });
@@ -148,6 +159,46 @@ test('a card carries its feature, progress, blockers and how long it has gone un
   });
 });
 
+test('a card carries the rank the tracker gave its slice, and the cards stay in stage then key order', async () => {
+  const ranked = seed();
+  const ranks: Record<string, string> = { 'CLAIM-10': '0|a:', 'CLAIM-2': '0|c:', 'CLAIM-5': '0|b:' };
+  for (const s of ranked.slices) s.rank = ranks[s.key] ?? null;
+  const { cards } = await setup({ seed: ranked }).upstream();
+  expect(cards.map((card) => [card.key, card.rank])).toEqual([
+    ['CLAIM-3', null],
+    ['CLAIM-2', '0|c:'],
+    ['CLAIM-10', '0|a:'],
+    ['CLAIM-4', null],
+    ['CLAIM-5', '0|b:'],
+    ['DONE-1', null],
+  ]);
+});
+
+const NO_RANK: TrackerProblem = {
+  code: 'rank_unavailable',
+  message:
+    "The tracker's rank is not available: there is no rank field. Slices are shown without an order of priority.",
+};
+const CUT: TrackerProblem = { code: 'too_many_slices', message: 'Only some slices are shown.' };
+
+test('says when the tracker could give no rank', async () => {
+  const board = await setup({ listProblems: [CUT, NO_RANK] }).upstream();
+  expect(board.problems).toEqual([CUT, NO_RANK]);
+  expect(board.cards.every((card) => card.rank === null)).toBe(true);
+});
+
+test('the views that are in no order of priority do not mention rank', async () => {
+  const { app } = setup({ listProblems: [CUT, NO_RANK] });
+  for (const path of ['/api/board', '/api/board/columns', '/api/release', '/api/slices']) {
+    const res = await app.request(path);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { problems?: TrackerProblem[] };
+    const problems = body.problems ?? [];
+    expect(problems.map((problem) => problem.code)).toContain('too_many_slices');
+    expect(problems.map((problem) => problem.code)).not.toContain('rank_unavailable');
+  }
+});
+
 test('follows the team asked for, and refuses one it cannot use', async () => {
   const { upstream, app } = setup();
   expect((await upstream('?team=sales')).cards.map((card) => card.key)).toEqual(['CLAIM-3']);
@@ -213,6 +264,7 @@ test('the contract refuses an answer with more cards than the server sends', () 
     blockers: [],
     blockerCount: 0,
     staleDays: null,
+    rank: null,
   };
   const answer = (count: number) => ({
     asOf: NOW,

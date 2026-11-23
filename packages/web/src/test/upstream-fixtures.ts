@@ -1,5 +1,15 @@
-import type { UpstreamResponse } from '@rangefinder-dev/core/model';
-import { card, quote } from './board-fixtures';
+import type { BoardCard, Stage, UpstreamCard, UpstreamResponse } from '@rangefinder-dev/core/model';
+import { card as boardCard, quote } from './board-fixtures';
+
+/** A card as the upstream board has it: with a rank, which is none unless one is given. */
+export const card = (
+  key: string,
+  stage: Stage,
+  over: Partial<BoardCard> & { rank?: string | null } = {},
+): UpstreamCard => ({
+  ...boardCard(key, stage, over),
+  rank: over.rank ?? null,
+});
 
 export const done = { key: 'DONE', title: 'All out', url: null };
 
@@ -27,3 +37,23 @@ export const upstream = (): UpstreamResponse => ({
   ],
   problems: [],
 });
+
+/**
+ * The same board with ranks on most of its slices, in an order that is not the order of the keys:
+ * QUOTE's best slice in flight outranks CLAIM's, DONE has nothing left in flight, and the highest
+ * rank of all is on a slice with no feature.
+ */
+export const rankedUpstream = (): UpstreamResponse => {
+  const ranks: Record<string, string> = {
+    'OPS-7': '0|a:',
+    'QUOTE-2': '0|c:',
+    'CLAIM-1': '0|m:',
+    'CLAIM-5': '0|f:',
+    'QUOTE-4': '0|z:',
+    'CLAIM-3': '0|k:',
+    'CLAIM-2': '0|b:',
+    'DONE-1': '0|0:',
+  };
+  const board = upstream();
+  return { ...board, cards: board.cards.map((c) => ({ ...c, rank: ranks[c.key] ?? null })) };
+};

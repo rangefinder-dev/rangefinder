@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ExampleSchema } from './example.js';
+import { RankSchema } from './rank.js';
 import { StageSchema } from './stage.js';
 
 export const MAX_LINK_URL = 2000;
@@ -151,6 +152,11 @@ export const SliceSchema = z.object({
   blockers: z.array(BlockerSchema).max(MAX_BLOCKERS).default([]),
   /** The slice's ticket in the tracker. */
   url: UrlField,
+  /**
+   * Where the slice stands in the tracker's order of priority: see `compareRank`. Null when the
+   * tracker keeps no such order, or it could not be read.
+   */
+  rank: RankSchema.nullable().default(null),
   /**
    * Set when the tracker holds this slice as several stories and an adapter shows them as one: the
    * keys of those stories. It is there so a page can say so, and for nothing else: no rule, gate or
