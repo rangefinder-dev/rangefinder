@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Deps } from '@rangefinder-dev/compose';
 import { auditCsv, auditMarkdown, formatAuditText, runAudit } from '@rangefinder-dev/server';
@@ -58,30 +59,87 @@ export function outDirRefusal(dir: string): string | null {
   );
 }
 
-/** Runs the audit and prints it. Reads only: no ticket is changed, and there is no option that would. */
+/**
+ * Writes `name` in `dir` without ever writing through what is already there: the text goes to a new
+ * file of an unguessable name, made only if nothing has that name, and is then renamed into place.
+ * A link at `name` is replaced by the file; what it pointed at is not touched. Readable by the owner
+ * only: the files name real tickets.
+ */
+function writeFresh(dir: string, name: string, text: string): void {
+  const temp = join(dir, `.${name}.${randomBytes(8).toString('hex')}.tmp`);
+  try {
+    writeFileSync(temp, text, { flag: 'wx', mode: 0o600 });
+    renameSync(temp, join(dir, name));
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+const codeOf = (error: unknown): string => {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return typeof code === 'string' && /^[A-Z0-9_]{1,30}$/.test(code) ? ` (${code})` : '';
+};
+
+/** The audit's lines, and whether its files could not be written after it had run. */
+export interface AuditLines extends Lines {
+  writeFailed: boolean;
+}
+
+/**
+ * Runs the audit and prints it. Reads only: no ticket is changed, and there is no option that would.
+ *
+ * With `out`, everything that can be known to stop the files being written is found out first, so
+ * that a run which cannot leave its files costs no requests. If a write fails all the same, the
+ * report is still printed, since the reading has been paid for, and `writeFailed` is set.
+ */
 export async function auditCommand(
   deps: Pick<Deps, 'tracker' | 'sourceControl' | 'clock' | 'config'>,
   options: AuditCommandOptions,
-): Promise<Lines> {
-  // Refused before anything is read: a run that cannot leave its files should not cost the requests.
+): Promise<AuditLines> {
   const refusal = options.out === undefined ? null : outDirRefusal(options.out);
   if (refusal) throw new InputError(refusal);
-
-  const report = await runAudit(deps, { team: options.team, sourceControl: options.sourceControl });
-  const err: string[] = [];
-  if (options.out !== undefined) {
-    const dir = settled(options.out);
+  const dir = options.out === undefined ? null : settled(options.out);
+  if (dir !== null) {
     try {
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, 'audit.csv'), auditCsv(report));
-      writeFileSync(join(dir, 'audit.md'), auditMarkdown(report));
+      // A directory made here is the owner's alone; one that exists is left as its owner set it.
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const probe = join(dir, `.audit-probe.${randomBytes(8).toString('hex')}.tmp`);
+      writeFileSync(probe, '', { flag: 'wx', mode: 0o600 });
+      rmSync(probe, { force: true });
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      throw new InputError(`Could not write the audit to ${dir}${code ? ` (${code})` : ''}.`);
+      throw new InputError(`Could not write to ${dir}${codeOf(error)}. Nothing was read.`);
     }
-    err.push(
-      `Wrote audit.csv and audit.md to ${dir}. They name real tickets: treat them as the team's own data.`,
-    );
   }
-  return { out: options.json ? [JSON.stringify(report, null, 2)] : formatAuditText(report), err };
+
+  const err: string[] = [];
+  const report = await runAudit(deps, {
+    team: options.team,
+    sourceControl: options.sourceControl,
+    // Shown to the person at the terminal, who can act on it. Never part of the report or its files.
+    onSourceControlFailure: (repo, cause) =>
+      err.push(`Source control: ${repo} could not be reached: ${cause}`),
+  });
+  let writeFailed = false;
+  if (dir !== null) {
+    let writing = 'audit.csv';
+    try {
+      writeFresh(dir, writing, auditCsv(report));
+      writing = 'audit.md';
+      writeFresh(dir, writing, auditMarkdown(report));
+      err.push(
+        `Wrote audit.csv and audit.md to ${dir}. They name real tickets: treat them as the team's own data.`,
+      );
+    } catch (error) {
+      writeFailed = true;
+      err.push(
+        `Could not write ${writing} to ${dir}${codeOf(error)}. The report is printed all the same; do not rely on the files in that directory.`,
+      );
+    }
+  }
+  return {
+    out: options.json ? [JSON.stringify(report, null, 2)] : formatAuditText(report),
+    err,
+    writeFailed,
+  };
 }

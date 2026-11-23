@@ -190,14 +190,15 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (command === 'audit') {
       if (rest.length > 0) return usage('audit takes no arguments.');
       const deps = demoDeps();
-      return emit(
-        await auditCommand(deps, {
-          team: chooseTeam(deps.config, values.team),
-          sourceControl: !values['no-source-control'],
-          json: values.json,
-          out: values.out,
-        }),
-      );
+      const lines = await auditCommand(deps, {
+        team: chooseTeam(deps.config, values.team),
+        sourceControl: !values['no-source-control'],
+        json: values.json,
+        out: values.out,
+      });
+      emit(lines);
+      // The report was printed, but the files asked for were not left: that is not a clean run.
+      return lines.writeFailed ? EXIT.input : EXIT.ok;
     }
     if (rest.length > 0 || (command !== 'slices' && command !== 'serve')) {
       return usage(command ? `Unknown command: ${[command, ...rest].join(' ')}` : undefined);
