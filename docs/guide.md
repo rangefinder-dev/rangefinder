@@ -193,7 +193,34 @@ It prints a section each for the config, the tracker, source control, the agent,
 
 It only reads. It writes nothing to the tracker, leaves no comment, and never prints a token, an email address or a webhook address; the names of environment variables are shown so you know which one to fix. One integration failing does not stop the others being tried.
 
-The exit code is 0 when no section is a problem and 1 otherwise. `--json` prints the same as one object.
+**Reading it at a glance.** Each heading says how its section stands: `ok`, `ok, with 2 warnings`, `problem` or `not configured`. Each line under it starts with a mark:
+
+| Mark | Colour | Means                                                                     |
+| ---- | ------ | ------------------------------------------------------------------------- |
+| `✓`  | green  | tried, and sound                                                          |
+| `!`  | amber  | a warning: it works, and something about it will bite later               |
+| `✗`  | red    | a problem, with `To fix:` on the line under it                            |
+| `-`  | dim    | information: a note, something switched off, not tested or not configured |
+
+```text
+Tracker: problem
+  ✓ The tracker is Jira, project CLAIM.
+  - Defects are not read: set tracker.defects to show them in rows of their own on the Team board.
+  ✗ Problem: Listing the slices failed: the tracker refused the credentials (...).
+    To fix: Check the email in JIRA_EMAIL and the API token in JIRA_TOKEN: both must be set, ...
+
+Summary: 4 sections passed, 1 with warnings, 1 with problems, 1 not configured.
+  ✗ Tracker: Listing the slices failed: the tracker refused the credentials (...).
+    To fix: Check the email in JIRA_EMAIL and the API token in JIRA_TOKEN: both must be set, ...
+  ! Agent: Warning: Drafting: the checkout for insurer/ios-app is missing. ...
+1 section needs attention: Tracker.
+```
+
+The summary at the end counts the sections and lists every problem again with the first line of its fix, then every warning, so there is no need to scroll back. A warning does not change the exit code.
+
+**Colour** is only ever an addition: the marks and words say the same without it, so the plain text can be searched and compared. It is on when the output goes to a terminal and off when it is piped or sent to a file. `NO_COLOR` set to anything turns it off, as does `TERM=dumb`; `FORCE_COLOR` set to anything but `0` turns it on, and to `0` turns it off. `--color` and `--no-color` win over all of those. Names that come from outside (a status, a repository, a path) are printed without any control characters they hold, so nothing read from a tracker can colour the report or move the cursor.
+
+The exit code is 0 when no section is a problem and 1 otherwise. `--json` prints the report as one object: the same sections, lines and problems, with none of the marks, colour or summary, whatever the flags and the terminal say.
 
 ## Set it up
 
