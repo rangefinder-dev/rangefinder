@@ -6,10 +6,11 @@ import {
   readGitHubCredentials,
 } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
-import { JiraTracker, JiraTrackerWriter } from '@rangefinder-dev/adapter-jira';
+import { apiTokenCredential, JiraMoves, JiraTracker, JiraTrackerWriter } from '@rangefinder-dev/adapter-jira';
 import {
   InMemorySourceControl,
   InMemoryTracker,
+  InMemoryTrackerMoves,
   InMemoryTrackerWriter,
   sampleData,
   sampleSourceControl,
@@ -21,12 +22,15 @@ import type {
   Clock,
   Identity,
   Notifier,
+  PersonCredential,
   SourceControl,
   Tracker,
+  TrackerMoves,
   TrackerWriter,
 } from '@rangefinder-dev/ports';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
+import { movesOf } from './moves.js';
 import { NoTracker } from './no-tracker.js';
 import { UnconfiguredAgent } from './unconfigured-agent.js';
 
@@ -35,6 +39,17 @@ export interface Deps {
   tracker: Tracker;
   /** Null unless writing to the tracker is switched on. Without it there is no code path that writes. */
   trackerWriter: TrackerWriter | null;
+  /**
+   * Null (or absent) unless `tracker.moves.enabled` is set in the config file. It holds no
+   * credential: every move is given the credential of the person who asked for it.
+   */
+  trackerMoves?: TrackerMoves | null;
+  /**
+   * The account the config names for the tracker, as a credential a move may use. Only ever set
+   * for one person on their own machine (`tracker.moves.useConfiguredAccount` with local
+   * identity); null on every shared server, whatever the config says.
+   */
+  configuredAccount?: PersonCredential | null;
   identity: Identity;
   clock: Clock;
   /**
@@ -55,11 +70,13 @@ export type Env = Record<string, string | undefined>;
  * Secrets come from the environment, by the names the config gives; they are never in the config itself.
  */
 export function compose(config: RangefinderConfig, env: Env = process.env): Deps {
-  const { tracker, trackerWriter } = makeTracker(config, env);
+  const { tracker, trackerWriter, trackerMoves, configuredAccount } = makeTracker(config, env);
   return {
     config,
     tracker,
     trackerWriter,
+    trackerMoves,
+    configuredAccount,
     agent: makeAgent(config, env),
     sourceControl: makeSourceControl(config, env),
     notifier: makeNotifier(config, env),
@@ -72,25 +89,42 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
 export function makeTracker(
   config: RangefinderConfig,
   env: Env,
-): { tracker: Tracker; trackerWriter: TrackerWriter | null } {
+): {
+  tracker: Tracker;
+  trackerWriter: TrackerWriter | null;
+  trackerMoves: TrackerMoves | null;
+  configuredAccount: PersonCredential | null;
+} {
   const tracker = config.tracker;
+  const moves = movesOf(config);
+  // Asked here as well as when the config is read: the account everyone shares is never a
+  // credential for a move unless there is one person and the machine is theirs.
+  const own = moves?.useConfiguredAccount === true && config.identity.kind === 'local';
   switch (tracker.kind) {
     case 'none':
-      return { tracker: new NoTracker(), trackerWriter: null };
+      return { tracker: new NoTracker(), trackerWriter: null, trackerMoves: null, configuredAccount: null };
     case 'memory': {
-      // Dated from the clock the tracker itself goes by, as it stands now: the sample's stale and
-      // recently released slices would otherwise drift out of sight as the real date moves on.
       const memory = new InMemoryTracker(sampleData(new Date()));
-      return { tracker: memory, trackerWriter: new InMemoryTrackerWriter(memory) };
+      return {
+        tracker: memory,
+        trackerWriter: new InMemoryTrackerWriter(memory),
+        trackerMoves: moves && own ? new InMemoryTrackerMoves(memory) : null,
+        // The sample data has no accounts: this stands for "the one local person" and is sent nowhere.
+        configuredAccount: moves && own ? { authorization: async () => 'Basic c2FtcGxlOmRhdGE=' } : null,
+      };
     }
     case 'jira': {
       const credentials = {
         email: secret(env, tracker.auth.emailEnv, 'tracker.auth.emailEnv'),
         token: secret(env, tracker.auth.tokenEnv, 'tracker.auth.tokenEnv'),
       };
+      const reader = new JiraTracker(tracker, credentials);
       return {
-        tracker: new JiraTracker(tracker, credentials),
+        tracker: reader,
         trackerWriter: tracker.writes.enabled ? new JiraTrackerWriter(tracker, credentials) : null,
+        // Given the reader's word on rank and nothing else: no credential is passed to it.
+        trackerMoves: moves ? new JiraMoves(tracker, { rank: () => reader.rankSource() }) : null,
+        configuredAccount: moves && own ? apiTokenCredential(credentials.email, credentials.token) : null,
       };
     }
   }

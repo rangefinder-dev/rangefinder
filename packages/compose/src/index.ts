@@ -6,6 +6,7 @@ export * from './compose.js';
 export * from './config.js';
 export * from './live.js';
 export * from './local-identity.js';
+export * from './moves.js';
 export * from './settings.js';
 export * from './team.js';
 export * from './unconfigured-agent.js';

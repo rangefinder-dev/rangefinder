@@ -11,6 +11,3 @@ export function apiTokenCredential(email: string, token: string): PersonCredenti
   const header = `Basic ${Buffer.from(`${email}:${token}`, 'utf8').toString('base64')}`;
   return { authorization: async () => header };
 }
-
-/** What a pasted API token may look like: one line of printable ASCII, of a believable length. */
-export const API_TOKEN = /^[\x21-\x7e]{8,2000}$/;

@@ -8,16 +8,20 @@ import {
   type Deps,
   fixedLive,
   type Live,
+  movesOf,
 } from '@rangefinder-dev/compose';
 import type {
   BoardColumnsResponse,
+  ConnectionResponse,
   ErrorResponse,
   GateLogResponse,
   MeResponse,
+  MoveResponse,
   PlanCheckResponse,
   PlanContextResponse,
   PlanDraftResponse,
   PlanPageResponse,
+  PrioritiesResponse,
   ReleaseResponse,
   SliceDetailResponse,
   SlicePullRequestsResponse,
@@ -34,6 +38,7 @@ import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
 import { buildBoardColumns } from './board-views.js';
 import { readGateLog } from './gate-log.js';
+import { Moves, type MovesOptions, MovesRequestError } from './moves.js';
 import { DraftGate, draftPlan, readContextPack } from './plan-draft.js';
 import {
   approveStoredPlan,
@@ -101,6 +106,8 @@ export interface AppOptions {
    * pass stand-ins; a real server passes nothing.
    */
   serverDraft?: ServerDraftOptions;
+  /** For moving work from the boards: the clock its bound on how often is held by. Tests pass one. */
+  moves?: Pick<MovesOptions, 'now'>;
 }
 
 export const DEV_VERSION = '0.0.0-dev';
@@ -137,6 +144,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (error instanceof SettingsRequestError) {
       return c.json({ error: error.code, ...(error.issues ? { issues: error.issues } : {}) }, error.status);
     }
+    // A move or a connection that was refused: a word and its fixed phrase. Never logged from
+    // here: the body that was sent may hold a person's token.
+    if (error instanceof MovesRequestError) return c.json(error.body, error.status);
     // The response says nothing about why; the log is where an operator finds out.
     logError(error);
     if (error instanceof PortUnavailableError) {
@@ -214,7 +224,15 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     }),
   );
 
-  app.get('/api/me', (c) => c.json<MeResponse>({ user: c.get('user'), modules: config.modules }));
+  // Whether moves are on is the file's alone to say, and is said only when they are: with
+  // tracker.moves absent this answer is exactly what it always was.
+  app.get('/api/me', (c) =>
+    c.json<MeResponse>({
+      user: c.get('user'),
+      modules: config.modules,
+      ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
+    }),
+  );
 
   app.get('/api/teams', async (c) => c.json<TeamsResponse>(await listTeams(c.get('deps'))));
 
@@ -505,6 +523,61 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   });
 
   app.get('/api/audit', (c) => c.json<AuditResponse>(listAudit(live, c.get('user'), c.req.query('limit'))));
+
+  // --- moving work, as the person who asks, with their own account in the tracker: see ./moves.ts ---
+
+  const moves = new Moves(live, { ...options.moves, logError });
+  // A person's own connection. Every signed-in person has these four, and each acts only on the
+  // row of whoever is asking: nothing in the address or the body names a person.
+  app.get('/api/connection', (c) =>
+    c.json<ConnectionResponse>(moves.connection(c.get('deps'), c.get('user'))),
+  );
+  app.put('/api/connection', async (c) => {
+    if (!moves.enabled) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    const sent = await jsonBody(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json<ConnectionResponse>(await moves.connect(c.get('deps'), c.get('user'), sent.body));
+  });
+  app.post('/api/connection/test', async (c) => {
+    if (!moves.enabled) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    const sent = await jsonBody(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json<ConnectionResponse>(await moves.test(c.get('deps'), c.get('user'), sent.body));
+  });
+  app.delete('/api/connection', async (c) => {
+    if (!moves.enabled) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json<ConnectionResponse>(moves.disconnect(c.get('deps'), c.get('user')));
+  });
+
+  // The three moves, each for the one issue the address names. Part of the boards: with that
+  // module off, or with tracker.moves absent, they are not there at all. Each is a POST of JSON
+  // sent as JSON, which a page on another site cannot make a browser send.
+  app.all('/api/issues/*', async (c, next) => {
+    if (!config.modules.boardSummary || !moves.enabled)
+      return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    await next();
+  });
+  const moveRoute = (
+    path: string,
+    run: (deps: Deps, user: User, key: string, body: unknown) => Promise<MoveResponse>,
+  ) =>
+    app.post(path, async (c) => {
+      const sent = await jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      if (sent.status !== 200) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      return c.json<MoveResponse>(
+        await run(c.get('deps'), c.get('user'), c.req.param('key') ?? '', sent.body),
+      );
+    });
+  moveRoute('/api/issues/:key/move', (deps, user, key, body) => moves.move(deps, user, key, body));
+  moveRoute('/api/issues/:key/rank', (deps, user, key, body) => moves.rank(deps, user, key, body));
+  moveRoute('/api/issues/:key/priority', (deps, user, key, body) => moves.setPriority(deps, user, key, body));
+  // The priorities Jira allows this person to give this defect: a read, made as the person.
+  app.get('/api/issues/:key/priorities', async (c) =>
+    c.json<PrioritiesResponse>(await moves.priorities(c.get('deps'), c.get('user'), c.req.param('key'))),
+  );
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));
 

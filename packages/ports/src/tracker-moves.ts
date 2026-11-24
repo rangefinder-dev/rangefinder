@@ -89,6 +89,11 @@ export class MoveRefusedError extends Error {
  * resolves to the issue as the tracker says it now stands, read again as the person.
  */
 export interface TrackerMoves {
+  /**
+   * A token a person pasted, with the address of the account it belongs to, as a credential: how
+   * such a token is sent is the tracker's own business. Nothing is asked of the tracker by this.
+   */
+  tokenCredential(account: { email: string; token: string }): PersonCredential;
   /** The account the credential acts as. Rejects with MoveRefusedError('reconnect_needed') when the tracker refuses it. */
   whoAmI(as: PersonCredential): Promise<TrackerAccount>;
   /**

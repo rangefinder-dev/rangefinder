@@ -15,7 +15,15 @@ export const ModulesSchema = z.object({
 });
 export type Modules = z.infer<typeof ModulesSchema>;
 
-export const MeResponseSchema = z.object({ user: UserSchema, modules: ModulesSchema });
+export const MeResponseSchema = z.object({
+  user: UserSchema,
+  modules: ModulesSchema,
+  /**
+   * Present only where the config file lets people move work from the boards. It says nothing of
+   * whether the person asking has connected an account: that is asked of /api/connection.
+   */
+  moves: z.object({ enabled: z.boolean() }).optional(),
+});
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
 export const SliceProgressSchema = z.object({

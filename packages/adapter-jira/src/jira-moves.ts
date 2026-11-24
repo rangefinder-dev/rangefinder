@@ -24,6 +24,7 @@ import {
 import { z } from 'zod';
 import { JiraConfigError, type JiraTrackerConfig } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
+import { apiTokenCredential } from './person-credential.js';
 import { RANK_FIELD_ID } from './rank-field.js';
 import { LABEL_STAGES, type LabelStage, refineStage } from './stage-labels.js';
 
@@ -146,6 +147,10 @@ export class JiraMoves implements TrackerMoves {
       Object.entries(config.statusMap).map(([name, stage]) => [name.toLowerCase(), stage]),
     );
     this.#blocked = new Set(config.blockedStatuses.map((name) => name.toLowerCase()));
+  }
+
+  tokenCredential(account: { email: string; token: string }): PersonCredential {
+    return apiTokenCredential(account.email, account.token);
   }
 
   async whoAmI(as: PersonCredential): Promise<TrackerAccount> {
