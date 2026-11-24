@@ -182,6 +182,8 @@ export interface FakeTransition {
   onlyFor?: string[];
   /** Listed with neither `hasScreen` nor `fields`: Jira not saying whether it needs anything. */
   bare?: boolean;
+  /** Only these issues' workflow has it. Left out, every issue's. */
+  onlyIssues?: string[];
 }
 
 /** The query is one Jira would answer with a 400. */
@@ -497,6 +499,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
   const offered = (issue: JiraIssue, account: FakeAccount | null): FakeTransition[] =>
     (options.transitions ?? []).filter(
       (t) =>
+        (t.onlyIssues === undefined || t.onlyIssues.includes(issue.key)) &&
         (t.from === undefined ||
           t.from.some((name) => name.toLowerCase() === statusOf(issue).toLowerCase())) &&
         (t.onlyFor === undefined || (account !== null && t.onlyFor.includes(account.accountId))),
@@ -712,20 +715,25 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         names !== 'issues,rankBeforeIssue,rankCustomFieldId'
       )
         throw new Error(`fake Jira: unexpected rank body ${JSON.stringify(body)}`);
-      if (!Array.isArray(body.issues) || body.issues.length !== 1)
-        throw new Error('fake Jira: the adapter ranks one issue at a time');
+      // One issue, or the stories of one slice as a block: never more than Jira takes in one call.
+      if (!Array.isArray(body.issues) || body.issues.length < 1 || body.issues.length > 50)
+        throw new Error(`fake Jira: unexpected issues to rank ${JSON.stringify(body.issues)}`);
       const field = `customfield_${body.rankCustomFieldId}`;
-      const moving = issues.find((i) => i.key === body.issues[0]);
+      const moving = (body.issues as string[]).map((key) => issues.find((i) => i.key === key));
       const other = issues.find((i) => i.key === (body.rankBeforeIssue ?? body.rankAfterIssue));
-      if (!moving || !other || hidden(moving.key) || hidden(other.key))
+      if (!other || hidden(other.key) || moving.some((issue) => !issue || hidden(issue.key)))
         return json(404, { errorMessages: ['Issue does not exist'] });
-      // Every ranked issue in order, the one moved put in its new place, and the ranks dealt out
-      // again at one length: not how Jira does it, but the order afterwards is what Jira's would be.
+      const block = moving as JiraIssue[];
+      if (block.includes(other))
+        return json(400, { errorMessages: ['An issue cannot be ranked against itself'] });
+      // Every ranked issue in order, those moved put in their new place in the order given, and
+      // the ranks dealt out again at one length: not how Jira does it, but the order afterwards
+      // is what Jira's would be.
       const order = issues
-        .filter((i) => typeof i.fields[field] === 'string' && i !== moving)
+        .filter((i) => typeof i.fields[field] === 'string' && !block.includes(i))
         .sort((a, b) => (String(a.fields[field]) < String(b.fields[field]) ? -1 : 1));
       const at = order.indexOf(other) + (body.rankBeforeIssue ? 0 : 1);
-      order.splice(at < 0 ? order.length : at, 0, moving);
+      order.splice(at < 0 ? order.length : at, 0, ...block);
       order.forEach((issue, index) => {
         issue.fields[field] = `0|i${String(index + 1).padStart(5, '0')}:`;
       });

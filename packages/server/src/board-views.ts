@@ -177,7 +177,7 @@ export async function buildBoardColumns(
       ...blockersOf(slice, tasks),
       staleDays: staleDays(slice, now.getTime(), staleAfterDays),
       ...listed,
-      ...sliceMovable({ config }),
+      ...sliceMovable({ config }, slice),
     };
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));

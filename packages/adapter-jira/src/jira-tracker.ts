@@ -42,7 +42,7 @@ import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { type JiraNames, readNames } from './names.js';
 import { accountOf, findOwnNote, readNote } from './notes.js';
-import { listed, sharedFeature } from './platform-stories.js';
+import { listed, type StoryGrouping, sharedFeature } from './platform-stories.js';
 import { listFields, RankFinder, type RankReading } from './rank-field.js';
 import { type SprintCall, SprintScope } from './sprint-scope.js';
 import { refineStage } from './stage-labels.js';
@@ -976,6 +976,42 @@ export class JiraTracker implements Tracker {
    */
   forget(): void {
     this.#scanned = null;
+  }
+
+  /**
+   * What the grouping says of each of these keys, from one reading of the stories made now: what
+   * is held from an earlier reading is dropped first, so a move goes by the stories as Jira has
+   * them at the moment it is asked for, and several keys asked together are of the same moment.
+   * It never rejects: a reading that cannot be had, or that was cut short so that a group might
+   * lack stories, is said as `unavailable`. With the setting off every key is a slice of one and
+   * nothing is read.
+   */
+  async storyGroupings(keys: readonly string[]): Promise<StoryGrouping[]> {
+    if (!this.#platforms) return keys.map(() => ({ kind: 'single' }));
+    this.forget();
+    let scan: Scan;
+    try {
+      scan = await this.#scan();
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      return keys.map(() => ({ kind: 'unavailable', why: 'Jira could not be read' }));
+    }
+    if (scan.degraded) return keys.map(() => ({ kind: 'unavailable', why: 'Jira took too long' }));
+    const plain = new Set(scan.plain.map((issue) => issue.key));
+    return keys.map((key): StoryGrouping => {
+      const group = scan.groupOf.get(key);
+      if (!group) return plain.has(key) ? { kind: 'single' } : { kind: 'unknown' };
+      // The oldest stories were not read: a group may lack some, and another story may lead it.
+      if (scan.cut) return { kind: 'unavailable', why: 'not every story could be read' };
+      const slice = group.all[0].issue.key;
+      if (slice !== key) return { kind: 'member', slice };
+      if (group.all.length === 1) return { kind: 'single' };
+      return {
+        kind: 'group',
+        slice,
+        members: group.all.map((member) => ({ key: member.issue.key, platform: member.platform })),
+      };
+    });
   }
 
   /**

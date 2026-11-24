@@ -1,4 +1,5 @@
-import type { IssueNow, MoveChoice, MoveRefusal, Stage } from '@rangefinder-dev/core';
+import { createHash } from 'node:crypto';
+import type { GroupMemberOutcome, IssueNow, MoveChoice, MoveRefusal, Stage } from '@rangefinder-dev/core';
 import { z } from 'zod';
 
 /**
@@ -44,6 +45,63 @@ export interface TrackerAccount {
 }
 
 /**
+ * One ticket of a slice shown from several stories, as a move found it or left it. Everything in
+ * it is the adapter's own: a key it resolved itself, fixed words, and labels it worked out.
+ */
+export interface MoveMember {
+  key: string;
+  platform: string | null;
+  /** Where it stood when read as the person. Null when it could not be read or has no stage. */
+  from: Stage | null;
+  to: Stage;
+  outcome: GroupMemberOutcome;
+  reason: MoveRefusal | null;
+  /** A few safe words on why, such as "Jira answered 403". */
+  why: string | null;
+  /** What was written to this ticket, in a sentence of our own. Empty when nothing was. */
+  written: string;
+  url: string | null;
+  choices: MoveChoice[];
+  labels: { add: string[]; remove: string[] } | null;
+}
+
+/**
+ * What stands for exactly one list of changes: which tickets, from where to where, by which
+ * transition, with which labels. A person confirms a list; the request that follows carries this,
+ * and is refused when the list worked out afresh is no longer the same. It guards against
+ * staleness, not against the person, who could always confirm the new list.
+ */
+export function groupPlanDigest(
+  members: ReadonlyArray<{
+    key: string;
+    from: Stage | null;
+    to: Stage;
+    outcome: GroupMemberOutcome;
+    transitionId: string | null;
+    labels: { add: readonly string[]; remove: readonly string[] } | null;
+  }>,
+): string {
+  const lines = members.map((member) => [
+    member.key,
+    member.from,
+    member.to,
+    member.outcome,
+    member.transitionId,
+    [...(member.labels?.add ?? [])],
+    [...(member.labels?.remove ?? [])],
+  ]);
+  return createHash('sha256').update(JSON.stringify(lines)).digest('hex');
+}
+
+/**
+ * A bound on how many requests one person's acts may make of the tracker, kept by whoever calls a
+ * move. `take` says whether that many more may be made now, and counts them when they may.
+ */
+export interface CallBudget {
+  take(calls: number): boolean;
+}
+
+/**
  * A move that was not made, for a reason a person can act on. Only ever a word from the fixed
  * list, with a few safe additions: the tracker's own words are never carried.
  */
@@ -58,8 +116,12 @@ export class MoveRefusedError extends Error {
   readonly partial: { done: string; notDone: string } | null;
   /** For `confirm_labels`: exactly the labels the move would add and take off. */
   readonly labels: { add: string[]; remove: string[] } | null;
-  /** True when the tracker had already accepted a write before this was thrown. */
+  /** True when the tracker had already accepted a write before this was thrown, or may have. */
   readonly wrote: boolean;
+  /** For a slice shown from several stories: every ticket, with what would become or became of it. */
+  readonly members: MoveMember[];
+  /** For `confirm_group`: what stands for the list in `members`. */
+  readonly plan: string | null;
   constructor(
     code: MoveRefusal,
     detail: {
@@ -69,6 +131,8 @@ export class MoveRefusedError extends Error {
       partial?: { done: string; notDone: string };
       labels?: { add: string[]; remove: string[] };
       wrote?: boolean;
+      members?: MoveMember[];
+      plan?: string | null;
     } = {},
   ) {
     super(code);
@@ -80,6 +144,8 @@ export class MoveRefusedError extends Error {
     this.partial = detail.partial ?? null;
     this.labels = detail.labels ?? null;
     this.wrote = detail.wrote === true;
+    this.members = detail.members ?? [];
+    this.plan = detail.plan ?? null;
   }
 }
 
@@ -91,6 +157,35 @@ export class MoveRefusedError extends Error {
 export interface MoveDone {
   now: IssueNow | null;
   written: string;
+  /** For a slice shown from several stories: every ticket, moved or already there. */
+  members?: MoveMember[];
+}
+
+/** What a move to a stage is asked with. */
+export interface MoveTo {
+  stage: Stage;
+  /** The person's choice when the workflow offers several ways, for one issue moved on its own. */
+  transitionId?: string;
+  /**
+   * The person has been shown which labels the move changes and said to go ahead. Without it, a
+   * move of one issue that would change a label is a `confirm_labels` refusal naming them.
+   */
+  confirmLabels?: boolean;
+  /**
+   * For a slice shown from several stories: the person's choice of transition for each story
+   * whose workflow offers several, by the story's key. A key that is not one of the slice's
+   * stories, as the tracker finds them, is refused.
+   */
+  transitions?: Readonly<Record<string, string>>;
+  /**
+   * For a slice shown from several stories: the keys of the tickets the person was shown and
+   * confirmed. They are only ever compared with what the tracker finds afresh; nothing is moved
+   * because it is named here. Without them, or when they differ, the move is a `confirm_group`
+   * refusal that lists what would change.
+   */
+  confirmMembers?: readonly string[];
+  /** With `confirmMembers`: what stood for the list the person confirmed (`plan` of the refusal). */
+  confirmPlan?: string;
 }
 
 /**
@@ -118,18 +213,22 @@ export interface TrackerMoves {
    * Moves the issue to a stage, by one of the workflow's own transitions (and, for a stage said
    * by a label, the label). `transitionId` is the person's choice when the workflow offers
    * several; without it, several is a `choose_transition` refusal that lists them.
+   *
+   * A slice shown from several stories moves all of them together: none is changed unless every
+   * one can make the move, the list of what will change must have been confirmed, and the stories
+   * are whatever the tracker's grouping says at that moment, never what a caller names.
    */
-  moveToStage(
+  moveToStage(key: string, to: MoveTo, as: PersonCredential, budget?: CallBudget): Promise<MoveDone>;
+  /**
+   * Puts the issue just before, or just after, another in the tracker's order of priority. Slices
+   * only. A slice shown from several stories is put there as one block, all its stories together.
+   */
+  rank(
     key: string,
-    /**
-     * `confirmLabels`: the person has been shown which labels the move changes and said to go
-     * ahead. Without it, a move that would change a label is a `confirm_labels` refusal naming them.
-     */
-    to: { stage: Stage; transitionId?: string; confirmLabels?: boolean },
+    where: { before: string } | { after: string },
     as: PersonCredential,
+    budget?: CallBudget,
   ): Promise<MoveDone>;
-  /** Puts the issue just before, or just after, another in the tracker's order of priority. Slices only. */
-  rank(key: string, where: { before: string } | { after: string }, as: PersonCredential): Promise<MoveDone>;
   /** The priorities the tracker allows this person to give this defect, and the one it has. */
   priorities(key: string, as: PersonCredential): Promise<{ current: string | null; allowed: string[] }>;
   /** Sets a defect's priority to one of those `priorities` lists. */

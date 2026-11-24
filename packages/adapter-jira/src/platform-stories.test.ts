@@ -1524,3 +1524,79 @@ describe('recently released slices, with platform stories shown as one', () => {
     ]);
   });
 });
+
+describe('which stories a slice is, asked afresh for a move', () => {
+  const stories = () => [
+    story('CLAIM-12', '[And] - Verification status polling'),
+    story('CLAIM-13', '[iOS] Verification status polling'),
+    story('CLAIM-14', 'A story on its own'),
+    story('CLAIM-15', '[iOS] Only one platform so far'),
+    subtask('CLAIM-20', 'CLAIM-12'),
+  ];
+
+  test('the lead is the slice, with every story and its platform, lowest number first', async () => {
+    const { tracker } = make(stories());
+    const [lead, other, plain, alone, task, absent] = await tracker.storyGroupings([
+      'CLAIM-12',
+      'CLAIM-13',
+      'CLAIM-14',
+      'CLAIM-15',
+      'CLAIM-20',
+      'CLAIM-999',
+    ]);
+    expect(lead).toEqual({
+      kind: 'group',
+      slice: 'CLAIM-12',
+      members: [
+        { key: 'CLAIM-12', platform: 'android' },
+        { key: 'CLAIM-13', platform: 'ios' },
+      ],
+    });
+    // Any other story of it is not the slice: it is said which slice it belongs to.
+    expect(other).toEqual({ kind: 'member', slice: 'CLAIM-12' });
+    // A story no other shares a title with is a slice of one, with or without a platform.
+    expect(plain).toEqual({ kind: 'single' });
+    expect(alone).toEqual({ kind: 'single' });
+    // What the reading of the stories does not hold is not known to it.
+    expect(task).toEqual({ kind: 'unknown' });
+    expect(absent).toEqual({ kind: 'unknown' });
+  });
+
+  test('every asking reads the stories again, whatever is still held', async () => {
+    const { tracker, jira, scans } = make(stories());
+    await tracker.listSlices({});
+    expect(scans()).toBe(1);
+    expect((await tracker.storyGroupings(['CLAIM-14']))[0]).toEqual({ kind: 'single' });
+    expect(scans()).toBe(2);
+    // A story is retitled in Jira into the group: the very next asking has it, with no time passed.
+    (jira.issue('CLAIM-14') as JiraIssue).fields.summary = '(iOS) Verification status polling';
+    const [lead] = await tracker.storyGroupings(['CLAIM-12']);
+    expect(scans()).toBe(3);
+    expect(lead).toMatchObject({ kind: 'group' });
+    expect(lead?.kind === 'group' && lead.members.map((member) => member.key)).toEqual([
+      'CLAIM-12',
+      'CLAIM-13',
+      'CLAIM-14',
+    ]);
+    // One asking for two keys is one reading: both answers are of the same moment.
+    await tracker.storyGroupings(['CLAIM-12', 'CLAIM-13']);
+    expect(scans()).toBe(4);
+  });
+
+  test('when the stories cannot be read, that is said and nothing is guessed', async () => {
+    const { tracker, jira } = make(stories());
+    jira.failNext(503);
+    const [answer] = await tracker.storyGroupings(['CLAIM-12']);
+    expect(answer?.kind).toBe('unavailable');
+    expect(JSON.stringify(answer)).not.toContain('secret');
+  });
+
+  test('with the setting off every story is a slice of one, and nothing is read', async () => {
+    const { tracker, jira } = make(stories(), { platformStories: undefined });
+    expect(await tracker.storyGroupings(['CLAIM-12', 'CLAIM-13'])).toEqual([
+      { kind: 'single' },
+      { kind: 'single' },
+    ]);
+    expect(jira.calls).toEqual([]);
+  });
+});

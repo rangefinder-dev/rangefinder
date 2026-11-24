@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { limitAdvice, MOVE_PHRASES, moveAllowed, moveTargets, STAGES } from './index.js';
+import {
+  GROUP_MOVE_CAP,
+  limitAdvice,
+  MAX_GROUPED_FROM,
+  MOVE_PHRASES,
+  MOVE_REFUSALS,
+  MoveRefusedResponseSchema,
+  MoveResponseSchema,
+  moveAllowed,
+  moveTargets,
+  STAGES,
+} from './index.js';
 
 describe('moveAllowed', () => {
   it('lets a card move between columns of the Team board', () => {
@@ -110,5 +121,64 @@ describe('a move is tied to the kind of issue', () => {
     expect(moveAllowed('in-release-testing', 'released', 'slice')).toBe(true);
     expect(moveAllowed('released', 'closed')).toBe(true);
     expect(moveAllowed('ready', 'in-build', 'epic' as never)).toBe(false);
+  });
+});
+
+describe('a grouped slice', () => {
+  it('is moved from at most twelve stories, and never more than a slice is shown from', () => {
+    expect(GROUP_MOVE_CAP).toBe(12);
+    expect(GROUP_MOVE_CAP).toBeLessThanOrEqual(MAX_GROUPED_FROM);
+  });
+
+  it('limit advice can count more than one card arriving', () => {
+    expect(limitAdvice({ name: 'In build', count: 2, limit: 3 }, 3)).toBe('This takes In build to 5 of 3.');
+    expect(limitAdvice({ name: 'In build', count: 2, limit: 3 }, 1)).toBeNull();
+    expect(limitAdvice({ name: 'In build', count: 9, limit: 3 }, 0)).toBeNull();
+  });
+
+  it('a refusal carries each ticket with its reason, and a confirmation the plan it was shown', () => {
+    const refused = MoveRefusedResponseSchema.parse({
+      error: 'group_refused',
+      message: MOVE_PHRASES.group_refused,
+      members: [
+        { key: 'CLAIM-1', platform: 'ios', from: 'ready', to: 'in-build', outcome: 'will_move' },
+        {
+          key: 'CLAIM-2',
+          platform: 'android',
+          from: 'ready',
+          to: 'in-build',
+          outcome: 'refused',
+          reason: 'no_such_move',
+          said: MOVE_PHRASES.no_such_move,
+        },
+      ],
+    });
+    expect(refused.members.map((member) => member.outcome)).toEqual(['will_move', 'refused']);
+    expect(refused.members[0]).toMatchObject({ reason: null, said: null, choices: [], labels: null });
+    expect(refused.plan).toBeNull();
+    // What the answer was before there were groups still reads, with no members.
+    expect(MoveRefusedResponseSchema.parse({ error: 'no_such_move', message: 'x' }).members).toEqual([]);
+    expect(MoveResponseSchema.parse({ now: null }).members).toEqual([]);
+  });
+
+  it('never lists more tickets than the cap', () => {
+    const member = { key: 'CLAIM-1', platform: null, from: null, to: 'ready', outcome: 'not_attempted' };
+    const many = Array.from({ length: GROUP_MOVE_CAP + 1 }, () => member);
+    expect(
+      MoveRefusedResponseSchema.safeParse({ error: 'move_partial', message: 'x', members: many }).success,
+    ).toBe(false);
+  });
+
+  it('has a word and a phrase for each new way a grouped move is not made', () => {
+    for (const code of [
+      'confirm_group',
+      'group_refused',
+      'group_too_large',
+      'grouping_unavailable',
+      'move_the_slice',
+    ] as const) {
+      expect(MOVE_REFUSALS).toContain(code);
+      expect(MOVE_PHRASES[code]).toMatch(/^[A-Z]/);
+    }
   });
 });

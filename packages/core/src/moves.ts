@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { MAX_PRIORITY_NAME } from './defect.js';
 import { RankSchema } from './rank.js';
-import { LinkUrlSchema } from './slice.js';
+import { LinkUrlSchema, MAX_GROUPED_FROM } from './slice.js';
 import { STAGES, type Stage, StageSchema } from './stage.js';
 
 /**
@@ -108,10 +108,20 @@ export function moveAllowed(from: Stage, to: Stage, kind: MoveKind = 'slice'): b
  * What a move would take a limited column to, when that is past its limit: "This takes In build to
  * 4 of 3." Null under the limit and where there is none. It is advice: the person may still go ahead.
  */
-export function limitAdvice(column: { name: string; count: number; limit: number | null }): string | null {
-  if (column.limit === null || column.count + 1 <= column.limit) return null;
-  return `This takes ${column.name} to ${column.count + 1} of ${column.limit}.`;
+export function limitAdvice(
+  column: { name: string; count: number; limit: number | null },
+  /** How many of what the limit counts the move brings: one, but for a slice whose stories are counted as tasks. */
+  adding = 1,
+): string | null {
+  if (adding < 1 || column.limit === null || column.count + adding <= column.limit) return null;
+  return `This takes ${column.name} to ${column.count + adding} of ${column.limit}.`;
 }
+
+/**
+ * The most stories of one slice a single request moves or reorders: the most a slice is shown
+ * from, or twelve, whichever is smaller. A slice shown from more is changed in the tracker itself.
+ */
+export const GROUP_MOVE_CAP = Math.min(MAX_GROUPED_FROM, 12);
 
 /** Why a move was not made, as a word. Each has one fixed phrase: Jira's own words never reach a page. */
 export const MOVE_REFUSALS = [
@@ -135,6 +145,11 @@ export const MOVE_REFUSALS = [
   'jira_conflict',
   'jira_unavailable',
   'too_many_requests',
+  'move_the_slice',
+  'confirm_group',
+  'group_refused',
+  'group_too_large',
+  'grouping_unavailable',
 ] as const;
 export type MoveRefusal = (typeof MOVE_REFUSALS)[number];
 
@@ -161,6 +176,14 @@ export const MOVE_PHRASES: Record<MoveRefusal, string> = {
   jira_conflict: 'Jira refused the change as the issue now stands. Reload and try again.',
   jira_unavailable: 'Jira could not be reached or did not answer. Reload to see what Jira now says.',
   too_many_requests: 'Too many changes in a short time: wait a minute and try again.',
+  move_the_slice:
+    'This story is one of the stories shown together as a slice: move the slice, and its stories move with it.',
+  confirm_group: 'This slice is several tickets in Jira, and they move together: confirm what will change.',
+  group_refused: 'Not every ticket of this slice can make this move, so none was changed.',
+  group_too_large:
+    'This slice is shown from more stories than Rangefinder changes in one go: make the change in Jira.',
+  grouping_unavailable:
+    'Which stories make up this slice could not be read from Jira just now, so nothing was changed.',
 };
 
 /** A status or transition name as Jira gave it: untrusted, one bounded line, only ever shown as text. */
@@ -191,6 +214,53 @@ export type MoveChoice = z.infer<typeof MoveChoiceSchema>;
 export const MAX_MOVE_CHOICES = 20;
 
 /**
+ * What became, or would become, of one ticket of a slice shown from several stories:
+ * - before anything is written: `will_move`, `already` (at the stage, left alone), `refused`;
+ * - after: `moved`, `partial` (its status changed and its label did not), `failed` (Jira refused
+ *   the write, so it is unchanged), `unknown` (Jira did not answer the write) and `not_attempted`.
+ */
+export const GROUP_MEMBER_OUTCOMES = [
+  'will_move',
+  'already',
+  'refused',
+  'moved',
+  'partial',
+  'failed',
+  'unknown',
+  'not_attempted',
+] as const;
+export type GroupMemberOutcome = (typeof GROUP_MEMBER_OUTCOMES)[number];
+
+const LabelChangesSchema = z.object({
+  add: z.array(z.string().max(255)).max(10),
+  remove: z.array(z.string().max(255)).max(10),
+});
+
+/** One ticket of a grouped slice, in a confirmation, a refusal or an outcome. */
+export const GroupMemberSchema = z.object({
+  key: z.string().min(1).max(100),
+  /** The platform its title names, as the config calls it. Null when that is not known. */
+  platform: z.string().max(30).nullable(),
+  /** Where it stood when it was read. Null when it could not be read, or has no stage. */
+  from: StageSchema.nullable(),
+  to: StageSchema,
+  outcome: z.enum(GROUP_MEMBER_OUTCOMES),
+  /** Why not, as one of the fixed words, where there is a why. */
+  reason: z.enum(MOVE_REFUSALS).nullable().default(null),
+  /** The fixed phrase for the reason, or what was written, in Rangefinder's own words. */
+  said: z.string().max(600).nullable().default(null),
+  url: LinkUrlSchema.nullable().default(null),
+  /** For a ticket whose workflow offers several ways: the ways. */
+  choices: z.array(MoveChoiceSchema).max(MAX_MOVE_CHOICES).default([]),
+  /** Exactly the labels the move adds to and takes off this ticket. */
+  labels: LabelChangesSchema.nullable().default(null),
+});
+export type GroupMember = z.infer<typeof GroupMemberSchema>;
+
+/** What stands for exactly one list of changes a person was shown: sent back to say "these, and no others". */
+export const GroupPlanSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
+/**
  * A move that Jira accepted. `now` is the issue read again; null when the change was made and the
  * issue could not then be read back, which is never a refusal: `written` says what was written.
  */
@@ -198,6 +268,8 @@ export const MoveResponseSchema = z.object({
   now: IssueNowSchema.nullable(),
   /** What was written in Jira, in a sentence of Rangefinder's own. */
   written: z.string().max(400).default(''),
+  /** For a slice shown from several stories: every ticket, and what became of it. */
+  members: z.array(GroupMemberSchema).max(GROUP_MOVE_CAP).default([]),
 });
 export type MoveResponse = z.infer<typeof MoveResponseSchema>;
 
@@ -212,13 +284,15 @@ export const MoveRefusedResponseSchema = z.object({
   /** A few safe words on why, such as "Jira answered 403": never Jira's own text. */
   cause: z.string().max(200).nullable().default(null),
   /** For `confirm_labels`: exactly the labels the move would add and take off. */
-  labels: z
-    .object({
-      add: z.array(z.string().max(255)).max(10),
-      remove: z.array(z.string().max(255)).max(10),
-    })
-    .nullable()
-    .default(null),
+  labels: LabelChangesSchema.nullable().default(null),
+  /**
+   * For a slice shown from several stories: every ticket with what would become, or became, of
+   * it. With `confirm_group` it is the list to confirm; with `group_refused`, why nothing was
+   * changed; with `move_partial`, which were moved, which was not and which were not attempted.
+   */
+  members: z.array(GroupMemberSchema).max(GROUP_MOVE_CAP).default([]),
+  /** For `confirm_group`: what to send back with the member keys to say that this list was confirmed. */
+  plan: GroupPlanSchema.nullable().default(null),
   /**
    * True when something was, or may have been, written in Jira before this was said: the page
    * then reads the board again. False for a refusal made before any write.

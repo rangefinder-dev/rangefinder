@@ -122,10 +122,15 @@ export function makeTracker(
       return {
         tracker: reader,
         trackerWriter: tracker.writes.enabled ? new JiraTrackerWriter(tracker, credentials) : null,
-        // Given the reader's word on rank, and the site's own names and ids as the reader reads
-        // them, and nothing else: no credential is passed to it.
+        // Given the reader's word on rank, the site's own names and ids as the reader reads
+        // them, and which stories a slice is shown from, and nothing else: no credential is
+        // passed to it.
         trackerMoves: moves
-          ? new JiraMoves(tracker, { rank: () => reader.rankSource(), names: () => reader.names() })
+          ? new JiraMoves(tracker, {
+              rank: () => reader.rankSource(),
+              names: () => reader.names(),
+              groupings: (keys) => reader.storyGroupings(keys),
+            })
           : null,
         configuredAccount: moves && own ? apiTokenCredential(credentials.email, credentials.token) : null,
       };

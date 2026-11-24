@@ -28,3 +28,19 @@ export function listed(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? '';
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
+
+/**
+ * What the tracker's grouping says of one story's key at one moment, for a move:
+ * - `single`: a slice of one story, moved as any story is;
+ * - `group`: the key is the one a slice of several stories is shown under, with every story of
+ *   it that was read, lowest issue number first;
+ * - `member`: one of the stories of a slice shown under another key;
+ * - `unknown`: the reading of the stories does not hold it (out of scope, ignored, or no story);
+ * - `unavailable`: the stories could not be read, or not all of them, so nothing can be said.
+ */
+export type StoryGrouping =
+  | { kind: 'single' }
+  | { kind: 'group'; slice: string; members: Array<{ key: string; platform: string }> }
+  | { kind: 'member'; slice: string }
+  | { kind: 'unknown' }
+  | { kind: 'unavailable'; why: string };

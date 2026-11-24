@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_PRIORITY_NAME } from './defect.js';
+import { GROUP_MOVE_CAP } from './moves.js';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema } from './plan.js';
 import { RankSchema } from './rank.js';
 import { FeatureSchema, LinkUrlSchema, SliceSchema, TaskSchema } from './slice.js';
@@ -257,6 +258,12 @@ export const BoardCardSchema = z.object({
   /** How many more tasks the slice has than are listed. Progress counts them all. */
   tasksMore: z.number().int().min(0),
   ...movable(),
+  /**
+   * Said only for a slice shown from several stories that the server would move: the keys of
+   * those stories, which move together. A page uses it to say what a move would do to a limit
+   * that counts tasks; it is never sent back as what to move.
+   */
+  stories: z.array(z.string().min(1).max(100)).max(GROUP_MOVE_CAP).optional(),
 });
 export type BoardCard = z.infer<typeof BoardCardSchema>;
 
