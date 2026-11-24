@@ -36,6 +36,16 @@ function api(...answers: Answer[]) {
   return { sent, fetch: fetch_ };
 }
 
+const messagesOf = <T>(sent: Sent | undefined): T[] => (sent?.body.messages ?? []) as T[];
+/** Counts up from 1, one more each time it is asked. */
+function counter(step = 1) {
+  let n = 0;
+  return () => {
+    n += step;
+    return n;
+  };
+}
+
 const TOOLS: LoopTool[] = [
   {
     name: 'read_file',
@@ -124,7 +134,7 @@ test('anthropic: tools are offered, a tool call is run, its result goes back fen
   const [first, second] = server.sent;
   expect(first?.url).toBe('https://api.model.example/v1/messages');
   expect(first?.init.redirect).toBe('error');
-  expect((first?.init.headers as Record<string, string>)['x-api-key']).toBe(KEY);
+  expect(((first?.init.headers ?? {}) as Record<string, string>)['x-api-key']).toBe(KEY);
   expect(first?.body.tools).toEqual([
     { name: 'read_file', description: 'Reads a file.', input_schema: TOOLS[0]?.parameters },
     { name: 'search', description: 'Searches.', input_schema: TOOLS[1]?.parameters },
@@ -165,8 +175,8 @@ test('openai-compatible: the same loop in the chat-completions shape', async () 
   expect(req.ran).toEqual([{ name: 'search', args: { pattern: 'x' } }]);
   const [first, second] = server.sent;
   expect(first?.url).toBe('https://api.model.example/v1/chat/completions');
-  expect((first?.init.headers as Record<string, string>).Authorization).toBe(`Bearer ${KEY}`);
-  expect((first?.body.tools as unknown[])[0]).toEqual({
+  expect(((first?.init.headers ?? {}) as Record<string, string>).Authorization).toBe(`Bearer ${KEY}`);
+  expect(((first?.body.tools ?? []) as unknown[])[0]).toEqual({
     type: 'function',
     function: { name: 'read_file', description: 'Reads a file.', parameters: TOOLS[0]?.parameters },
   });
@@ -203,11 +213,8 @@ test('a tool that does not exist, and arguments that will not do, are answered w
   expect((await exploreWithTools(req)).text).toBe('PLAN');
   expect(req.ran).toEqual([{ name: 'read_file', args: { path: 'ok.ts' } }]);
   const back =
-    (
-      server.sent[1]?.body.messages as {
-        content: { tool_use_id: string; content: string; is_error?: boolean }[];
-      }[]
-    )[2]?.content ?? [];
+    messagesOf<{ content: { tool_use_id: string; content: string; is_error?: boolean }[] }>(server.sent[1])[2]
+      ?.content ?? [];
   expect(back.map((one) => [one.tool_use_id, one.is_error === true])).toEqual([
     ['t1', true],
     ['t2', true],
@@ -233,9 +240,7 @@ test('a tool that does not exist, and arguments that will not do, are answered w
   const chatReq = request(chat, { provider: 'openai-compatible', baseUrl: 'https://api.model.example/v1' });
   expect((await exploreWithTools(chatReq)).text).toBe('PLAN');
   expect(chatReq.ran).toEqual([]);
-  const tools = (chat.sent[1]?.body.messages as { role: string; content: string }[]).filter(
-    (m) => m.role === 'tool',
-  );
+  const tools = messagesOf<{ role: string; content: string }>(chat.sent[1]).filter((m) => m.role === 'tool');
   expect(tools.map((m) => m.content.slice(0, 30))).toEqual([
     'Error: The arguments were not ',
     'Error: There is no such tool. ',
@@ -263,8 +268,8 @@ test('a tool that refuses, or throws, is an error result in words the tool or th
 });
 
 test('a model that never stops asking is stopped at the turn limit', async () => {
-  let n = 0;
-  const server = api(() => json(use({ id: `t${(n += 1)}`, name: 'read_file', input: {} })));
+  const next = counter();
+  const server = api(() => json(use({ id: `t${next()}`, name: 'read_file', input: {} })));
   const req = request(server, { limits: { maxTurns: 5 } });
   expect((await failure(exploreWithTools(req))).code).toBe('limits');
   expect(server.sent).toHaveLength(5);
@@ -298,8 +303,8 @@ test('at most so many calls are carried out from one answer', async () => {
 });
 
 test('no more is sent to the model than the limit on bytes sent', async () => {
-  let n = 0;
-  const server = api(() => json(use({ id: `t${(n += 1)}`, name: 'read_file', input: {} })));
+  const next = counter();
+  const server = api(() => json(use({ id: `t${next()}`, name: 'read_file', input: {} })));
   const req = request(server, {
     limits: { maxInputBytes: 30_000 },
     callTool: async () => ({ ok: true, text: 'z'.repeat(5000) }),
@@ -334,9 +339,8 @@ test('the whole loop has one time limit, and a request in flight is stopped at i
   expect(Date.now() - started).toBeLessThan(3000);
 
   // Between requests too: the clock has run out by the second turn.
-  let clock = 0;
   const server = api(json(use({ id: 't1', name: 'read_file', input: {} })));
-  const req = request(server, { limits: { timeoutMs: 1000 }, now: () => (clock += 600) });
+  const req = request(server, { limits: { timeoutMs: 1000 }, now: counter(600) });
   expect((await failure(exploreWithTools(req))).code).toBe('timeout');
   expect(server.sent).toHaveLength(1);
 });

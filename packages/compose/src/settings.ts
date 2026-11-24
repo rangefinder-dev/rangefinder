@@ -1,6 +1,14 @@
 import type { Actor, SettingSchemas, StoredOverride, StoreProblem } from '@rangefinder-dev/store';
 import { z } from 'zod';
-import { type RangefinderConfig, RangefinderConfigSchema } from './config.js';
+import {
+  type RangefinderConfig,
+  RangefinderConfigSchema,
+  ServerDraftModelSchema,
+  ServerDraftReposSchema,
+  type SettingProblem,
+  serverDraftModelProblems,
+  serverDraftReposProblems,
+} from './config.js';
 
 /**
  * The settings that may be changed from the app, and nothing else may be. Each is one entry here:
@@ -22,6 +30,14 @@ export interface SettingDefinition {
   read(config: RangefinderConfig): { value: unknown } | { whyNot: string };
   /** A copy of `config` with the value in place. Only called with a value the schema passed, where the setting applies. */
   write(config: RangefinderConfig, value: unknown): RangefinderConfig;
+  /**
+   * What the file's own bounds have against a value the schema passed: a host the file does not
+   * allow, say. Asked when a value is saved and again whenever it is read, so a row put in the
+   * store by hand gains nothing. Left out for a setting the file sets no bounds on.
+   */
+  check?(file: RangefinderConfig, value: unknown): SettingProblem[];
+  /** The form that suits it, for a setting whose shape alone does not say. */
+  hint?: SettingHint;
 }
 
 function define<S extends z.ZodType>(entry: {
@@ -29,10 +45,19 @@ function define<S extends z.ZodType>(entry: {
   label: string;
   description: string;
   schema: S;
-  read(config: RangefinderConfig): { value: z.output<S> } | { whyNot: string };
+  read(config: RangefinderConfig): { value: z.output<S> | null } | { whyNot: string };
   write(config: RangefinderConfig, value: z.output<S>): RangefinderConfig;
+  check?(file: RangefinderConfig, value: z.output<S>): SettingProblem[];
+  hint?: SettingHint;
 }): SettingDefinition {
-  return { ...entry, write: (config, value) => entry.write(config, value as z.output<S>) };
+  const { check } = entry;
+  return {
+    ...entry,
+    write: (config, value) => entry.write(config, value as z.output<S>),
+    ...(check
+      ? { check: (file: RangefinderConfig, value: unknown) => check(file, value as z.output<S>) }
+      : {}),
+  };
 }
 
 // The schemas are the config file's own, taken from where it defines them, so that the app and
@@ -52,6 +77,17 @@ const wholeLimits = z.strictObject(
 ) as unknown as z.ZodType<RangefinderConfig['board']['limits']>;
 
 const NOT_JIRA = 'It is a setting of the Jira tracker, and the tracker here is not Jira.';
+const NO_SERVER_DRAFT =
+  'Drafting plans on the server is not set up here: plan.serverDraft is not in the config file.';
+/** The name of a secret in the vault, or null for none. */
+const SecretNameSetting = z
+  .string()
+  .max(100)
+  .regex(
+    /^[A-Z][A-Z0-9_]{0,99}$/,
+    'must be the name of a secret in the vault (UPPER_SNAKE), not the secret itself',
+  )
+  .nullable();
 
 export const SETTINGS: readonly SettingDefinition[] = [
   define({
@@ -112,6 +148,55 @@ export const SETTINGS: readonly SettingDefinition[] = [
     write: (config, stageLabels) =>
       config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, stageLabels } } : config,
   }),
+  // Drafting on the server. What these may point at is bounded by the file (plan.serverDraft's
+  // allowed hosts and allowed repos), and each value is checked against those bounds when it is
+  // saved, when it is read and when it is used.
+  define({
+    key: 'plan.serverDraft.model',
+    label: 'Model that drafts plans',
+    description:
+      'Which model API drafts plans on the server; its host must be one the config file allows, and its key is a secret in the vault.',
+    schema: ServerDraftModelSchema,
+    hint: { kind: 'model' },
+    read: (config) =>
+      config.plan.serverDraft ? { value: config.plan.serverDraft.model } : { whyNot: NO_SERVER_DRAFT },
+    write: (config, model) =>
+      config.plan.serverDraft
+        ? { ...config, plan: { ...config.plan, serverDraft: { ...config.plan.serverDraft, model } } }
+        : config,
+    check: (file, model) =>
+      file.plan.serverDraft ? serverDraftModelProblems(file.plan.serverDraft, model) : [],
+  }),
+  define({
+    key: 'plan.serverDraft.repos',
+    label: 'Repos listed by hand',
+    description:
+      'Repos to clone for a task repo name that is not owner/repo, or at another branch; each must be one the config file allows.',
+    schema: ServerDraftReposSchema,
+    hint: { kind: 'repos' },
+    read: (config) =>
+      config.plan.serverDraft ? { value: config.plan.serverDraft.repos } : { whyNot: NO_SERVER_DRAFT },
+    write: (config, repos) =>
+      config.plan.serverDraft
+        ? { ...config, plan: { ...config.plan, serverDraft: { ...config.plan.serverDraft, repos } } }
+        : config,
+    check: (file, repos) =>
+      file.plan.serverDraft ? serverDraftReposProblems(file.plan.serverDraft, repos) : [],
+  }),
+  define({
+    key: 'plan.serverDraft.gitSecret',
+    label: 'Secret that holds the token for cloning',
+    description:
+      'The name of the vault secret whose token repos are cloned with; empty means no token is sent, which only public repos allow.',
+    schema: SecretNameSetting,
+    hint: { kind: 'secret-name' },
+    read: (config) =>
+      config.plan.serverDraft ? { value: config.plan.serverDraft.gitSecret } : { whyNot: NO_SERVER_DRAFT },
+    write: (config, gitSecret) =>
+      config.plan.serverDraft
+        ? { ...config, plan: { ...config.plan, serverDraft: { ...config.plan.serverDraft, gitSecret } } }
+        : config,
+  }),
 ];
 
 const BY_KEY: ReadonlyMap<string, SettingDefinition> = new Map(
@@ -134,6 +219,12 @@ export type SettingHint =
   | { kind: 'text-list'; maxItems: number; maxLength: number }
   | { kind: 'number-map'; keys: string[]; min: number; max: number; nullable: boolean }
   | { kind: 'text-map'; keys: string[] }
+  /** The model that drafts plans: a provider, an address, a model id and the name of a secret. */
+  | { kind: 'model' }
+  /** Rows of a repo's name, its address and a branch. */
+  | { kind: 'repos' }
+  /** The name of one secret in the vault, or none. */
+  | { kind: 'secret-name' }
   | { kind: 'json' };
 
 type Json = Record<string, unknown>;
@@ -238,7 +329,7 @@ export function effectiveConfig(
       key: setting.key,
       label: setting.label,
       description: setting.description,
-      hint: hintOf(setting.schema),
+      hint: setting.hint ?? hintOf(setting.schema),
     };
     const fromFile = setting.read(file);
     const override = byKey.get(setting.key);
@@ -262,6 +353,12 @@ export function effectiveConfig(
     const parsed = setting.schema.safeParse(override.value);
     if (!parsed.success) {
       problems.push({ key: setting.key, message: 'no longer fits the setting' });
+      return { ...file_, value: fromFile.value, source: 'file', by: null, at: null };
+    }
+    // And against the file's own bounds, which a value in the store cannot move: one that points
+    // somewhere the file does not allow is left out, however it came to be there.
+    if (setting.check && setting.check(file, parsed.data).length > 0) {
+      problems.push({ key: setting.key, message: 'points somewhere the config file does not allow' });
       return { ...file_, value: fromFile.value, source: 'file', by: null, at: null };
     }
     config = setting.write(config, parsed.data);

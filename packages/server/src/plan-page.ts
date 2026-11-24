@@ -5,6 +5,7 @@ import {
   MAX_PLAN_TEXT_CHARS,
   type Plan,
   type PlanCheckResponse,
+  type PlanDraftAvailability,
   type PlanPageResponse,
   planHash,
   type Slice,
@@ -22,6 +23,19 @@ import {
 import { z } from 'zod';
 import { recordGate } from './gate-log.js';
 import { draftAvailability } from './plan-draft.js';
+
+/**
+ * Drafting on the server, where the config sets it up: what a plan's page asks to learn whether a
+ * draft can be made. Left out everywhere else, and then drafting is as `plan.draft` has it.
+ */
+export interface PageDrafting {
+  availability(deps: Deps, slice: Pick<Slice, 'key'>, user: User | null): Promise<PlanDraftAvailability>;
+}
+export interface PageOptions {
+  drafting?: PageDrafting | null | undefined;
+  /** Who is looking, when known: what cannot be done is said in words that suit them. */
+  user?: User | null | undefined;
+}
 
 /** The notes Rangefinder keeps on a slice's ticket for its plan. One of each, replaced in place. */
 export const PLAN_MARKER = 'plan';
@@ -47,7 +61,17 @@ type Code =
   | 'draft_cancelled'
   | 'draft_running'
   | 'draft_busy'
-  | 'draft_failed';
+  | 'draft_failed'
+  | 'draft_person_running'
+  | 'server_draft_model_not_set'
+  | 'server_draft_secret_missing'
+  | 'server_draft_host_not_allowed'
+  | 'server_draft_repo_not_allowed'
+  | 'server_draft_no_repos'
+  | 'server_draft_clone_failed'
+  | 'server_draft_repo_too_big'
+  | 'server_draft_model_failed'
+  | 'server_draft_limits_reached';
 
 /** Why a request about a plan could not be carried out. `code` is what the API answers with. */
 export class PlanRequestError extends Error {
@@ -86,9 +110,14 @@ export async function storedPlan(
   return { plan: read.plan, by: note.by };
 }
 
-async function pageOf(deps: Deps, slice: Slice): Promise<PlanPageResponse> {
+async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Promise<PlanPageResponse> {
   const canWrite = deps.trackerWriter !== null;
-  const [stored, draft] = await Promise.all([storedPlan(deps, slice), draftAvailability(deps, slice)]);
+  const [stored, draft] = await Promise.all([
+    storedPlan(deps, slice),
+    options.drafting
+      ? options.drafting.availability(deps, slice, options.user ?? null)
+      : draftAvailability(deps, slice),
+  ]);
   if (!stored) return { canWrite, notices: [], draft, plan: null };
   const hash = planHash(stored.plan);
   // Worked out now, not when the plan was written: the slice's examples may have changed since.
@@ -113,8 +142,12 @@ async function pageOf(deps: Deps, slice: Slice): Promise<PlanPageResponse> {
 }
 
 /** The plan on a slice and what the rules say of it now. Reads only. */
-export async function readPlanPage(deps: Deps, sliceKey: string): Promise<PlanPageResponse> {
-  return pageOf(deps, await sliceOrFail(deps, sliceKey));
+export async function readPlanPage(
+  deps: Deps,
+  sliceKey: string,
+  options: PageOptions = {},
+): Promise<PlanPageResponse> {
+  return pageOf(deps, await sliceOrFail(deps, sliceKey), options);
 }
 
 /** The plan in a text, for this slice, or the refusal that says why it is not one. */
@@ -165,6 +198,7 @@ export async function submitPlan(
   sliceKey: string,
   text: string,
   actor: User,
+  options: PageOptions = {},
 ): Promise<PlanPageResponse> {
   const slice = await sliceOrFail(deps, sliceKey);
   writerOrFail(deps);
@@ -176,7 +210,7 @@ export async function submitPlan(
     `Plan ${planHash(read.plan).slice(0, 12)} submitted (${plural(read.plan.tasks.length)})`,
     actor,
   );
-  return { ...(await pageOf(deps, slice)), notices: leftOut(read.ignored) };
+  return { ...(await pageOf(deps, slice, { ...options, user: actor })), notices: leftOut(read.ignored) };
 }
 
 /**
@@ -343,6 +377,7 @@ export async function approveStoredPlan(
   sliceKey: string,
   hash: string,
   actor: User,
+  options: PageOptions = {},
 ): Promise<PlanPageResponse> {
   const slice = await sliceOrFail(deps, sliceKey);
   writerOrFail(deps);
@@ -358,5 +393,5 @@ export async function approveStoredPlan(
       'The tasks were created, but the approval could not be recorded on the ticket. Approve again.',
     );
   }
-  return { ...(await pageOf(deps, slice)), notices: approvalNotices(result) };
+  return { ...(await pageOf(deps, slice, { ...options, user: actor })), notices: approvalNotices(result) };
 }

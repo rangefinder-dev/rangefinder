@@ -306,7 +306,11 @@ export class Checkouts {
   async ensure(
     spec: CheckoutSpec,
     token: string | undefined,
-    options: { signal?: AbortSignal | undefined } = {},
+    options: {
+      signal?: AbortSignal | undefined;
+      /** Fetch again even when the clone is not old yet: for a test of whether the repo can be reached. */
+      refresh?: boolean;
+    } = {},
   ): Promise<CheckoutLease> {
     // Here as well as wherever the caller looked: nothing is cloned that the patterns do not allow.
     if (!this.#permitted(spec)) throw new CheckoutError('not_allowed');
@@ -324,10 +328,8 @@ export class Checkouts {
       else this.#inUse.set(key, left);
     };
     const before = this.#queue.get(key) ?? Promise.resolve();
-    const work = before.then(
-      () => this.#ensure(key, spec, secret, options.signal),
-      () => this.#ensure(key, spec, secret, options.signal),
-    );
+    const run = () => this.#ensure(key, spec, secret, options.signal, options.refresh === true);
+    const work = before.then(run, run);
     this.#queue.set(
       key,
       work.catch(() => undefined),
@@ -346,6 +348,7 @@ export class Checkouts {
     spec: CheckoutSpec,
     token: string | undefined,
     signal: AbortSignal | undefined,
+    refresh: boolean,
   ): Promise<Omit<CheckoutLease, 'release'>> {
     if (signal?.aborted) throw new CheckoutError('cancelled');
     await this.#ready();
@@ -356,7 +359,7 @@ export class Checkouts {
     const meta = await this.#meta(key);
     const now = this.#now();
     if (meta !== null) {
-      if (now - meta.fetchedAt < (this.#options.refreshAfterMs ?? DEFAULT_REFRESH_AFTER_MS)) {
+      if (!refresh && now - meta.fetchedAt < (this.#options.refreshAfterMs ?? DEFAULT_REFRESH_AFTER_MS)) {
         await this.#writeMeta(key, { ...meta, usedAt: now }).catch(() => undefined);
         return { dir: tree, fetchedAt: meta.fetchedAt, how: 'fresh' };
       }

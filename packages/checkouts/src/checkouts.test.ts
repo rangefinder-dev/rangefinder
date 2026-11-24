@@ -87,7 +87,13 @@ function checkouts(root: string, over: Partial<CheckoutsOptions> = {}) {
     now: () => now,
     ...over,
   });
-  return { made, dir, tick: (ms: number) => (now += ms) };
+  return {
+    made,
+    dir,
+    tick: (ms: number) => {
+      now += ms;
+    },
+  };
 }
 const acme = (repo: string, ref?: string) => ({
   id: { host: HOST, owner: 'acme', repo },

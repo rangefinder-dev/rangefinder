@@ -68,6 +68,7 @@ test('a slice with no plan says so, and whether one can be kept here', async () 
       allCheckouts: false,
       reason: expect.stringContaining('plan.draft'),
       readOnlyBy: null,
+      server: null,
     },
   });
   const off = setup({ writes: false });

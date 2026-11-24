@@ -2,7 +2,7 @@ import type { StoredOverride } from '@rangefinder-dev/store';
 import { expect, test } from 'vitest';
 import { z } from 'zod';
 import { isAdmin } from './admins.js';
-import { type RangefinderConfig, RangefinderConfigSchema } from './config.js';
+import { PlanServerDraftConfigSchema, type RangefinderConfig, RangefinderConfigSchema } from './config.js';
 import {
   effectiveConfig,
   hintOf,
@@ -58,6 +58,9 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'board.limits',
     'board.releasedWithinDays',
     'board.upstreamLimit',
+    'plan.serverDraft.gitSecret',
+    'plan.serverDraft.model',
+    'plan.serverDraft.repos',
     'tracker.defects.urgentPriorities',
     'tracker.stageLabels',
   ]);
@@ -68,7 +71,7 @@ test('every entry has a label, a one-line description, a schema and a form hint 
     expect(setting.label.length).toBeGreaterThan(2);
     expect(setting.description).not.toMatch(/\n/);
     expect(setting.description.length).toBeGreaterThan(10);
-    expect(hintOf(setting.schema).kind).not.toBe('json');
+    expect((setting.hint ?? hintOf(setting.schema)).kind).not.toBe('json');
     expect(settingSchemas().get(setting.key)).toBe(setting.schema);
   }
 });
@@ -80,8 +83,27 @@ test('every entry reads from a config what it writes to it', () => {
     'board.upstreamLimit': 7,
     'tracker.defects.urgentPriorities': ['Blocker'],
     'tracker.stageLabels': { committed: 'rf-committed' },
+    'plan.serverDraft.model': {
+      provider: 'anthropic',
+      baseUrl: 'https://api.model.example',
+      model: 'some-model',
+      keySecret: 'MODEL_KEY',
+    },
+    'plan.serverDraft.repos': { legacy: { url: 'https://git.example.com/acme/legacy' } },
+    'plan.serverDraft.gitSecret': 'GIT_TOKEN',
   };
-  const config = jira({ defects: {} });
+  const config = {
+    ...jira({ defects: {} }),
+    store: { path: '/data/store.db', keyEnv: 'STORE_KEY' },
+    plan: {
+      serverDraft: PlanServerDraftConfigSchema.parse({
+        dir: '/clones',
+        allowedModelHosts: ['api.model.example'],
+        allowedGitHosts: ['git.example.com'],
+        allowedRepos: ['acme/*'],
+      }),
+    },
+  };
   for (const setting of SETTINGS) {
     expect(Object.keys(samples)).toContain(setting.key);
     const value = setting.schema.parse(samples[setting.key]);

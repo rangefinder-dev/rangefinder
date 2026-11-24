@@ -319,7 +319,11 @@ test('everything returned is bounded: entries, matches, lines, line length, one 
   });
   expect(visited).toContain('more files than one search looks through');
   let clock = 0;
-  const timed = await reader({ maxSearchMs: 10 }, () => (clock += 6)).call('search', {
+  const tick = () => {
+    clock += 6;
+    return clock;
+  };
+  const timed = await reader({ maxSearchMs: 10 }, tick).call('search', {
     repo: 'acme/claims',
     pattern: 'zzz',
     dir: 'many',

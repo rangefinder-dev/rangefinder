@@ -20,6 +20,10 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
     nullable: z.boolean(),
   }),
   z.object({ kind: z.literal('text-map'), keys: z.array(z.string()) }),
+  // The three settings of drafting on the server, each with a form of its own.
+  z.object({ kind: z.literal('model') }),
+  z.object({ kind: z.literal('repos') }),
+  z.object({ kind: z.literal('secret-name') }),
   z.object({ kind: z.literal('json') }),
 ]);
 export type SettingHint = z.infer<typeof SettingHintSchema>;
@@ -45,6 +49,15 @@ export const SettingsResponseSchema = z.object({
   store: z.object({ configured: z.boolean(), problem: z.string().nullable() }),
   settings: z.array(SettingSchema),
   problems: z.array(z.object({ key: z.string(), message: z.string() })),
+  /** What the config file lets drafting on the server reach. Null when it is not set up; absent from an older server. */
+  serverDraft: z
+    .object({
+      allowedModelHosts: z.array(z.string()),
+      allowedGitHosts: z.array(z.string()),
+      allowedRepos: z.array(z.string()),
+    })
+    .nullable()
+    .default(null),
 });
 export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
 
@@ -74,3 +87,13 @@ export const SettingsErrorSchema = z.object({
   error: z.string(),
   issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
 });
+
+/** What a test of the saved model said: fixed words from the server. */
+export const ModelTestResponseSchema = z.object({ ok: z.boolean(), message: z.string() });
+export type ModelTestResponse = z.infer<typeof ModelTestResponseSchema>;
+
+/** What a test of the repos listed by hand said of each. */
+export const ReposTestResponseSchema = z.object({
+  repos: z.array(z.object({ name: z.string(), ok: z.boolean(), message: z.string() })),
+});
+export type ReposTestResponse = z.infer<typeof ReposTestResponseSchema>;

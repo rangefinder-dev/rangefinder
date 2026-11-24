@@ -36,6 +36,16 @@ export interface SettingsResponse {
   settings: EffectiveSetting[];
   /** Stored values that were left out because they no longer fit. */
   problems: StoreProblem[];
+  /**
+   * What the config file allows drafting on the server to reach: the app chooses among these and
+   * cannot add to them. Null when the file does not set drafting on the server up.
+   */
+  serverDraft: {
+    allowedModelHosts: string[];
+    allowedGitHosts: string[];
+    /** Empty means no repo can be cloned. */
+    allowedRepos: string[];
+  } | null;
 }
 
 export interface SecretsResponse {
@@ -111,6 +121,13 @@ export function readSettings(live: Live, user: User): SettingsResponse {
     store: { configured: live.store !== null, problem: live.storeProblem() },
     settings,
     problems,
+    serverDraft: live.file.plan.serverDraft
+      ? {
+          allowedModelHosts: [...live.file.plan.serverDraft.allowedModelHosts],
+          allowedGitHosts: [...live.file.plan.serverDraft.allowedGitHosts],
+          allowedRepos: [...live.file.plan.serverDraft.allowedRepos],
+        }
+      : null,
   };
 }
 
@@ -123,6 +140,13 @@ export function putSetting(live: Live, user: User, key: string, body: unknown): 
   // Whether defects are read, or which tracker is in use, is the file's to say: the app cannot
   // switch a setting on by giving it a value.
   if ('whyNot' in setting.read(live.file)) throw new SettingsRequestError(409, 'setting_not_applicable');
+  // What the file bounds (which hosts, which repos) is asked here, before anything is kept: a
+  // value the schema passes may still point somewhere the file does not allow.
+  if (setting.check) {
+    const fits = setting.schema.safeParse(sent.data.value);
+    const against = fits.success ? setting.check(live.file, fits.data) : [];
+    if (against.length > 0) throw new SettingsRequestError(400, 'invalid_setting', against);
+  }
   guarded(() => {
     try {
       store.settings.set(setting.key, sent.data.value, actor(user));
