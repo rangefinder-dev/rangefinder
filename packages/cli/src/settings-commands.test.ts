@@ -304,3 +304,65 @@ test("check reads the tracker with the settings in use, not the file's alone", a
   expect(text).toMatch(/Tracker: ok/);
   expect(settingsBlock(text)).toMatch(/board\.releasedWithinDays: changed by Ada Admin/);
 });
+
+// --- check: drafting on the server ---
+
+const serverDraft = (dir: string, over: Record<string, unknown> = {}) => ({
+  modules: { plan: true, review: false, boardSummary: true },
+  plan: {
+    serverDraft: {
+      dir: join(dir, '..', 'clones-of-check-test'),
+      allowedModelHosts: ['api.model.example'],
+      allowedGitHosts: ['git.example.com'],
+      allowedRepos: ['acme/*'],
+      ...over,
+    },
+  },
+});
+
+test('check says how drafting on the server stands, and never a secret', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-cli-sd-'));
+  const s = setup(serverDraft(dir));
+  const store = s.open();
+  store.vault.set('MODEL_KEY', MARKER, ada);
+  store.settings.set(
+    'plan.serverDraft.model',
+    {
+      provider: 'anthropic',
+      baseUrl: 'https://api.model.example',
+      model: 'drafter-1',
+      keySecret: 'MODEL_KEY',
+    },
+    ada,
+  );
+  store.settings.set('plan.serverDraft.gitSecret', 'GIT_TOKEN', ada);
+  store.close();
+  const t = io({ ...s.env, PATH: process.env.PATH });
+  await run(['check'], t.value);
+  const all = t.all();
+  expect(all).toContain('Drafting plans on the server is set up (plan.serverDraft)');
+  expect(all).toContain('A model API may be at: api.model.example');
+  expect(all).toContain('acme/*');
+  expect(all).toContain('lets any signed-in person have the server clone any repo of that owner');
+  expect(all).toContain('The model is drafter-1 (anthropic); its key is the secret MODEL_KEY.');
+  expect(all).toContain('The secret GIT_TOKEN, named as the token for cloning, is not in the vault.');
+  expect(all).toContain('is done on the server (plan.serverDraft)');
+  expect(all).not.toContain(MARKER);
+});
+
+test('check says that nothing can be cloned when no repos are allowed, and when git is missing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-cli-sd-'));
+  const s = setup(serverDraft(dir, { allowedRepos: [] }));
+  const t = io({ ...s.env, PATH: dir });
+  await run(['check'], t.value);
+  expect(t.all()).toContain('no repo can be cloned: plan.serverDraft.allowedRepos is empty or left out');
+  expect(t.all()).toContain('git is not on the PATH');
+  expect(t.all()).toContain('No model is chosen yet');
+});
+
+test('check says nothing of drafting on the server where it is not set up', async () => {
+  const s = setup();
+  const t = io(s.env);
+  await run(['check'], t.value);
+  expect(t.all()).not.toContain('plan.serverDraft');
+});

@@ -1,5 +1,7 @@
-import { statSync } from 'node:fs';
+import { accessSync, constants, statSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import {
+  type Effective,
   effectiveConfig,
   type RangefinderConfig,
   settingSchemas,
@@ -51,6 +53,95 @@ function adminsLine(config: RangefinderConfig): string {
     : `${listed} To be one, the proxy's assertion must say the email address is verified, with email_verified: true (identity.adminsNeedVerifiedEmail). If your identity provider does not send that claim, nobody is an admin until it is switched off.`;
 }
 
+/** Whether a program of that name is on the PATH. Looked for, never run. */
+function onPath(program: string, env: Env): boolean {
+  for (const dir of (env.PATH ?? '').split(delimiter)) {
+    if (dir === '') continue;
+    try {
+      accessSync(join(dir, program), constants.X_OK);
+      return true;
+    } catch {
+      // Not in this one.
+    }
+  }
+  return false;
+}
+
+/**
+ * How drafting plans on the server stands: what the file allows it to reach, and whether what the
+ * app chose is all there. Nothing is cloned and no model is asked; no secret's value is read.
+ */
+function describeServerDraft(
+  config: RangefinderConfig,
+  env: Env,
+  effective: Effective | null,
+  secretNames: readonly string[] | null,
+): Pick<SettingsCheck, 'lines' | 'problems'> {
+  const file = config.plan.serverDraft;
+  if (!file) return { lines: [], problems: [] };
+  const lines: string[] = [];
+  const problems: SettingsCheck['problems'] = [];
+  const megabytes = Math.round(file.maxRepoBytes / 1_000_000);
+  lines.push(
+    `Drafting plans on the server is set up (plan.serverDraft): the server keeps its own copies of repos under ${file.dir}, at most ${file.maxRepos} of them, each at most ${megabytes} MB, and sends the file contents a model asks for to the model's API.`,
+  );
+  lines.push(
+    `  A model API may be at: ${file.allowedModelHosts.join(', ')} (plan.serverDraft.allowedModelHosts).`,
+  );
+  if (file.allowedRepos.length === 0) {
+    lines.push(
+      'Warning: no repo can be cloned: plan.serverDraft.allowedRepos is empty or left out, so no plan can be drafted. Name the repos, or an owner as "owner/*".',
+    );
+  } else {
+    lines.push(
+      `  Repos that may be cloned, over https from ${file.allowedGitHosts.join(', ') || '(no host)'}: ${file.allowedRepos.join(', ')} (plan.serverDraft.allowedRepos).`,
+    );
+    if (file.allowedRepos.some((pattern) => pattern.endsWith('/*'))) {
+      lines.push(
+        '  Note: "owner/*" lets any signed-in person have the server clone any repo of that owner the token can read, by naming it in a task. The token is the real limit: use a read-only one scoped to that owner.',
+      );
+    }
+  }
+  if (!onPath('git', env)) {
+    problems.push({
+      message: 'git is not on the PATH, and drafting plans on the server clones repos with it.',
+      fix: 'Install git where Rangefinder runs. The published image has it.',
+    });
+  }
+  const settings = effective?.config.plan.serverDraft;
+  if (!settings) {
+    lines.push('  Which model and which repos are chosen is in the store, which could not be read here.');
+    return { lines, problems };
+  }
+  const inVault = (name: string) => secretNames === null || secretNames.includes(name);
+  const missing = (name: string, what: string) =>
+    problems.push({
+      message: `The secret ${name}, named as ${what}, is not in the vault.`,
+      fix: 'Open Settings in the app as an admin and add it under Secrets. No plan can be drafted until it is there.',
+    });
+  if (settings.model === null) {
+    lines.push(
+      '  No model is chosen yet (plan.serverDraft.model): an admin chooses one on the Settings page.',
+    );
+  } else {
+    lines.push(
+      `  The model is ${oneLine(settings.model.model)} (${settings.model.provider}); its key is the secret ${settings.model.keySecret}.`,
+    );
+    if (!inVault(settings.model.keySecret)) missing(settings.model.keySecret, "the model's key");
+  }
+  const count = Object.keys(settings.repos).length;
+  lines.push(
+    `  ${plural(count, 'repo is', 'repos are')} listed by hand (plan.serverDraft.repos); ${
+      settings.gitSecret === null
+        ? 'no token is sent when cloning (plan.serverDraft.gitSecret is empty), which only public repos allow.'
+        : `the token for cloning is the secret ${settings.gitSecret}.`
+    }`,
+  );
+  if (settings.gitSecret !== null && !inVault(settings.gitSecret))
+    missing(settings.gitSecret, 'the token for cloning');
+  return { lines, problems };
+}
+
 /** The store opened to read, or why not. A key that does not fit is said, and the store read without it. */
 function openToRead(
   path: string,
@@ -83,6 +174,8 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
     lines.push(adminsLine(config));
     return { configured: false, lines, problems };
   }
+  let effectiveRead: Effective | null = null;
+  let secretNames: string[] | null = null;
   const { path, keyEnv } = config.store;
   lines.push(`The store is ${path} (store.path).`);
 
@@ -124,6 +217,7 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
         });
       }
       const effective = effectiveConfig(config, store.settings.all());
+      effectiveRead = effective;
       const changed = effective.settings.filter((setting) => setting.source === 'app');
       if (changed.length === 0) {
         lines.push("No setting is changed in the app: every value is the config file's.");
@@ -141,6 +235,7 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
         });
       }
       const secrets = store.vault.list();
+      secretNames = secrets.map((secret) => secret.name);
       lines.push(
         secrets.length === 0
           ? 'No secrets are in the vault.'
@@ -158,6 +253,14 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
       store.close();
     }
   }
+  // A store not made yet holds nothing: the file's own values are what is in use.
+  if (opened.absent !== null) {
+    effectiveRead = effectiveConfig(config, { overrides: [], problems: [] });
+    secretNames = [];
+  }
+  const serverDraft = describeServerDraft(config, env, effectiveRead, secretNames);
+  lines.push(...serverDraft.lines);
+  problems.push(...serverDraft.problems);
   lines.push(adminsLine(config));
   return { configured: true, lines, problems };
 }
