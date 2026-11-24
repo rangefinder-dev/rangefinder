@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
-import { extname, isAbsolute } from 'node:path';
-import { ApiAgentConfigSchema } from '@rangefinder-dev/adapter-agent-api';
+import { homedir } from 'node:os';
+import { dirname, extname, isAbsolute, parse, resolve, sep } from 'node:path';
+import { ApiAgentConfigSchema, modelBaseUrl } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
@@ -8,6 +9,14 @@ import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
 import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
+import {
+  isHostName,
+  isRepoRef,
+  parseRepoPattern,
+  parseRepoUrl,
+  type RepoPattern,
+  repoAllowed,
+} from '@rangefinder-dev/checkouts';
 import { AuditConfigSchema, ModulesSchema, UserSchema } from '@rangefinder-dev/core';
 import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
@@ -84,6 +93,180 @@ export const PlanDraftConfigSchema = z.strictObject({
   timeoutSeconds: z.number().int().min(30).max(1800).default(300),
 });
 export type PlanDraftConfig = z.infer<typeof PlanDraftConfigSchema>;
+
+/** The name of a secret in the vault: upper case, as the vault's names are. Never the secret itself. */
+const VaultNameSchema = z
+  .string()
+  .max(100)
+  .regex(
+    /^[A-Z][A-Z0-9_]{0,99}$/,
+    'must be the name of a secret in the vault (UPPER_SNAKE), not the secret itself',
+  );
+
+/** Which model drafts plans on the server. The key is named, never held. */
+export const ServerDraftModelSchema = z.strictObject({
+  provider: z.enum(['anthropic', 'openai-compatible']),
+  /** Where the API is, before the request's own path. Its host must be one of allowedModelHosts. */
+  baseUrl: z.string().min(1).max(300),
+  model: z.string().regex(/^[^\p{Cc}]{1,200}$/u, 'must be a model id: one line of at most 200 characters'),
+  /** The NAME of the vault secret that holds the API key. */
+  keySecret: VaultNameSchema,
+});
+export type ServerDraftModel = z.infer<typeof ServerDraftModelSchema>;
+
+const RESERVED_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
+/** Repos listed by hand: for a task repo name that is not owner/repo, or for a ref other than the default. */
+export const ServerDraftReposSchema = z
+  .record(
+    z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u, 'must be a repo name on one line')
+      .refine((name) => !RESERVED_NAMES.has(name), 'cannot be used as a repo name'),
+    z.strictObject({
+      /** https://<host>/<owner>/<repo>, and nothing else. It must match plan.serverDraft.allowedRepos. */
+      url: z.string().min(1).max(400),
+      /** A branch or a tag. Left out, the default branch. */
+      ref: z.string().min(1).max(200).optional(),
+    }),
+  )
+  .refine((repos) => Object.keys(repos).length <= 50, 'holds at most 50 repos');
+export type ServerDraftRepos = z.infer<typeof ServerDraftReposSchema>;
+
+const HostListSchema = (max: number) =>
+  z
+    .array(
+      z
+        .string()
+        .max(253)
+        .refine(
+          isHostName,
+          'must be a host name in lower case, such as api.example.com: no scheme, no port, no path',
+        ),
+    )
+    .max(max)
+    .refine((hosts) => new Set(hosts).size === hosts.length, 'names a host twice');
+
+/**
+ * Drafting a plan on a shared server: the server keeps its own clones of the repos and asks a model
+ * over its API, giving it three read-only tools of Rangefinder's own. What decides where anything
+ * may be sent or fetched from is here, in the file: the app can only choose among these.
+ */
+export const PlanServerDraftConfigSchema = z.strictObject({
+  /** Where the clones live. Absolute; not the root, not the home directory, apart from the store. */
+  dir: z
+    .string()
+    .min(2)
+    .max(1000)
+    .refine(
+      (path) => isAbsolute(path) && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(path),
+      'must be an absolute path to a directory for clones',
+    ),
+  /** The hosts a model API may be at. The app chooses a model among these and nowhere else. */
+  allowedModelHosts: HostListSchema(20).refine((hosts) => hosts.length >= 1, 'needs at least one host'),
+  /** The hosts repos may be cloned from, over https. */
+  allowedGitHosts: HostListSchema(20),
+  /**
+   * The repos that may be cloned: "owner/repo" or "owner/*", optionally with a host in front.
+   * Left out or empty, nothing can be cloned.
+   */
+  allowedRepos: z.array(z.string().max(400)).max(200).default([]),
+  /** The most clones kept on disk. When full, the least recently used goes. */
+  maxRepos: z.number().int().min(1).max(50).default(10),
+  /** The most one clone may take on disk. */
+  maxRepoBytes: z.number().int().min(1_000_000).max(20_000_000_000).default(500_000_000),
+  /** How long one draft may take, clones included. A browser may not wait longer than about five minutes. */
+  timeoutSeconds: z.number().int().min(30).max(900).default(300),
+  /**
+   * How many plans may be drafted in a day (UTC): each asks a model, which costs money. Counted in
+   * the store, so a restart does not start the count again.
+   */
+  limits: z
+    .strictObject({
+      /** By one person. */
+      perPersonPerDay: z.number().int().min(1).max(1000).default(20),
+      /** By everyone together. */
+      perDay: z.number().int().min(1).max(10_000).default(100),
+    })
+    .prefault({}),
+  /** The three below are the file's defaults for settings admins may change in the app. */
+  model: ServerDraftModelSchema.nullable().default(null),
+  repos: ServerDraftReposSchema.default({}),
+  /** The NAME of the vault secret holding the token repos are cloned with. Null: no token is sent. */
+  gitSecret: VaultNameSchema.nullable().default(null),
+});
+export type PlanServerDraftConfig = z.infer<typeof PlanServerDraftConfigSchema>;
+
+/** The file-only part: what the app can never change. */
+export type ServerDraftBounds = Pick<
+  PlanServerDraftConfig,
+  'allowedModelHosts' | 'allowedGitHosts' | 'allowedRepos'
+>;
+
+/** The allowed-repos patterns as checked values. Entries that are not patterns are left out: the schema has already refused them. */
+export function serverDraftPatterns(bounds: ServerDraftBounds): RepoPattern[] {
+  return bounds.allowedRepos.flatMap((text) => {
+    const read = parseRepoPattern(text, bounds.allowedGitHosts);
+    return read.ok ? [read.pattern] : [];
+  });
+}
+
+export interface SettingProblem {
+  /** Where in the value, dotted; empty for the value as a whole. */
+  path: string;
+  message: string;
+}
+
+/**
+ * Whether a model setting may be used under the file's bounds: its address must be an https
+ * address whose host the file allows. Asked when it is saved, when it is read back and when it is
+ * used. The words never repeat the address.
+ */
+export function serverDraftModelProblems(
+  bounds: ServerDraftBounds,
+  model: ServerDraftModel,
+): SettingProblem[] {
+  const address = modelBaseUrl(model.baseUrl, bounds.allowedModelHosts, model.provider);
+  if (address.ok) return [];
+  return [
+    {
+      path: 'baseUrl',
+      message:
+        address.problem === 'host'
+          ? `names a host that is not allowed here. The config file allows: ${bounds.allowedModelHosts.join(', ')}`
+          : 'must be an https address with no port, sign-in, query or fragment, and without the request path on the end (such as https://api.example.com/v1)',
+    },
+  ];
+}
+
+/** The same for the repos listed by hand: each address must be a repo the file's patterns allow. */
+export function serverDraftReposProblems(
+  bounds: ServerDraftBounds,
+  repos: ServerDraftRepos,
+): SettingProblem[] {
+  const patterns = serverDraftPatterns(bounds);
+  const problems: SettingProblem[] = [];
+  for (const [name, repo] of Object.entries(repos)) {
+    const id = parseRepoUrl(repo.url);
+    if (id === null) {
+      problems.push({
+        path: `${name}.url`,
+        message:
+          'must be https://<host>/<owner>/<repo> and nothing more: no sign-in, port, query or further path',
+      });
+    } else if (!repoAllowed(id, patterns)) {
+      problems.push({
+        path: `${name}.url`,
+        message: 'is not a repo the config file allows to be cloned (plan.serverDraft.allowedRepos)',
+      });
+    }
+    if (repo.ref !== undefined && !isRepoRef(repo.ref)) {
+      problems.push({ path: `${name}.ref`, message: 'must be a branch or tag name' });
+    }
+  }
+  return problems;
+}
 
 /** A variable NAME. A key does not fit, so one pasted here is refused unseen. */
 const EnvNameSchema = z
@@ -190,6 +373,8 @@ export const RangefinderConfigSchema = z
       .strictObject({
         /** Left out, plans are not drafted here and nothing else changes. */
         draft: PlanDraftConfigSchema.optional(),
+        /** Drafting on a shared server, with the server's own clones and a model API. Needs a store. */
+        serverDraft: PlanServerDraftConfigSchema.optional(),
       })
       .default({}),
     /** When set, only this team's slices are shown. */
@@ -225,6 +410,56 @@ export const RangefinderConfigSchema = z
         message:
           'cannot be set in demo mode: demo answers to anyone as the one local person, who is an admin. Remove store, or set demo to false',
       });
+    }
+    const serverDraft = config.plan.serverDraft;
+    if (serverDraft) {
+      const at = ['plan', 'serverDraft'];
+      const issue = (path: (string | number)[], message: string) =>
+        ctx.addIssue({ code: 'custom', path: [...at, ...path], message });
+      if (config.plan.draft) {
+        issue(
+          [],
+          'cannot be set together with plan.draft: a deployment drafts in one way. Remove one of the two',
+        );
+      }
+      if (!config.store) {
+        issue(
+          [],
+          'needs a store: the model, the repos and their secrets are kept there. Set "store" (docs/settings.md)',
+        );
+      }
+      const dir = resolve(serverDraft.dir);
+      if (parse(dir).root === dir || dir === resolve(homedir())) {
+        issue(
+          ['dir'],
+          'must not be the filesystem root or the home directory: it is a place for clones alone',
+        );
+      }
+      if (config.store) {
+        const storeDir = resolve(dirname(config.store.path));
+        const under = (inner: string, outer: string) =>
+          inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
+        if (under(dir, storeDir) || under(storeDir, dir)) {
+          issue(
+            ['dir'],
+            "must be apart from the store's directory: what a repo holds must never sit beside the store or its key",
+          );
+        }
+      }
+      serverDraft.allowedRepos.forEach((text, index) => {
+        const read = parseRepoPattern(text, serverDraft.allowedGitHosts);
+        // The words say what is wrong and never repeat the entry.
+        if (!read.ok) issue(['allowedRepos', index], read.problem);
+      });
+      // The file's own defaults obey the file's own bounds, exactly as a value from the app must.
+      if (serverDraft.model) {
+        for (const problem of serverDraftModelProblems(serverDraft, serverDraft.model)) {
+          issue(['model', ...problem.path.split('.')], problem.message);
+        }
+      }
+      for (const problem of serverDraftReposProblems(serverDraft, serverDraft.repos)) {
+        issue(['repos', ...problem.path.split('.')], problem.message);
+      }
     }
     if (config.schedule.boardSummary && config.notifier.kind === 'none') {
       ctx.addIssue({

@@ -9,6 +9,10 @@ import { z } from 'zod';
 const ActorSchema = z.object({ name: z.string(), email: z.string() });
 
 /** What kind of form suits a setting. "json" is the fallback: the value as text. */
+/** What a secret was set for. A setting that names a secret takes one kind and no other. */
+export const SecretPurposeSchema = z.enum(['model-key', 'git-token', 'other']);
+export type SecretPurpose = z.infer<typeof SecretPurposeSchema>;
+
 export const SettingHintSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('number'), min: z.number(), max: z.number(), nullable: z.boolean() }),
   z.object({ kind: z.literal('text-list'), maxItems: z.number(), maxLength: z.number() }),
@@ -20,6 +24,10 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
     nullable: z.boolean(),
   }),
   z.object({ kind: z.literal('text-map'), keys: z.array(z.string()) }),
+  // The three settings of drafting on the server, each with a form of its own.
+  z.object({ kind: z.literal('model') }),
+  z.object({ kind: z.literal('repos') }),
+  z.object({ kind: z.literal('secret-name'), purpose: SecretPurposeSchema.default('other') }),
   z.object({ kind: z.literal('json') }),
 ]);
 export type SettingHint = z.infer<typeof SettingHintSchema>;
@@ -45,11 +53,28 @@ export const SettingsResponseSchema = z.object({
   store: z.object({ configured: z.boolean(), problem: z.string().nullable() }),
   settings: z.array(SettingSchema),
   problems: z.array(z.object({ key: z.string(), message: z.string() })),
+  /** What the config file lets drafting on the server reach. Null when it is not set up; absent from an older server. */
+  serverDraft: z
+    .object({
+      allowedModelHosts: z.array(z.string()),
+      allowedGitHosts: z.array(z.string()),
+      allowedRepos: z.array(z.string()),
+    })
+    .nullable()
+    .default(null),
 });
 export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
 
 export const SecretsResponseSchema = z.object({
-  secrets: z.array(z.object({ name: z.string(), by: ActorSchema, at: z.string() })),
+  secrets: z.array(
+    z.object({
+      name: z.string(),
+      /** "other" from a server that does not say: such a secret is offered to no setting. */
+      purpose: SecretPurposeSchema.default('other'),
+      by: ActorSchema,
+      at: z.string(),
+    }),
+  ),
 });
 export type SecretsResponse = z.infer<typeof SecretsResponseSchema>;
 
@@ -64,6 +89,8 @@ export const AuditResponseSchema = z.object({
       action: z.enum(['set', 'remove', 'replace', 'delete']),
       before: z.string().nullable(),
       after: z.string().nullable(),
+      /** For a secret that was set or replaced: what it was said to be for. */
+      purpose: SecretPurposeSchema.nullable().default(null),
     }),
   ),
 });
@@ -74,3 +101,13 @@ export const SettingsErrorSchema = z.object({
   error: z.string(),
   issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
 });
+
+/** What a test of the saved model said: fixed words from the server. */
+export const ModelTestResponseSchema = z.object({ ok: z.boolean(), message: z.string() });
+export type ModelTestResponse = z.infer<typeof ModelTestResponseSchema>;
+
+/** What a test of the repos listed by hand said of each. */
+export const ReposTestResponseSchema = z.object({
+  repos: z.array(z.object({ name: z.string(), ok: z.boolean(), message: z.string() })),
+});
+export type ReposTestResponse = z.infer<typeof ReposTestResponseSchema>;

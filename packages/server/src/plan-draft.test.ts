@@ -154,6 +154,8 @@ test('a slice whose tasks name no repo yet has every configured checkout read, a
     allCheckouts: true,
     reason: null,
     readOnlyBy: 'preset',
+    // Only ever set where plans are drafted on the server itself.
+    server: null,
   });
   expect((await page('CLAIM-1')).draft.allCheckouts).toBe(false);
   await draft('CLAIM-2');

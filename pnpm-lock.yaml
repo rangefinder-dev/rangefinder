@@ -132,6 +132,8 @@ importers:
         specifier: workspace:*
         version: link:../adapter-memory
 
+  packages/checkouts: {}
+
   packages/cli:
     dependencies:
       '@rangefinder-dev/board-summary':
@@ -198,6 +200,9 @@ importers:
       '@rangefinder-dev/board-summary':
         specifier: workspace:*
         version: link:../board-summary
+      '@rangefinder-dev/checkouts':
+        specifier: workspace:*
+        version: link:../checkouts
       '@rangefinder-dev/core':
         specifier: workspace:*
         version: link:../core
@@ -258,9 +263,15 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.19)
+      '@rangefinder-dev/adapter-agent-api':
+        specifier: workspace:*
+        version: link:../adapter-agent-api
       '@rangefinder-dev/board-summary':
         specifier: workspace:*
         version: link:../board-summary
+      '@rangefinder-dev/checkouts':
+        specifier: workspace:*
+        version: link:../checkouts
       '@rangefinder-dev/compose':
         specifier: workspace:*
         version: link:../compose

@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { z } from 'zod';
-import { newKey, readKey } from './seal.js';
+import { newKey, readKey, seal } from './seal.js';
 import { openMemoryStore, openStore, STORE_SCHEMA_VERSION } from './sqlite-store.js';
 import {
   type Actor,
@@ -222,7 +222,7 @@ test('a secret can be set, replaced, listed by name and deleted; the list never 
   expect(store.vault.set('MODEL_KEY', MARKER, ada)).toBe('set');
   expect(store.vault.set('MODEL_KEY', `${MARKER}-2`, bob)).toBe('replaced');
   const listed = store.vault.list();
-  expect(listed).toEqual([{ name: 'MODEL_KEY', by: bob, at: expect.any(String) }]);
+  expect(listed).toEqual([{ name: 'MODEL_KEY', purpose: 'other', by: bob, at: expect.any(String) }]);
   expect(JSON.stringify(listed)).not.toContain(MARKER);
   expect(store.vault.reveal('MODEL_KEY')).toBe(`${MARKER}-2`);
   expect(store.vault.delete('MODEL_KEY', ada)).toBe(true);
@@ -671,7 +671,9 @@ test('a store made before the history was bounded is brought up to date when ope
     DROP TRIGGER audit_no_delete;
     CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
       BEGIN SELECT RAISE(ABORT, 'the history is append-only'); END;
-    DELETE FROM migrations WHERE version = 2;
+    DROP TABLE usage;
+    ALTER TABLE secrets DROP COLUMN purpose;
+    DELETE FROM migrations WHERE version >= 2;
   `);
   raw.close();
   expect(reason(() => openStore({ path, key: null, schemas: schemas(), readOnly: true }))).toBe('absent');
@@ -685,4 +687,166 @@ test('a store made before the history was bounded is brought up to date when ope
   });
   expect(() => check.exec('DELETE FROM audit')).toThrow(/append-only/);
   check.close();
+});
+
+// --- what a secret is for ---
+
+test('a secret has a purpose, listed and recorded, and "other" when none is said', () => {
+  const store = memory();
+  store.vault.set('MODEL_KEY', MARKER, ada, 'model-key');
+  store.vault.set('GIT_TOKEN', MARKER, ada, 'git-token');
+  store.vault.set('PLAIN', MARKER, ada);
+  expect(store.vault.list().map((s) => [s.name, s.purpose])).toEqual([
+    ['GIT_TOKEN', 'git-token'],
+    ['MODEL_KEY', 'model-key'],
+    ['PLAIN', 'other'],
+  ]);
+  const history = store.audit.list();
+  expect(history.map((e) => [e.target, e.purpose, e.before, e.after])).toEqual([
+    ['PLAIN', 'other', null, null],
+    ['GIT_TOKEN', 'git-token', null, null],
+    ['MODEL_KEY', 'model-key', null, null],
+  ]);
+  expect(JSON.stringify(history)).not.toContain(MARKER);
+  expect(() => store.vault.set('X', 'v', ada, 'anything' as never)).toThrow(VaultError);
+});
+
+test('a secret is revealed for a purpose only when it is kept for exactly that', () => {
+  const store = memory();
+  store.vault.set('JIRA_TOKEN', MARKER, ada, 'other');
+  store.vault.set('MODEL_KEY', 'the-model-key', ada, 'model-key');
+  expect(store.vault.reveal('MODEL_KEY', 'model-key')).toBe('the-model-key');
+  expect(store.vault.reveal('MODEL_KEY')).toBe('the-model-key');
+  expect(store.vault.reveal('MISSING', 'model-key')).toBeNull();
+  for (const [name, purpose] of [
+    ['JIRA_TOKEN', 'model-key'],
+    ['JIRA_TOKEN', 'git-token'],
+    ['MODEL_KEY', 'git-token'],
+    ['MODEL_KEY', 'other'],
+  ] as const) {
+    let thrown: unknown;
+    try {
+      store.vault.reveal(name, purpose);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(VaultError);
+    expect((thrown as VaultError).code).toBe('wrong_purpose');
+    expect((thrown as VaultError).message).not.toContain(MARKER);
+  }
+});
+
+test('the purpose changes only by setting the secret again', () => {
+  const store = memory();
+  store.vault.set('KEY', 'first', ada, 'other');
+  expect(() => store.vault.reveal('KEY', 'model-key')).toThrow(VaultError);
+  expect(store.vault.set('KEY', 'second', bob, 'model-key')).toBe('replaced');
+  expect(store.vault.reveal('KEY', 'model-key')).toBe('second');
+  expect(store.audit.list()[0]).toMatchObject({ action: 'replace', purpose: 'model-key', by: bob });
+});
+
+test('a row relabelled by hand does not open: the purpose is sealed in with the value', () => {
+  const path = tmpPath();
+  const k = key();
+  const store = openStore({ path, key: k, schemas: schemas() });
+  store.vault.set('JIRA_TOKEN', MARKER, ada, 'other');
+  store.vault.set('GIT_TOKEN', MARKER, ada, 'git-token');
+  store.close();
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE secrets SET purpose = 'model-key'");
+  db.close();
+  const again = openStore({ path, key: k, schemas: schemas() });
+  for (const name of ['JIRA_TOKEN', 'GIT_TOKEN']) {
+    let thrown: unknown;
+    try {
+      again.vault.reveal(name, 'model-key');
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as VaultError).code).toBe('unreadable');
+    expect(String(thrown)).not.toContain(MARKER);
+  }
+  // A purpose that is none of the list is "other", and that does not open what was sealed as something else.
+  const odd = new DatabaseSync(path);
+  odd.exec("UPDATE secrets SET purpose = 'root' WHERE name = 'GIT_TOKEN'");
+  odd.close();
+  const third = openStore({ path, key: k, schemas: schemas() });
+  expect(third.vault.list().find((s) => s.name === 'GIT_TOKEN')?.purpose).toBe('other');
+  expect(() => third.vault.reveal('GIT_TOKEN')).toThrow(VaultError);
+});
+
+test('a store from before purposes is brought up to date: its secrets are "other" and still open', () => {
+  const path = tmpPath();
+  const k = key();
+  // A version 2 store, made as that version made it: no purpose column, sealed under the name alone.
+  const first = openStore({ path, key: k, schemas: schemas() });
+  first.close();
+  const db = new DatabaseSync(path);
+  db.exec('DROP TABLE usage');
+  db.exec('ALTER TABLE secrets DROP COLUMN purpose');
+  db.exec('DELETE FROM migrations WHERE version = 3');
+  db.prepare('INSERT INTO secrets (name, sealed, who_name, who_email, at) VALUES (?, ?, ?, ?, ?)').run(
+    'OLD_SECRET',
+    seal(k, 'secret:OLD_SECRET', 'old-value'),
+    'Ada',
+    'ada@example.com',
+    '2026-11-20T00:00:00.000Z',
+  );
+  db.close();
+  const store = openStore({ path, key: k, schemas: schemas() });
+  expect(store.vault.list()).toMatchObject([{ name: 'OLD_SECRET', purpose: 'other' }]);
+  expect(store.vault.reveal('OLD_SECRET')).toBe('old-value');
+  expect(store.vault.reveal('OLD_SECRET', 'other')).toBe('old-value');
+  expect(() => store.vault.reveal('OLD_SECRET', 'model-key')).toThrow(VaultError);
+  store.close();
+  // And relabelled by hand it opens as nothing.
+  const hand = new DatabaseSync(path);
+  hand.exec("UPDATE secrets SET purpose = 'git-token'");
+  hand.close();
+  const after = openStore({ path, key: k, schemas: schemas() });
+  expect(() => after.vault.reveal('OLD_SECRET', 'git-token')).toThrow(VaultError);
+});
+
+// --- counts of a day ---
+
+const use = (who: string, over: Record<string, unknown> = {}) => ({
+  what: 'server-draft',
+  day: '2026-11-24',
+  who,
+  perPerson: 2,
+  perDay: 3,
+  ...over,
+});
+
+test('uses are counted for a person and for everyone, and refused at either limit', () => {
+  const store = memory();
+  expect(store.usage.take(use('ada'))).toEqual({ ok: true });
+  expect(store.usage.take(use('ada'))).toEqual({ ok: true });
+  expect(store.usage.take(use('ada'))).toEqual({ ok: false, limit: 'person' });
+  expect(store.usage.take(use('bob'))).toEqual({ ok: true });
+  expect(store.usage.take(use('carol'))).toEqual({ ok: false, limit: 'all' });
+  expect(store.usage.count(use('ada'))).toEqual({ person: 2, all: 3 });
+  expect(store.usage.count(use('carol'))).toEqual({ person: 0, all: 3 });
+  // Exactly as given: no folding of letter case, no trimming.
+  expect(store.usage.count(use('Ada'))).toEqual({ person: 0, all: 3 });
+  store.usage.giveBack(use('ada'));
+  expect(store.usage.count(use('ada'))).toEqual({ person: 1, all: 2 });
+  store.usage.giveBack(use('nobody'));
+  expect(store.usage.count(use('ada'))).toEqual({ person: 1, all: 2 });
+});
+
+test('a new day starts the counts again, and they outlive a restart', () => {
+  const path = tmpPath();
+  const k = key();
+  const first = openStore({ path, key: k, schemas: schemas() });
+  first.usage.take(use('ada'));
+  first.usage.take(use('ada'));
+  first.close();
+  const again = openStore({ path, key: k, schemas: schemas() });
+  expect(again.usage.take(use('ada'))).toEqual({ ok: false, limit: 'person' });
+  expect(again.usage.take(use('ada', { day: '2026-11-25' }))).toEqual({ ok: true });
+  expect(again.usage.count(use('ada', { day: '2026-11-25' }))).toEqual({ person: 1, all: 1 });
+  // Who it was is not kept as given.
+  again.close();
+  expect(readFileSync(path).includes(Buffer.from('ada'))).toBe(false);
 });

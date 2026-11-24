@@ -44,6 +44,12 @@ import {
   readPlanPage,
   submitPlan,
 } from './plan-page.js';
+import {
+  type ModelTestResponse,
+  type ReposTestResponse,
+  ServerDrafting,
+  type ServerDraftOptions,
+} from './plan-server-draft.js';
 import { listSlicePullRequests } from './pull-requests.js';
 import { buildReleaseView } from './release-view.js';
 import { ReviewInputError } from './review-run.js';
@@ -90,6 +96,11 @@ export interface AppOptions {
    * app is in use at once. Left out, the Deps given are used as they are and there is no store.
    */
   live?: Live;
+  /**
+   * For drafting on the server (plan.serverDraft): how the model API and git are reached. Tests
+   * pass stand-ins; a real server passes nothing.
+   */
+  serverDraft?: ServerDraftOptions;
 }
 
 export const DEV_VERSION = '0.0.0-dev';
@@ -358,11 +369,22 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // Drafting starts the configured agent on this machine. The request names the slice and carries
   // nothing else: a body with anything in it is refused, so nothing sent can reach the command.
   const drafts = new DraftGate();
+  // Where the config file sets up drafting on the server, that is how plans are drafted here: the
+  // server's own clones and a model API, for any signed-in person. A deployment has one way or the
+  // other, never both (the config refuses both), and with neither set nothing here is different.
+  const drafting = ServerDrafting.of(live, options.serverDraft, logError);
+  const page = (c: { get(name: 'user'): User }) => ({ drafting, user: c.get('user') });
   app.post('/api/slices/:key/plan/draft', async (c) => {
     const sent = await jsonBody(c);
     if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
     const request = DraftRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    if (drafting) {
+      return c.json<PlanDraftResponse>(
+        // The request names the slice and nothing else. Aborted when the connection closes.
+        await drafting.draft(c.get('deps'), c.req.param('key'), c.get('user'), { signal: c.req.raw.signal }),
+      );
+    }
     return c.json<PlanDraftResponse>(
       await draftPlan(c.get('deps'), c.req.param('key'), c.get('user'), {
         gate: drafts,
@@ -385,7 +407,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   });
 
   app.get('/api/slices/:key/plan', async (c) =>
-    c.json<PlanPageResponse>(await readPlanPage(c.get('deps'), c.req.param('key'))),
+    c.json<PlanPageResponse>(await readPlanPage(c.get('deps'), c.req.param('key'), page(c))),
   );
 
   app.post('/api/slices/:key/plan', async (c) => {
@@ -394,7 +416,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const request = PlanSubmitSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<PlanPageResponse>(
-      await submitPlan(c.get('deps'), c.req.param('key'), request.data.text, c.get('user')),
+      await submitPlan(c.get('deps'), c.req.param('key'), request.data.text, c.get('user'), page(c)),
     );
   });
 
@@ -404,7 +426,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const request = PlanApproveSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<PlanPageResponse>(
-      await approveStoredPlan(c.get('deps'), c.req.param('key'), request.data.hash, c.get('user')),
+      await approveStoredPlan(c.get('deps'), c.req.param('key'), request.data.hash, c.get('user'), page(c)),
     );
   });
 
@@ -452,6 +474,34 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const sent = await settingsWrite(c);
     if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
     return c.json<SecretsResponse>(deleteSecret(live, c.get('user'), c.req.param('name')));
+  });
+
+  // Whether the saved model answers, and whether each repo listed by hand can be cloned. Admins
+  // only, and only ever of what is saved: the body is empty, so nothing sent reaches a request to
+  // a model or a git command.
+  const draftTest = async <T>(
+    c: Parameters<typeof jsonBody>[0],
+    run: (drafting: ServerDrafting) => Promise<T>,
+  ): Promise<{ status: 200; body: T } | { status: 400 | 404 | 415; body: ErrorResponse }> => {
+    if (!config.modules.plan || !drafting) return { status: 404, body: { error: 'not_found' } };
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return { status: 415, body: { error: 'json_needed' } };
+    if (!DraftRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined).success) {
+      return { status: 400, body: { error: 'bad_request' } };
+    }
+    return { status: 200, body: await run(drafting) };
+  };
+  app.post('/api/plan/server-draft/test-model', async (c) => {
+    const done = await draftTest<ModelTestResponse>(c, (d) =>
+      d.testModel(c.get('deps'), c.get('user'), c.req.raw.signal),
+    );
+    return c.json(done.body, done.status);
+  });
+  app.post('/api/plan/server-draft/test-repos', async (c) => {
+    const done = await draftTest<ReposTestResponse>(c, (d) =>
+      d.testRepos(c.get('deps'), c.get('user'), c.req.raw.signal),
+    );
+    return c.json(done.body, done.status);
   });
 
   app.get('/api/audit', (c) => c.json<AuditResponse>(listAudit(live, c.get('user'), c.req.query('limit'))));

@@ -14,6 +14,9 @@ import { errorMessage, LoadError, Loading, TableRegion, useLoad, usePageTitle } 
 import {
   type AuditResponse,
   AuditResponseSchema,
+  ModelTestResponseSchema,
+  ReposTestResponseSchema,
+  type SecretPurpose,
   type SecretsResponse,
   SecretsResponseSchema,
   type Setting,
@@ -43,7 +46,7 @@ class ChangeError extends ApiError {
 }
 
 async function call<T>(
-  method: 'GET' | 'PUT' | 'DELETE',
+  method: 'GET' | 'PUT' | 'DELETE' | 'POST',
   path: string,
   schema: Parser<T>,
   body?: unknown,
@@ -152,8 +155,35 @@ function ShownValue({ value, hint }: { value: unknown; hint: SettingHint }) {
   if (hint.kind === 'text-list' && Array.isArray(value)) {
     return <p className="setting-value">{value.length === 0 ? 'None' : value.map(String).join(', ')}</p>;
   }
+  if (hint.kind === 'model' && isRecord(value)) {
+    return (
+      <p className="setting-value">
+        {`${String(value.model)} (${String(value.provider)}) at ${String(value.baseUrl)}, with its key in the secret ${String(value.keySecret)}`}
+      </p>
+    );
+  }
+  if (hint.kind === 'repos' && isRecord(value)) {
+    const rows = Object.entries(value);
+    if (rows.length === 0) return <p className="setting-value">None</p>;
+    return (
+      <ul className="setting-value">
+        {rows.map(([name, repo]) => (
+          <li key={name}>
+            {name}: {isRecord(repo) ? String(repo.url) : ''}
+            {isRecord(repo) && repo.ref ? ` at ${String(repo.ref)}` : ''}
+          </li>
+        ))}
+      </ul>
+    );
+  }
   return <p className="setting-value">{plain(value, hint)}</p>;
 }
+
+const MODEL_PARTS = ['provider', 'baseUrl', 'model', 'keySecret'] as const;
+const REPO_PARTS = ['name', 'url', 'ref'] as const;
+/** How many rows of repos the boxes hold: one past the highest row any box belongs to. */
+const repoRows = (each: Record<string, string>): number =>
+  Object.keys(each).reduce((most, part) => Math.max(most, Number.parseInt(part, 10) + 1 || 0), 0);
 
 /** What is in the form's boxes: text throughout, as boxes hold. */
 type Draft = { one: string; each: Record<string, string> };
@@ -169,6 +199,26 @@ function draftOf(setting: Setting): Draft {
     const held = isRecord(value) ? value : {};
     return { one: '', each: Object.fromEntries(hint.keys.map((key) => [key, text(held[key])])) };
   }
+  if (hint.kind === 'model') {
+    const held = isRecord(value) ? value : {};
+    return {
+      one: '',
+      each: Object.fromEntries(
+        MODEL_PARTS.map((part) => [part, text(held[part]) || (part === 'provider' ? 'anthropic' : '')]),
+      ),
+    };
+  }
+  if (hint.kind === 'repos') {
+    const rows = isRecord(value) ? Object.entries(value) : [];
+    const each: Record<string, string> = {};
+    rows.forEach(([name, repo], row) => {
+      each[`${row}.name`] = name;
+      each[`${row}.url`] = isRecord(repo) ? text(repo.url) : '';
+      each[`${row}.ref`] = isRecord(repo) ? text(repo.ref) : '';
+    });
+    return { one: '', each };
+  }
+  if (hint.kind === 'secret-name') return { one: text(value), each: {} };
   return { one: JSON.stringify(value, null, 2) ?? '', each: {} };
 }
 
@@ -221,6 +271,31 @@ function readDraft(draft: Draft, hint: SettingHint): { value: unknown } | { erro
     }
     return { value };
   }
+  if (hint.kind === 'model') {
+    const errors: Record<string, string> = {};
+    const value: Record<string, string> = {};
+    for (const part of MODEL_PARTS) {
+      const text = (draft.each[part] ?? '').trim();
+      if (text === '')
+        errors[part] = part === 'keySecret' ? 'Choose the secret that holds the key.' : 'Must not be empty.';
+      value[part] = text;
+    }
+    return Object.keys(errors).length > 0 ? { errors } : { value };
+  }
+  if (hint.kind === 'repos') {
+    const errors: Record<string, string> = {};
+    const value: Record<string, { url: string; ref?: string }> = {};
+    for (let row = 0; row < repoRows(draft.each); row += 1) {
+      const [name, url, ref] = REPO_PARTS.map((part) => (draft.each[`${row}.${part}`] ?? '').trim());
+      // A row with no name is a row taken out.
+      if (!name) continue;
+      if (Object.hasOwn(value, name)) errors[`${row}.name`] = 'This name is used on another row.';
+      if (!url) errors[`${row}.url`] = 'Must be the address of the repo, such as https://host/owner/repo.';
+      value[name] = { url: url ?? '', ...(ref ? { ref } : {}) };
+    }
+    return Object.keys(errors).length > 0 ? { errors } : { value };
+  }
+  if (hint.kind === 'secret-name') return { value: draft.one.trim() === '' ? null : draft.one.trim() };
   try {
     return { value: JSON.parse(draft.one) };
   } catch {
@@ -241,6 +316,12 @@ function errorsFrom(error: ChangeError, hint: SettingHint): Record<string, strin
     } else if (hint.kind === 'text-list') {
       const line = /^\d+$/.test(issue.path) ? `Line ${Number(issue.path) + 1}: ` : '';
       errors[''] = [errors[''], `${line}${issue.message}`].filter(Boolean).join(' ');
+    } else if (hint.kind === 'model') {
+      const part = (MODEL_PARTS as readonly string[]).includes(issue.path) ? issue.path : '';
+      errors[part] = `This ${issue.message}.`.replace(/\.\.$/, '.');
+    } else if (hint.kind === 'repos') {
+      // The server says which repo by its name; the rows here are numbered, so it is said in one line.
+      errors[''] = [errors[''], `${issue.path}: ${issue.message}.`].filter(Boolean).join(' ');
     } else errors[''] = issue.message;
   }
   return errors;
@@ -314,18 +395,93 @@ function merged(typed: Draft, was: Draft, now: Draft): { draft: Draft; notes: Re
     return mine;
   };
   const one = settle('');
-  const each = Object.fromEntries(Object.keys(now.each).map((part) => [part, settle(part)]));
+  // Every box there is: those the new value fills and those only the person has filled (a row of
+  // repos added and not yet saved).
+  const parts = [...new Set([...Object.keys(now.each), ...Object.keys(typed.each)])];
+  const each = Object.fromEntries(parts.map((part) => [part, settle(part)]));
   return { draft: { one, each }, notes };
 }
+
+/** The names of the secrets in the vault, for choosing one. Read again whenever `version` goes up. */
+function useSecretNames(purpose: SecretPurpose | null, version: number): string[] {
+  const wanted = purpose !== null;
+  const [names, setNames] = useState<string[]>([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is why it is read again
+  useEffect(() => {
+    if (!wanted) return;
+    let current = true;
+    readSecrets().then(
+      (answer) => {
+        // Only the secrets set for this purpose: any other is not one this setting can use.
+        if (current) {
+          setNames(
+            answer.secrets.filter((secret) => secret.purpose === purpose).map((secret) => secret.name),
+          );
+        }
+      },
+      // The list is a convenience: without it, the name in use is still shown and can be kept.
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [wanted, purpose, version]);
+  return names;
+}
+
+/** A secret chosen by name from those in the vault. Only ever a name: a value has no box here. */
+function SecretChoice({
+  wiring,
+  value,
+  names,
+  none,
+  onChange,
+}: {
+  wiring: { id: string; 'aria-describedby': string | undefined; 'aria-invalid': boolean };
+  value: string;
+  names: readonly string[];
+  /** What the empty choice is called. */
+  none: string;
+  onChange: (name: string) => void;
+}) {
+  return (
+    <select {...wiring} value={value} onChange={(event) => onChange(event.target.value)}>
+      <option value="">{none}</option>
+      {value !== '' && !names.includes(value) && (
+        <option value={value}>{`${value} (not in the vault)`}</option>
+      )}
+      {names.map((name) => (
+        <option key={name} value={name}>
+          {name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+const MODEL_LABELS: Record<(typeof MODEL_PARTS)[number], string> = {
+  provider: 'Provider',
+  baseUrl: 'Base address',
+  model: 'Model',
+  keySecret: 'Secret that holds the key',
+};
+const REPO_LABELS: Record<(typeof REPO_PARTS)[number], string> = {
+  name: 'Name, as tasks name the repo',
+  url: 'Address',
+  ref: 'Branch or tag',
+};
 
 function SettingForm({
   setting,
   onChanged,
   focusHeading,
+  secretsVersion,
 }: {
   setting: Setting;
   onChanged: (now: SettingsResponse) => void;
   focusHeading: () => void;
+  /** Goes up when the vault changes, so the secrets to choose among are read again. */
+  secretsVersion: number;
 }) {
   const { hint, key, label } = setting;
   // The boxes follow the server: after a save or a return they show what is now in use.
@@ -354,6 +510,10 @@ function SettingForm({
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  const secretNames = useSecretNames(
+    hint.kind === 'model' ? 'model-key' : hint.kind === 'secret-name' ? hint.purpose : null,
+    secretsVersion,
+  );
 
   const edit = (part: string, text: string) => {
     setDraft((now) =>
@@ -509,6 +669,152 @@ function SettingForm({
           {errors[''] && <p className="field-error">{errors['']}</p>}
         </fieldset>
       )}
+      {hint.kind === 'model' && (
+        <fieldset>
+          <legend>{label}</legend>
+          <div className="setting-fields">
+            <Field label={MODEL_LABELS.provider} note={notes.provider} error={errors.provider}>
+              {(wiring) => (
+                <select
+                  {...wiring}
+                  value={draft.each.provider ?? 'anthropic'}
+                  onChange={(event) => edit('provider', event.target.value)}
+                >
+                  <option value="anthropic">anthropic</option>
+                  <option value="openai-compatible">openai-compatible</option>
+                </select>
+              )}
+            </Field>
+            <Field
+              label={MODEL_LABELS.baseUrl}
+              hint="An https address at a host the config file allows, before the request's own path: such as https://api.example.com, or https://gateway.example.com/v1."
+              note={notes.baseUrl}
+              error={errors.baseUrl}
+            >
+              {(wiring) => (
+                <input
+                  {...wiring}
+                  type="url"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={draft.each.baseUrl ?? ''}
+                  onChange={(event) => edit('baseUrl', event.target.value)}
+                />
+              )}
+            </Field>
+            <Field
+              label={MODEL_LABELS.model}
+              hint="The model's id, as the API names it."
+              note={notes.model}
+              error={errors.model}
+            >
+              {(wiring) => (
+                <input
+                  {...wiring}
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={draft.each.model ?? ''}
+                  onChange={(event) => edit('model', event.target.value)}
+                />
+              )}
+            </Field>
+            <Field
+              label={MODEL_LABELS.keySecret}
+              hint={`The key itself is kept under Secrets, below, saved as "A model's key". Here only its name is chosen, among the secrets saved as that.`}
+              note={notes.keySecret}
+              error={errors.keySecret}
+            >
+              {(wiring) => (
+                <SecretChoice
+                  wiring={wiring}
+                  value={draft.each.keySecret ?? ''}
+                  names={secretNames}
+                  none="Choose a secret"
+                  onChange={(name) => edit('keySecret', name)}
+                />
+              )}
+            </Field>
+          </div>
+          {errors[''] && <p className="field-error">{errors['']}</p>}
+        </fieldset>
+      )}
+      {hint.kind === 'repos' && (
+        <fieldset>
+          <legend>{label}</legend>
+          <p className="muted">
+            One row for each repo. The address is https://host/owner/repo and nothing more: no sign-in and no
+            token in it. Leave the branch empty for the default branch. Empty a row's name to take the row
+            out.
+          </p>
+          {Array.from({ length: repoRows(draft.each) }, (_, row) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place; rows are only ever added at the end
+            <fieldset key={row} className="setting-fields">
+              <legend>{`Repo ${row + 1}`}</legend>
+              {REPO_PARTS.map((part) => (
+                <Field
+                  key={part}
+                  label={REPO_LABELS[part]}
+                  note={notes[`${row}.${part}`]}
+                  error={errors[`${row}.${part}`]}
+                >
+                  {(wiring) => (
+                    <input
+                      {...wiring}
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={draft.each[`${row}.${part}`] ?? ''}
+                      onChange={(event) => edit(`${row}.${part}`, event.target.value)}
+                    />
+                  )}
+                </Field>
+              ))}
+            </fieldset>
+          ))}
+          <p>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                const row = repoRows(draft.each);
+                setDraft((now) => ({
+                  ...now,
+                  each: { ...now.each, [`${row}.name`]: '', [`${row}.url`]: '', [`${row}.ref`]: '' },
+                }));
+                // To the new row's first box, once it is there.
+                queueMicrotask(() =>
+                  setTimeout(() => {
+                    const boxes = form.current?.querySelectorAll<HTMLElement>('fieldset fieldset input');
+                    boxes?.[row * REPO_PARTS.length]?.focus();
+                  }, 0),
+                );
+              }}
+            >
+              Add a repo
+            </button>
+          </p>
+          {errors[''] && <p className="field-error">{errors['']}</p>}
+        </fieldset>
+      )}
+      {hint.kind === 'secret-name' && (
+        <Field
+          label={label}
+          hint='The token itself is kept under Secrets, below, saved as "A token for cloning repos". Here only its name is chosen, among the secrets saved as that.'
+          note={notes['']}
+          error={errors['']}
+        >
+          {(wiring) => (
+            <SecretChoice
+              wiring={wiring}
+              value={draft.one}
+              names={secretNames}
+              none="None: no token is sent"
+              onChange={(name) => edit('', name)}
+            />
+          )}
+        </Field>
+      )}
       {hint.kind === 'json' && (
         <Field label={label} hint="The value, written as JSON." note={notes['']} error={errors['']}>
           {(wiring) => (
@@ -545,17 +851,89 @@ function SettingForm({
   );
 }
 
+/**
+ * "Test": asks the server whether what is saved works, and shows what it says. The server tests
+ * only what is saved and answers in words of its own, so nothing typed here is sent anywhere.
+ */
+function SavedTest({ kind }: { kind: 'model' | 'repos' }) {
+  const [busy, setBusy] = useState(false);
+  const [lines, setLines] = useState<string[]>([]);
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setLines([
+      kind === 'model' ? 'Asking the model' : 'Cloning or fetching each repo. This can take a while.',
+    ]);
+    try {
+      if (kind === 'model') {
+        const answer = await call('POST', '/api/plan/server-draft/test-model', ModelTestResponseSchema, {});
+        setLines([answer.message]);
+      } else {
+        const answer = await call('POST', '/api/plan/server-draft/test-repos', ReposTestResponseSchema, {});
+        setLines(
+          answer.repos.length === 0
+            ? ['No repo is listed by hand, so there is nothing to test.']
+            : answer.repos.map((repo) => `${repo.name}: ${repo.message}`),
+        );
+      }
+    } catch (error) {
+      setLines([
+        error instanceof ApiError && error.code === 'test_running'
+          ? 'A test is already running.'
+          : whyRefused(error),
+      ]);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div>
+      <p>
+        <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+          {kind === 'model' ? 'Test the saved model' : 'Test the saved repos'}
+        </button>{' '}
+        <span className="muted">Tests what is saved, not what is typed above: save first.</span>
+      </p>
+      {/* Words only: nothing to press is ever put inside a status. */}
+      <div role="status" className="muted">
+        {lines.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** What the config file lets a setting of drafting on the server point at. Said beside the setting it bounds. */
+function boundsOf(key: string, bounds: SettingsResponse['serverDraft']): string | null {
+  if (!bounds) return null;
+  if (key === 'plan.serverDraft.model') {
+    return `The config file allows a model API at: ${bounds.allowedModelHosts.join(', ')}. Only the file can change that.`;
+  }
+  if (key === 'plan.serverDraft.repos') {
+    return bounds.allowedRepos.length === 0
+      ? 'No repo can be cloned here: the config file allows none (plan.serverDraft.allowedRepos is empty or left out). Until it names some, no plan can be drafted and no row below can be saved.'
+      : `The config file allows these repos to be cloned, from ${bounds.allowedGitHosts.join(', ')}: ${bounds.allowedRepos.join(', ')}. A repo a task names as owner/repo that is among them needs no row here; "owner/*" means any repo of that owner the token can read. Only the file can change that.`;
+  }
+  return null;
+}
+
 function SettingSection({
   setting,
   canEdit,
   onChanged,
+  bounds,
+  secretsVersion,
 }: {
   setting: Setting;
   canEdit: boolean;
   onChanged: (now: SettingsResponse) => void;
+  bounds: SettingsResponse['serverDraft'];
+  secretsVersion: number;
 }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const allowed = setting.applies ? boundsOf(setting.key, bounds) : null;
   return (
     <section className="setting" aria-labelledby={headingId}>
       <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
@@ -573,12 +951,17 @@ function SettingSection({
               ? `Changed in the app by ${setting.by?.name ?? 'someone'} on ${(setting.at ?? '').slice(0, 10)}.`
               : 'From the config file.'}
           </p>
+          {allowed && <p className="muted">{allowed}</p>}
           {canEdit && (
             <SettingForm
               setting={setting}
               onChanged={onChanged}
               focusHeading={() => heading.current?.focus()}
+              secretsVersion={secretsVersion}
             />
+          )}
+          {canEdit && (setting.hint.kind === 'model' || setting.hint.kind === 'repos') && (
+            <SavedTest kind={setting.hint.kind} />
           )}
         </>
       ) : (
@@ -589,6 +972,13 @@ function SettingSection({
 }
 
 const readSecrets = () => call('GET', '/api/secrets', SecretsResponseSchema);
+
+/** What a secret is for, in words. The order is the order they are offered in. */
+const PURPOSES: Record<SecretPurpose, string> = {
+  'model-key': "A model's key",
+  'git-token': 'A token for cloning repos',
+  other: 'Something else',
+};
 const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);
 
 function SecretsSection({ onChanged }: { onChanged: () => void }) {
@@ -605,6 +995,10 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
   const valueBox = useRef<HTMLInputElement>(null);
   const nameId = useId();
   const valueId = useId();
+  const purposeId = useId();
+  const purposeBox = useRef<HTMLSelectElement>(null);
+  const [purpose, setPurpose] = useState<SecretPurpose | ''>('');
+  const [purposeError, setPurposeError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
   const [valueError, setValueError] = useState<string | null>(null);
@@ -640,21 +1034,27 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
     const value = valueBox.current?.value ?? '';
     const badName = SECRET_NAME.test(name) ? null : SECRET_NAME_RULE;
     const badValue = value === '' ? 'Give the value to keep.' : null;
+    const badPurpose = purpose === '' ? 'Say what the secret is for.' : null;
     setNameError(badName);
     setValueError(badValue);
+    setPurposeError(badPurpose);
     setFailure(null);
     setSaid('');
-    if (badName || badValue) {
-      (badName ? nameBox : valueBox).current?.focus();
+    if (badName || badPurpose || badValue) {
+      (badName ? nameBox : badPurpose ? purposeBox : valueBox).current?.focus();
       return;
     }
     setBusy(true);
     try {
       changed(
-        await call('PUT', `/api/secrets/${encodeURIComponent(name)}`, SecretsResponseSchema, { value }),
+        await call('PUT', `/api/secrets/${encodeURIComponent(name)}`, SecretsResponseSchema, {
+          value,
+          purpose,
+        }),
       );
       setSaid(`Saved ${name}. Its value cannot be shown again.`);
       setName('');
+      setPurpose('');
     } catch (error) {
       setFailure(whyRefused(error));
     } finally {
@@ -689,8 +1089,12 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
       </h2>
       <p className="notice">
         A secret's value can never be shown again once it is saved: not here, and not anywhere else in
-        Rangefinder. Only its name, who saved it and when are listed. To change one, save a new value under
-        the same name.
+        Rangefinder. Only its name, what it is for, who saved it and when are listed. To change one, or what
+        it is for, save a new value under the same name.
+      </p>
+      <p className="muted">
+        A secret is only ever used for what it was saved for: the model that drafts plans takes only a secret
+        saved as a model's key, and cloning only one saved as a token for cloning repos.
       </p>
       {state.status === 'loading' && <Loading>Loading secrets</Loading>}
       {state.status === 'failed' && (
@@ -706,6 +1110,7 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
                 <thead>
                   <tr>
                     <th scope="col">Name</th>
+                    <th scope="col">What it is for</th>
                     <th scope="col">Saved by</th>
                     <th scope="col">When</th>
                     <th scope="col">
@@ -717,6 +1122,7 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
                   {secrets.map((secret) => (
                     <tr key={secret.name}>
                       <td className="key">{secret.name}</td>
+                      <td>{PURPOSES[secret.purpose]}</td>
                       <td>{secret.by.name}</td>
                       <td>
                         <time dateTime={secret.at}>{when(secret.at)}</time>
@@ -805,6 +1211,36 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
               )}
             </div>
             <div className="setting-field">
+              <label htmlFor={purposeId}>What it is for</label>
+              <select
+                id={purposeId}
+                ref={purposeBox}
+                value={purpose}
+                aria-invalid={purposeError !== null}
+                aria-describedby={`${purposeId}-hint${purposeError ? ` ${purposeId}-error` : ''}`}
+                onChange={(event) => {
+                  setPurpose(event.target.value as SecretPurpose | '');
+                  setPurposeError(null);
+                }}
+              >
+                <option value="">Choose what it is for</option>
+                {(Object.keys(PURPOSES) as SecretPurpose[]).map((one) => (
+                  <option key={one} value={one}>
+                    {PURPOSES[one]}
+                  </option>
+                ))}
+              </select>
+              <p className="muted" id={`${purposeId}-hint`}>
+                A secret is used only for this. It cannot be changed afterwards except by saving the secret
+                again.
+              </p>
+              {purposeError && (
+                <p className="field-error" id={`${purposeId}-error`}>
+                  {purposeError}
+                </p>
+              )}
+            </div>
+            <div className="setting-field">
               <label htmlFor={valueId}>Value</label>
               {/* Never filled in: not by the page, which is never sent a value, and not by the browser. */}
               <input
@@ -849,7 +1285,7 @@ type AuditEntry = AuditResponse['entries'][number];
 function whatChanged(entry: AuditEntry): string {
   if (entry.kind === 'secret') {
     const did = entry.action === 'delete' ? 'Deleted' : entry.action === 'replace' ? 'Replaced' : 'Set';
-    return `${did} the secret ${entry.target}`;
+    return `${did} the secret ${entry.target}${entry.purpose ? `, as: ${PURPOSES[entry.purpose].toLowerCase()}` : ''}`;
   }
   if (entry.action === 'remove') {
     return `Returned ${entry.target} to the config file's value${entry.before === null ? '' : ` (it was ${entry.before})`}`;
@@ -1023,7 +1459,14 @@ export function SettingsPage() {
         </section>
       )}
       {data.settings.map((setting) => (
-        <SettingSection key={setting.key} setting={setting} canEdit={canEdit} onChanged={changed} />
+        <SettingSection
+          key={setting.key}
+          setting={setting}
+          canEdit={canEdit}
+          onChanged={changed}
+          bounds={data.serverDraft}
+          secretsVersion={version}
+        />
       ))}
       {canEdit && <SecretsSection onChanged={() => setVersion((n) => n + 1)} />}
       {canEdit && <ChangesSection version={version} />}

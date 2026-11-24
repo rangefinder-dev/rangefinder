@@ -541,3 +541,95 @@ describe('the gate log beside a draft', () => {
     expect(logs).toBe(2);
   });
 });
+
+describe('drafting a plan on the server', () => {
+  const onServer = {
+    available: true,
+    agent: 'anthropic drafter-1',
+    repos: ['acme/claims-service', 'acme/ios-app'],
+    allCheckouts: false,
+    reason: null,
+    readOnlyBy: null,
+    server: {
+      modelHost: 'api.model.example',
+      listedOnly: false,
+      leftToday: 3,
+      repos: [
+        {
+          name: 'acme/claims-service',
+          from: 'git.example.com/acme/claims-service',
+          ref: null,
+          fetchedAt: null,
+        },
+        {
+          name: 'acme/ios-app',
+          from: 'git.example.com/acme/ios-app',
+          ref: 'release',
+          fetchedAt: '2026-11-24T09:15:30.000Z',
+        },
+      ],
+    },
+  };
+
+  it('says before the press which repos are read, where their contents are sent, and how fresh each copy is', async () => {
+    start(() => jsonResponse(200, page(onServer)));
+    await screen.findByRole('button', { name: 'Draft a plan' });
+    expect(
+      screen.getByText(
+        /the file contents the model \(anthropic drafter-1\) asks for are sent to api\.model\.example/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/runs on this machine/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/You can have 3 more plans drafted today; the count starts again at 00:00 UTC\./),
+    ).toBeInTheDocument();
+    const repos = within(screen.getByRole('list', { name: 'Repos the server will read' })).getAllByRole(
+      'listitem',
+    );
+    expect(repos.map((item) => item.textContent)).toEqual([
+      'acme/claims-service (from git.example.com/acme/claims-service): the server has no copy yet, and will clone it first',
+      "acme/ios-app (from git.example.com/acme/ios-app, at release): the server's copy was last fetched 2026-11-24 09:15 UTC, and is fetched again first if that is more than a few minutes ago",
+    ]);
+  });
+
+  it('says while it runs that the server is reading and where contents go, and shows a failure in the server’s fixed words', async () => {
+    const draft = held();
+    const { user } = start((url, init) =>
+      init?.method === 'POST' && url === `${BASE}/draft` ? draft.response : jsonResponse(200, page(onServer)),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Draft a plan' }));
+    expect(
+      await screen.findByText(
+        'Drafting with anthropic drafter-1: the server is reading acme/claims-service, acme/ios-app, and sending what the model asks to read to api.model.example. This can take a few minutes.',
+      ),
+    ).toBeInTheDocument();
+    draft.release(
+      jsonResponse(502, {
+        error: 'server_draft_model_failed',
+        reason: 'The model did not produce a draft: the model API is failing or busy.',
+      }),
+    );
+    expect(
+      await screen.findByText('The model did not produce a draft: the model API is failing or busy.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('says why when it cannot draft, and still offers the context pack', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        page({
+          ...onServer,
+          available: false,
+          repos: [],
+          reason: 'No model has been chosen to draft plans. Ask an admin to set it on the Settings page.',
+          server: { modelHost: null, listedOnly: false, repos: [] },
+        }),
+      ),
+    );
+    expect(await screen.findByText(/No model has been chosen to draft plans\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy the context pack' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Draft a plan' })).not.toBeInTheDocument();
+  });
+});

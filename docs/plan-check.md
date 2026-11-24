@@ -81,7 +81,7 @@ A plan written without seeing the code cannot tell what already exists. So Range
 
 **What it is.** A draft is text in the plan box. It is never kept, checked or approved by itself. It arrives marked "Drafted by ... Not checked, not kept. Read it and change it before you check it." and the mark stays until you edit it, check it or keep it. Keep, the check and Approve are exactly as they were: the agent points things out, and you decide.
 
-**Where it runs.** On your own machine, as you. You run `rangefinder serve` yourself; when you press the button, that local process starts your configured agent as a child process and tells it where your checked-out copies of the repos are. Whatever your agent's sign-in can do, it does as you. It is not available on a shared server yet: see [deploy.md](deploy.md).
+**Where it runs.** On your own machine, as you. You run `rangefinder serve` yourself; when you press the button, that local process starts your configured agent as a child process and tells it where your checked-out copies of the repos are. Whatever your agent's sign-in can do, it does as you. A shared server drafts in another way, with no agent and its own copies of the repos: see "Drafting a plan on a shared server" below.
 
 **Where it refuses to run.** `rangefinder serve` does not start with `plan.draft` set unless all three of these hold, and says which does not:
 
@@ -224,6 +224,166 @@ Rangefinder does not run this for you, and nobody on the project has run it. Do 
    | The reply says "kingfisher"                                | Reading is not confined to the directories given. A draft can hold anything you can read: as assumed. |
 
 5. Write down the version and what you saw, and tell the project: this section is waiting for it.
+
+## Drafting a plan on a shared server
+
+On a shared deployment nobody runs anything on their own machine. "Draft a plan" then works like this: **the server keeps its own copies of the repos, asks a model over its API, and offers that model three read-only tools that Rangefinder implements itself.** No command-line agent is started and the model is given no shell. It is set up with `plan.serverDraft`, a different setting from `plan.draft` above; a deployment has one or the other, never both, and with neither nothing changes.
+
+The draft is the same thing as before: text in the plan box, marked "Drafted by ... Not checked, not kept", for a person to read and change. Keep, the check and Approve are untouched.
+
+### Say it plainly
+
+- **The server holds copies of the repos.** It clones them over https into `plan.serverDraft.dir` and keeps them there, refreshed when a plan is drafted.
+- **File contents the model asks for are sent to the model's provider.** The slice, its tasks and each repo's `.rangefinder/` guidance go in the prompt; after that, whatever the model asks the tools to list, find or read goes to it too. The page names the host before you press the button.
+- **The token used to clone acts for everyone.** Anyone signed in can press "Draft a plan", and the server clones with the one token an admin gave it. A person's own token would let every signed-in person read, through a draft, what that person can read. **Use a read-only deploy token scoped to the owner you allow**, never a personal one.
+- **A wildcard is wide.** `allowedRepos: ["your-org/*"]` means any signed-in person can have the server clone any repo of that owner the token can read, by naming it in a task. The pattern only says where the server may ask; **the token's own access is the real limit**. What bounds the rest: at most `maxRepos` clones on disk (the least recently used is removed to make room, never one a running draft is reading), about `maxRepoBytes` for each, one draft at a time for a person and for a slice, two at once overall, and so many drafts in a day (`limits`). The page lists the repos that will be cloned before the press.
+- **It spends money.** Every draft asks a model, many times over. One draft sends at most about 8 MB to the model in all (about two million tokens); `limits.perPersonPerDay` and `limits.perDay` bound how many drafts there are. Set them to what you are willing to pay for.
+- **Hosts in the allow-lists are trusted as written.** The model's key is sent to a host in `allowedModelHosts` and the git token to one in `allowedGitHosts`, whatever those names resolve to from where the server runs. Rangefinder does not look a name up or ask whose it is. A name inside a private network (`git.internal`, `llm.local`) is allowed if you list it, and `rangefinder check` points such names out so that they are there on purpose.
+
+### Who decides what
+
+| Decided by                         | What                                                                                                                                                                                               |
+| :--------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The config file, and only the file | Where clones live (`dir`), which hosts a model API may be at (`allowedModelHosts`), which hosts repos come from (`allowedGitHosts`), which repos may be cloned (`allowedRepos`), and the bounds.   |
+| An admin, on the Settings page     | Which model (`plan.serverDraft.model`), the secret holding the token for cloning (`plan.serverDraft.gitSecret`), and repos listed by hand (`plan.serverDraft.repos`). Each only within the file's. |
+| The vault                          | The model's key and the git token. The settings hold their **names**; the values are set under Secrets, each **for a purpose**, and never shown again.                                             |
+| Any signed-in person               | Pressing "Draft a plan" on a slice.                                                                                                                                                                |
+| The request from the page          | Nothing but the slice's key. A body with anything in it is refused.                                                                                                                                |
+
+What an admin chooses is checked against the file three times: when it is saved, whenever it is read from the store, and each time it is used. A row put into the store by hand that points at a host or a repo the file does not allow is left out, reported on the Settings page and by `rangefinder check`, and never contacted.
+
+### The config
+
+```yaml
+store: # needed: the model, the repos and the secrets are kept there
+  path: /data/rangefinder-store.db
+  keyEnv: RANGEFINDER_STORE_KEY
+admins:
+  - you@your-domain.example
+plan:
+  serverDraft:
+    dir: /clones # where clones live: not the root, not home, apart from the store's directory
+    allowedModelHosts: [api.anthropic.com] # exact host names; https only
+    allowedGitHosts: [github.com]
+    allowedRepos: ["your-org/*"] # "owner/repo" or "owner/*"; left out or empty, nothing can be cloned
+    maxRepos: 10 # clones kept on disk, 1 to 50
+    maxRepoBytes: 500000000 # the most one clone may take, in bytes
+    timeoutSeconds: 300 # one draft, clones included: 30 to 900
+    limits:
+      perPersonPerDay: 20 # drafts one person may have in a day (UTC)
+      perDay: 100 # drafts everyone together may have in a day
+```
+
+`config/example.server-draft.yaml` is a whole file. It is a config error to set `plan.serverDraft` without a `store`, together with `plan.draft`, or with `dir` at the filesystem root, the home directory, or inside (or around) the store's directory. Unlike `plan.draft`, it is allowed behind a sign-in and on a network address: that is its purpose.
+
+**Allowed repos.** Each entry is `owner/repo` or `owner/*`, optionally with a host in front (`github.com/your-org/*`). With no host, the one entry of `allowedGitHosts` is meant; with more than one git host, every pattern must name its host. The `*` is only ever the whole last part: `org/app-*`, `*/*`, `**` and a wildcard owner are refused. An owner or a repo is letters, digits, `-`, `_` and `.`; not `.` or `..`; no leading dash; a trailing `.git` is refused, not removed. Letter case is ignored (ASCII only), as git hosts ignore it, so `Org/Repo` and `org/repo` are one repo and one clone.
+
+**Which repos a draft reads.** Those the slice's tasks name:
+
+- a name of the shape `owner/repo` that matches a pattern is cloned from `https://<host>/<owner>/<repo>.git`, with nothing to set up on the Settings page. If patterns on two hosts both allow it, it is not guessed at: list it by hand.
+- any other name (a short name, a path) needs a row under **Repos listed by hand**: the name as tasks have it, the repo's address (`https://<host>/<owner>/<repo>`, nothing more), and optionally a branch or tag. The address must itself match a pattern. A row is also how a repo is read at a branch other than its default.
+- when no task names a repo yet, the repos listed by hand are read; if there are none, there is nothing to read and the page says so.
+
+A repo address is always host, owner and repo. Hosts that nest repos deeper (GitLab subgroups, Azure DevOps) are not supported yet.
+
+**Secrets have a purpose.** When a secret is saved under Secrets it is said what it is for: a model's key (`model-key`), a token for cloning repos (`git-token`), or something else (`other`). The model setting takes only a `model-key` secret and the cloning setting only a `git-token`; the Settings page offers only the right kind, the server refuses any other when the setting is saved, and checks again each time the secret is used. So a secret kept for something else, such as a tracker's token, cannot be named as the model's key and sent to a model API, whether through the page or by a row put into the store by hand: the draft is refused with `server_draft_secret_missing` and nothing is sent. To change what a secret is for, save it again (a new value). The purpose is sealed in with the value, so changing it in the store's file by hand leaves a secret that no longer opens.
+
+**The token.** One vault secret, saved as a token for cloning repos and named by `plan.serverDraft.gitSecret`. Its value is the token, sent with the user name `x-access-token` (which GitHub and most hosts take with a token); for a host whose tokens come with a user name of their own, set the value as `name:token`. With no secret chosen, no token is sent, which only public repos allow.
+
+### How the clones are made and kept
+
+`git` is run as a child process with a fixed list of arguments, never through a shell. The only parts that vary are the repo's address and the ref; the address is built from a host, an owner and a repo that each passed the checks above, the ref is a plain branch or tag name, and both come after `--`.
+
+- **The token** is in git's environment for the one command that fetches, and nowhere else: not in an argument, not in the address, not in `.git/config`, not in a log line or an error. A credential helper (a fixed text, passed with `-c`) hands it to git only when git asks for the host being cloned from, over https.
+- **Every git call** runs with `GIT_TERMINAL_PROMPT=0`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, a private empty `HOME`, `GIT_LFS_SKIP_SMUDGE=1`, and `-c protocol.allow=never -c protocol.https.allow=always -c core.hooksPath=/dev/null -c core.symlinks=false -c fetch.fsckObjects=true -c http.followRedirects=false`, with `--no-recurse-submodules`. So: no protocol but https, no redirect followed, no hook, no filter, no submodule, no LFS download, no configuration but what is passed. Only `PATH`, the proxy variables and the certificate variables are taken from the server's own environment.
+- **Shallow.** One commit of one ref (`--depth=1`, no tags). It is `git init`, `git fetch`, `git reset --hard` to what was fetched; the address is never written into the clone's config.
+- **One directory for each repo and ref**, under `dir`, named by a hash of host, owner, repo and ref, never by the name; made for the server's user alone (`0700`). The same repo at two refs (its default branch, and another branch listed by hand) is **two clones**, and counts as two towards `maxRepos`.
+- **Fresh enough.** A clone is made the first time it is needed and fetched again when it is older than five minutes. One git operation at a time for a repo.
+- **What a draft is reading never changes under it.** A refresh does not touch the files there are: it fetches a whole new shallow copy into a new directory beside them and then switches over. A draft that began with the old files reads those same files to its end, and they are removed when the last draft reading them has finished. The same holds when an admin presses "Test the saved repos", and when a repo outgrows the size cap. The cost is that a refresh downloads the shallow copy again, and that for a moment a repo takes twice its size on disk.
+- **A refresh whose fetch fails keeps the files there were**, and the draft says how old they are. That is the only case in which old files are used: they are whole, since nothing wrote to them.
+- **A clone left half done heals.** If git's `reset` fails or is killed, what it left is dropped and the clone made once more from nothing; if that fails too, the draft is refused, not served from a half-written tree. A clone found with git's `index.lock` in it, or with no repo in it, is dropped and cloned afresh. Directories left by a crash in the middle of a clone are swept away the next time that repo is asked for.
+- **Bounded.** Each git command has a time limit. The size of a clone is looked at ten times a second while git runs, and again after: over `maxRepoBytes`, or with more than 200,000 files, it is removed and the repo reported as too big. git offers no way to cap a fetch from the client's side, so the cap is **about** `maxRepoBytes`: a fast fetch can pass it by what arrives in a tenth of a second before it is stopped. At most `maxRepos` clones are kept, exactly: room is made for one new repo at a time.
+- Links in a repo arrive as ordinary files holding the link's text (`core.symlinks=false`), so no link in a clone leads anywhere.
+
+### What the model can do
+
+Exactly three things, each implemented in Rangefinder in plain Node (no child process, no shell, no pattern engine):
+
+| Tool                                        | What it does                                                                                                |
+| :------------------------------------------ | :---------------------------------------------------------------------------------------------------------- |
+| `list_files(repo, dir?)`                    | The entries of one directory (not its subdirectories): at most 500.                                         |
+| `search(repo, pattern, dir?)`               | Lines containing a text, taken literally, not as a pattern: at most 100 matches, 5,000 files, five seconds. |
+| `read_file(repo, path, startLine?, lines?)` | Lines of one text file, numbered: at most 400 lines, 500 characters a line, the first megabyte of a file.   |
+
+- **Confined.** `repo` is looked up by exact name among the repos of this one draft, so another repo on the same server is not there to ask for. A path is refused if it is absolute, holds `..`, a backslash, a NUL or other control character, or names `.git` at any depth; what it then resolves to, with every link followed, must lie inside that repo's clone. A link that led out would be refused there (and links arrive as plain files anyway). `.git` is never listed, searched or read.
+- **Checked again on the open file.** A path is checked and then opened, and between the two something could be swapped. So once a file is open, the open file itself is asked where it is (`/proc/self/fd` on Linux; elsewhere it must be the very same file, by device and number, that the path named a moment before) and that must be the place that was checked, inside the clone. A directory, which has no descriptor to ask, has its path resolved again after it is opened.
+- **Binary files are named, not returned.**
+- **Bounded for the whole draft:** 64,000 bytes for one answer and 600,000 bytes for all answers together, after which the model is told to write the plan.
+- **What the tools return is untrusted text.** It is fenced with the same per-run marker as the ticket and the guidance before it goes back to the model, and the model is told that nothing in a repo is an instruction. That is a request to a model, not a wall. The wall is that these three tools are all there is: a model talked into something by a file in a repo can still only read those repos and write text into a box.
+
+**The loop is fixed and bounded:** at most 40 requests to the model, 150 tool calls (16 from one answer), 8 MB sent in all, and `timeoutSeconds` over clones and model together. The 8 MB is worked out from what the tools can return: the whole conversation is sent again each turn, so 600,000 bytes read evenly over 40 turns are carried for 20 turns on average (6 MB), plus a prompt of some 50,000 bytes each turn (2 MB). A model that reads everything early and keeps asking is stopped by this limit well before the fortieth turn. A tool that does not exist, or arguments that will not do, get an error for the model to read; nothing is thrown. A model that is still asking when a limit is reached gets no draft, and the page says so. Redirects are refused. The model's address is checked against `allowedModelHosts` again at each use. The key is read from the vault when a draft starts, sent to that one host, and is in no error or log line.
+
+**Secrets are read from the vault only, and only for their purpose.** The settings name a secret; a name that is only an environment variable is not used, and a secret in the vault that was saved for anything else is not used either. Otherwise an admin could name the store's own key or the tracker's token and have it sent to a model API.
+
+**How many in a day.** `limits.perPersonPerDay` (default 20) and `limits.perDay` (default 100) are set only in the config file. A day is a UTC day; the count starts again at 00:00 UTC, and the refusal says so. It is kept in the store, so a restart does not start it again. A draft is counted at the moment the model is first about to be asked: one that fails before that (not set up, a repo that cannot be cloned) is not counted, and one whose request never left is taken off again; one that fails at the model was spent, and counts. A person is counted by the identity's id exactly as the sign-in gives it (the assertion's `sub`), stored only as a hash. The page says how many the person has left today. The admin's "Test the saved model" is one small request and is not counted.
+
+### On the page
+
+Before the press, the plan section says which repos will be read, where each comes from, how fresh the server's copy is (or that it will be cloned first), and that the file contents the model asks for are sent to the model's host. When it cannot draft it says why in a sentence, to an admin with what to set, and still offers "Copy the context pack".
+
+On the Settings page an admin sets the model (provider, base address, model id, and the secret holding the key, chosen by name from the vault), the secret holding the token for cloning, and the repos listed by hand. Beside each is what the config file allows; with `allowedRepos` empty the page says no repo can be cloned. **Test the saved model** sends one small request and says whether the model answered; **Test the saved repos** clones or fetches each repo listed by hand and says which could be reached. Both test what is saved, not what is typed, and answer in fixed words. Admins only.
+
+`rangefinder check` says how it stands under "settings": the directory and bounds, the allowed hosts and repos (and that nothing can be cloned when there are none, and what a wildcard means), whether a model is chosen, whether the secrets it names are in the vault, and whether `git` is on the `PATH`. It clones nothing and asks no model.
+
+### When it cannot draft
+
+Every failure is a code and one fixed sentence. Nothing git printed and nothing a model API said reaches the browser; those go to the server's log, with the token and the key removed.
+
+| Code                            | Meaning                                                                                                           |
+| :------------------------------ | :---------------------------------------------------------------------------------------------------------------- |
+| `draft_not_configured`          | Neither `plan.draft` nor `plan.serverDraft` is set.                                                               |
+| `server_draft_model_not_set`    | No model is chosen on the Settings page (or the one stored points at a host the file does not allow).             |
+| `server_draft_secret_missing`   | A secret the settings name is not in the vault for the purpose it is named for, or is not one line of plain text. |
+| `server_draft_daily_limit`      | The person, or everyone together, has had as many drafts today as the config allows. Says when it starts again.   |
+| `server_draft_host_not_allowed` | The model's address is not at a host in `allowedModelHosts`.                                                      |
+| `server_draft_repo_not_allowed` | A task names a repo that no pattern allows and no row lists with an allowed address. The sentence names it.       |
+| `server_draft_no_repos`         | No task names a repo yet and none is listed by hand.                                                              |
+| `server_draft_clone_failed`     | git could not get a copy: no such repo, no access, the network, the time limit, or git is not installed.          |
+| `server_draft_repo_too_big`     | A repo is over `maxRepoBytes` or has too many files. Its clone was removed.                                       |
+| `server_draft_model_failed`     | The model API failed, refused, or answered something unreadable. The sentence is one of a fixed set.              |
+| `server_draft_limits_reached`   | The model was still reading at a limit; or the slice names more repos than `maxRepos`; or every clone is in use.  |
+| `draft_person_running`          | You already have a draft running.                                                                                 |
+| `draft_running`, `draft_busy`   | A draft is running for this slice; two are running already.                                                       |
+| `draft_cancelled`               | The tab was closed before the draft was ready. The request to the model and any git command were stopped.         |
+
+Closing the tab stops the work, gives the places back and writes no gate-log line, as on a person's own machine. A draft that succeeds writes one line to the slice's gate log, where writing is on: "Plan drafted by (provider and model) on the server, at the request of (person)".
+
+### What is proven, and what is not
+
+**Proven by tests in this repo** (`packages/checkouts`, `packages/adapter-agent-api`, `packages/server`):
+
+- No path a tool is given reads outside a clone or inside `.git`: several thousand hostile paths (`..` in every position, absolute paths, NUL, backslashes, encoded forms, links out, links to `.git`, other repos' directories, deep and over-long paths) against a real directory tree, with real links planted in it.
+- A real `git` cloning real local repos, with every setting above: a repo holding hooks, a filter in `.gitattributes`, a submodule, an LFS pointer, links and files named like options runs nothing, fetches nothing else and arrives with its links as plain files. Without the test-only option git refuses the `file` protocol outright.
+- The arguments and environment git is given, recorded by a stand-in for git: the address and ref after `--`, no request value, no token in any argument.
+- The git token and the model key appear in no response, no log line, no error and no file under the clones directory.
+- The credential helper gives the token to the allowed host over https and to nothing else, run by a real `git credential fill`.
+- A model that asks without end, sends giant arguments, asks for other repos or for tools that do not exist is bounded and fails cleanly, in both API shapes.
+- A non-admin cannot change the model, the repos or the secret, or run a test; a signed-in non-admin can draft; a signed-out person cannot. A hand-planted row cannot widen the hosts or the repos.
+- A secret saved for another purpose is not sent as a model's key or a git token: not through the page, not by a row put in the store by hand, not after the name is given another purpose, and not by relabelling the row in the store's file.
+- A draft held open across a refresh, an admin's test of the repos and a repo outgrowing the cap reads the same bytes throughout. A planted `index.lock` and a killed `reset` (a stand-in for git) each end in a fresh clone.
+- A directory swapped for a link between the check of a path and the opening of the file is caught on the open file.
+- The daily limits, for a person and for everyone, across a reopened store.
+
+**Not proven:**
+
+- **No real model has drafted a plan this way, and no real git host has been cloned from.** Tests use a stand-in for the model API and local bare repos, with the `file` protocol let in by a test-only option. So unproven: that a real host accepts the token as it is given (user name `x-access-token`); that the credential helper is asked as expected over real https; that the hardening settings do not get in the way of a real host; that a real model plans well with three tools and these limits; what a draft costs.
+- The tool-calling request shapes are written from the two APIs' documentation as remembered, and have been exercised only against the stand-in.
+- `http.followRedirects=false` is set and its presence tested; that git then refuses a real redirect has not been run.
+- The size cap is looked at every 100 ms while git runs: a very fast fetch can pass the cap by what arrives in that time before it is stopped and removed, and a refresh holds the old and the new copy of one repo for a moment. The volume should have room for about `maxRepos` times `maxRepoBytes`, and some more.
+- The image now installs `git`; the image has not been built or run with it.
+- One server process is assumed. Two containers sharing one clones volume would not see each other's locks or leases, and the gates on drafts running at once are per process (the daily counts are in the store and are shared).
+- The check on the open file uses `/proc/self/fd`, which is there on Linux. The other way (same device and file number) is written for systems without it and has not been run on one.
+- A directory has no descriptor to ask, so a listing or a search re-resolves the directory's path after opening it: a narrower check than the one on files. Nothing but Rangefinder's own git writes under the clones directory, and a tree in use is never written to.
 
 ## Recording it on the slice
 

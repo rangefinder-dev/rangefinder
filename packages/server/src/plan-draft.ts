@@ -26,9 +26,21 @@ export const MAX_DRAFTS_AT_ONCE = 2;
  */
 export class DraftGate {
   readonly #running = new Set<string>();
+  readonly #people = new Map<string, string>();
 
-  /** Takes a place for the slice, or says why there is none. Not asynchronous, so two cannot both get in. */
-  enter(sliceKey: string): void {
+  /**
+   * Takes a place for the slice, or says why there is none. Not asynchronous, so two cannot both
+   * get in. With a person named (drafting on a shared server, where a draft spends money), that
+   * person may have one draft running and no more.
+   */
+  enter(sliceKey: string, person?: string): void {
+    if (person !== undefined && [...this.#people.values()].includes(person)) {
+      throw new PlanRequestError(
+        'draft_person_running',
+        429,
+        'You already have a plan being drafted. Wait for it to finish before you start another.',
+      );
+    }
     if (this.#running.has(sliceKey)) {
       throw new PlanRequestError(
         'draft_running',
@@ -44,10 +56,12 @@ export class DraftGate {
       );
     }
     this.#running.add(sliceKey);
+    if (person !== undefined) this.#people.set(sliceKey, person);
   }
 
   leave(sliceKey: string): void {
     this.#running.delete(sliceKey);
+    this.#people.delete(sliceKey);
   }
 }
 
@@ -223,6 +237,7 @@ export async function draftAvailability(
       reason:
         "A plan cannot be drafted just now: this slice's tasks could not be read from the tracker, so the repos to read are not known. Load the page again in a moment.",
       readOnlyBy: null,
+      server: null,
     };
   }
   const readOnlyBy = readOnlyByOf(deps);
@@ -234,6 +249,7 @@ export async function draftAvailability(
         allCheckouts: state.allCheckouts,
         reason: null,
         readOnlyBy,
+        server: null,
       }
     : {
         available: false,
@@ -242,6 +258,7 @@ export async function draftAvailability(
         allCheckouts: false,
         reason: state.reason,
         readOnlyBy,
+        server: null,
       };
 }
 
@@ -276,7 +293,13 @@ export async function readContextPack(deps: Deps, sliceKey: string): Promise<Pla
   const draft = deps.config.plan.draft;
   const notices: string[] = [];
   let checkouts: Checkout[] = [];
-  if (draft === undefined) {
+  if (deps.config.plan.serverDraft !== undefined) {
+    // Plans are drafted on the server here. Its clones are for that and are not read for a pack
+    // handed out by hand, so the pack says what it lacks and where the fuller way is.
+    notices.push(
+      'Plans are drafted on the server here ("Draft a plan" on this page), which reads its own copies of the repos. This pack is for planning by hand and holds no guidance files from the repos: give your own agent the repos as well.',
+    );
+  } else if (draft === undefined) {
     notices.push(
       'No checkouts are configured here (plan.draft.checkouts), so no guidance files from the repos are included.',
     );
@@ -298,7 +321,7 @@ export async function readContextPack(deps: Deps, sliceKey: string): Promise<Pla
 const plain = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 
 /** The draft as text for the plan box: the plan itself, laid out, when the answer holds one. */
-function draftText(answer: string, slice: Slice): { plan: string; notices: string[] } {
+export function draftText(answer: string, slice: Slice): { plan: string; notices: string[] } {
   const read = parsePlanText(answer);
   if (!read.ok) {
     const text = plain(answer).trim();
@@ -342,7 +365,7 @@ export interface DraftOptions {
   signal?: AbortSignal | undefined;
 }
 
-const withdrawn = () =>
+export const withdrawn = () =>
   new PlanRequestError(
     'draft_cancelled',
     409,

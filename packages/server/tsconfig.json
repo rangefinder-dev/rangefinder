@@ -27,6 +27,12 @@
     },
     {
       "path": "../store"
+    },
+    {
+      "path": "../checkouts"
+    },
+    {
+      "path": "../adapter-agent-api"
     }
   ]
 }

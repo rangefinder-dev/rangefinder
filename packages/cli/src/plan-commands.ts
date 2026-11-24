@@ -59,6 +59,14 @@ export async function contextCommand(deps: Deps, sliceKey: string, guidanceDirs:
  * same act as "Draft a plan" on the slice's page: nothing is kept, checked or approved by it.
  */
 export async function planDraftCommand(deps: Deps, sliceKey: string): Promise<Lines> {
+  // Where plans are drafted on the server, that is done from a slice's page, by a signed-in
+  // person, with the server's own clones, counts and gates. This command starts none of that, and
+  // must not say that drafting is not set up when it is.
+  if (deps.config.plan.serverDraft !== undefined) {
+    throw new ConfigError(
+      'No plan was drafted. Plans are drafted on the server here (plan.serverDraft), and that is started from the slice\'s page: open the slice in the app and press "Draft a plan". This command drafts only with plan.draft, on your own machine.',
+    );
+  }
   let cause: unknown;
   try {
     const draft = await draftPlan(deps, sliceKey, personAtKeyboard(deps) ?? AUTOMATION, {

@@ -528,6 +528,31 @@ export const PlanDraftAvailabilitySchema = z.object({
    * when a person wrote it out and so vouches for it. Null when there is no such command.
    */
   readOnlyBy: z.enum(['preset', 'config']).nullable().default(null),
+  /**
+   * Set when plans are drafted on the server itself: where file contents the model asks for are
+   * sent, and each repo the server would clone, with how fresh its copy is. Null everywhere else.
+   */
+  server: z
+    .object({
+      /** The host of the model API: what the model asks to read is sent there. */
+      modelHost: z.string().nullable(),
+      /** True when no task names a repo yet, so the repos an admin listed by hand would be read. */
+      listedOnly: z.boolean(),
+      /** How many more plans the person asking may have drafted today. Null when it is not known. */
+      leftToday: z.number().int().nonnegative().nullable().default(null),
+      repos: z.array(
+        z.object({
+          name: z.string(),
+          /** Where it is cloned from, as host/owner/repo. */
+          from: z.string(),
+          ref: z.string().nullable(),
+          /** When the server's copy was last fetched; null when it has none yet. */
+          fetchedAt: z.iso.datetime().nullable(),
+        }),
+      ),
+    })
+    .nullable()
+    .default(null),
 });
 export type PlanDraftAvailability = z.infer<typeof PlanDraftAvailabilitySchema>;
 
@@ -588,6 +613,7 @@ export const PlanPageResponseSchema = z.object({
     allCheckouts: false,
     reason: null,
     readOnlyBy: null,
+    server: null,
   }),
   /** Null when no plan has been kept on the slice. */
   plan: CheckedPlanSchema.nullable(),

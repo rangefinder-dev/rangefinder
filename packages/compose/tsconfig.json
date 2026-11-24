@@ -42,6 +42,9 @@
     },
     {
       "path": "../store"
+    },
+    {
+      "path": "../checkouts"
     }
   ]
 }

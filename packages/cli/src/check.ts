@@ -1144,7 +1144,9 @@ async function describeDrafting(
     return {
       lines: parts.config.modules.plan
         ? [
-            'Drafting a plan from a slice’s page is off: plan.draft is not set. docs/plan-check.md says how to set it.',
+            parts.config.plan.serverDraft
+              ? 'Drafting a plan from a slice’s page is done on the server (plan.serverDraft), with a model API and not with this agent: see "settings" below.'
+              : 'Drafting a plan from a slice’s page is off: plan.draft is not set. docs/plan-check.md says how to set it.',
           ]
         : [],
       problems: [],

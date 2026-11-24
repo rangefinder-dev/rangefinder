@@ -36,6 +36,8 @@ export const AGENT_FAILURE_CODES = [
   'not_configured',
   /** Whoever asked went away before the agent answered, and it was stopped. */
   'cancelled',
+  /** A bound on one piece of work was reached: turns, tool calls, or how much was sent. */
+  'limits',
 ] as const;
 export type AgentFailureCode = (typeof AGENT_FAILURE_CODES)[number];
 
@@ -87,6 +89,7 @@ const PHRASES: Record<AgentFailureCode, string> = {
   bad_answer: 'the agent wrote something that could not be read as an answer',
   not_configured: 'the agent is not configured',
   cancelled: 'the request was withdrawn before the agent answered, and the agent was stopped',
+  limits: 'the model was still reading when the limits on one draft were reached',
 };
 
 /**
