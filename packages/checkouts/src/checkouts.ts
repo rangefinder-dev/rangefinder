@@ -114,6 +114,7 @@ const TOKEN = /^[\x21-\x7e]{1,4096}$/;
  * "get" and what it wants credentials for on standard input.
  */
 export const CREDENTIAL_HELPER =
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: shell text, not a template
   '!f() { test "$1" = get || return 0; h=; p=; while IFS= read -r l; do case "$l" in host=*) h=${l#host=};; protocol=*) p=${l#protocol=};; esac; done; test "$p" = https && test -n "$RANGEFINDER_GIT_TOKEN" && test "$h" = "$RANGEFINDER_GIT_HOST" && printf \'username=%s\\npassword=%s\\n\' "$RANGEFINDER_GIT_USER" "$RANGEFINDER_GIT_TOKEN"; return 0; }; f';
 
 /** Passed to every git command, before the command's own name. */
