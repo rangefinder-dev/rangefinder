@@ -1,0 +1,85 @@
+# Drafting a plan on a shared server. As a deployment behind a sign-in (docs/deploy-coolify.md),
+# plus the plan module, a store, and plan.serverDraft.
+#
+# What it means, plainly:
+# - The server holds copies of the repos. It clones them itself, over https, into plan.serverDraft.dir.
+# - The file contents the model asks to read are sent to the model's provider.
+# - The token used to clone acts for everyone who can press "Draft a plan". Use a read-only deploy
+#   token scoped to the owner below, not a person's own token.
+# - No command-line agent runs and the model has no shell: Rangefinder offers it three tools of its
+#   own (list a directory, find a text, read part of a file), confined to those copies.
+#
+# This file says where things may be fetched from and sent to. Which model, and its key, are chosen
+# by an admin on the Settings page, among what this file allows. docs/plan-check.md describes it all.
+# Every name and address below is a placeholder.
+
+server:
+  host: 0.0.0.0
+  port: 4400
+modules:
+  plan: true
+  review: false
+  boardSummary: true
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  issueTypes:
+    feature: Epic
+    slice: Story
+    task: Sub-task
+  statusMap:
+    To Do: ready
+    In Dev: in-build
+    Done: released
+  # Tasks name their repo by a label such as repo:your-org/claims-service.
+  repoLabelPrefix: "repo:"
+  writes:
+    enabled: true
+identity:
+  kind: trusted-proxy
+  header: cf-access-jwt-assertion
+  jwksUrl: https://your-team.cloudflareaccess.com/cdn-cgi/access/certs
+  issuer: https://your-team.cloudflareaccess.com
+  audience: your-application-audience-tag
+  allowedEmailDomains:
+    - your-domain.example
+admins:
+  - you@your-domain.example
+store:
+  path: /data/rangefinder-store.db
+  keyEnv: RANGEFINDER_STORE_KEY
+plan:
+  serverDraft:
+    # Where the clones live: a directory of its own, apart from the store's. In the published image
+    # and compose.coolify.yaml this is a volume.
+    dir: /clones
+    # The hosts a model API may be at. An admin chooses the model on the Settings page; its address
+    # must be at one of these, over https. Exact host names: no scheme, no port, no path.
+    allowedModelHosts:
+      - api.anthropic.com
+    # The hosts repos may be cloned from, over https.
+    allowedGitHosts:
+      - github.com
+    # The repos that may be cloned: "owner/repo", or "owner/*" for every repo of an owner. With two
+    # git hosts, put the host in front: "github.com/your-org/*". Left out or empty, nothing can be
+    # cloned and no plan can be drafted.
+    #
+    # "owner/*" means any signed-in person can have the server clone any repo of that owner the
+    # token can read, by naming it in a task. The token's own access is the real limit.
+    allowedRepos:
+      - your-org/*
+    # The most clones kept on disk (1 to 50; default 10). When full, the least recently used goes.
+    maxRepos: 10
+    # The most one clone may take on disk, in bytes (default 500 MB). A larger repo is not read.
+    maxRepoBytes: 500000000
+    # How long one draft may take, clones included: 30 to 900 seconds. A browser may drop a response
+    # held longer than about five minutes, so the default of 300 is the most that is useful.
+    timeoutSeconds: 300
+    # Not here, but on the Settings page (an admin sets them; they can also be given here as defaults):
+    #   model:     which provider, address, model id and the NAME of the vault secret holding its key
+    #   gitSecret: the NAME of the vault secret holding the token for cloning
+    #   repos:     rows for a repo a task names in some other way than owner/repo, or at another branch

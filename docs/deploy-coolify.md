@@ -66,6 +66,19 @@ Do that deliberately: it means a listed address is enough, so the Access policy 
 
 `/data` is the named volume `rangefinder-data` in `compose.coolify.yaml`, so the store outlives a redeploy. Leave `store` out and there is no store; the volume is then simply empty.
 
+To draft plans on the server, also add `plan.serverDraft` (`config/example.server-draft.yaml` has it whole):
+
+```yaml
+modules:
+  plan: true
+plan:
+  serverDraft:
+    dir: /clones
+    allowedModelHosts: [api.anthropic.com]
+    allowedGitHosts: [github.com]
+    allowedRepos: ["your-org/*"]
+```
+
 `demo` must be absent or `false`. With `identity.kind: local` the server refuses to start on anything but a loopback address, so a deployment without this section does not come up.
 
 ## 3. Coolify
@@ -96,12 +109,13 @@ Do that deliberately: it means a listed address is enough, so the Access policy 
 - **Everyone reads Jira as one account.** The tracker credentials are the deployment's, so use a dedicated read-only account. What each person may see is decided at Cloudflare, not in Jira.
 - **The config is in an environment variable** because Coolify sets variables more easily than it mounts files. `RANGEFINDER_CONFIG_YAML` wins over `RANGEFINDER_CONFIG`; `--config` wins over both.
 - **The model.** The image contains no agent command line. For the plan check and the review to use a model on a server, use the API kind of agent ([agents.md](agents.md)) and pass its key as a variable.
-- **Drafting a plan is not available here yet.** It starts an agent on the machine Rangefinder runs on, as the user it runs as, reading repos checked out there ([plan-check.md](plan-check.md)). A container has no checkouts and no harness, and one agent run as the deployment on behalf of everyone is not something this has been designed for. The server refuses to start with `plan.draft` set behind a sign-in or on a network address. Leave `plan.draft` out: the slice's page then offers the context pack to copy, for each person's own agent. Drafting works today on a person's own machine.
+- **Drafting a plan** works here with `plan.serverDraft` ([plan-check.md](plan-check.md), "Drafting a plan on a shared server"), which needs the `store` above. Set `plan.serverDraft.dir: /clones`: that is the named volume `rangefinder-clones` in `compose.coolify.yaml`, a volume of its own because the clones must be apart from the store. Then, as an admin on the Settings page: add two secrets (the model's key and a token for cloning), choose the model, and choose the secret that holds the token. Know what it means before you switch it on: **the server holds copies of your repos; the file contents the model asks for are sent to the model's provider; and the token you give it acts for everyone who can sign in**, so make it a read-only deploy token scoped to the owner you allow, not a person's own. `plan.draft`, the other way of drafting, is for a person's own machine and the server refuses to start with it here.
 - **One instance.** If `schedule.boardSummary` is set, run one container, or the summary is posted more than once.
+- **The clones volume needs room and no backup.** At most `plan.serverDraft.maxRepos` times `plan.serverDraft.maxRepoBytes`, plus some slack. It can be emptied at any time; clones are made again as plans are drafted.
 - **The store is the one thing to back up.** It is the file at `store.path`, on the `rangefinder-data` volume. The file and the key restore it; losing the key loses the secrets, though not the settings or their history ([settings.md](settings.md), "Backup and restore"). A deployment with no `store` needs no key and deploys without one.
 - **A store that cannot be used stops the container from starting**, with one line in its log saying why (the key is missing or is not the store's, the file is damaged). Run `node /app/packages/cli/dist/bin.js check` from Coolify's terminal: its "Settings and store" section says the same and what to do.
 - **Without a tunnel.** You can instead give `rangefinder` a domain in Coolify and put Cloudflare's proxy and Access in front of that. Remove the `cloudflared` service. The container is then reachable at the server's own address too; Rangefinder still refuses requests without Cloudflare's signature, but the tunnel is the tighter arrangement.
 
 ## Not yet proved
 
-This file has not been deployed to a real Coolify or run behind a real Cloudflare Access. The `rangefinder-data` volume and the image's `/data` directory, owned by the user the app runs as, have not been run either: if the store "cannot be made", the volume's directory is not writable by that user. The Cloudflare header, key address and issuer above are Cloudflare's documented ones; Coolify's handling of a multiline variable passed through a compose file is from its documentation, not from a run. If the config does not arrive whole, mount it as a file instead and set `RANGEFINDER_CONFIG` ([deploy.md](deploy.md)).
+This file has not been deployed to a real Coolify or run behind a real Cloudflare Access. The `rangefinder-data` volume and the image's `/data` directory, owned by the user the app runs as, have not been run either: if the store "cannot be made", the volume's directory is not writable by that user. The Cloudflare header, key address and issuer above are Cloudflare's documented ones; Coolify's handling of a multiline variable passed through a compose file is from its documentation, not from a run. If the config does not arrive whole, mount it as a file instead and set `RANGEFINDER_CONFIG` ([deploy.md](deploy.md)). The image now installs `git` and makes `/clones`, for drafting plans on the server; the image has not been built or run since, and no plan has been drafted on a real deployment.

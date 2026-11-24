@@ -1,7 +1,9 @@
 import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import type { StoredOverride } from '@rangefinder-dev/store';
 import { expect, test } from 'vitest';
-import { RangefinderConfigSchema, serverDraftPatterns } from './config.js';
+import { assertSafeToServe } from './compose.js';
+import { loadConfig, RangefinderConfigSchema, serverDraftPatterns } from './config.js';
 import { effectiveConfig, SETTINGS, settingOf, settingsAsConfig } from './settings.js';
 
 const proxy = {
@@ -270,4 +272,14 @@ test('a stored value of the wrong shape is left out', () => {
   // Null is a value for the git secret: no token.
   const cleared = effective(parsed({ gitSecret: 'GIT_TOKEN' }), override('plan.serverDraft.gitSecret', null));
   expect(cleared.config.plan.serverDraft?.gitSecret).toBeNull();
+});
+
+test('the example server-draft config in the repo is valid, and can be served behind its sign-in', () => {
+  const config = loadConfig(
+    fileURLToPath(new URL('../../../config/example.server-draft.yaml', import.meta.url)),
+  );
+  expect(config.plan.serverDraft?.dir).toBe('/clones');
+  expect(config.plan.serverDraft?.allowedRepos).toEqual(['your-org/*']);
+  expect(config.plan.draft).toBeUndefined();
+  expect(() => assertSafeToServe(config)).not.toThrow();
 });

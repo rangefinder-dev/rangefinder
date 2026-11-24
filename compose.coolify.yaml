@@ -26,8 +26,12 @@ services:
       # a secret, and keep a copy elsewhere: without it the secrets in the store cannot be read.
       RANGEFINDER_STORE_KEY: ${RANGEFINDER_STORE_KEY:-}
     # Where the store lives when the config sets store.path under /data. It outlives a redeploy.
+    # /clones is where the server keeps its own copies of repos when plans are drafted on the server
+    # (plan.serverDraft.dir: /clones). A volume of its own, apart from the store; it can be emptied
+    # at any time, and is filled again as plans are drafted.
     volumes:
       - rangefinder-data:/data
+      - rangefinder-clones:/clones
     # Reachable by the other service only. Do not give this service a domain in Coolify, and do
     # not publish a port: the tunnel is the only way in.
     expose:
@@ -47,3 +51,6 @@ services:
 volumes:
   # The settings changed from the app, the vault and their history: the one thing here to back up.
   rangefinder-data:
+  # Copies of repos, cloned by the server to draft plans from. Not worth backing up. Its size is at
+  # most plan.serverDraft.maxRepos times plan.serverDraft.maxRepoBytes.
+  rangefinder-clones:

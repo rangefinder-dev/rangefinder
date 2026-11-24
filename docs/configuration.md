@@ -9,7 +9,7 @@ Four rules hold everywhere:
 - **The file is the guard.** A few settings can also be changed while Rangefinder runs, by admins, from its Settings page ([settings.md](settings.md)); the file still gives their defaults. Everything that decides who people are, what Rangefinder connects to or whether it may write can only be set here.
 - **Nothing is guessed.** A tracker status with no mapping is hidden and reported, not put in a likely stage.
 
-Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine).
+Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine), `config/example.server-draft.yaml` (drafting a plan on a shared server).
 
 The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder starts: each sample slice was last updated as long before then as it was written to be. So the demo shows the same stale slices, and one released slice and one closed slice inside the default `board.releasedWithinDays` and one released slice outside it, whatever the real date is. Left running for days, it ages like any tracker nobody touches; start it again for the sample as written. The sample pull requests keep the dates they were written with.
 
@@ -64,7 +64,7 @@ The menu lists the teams that own a slice in flight. With Jira, teams come from 
 
 ## `plan`
 
-Settings of the plan module beyond its switch in `modules`. Today there is one, `draft`, and it is for a person's own machine only: `rangefinder serve` refuses to start with it unless `identity.kind` is `local`, `server.host` is a loopback address and `demo` is `false`.
+Settings of the plan module beyond its switch in `modules`. There are two, for the two ways a plan is drafted, and a config may set one of them and not both. `draft` is for a person's own machine only: `rangefinder serve` refuses to start with it unless `identity.kind` is `local`, `server.host` is a loopback address and `demo` is `false`.
 
 ```yaml
 plan:
@@ -82,6 +82,34 @@ plan:
 | `draft.timeoutSeconds` | How long one draft may take, 30 to 1800. Default 300. From the slice's page a browser may drop a response held longer than about five minutes, and the agent is then stopped; above 300, draft long ones with `rangefinder plan draft`.                                                                                                                                                                                                          |
 
 Unknown settings are refused. When the config is loaded only the shape is checked: a path that is not there is found when a draft is asked for, and by `rangefinder check`. Drafting also needs an `agent` that can read repos: the `claude-code` preset, or a command with an `exploreCommand`. [plan-check.md](plan-check.md) describes drafting and [agents.md](agents.md) the capability.
+
+### `plan.serverDraft`
+
+Drafting on a shared server: the server keeps its own clones of the repos and asks a model over its API, with three read-only tools of Rangefinder's own. It needs a `store`. Unlike `draft` it is allowed behind a sign-in and on a network address. [plan-check.md](plan-check.md), "Drafting a plan on a shared server", has the whole of it.
+
+```yaml
+plan:
+  serverDraft:
+    dir: /clones
+    allowedModelHosts: [api.anthropic.com]
+    allowedGitHosts: [github.com]
+    allowedRepos: ["your-org/*"]
+```
+
+| Setting                         | Meaning                                                                                                                                                                                                                                                                                                |
+| :------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `serverDraft.dir`               | Required. An absolute path where clones live. Not the filesystem root, not the home directory, and neither inside nor around the store's directory.                                                                                                                                                    |
+| `serverDraft.allowedModelHosts` | Required, at least one. Exact host names in lower case (no scheme, port or path; not a number address). A model's address must be https at one of these.                                                                                                                                               |
+| `serverDraft.allowedGitHosts`   | Required. Exact host names repos may be cloned from, over https.                                                                                                                                                                                                                                       |
+| `serverDraft.allowedRepos`      | Patterns: `owner/repo` or `owner/*`, optionally `host/` in front (required when there is more than one git host). The `*` is only a whole last part. Left out or empty, nothing can be cloned. `owner/*` lets any signed-in person have any repo of that owner cloned that the token can read.         |
+| `serverDraft.maxRepos`          | The most clones kept on disk, 1 to 50. Default 10. When full, the least recently used that no draft is reading is removed.                                                                                                                                                                             |
+| `serverDraft.maxRepoBytes`      | The most one clone may take on disk, in bytes, one megabyte to 20 gigabytes. Default 500,000,000. A larger repo is removed and not read.                                                                                                                                                               |
+| `serverDraft.timeoutSeconds`    | How long one draft may take, clones included, 30 to 900. Default 300; a browser may drop a response held longer than about five minutes.                                                                                                                                                               |
+| `serverDraft.model`             | The file's default for the setting of the same name, which an admin can change in the app: `provider` (`anthropic` or `openai-compatible`), `baseUrl`, `model`, and `keySecret`, the **name** of the vault secret holding the key. Its host must be in `allowedModelHosts`.                            |
+| `serverDraft.repos`             | The file's default for repos listed by hand: a map from a repo's name, as tasks name it, to `url` (`https://<host>/<owner>/<repo>`, nothing more) and optionally `ref`. Each must match `allowedRepos`. For a task repo name that is not `owner/repo`, or a branch other than the default. At most 50. |
+| `serverDraft.gitSecret`         | The file's default for the **name** of the vault secret holding the token for cloning. Left out, no token is sent.                                                                                                                                                                                     |
+
+The first seven can only be set in this file. The last three are settings an admin can change from the Settings page ([settings.md](settings.md)), always within what the first seven allow. It is a config error to set `serverDraft` without a `store`, or together with `draft`. `rangefinder check` reports it under "settings".
 
 ## `sourceControl`
 
@@ -158,7 +186,7 @@ board:
   upstreamLimit: 4
 ```
 
-The three settings in that table, with `tracker.defects.urgentPriorities` and `tracker.stageLabels` ([jira.md](jira.md)), are the ones an admin can also change from the Settings page when a `store` is configured. The file's value is then the default, and "Return to the config file's value" on the page goes back to it. `rangefinder settings export` prints the values in use, as YAML under these same keys.
+The three settings in that table, with `tracker.defects.urgentPriorities` and `tracker.stageLabels` ([jira.md](jira.md)) and the three of `plan.serverDraft` named above, are the ones an admin can also change from the Settings page when a `store` is configured. The file's value is then the default, and "Return to the config file's value" on the page goes back to it. `rangefinder settings export` prints the values in use, as YAML under these same keys.
 
 ## `admins` and `store`
 
