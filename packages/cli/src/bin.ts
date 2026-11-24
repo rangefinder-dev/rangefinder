@@ -10,6 +10,7 @@ try {
     out: (line) => console.log(line),
     err: (line) => console.error(line),
     env: process.env,
+    isTTY: process.stdout.isTTY === true,
   });
 } catch (error) {
   // Anything unexpected: one line, no stack trace.
