@@ -101,3 +101,56 @@ test('tracker.moves takes no setting it does not know', () => {
   );
   expect(problems(raw({ tracker: { kind: 'none', moves: { enabled: true } } }))).not.toBe('');
 });
+
+test("while moves are on, the labels that say a stage are the file's alone: a stored value is left out and said", async () => {
+  const { effectiveConfig } = await import('./settings.js');
+  const stored = {
+    overrides: [
+      {
+        key: 'tracker.stageLabels',
+        value: { committed: 'everyone-watches-this' },
+        by: { name: 'Ada', email: 'ada@example.com' },
+        at: '2026-11-24T00:00:00.000Z',
+      },
+    ],
+    problems: [],
+  };
+  const fileLabels = { committed: 'rf-committed' };
+  const on = RangefinderConfigSchema.parse(
+    raw({ tracker: { ...jira({ enabled: true }), stageLabels: fileLabels }, store }),
+  );
+  const held = effectiveConfig(on, stored);
+  // For reading as well as for moving: the boards and a move go by the same labels.
+  expect(held.config.tracker.kind === 'jira' && held.config.tracker.stageLabels).toEqual(fileLabels);
+  expect(held.problems).toEqual([
+    { key: 'tracker.stageLabels', message: 'is changed in the app but does not apply here' },
+  ]);
+  const setting = held.settings.find((one) => one.key === 'tracker.stageLabels');
+  expect(setting).toMatchObject({ applies: false, source: 'file', value: null });
+  expect(setting?.whyNot).toBe(
+    'It is set in the config file while moves are on (tracker.moves): a move writes these labels to Jira as the person who makes it, so which labels they are is not something the app can change. The config file has: committed is rf-committed.',
+  );
+  // With moves off it is a setting like any other, as it was.
+  const off = RangefinderConfigSchema.parse(raw({ tracker: { ...jira(), stageLabels: fileLabels }, store }));
+  const before = effectiveConfig(off, stored);
+  expect(before.config.tracker.kind === 'jira' && before.config.tracker.stageLabels).toEqual({
+    committed: 'everyone-watches-this',
+  });
+  expect(before.problems).toEqual([]);
+});
+
+test('every other setting the app can change is still one with moves on', async () => {
+  const { effectiveConfig } = await import('./settings.js');
+  const on = RangefinderConfigSchema.parse(
+    raw({ tracker: { ...jira({ enabled: true }), defects: {} }, store }),
+  );
+  const applies = effectiveConfig(on, { overrides: [], problems: [] })
+    .settings.filter((setting) => setting.applies)
+    .map((setting) => setting.key);
+  expect(applies).toEqual([
+    'board.limits',
+    'board.releasedWithinDays',
+    'board.upstreamLimit',
+    'tracker.defects.urgentPriorities',
+  ]);
+});

@@ -56,6 +56,10 @@ export class MoveRefusedError extends Error {
   readonly why: string | null;
   /** For `move_partial`: exactly what was done and what was not, in our own words. */
   readonly partial: { done: string; notDone: string } | null;
+  /** For `confirm_labels`: exactly the labels the move would add and take off. */
+  readonly labels: { add: string[]; remove: string[] } | null;
+  /** True when the tracker had already accepted a write before this was thrown. */
+  readonly wrote: boolean;
   constructor(
     code: MoveRefusal,
     detail: {
@@ -63,6 +67,8 @@ export class MoveRefusedError extends Error {
       choices?: MoveChoice[];
       why?: string | null;
       partial?: { done: string; notDone: string };
+      labels?: { add: string[]; remove: string[] };
+      wrote?: boolean;
     } = {},
   ) {
     super(code);
@@ -72,7 +78,19 @@ export class MoveRefusedError extends Error {
     this.choices = detail.choices ?? [];
     this.why = detail.why ?? null;
     this.partial = detail.partial ?? null;
+    this.labels = detail.labels ?? null;
+    this.wrote = detail.wrote === true;
   }
+}
+
+/**
+ * A move the tracker accepted. `now` is the issue read again as the person; null when the change
+ * was made and the issue could not then be read back. That is still a move that was made: it is
+ * never turned into a refusal. `written` says what was written, in a sentence of our own.
+ */
+export interface MoveDone {
+  now: IssueNow | null;
+  written: string;
 }
 
 /**
@@ -85,8 +103,8 @@ export class MoveRefusedError extends Error {
  * person's credential. An implementation holds no credential of its own.
  *
  * Every method rejects with MoveRefusedError when the move cannot be made as asked, and with
- * PortUnavailableError('tracker') when the tracker cannot be reached or fails. On success it
- * resolves to the issue as the tracker says it now stands, read again as the person.
+ * PortUnavailableError('tracker') when the tracker cannot be reached or fails. Once the tracker
+ * has accepted the write a method resolves, whatever becomes of reading the issue back.
  */
 export interface TrackerMoves {
   /**
@@ -103,13 +121,17 @@ export interface TrackerMoves {
    */
   moveToStage(
     key: string,
-    to: { stage: Stage; transitionId?: string },
+    /**
+     * `confirmLabels`: the person has been shown which labels the move changes and said to go
+     * ahead. Without it, a move that would change a label is a `confirm_labels` refusal naming them.
+     */
+    to: { stage: Stage; transitionId?: string; confirmLabels?: boolean },
     as: PersonCredential,
-  ): Promise<IssueNow>;
-  /** Puts the issue just before, or just after, another in the tracker's order of priority. */
-  rank(key: string, where: { before: string } | { after: string }, as: PersonCredential): Promise<IssueNow>;
+  ): Promise<MoveDone>;
+  /** Puts the issue just before, or just after, another in the tracker's order of priority. Slices only. */
+  rank(key: string, where: { before: string } | { after: string }, as: PersonCredential): Promise<MoveDone>;
   /** The priorities the tracker allows this person to give this defect, and the one it has. */
   priorities(key: string, as: PersonCredential): Promise<{ current: string | null; allowed: string[] }>;
   /** Sets a defect's priority to one of those `priorities` lists. */
-  setPriority(key: string, priority: string, as: PersonCredential): Promise<IssueNow>;
+  setPriority(key: string, priority: string, as: PersonCredential): Promise<MoveDone>;
 }

@@ -14,7 +14,13 @@ import { STAGES, type Stage, StageSchema } from './stage.js';
 export const MOVE_BOARDS = ['team', 'upstream', 'release'] as const;
 export type MoveBoard = (typeof MOVE_BOARDS)[number];
 
+/** What kind of issue a card stands for. What may be moved where depends on it. */
+export const MOVE_KINDS = ['slice', 'task', 'defect'] as const;
+export type MoveKind = (typeof MOVE_KINDS)[number];
+
 interface Lane {
+  /** The kinds of issue this lane is for. */
+  kinds: readonly MoveKind[];
   /** The stages a card may be at to be moved here. */
   from: readonly Stage[];
   /** The stages a column of this board stands for, left to right: where a card may be moved to. */
@@ -29,10 +35,15 @@ interface Lane {
  *   It has one column for all of delivery, which names no stage to move to, so it offers no way
  *   into delivery or out of it: starting work is the team's act, on the Team board;
  * - the Release board: ready for release, in release testing and released.
+ *
+ * And a move is tied to the kind of issue, by what each board draws: a task is a card on the Team
+ * board only; a defect is on the Team board and in the Release board's two columns before
+ * Released (there is no Released column for defects); only a slice is on the Upstream board.
  */
 const LANES: Record<MoveBoard, readonly Lane[]> = {
   team: [
     {
+      kinds: ['slice', 'task', 'defect'],
       from: [
         'backlog',
         'proposed',
@@ -50,15 +61,22 @@ const LANES: Record<MoveBoard, readonly Lane[]> = {
   ],
   upstream: [
     {
+      kinds: ['slice'],
       from: ['backlog', 'proposed', 'being-sliced', 'committed', 'ready'],
       to: ['proposed', 'being-sliced', 'committed'],
     },
-    { from: ['released', 'closed'], to: ['released', 'closed'] },
+    { kinds: ['slice'], from: ['released', 'closed'], to: ['released', 'closed'] },
   ],
   release: [
     {
+      kinds: ['slice'],
       from: ['ready-for-release', 'in-release-testing', 'released'],
       to: ['ready-for-release', 'in-release-testing', 'released'],
+    },
+    {
+      kinds: ['defect'],
+      from: ['ready-for-release', 'in-release-testing'],
+      to: ['ready-for-release', 'in-release-testing'],
     },
   ],
 };
@@ -66,20 +84,24 @@ const LANES: Record<MoveBoard, readonly Lane[]> = {
 const isStage = (value: unknown): value is Stage =>
   typeof value === 'string' && (STAGES as readonly string[]).includes(value);
 
-/** The stages a card at `from` can be moved to on one board, left to right. Never its own. */
-export function moveTargets(board: MoveBoard, from: Stage): Stage[] {
-  if (!isStage(from) || !Object.hasOwn(LANES, board)) return [];
+const isKind = (value: unknown): value is MoveKind =>
+  typeof value === 'string' && (MOVE_KINDS as readonly string[]).includes(value);
+
+/** The stages a card of that kind at `from` can be moved to on one board, left to right. Never its own. */
+export function moveTargets(board: MoveBoard, from: Stage, kind: MoveKind = 'slice'): Stage[] {
+  if (!isStage(from) || !isKind(kind) || !Object.hasOwn(LANES, board)) return [];
   const targets = new Set<Stage>();
   for (const lane of LANES[board]) {
-    if (lane.from.includes(from)) for (const stage of lane.to) if (stage !== from) targets.add(stage);
+    if (!lane.kinds.includes(kind) || !lane.from.includes(from)) continue;
+    for (const stage of lane.to) if (stage !== from) targets.add(stage);
   }
   return STAGES.filter((stage) => targets.has(stage));
 }
 
-/** Whether some one board has a column for both: the only moves there are. */
-export function moveAllowed(from: Stage, to: Stage): boolean {
+/** Whether some one board has a column for both, for an issue of that kind: the only moves there are. */
+export function moveAllowed(from: Stage, to: Stage, kind: MoveKind = 'slice'): boolean {
   if (!isStage(from) || !isStage(to) || from === to) return false;
-  return MOVE_BOARDS.some((board) => moveTargets(board, from).includes(to));
+  return MOVE_BOARDS.some((board) => moveTargets(board, from, kind).includes(to));
 }
 
 /**
@@ -101,7 +123,9 @@ export const MOVE_REFUSALS = [
   'stage_not_on_board',
   'no_such_move',
   'move_in_jira',
+  'workflow_refused',
   'choose_transition',
+  'confirm_labels',
   'move_partial',
   'rank_unavailable',
   'not_a_defect',
@@ -124,7 +148,10 @@ export const MOVE_PHRASES: Record<MoveRefusal, string> = {
   stage_not_on_board: 'That is not a move between two columns of a board.',
   no_such_move: "Jira's workflow offers no such move for you from here.",
   move_in_jira: 'This move needs fields or a screen that only Jira shows: make it in Jira.',
+  workflow_refused:
+    "Jira's workflow refused this move (a condition or a validator of the transition): make it in Jira.",
   choose_transition: 'Jira offers more than one way to make this move: choose one.',
+  confirm_labels: 'This move changes labels on the issue in Jira: confirm it.',
   move_partial: 'Only part of the move was made.',
   rank_unavailable: 'Rank is not available just now, so nothing was reordered.',
   not_a_defect: 'A priority can be set here for defects only.',
@@ -163,7 +190,15 @@ export const MoveChoiceSchema = z.object({
 export type MoveChoice = z.infer<typeof MoveChoiceSchema>;
 export const MAX_MOVE_CHOICES = 20;
 
-export const MoveResponseSchema = z.object({ now: IssueNowSchema });
+/**
+ * A move that Jira accepted. `now` is the issue read again; null when the change was made and the
+ * issue could not then be read back, which is never a refusal: `written` says what was written.
+ */
+export const MoveResponseSchema = z.object({
+  now: IssueNowSchema.nullable(),
+  /** What was written in Jira, in a sentence of Rangefinder's own. */
+  written: z.string().max(400).default(''),
+});
 export type MoveResponse = z.infer<typeof MoveResponseSchema>;
 
 /** A move that was not made, or not wholly. `message` is one of the fixed phrases, with fixed additions. */
@@ -176,6 +211,19 @@ export const MoveRefusedResponseSchema = z.object({
   choices: z.array(MoveChoiceSchema).max(MAX_MOVE_CHOICES).default([]),
   /** A few safe words on why, such as "Jira answered 403": never Jira's own text. */
   cause: z.string().max(200).nullable().default(null),
+  /** For `confirm_labels`: exactly the labels the move would add and take off. */
+  labels: z
+    .object({
+      add: z.array(z.string().max(255)).max(10),
+      remove: z.array(z.string().max(255)).max(10),
+    })
+    .nullable()
+    .default(null),
+  /**
+   * True when something was, or may have been, written in Jira before this was said: the page
+   * then reads the board again. False for a refusal made before any write.
+   */
+  changed: z.boolean().default(false),
 });
 export type MoveRefusedResponse = z.infer<typeof MoveRefusedResponseSchema>;
 
@@ -222,6 +270,7 @@ export const CONNECTION_REFUSALS = {
     'Jira did not say which email address that account has, so it cannot be matched with the one you signed in with.',
   jira_unavailable: 'Jira could not be reached to check the token. Nothing was saved.',
   not_connected: 'You have no connection to remove.',
+  connection_unreadable: 'Your connection could not be read. Connect again.',
   too_many_requests: 'Too many attempts in a short time: wait a minute and try again.',
 } as const;
 export type ConnectionRefusal = keyof typeof CONNECTION_REFUSALS;

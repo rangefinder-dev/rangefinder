@@ -18,6 +18,7 @@ import {
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { blockersOf, featureOf } from './board-views.js';
 import { defectCard, type ReadDefectsOptions, readBoardDefects, urgentFirst } from './defects.js';
+import { sliceMovable } from './movable.js';
 import { storedPlan } from './plan-page.js';
 import { compareSliceKeys, inBatches, readFlightWithReleased, uniqueProblems } from './slices.js';
 
@@ -189,6 +190,7 @@ export async function buildReleaseView(
       repos: byRepo(tasks),
       ...blockersOf(slice, tasks),
       plan,
+      ...sliceMovable({ config }),
     };
   };
 

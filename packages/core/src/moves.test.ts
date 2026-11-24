@@ -82,3 +82,33 @@ describe('MOVE_PHRASES', () => {
     }
   });
 });
+
+describe('a move is tied to the kind of issue', () => {
+  it('a task moves only between the Team board stages tasks have', () => {
+    expect(moveAllowed('in-build', 'in-review', 'task')).toBe(true);
+    expect(moveAllowed('backlog', 'ready', 'task')).toBe(true);
+    expect(moveAllowed('proposed', 'committed', 'task')).toBe(false);
+    expect(moveAllowed('ready-for-release', 'in-release-testing', 'task')).toBe(false);
+    expect(moveAllowed('released', 'closed', 'task')).toBe(false);
+    expect(moveTargets('upstream', 'backlog', 'task')).toEqual([]);
+    expect(moveTargets('release', 'ready-for-release', 'task')).toEqual([]);
+  });
+
+  it('a defect moves on the Team board, and between the two Release columns that hold defects', () => {
+    expect(moveAllowed('ready', 'in-build', 'defect')).toBe(true);
+    expect(moveAllowed('ready-for-release', 'in-release-testing', 'defect')).toBe(true);
+    expect(moveAllowed('in-release-testing', 'ready-for-release', 'defect')).toBe(true);
+    expect(moveAllowed('in-release-testing', 'released', 'defect')).toBe(false);
+    expect(moveAllowed('proposed', 'committed', 'defect')).toBe(false);
+    expect(moveAllowed('released', 'closed', 'defect')).toBe(false);
+    expect(moveTargets('release', 'ready-for-release', 'defect')).toEqual(['in-release-testing']);
+    expect(moveTargets('upstream', 'released', 'defect')).toEqual([]);
+  });
+
+  it('a slice moves as before, and that is what is meant when no kind is said', () => {
+    expect(moveAllowed('proposed', 'committed', 'slice')).toBe(true);
+    expect(moveAllowed('in-release-testing', 'released', 'slice')).toBe(true);
+    expect(moveAllowed('released', 'closed')).toBe(true);
+    expect(moveAllowed('ready', 'in-build', 'epic' as never)).toBe(false);
+  });
+});

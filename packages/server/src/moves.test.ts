@@ -118,6 +118,10 @@ interface Harness {
   };
   /** The calls to Jira that changed something. */
   writes(): FakeJira['calls'];
+  /** Forget what was asked of Jira so far. */
+  reset(): void;
+  /** Everything asked of Jira, by anyone, since the start. */
+  all(): FakeJira['calls'];
 }
 
 function harness(
@@ -136,29 +140,46 @@ function harness(
     ...options.jira,
   });
   const composed = composeLive(config, env, { store, logError: (line) => logged.push(line) });
-  // The adapters as compose made them, but asking the fake Jira: only `fetch` differs.
+  // The adapters as compose made them, but asking the fake Jira: only `fetch` differs. Made once
+  // for each config in use, as compose makes them, so that what a tracker keeps is kept.
+  const made = new Map<unknown, Pick<ReturnType<Live['deps']>, 'tracker' | 'trackerMoves'>>();
   const live: Live = {
     ...composed,
     deps: () => {
       const deps = composed.deps();
-      if (deps.config.tracker.kind !== 'jira') return deps;
-      const tracker = new JiraTracker(
-        deps.config.tracker,
-        { email: env.JIRA_EMAIL, token: env.JIRA_TOKEN },
-        { fetch: fake.fetch },
-      );
-      return {
-        ...deps,
-        tracker,
-        trackerMoves: deps.trackerMoves
-          ? new JiraMoves(deps.config.tracker, {
-              fetch: fake.fetch,
-              rank: async () => ({ from: RANK_FIELD }),
-            })
-          : null,
-      };
+      const tracker = deps.config.tracker;
+      if (tracker.kind !== 'jira') return deps;
+      let held = made.get(tracker);
+      if (!held) {
+        const reader = new JiraTracker(
+          tracker,
+          { email: env.JIRA_EMAIL, token: env.JIRA_TOKEN },
+          { fetch: fake.fetch },
+        );
+        held = {
+          tracker: reader,
+          trackerMoves: deps.trackerMoves
+            ? new JiraMoves(tracker, {
+                fetch: fake.fetch,
+                rank: async () => ({ from: RANK_FIELD }),
+                names: () => reader.names(),
+              })
+            : null,
+        };
+        made.set(tracker, held);
+      }
+      return { ...deps, ...held };
     },
   };
+  // What was asked of Jira as a person, since the last reset: the configured account's own reads
+  // (the boards, and the site's names and ids) are set apart.
+  let from = 0;
+  const SHARED_AUTH = `Basic ${Buffer.from(`bot@example.com:${SHARED_TOKEN}`).toString('base64')}`;
+  const jiraView = Object.create(fake, {
+    calls: {
+      get: () => fake.calls.slice(from).filter((call) => call.headers.authorization !== SHARED_AUTH),
+    },
+  }) as FakeJira;
   const identity = {
     identify: async ({ headers }: { headers: Record<string, string | undefined> }) => {
       if (config.identity.kind === 'local') return { ...config.identity.user };
@@ -198,7 +219,11 @@ function harness(
     return { status: res.status, body: body as Body };
   };
   return {
-    jira: fake,
+    jira: jiraView,
+    reset: () => {
+      from = fake.calls.length;
+    },
+    all: () => fake.calls,
     live,
     store,
     logged,
@@ -563,7 +588,7 @@ describe('connecting', () => {
   test('a move that Jira answers 401 marks the connection as needing reconnection', async () => {
     const h = harness();
     await connect(h, ADA, ADA_TOKEN);
-    h.jira.failNext(401);
+    h.jira.failWhen((call) => call.path.includes('/issue/CLAIM-2'), 401);
     const move = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
     expect(move.body.error).toBe('reconnect_needed');
     expect((await h.as(ADA).get('/api/connection')).body).toMatchObject({
@@ -577,11 +602,12 @@ describe('a move', () => {
   test("is made with the person's own credential, never the shared one, and answers with what Jira now says", async () => {
     const h = harness();
     await connect(h, ADA, ADA_TOKEN);
-    h.jira.calls.length = 0;
+    h.reset();
     const move = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
     expect(move.status).toBe(200);
     expect(move.body).toEqual({
       now: { key: 'CLAIM-2', stage: 'in-build', status: 'In Dev', priority: null, rank: null },
+      written: 'The status was changed to "In Dev".',
     });
     expect(statusOf(h, 'CLAIM-2')).toBe('In Dev');
     expect(h.jira.calls.length).toBeGreaterThan(2);
@@ -592,7 +618,7 @@ describe('a move', () => {
   test('a signed-in person who has not connected cannot move, and nothing is asked of Jira', async () => {
     const h = harness();
     await connect(h, ADA, ADA_TOKEN);
-    h.jira.calls.length = 0;
+    h.reset();
     for (const [path, body] of [
       ['/api/issues/CLAIM-2/move', { toStage: 'in-build' }],
       ['/api/issues/CLAIM-2/rank', { before: 'CLAIM-1' }],
@@ -613,7 +639,7 @@ describe('a move', () => {
   test('signed out, never', async () => {
     const h = harness();
     await connect(h, ADA, ADA_TOKEN);
-    h.jira.calls.length = 0;
+    h.reset();
     for (const [method, path, body] of [
       ['POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' }],
       ['POST', '/api/issues/CLAIM-2/rank', { before: 'CLAIM-1' }],
@@ -632,7 +658,7 @@ describe('a move', () => {
     const h = harness();
     await connect(h, ADA, ADA_TOKEN);
     await connect(h, BOB, BOB_TOKEN);
-    h.jira.calls.length = 0;
+    h.reset();
     // Bob may only read in Jira. Were Ada's credential used for him, this would succeed.
     const bobs = await h.as(BOB).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
     expect([bobs.status, bobs.body.error, bobs.body.message]).toEqual([
@@ -642,7 +668,7 @@ describe('a move', () => {
     ]);
     expect(h.jira.calls.every((c) => c.headers.authorization === authOf(BOB, BOB_TOKEN))).toBe(true);
     expect(statusOf(h, 'CLAIM-2')).toBe('Ready for Dev');
-    h.jira.calls.length = 0;
+    h.reset();
     expect((await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' })).status).toBe(
       200,
     );
@@ -672,7 +698,7 @@ describe('a move', () => {
     await h.as(CAT).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-review' });
     expect(h.writes().length).toBe(3);
     const shared = authOf('bot@example.com', SHARED_TOKEN);
-    for (const call of h.jira.calls) {
+    for (const call of h.all()) {
       // Only reads of the boards are ever made as the shared account.
       if (call.headers.authorization === shared) {
         expect(call.method === 'GET' || call.path.startsWith('/rest/api/3/search')).toBe(true);
@@ -685,7 +711,7 @@ describe('a move', () => {
   test('an admin cannot move as someone else, nor read or use their connection', async () => {
     const h = harness();
     await connect(h, BOB, BOB_TOKEN);
-    h.jira.calls.length = 0;
+    h.reset();
     // Ada is an admin and is not connected.
     expect(
       (await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' })).body.error,
@@ -760,7 +786,10 @@ describe('a move', () => {
     });
     await connect(h, ADA, ADA_TOKEN);
     h.jira.failWhen((call) => call.method === 'PUT', 500);
-    const move = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'committed' });
+    const move = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
+      toStage: 'committed',
+      confirmLabels: true,
+    });
     expect(move.status).toBe(502);
     expect(move.body.error).toBe('move_partial');
     expect(move.body.message).toBe(
@@ -773,7 +802,7 @@ describe('a move', () => {
   test('an issue key of another project, or of a shape that is not a key, never reaches Jira', async () => {
     const h = harness();
     await connect(h, ADA, ADA_TOKEN);
-    h.jira.calls.length = 0;
+    h.reset();
     for (const key of [
       'OPS-7',
       'CLAIMS-1',
@@ -810,7 +839,7 @@ describe('a move', () => {
   test('the body is exactly what a move takes, as JSON', async () => {
     const h = harness();
     await connect(h, ADA, ADA_TOKEN);
-    h.jira.calls.length = 0;
+    h.reset();
     const bad: Array<[string, unknown]> = [
       ['/api/issues/CLAIM-2/move', {}],
       ['/api/issues/CLAIM-2/move', { toStage: 'done' }],
@@ -836,7 +865,7 @@ describe('a move', () => {
   test('cross-site: a write that is not JSON sent as JSON is refused on every new route', async () => {
     const h = harness();
     await connect(h, ADA, ADA_TOKEN);
-    h.jira.calls.length = 0;
+    h.reset();
     const routes: Array<[string, string, string]> = [
       ['POST', '/api/issues/CLAIM-2/move', JSON.stringify({ toStage: 'in-build' })],
       ['POST', '/api/issues/CLAIM-2/rank', JSON.stringify({ before: 'CLAIM-1' })],
@@ -924,9 +953,10 @@ describe('a move', () => {
     expect((await h.as(ADA).send('POST', '/api/issues/CLAIM-2/rank', { before: 'CLAIM-1' })).status).toBe(
       429,
     );
-    expect((await h.as(ADA).get('/api/issues/CLAIM-71/priorities')).status).toBe(429);
     expect((await h.as(ADA).send('POST', '/api/connection/test', {})).status).toBe(429);
     expect(h.jira.calls.length).toBe(calls);
+    // Looking up the priorities is a read: it has a bound of its own and does not spend this one.
+    expect((await h.as(ADA).get('/api/issues/CLAIM-71/priorities')).status).toBe(200);
     // Bob's count is his own.
     expect((await h.as(BOB).get('/api/issues/CLAIM-71/priorities')).status).toBe(200);
     // A minute on, Ada may again.
@@ -1009,7 +1039,7 @@ describe('a planted or relabelled row', () => {
     // Bob's row is given Ada's sealed value by someone with the file.
     db.exec('UPDATE people SET sealed = (SELECT sealed FROM people ORDER BY at LIMIT 1)');
     db.close();
-    h.jira.calls.length = 0;
+    h.reset();
     const move = await h.as(BOB).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
     expect([move.status, move.body.error]).toEqual([409, 'reconnect_needed']);
     expect(h.jira.calls).toEqual([]);
@@ -1144,7 +1174,7 @@ describe("nothing but a person's request starts a move", () => {
   test('reading every board, and the summary, makes no move', async () => {
     const h = harness();
     await connect(h, ADA, ADA_TOKEN);
-    h.jira.calls.length = 0;
+    h.reset();
     const deps = h.live.deps();
     await buildBoardColumns(deps, null, { logError: () => undefined });
     await buildUpstream(deps, null);
@@ -1212,5 +1242,360 @@ describe("nothing but a person's request starts a move", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(sent).toHaveLength(1);
     expect(called).toBe(0);
+  });
+});
+
+describe('after the security review', () => {
+  /** An app over the harness's live deps whose tracker counts how often it is told to forget. */
+  function counting(h: Harness) {
+    let forgotten = 0;
+    const live: Live = {
+      ...h.live,
+      deps: () => {
+        const deps = h.live.deps();
+        return { ...deps, tracker: Object.assign(deps.tracker, { forget: () => (forgotten += 1) }) };
+      },
+    };
+    const app = createApp(
+      {
+        ...live.deps(),
+        identity: { identify: async () => ({ id: `id-of-${ADA}`, name: 'Ada', email: ADA }) },
+      },
+      { live, logError: () => undefined },
+    );
+    const send = async (path: string, body: unknown) => {
+      const res = await app.request(path, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as Body };
+    };
+    return { send, forgotten: () => forgotten };
+  }
+  /** After the first write, every read of an issue as a person fails. */
+  const readBackFails = (h: Harness, status: number | 'network' = 503) => {
+    let written = false;
+    h.jira.failWhen((call) => {
+      if (call.method !== 'GET' && !call.path.startsWith('/rest/api/3/search')) written = true;
+      return written && call.method === 'GET' && /\/issue\/[A-Z]+-\d+\?/.test(call.path);
+    }, status);
+  };
+
+  test('a move Jira accepted whose read-back fails is answered as made, never as refused, and the tracker forgets', async () => {
+    for (const [path, body, written] of [
+      ['/api/issues/CLAIM-2/move', { toStage: 'in-build' }, 'The status was changed to "In Dev".'],
+      ['/api/issues/CLAIM-71/priority', { priority: 'High' }, 'The priority was set to "High".'],
+      [
+        '/api/issues/CLAIM-2/rank',
+        { before: 'CLAIM-1' },
+        'It was put just before CLAIM-1 in the order of rank.',
+      ],
+    ] as const) {
+      for (const failure of [503, 404, 'network'] as const) {
+        const h = harness();
+        await connect(h, ADA, ADA_TOKEN);
+        const app = counting(h);
+        readBackFails(h, failure);
+        const answer = await app.send(path, body);
+        expect([path, failure, answer.status]).toEqual([path, failure, 200]);
+        expect(answer.body).toEqual({ now: null, written });
+        expect(app.forgotten()).toBe(1);
+        expect(h.writes()).toHaveLength(1);
+      }
+    }
+  });
+
+  test('so is the label step', async () => {
+    const labelled = Object.fromEntries(
+      Object.entries(statusMap).filter(
+        ([, stage]) => !['proposed', 'being-sliced', 'committed'].includes(stage),
+      ),
+    );
+    const h = harness({
+      tracker: jira({ enabled: true }, { statusMap: labelled, stageLabels: { committed: 'rf-committed' } }),
+    });
+    await connect(h, ADA, ADA_TOKEN);
+    const app = counting(h);
+    let labelled_ = false;
+    h.jira.failWhen((call) => {
+      if (call.method === 'PUT') labelled_ = true;
+      return labelled_ && call.method === 'GET';
+    }, 503);
+    const answer = await app.send('/api/issues/CLAIM-2/move', { toStage: 'committed', confirmLabels: true });
+    expect([answer.status, answer.body]).toEqual([
+      200,
+      { now: null, written: 'The status was changed to "Backlog". The label rf-committed was added.' },
+    ]);
+    expect(app.forgotten()).toBe(1);
+  });
+
+  test('a refusal says whether anything was written: the tracker forgets when it was, and not when it was not', async () => {
+    const labelled = Object.fromEntries(
+      Object.entries(statusMap).filter(
+        ([, stage]) => !['proposed', 'being-sliced', 'committed'].includes(stage),
+      ),
+    );
+    const h = harness({
+      tracker: jira({ enabled: true }, { statusMap: labelled, stageLabels: { committed: 'rf-committed' } }),
+    });
+    await connect(h, ADA, ADA_TOKEN);
+    const app = counting(h);
+    const before = await app.send('/api/issues/CLAIM-1/move', { toStage: 'released' });
+    expect([before.status, before.body.changed]).toEqual([400, false]);
+    const none = await app.send('/api/issues/CLAIM-2/move', { toStage: 'in-review', transitionId: '999' });
+    expect([none.body.error, none.body.changed]).toEqual(['no_such_move', false]);
+    expect(app.forgotten()).toBe(0);
+    h.jira.failWhen((call) => call.method === 'PUT', 500);
+    const partial = await app.send('/api/issues/CLAIM-2/move', { toStage: 'committed', confirmLabels: true });
+    expect([partial.body.error, partial.body.changed]).toEqual(['move_partial', true]);
+    expect(app.forgotten()).toBe(1);
+    // Jira not answering a write: whether it was made is not known, so the board is read again.
+    h.jira.failWhen((call) => call.method === 'POST' && call.path.includes('/transitions'), 'network');
+    const down = await app.send('/api/issues/CLAIM-3/move', { toStage: 'in-testing' });
+    expect([down.body.error, down.body.changed]).toEqual(['jira_unavailable', true]);
+    expect(app.forgotten()).toBe(2);
+  });
+
+  test('a move that changes labels is confirmed first, with exactly the labels', async () => {
+    const h = harness({
+      tracker: jira(
+        { enabled: true },
+        {
+          stageLabels: { closed: 'rf-closed' },
+          statusMap: Object.fromEntries(Object.entries(statusMap).filter(([, stage]) => stage !== 'closed')),
+        },
+      ),
+    });
+    await connect(h, ADA, ADA_TOKEN);
+    const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-307/move', { toStage: 'closed' });
+    expect(asked.status).toBe(409);
+    expect(asked.body).toMatchObject({
+      error: 'confirm_labels',
+      message: MOVE_PHRASES.confirm_labels,
+      labels: { add: ['rf-closed'], remove: [] },
+      changed: false,
+    });
+    expect(h.writes()).toEqual([]);
+    for (const confirmLabels of [false, 'yes', 1]) {
+      const odd = await h
+        .as(ADA)
+        .send('POST', '/api/issues/CLAIM-307/move', { toStage: 'closed', confirmLabels });
+      expect(odd.status).toBe(400);
+    }
+    const done = await h
+      .as(ADA)
+      .send('POST', '/api/issues/CLAIM-307/move', { toStage: 'closed', confirmLabels: true });
+    expect(done.body.now.stage).toBe('closed');
+  });
+
+  test("while moves are on no admin can change which labels a move writes: the setting is the file's", async () => {
+    const h = harness({ tracker: jira({ enabled: true }, { stageLabels: { closed: 'rf-closed' } }) });
+    const put = await h
+      .as(ADA)
+      .send('PUT', '/api/settings/tracker.stageLabels', { value: { closed: 'everyone-watches-this' } });
+    expect([put.status, put.body.error]).toEqual([409, 'setting_not_applicable']);
+    const read = await h.as(ADA).get('/api/settings');
+    const setting = read.body.settings.find((one: Body) => one.key === 'tracker.stageLabels');
+    expect(setting).toMatchObject({ applies: false });
+    expect(setting.whyNot).toMatch(/^It is set in the config file while moves are on \(tracker\.moves\)/);
+    expect(setting.whyNot).toContain('closed is rf-closed');
+    // A value put in the store some other way (before moves were switched on, say) is not used.
+    h.store?.settings.set(
+      'tracker.stageLabels',
+      { closed: 'everyone-watches-this' },
+      { name: 'Ada', email: ADA },
+    );
+    const after = await h.as(ADA).get('/api/settings');
+    expect(after.body.problems).toEqual([
+      { key: 'tracker.stageLabels', message: 'is changed in the app but does not apply here' },
+    ]);
+    const tracker = h.live.deps().config.tracker;
+    expect(tracker.kind === 'jira' && tracker.stageLabels).toEqual({ closed: 'rf-closed' });
+    // And it can still be cleared.
+    expect((await h.as(ADA).send('DELETE', '/api/settings/tracker.stageLabels')).status).toBe(200);
+  });
+
+  test('rank is for slices: the route refuses anything else before anything is written', async () => {
+    const h = harness();
+    await connect(h, ADA, ADA_TOKEN);
+    for (const [key, other] of [
+      ['CLAIM-71', 'CLAIM-2'],
+      ['CLAIM-2', 'CLAIM-14'],
+      ['CLAIM-101', 'CLAIM-2'],
+    ]) {
+      const answer = await h.as(ADA).send('POST', `/api/issues/${key}/rank`, { before: other });
+      expect([answer.status, answer.body.error, answer.body.message]).toEqual([
+        409,
+        'not_movable',
+        MOVE_PHRASES.not_movable,
+      ]);
+    }
+    expect(h.writes()).toEqual([]);
+  });
+
+  test('a card says whether the server would move it, so the page and the server agree', async () => {
+    const plain = harness();
+    const board = (await plain.as(ADA).get('/api/board/columns')).body;
+    expect(board.cards.length).toBeGreaterThan(3);
+    expect(board.cards.every((card: Body) => card.movable === true && card.movableWhy === null)).toBe(true);
+    expect(board.cards.flatMap((card: Body) => card.tasks).every((task: Body) => task.movable === true)).toBe(
+      true,
+    );
+    expect(
+      (await plain.as(ADA).get('/api/upstream')).body.cards.every((card: Body) => card.movable === true),
+    ).toBe(true);
+    expect(
+      (await plain.as(ADA).get('/api/release')).body.slices.every((slice: Body) => slice.movable === true),
+    ).toBe(true);
+
+    const grouped = harness({
+      tracker: jira({ enabled: true }, { platformStories: { platforms: { ios: { prefixes: ['[iOS]'] } } } }),
+    });
+    await connect(grouped, ADA, ADA_TOKEN);
+    const why = 'Stories shown together as one slice are not moved from here: move the story in Jira.';
+    for (const [path, list] of [
+      ['/api/board/columns', 'cards'],
+      ['/api/upstream', 'cards'],
+      ['/api/release', 'slices'],
+    ] as const) {
+      const cards = (await grouped.as(ADA).get(path)).body[list];
+      expect(cards.length).toBeGreaterThan(0);
+      expect(cards.every((card: Body) => card.movable === false && card.movableWhy === why)).toBe(true);
+    }
+    // Their sub-tasks are still tasks, and still moved.
+    const tasks = (await grouped.as(ADA).get('/api/board/columns')).body.cards.flatMap(
+      (card: Body) => card.tasks,
+    );
+    expect(tasks.length).toBeGreaterThan(0);
+    expect(tasks.every((task: Body) => task.movable === true)).toBe(true);
+    // What the flag says is what the server does.
+    const refused = await grouped.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    expect(refused.body.error).toBe('not_movable');
+    expect(
+      (await grouped.as(ADA).send('POST', '/api/issues/CLAIM-14/move', { toStage: 'in-review' })).status,
+    ).toBe(200);
+  });
+
+  test('looking up priorities has a bound of its own, and it holds', async () => {
+    const h = harness({ tracker: jira({ enabled: true, perMinute: 2 }) });
+    await connect(h, ADA, ADA_TOKEN);
+    // Ten reads for a bound of two moves: five times as many.
+    for (let i = 0; i < 10; i += 1) {
+      expect((await h.as(ADA).get('/api/issues/CLAIM-71/priorities')).status).toBe(200);
+    }
+    const over = await h.as(ADA).get('/api/issues/CLAIM-71/priorities');
+    expect([over.status, over.body.error]).toEqual([429, 'too_many_requests']);
+    // The moves themselves are untouched by all that reading.
+    expect((await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' })).status).toBe(
+      200,
+    );
+  });
+
+  test('a write that says it comes from another site is refused, on every route that writes as a person', async () => {
+    const h = harness({ server: { host: '0.0.0.0', port: 4400, publicUrl: 'https://rangefinder.example' } });
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    const routes: Array<[string, string, unknown]> = [
+      ['POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' }],
+      ['POST', '/api/issues/CLAIM-2/rank', { before: 'CLAIM-1' }],
+      ['POST', '/api/issues/CLAIM-71/priority', { priority: 'High' }],
+      ['PUT', '/api/connection', { token: BOB_TOKEN }],
+      ['POST', '/api/connection/test', {}],
+      ['DELETE', '/api/connection', undefined],
+    ];
+    for (const [method, path, body] of routes) {
+      for (const headers of [
+        { 'sec-fetch-site': 'cross-site' },
+        { origin: 'https://evil.example' },
+        { origin: 'null' },
+        { origin: 'https://evil.example', 'sec-fetch-site': 'same-origin' },
+        { origin: 'http://localhost', 'sec-fetch-site': 'cross-site' },
+        { origin: 'https://rangefinder.example.evil.example' },
+      ]) {
+        const answer = await h.as(ADA).send(method, path, body, { ...JSON_HEADERS, ...headers });
+        expect([method, path, headers, answer.status, answer.body]).toEqual([
+          method,
+          path,
+          headers,
+          403,
+          { error: 'cross_site' },
+        ]);
+      }
+    }
+    expect(h.jira.calls).toEqual([]);
+    expect((await h.as(ADA).get('/api/connection')).body.connected).toBe(true);
+  });
+
+  test('the same site, a browser that says nothing, and the address the deployment is known by all pass', async () => {
+    const h = harness({ server: { host: '0.0.0.0', port: 4400, publicUrl: 'https://rangefinder.example' } });
+    await connect(h, ADA, ADA_TOKEN);
+    for (const headers of [
+      {},
+      { 'sec-fetch-site': 'same-origin' },
+      { 'sec-fetch-site': 'same-site' },
+      { 'sec-fetch-site': 'none' },
+      // The app's own request, as the test client addresses it.
+      { origin: 'http://localhost', 'sec-fetch-site': 'same-origin' },
+      // Behind the proxy: the browser's origin is the public address, whatever the app was reached by.
+      { origin: 'https://rangefinder.example', 'sec-fetch-site': 'same-origin' },
+    ]) {
+      const answer = await h
+        .as(ADA)
+        .send('POST', '/api/connection/test', {}, { ...JSON_HEADERS, ...headers });
+      expect([headers, answer.status]).toEqual([headers, 200]);
+    }
+    // Reads are not held to it: a link from elsewhere may open a page.
+    expect((await h.as(ADA).get('/api/connection')).status).toBe(200);
+  });
+
+  test('a connection row that cannot be read says so when tested, and can still be removed', async () => {
+    const { mkdtempSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const file = join(mkdtempSync(join(tmpdir(), 'rf-m-')), 'store.db');
+    const store = openStore({ path: file, key: readKey(newKey(), 'K'), schemas: settingSchemas() });
+    const h = harness({}, { store });
+    await connect(h, ADA, ADA_TOKEN);
+    await connect(h, BOB, BOB_TOKEN);
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    const db = new DatabaseSync(file);
+    db.exec('UPDATE people SET sealed = (SELECT sealed FROM people ORDER BY at LIMIT 1)');
+    db.close();
+    h.reset();
+    const tested = await h.as(BOB).send('POST', '/api/connection/test', {});
+    expect([tested.status, tested.body.error, tested.body.message]).toEqual([
+      409,
+      'connection_unreadable',
+      CONNECTION_REFUSALS.connection_unreadable,
+    ]);
+    expect(h.jira.calls).toEqual([]);
+    const removed = await h.as(BOB).send('DELETE', '/api/connection');
+    expect([removed.status, removed.body.connected, removed.body.needsReconnect]).toEqual([
+      200,
+      false,
+      false,
+    ]);
+    expect(store.people.count('person-tracker')).toBe(1);
+    store.close();
+  });
+
+  test("a transition Jira answers 400 to is the workflow's refusal, with the issue's link", async () => {
+    const h = harness();
+    await connect(h, ADA, ADA_TOKEN);
+    h.jira.failWhen((call) => call.method === 'POST' && call.path.includes('/transitions'), 400);
+    const answer = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    expect([
+      answer.status,
+      answer.body.error,
+      answer.body.message,
+      answer.body.url,
+      answer.body.changed,
+    ]).toEqual([
+      409,
+      'workflow_refused',
+      "Jira's workflow refused this move (a condition or a validator of the transition): make it in Jira.",
+      'https://example.atlassian.net/browse/CLAIM-2',
+      false,
+    ]);
   });
 });

@@ -140,6 +140,8 @@ export interface FakeJiraOptions {
   transitions?: FakeTransition[];
   /** The priority names an issue's edit metadata allows. Absent, the field cannot be edited. */
   priorities?: string[];
+  /** Statuses the site has beyond those of its issues and transitions. */
+  statuses?: string[];
 }
 
 export interface FakeAccount {
@@ -151,7 +153,20 @@ export interface FakeAccount {
   readOnly?: boolean;
   /** Issues this account cannot see: every request for one is answered 404. */
   cannotSee?: string[];
+  /**
+   * The names of statuses, issue types, priorities and transitions as Jira shows them to this
+   * account, by their names in the site's own language: an account set to another language is
+   * sent other words for the same things, with the same ids.
+   */
+  speaks?: Record<string, string>;
 }
+
+/** The id the fake gives a status, an issue type and a priority: fixed by its name in the site's language. */
+export const statusId = (name: string): string =>
+  `1${[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0)}`;
+export const typeId = (name: string): string => `2${[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0)}`;
+export const priorityId = (name: string): string =>
+  `3${[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0)}`;
 
 export interface FakeTransition {
   id: string;
@@ -165,6 +180,8 @@ export interface FakeTransition {
   fields?: Record<string, { required: boolean }>;
   /** Only these accounts are offered it. Left out, everyone. */
   onlyFor?: string[];
+  /** Listed with neither `hasScreen` nor `fields`: Jira not saying whether it needs anything. */
+  bare?: boolean;
 }
 
 /** The query is one Jira would answer with a 400. */
@@ -518,6 +535,70 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         return json(401, { errorMessages: ['Client must be authenticated to access this resource.'] });
     }
     const hidden = (key: string): boolean => account?.cannotSee?.includes(key) === true;
+    /** A name as this account is shown it. */
+    const said = (name: string): string =>
+      account?.speaks && Object.hasOwn(account.speaks, name) ? (account.speaks[name] ?? name) : name;
+    const nameOf = (value: unknown): string | null => {
+      const name = (value as { name?: unknown } | null | undefined)?.name;
+      return typeof name === 'string' ? name : null;
+    };
+    /** An issue's fields as Jira sends them: a status, a type and a priority each with an id, in the asker's words. */
+    const withIds = (fields: Record<string, unknown>): Record<string, unknown> => {
+      const out = { ...fields };
+      const status = nameOf(fields.status);
+      if (status !== null)
+        out.status = { ...(fields.status as object), id: statusId(status), name: said(status) };
+      const type = nameOf(fields.issuetype);
+      if (type !== null)
+        out.issuetype = { ...(fields.issuetype as object), id: typeId(type), name: said(type) };
+      const priority = nameOf(fields.priority);
+      if (priority !== null) out.priority = { id: priorityId(priority), name: said(priority) };
+      return out;
+    };
+    // What the site has, for whoever asks with the names in the site's own language: the
+    // configured account's view. From memory of Jira Cloud's REST API v3; not verified.
+    const projectStatuses = url.pathname.match(/^\/rest\/api\/3\/project\/([^/]+)\/statuses$/);
+    if (method === 'GET' && projectStatuses) {
+      const statuses = [
+        ...new Set([
+          ...Object.values(STAGE_TO_STATUS),
+          ...(options.statuses ?? []),
+          ...(options.transitions ?? []).map((t) => t.to),
+          ...issues.flatMap((i) => nameOf(i.fields.status) ?? []),
+        ]),
+      ];
+      const types = [
+        ...new Set([
+          'Epic',
+          'Story',
+          'Sub-task',
+          'Bug',
+          ...issues.flatMap((i) => nameOf(i.fields.issuetype) ?? []),
+        ]),
+      ];
+      return json(
+        200,
+        types.map((type) => ({
+          id: typeId(type),
+          name: said(type),
+          subtask: type === 'Sub-task',
+          self: 'https://elsewhere.example/type',
+          statuses: statuses.map((name) => ({ id: statusId(name), name: said(name) })),
+        })),
+      );
+    }
+    if (method === 'GET' && url.pathname === '/rest/api/3/priority') {
+      const names = [
+        ...new Set([
+          ...(options.priorities ?? []),
+          ...issues.flatMap((i) => nameOf(i.fields.priority) ?? []),
+        ]),
+      ];
+      return json(
+        200,
+        names.map((name) => ({ id: priorityId(name), name: said(name) })),
+      );
+    }
     const mayNotWrite = (): Response | null =>
       account?.readOnly ? json(403, { errorMessages: ['You do not have permission. secret detail'] }) : null;
 
@@ -537,11 +618,11 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           expand: 'transitions',
           transitions: offered(issue, account).map((t) => ({
             id: t.id,
-            name: t.name,
-            to: { id: `status-${t.to}`, name: t.to, self: 'https://elsewhere.example/status' },
-            hasScreen: t.hasScreen ?? false,
+            name: said(t.name),
+            to: { id: statusId(t.to), name: said(t.to), self: 'https://elsewhere.example/status' },
+            // Left out altogether when a test says so: a site that does not say either way.
+            ...(t.bare ? {} : { hasScreen: t.hasScreen ?? false, fields: t.fields ?? {} }),
             isAvailable: true,
-            fields: t.fields ?? {},
           })),
         });
       }
@@ -576,9 +657,9 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
                   required: false,
                   name: 'Priority',
                   operations: ['set'],
-                  allowedValues: options.priorities.map((name, at) => ({
-                    id: String(at + 1),
-                    name,
+                  allowedValues: options.priorities.map((name) => ({
+                    id: priorityId(name),
+                    name: said(name),
                     self: 'https://elsewhere.example/priority',
                   })),
                 },
@@ -611,7 +692,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         const id = (body.fields.priority as { id?: string }).id;
         if (JSON.stringify(Object.keys(body.fields.priority)) !== '["id"]')
           throw new Error(`fake Jira: unexpected priority ${JSON.stringify(body.fields.priority)}`);
-        const name = (options.priorities ?? [])[Number(id) - 1];
+        const name = (options.priorities ?? []).find((held) => priorityId(held) === id);
         if (name === undefined)
           return json(400, { errorMessages: [], errors: { priority: 'Priority is invalid' } });
         issue.fields.priority = { id, name };
@@ -717,7 +798,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       return json(200, {
         key: issue.key,
         fields: Object.fromEntries(
-          Object.entries({ ...issue.fields, subtasks }).filter(([name]) => wanted.includes(name)),
+          Object.entries(withIds({ ...issue.fields, subtasks })).filter(([name]) => wanted.includes(name)),
         ),
       });
     }

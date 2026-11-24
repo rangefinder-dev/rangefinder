@@ -188,6 +188,19 @@ export const BoardBlockerSchema = z.object({
 });
 export type BoardBlocker = z.infer<typeof BoardBlockerSchema>;
 
+/**
+ * Whether the server would move this card at all, so that a page offers a move exactly where the
+ * server would make one: false, with why, for a story shown together with others as one slice.
+ * It says nothing of the workflow or of the person: those are Jira's to say when a move is tried.
+ */
+function movable() {
+  return {
+    movable: z.boolean().default(true),
+    /** Why not, in one sentence a page can show. Null when it is movable. */
+    movableWhy: z.string().max(300).nullable().default(null),
+  };
+}
+
 /** The most tasks a board card lists; the rest are counted. */
 export const MAX_CARD_TASKS = 50;
 /**
@@ -210,6 +223,7 @@ export const BoardTaskSchema = z.object({
   blockers: z.array(BoardBlockerSchema).max(MAX_CARD_BLOCKERS),
   /** Every blocker the task has, listed or not. */
   blockerCount: z.number().int().min(0),
+  ...movable(),
 });
 export type BoardTask = z.infer<typeof BoardTaskSchema>;
 
@@ -241,6 +255,7 @@ export const BoardCardSchema = z.object({
   tasks: z.array(BoardTaskSchema).max(MAX_CARD_TASKS),
   /** How many more tasks the slice has than are listed. Progress counts them all. */
   tasksMore: z.number().int().min(0),
+  ...movable(),
 });
 export type BoardCard = z.infer<typeof BoardCardSchema>;
 
@@ -428,6 +443,7 @@ export const ReleaseSliceSchema = z.object({
   blockerCount: z.number().int().min(0),
   /** Null when the plan module is off, and for a released slice: then no plan is looked for. */
   plan: ReleasePlanSchema.nullable(),
+  ...movable(),
 });
 export type ReleaseSlice = z.infer<typeof ReleaseSliceSchema>;
 

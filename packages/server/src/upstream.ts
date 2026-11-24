@@ -9,6 +9,7 @@ import {
   type UpstreamResponse,
 } from '@rangefinder-dev/core';
 import { blockersOf, featureOf, staleDays } from './board-views.js';
+import { sliceMovable } from './movable.js';
 import { compareSliceKeys, readFlightWithReleased } from './slices.js';
 
 /**
@@ -44,6 +45,7 @@ export async function buildUpstream(
       progress: sliceProgress(tasks),
       ...blockersOf(slice, tasks),
       staleDays: staleDays(slice, now.getTime(), staleAfterDays),
+      ...sliceMovable({ config }),
     };
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));

@@ -58,6 +58,8 @@ const MoveBodySchema = z.strictObject({
     .string()
     .regex(/^[A-Za-z0-9_-]{1,40}$/)
     .optional(),
+  /** The person has been shown which labels the move changes, and said to go ahead. Only ever `true`. */
+  confirmLabels: z.literal(true).optional(),
 });
 const KeySchema = z.string().regex(ISSUE_KEY);
 /** Exactly one of the two. */
@@ -73,7 +75,9 @@ const STATUS: Record<MoveRefusal, 400 | 403 | 404 | 409 | 429 | 502> = {
   stage_not_on_board: 400,
   no_such_move: 409,
   move_in_jira: 409,
+  workflow_refused: 409,
   choose_transition: 409,
+  confirm_labels: 409,
   move_partial: 502,
   rank_unavailable: 409,
   not_a_defect: 409,
@@ -94,6 +98,7 @@ const CONNECTION_STATUS: Record<ConnectionRefusal, 400 | 404 | 409 | 429 | 502 |
   email_unknown: 400,
   jira_unavailable: 502,
   not_connected: 409,
+  connection_unreadable: 409,
   too_many_requests: 429,
 };
 
@@ -118,7 +123,9 @@ function refusedConnection(code: ConnectionRefusal): MovesRequestError {
 
 function refusedMove(
   code: MoveRefusal,
-  detail: Partial<Pick<MoveRefusedResponse, 'url' | 'choices' | 'cause'>> & { message?: string } = {},
+  detail: Partial<Pick<MoveRefusedResponse, 'url' | 'choices' | 'cause' | 'labels' | 'changed'>> & {
+    message?: string;
+  } = {},
 ): MovesRequestError {
   const body: MoveRefusedResponse = {
     error: code,
@@ -126,6 +133,8 @@ function refusedMove(
     url: detail.url ?? null,
     choices: detail.choices ?? [],
     cause: detail.cause ?? null,
+    labels: detail.labels ?? null,
+    changed: detail.changed === true,
   };
   return new MovesRequestError(STATUS[code], body);
 }
@@ -139,6 +148,11 @@ function causeOf(error: PortUnavailableError): string | null {
 const actor = (user: User) => ({ name: user.name, email: user.email });
 const PURPOSE = 'person-tracker' as const;
 const WINDOW_MS = 60_000;
+/**
+ * Reads made as a person (the priorities a defect may be given) have a bound of their own, this
+ * many times the bound on moves: opening a few controls must not use up the moves a person has.
+ */
+const READS_PER_MOVE = 5;
 /** How many people's counts are held at once: past this the longest idle are dropped. */
 const MAX_COUNTED = 10_000;
 
@@ -157,8 +171,10 @@ export class Moves {
   readonly #live: Live;
   readonly #now: () => number;
   readonly #logError: (error: unknown) => void;
-  /** When each person last asked for something that reaches Jira, newest last. */
+  /** When each person last asked for something that changes Jira, or checks a connection: newest last. */
   readonly #asked = new Map<string, number[]>();
+  /** The same for reads made as the person, which are counted apart. */
+  readonly #read = new Map<string, number[]>();
 
   constructor(live: Live, options: MovesOptions = {}) {
     this.#live = live;
@@ -273,6 +289,8 @@ export class Moves {
     if (!EmptyBodySchema.safeParse(body).success) throw badRequest();
     const store = this.#store();
     const held = this.#held(user);
+    // There is a row, and it does not open for this person: not the same as there being none.
+    if (held.state === 'unreadable') throw refusedConnection('connection_unreadable');
     if (held.state !== 'kept') throw refusedConnection('not_connected');
     this.#count(user, 'connection');
     const tracker = this.#tracker(deps);
@@ -304,16 +322,17 @@ export class Moves {
     const own = this.#issueKey(key);
     const sent = MoveBodySchema.safeParse(body);
     if (!sent.success) throw badRequest();
-    return this.#as(deps, user, async (tracker, credential) => ({
-      now: await tracker.moveToStage(
+    return this.#as(deps, user, (tracker, credential) =>
+      tracker.moveToStage(
         own,
         {
           stage: sent.data.toStage,
           ...(sent.data.transitionId === undefined ? {} : { transitionId: sent.data.transitionId }),
+          ...(sent.data.confirmLabels === true ? { confirmLabels: true } : {}),
         },
         credential,
       ),
-    }));
+    );
   }
 
   async rank(deps: Deps, user: User, key: string, body: unknown): Promise<MoveResponse> {
@@ -325,9 +344,7 @@ export class Moves {
       'before' in sent.data
         ? { before: this.#issueKey(sent.data.before) }
         : { after: this.#issueKey(sent.data.after) };
-    return this.#as(deps, user, async (tracker, credential) => ({
-      now: await tracker.rank(own, where, credential),
-    }));
+    return this.#as(deps, user, (tracker, credential) => tracker.rank(own, where, credential));
   }
 
   /** A read, but one made as the person and of Jira: bounded and refused exactly as a move is. */
@@ -342,9 +359,9 @@ export class Moves {
     const own = this.#issueKey(key);
     const sent = PriorityBodySchema.safeParse(body);
     if (!sent.success) throw badRequest();
-    return this.#as(deps, user, async (tracker, credential) => ({
-      now: await tracker.setPriority(own, sent.data.priority, credential),
-    }));
+    return this.#as(deps, user, (tracker, credential) =>
+      tracker.setPriority(own, sent.data.priority, credential),
+    );
   }
 
   /** With moves off the routes are simply not there, as they were before there were any. */
@@ -425,26 +442,39 @@ export class Moves {
     throw refusedMove('not_connected');
   }
 
-  /** One more for this person in the last minute, or a refusal: a stuck client cannot hammer Jira. */
-  #count(user: User, kind: 'move' | 'connection'): void {
-    const limit = this.#moves?.perMinute ?? 1;
+  /**
+   * One more for this person in the last minute, or a refusal: a stuck client cannot hammer Jira.
+   * Moves and checks of a connection share `tracker.moves.perMinute`; reads made as the person
+   * are counted apart, against a bound several times as large.
+   */
+  #count(user: User, kind: 'move' | 'connection' | 'read'): void {
+    const perMinute = this.#moves?.perMinute ?? 1;
+    const limit = kind === 'read' ? perMinute * READS_PER_MOVE : perMinute;
+    const counted = kind === 'read' ? this.#read : this.#asked;
     const now = this.#now();
-    const recent = (this.#asked.get(user.id) ?? []).filter((at) => now - at < WINDOW_MS);
+    const recent = (counted.get(user.id) ?? []).filter((at) => now - at < WINDOW_MS);
     if (recent.length >= limit) {
-      this.#asked.set(user.id, recent);
-      throw kind === 'move' ? refusedMove('too_many_requests') : refusedConnection('too_many_requests');
+      counted.set(user.id, recent);
+      throw kind === 'connection' ? refusedConnection('too_many_requests') : refusedMove('too_many_requests');
     }
     recent.push(now);
     // Re-inserted, so that the map's order is who asked longest ago first.
-    this.#asked.delete(user.id);
-    this.#asked.set(user.id, recent);
-    if (this.#asked.size > MAX_COUNTED) {
-      const oldest = this.#asked.keys().next().value;
-      if (oldest !== undefined) this.#asked.delete(oldest);
+    counted.delete(user.id);
+    counted.set(user.id, recent);
+    if (counted.size > MAX_COUNTED) {
+      const oldest = counted.keys().next().value;
+      if (oldest !== undefined) counted.delete(oldest);
     }
   }
 
-  /** Runs one act as the person, and turns whatever went wrong into a word and its fixed phrase. */
+  /**
+   * Runs one act as the person, and turns whatever went wrong into a word and its fixed phrase.
+   *
+   * Whenever Jira accepted a write, or may have, what the tracker holds of its own earlier
+   * readings is dropped before anything else is said: on success (whether or not the issue could
+   * be read back), on a refusal that came after a write, and when Jira did not answer a write at
+   * all. Only a refusal made before any write leaves the tracker's readings alone.
+   */
   async #as<T>(
     deps: Deps,
     user: User,
@@ -453,21 +483,21 @@ export class Moves {
   ): Promise<T> {
     const tracker = this.#tracker(deps);
     const credential = await this.#credential(deps, user);
-    this.#count(user, 'move');
+    this.#count(user, changes ? 'move' : 'read');
     try {
       const done = await work(tracker, credential);
-      // What the tracker holds of its own earlier readings may now be wrong: the next read asks again.
       if (changes) deps.tracker.forget?.();
       return done;
     } catch (error) {
       if (error instanceof MoveRefusedError) {
         if (error.code === 'reconnect_needed') this.#refusedByJira(user);
-        // Part of it was done: what the tracker held is stale all the same.
-        if (error.code === 'move_partial') deps.tracker.forget?.();
+        if (error.wrote) deps.tracker.forget?.();
         throw refusedMove(error.code, {
           url: error.url,
           choices: error.choices,
           cause: error.why,
+          labels: error.labels,
+          changed: error.wrote,
           ...(error.partial
             ? {
                 message: `${MOVE_PHRASES.move_partial} ${error.partial.done} ${error.partial.notDone} Make the move again, or finish it in Jira.`,
@@ -477,9 +507,9 @@ export class Moves {
       }
       if (error instanceof PortUnavailableError) {
         this.#logError(error);
-        // Whether anything changed is not known: read afresh either way.
+        // Whether anything changed is not known: read afresh either way, and say so to the page.
         if (changes) deps.tracker.forget?.();
-        throw refusedMove('jira_unavailable', { cause: causeOf(error) });
+        throw refusedMove('jira_unavailable', { cause: causeOf(error), changed: changes });
       }
       throw error;
     }

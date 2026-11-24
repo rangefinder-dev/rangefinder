@@ -24,8 +24,8 @@ async function code(work: Promise<unknown>): Promise<string> {
 test('a slice, a task and a defect of the sample data are moved, and the tracker then reads them so', async () => {
   const { tracker, moves } = make();
   expect(await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, nobody)).toMatchObject({
-    key: 'CLAIM-2',
-    stage: 'in-build',
+    now: { key: 'CLAIM-2', stage: 'in-build' },
+    written: 'The sample data now has it at in-build.',
   });
   expect((await tracker.getSlice('CLAIM-2'))?.stage).toBe('in-build');
   await moves.moveToStage('CLAIM-14', { stage: 'in-review' }, nobody);
@@ -68,7 +68,9 @@ test("a defect's priority is one of a fixed few, and says whether it is urgent",
     current: 'Medium',
     allowed: ['Highest', 'High', 'Medium', 'Low'],
   });
-  expect(await moves.setPriority('CLAIM-71', 'Highest', nobody)).toMatchObject({ priority: 'Highest' });
+  expect(await moves.setPriority('CLAIM-71', 'Highest', nobody)).toMatchObject({
+    now: { priority: 'Highest' },
+  });
   expect((await tracker.listDefects({})).defects.find((d) => d.key === 'CLAIM-71')).toMatchObject({
     priority: 'Highest',
     urgent: true,
@@ -84,4 +86,16 @@ test('the one who acts is the sample data itself', async () => {
     displayName: 'the sample data',
     email: null,
   });
+});
+
+test('a task and a defect move only where a board shows them, and only a slice is ranked', async () => {
+  const { moves } = make();
+  expect(await code(moves.moveToStage('CLAIM-11', { stage: 'in-release-testing' }, nobody))).toBe(
+    'stage_not_on_board',
+  );
+  expect(await code(moves.moveToStage('CLAIM-72', { stage: 'released' }, nobody))).toBe('stage_not_on_board');
+  expect((await moves.moveToStage('CLAIM-72', { stage: 'ready-for-release' }, nobody)).now?.stage).toBe(
+    'ready-for-release',
+  );
+  expect(await code(moves.rank('CLAIM-2', { before: 'CLAIM-70' }, nobody))).toBe('issue_not_found');
 });

@@ -4,12 +4,14 @@ import { MoveRefusedError, type PersonCredential, PortUnavailableError } from '@
 import { describe, expect, test } from 'vitest';
 import { JiraConfigError, JiraTrackerConfigSchema } from './config.js';
 import { JiraMoves } from './jira-moves.js';
+import { JiraTracker } from './jira-tracker.js';
 import { apiTokenCredential } from './person-credential.js';
 import {
   type FakeAccount,
   type FakeJiraOptions,
   type FakeTransition,
   fakeJira,
+  priorityId,
   RANK_FIELD,
   STAGE_TO_STATUS,
   singleProjectSeed,
@@ -52,6 +54,13 @@ const accounts: Record<string, FakeAccount> = {
     cannotSee: ['CLAIM-5'],
   },
 };
+const BOT_TOKEN = 'MARKER-shared-token-1c1c';
+const BOT_AUTH = `Basic ${Buffer.from(`bot@example.com:${BOT_TOKEN}`).toString('base64')}`;
+accounts[`bot@example.com:${BOT_TOKEN}`] = {
+  accountId: 'acc-bot',
+  displayName: 'The Bot',
+  emailAddress: 'bot@example.com',
+};
 const ada = apiTokenCredential('ada@example.com', ADA_TOKEN);
 const bob = apiTokenCredential('bob@example.com', BOB_TOKEN);
 
@@ -63,20 +72,56 @@ const open: FakeTransition[] = Object.values(STAGE_TO_STATUS).map((status, at) =
 }));
 const idTo = (status: string): string => open.find((t) => t.to === status)?.id ?? '';
 
+/** The three moves answering with the issue as Jira now has it, as most tests want it: `raw` is the adapter itself. */
+function simply(raw: JiraMoves) {
+  const read = async (work: Promise<{ now: unknown; written: string }>) => {
+    const done = await work;
+    if (done.now === null) throw new Error(`not read back: ${done.written}`);
+    // biome-ignore lint/suspicious/noExplicitAny: each test says what it expects of the issue
+    return done.now as any;
+  };
+  return {
+    raw,
+    whoAmI: raw.whoAmI.bind(raw),
+    priorities: raw.priorities.bind(raw),
+    // As a person who has been shown the labels a move changes and said to go ahead.
+    moveToStage: (key: string, to: Parameters<JiraMoves['moveToStage']>[1], as: PersonCredential) =>
+      read(raw.moveToStage(key, { confirmLabels: true, ...to }, as)),
+    rank: (...args: Parameters<JiraMoves['rank']>) => read(raw.rank(...args)),
+    setPriority: (...args: Parameters<JiraMoves['setPriority']>) => read(raw.setPriority(...args)),
+  };
+}
+
 function make(options: FakeJiraOptions = {}, overrides: Record<string, unknown> = {}) {
-  const jira = fakeJira(singleProjectSeed(sampleData()), {
+  const fake = fakeJira(singleProjectSeed(sampleData()), {
     accounts,
     transitions: open,
     priorities: ['Highest', 'High', 'Medium', 'Low'],
     ...options,
   });
-  const moves = new JiraMoves(config(overrides), {
-    fetch: jira.fetch,
+  // The site's own names and ids are read by the configured account, as every board is.
+  const tracker = new JiraTracker(
+    config(overrides),
+    { email: 'bot@example.com', token: BOT_TOKEN },
+    { fetch: fake.fetch },
+  );
+  const raw = new JiraMoves(config(overrides), {
+    fetch: fake.fetch,
     rank: async () => ({ from: RANK_FIELD }),
+    names: () => tracker.names(),
   });
+  // What was asked of Jira as a person: the configured account's own reads are set apart.
+  const jira = Object.create(fake, {
+    calls: { get: () => fake.calls.filter((call) => call.headers.authorization !== BOT_AUTH) },
+    shared: { get: () => fake.calls.filter((call) => call.headers.authorization === BOT_AUTH) },
+  }) as typeof fake & { shared: typeof fake.calls };
   const writes = () => jira.calls.filter((call) => call.method !== 'GET');
-  return { jira, moves, writes };
+  return { jira, moves: simply(raw), raw, writes, tracker };
 }
+
+const noNames = async () => {
+  throw new Error('not asked');
+};
 
 async function refusal(work: Promise<unknown>): Promise<MoveRefusedError> {
   try {
@@ -91,9 +136,9 @@ async function refusal(work: Promise<unknown>): Promise<MoveRefusedError> {
 describe('building it', () => {
   test('is refused unless the config switches moves on', () => {
     for (const moves of [undefined, { enabled: false }]) {
-      expect(() => new JiraMoves(config({ moves }), { rank: async () => ({ from: RANK_FIELD }) })).toThrow(
-        JiraConfigError,
-      );
+      expect(
+        () => new JiraMoves(config({ moves }), { rank: async () => ({ from: RANK_FIELD }), names: noNames }),
+      ).toThrow(JiraConfigError);
     }
   });
 
@@ -321,14 +366,20 @@ describe('moving to a stage', () => {
   });
 
   test('an issue Jira answers for under another key (one that was moved) is not acted on', async () => {
-    const { jira } = make();
+    const { jira, tracker } = make();
     const real = jira.fetch;
     const lying: typeof fetch = async (input, init) => {
       const response = await real(input, init);
       if (!String(input).includes('/issue/CLAIM-2?')) return response;
       return new Response(JSON.stringify({ ...(await response.json()), key: 'OPS-44' }), { status: 200 });
     };
-    const lied = new JiraMoves(config(), { fetch: lying, rank: async () => ({ from: RANK_FIELD }) });
+    const lied = simply(
+      new JiraMoves(config(), {
+        fetch: lying,
+        rank: async () => ({ from: RANK_FIELD }),
+        names: () => tracker.names(),
+      }),
+    );
     expect((await refusal(lied.moveToStage('CLAIM-2', { stage: 'in-build' }, ada))).code).toBe(
       'issue_not_found',
     );
@@ -427,9 +478,9 @@ describe('a stage said by a label', () => {
     // CLAIM-14 is in build; Backlog is a status, so it is a plain transition, with no label written.
     expect((await moves.moveToStage('CLAIM-14', { stage: 'backlog' }, ada)).stage).toBe('backlog');
     expect(writes().some((call) => call.method === 'PUT')).toBe(false);
-    // And a stage only a label says is not one a task can be moved to: there is no status for it.
+    // And a stage only the Upstream board has is not one a task is moved to at all.
     expect((await refusal(moves.moveToStage('CLAIM-14', { stage: 'committed' }, ada))).code).toBe(
-      'no_such_move',
+      'stage_not_on_board',
     );
     expect(writes().some((call) => call.method === 'PUT')).toBe(false);
   });
@@ -457,7 +508,7 @@ describe("what Jira refuses is said in fixed words, never Jira's", () => {
       [403, 'not_allowed_by_jira'],
       [404, 'issue_not_found'],
       [409, 'jira_conflict'],
-      [400, 'jira_conflict'],
+      [400, 'workflow_refused'],
     ] as const) {
       const { moves, jira } = make();
       jira.failWhen((call) => call.method === 'POST', status);
@@ -565,8 +616,14 @@ describe('rank', () => {
       { from: null, why: 'Jira lists no rank field on this site' },
       { from: 'summary' },
     ]) {
-      const jira = fakeJira(singleProjectSeed(sampleData()), { accounts });
-      const moves = new JiraMoves(config(), { fetch: jira.fetch, rank: async () => source });
+      const { jira, tracker } = make();
+      const moves = simply(
+        new JiraMoves(config(), {
+          fetch: jira.fetch,
+          rank: async () => source,
+          names: () => tracker.names(),
+        }),
+      );
       const error = await refusal(moves.rank('CLAIM-2', { before: 'CLAIM-1' }, ada));
       expect(error.code).toBe('rank_unavailable');
       expect(jira.calls).toEqual([]);
@@ -606,7 +663,7 @@ describe("a defect's priority", () => {
       expect.objectContaining({
         method: 'PUT',
         path: '/rest/api/3/issue/CLAIM-71',
-        body: { fields: { priority: { id: '1' } } },
+        body: { fields: { priority: { id: priorityId('Highest') } } },
       }),
     ]);
   });
@@ -666,5 +723,354 @@ describe('what Jira sends back is not trusted', () => {
     expect(await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, ada)).toMatchObject({
       stage: 'in-build',
     });
+  });
+});
+
+describe('a move that Jira accepted is never reported as refused', () => {
+  const readBackFails = (
+    jira: ReturnType<typeof make>['jira'],
+    after: (call: { method: string; path: string }) => boolean,
+  ) => {
+    // The first matching write goes through; the read of the issue that follows it fails.
+    let written = false;
+    jira.failWhen((call) => {
+      if (after(call)) written = true;
+      return written && call.method === 'GET' && /\/issue\/[A-Z]+-\d+\?/.test(call.path);
+    }, 503);
+  };
+
+  test('a status change whose read-back fails is made, and says what was written', async () => {
+    const { raw, jira } = make();
+    readBackFails(jira, (call) => call.method === 'POST');
+    const done = await raw.moveToStage('CLAIM-2', { stage: 'in-build' }, ada);
+    expect(done).toEqual({ now: null, written: 'The status was changed to "In Dev".' });
+    expect(jira.issue('CLAIM-2')?.fields.status).toEqual({ name: 'In Dev' });
+  });
+
+  test('so is a priority', async () => {
+    const { raw, jira } = make();
+    readBackFails(jira, (call) => call.method === 'PUT');
+    expect(await raw.setPriority('CLAIM-71', 'High', ada)).toEqual({
+      now: null,
+      written: 'The priority was set to "High".',
+    });
+  });
+
+  test('so is a rank', async () => {
+    const { raw, jira } = make();
+    readBackFails(jira, (call) => call.method === 'PUT');
+    expect(await raw.rank('CLAIM-2', { before: 'CLAIM-1' }, ada)).toEqual({
+      now: null,
+      written: 'It was put just before CLAIM-1 in the order of rank.',
+    });
+  });
+
+  test('so is the label step, with and without a transition before it', async () => {
+    const stageLabels = { committed: 'rf-committed', proposed: 'rf-proposed' };
+    const first = make({}, { stageLabels });
+    readBackFails(first.jira, (call) => call.method === 'PUT');
+    expect(
+      await first.raw.moveToStage('CLAIM-303', { stage: 'committed', confirmLabels: true }, ada),
+    ).toEqual({
+      now: null,
+      written: 'The label rf-committed was added.',
+    });
+    const second = make({}, { stageLabels });
+    readBackFails(second.jira, (call) => call.method === 'PUT');
+    expect(await second.raw.moveToStage('CLAIM-2', { stage: 'committed', confirmLabels: true }, ada)).toEqual(
+      {
+        now: null,
+        written: 'The status was changed to "Backlog". The label rf-committed was added.',
+      },
+    );
+  });
+
+  test('a read-back Jira answers 404 or 401 to is still a move that was made', async () => {
+    for (const status of [401, 404] as const) {
+      const { raw, jira } = make();
+      let written = false;
+      jira.failWhen((call) => {
+        if (call.method === 'POST') written = true;
+        return written && call.method === 'GET';
+      }, status);
+      expect((await raw.moveToStage('CLAIM-2', { stage: 'in-build' }, ada)).now).toBeNull();
+    }
+  });
+
+  test('a refusal after a write says that something was written; one before any write says nothing was', async () => {
+    const { raw, jira } = make({}, { stageLabels: { committed: 'rf-committed' } });
+    jira.failWhen((call) => call.method === 'PUT', 403);
+    const partial = await refusal(
+      raw.moveToStage('CLAIM-2', { stage: 'committed', confirmLabels: true }, ada),
+    );
+    expect([partial.code, partial.wrote]).toEqual(['move_partial', true]);
+    const before = await refusal(raw.moveToStage('CLAIM-1', { stage: 'released' }, ada));
+    expect([before.code, before.wrote]).toEqual(['stage_not_on_board', false]);
+  });
+});
+
+describe('a move that will change labels says which, before anything is written', () => {
+  const stageLabels = {
+    proposed: 'rf-proposed',
+    'being-sliced': 'rf-slicing',
+    committed: 'rf-committed',
+    closed: 'rf-closed',
+  };
+
+  test('unconfirmed, it is refused with exactly the labels it would add and take off', async () => {
+    const { raw, jira, writes } = make({}, { stageLabels });
+    const issue = jira.issue('CLAIM-303');
+    if (issue) issue.fields.labels = ['keep-me', 'RF-Proposed'];
+    const error = await refusal(raw.moveToStage('CLAIM-303', { stage: 'committed' }, ada));
+    expect(error.code).toBe('confirm_labels');
+    expect(error.labels).toEqual({ add: ['rf-committed'], remove: ['RF-Proposed'] });
+    expect(writes()).toEqual([]);
+    const done = await raw.moveToStage('CLAIM-303', { stage: 'committed', confirmLabels: true }, ada);
+    expect(done.now?.stage).toBe('committed');
+  });
+
+  test('with a transition first, nothing is written until the labels are confirmed', async () => {
+    const { raw, writes } = make({}, { stageLabels });
+    const error = await refusal(raw.moveToStage('CLAIM-2', { stage: 'committed' }, ada));
+    expect(error.code).toBe('confirm_labels');
+    expect(error.labels).toEqual({ add: ['rf-committed'], remove: [] });
+    expect(writes()).toEqual([]);
+  });
+
+  test('a move that changes no label asks nothing', async () => {
+    const { raw } = make({}, { stageLabels });
+    expect((await raw.moveToStage('CLAIM-2', { stage: 'in-build' }, ada)).now?.stage).toBe('in-build');
+  });
+});
+
+describe('rank has the checks a status move has', () => {
+  test('both issues are read as the person before anything is written', async () => {
+    const { moves, jira } = make();
+    await moves.rank('CLAIM-2', { before: 'CLAIM-1' }, ada);
+    const order = jira.calls.map((call) => `${call.method} ${call.path.split('?')[0]}`);
+    const put = order.indexOf('PUT /rest/agile/1.0/issue/rank');
+    expect(order.slice(0, put)).toEqual(['GET /rest/api/3/issue/CLAIM-2', 'GET /rest/api/3/issue/CLAIM-1']);
+  });
+
+  test('only a slice is ranked, and only against a slice', async () => {
+    const { moves, writes } = make();
+    for (const [key, other] of [
+      ['CLAIM-101', 'CLAIM-2'],
+      ['CLAIM-71', 'CLAIM-2'],
+      ['CLAIM-14', 'CLAIM-2'],
+      ['CLAIM-2', 'CLAIM-101'],
+      ['CLAIM-2', 'CLAIM-71'],
+      ['CLAIM-2', 'CLAIM-14'],
+    ] as const) {
+      expect((await refusal(moves.rank(key, { before: other }, ada))).code).toBe('not_movable');
+      expect((await refusal(moves.rank(key, { after: other }, ada))).code).toBe('not_movable');
+    }
+    expect(writes()).toEqual([]);
+  });
+
+  test('stories shown together as one slice are not ranked from here', async () => {
+    const { moves, writes } = make({}, { platformStories: { platforms: { ios: { prefixes: ['[iOS]'] } } } });
+    expect((await refusal(moves.rank('CLAIM-2', { before: 'CLAIM-1' }, ada))).code).toBe('not_movable');
+    expect(writes()).toEqual([]);
+  });
+
+  test('an issue the person cannot see, either of the two, is not found and nothing is written', async () => {
+    const { moves, writes } = make();
+    expect((await refusal(moves.rank('CLAIM-5', { before: 'CLAIM-1' }, bob))).code).toBe('issue_not_found');
+    expect((await refusal(moves.rank('CLAIM-1', { before: 'CLAIM-5' }, bob))).code).toBe('issue_not_found');
+    expect(writes()).toEqual([]);
+  });
+
+  test('an issue Jira answers for under another key is not ranked', async () => {
+    const { jira, tracker } = make();
+    const lying: typeof fetch = async (input, init) => {
+      const response = await jira.fetch(input, init);
+      if (!String(input).includes('/issue/CLAIM-1?')) return response;
+      return new Response(JSON.stringify({ ...(await response.json()), key: 'OPS-44' }), { status: 200 });
+    };
+    const lied = new JiraMoves(config(), {
+      fetch: lying,
+      rank: async () => ({ from: RANK_FIELD }),
+      names: () => tracker.names(),
+    });
+    expect((await refusal(lied.rank('CLAIM-2', { before: 'CLAIM-1' }, ada))).code).toBe('issue_not_found');
+    expect(jira.calls.every((call) => call.method === 'GET')).toBe(true);
+  });
+});
+
+describe('tracker.scope, where it can be asked of one issue', () => {
+  test('a story without the scope label, or under a feature that is not in scope, is not moved or ranked', async () => {
+    const labelled = make({}, { scope: { label: 'team-claims' } });
+    expect((await refusal(labelled.moves.moveToStage('CLAIM-2', { stage: 'in-build' }, ada))).code).toBe(
+      'not_movable',
+    );
+    expect((await refusal(labelled.moves.rank('CLAIM-2', { before: 'CLAIM-1' }, ada))).code).toBe(
+      'not_movable',
+    );
+    const issue = labelled.jira.issue('CLAIM-2');
+    if (issue) issue.fields.labels = ['Team-Claims'];
+    expect((await labelled.moves.moveToStage('CLAIM-2', { stage: 'in-build' }, ada)).stage).toBe('in-build');
+    const featured = make({}, { scope: { features: ['CLAIM-103'] } });
+    expect((await refusal(featured.moves.moveToStage('CLAIM-2', { stage: 'in-build' }, ada))).code).toBe(
+      'not_movable',
+    );
+    expect((await featured.moves.moveToStage('CLAIM-308', { stage: 'in-build' }, ada)).stage).toBe(
+      'in-build',
+    );
+    expect(labelled.writes().length + featured.writes().length).toBe(2);
+  });
+
+  test('a defect and a task are not narrowed by it, as the boards do not narrow them', async () => {
+    const { moves } = make({}, { scope: { label: 'team-claims' } });
+    expect((await moves.moveToStage('CLAIM-71', { stage: 'in-build' }, ada)).stage).toBe('in-build');
+    expect((await moves.moveToStage('CLAIM-14', { stage: 'in-review' }, ada)).stage).toBe('in-review');
+  });
+});
+
+describe('names read as the person are never matched', () => {
+  // Ada's Jira is set to German: every name she is sent differs, and every id is the same.
+  const german: Record<string, string> = {
+    'Ready for Dev': 'Bereit',
+    'In Dev': 'In Arbeit',
+    'Code Review': 'Durchsicht',
+    Backlog: 'Rückstand',
+    Story: 'Geschichte',
+    'Sub-task': 'Unteraufgabe',
+    Bug: 'Fehler',
+    Highest: 'Höchste',
+    High: 'Hoch',
+    Medium: 'Mittel',
+    Low: 'Niedrig',
+    'To In Dev': 'Nach In Arbeit',
+  };
+  const germanAccounts = {
+    ...accounts,
+    [`ada@example.com:${ADA_TOKEN}`]: {
+      accountId: 'acc-ada',
+      displayName: 'Ada',
+      emailAddress: 'ada@example.com',
+      speaks: german,
+    },
+  };
+
+  test('a move is found by the id of the status it leads to, whatever the person is shown it as', async () => {
+    const { moves, jira } = make({ accounts: germanAccounts });
+    const now = await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, ada);
+    // What is said back is the site's own name for the status, the one the config maps.
+    expect(now).toMatchObject({ stage: 'in-build', status: 'In Dev' });
+    expect(jira.issue('CLAIM-2')?.fields.status).toEqual({ name: 'In Dev' });
+  });
+
+  test('the kind of issue is known by its type id', async () => {
+    const { moves } = make({ accounts: germanAccounts });
+    expect((await moves.moveToStage('CLAIM-14', { stage: 'in-review' }, ada)).stage).toBe('in-review');
+    expect((await refusal(moves.setPriority('CLAIM-2', 'High', ada))).code).toBe('not_a_defect');
+    expect((await refusal(moves.moveToStage('CLAIM-101', { stage: 'ready' }, ada))).code).toBe('not_movable');
+  });
+
+  test("priorities are offered and set by the site's own names, and matched by id", async () => {
+    const { moves, writes } = make({ accounts: germanAccounts });
+    expect(await moves.priorities('CLAIM-71', ada)).toEqual({
+      current: 'Medium',
+      allowed: ['Highest', 'High', 'Medium', 'Low'],
+    });
+    expect(await moves.setPriority('CLAIM-71', 'High', ada)).toMatchObject({ priority: 'High' });
+    expect(writes().at(-1)?.body).toEqual({ fields: { priority: { id: priorityId('High') } } });
+    // The word she is shown is not a name that can be asked for.
+    expect((await refusal(moves.setPriority('CLAIM-71', 'Hoch', ada))).code).toBe('priority_not_allowed');
+  });
+
+  test("a status the person's Jira names like another of ours is still told apart by its id", async () => {
+    // Shown to this person, "Code Review" reads "In Dev": by name it would pass for a move to in build.
+    const confusing = {
+      ...accounts,
+      [`ada@example.com:${ADA_TOKEN}`]: {
+        accountId: 'acc-ada',
+        displayName: 'Ada',
+        speaks: { 'Code Review': 'In Dev', 'In Dev': 'Elsewhere' },
+      },
+    };
+    const { moves, jira } = make({
+      accounts: confusing,
+      transitions: [{ id: '5', name: 'Go', to: 'Code Review' }],
+    });
+    expect((await refusal(moves.moveToStage('CLAIM-2', { stage: 'in-build' }, ada))).code).toBe(
+      'no_such_move',
+    );
+    expect((await moves.moveToStage('CLAIM-2', { stage: 'in-review' }, ada)).stage).toBe('in-review');
+    expect(jira.issue('CLAIM-2')?.fields.status).toEqual({ name: 'Code Review' });
+  });
+
+  test("the site's names and ids are read with the configured account, once, and kept for a while", async () => {
+    const { moves, jira } = make();
+    await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, ada);
+    await moves.moveToStage('CLAIM-2', { stage: 'in-review' }, ada);
+    await moves.setPriority('CLAIM-71', 'High', ada);
+    expect(jira.shared.map((call) => call.path).sort()).toEqual([
+      '/rest/api/3/priority',
+      '/rest/api/3/project/CLAIM/statuses',
+    ]);
+    expect(
+      jira.calls.some((call) => call.path.includes('/statuses') || call.path === '/rest/api/3/priority'),
+    ).toBe(false);
+  });
+
+  test('when they cannot be read, nothing is moved and the tracker is said to be unavailable', async () => {
+    const { raw, jira, writes } = make();
+    jira.failWhen((call) => call.path.includes('/statuses'), 503);
+    await expect(raw.moveToStage('CLAIM-2', { stage: 'in-build' }, ada)).rejects.toBeInstanceOf(
+      PortUnavailableError,
+    );
+    expect(writes()).toEqual([]);
+  });
+});
+
+describe('small things the review asked for', () => {
+  test('a transition Jira lists with neither hasScreen nor fields is not attempted', async () => {
+    const { moves, writes } = make({ transitions: [{ id: '1', name: 'Start', to: 'In Dev', bare: true }] });
+    expect((await refusal(moves.moveToStage('CLAIM-2', { stage: 'in-build' }, ada))).code).toBe(
+      'move_in_jira',
+    );
+    expect(writes()).toEqual([]);
+  });
+
+  test('a task and a defect move only between the stages a board shows them at', async () => {
+    const { moves, jira, writes } = make();
+    const to = (key: string, status: string) => {
+      const issue = jira.issue(key);
+      if (issue) issue.fields.status = { name: status };
+    };
+    to('CLAIM-14', 'Ready for Release');
+    expect((await refusal(moves.moveToStage('CLAIM-14', { stage: 'in-release-testing' }, ada))).code).toBe(
+      'stage_not_on_board',
+    );
+    to('CLAIM-14', 'Released');
+    expect((await refusal(moves.moveToStage('CLAIM-14', { stage: 'closed' }, ada))).code).toBe(
+      'stage_not_on_board',
+    );
+    to('CLAIM-71', 'Release Testing');
+    expect((await refusal(moves.moveToStage('CLAIM-71', { stage: 'released' }, ada))).code).toBe(
+      'stage_not_on_board',
+    );
+    to('CLAIM-71', 'Backlog');
+    expect((await refusal(moves.moveToStage('CLAIM-71', { stage: 'committed' }, ada))).code).toBe(
+      'stage_not_on_board',
+    );
+    expect(writes()).toEqual([]);
+    to('CLAIM-71', 'Ready for Release');
+    expect((await moves.moveToStage('CLAIM-71', { stage: 'in-release-testing' }, ada)).stage).toBe(
+      'in-release-testing',
+    );
+  });
+
+  test("a transition Jira answers 400 to is the workflow's refusal, with the link, and nothing was written", async () => {
+    const { raw, jira } = make();
+    jira.failWhen((call) => call.method === 'POST', 400);
+    const error = await refusal(raw.moveToStage('CLAIM-2', { stage: 'in-build' }, ada));
+    expect([error.code, error.url, error.wrote]).toEqual([
+      'workflow_refused',
+      'https://example.atlassian.net/browse/CLAIM-2',
+      false,
+    ]);
   });
 });

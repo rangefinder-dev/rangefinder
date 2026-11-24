@@ -14,6 +14,7 @@ import {
   stageIndex,
 } from '@rangefinder-dev/core';
 import {
+  type MoveDone,
   MoveRefusedError,
   type PersonCredential,
   PortUnavailableError,
@@ -24,6 +25,7 @@ import {
 import { z } from 'zod';
 import { JiraConfigError, type JiraTrackerConfig } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
+import { JIRA_ID, type JiraNames } from './names.js';
 import { apiTokenCredential } from './person-credential.js';
 import { RANK_FIELD_ID } from './rank-field.js';
 import { LABEL_STAGES, type LabelStage, refineStage } from './stage-labels.js';
@@ -49,7 +51,8 @@ const AUTHORIZATION = /^(?:Basic|Bearer) [A-Za-z0-9+/=._~-]{1,8000}$/;
 /** An answer to one of these requests is small; anything larger is not read. */
 const MAX_ANSWER_BYTES = 2_000_000;
 
-const NamedSchema = z.object({ name: z.string() });
+/** Something Jira names, known here by its id alone: the name it comes with is in the asker's language. */
+const IdSchema = z.object({ id: z.string().regex(JIRA_ID) });
 const IssueSchema = z.object({
   key: z.string().min(1).max(100),
   fields: z.record(z.string(), z.unknown()).default({}),
@@ -59,13 +62,13 @@ const TransitionsSchema = z.object({ transitions: z.array(z.unknown()).default([
 const TransitionSchema = z.object({
   id: z.string().regex(TRANSITION_ID),
   name: z.string(),
-  to: NamedSchema,
+  to: IdSchema,
   hasScreen: z.boolean().optional(),
   fields: z.record(z.string(), z.unknown()).optional(),
 });
 const EditMetaSchema = z.object({ fields: z.record(z.string(), z.unknown()).default({}) });
 const AllowedSchema = z.object({ allowedValues: z.array(z.unknown()).default([]) });
-const PrioritySchema = z.object({ id: z.string().regex(PRIORITY_ID), name: z.string() });
+const PrioritySchema = z.object({ id: z.string().regex(PRIORITY_ID) });
 const MyselfSchema = z.object({
   accountId: z.string().min(1).max(200),
   displayName: z.string().max(1000).default(''),
@@ -96,8 +99,17 @@ interface Transition {
   toStatus: string;
   /** The stage its status is mapped to: never a blocked status's. */
   stage: Stage;
-  /** It asks for a screen or a field, which only Jira can show. */
+  /** It asks for a screen or a field, which only Jira can show, or does not say that it asks for neither. */
   needsMore: boolean;
+}
+/** What the site calls things, as maps a move can ask by id: made from the configured account's reading. */
+interface Site {
+  /** The stage a status is mapped to, by the status's id. Never a blocked status's. */
+  stageOf: ReadonlyMap<string, Stage>;
+  blocked: ReadonlySet<string>;
+  statusName: ReadonlyMap<string, string>;
+  kindOf: ReadonlyMap<string, Kind>;
+  priorityName: ReadonlyMap<string, string>;
 }
 interface Answer {
   status: number;
@@ -111,6 +123,12 @@ export interface JiraMovesOptions {
    * (`Tracker.rankSource`), made from what it last read. Asking it sends nothing as the person.
    */
   rank: () => Promise<RankSource>;
+  /**
+   * The site's own names for its statuses, issue types and priorities, by id, as the configured
+   * account reads them (`JiraTracker.names`). What a person's Jira sends is matched against
+   * these by id: a name read as a person is in that person's language, and is never compared.
+   */
+  names: () => Promise<JiraNames>;
 }
 
 /**
@@ -118,6 +136,7 @@ export interface JiraMovesOptions {
  * It holds no credential of its own: the one in the config is never passed to it.
  *
  * It asks Jira for exactly these, and holds no code for any other:
+ * (The site's own names and ids are read by the tracker, with the configured account: not here.)
  *   GET  /rest/api/3/myself                                  who is this credential?
  *   GET  /rest/api/3/issue/{key}?fields=...                  the issue, before and after
  *   GET  /rest/api/3/issue/{key}/transitions?expand=transitions.fields   what the workflow offers this person
@@ -132,8 +151,7 @@ export class JiraMoves implements TrackerMoves {
   readonly #config: JiraTrackerConfig;
   readonly #fetch: typeof fetch;
   readonly #rank: () => Promise<RankSource>;
-  readonly #stages: Map<string, Stage>;
-  readonly #blocked: Set<string>;
+  readonly #names: () => Promise<JiraNames>;
 
   /** Refuses to be built unless the config switches moves on. */
   constructor(config: JiraTrackerConfig, options: JiraMovesOptions) {
@@ -143,10 +161,34 @@ export class JiraMoves implements TrackerMoves {
     this.#config = config;
     this.#fetch = options.fetch ?? fetch;
     this.#rank = options.rank;
-    this.#stages = new Map(
-      Object.entries(config.statusMap).map(([name, stage]) => [name.toLowerCase(), stage]),
+    this.#names = options.names;
+  }
+
+  /**
+   * The config's names turned into ids, from the site's own list. Asked for each move: the list
+   * behind it is kept by the tracker for a few minutes, and making these maps costs nothing.
+   */
+  async #site(): Promise<Site> {
+    const names = await this.#names();
+    const stages = new Map(
+      Object.entries(this.#config.statusMap).map(([name, stage]) => [name.toLowerCase(), stage]),
     );
-    this.#blocked = new Set(config.blockedStatuses.map((name) => name.toLowerCase()));
+    const blockedNames = new Set(this.#config.blockedStatuses.map((name) => name.toLowerCase()));
+    const stageOf = new Map<string, Stage>();
+    const blocked = new Set<string>();
+    for (const [id, name] of names.statuses) {
+      const stage = stages.get(name.toLowerCase());
+      if (stage !== undefined) stageOf.set(id, stage);
+      else if (blockedNames.has(name.toLowerCase())) blocked.add(id);
+    }
+    const { issueTypes, defects } = this.#config;
+    const kindOf = new Map<string, Kind>();
+    for (const [id, name] of names.types) {
+      if (same(name, issueTypes.slice)) kindOf.set(id, 'slice');
+      else if (same(name, issueTypes.task)) kindOf.set(id, 'task');
+      else if (defects && same(name, defects.issueType)) kindOf.set(id, 'defect');
+    }
+    return { stageOf, blocked, statusName: names.statuses, kindOf, priorityName: names.priorities };
   }
 
   tokenCredential(account: { email: string; token: string }): PersonCredential {
@@ -167,29 +209,26 @@ export class JiraMoves implements TrackerMoves {
 
   async moveToStage(
     key: string,
-    to: { stage: Stage; transitionId?: string },
+    to: { stage: Stage; transitionId?: string; confirmLabels?: boolean },
     as: PersonCredential,
-  ): Promise<IssueNow> {
+  ): Promise<MoveDone> {
     const own = this.#ownKey(key);
     const target = to.stage;
     if (!(STAGES as readonly string[]).includes(target)) throw new MoveRefusedError('stage_not_on_board');
-    if (to.transitionId !== undefined && !TRANSITION_ID.test(to.transitionId)) {
-      throw new MoveRefusedError('no_such_move', { url: this.#browseUrl(own) });
-    }
     const url = this.#browseUrl(own);
-    const issue = await this.#issue(own, as);
-    const kind = this.#kind(issue);
-    // Several stories shown as one slice: which story a card stands for can change, so moving
-    // "the slice" would move a story nobody named. Their sub-tasks are still tasks.
-    if (kind === null || (kind === 'slice' && this.#config.platformStories)) {
-      throw new MoveRefusedError('not_movable', { url });
+    if (to.transitionId !== undefined && !TRANSITION_ID.test(to.transitionId)) {
+      throw new MoveRefusedError('no_such_move', { url });
     }
-    const statusStage = this.#statusStage(issue);
+    const site = await this.#site();
+    const issue = await this.#issue(own, as);
+    const kind = this.#movable(issue, site, url);
+    const statusStage = this.#statusStage(issue, site);
     if (statusStage === undefined) throw new MoveRefusedError('unmapped_stage', { url });
     const labels = labelsOf(issue);
     const setting = kind === 'slice' ? this.#config.stageLabels : undefined;
     const current = refineStage(statusStage, labels, setting);
-    if (!moveAllowed(current, target)) throw new MoveRefusedError('stage_not_on_board');
+    // By the kind of issue as well as the stages: a task is not moved where only slices go.
+    if (!moveAllowed(current, target, kind)) throw new MoveRefusedError('stage_not_on_board');
 
     // The label that says the target, where one is configured: for a story only.
     const label = (LABEL_STAGES as readonly Stage[]).includes(target)
@@ -204,15 +243,14 @@ export class JiraMoves implements TrackerMoves {
     };
 
     let after = statusStage;
-    let moved: Transition | null = null;
+    let chosen: Transition | undefined;
     // A blocked status is shown at a stage it is not really at: leaving it is always a transition.
-    if (!fits(statusStage) || this.#isBlocked(issue)) {
-      const offered = (await this.#transitions(own, as)).filter((transition) => fits(transition.stage));
+    if (!fits(statusStage) || this.#isBlocked(issue, site)) {
+      const offered = (await this.#transitions(own, as, site)).filter((transition) => fits(transition.stage));
       // A status that is the stage itself is the move; one that only a label would finish is the fallback.
       const direct = offered.filter((transition) => transition.stage === target);
       const candidates = direct.length > 0 ? direct : offered;
       const doable = candidates.filter((transition) => !transition.needsMore);
-      let chosen: Transition | undefined;
       if (to.transitionId !== undefined) {
         chosen = candidates.find((transition) => transition.id === to.transitionId);
         if (!chosen) throw new MoveRefusedError('no_such_move', { url });
@@ -235,22 +273,16 @@ export class JiraMoves implements TrackerMoves {
         chosen = doable[0];
       }
       if (!chosen) throw new MoveRefusedError('no_such_move', { url });
-      this.#done(
-        await this.#ask(as, 'POST', `/rest/api/3/issue/${encodeURIComponent(own)}/transitions`, {
-          transition: { id: chosen.id },
-        }),
-        url,
-      );
-      moved = chosen;
       after = chosen.stage;
     }
 
     // Labels have a say only on a story that has not started, or is released (see refineStage):
-    // anywhere else they are left exactly as they are.
+    // anywhere else they are left exactly as they are. Worked out before anything is written, so
+    // that the person is shown exactly which labels the move changes and says to go ahead.
+    const wanted = after === target ? undefined : label;
+    const operations: Array<{ add: string } | { remove: string }> = [];
     if (setting !== undefined && (isNotStarted(after) || after === 'released')) {
-      const wanted = after === target ? undefined : label;
       const carried = new Map(labels.map((name) => [name.toLowerCase(), name]));
-      const operations: Array<{ add: string } | { remove: string }> = [];
       if (wanted !== undefined && !carried.has(wanted.toLowerCase())) operations.push({ add: wanted });
       for (const stage of LABEL_STAGES) {
         const other = setting[stage];
@@ -259,39 +291,66 @@ export class JiraMoves implements TrackerMoves {
         const held = carried.get(other.toLowerCase());
         if (held !== undefined) operations.push({ remove: held });
       }
-      if (operations.length > 0) {
-        try {
-          this.#done(
-            await this.#ask(as, 'PUT', `/rest/api/3/issue/${encodeURIComponent(own)}`, {
-              update: { labels: operations },
-            }),
-            url,
-          );
-        } catch (error) {
-          // The status has already changed: say so, exactly, and say what was not done.
-          if (moved === null) throw error;
-          throw new MoveRefusedError('move_partial', {
-            url,
-            why: whyOf(error),
-            partial: {
-              done: `The status was changed to "${moved.toStatus}".`,
-              notDone:
-                wanted !== undefined && (LABEL_STAGES as readonly Stage[]).includes(target)
-                  ? `The label that says ${STAGE_WORDS[target as LabelStage]} was not set, so the boards do not show it there yet.`
-                  : 'The labels that say another stage were not taken off, so the boards may still show it there.',
-            },
-          });
-        }
-      }
     }
-    return this.#now(await this.#issue(own, as));
+    const adds = operations.flatMap((op) => ('add' in op ? [op.add] : []));
+    const removes = operations.flatMap((op) => ('remove' in op ? [op.remove] : []));
+    if (operations.length > 0 && to.confirmLabels !== true) {
+      throw new MoveRefusedError('confirm_labels', {
+        url,
+        labels: {
+          add: adds.map((name) => oneLine(name, 255)),
+          remove: removes.map((name) => oneLine(name, 255)),
+        },
+      });
+    }
+
+    const written: string[] = [];
+    if (chosen) {
+      const answer = await this.#ask(as, 'POST', `/rest/api/3/issue/${encodeURIComponent(own)}/transitions`, {
+        transition: { id: chosen.id },
+      });
+      // A 400 here is the workflow itself saying no: a condition or a validator of the transition.
+      if (answer.status === 400) {
+        throw new MoveRefusedError('workflow_refused', { url, why: 'Jira answered 400' });
+      }
+      this.#done(answer, url);
+      written.push(`The status was changed to "${chosen.toStatus}".`);
+    }
+    if (operations.length > 0) {
+      try {
+        this.#done(
+          await this.#ask(as, 'PUT', `/rest/api/3/issue/${encodeURIComponent(own)}`, {
+            update: { labels: operations },
+          }),
+          url,
+        );
+      } catch (error) {
+        // The status has already changed: say so, exactly, and say what was not done.
+        if (!chosen) throw error;
+        throw new MoveRefusedError('move_partial', {
+          url,
+          why: whyOf(error),
+          wrote: true,
+          partial: {
+            done: `The status was changed to "${chosen.toStatus}".`,
+            notDone:
+              wanted !== undefined && (LABEL_STAGES as readonly Stage[]).includes(target)
+                ? `The label that says ${STAGE_WORDS[target as LabelStage]} was not set, so the boards do not show it there yet.`
+                : 'The labels that say another stage were not taken off, so the boards may still show it there.',
+          },
+        });
+      }
+      for (const name of adds) written.push(`The label ${oneLine(name, 255)} was added.`);
+      for (const name of removes) written.push(`The label ${oneLine(name, 255)} was taken off.`);
+    }
+    return this.#readBack(own, as, site, written.join(' '));
   }
 
   async rank(
     key: string,
     where: { before: string } | { after: string },
     as: PersonCredential,
-  ): Promise<IssueNow> {
+  ): Promise<MoveDone> {
     const own = this.#ownKey(key);
     const other = this.#ownKey('before' in where ? where.before : where.after);
     if (other === own) throw new MoveRefusedError('bad_issue_key');
@@ -301,6 +360,16 @@ export class JiraMoves implements TrackerMoves {
       throw new MoveRefusedError('rank_unavailable', { why: oneLine(source.why, 200) });
     }
     if (!RANK_FIELD_ID.test(source.from)) throw new MoveRefusedError('rank_unavailable');
+    // Both are read as the person first, exactly as for a move: each must be there for them to
+    // see, be the issue that was asked for, and be a slice that can be moved. Rank is the order
+    // of slices; an epic, a defect or a task has no place in it here.
+    const site = await this.#site();
+    for (const each of [own, other]) {
+      const issue = await this.#issue(each, as);
+      if (this.#movable(issue, site, this.#browseUrl(each)) !== 'slice') {
+        throw new MoveRefusedError('not_movable', { url: this.#browseUrl(each) });
+      }
+    }
     const answer = await this.#ask(as, 'PUT', '/rest/agile/1.0/issue/rank', {
       issues: [own],
       ...('before' in where ? { rankBeforeIssue: other } : { rankAfterIssue: other }),
@@ -311,7 +380,8 @@ export class JiraMoves implements TrackerMoves {
       throw new MoveRefusedError('jira_conflict', { url: this.#browseUrl(own), why: 'Jira answered 207' });
     }
     this.#done(answer, this.#browseUrl(own));
-    return this.#now(await this.#issue(own, as, source.from), source.from);
+    const placed = 'before' in where ? `just before ${other}` : `just after ${other}`;
+    return this.#readBack(own, as, site, `It was put ${placed} in the order of rank.`, source.from);
   }
 
   async priorities(
@@ -319,18 +389,21 @@ export class JiraMoves implements TrackerMoves {
     as: PersonCredential,
   ): Promise<{ current: string | null; allowed: string[] }> {
     const own = this.#ownKey(key);
-    const issue = await this.#defect(own, as);
-    const allowed = await this.#allowedPriorities(own, as);
-    return { current: priorityOf(issue), allowed: allowed.map((priority) => priority.name) };
+    const site = await this.#site();
+    const issue = await this.#defect(own, as, site);
+    const allowed = await this.#allowedPriorities(own, as, site);
+    return { current: priorityOf(issue, site), allowed: allowed.map((priority) => priority.name) };
   }
 
-  async setPriority(key: string, priority: string, as: PersonCredential): Promise<IssueNow> {
+  async setPriority(key: string, priority: string, as: PersonCredential): Promise<MoveDone> {
     const own = this.#ownKey(key);
-    await this.#defect(own, as);
-    // Exactly one of the names Jira lists for this issue and this person, or nothing is sent.
+    const site = await this.#site();
+    await this.#defect(own, as, site);
+    // One of the site's own names, whose id is among those Jira lists for this issue and this
+    // person: or nothing is sent. The name the person's Jira shows for it is not looked at.
     const chosen =
       typeof priority === 'string'
-        ? (await this.#allowedPriorities(own, as)).find((allowed) => allowed.name === priority)
+        ? (await this.#allowedPriorities(own, as, site)).find((allowed) => allowed.name === priority)
         : undefined;
     if (!chosen) throw new MoveRefusedError('priority_not_allowed');
     this.#done(
@@ -339,7 +412,61 @@ export class JiraMoves implements TrackerMoves {
       }),
       this.#browseUrl(own),
     );
-    return this.#now(await this.#issue(own, as));
+    return this.#readBack(own, as, site, `The priority was set to "${chosen.name}".`);
+  }
+
+  /**
+   * The issue read again after Jira accepted a write. A read that fails here, in any way, does
+   * not undo what was written and is never a refusal: the move was made, and this says so.
+   */
+  async #readBack(
+    own: string,
+    as: PersonCredential,
+    site: Site,
+    written: string,
+    rankField?: string,
+  ): Promise<MoveDone> {
+    try {
+      return { now: this.#now(await this.#issue(own, as, rankField), site, rankField), written };
+    } catch (error) {
+      if (error instanceof MoveRefusedError || error instanceof PortUnavailableError)
+        return { now: null, written };
+      throw error;
+    }
+  }
+
+  /**
+   * The kind of issue, when it is one that is moved from the boards: a story, a sub-task or a
+   * defect, by the id of its type. Refused otherwise, and for a story where several are shown
+   * together as one slice (which story a card stands for can change, so moving "the slice" would
+   * move a story nobody named), and for a story that `tracker.scope` leaves off the boards.
+   */
+  #movable(issue: Issue, site: Site, url: string | null): Kind {
+    const kind = this.#kind(issue, site);
+    if (kind === null || (kind === 'slice' && this.#config.platformStories)) {
+      throw new MoveRefusedError('not_movable', { url });
+    }
+    if (kind === 'slice' && !this.#inScope(issue)) throw new MoveRefusedError('not_movable', { url });
+    return kind;
+  }
+
+  /**
+   * The parts of `tracker.scope` that one issue can be asked about from what was just read of it:
+   * the label and the features. A scope clause of JQL, and a scope by sprints, cannot be asked of
+   * one issue without a search of their own, and are not applied here. For a story only: the
+   * scope narrows the list of slices, and never defects.
+   */
+  #inScope(issue: Issue): boolean {
+    const scope = this.#config.scope;
+    if (!scope) return true;
+    if (scope.label !== undefined && !labelsOf(issue).some((label) => same(label, scope.label ?? ''))) {
+      return false;
+    }
+    if (scope.features !== undefined) {
+      const parent = z.object({ key: z.string() }).safeParse(issue.fields.parent);
+      if (!parent.success || !scope.features.includes(parent.data.key.toUpperCase())) return false;
+    }
+    return true;
   }
 
   /** The key in Jira's own letter case. One that is not a key of the configured project is refused here. */
@@ -361,41 +488,39 @@ export class JiraMoves implements TrackerMoves {
 
   /** The issue as the person sees it. One Jira answers for under another key was moved: it is not ours. */
   async #issue(own: string, as: PersonCredential, rankField?: string): Promise<Issue> {
-    const fields = ['issuetype', 'status', 'labels', 'priority', ...(rankField ? [rankField] : [])];
+    const fields = ['issuetype', 'status', 'labels', 'priority', 'parent', ...(rankField ? [rankField] : [])];
     const path = `/rest/api/3/issue/${encodeURIComponent(own)}?fields=${encodeURIComponent(fields.join(','))}`;
     const issue = parse(IssueSchema, this.#ok(await this.#ask(as, 'GET', path), this.#browseUrl(own)).body);
     if (issue.key.toUpperCase() !== own) throw new MoveRefusedError('issue_not_found');
     return issue;
   }
 
-  async #defect(own: string, as: PersonCredential): Promise<Issue> {
+  async #defect(own: string, as: PersonCredential, site: Site): Promise<Issue> {
     const issue = await this.#issue(own, as);
-    if (this.#kind(issue) !== 'defect') throw new MoveRefusedError('not_a_defect');
+    if (this.#kind(issue, site) !== 'defect') throw new MoveRefusedError('not_a_defect');
     return issue;
   }
 
-  #kind(issue: Issue): Kind | null {
-    const type = NamedSchema.safeParse(issue.fields.issuetype);
-    if (!type.success) return null;
-    const { issueTypes, defects } = this.#config;
-    if (same(type.data.name, issueTypes.slice)) return 'slice';
-    if (same(type.data.name, issueTypes.task)) return 'task';
-    if (defects && same(type.data.name, defects.issueType)) return 'defect';
-    return null;
+  /** By the id of its type, against the site's own list: the name it comes with is the asker's Jira's. */
+  #kind(issue: Issue, site: Site): Kind | null {
+    const type = IdSchema.safeParse(issue.fields.issuetype);
+    return type.success ? (site.kindOf.get(type.data.id) ?? null) : null;
   }
 
-  #isBlocked(issue: Issue): boolean {
-    return this.#blocked.has(statusOf(issue).toLowerCase());
+  #isBlocked(issue: Issue, site: Site): boolean {
+    const id = statusIdOf(issue);
+    return id !== null && site.blocked.has(id);
   }
 
   /** As the tracker reads it: the mapped stage, or the one stage a blocked status is shown at. */
-  #statusStage(issue: Issue): Stage | undefined {
-    const status = statusOf(issue).toLowerCase();
-    return this.#stages.get(status) ?? (this.#blocked.has(status) ? this.#config.blockedStage : undefined);
+  #statusStage(issue: Issue, site: Site): Stage | undefined {
+    const id = statusIdOf(issue);
+    if (id === null) return undefined;
+    return site.stageOf.get(id) ?? (site.blocked.has(id) ? this.#config.blockedStage : undefined);
   }
 
   /** What the workflow offers this person from where the issue is, to a status that is mapped. */
-  async #transitions(own: string, as: PersonCredential): Promise<Transition[]> {
+  async #transitions(own: string, as: PersonCredential, site: Site): Promise<Transition[]> {
     const path = `/rest/api/3/issue/${encodeURIComponent(own)}/transitions?expand=transitions.fields`;
     const answer = this.#ok(await this.#ask(as, 'GET', path), this.#browseUrl(own));
     const listed = parse(TransitionsSchema, answer.body).transitions.slice(0, MAX_TRANSITIONS);
@@ -403,26 +528,35 @@ export class JiraMoves implements TrackerMoves {
     for (const entry of listed) {
       const transition = TransitionSchema.safeParse(entry);
       if (!transition.success) continue;
-      // Only a status the status map names: a blocked status stands for no place in the flow.
-      const stage = this.#stages.get(transition.data.to.name.toLowerCase());
+      // Only a status the status map names, found by its id: a blocked status stands for no
+      // place in the flow, and the name the person is shown for a status is never compared.
+      const stage = site.stageOf.get(transition.data.to.id);
       if (stage === undefined) continue;
       const fields = Object.values(transition.data.fields ?? {});
       found.push({
         id: transition.data.id,
+        // The transition's own name, in the person's words: it is theirs to choose by, and only shown.
         name: oneLine(transition.data.name, MAX_MOVE_NAME),
-        toStatus: oneLine(transition.data.to.name, MAX_MOVE_NAME),
+        toStatus: oneLine(site.statusName.get(transition.data.to.id) ?? '', MAX_MOVE_NAME),
         stage,
         // Any required field counts, whether or not it has a default: what the screen would ask
-        // is not ours to answer.
+        // is not ours to answer. And a transition Jira lists without saying either way is not
+        // taken to need nothing.
         needsMore:
-          transition.data.hasScreen === true ||
+          transition.data.hasScreen !== false ||
+          transition.data.fields === undefined ||
           fields.some((field) => (field as { required?: unknown } | null)?.required === true),
       });
     }
     return found;
   }
 
-  async #allowedPriorities(own: string, as: PersonCredential): Promise<Array<{ id: string; name: string }>> {
+  /** The priorities Jira lets this person set on the issue, each by its id and the site's own name for it. */
+  async #allowedPriorities(
+    own: string,
+    as: PersonCredential,
+    site: Site,
+  ): Promise<Array<{ id: string; name: string }>> {
     const path = `/rest/api/3/issue/${encodeURIComponent(own)}/editmeta`;
     const meta = parse(EditMetaSchema, this.#ok(await this.#ask(as, 'GET', path), this.#browseUrl(own)).body);
     // No priority among what this person may edit: nothing is allowed.
@@ -431,29 +565,32 @@ export class JiraMoves implements TrackerMoves {
     const allowed: Array<{ id: string; name: string }> = [];
     for (const entry of field.data.allowedValues.slice(0, MAX_PRIORITIES)) {
       const priority = PrioritySchema.safeParse(entry);
-      // A name that would not be shown as it is cannot be chosen by it.
+      if (!priority.success) continue;
+      // An id the site's own list does not have is not one that can be named, so not one to offer.
+      const name = site.priorityName.get(priority.data.id);
       if (
-        !priority.success ||
-        priority.data.name.length < 1 ||
-        priority.data.name.length > MAX_PRIORITY_NAME
+        name === undefined ||
+        name.length > MAX_PRIORITY_NAME ||
+        oneLine(name, MAX_PRIORITY_NAME) !== name
       ) {
         continue;
       }
-      if (oneLine(priority.data.name, MAX_PRIORITY_NAME) !== priority.data.name) continue;
-      allowed.push(priority.data);
+      allowed.push({ id: priority.data.id, name });
     }
     return allowed;
   }
 
-  #now(issue: Issue, rankField?: string): IssueNow {
-    const statusStage = this.#statusStage(issue);
-    const setting = this.#kind(issue) === 'slice' ? this.#config.stageLabels : undefined;
-    const status = oneLine(statusOf(issue), MAX_MOVE_NAME);
+  #now(issue: Issue, site: Site, rankField?: string): IssueNow {
+    const statusStage = this.#statusStage(issue, site);
+    const setting = this.#kind(issue, site) === 'slice' ? this.#config.stageLabels : undefined;
+    // The site's own name for the status: the one the config maps, whatever the person is shown.
+    const id = statusIdOf(issue);
+    const status = oneLine((id === null ? undefined : site.statusName.get(id)) ?? '', MAX_MOVE_NAME);
     return {
       key: issue.key.toUpperCase(),
       stage: statusStage === undefined ? null : refineStage(statusStage, labelsOf(issue), setting),
       status: status === '' ? null : status,
-      priority: priorityOf(issue),
+      priority: priorityOf(issue, site),
       rank: rankField ? rankOf(issue.fields[rankField]) : null,
     };
   }
@@ -539,9 +676,9 @@ export class JiraMoves implements TrackerMoves {
   }
 }
 
-const statusOf = (issue: Issue): string => {
-  const status = NamedSchema.safeParse(issue.fields.status);
-  return status.success ? status.data.name.trim() : '';
+const statusIdOf = (issue: Issue): string | null => {
+  const status = IdSchema.safeParse(issue.fields.status);
+  return status.success ? status.data.id : null;
 };
 
 function labelsOf(issue: Issue): string[] {
@@ -550,10 +687,11 @@ function labelsOf(issue: Issue): string[] {
   return labels.slice(0, MAX_LABELS).filter((label): label is string => typeof label === 'string');
 }
 
-function priorityOf(issue: Issue): string | null {
-  const priority = NamedSchema.safeParse(issue.fields.priority);
+/** The site's own name for the issue's priority, by its id. Null when it has none, or one the site does not list. */
+function priorityOf(issue: Issue, site: Site): string | null {
+  const priority = IdSchema.safeParse(issue.fields.priority);
   if (!priority.success) return null;
-  const name = oneLine(priority.data.name, MAX_PRIORITY_NAME);
+  const name = oneLine(site.priorityName.get(priority.data.id) ?? '', MAX_PRIORITY_NAME);
   return name === '' ? null : name;
 }
 

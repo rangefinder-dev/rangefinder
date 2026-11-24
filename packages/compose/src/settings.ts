@@ -15,6 +15,7 @@ import {
   serverDraftModelProblems,
   serverDraftReposProblems,
 } from './config.js';
+import { movesOf } from './moves.js';
 
 /**
  * The settings that may be changed from the app, and nothing else may be. Each is one entry here:
@@ -96,6 +97,16 @@ const wholeLimits = z.strictObject(
   ),
 ) as unknown as z.ZodType<RangefinderConfig['board']['limits']>;
 
+/** Why the labels cannot be changed in the app while moves are on, with what the file has, so the page still shows them. */
+function fileOnlyLabels(labels: Record<string, string | undefined>): string {
+  const held = Object.entries(labels).flatMap(([stage, label]) =>
+    label === undefined ? [] : [`${stage} is ${label}`],
+  );
+  return `It is set in the config file while moves are on (tracker.moves): a move writes these labels to Jira as the person who makes it, so which labels they are is not something the app can change. The config file has: ${
+    held.length === 0 ? 'no label for any stage' : held.join(', ')
+  }.`;
+}
+
 const NOT_JIRA = 'It is a setting of the Jira tracker, and the tracker here is not Jira.';
 const NO_SERVER_DRAFT =
   'Drafting plans on the server is not set up here: plan.serverDraft is not in the config file.';
@@ -163,8 +174,14 @@ export const SETTINGS: readonly SettingDefinition[] = [
     description:
       'A Jira label for each upstream stage the workflow has no status for; empty means no label says it.',
     schema: jira.stageLabels.unwrap(),
-    read: (config) =>
-      config.tracker.kind === 'jira' ? { value: config.tracker.stageLabels ?? {} } : { whyNot: NOT_JIRA },
+    read: (config) => {
+      if (config.tracker.kind !== 'jira') return { whyNot: NOT_JIRA };
+      // With moves on these labels are what a move writes to Jira, as whoever makes it. Which
+      // labels those are must not be something an admin's session can change, so the file alone
+      // says: for reading too, so that a board and a move always go by the same ones.
+      if (movesOf(config)) return { whyNot: fileOnlyLabels(config.tracker.stageLabels ?? {}) };
+      return { value: config.tracker.stageLabels ?? {} };
+    },
     write: (config, stageLabels) =>
       config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, stageLabels } } : config,
   }),

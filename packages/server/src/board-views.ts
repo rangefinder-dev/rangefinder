@@ -22,6 +22,7 @@ import {
   type Task,
 } from '@rangefinder-dev/core';
 import { defectCard, type ReadDefectsOptions, readBoardDefects, urgentFirst } from './defects.js';
+import { type Movable, sliceMovable, taskMovable } from './movable.js';
 import { compareSliceKeys, type FlightData, readFlight, uniqueProblems } from './slices.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -62,7 +63,11 @@ export function blockersOf(
  * asked of the tracker. Bounded, so one slice with hundreds of tasks cannot swell the answer, and by
  * `room`, what the whole answer may still list.
  */
-function tasksOf(tasks: readonly Task[], room: number): { tasks: BoardTask[]; tasksMore: number } {
+function tasksOf(
+  tasks: readonly Task[],
+  room: number,
+  movable: (taskKey: string) => Movable,
+): { tasks: BoardTask[]; tasksMore: number } {
   const ordered = [...tasks].sort((a, b) => compareSliceKeys(a.key, b.key));
   const listed = ordered.slice(0, Math.max(0, Math.min(MAX_CARD_TASKS, room))).map((task) => {
     const blockers = task.blockers ?? [];
@@ -76,6 +81,7 @@ function tasksOf(tasks: readonly Task[], room: number): { tasks: BoardTask[]; ta
         .slice(0, MAX_CARD_BLOCKERS)
         .map((blocker) => ({ on: task.key, key: blocker.key, title: blocker.title })),
       blockerCount: blockers.length,
+      ...movable(task.key),
     };
   });
   return { tasks: listed, tasksMore: ordered.length - listed.length };
@@ -153,7 +159,7 @@ export async function buildBoardColumns(
   const leftOut = { tasks: 0, slices: 0 };
   const cards: BoardCard[] = nearestDoneFirst.map((slice) => {
     const tasks = flight.tasksBySlice.get(slice.key) ?? [];
-    const listed = tasksOf(tasks, room);
+    const listed = tasksOf(tasks, room, (taskKey) => taskMovable({ config }, slice, taskKey));
     const cut = Math.min(MAX_CARD_TASKS, tasks.length) - listed.tasks.length;
     if (cut > 0) {
       leftOut.tasks += cut;
@@ -171,6 +177,7 @@ export async function buildBoardColumns(
       ...blockersOf(slice, tasks),
       staleDays: staleDays(slice, now.getTime(), staleAfterDays),
       ...listed,
+      ...sliceMovable({ config }),
     };
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));

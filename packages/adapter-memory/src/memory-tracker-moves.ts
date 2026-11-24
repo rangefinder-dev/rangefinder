@@ -1,5 +1,13 @@
-import { compareRank, type IssueNow, moveAllowed, STAGES, type Stage } from '@rangefinder-dev/core';
 import {
+  compareRank,
+  type IssueNow,
+  type MoveKind,
+  moveAllowed,
+  STAGES,
+  type Stage,
+} from '@rangefinder-dev/core';
+import {
+  type MoveDone,
   MoveRefusedError,
   type PersonCredential,
   type TrackerAccount,
@@ -36,20 +44,23 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     return { accountId: 'sample', displayName: 'the sample data', email: null };
   }
 
-  async moveToStage(key: string, to: { stage: Stage }, _as: PersonCredential): Promise<IssueNow> {
+  async moveToStage(key: string, to: { stage: Stage }, _as: PersonCredential): Promise<MoveDone> {
     const found = this.#find(key);
-    if (!(STAGES as readonly string[]).includes(to.stage) || !moveAllowed(found.stage, to.stage)) {
+    if (
+      !(STAGES as readonly string[]).includes(to.stage) ||
+      !moveAllowed(found.issue.stage, to.stage, found.kind)
+    ) {
       throw new MoveRefusedError('stage_not_on_board');
     }
-    found.stage = to.stage;
-    return this.#now(key);
+    found.issue.stage = to.stage;
+    return { now: this.#now(key), written: `The sample data now has it at ${to.stage}.` };
   }
 
   async rank(
     key: string,
     where: { before: string } | { after: string },
     _as: PersonCredential,
-  ): Promise<IssueNow> {
+  ): Promise<MoveDone> {
     const other = 'before' in where ? where.before : where.after;
     if (other === key) throw new MoveRefusedError('bad_issue_key');
     const slices = this.#seed.slices;
@@ -65,7 +76,7 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     order.forEach((slice, at) => {
       slice.rank = tokens[at] ?? null;
     });
-    return this.#now(key);
+    return { now: this.#now(key), written: 'The sample data has it in its new place.' };
   }
 
   async priorities(
@@ -75,13 +86,13 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     return { current: this.#defect(key).priority, allowed: [...PRIORITIES] };
   }
 
-  async setPriority(key: string, priority: string, _as: PersonCredential): Promise<IssueNow> {
+  async setPriority(key: string, priority: string, _as: PersonCredential): Promise<MoveDone> {
     const defect = this.#defect(key);
     if (!(PRIORITIES as readonly string[]).includes(priority))
       throw new MoveRefusedError('priority_not_allowed');
     defect.priority = priority;
     defect.urgent = URGENT.includes(priority);
-    return this.#now(key);
+    return { now: this.#now(key), written: `The sample data now has its priority as ${priority}.` };
   }
 
   #defect(key: string) {
@@ -91,13 +102,14 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     throw new MoveRefusedError('not_a_defect');
   }
 
-  #find(key: string): { stage: Stage } {
-    const found =
-      this.#seed.slices.find((slice) => slice.key === key) ??
-      this.#seed.tasks.find((task) => task.key === key) ??
-      (this.#seed.defects ?? []).find((defect) => defect.key === key);
-    if (!found) throw new MoveRefusedError('issue_not_found');
-    return found;
+  #find(key: string): { issue: { stage: Stage }; kind: MoveKind } {
+    const slice = this.#seed.slices.find((held) => held.key === key);
+    if (slice) return { issue: slice, kind: 'slice' };
+    const task = this.#seed.tasks.find((held) => held.key === key);
+    if (task) return { issue: task, kind: 'task' };
+    const defect = (this.#seed.defects ?? []).find((held) => held.key === key);
+    if (defect) return { issue: defect, kind: 'defect' };
+    throw new MoveRefusedError('issue_not_found');
   }
 
   #now(key: string): IssueNow {
@@ -105,7 +117,7 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     const defect = (this.#seed.defects ?? []).find((d) => d.key === key);
     return {
       key,
-      stage: this.#find(key).stage,
+      stage: this.#find(key).issue.stage,
       status: null,
       priority: defect?.priority ?? null,
       rank: slice?.rank ?? null,

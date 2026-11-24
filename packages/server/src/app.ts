@@ -527,6 +527,42 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // --- moving work, as the person who asks, with their own account in the tracker: see ./moves.ts ---
 
   const moves = new Moves(live, { ...options.moves, logError });
+  /**
+   * Whether a request says it was made by a page of another site. A browser says where a request
+   * comes from in `Sec-Fetch-Site` and `Origin`; one that says "another site", or names an origin
+   * that is not this deployment's, is refused before anything is done as the person. A request
+   * that carries neither (an older browser, a command line) is held to the JSON rule alone, as
+   * every other write is. This deployment's origin is the host the request itself was addressed
+   * to, which is what the proxy in front passes on, or `server.publicUrl` where the file gives it.
+   */
+  const fromAnotherSite = (c: {
+    req: { header(name: string): string | undefined; url: string };
+  }): boolean => {
+    if ((c.req.header('sec-fetch-site') ?? '').trim().toLowerCase() === 'cross-site') return true;
+    const origin = c.req.header('origin');
+    if (origin === undefined) return false;
+    if (config.server.publicUrl !== undefined && origin === config.server.publicUrl) return false;
+    let host: string;
+    try {
+      host = new URL(origin).host;
+    } catch {
+      // "null", or anything else that is not an origin: not ours.
+      return true;
+    }
+    const own = c.req.header('host') ?? new URL(c.req.url).host;
+    return host === '' || host.toLowerCase() !== own.toLowerCase();
+  };
+  // On every route that writes as a person, and only where there are such routes at all: with
+  // moves off they are simply not there, as before.
+  const personWrite: MiddlewareHandler<Env> = async (c, next) => {
+    if (c.req.method !== 'GET' && moves.enabled && fromAnotherSite(c)) {
+      return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    }
+    await next();
+  };
+  app.use('/api/connection', personWrite);
+  app.use('/api/connection/*', personWrite);
+  app.use('/api/issues/*', personWrite);
   // A person's own connection. Every signed-in person has these four, and each acts only on the
   // row of whoever is asking: nothing in the address or the body names a person.
   app.get('/api/connection', (c) =>
