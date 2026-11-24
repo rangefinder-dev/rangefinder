@@ -1,6 +1,7 @@
 import {
   type ConnectionResponse,
   ConnectionResponseSchema,
+  type GroupMember,
   type MoveBoard,
   type MoveChoice,
   type MoveKind,
@@ -16,6 +17,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   useCallback,
   useContext,
   useEffect,
@@ -54,6 +56,12 @@ interface Sending {
   toStage: Stage;
   transitionId?: string;
   confirmLabels?: true;
+  /** For a slice shown from several stories: the way chosen for each story that has several. */
+  transitions?: Record<string, string>;
+  /** For a slice shown from several stories: exactly the keys the server listed and the person confirmed. */
+  confirmMembers?: string[];
+  /** What the server said stands for that list. */
+  confirmPlan?: string;
 }
 
 type Status =
@@ -61,9 +69,16 @@ type Status =
   | { phase: 'confirm'; sending: Sending; advice: string }
   /** The move changes labels in Jira: exactly which is said, and the person decides. */
   | { phase: 'labels'; sending: Sending; add: string[]; remove: string[] }
+  /**
+   * The slice is several tickets in Jira: every one the server says would change is listed, and
+   * the person decides. `again` when a list was already confirmed and is no longer the one there is.
+   */
+  | { phase: 'group'; sending: Sending; members: GroupMember[]; plan: string; again: boolean }
   | { phase: 'moving'; words: string }
-  | { phase: 'choose'; sending: Sending; choices: MoveChoice[] }
-  | { phase: 'failed'; message: string; url: string | null }
+  /** `forKeys`: the stories of a slice the choice is for, when it is for some of several. */
+  | { phase: 'choose'; sending: Sending; choices: MoveChoice[]; forKeys?: string[] }
+  /** `members`: for a slice shown from several stories, what became of each ticket. */
+  | { phase: 'failed'; message: string; url: string | null; members?: GroupMember[] }
   /** Something to know that is not a refusal: the move was made, and this is what is not yet shown. */
   | { phase: 'note'; message: string }
   /** Made: the board is being read again, and the card is still where the last reading put it. */
@@ -100,6 +115,9 @@ type Sent =
       url: string | null;
       choices: MoveChoice[];
       labels: { add: string[]; remove: string[] } | null;
+      /** For a slice shown from several stories: each ticket, as the server found or left it. */
+      members: GroupMember[];
+      plan: string | null;
       code: string;
       /** Whether Jira may have been changed all the same: the board is then read again. */
       changed: boolean;
@@ -120,6 +138,8 @@ async function send(path: string, body: unknown): Promise<Sent> {
     url: null,
     choices: [],
     labels: null,
+    members: [],
+    plan: null,
     code,
     // Not known: read the board again.
     changed: true,
@@ -151,9 +171,26 @@ async function send(path: string, body: unknown): Promise<Sent> {
     url: refused.data.url,
     choices: refused.data.choices,
     labels: refused.data.labels,
+    members: refused.data.members,
+    plan: refused.data.plan,
     code: refused.data.error,
     changed: refused.data.changed,
   };
+}
+
+/**
+ * The first lot of stories that have to be asked about together: those the server says have
+ * several ways to make the move, and the same ways. A slice whose stories share a workflow is
+ * then asked about once, not once for each ticket.
+ */
+function firstChoice(members: readonly GroupMember[]): { keys: string[]; choices: MoveChoice[] } | null {
+  const open = members.filter((member) => member.reason === 'choose_transition' && member.choices.length > 0);
+  const first = open[0];
+  if (!first) return null;
+  const ways = (member: GroupMember) =>
+    JSON.stringify(member.choices.map((choice) => [choice.id, choice.name]));
+  const same = open.filter((member) => ways(member) === ways(first));
+  return { keys: same.map((member) => member.key), choices: first.choices };
 }
 
 const readConnection = (): Promise<ConnectionResponse> =>
@@ -302,13 +339,36 @@ export function MovesBoard({
         set(key, { phase: 'choose', sending, choices: answer.choices });
         return;
       }
+      // A slice of several stories, some with several ways: asked about, one lot of like stories at a time.
+      const asked = answer.code === 'choose_transition' && sending ? firstChoice(answer.members) : null;
+      if (asked && sending) {
+        set(key, { phase: 'choose', sending, choices: asked.choices, forKeys: asked.keys });
+        return;
+      }
+      // A slice of several stories: nothing was changed, and this is what would be. A list that
+      // comes without what stands for it cannot be confirmed, and is said as a refusal below.
+      if (answer.code === 'confirm_group' && answer.members.length > 0 && answer.plan !== null && sending) {
+        set(key, {
+          phase: 'group',
+          sending,
+          members: answer.members,
+          plan: answer.plan,
+          again: sending.confirmMembers !== undefined,
+        });
+        return;
+      }
       if (answer.code === 'confirm_labels' && answer.labels && sending) {
         set(key, { phase: 'labels', sending, add: answer.labels.add, remove: answer.labels.remove });
         return;
       }
       // Every outcome reads the board again but a refusal made before anything was written.
       if (answer.changed) readAgain();
-      set(key, { phase: 'failed', message: answer.message, url: answer.url });
+      set(key, {
+        phase: 'failed',
+        message: answer.message,
+        url: answer.url,
+        ...(answer.members.length > 0 ? { members: answer.members } : {}),
+      });
       focusControl(key);
     },
     [set, focusControl, isBusy, readAgain],
@@ -339,10 +399,25 @@ export function MovesBoard({
         if (status?.phase === 'confirm') move(issue.key, status.sending);
         // Exactly the labels that were named: the server works them out again and writes those.
         if (status?.phase === 'labels') move(issue.key, { ...status.sending, confirmLabels: true });
+        // Exactly the tickets that were listed, and what stood for that list. The server finds
+        // the tickets again for itself: these only say which list was confirmed.
+        if (status?.phase === 'group') {
+          move(issue.key, {
+            ...status.sending,
+            confirmMembers: status.members.map((member) => member.key),
+            confirmPlan: status.plan,
+          });
+        }
       },
       choose: (issue, transitionId) => {
         const status = statuses.get(issue.key);
-        if (status?.phase === 'choose') move(issue.key, { ...status.sending, transitionId });
+        if (status?.phase !== 'choose') return;
+        if (status.forKeys === undefined) move(issue.key, { ...status.sending, transitionId });
+        else {
+          const transitions = { ...status.sending.transitions };
+          for (const story of status.forKeys) transitions[story] = transitionId;
+          move(issue.key, { ...status.sending, transitions });
+        }
       },
       dismiss: (key) => {
         set(key, null);
@@ -567,7 +642,9 @@ export function useMoveCard(issue: MoveIssue): {
   control: ReactNode;
 } {
   const mover = useMover();
-  if (!mover) return { item: {}, control: null };
+  // A card the server would not move has nothing of a move on it: where it shares its key with
+  // the slice it is a story of, what the slice's move says is said once, by the slice.
+  if (!mover || issue.movable === false) return { item: {}, control: null };
   const targets = targetsOf(mover, issue);
   const busy = mover.busy(issue.key);
   return {
@@ -599,10 +676,83 @@ function labelChanges(add: readonly string[], remove: readonly string[]): string
   );
 }
 
+/** "QUOTE-2 (ios)": a ticket of a slice by its key, a link to it where there is one, and its platform. */
+function MemberName({ member }: { member: GroupMember }) {
+  return (
+    <>
+      <TrackerLink url={member.url} name={`Open ${member.key}`}>
+        {member.key}
+      </TrackerLink>
+      {member.platform !== null && member.platform !== '' && ` (${member.platform})`}
+    </>
+  );
+}
+
+/** One ticket of the list to confirm: where it goes from and to, and the labels it gains and loses. */
+function MemberChange({ member }: { member: GroupMember }) {
+  if (member.outcome === 'already') {
+    return (
+      <li>
+        <MemberName member={member} />: already in {stageLabel(member.to)}, left as it is
+      </li>
+    );
+  }
+  const labels = member.labels ? labelChanges(member.labels.add, member.labels.remove) : '';
+  return (
+    <li>
+      <MemberName member={member} />: {member.from === null ? 'no stage' : stageLabel(member.from)} to{' '}
+      {stageLabel(member.to)}
+      {labels !== '' && `; ${labels}`}
+    </li>
+  );
+}
+
+/** What became of each ticket, under a few plain headings. Every ticket is in exactly one of them. */
+function MemberOutcomes({ members }: { members: readonly GroupMember[] }) {
+  const id = useId();
+  const sections: Array<{
+    name: string;
+    of: GroupMember['outcome'][];
+    say: (m: GroupMember) => string | null;
+  }> = [
+    { name: 'Moved', of: ['moved'], say: (m) => m.said },
+    { name: 'Not moved', of: ['failed', 'partial', 'unknown'], say: (m) => m.said },
+    { name: 'Not attempted', of: ['not_attempted'], say: () => null },
+    { name: 'Cannot make the move', of: ['refused'], say: (m) => m.said },
+    {
+      name: 'Not changed',
+      of: ['will_move', 'already'],
+      say: (m) => (m.outcome === 'already' ? `already in ${stageLabel(m.to)}` : 'could make the move'),
+    },
+  ];
+  return (
+    <div className="move-members">
+      {sections.map((section, at) => {
+        const held = members.filter((member) => section.of.includes(member.outcome));
+        if (held.length === 0) return null;
+        const said = (member: GroupMember) => section.say(member);
+        return (
+          <div key={section.name}>
+            <p id={`${id}-${at}`}>{section.name}</p>
+            <ul aria-labelledby={`${id}-${at}`}>
+              {held.map((member) => (
+                <li key={member.key}>
+                  <MemberName member={member} />
+                  {said(member) !== null && `: ${said(member)}`}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue; targets: Stage[] }) {
   const [open, setOpen] = useState(false);
   const status = mover.statusOf(issue.key);
-  const asking = status?.phase === 'confirm' || status?.phase === 'labels';
+  const asking = status?.phase === 'confirm' || status?.phase === 'labels' || status?.phase === 'group';
   const confirm = useFocusOnAppear(asking);
   const first = useFocusOnAppear(status?.phase === 'choose');
   const close = useCallback(() => setOpen(false), []);
@@ -654,6 +804,15 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
           </button>
         </div>
       )}
+      {status?.phase === 'group' && (
+        <MoveGroup
+          issueKey={issue.key}
+          status={status}
+          confirm={confirm}
+          onConfirm={() => mover.confirm(issue)}
+          onCancel={() => mover.dismiss(issue.key)}
+        />
+      )}
       {busy && (
         <span className="move-busy" role="status">
           {status.phase === 'done' ? `${status.words}: done, reading the board again` : status.words}
@@ -662,7 +821,8 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
       {status?.phase === 'choose' && (
         <fieldset className="move-ask">
           <legend>
-            Jira offers more than one way to move {issue.key} to {stageLabel(status.sending.toStage)}
+            Jira offers more than one way to move {listedKeys(status.forKeys ?? [issue.key])} to{' '}
+            {stageLabel(status.sending.toStage)}
           </legend>
           {status.choices.map((choice, at) => (
             <button
@@ -693,6 +853,7 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
       {status?.phase === 'failed' && (
         <div className="move-failed">
           <span role="alert">{status.message}</span>{' '}
+          {status.members !== undefined && <MemberOutcomes members={status.members} />}
           {status.url !== null && (
             <TrackerLink url={status.url} name={`Open ${issue.key}`}>
               open {issue.key}
@@ -704,6 +865,58 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
         </div>
       )}
     </div>
+  );
+}
+
+/** "A", "A and B", "A, B and C". */
+function listedKeys(keys: readonly string[]): string {
+  if (keys.length <= 1) return keys[0] ?? '';
+  return `${keys.slice(0, -1).join(', ')} and ${keys[keys.length - 1]}`;
+}
+
+/**
+ * The confirm step of a slice shown from several stories: a small list of every ticket the
+ * server says the move would change, and how. Nothing is changed until it is confirmed, and
+ * what is then sent is exactly these keys.
+ */
+function MoveGroup({
+  issueKey,
+  status,
+  confirm,
+  onConfirm,
+  onCancel,
+}: {
+  issueKey: string;
+  status: Extract<Status, { phase: 'group' }>;
+  confirm: Ref<HTMLButtonElement>;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const changing = status.members.filter((member) => member.outcome === 'will_move').length;
+  const tickets = `${changing} ${changing === 1 ? 'ticket' : 'tickets'}`;
+  const to = stageLabel(status.sending.toStage);
+  return (
+    <fieldset className="move-ask move-group">
+      <legend>
+        Moving {issueKey} to {to} changes {tickets} in Jira
+      </legend>
+      <p>
+        {status.again && 'The tickets, or what would change, are no longer what you were shown. '}
+        {issueKey} is shown from {status.members.length} tickets, and they move together:
+      </p>
+      {/* Keys, platforms and label names are the server's own findings: shown as text. */}
+      <ul className="move-members">
+        {status.members.map((member) => (
+          <MemberChange key={member.key} member={member} />
+        ))}
+      </ul>
+      <button type="button" className="button" ref={confirm} onClick={onConfirm}>
+        Move {tickets}
+      </button>{' '}
+      <button type="button" className="button" onClick={onCancel}>
+        Cancel
+      </button>
+    </fieldset>
   );
 }
 

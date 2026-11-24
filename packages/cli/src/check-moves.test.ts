@@ -98,7 +98,7 @@ test('with moves on it says what they need, how many people are connected, and w
   expect(all).not.toContain(s.key);
 });
 
-test('it says when another address may be connected, and when stories shown as one slice are left alone', async () => {
+test('it says when another address may be connected, and how stories shown as one slice are moved', async () => {
   const s = setup({
     tracker: jira(
       { enabled: true, allowOtherAccountEmail: true },
@@ -110,7 +110,12 @@ test('it says when another address may be connected, and when stories shown as o
     /may have another email address than the person signed in with \(tracker\.moves\.allowOtherAccountEmail\)/,
   );
   expect(said).toMatch(/0 people have connected an account/);
-  expect(said).toMatch(/tracker\.platformStories.*are not moved from the boards/);
+  expect(said).toMatch(
+    /A slice shown from several stories \(tracker\.platformStories\) moves and is reordered as all its stories together.*none is changed unless every one can make the move.*at most 12 stories/,
+  );
+  expect(said).not.toMatch(/are not moved from the boards/);
+  // The bound on what a person's moves ask of Jira, beside the bound on moves.
+  expect(said).toMatch(/at most 600 requests to Jira a minute/);
 });
 
 test("on one person's own machine it says the configured account is what moves", async () => {

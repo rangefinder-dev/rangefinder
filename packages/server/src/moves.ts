@@ -1,4 +1,11 @@
-import { asciiLower, type Deps, isAdmin, type Live, movesOf } from '@rangefinder-dev/compose';
+import {
+  asciiLower,
+  type Deps,
+  isAdmin,
+  type Live,
+  moveCallsPerMinute,
+  movesOf,
+} from '@rangefinder-dev/compose';
 import {
   CONNECTION_REFUSALS,
   type ConnectionRefusal,
@@ -229,14 +236,6 @@ const WINDOW_MS = 60_000;
  * many times the bound on moves: opening a few controls must not use up the moves a person has.
  */
 const READS_PER_MOVE = 5;
-/**
- * What one person's moves may ask of Jira in a minute, counted in requests: this many for each
- * move the bound on moves allows, and never fewer than one move of the largest slice needs. A
- * move of a slice shown from several stories is one act against the bound on moves, but asks
- * Jira several things for every story, so the requests have a bound of their own.
- */
-const CALLS_PER_MOVE = 10;
-const MIN_CALLS = 120;
 /** How many people's counts are held at once: past this the longest idle are dropped. */
 const MAX_COUNTED = 10_000;
 
@@ -444,7 +443,7 @@ export class Moves {
    * against. Held in memory, over the last minute, as the bound on moves is.
    */
   #budget(user: User): CallBudget {
-    const limit = Math.max(MIN_CALLS, (this.#moves?.perMinute ?? 1) * CALLS_PER_MOVE);
+    const limit = moveCallsPerMinute({ perMinute: this.#moves?.perMinute ?? 1 });
     return {
       take: (calls: number): boolean => {
         if (!Number.isInteger(calls) || calls < 0) return false;

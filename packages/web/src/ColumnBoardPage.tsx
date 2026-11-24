@@ -615,10 +615,19 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   // What a move would do to a limit, said before it is made. The count is the server's, of what
   // the limit counts: tasks or slices, and every defect.
   const advice = (issue: MoveIssue, toStage: Stage): string | null => {
-    const counted = issue.kind === 'defect' || issue.kind === board.countBy;
     const column = board.columns.find((held) => held.stage === toStage);
-    if (!counted || !column) return null;
-    return limitAdvice({ name: stageLabel(toStage), count: column.count, limit: column.limit });
+    if (!column) return null;
+    const said = (adding: number) =>
+      limitAdvice({ name: stageLabel(toStage), count: column.count, limit: column.limit }, adding);
+    if (issue.kind === 'defect' || issue.kind === board.countBy) return said(1);
+    // A slice shown from several stories, where the limit counts tasks: its stories are the
+    // tasks the limit counts, and those not yet in the column are what the move brings to it.
+    // Counted as the limit counts them, so never once for the slice and again for each story.
+    if (issue.kind !== 'slice' || board.countBy !== 'task') return null;
+    const card = board.cards.find((held) => held.key === issue.key);
+    const stories = card?.stories ?? [];
+    if (!card || stories.length === 0) return null;
+    return said(card.tasks.filter((task) => stories.includes(task.key) && task.stage !== toStage).length);
   };
 
   return (

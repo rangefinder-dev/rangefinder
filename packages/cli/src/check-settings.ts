@@ -3,11 +3,13 @@ import { delimiter, join } from 'node:path';
 import {
   type Effective,
   effectiveConfig,
+  moveCallsPerMinute,
   movesOf,
   type RangefinderConfig,
   settingSchemas,
   settingsAsConfig,
 } from '@rangefinder-dev/compose';
+import { GROUP_MOVE_CAP } from '@rangefinder-dev/core';
 import { KeyError, openStore, readKey, type Store, StoreError } from '@rangefinder-dev/store';
 import { stringify } from 'yaml';
 
@@ -205,12 +207,12 @@ function describeMoves(config: RangefinderConfig, connected: number | null | 'un
     );
   }
   lines.push(
-    `  At most ${moves.perMinute} moves and checks of a connection a minute for one person (tracker.moves.perMinute); looking up the priorities a defect may be given is counted apart, at most ${moves.perMinute * 5} a minute.`,
+    `  At most ${moves.perMinute} moves and checks of a connection a minute for one person (tracker.moves.perMinute); looking up the priorities a defect may be given is counted apart, at most ${moves.perMinute * 5} a minute. What a person's moves ask of Jira is bounded too: at most ${moveCallsPerMinute(moves)} requests to Jira a minute.`,
   );
   if (config.tracker.kind === 'jira') {
     if (config.tracker.platformStories) {
       lines.push(
-        '  Stories shown together as one slice (tracker.platformStories) are not moved from the boards: their sub-tasks and the defects are.',
+        `  A slice shown from several stories (tracker.platformStories) moves and is reordered as all its stories together, each as the person who asks: the list of what will change is confirmed first, none is changed unless every one can make the move, and a slice of more than ${GROUP_MOVE_CAP} stories is changed in Jira (at most ${GROUP_MOVE_CAP} stories in one go). A story shown as a task of its slice is not moved on its own; sub-tasks and defects are moved as usual.`,
       );
     }
     lines.push(

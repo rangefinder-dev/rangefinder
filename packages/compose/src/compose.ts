@@ -104,7 +104,9 @@ export function makeTracker(
     case 'none':
       return { tracker: new NoTracker(), trackerWriter: null, trackerMoves: null, configuredAccount: null };
     case 'memory': {
-      const memory = new InMemoryTracker(sampleData(new Date()));
+      const memory = new InMemoryTracker(
+        sampleData(new Date(), { groupedSlice: tracker.groupedSlice === true }),
+      );
       return {
         tracker: memory,
         trackerWriter: new InMemoryTrackerWriter(memory),

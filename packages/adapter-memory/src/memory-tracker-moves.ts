@@ -1,5 +1,6 @@
 import {
   compareRank,
+  GROUP_MOVE_CAP,
   type IssueNow,
   type MoveKind,
   moveAllowed,
@@ -7,8 +8,11 @@ import {
   type Stage,
 } from '@rangefinder-dev/core';
 import {
+  groupPlanDigest,
   type MoveDone,
+  type MoveMember,
   MoveRefusedError,
+  type MoveTo,
   type PersonCredential,
   type TrackerAccount,
   type TrackerMoves,
@@ -25,6 +29,11 @@ const URGENT: readonly string[] = ['Highest', 'High'];
  * The three moves, made on the sample data an InMemoryTracker reads: for tests and for the demo.
  * There is no account behind it and no workflow: any move between two columns of a board is made.
  * Nothing leaves this process.
+ *
+ * A slice the seed says is shown from several stories (`grouped.from`, each story a task of it)
+ * moves as the Jira adapter moves one: its stories are whatever the seed says now, never what a
+ * caller names; the list of what would change has to be confirmed; and a story is not moved on
+ * its own.
  */
 export class InMemoryTrackerMoves implements TrackerMoves {
   readonly #seed: TrackerSeed;
@@ -44,7 +53,11 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     return { accountId: 'sample', displayName: 'the sample data', email: null };
   }
 
-  async moveToStage(key: string, to: { stage: Stage }, _as: PersonCredential): Promise<MoveDone> {
+  async moveToStage(key: string, to: MoveTo, _as: PersonCredential): Promise<MoveDone> {
+    const slice = this.#seed.slices.find((held) => held.key === key);
+    const stories = slice?.grouped?.from ?? [];
+    if (slice && stories.length > 1) return this.#moveGroup(slice, stories, to);
+    if (!slice && this.#sliceOfStory(key)) throw new MoveRefusedError('move_the_slice');
     const found = this.#find(key);
     if (
       !(STAGES as readonly string[]).includes(to.stage) ||
@@ -64,6 +77,12 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     const other = 'before' in where ? where.before : where.after;
     if (other === key) throw new MoveRefusedError('bad_issue_key');
     const slices = this.#seed.slices;
+    // A slice here has one rank, however many stories it is shown from: only a story on its own is refused.
+    for (const each of [key, other]) {
+      if (!slices.some((slice) => slice.key === each) && this.#sliceOfStory(each)) {
+        throw new MoveRefusedError('move_the_slice');
+      }
+    }
     const moving = slices.find((slice) => slice.key === key);
     const anchor = slices.find((slice) => slice.key === other);
     if (!moving || !anchor) throw new MoveRefusedError('issue_not_found');
@@ -93,6 +112,66 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     defect.priority = priority;
     defect.urgent = URGENT.includes(priority);
     return { now: this.#now(key), written: `The sample data now has its priority as ${priority}.` };
+  }
+
+  /** The slice a task is one of the stories of, when it is one. */
+  #sliceOfStory(key: string): string | null {
+    const task = this.#seed.tasks.find((held) => held.key === key);
+    const slice = task && this.#seed.slices.find((held) => held.key === task.sliceKey);
+    return slice?.grouped?.from.includes(key) ? slice.key : null;
+  }
+
+  /** Every story of a slice shown from several, together: listed to be confirmed, then all moved. */
+  #moveGroup(slice: { key: string; stage: Stage }, stories: readonly string[], to: MoveTo): MoveDone {
+    if (stories.length > GROUP_MOVE_CAP) throw new MoveRefusedError('group_too_large');
+    const target = to.stage;
+    const tasks = stories.flatMap((key) => {
+      const task = this.#seed.tasks.find((held) => held.key === key && held.sliceKey === slice.key);
+      return task ? [task] : [];
+    });
+    const members = tasks.map((task): MoveMember => {
+      const allowed = (STAGES as readonly string[]).includes(target) && moveAllowed(task.stage, target);
+      return {
+        key: task.key,
+        // The sample's stories say their platform as a title in brackets: "[iOS] ...".
+        platform: task.title.match(/^\[([A-Za-z][A-Za-z0-9_-]{0,29})\]/)?.[1]?.toLowerCase() ?? null,
+        from: task.stage,
+        to: target,
+        outcome: task.stage === target ? 'already' : allowed ? 'will_move' : 'refused',
+        reason: task.stage === target || allowed ? null : 'stage_not_on_board',
+        why: null,
+        written: '',
+        url: null,
+        choices: [],
+        labels: null,
+      };
+    });
+    if (members.some((member) => member.outcome === 'refused')) {
+      throw new MoveRefusedError('group_refused', { members });
+    }
+    if (!members.some((member) => member.outcome === 'will_move')) {
+      throw new MoveRefusedError('stage_not_on_board');
+    }
+    const plan = groupPlanDigest(members.map((member) => ({ ...member, transitionId: null })));
+    const confirmed = to.confirmMembers ?? [];
+    const sameTickets =
+      to.confirmMembers !== undefined &&
+      confirmed.length === members.length &&
+      members.every((member) => confirmed.includes(member.key));
+    if (!sameTickets || to.confirmPlan !== plan) {
+      throw new MoveRefusedError('confirm_group', { members, plan });
+    }
+    for (const task of tasks) task.stage = target;
+    slice.stage = target;
+    return {
+      now: this.#now(slice.key),
+      written: `The sample data now has every story of it at ${target}.`,
+      members: members.map((member) =>
+        member.outcome === 'will_move'
+          ? { ...member, outcome: 'moved', written: `The sample data now has it at ${target}.` }
+          : member,
+      ),
+    };
   }
 
   #defect(key: string) {
