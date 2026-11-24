@@ -32,6 +32,7 @@ import {
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
 import { listSliceSummaries, resolveCheckout } from '@rangefinder-dev/server';
+import { drawCheck } from './check-draw.js';
 import { describeSettings, type SettingsCheck } from './check-settings.js';
 
 /**
@@ -1404,28 +1405,9 @@ export function configFailure(message: string): CheckReport {
   };
 }
 
-/** The report as lines of plain words, one block per section. */
-export function formatCheck(report: CheckReport): string[] {
-  const out: string[] = [];
-  for (const one of report.sections) {
-    out.push(`${one.title}: ${one.status}`);
-    for (const line of one.lines) out.push(`  ${line}`);
-    for (const problem of one.problems) {
-      out.push(`  Problem: ${problem.message}`);
-      // A fix may run over several lines (lines to paste, say): each stays under the first.
-      const [first = '', ...others] = problem.fix.split('\n');
-      out.push(`    To fix: ${first}`);
-      for (const line of others) out.push(`      ${line}`);
-    }
-    out.push('');
-  }
-  const bad = report.sections.filter((s) => s.status === 'problem');
-  out.push(
-    bad.length === 0
-      ? 'Nothing checked needs attention.'
-      : `${plural(bad.length, 'section needs', 'sections need')} attention: ${bad.map((s) => s.title).join(', ')}.`,
-  );
-  return out;
+/** The report as lines of words, one block per section. How it is drawn is in check-draw.ts. */
+export function formatCheck(report: CheckReport, options: { colour?: boolean } = {}): string[] {
+  return drawCheck(report, options);
 }
 
 /** Takes every given secret out of a report. The adapters already keep them out; this is the second lock. */

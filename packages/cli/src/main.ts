@@ -32,6 +32,7 @@ import {
   formatCheck,
   withoutSecrets,
 } from './check.js';
+import { useColour } from './check-draw.js';
 import { describeSettings, exportSettings } from './check-settings.js';
 import {
   contextCommand,
@@ -46,6 +47,8 @@ export interface Io {
   out(line: string): void;
   err(line: string): void;
   env: Record<string, string | undefined>;
+  /** Whether `out` goes to a terminal. Left out, it is taken not to: nothing is coloured unasked. */
+  isTTY?: boolean;
 }
 
 const USAGE = `Usage: rangefinder <command> [options]
@@ -84,6 +87,9 @@ Options:
   --no-source-control  With "audit": read the tracker only, not pull requests
   --send             With "board": post the summary through the configured notifier
   --agent            With "check": send the agent one small prompt. Costs a little money and time
+  --color, --no-color  With "check": colour the report, or do not, whatever the terminal and the
+                     environment say. Otherwise: coloured for a terminal, plain when piped,
+                     and NO_COLOR, FORCE_COLOR and TERM=dumb are honoured
   --json             With "slices", "check", "board", "audit", "plan check" and "review": print JSON
   --help             Show this help
   --version          Show the version`;
@@ -196,6 +202,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     if (command === 'check') {
       if (rest.length > 0) return usage('check takes no arguments.');
+      if (values.color && values['no-color']) return usage('Give --color or --no-color, not both.');
       if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
       const path = given ?? DEMO_CONFIG;
       let report: CheckReport;
@@ -216,7 +223,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
         report = configFailure(error.message);
       }
       if (values.json) io.out(JSON.stringify(report, null, 2));
-      else for (const line of formatCheck(report)) io.out(line);
+      else {
+        const flag = values.color ? true : values['no-color'] ? false : undefined;
+        const colour = useColour({ flag, env: io.env, isTTY: io.isTTY });
+        for (const line of formatCheck(report, { colour })) io.out(line);
+      }
       return report.ok ? EXIT.ok : EXIT.config;
     }
     if (command === 'board') {
@@ -437,6 +448,8 @@ function parse(argv: string[]) {
       team: { type: 'string' },
       out: { type: 'string' },
       'no-source-control': { type: 'boolean', default: false },
+      color: { type: 'boolean', default: false },
+      'no-color': { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
       version: { type: 'boolean', default: false },
     },

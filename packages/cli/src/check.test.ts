@@ -822,7 +822,9 @@ test('a variable that is not set is to be set; a key that is not a key is to be 
     expect(everything).toContain(
       'Point GH_APP_KEY_FILE at the .pem file GitHub gave you when you generated a private key for the app (it begins -----BEGIN RSA PRIVATE KEY-----), then run the check again.',
     );
-    expect(everything).not.toMatch(/Set it in the environment[^\n]*\n[^\n]*GH_APP_KEY_FILE does not/);
+    // The fix under the key's problem is the key's own. (The summary lists each problem under the
+    // last one's fix, so the lines are read in the order a problem and its fix are written.)
+    expect(everything).not.toMatch(/GH_APP_KEY_FILE does not[^\n]*\n[^\n]*Set it in the environment/);
     expect(everything).not.toContain(BODY);
   }
   const sc = (env: Record<string, string>, app: Record<string, unknown>) => {
@@ -1559,7 +1561,7 @@ test('a tracker scoped to sprints says which board and which sprints, as plain l
   expect(tracker.status).toBe('ok');
   expect(tracker.lines).toEqual(expect.arrayContaining(notes));
   expect(words(report)).toContain(
-    '  Sprints in scope: "Sprint 41" (closed), "Sprint 42" (active), "Sprint 43" (future, from board 31).',
+    '  ✓ Sprints in scope: "Sprint 41" (closed), "Sprint 42" (active), "Sprint 43" (future, from board 31).',
   );
 });
 
