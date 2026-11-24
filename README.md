@@ -19,7 +19,7 @@ A camera rangefinder focuses by bringing two images into alignment. Here the two
 - **Plan check:** a context pack for your agent, and a check of the plan that comes back against the slice's examples.
 - **Review:** a pull request read for what matters (contracts, removed guards, hollow tests, example coverage, ranked findings), printed or left on the pull request as comments.
 
-It points things out; people decide. It never moves a ticket, approves or merges.
+It points things out; people decide. It never approves or merges, and it never moves a ticket by itself: where the config file allows it, a signed-in person can move their own work from the boards, as themselves, with their own Jira account ([docs/moves.md](docs/moves.md)).
 
 **Start with [the guide](docs/guide.md).** Then: [configuration](docs/configuration.md), [settings, admins and the vault](docs/settings.md), [Jira](docs/jira.md), [GitHub](docs/github.md), [walk the board](docs/board.md), [audit](docs/audit.md), [Microsoft Teams](docs/teams.md), [plan check](docs/plan-check.md), [review](docs/review.md), [agents and model APIs](docs/agents.md), [deploying](docs/deploy.md), [sign-in](docs/sign-in.md), [how the code is laid out](docs/architecture.md), [design and roadmap](docs/design/).
 

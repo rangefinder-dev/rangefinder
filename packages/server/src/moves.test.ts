@@ -498,6 +498,26 @@ describe('connecting', () => {
     noTokenAnywhere(h);
   });
 
+  test('whether moves are on is not a setting: no admin can switch them on or widen them from the app', async () => {
+    const h = harness({ tracker: jira({ enabled: false }) });
+    for (const key of [
+      'tracker.moves',
+      'tracker.moves.enabled',
+      'tracker.moves.useConfiguredAccount',
+      'tracker.moves.allowOtherAccountEmail',
+      'tracker',
+    ]) {
+      const set = await h.as(ADA).send('PUT', `/api/settings/${key}`, { value: { enabled: true } });
+      expect(set.status).toBe(404);
+    }
+    const listed = await h.as(ADA).get('/api/settings');
+    expect(JSON.stringify(listed.body.settings.map((setting: Body) => setting.key))).not.toMatch(/moves/);
+    expect((await h.as(ADA).get('/api/me')).body.moves).toBeUndefined();
+    expect((await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' })).status).toBe(
+      404,
+    );
+  });
+
   test('with no store nobody can connect, and the page is told why', async () => {
     const h = harness({
       identity: local,

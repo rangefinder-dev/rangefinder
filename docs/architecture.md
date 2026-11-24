@@ -38,7 +38,7 @@ packages/
 - A module depends on `core` and `ports` only. It can be used alone.
 - `server`, `cli` and `web` never import an adapter. Only `compose` does.
 - Every adapter passes the same contract tests as the in-memory one.
-- There is no code path that moves a ticket, approves or merges. The ports have no method for it.
+- There is no code path that approves or merges: the ports have no method for it. A ticket is moved only through the `TrackerMoves` port, which is called from one place, inside a request a signed-in person made, with that person's own credential ([moves.md](moves.md)). Nothing scheduled and nothing a model says can reach it, and a test reads the source to keep it so.
 
 ## House rules for anything that touches the outside
 

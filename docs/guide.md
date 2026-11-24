@@ -2,7 +2,7 @@
 
 This guide follows one slice from the board to a reviewed pull request, then covers the daily ritual. It assumes someone has already set Rangefinder up; if that is you, start with [Set it up](#set-it-up).
 
-Rangefinder points things out. It never moves a ticket, approves, blocks or merges. Where it writes at all, it leaves a comment or creates the tasks of a plan you approved, and only when you ask it to.
+Rangefinder points things out. It never approves, blocks or merges, and it never moves a ticket by itself: where your deployment allows it, you can move your own work from the boards, as yourself ([moves.md](moves.md)). Where it writes at all, it leaves a comment or creates the tasks of a plan you approved, and only when you ask it to.
 
 ## The words
 

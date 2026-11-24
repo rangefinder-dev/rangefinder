@@ -112,7 +112,41 @@ Rangefinder does not need sprints. If the team keeps them, the list can be narro
 
 ## Permissions
 
-The account Rangefinder signs in as needs to browse the project and, for `tracker.scope.sprints`, to see the board. It needs to add comments and create sub-tasks only if `tracker.writes.enabled` is on. A dedicated account is best.
+The account Rangefinder signs in as needs to browse the project and, for `tracker.scope.sprints`, to see the board. It needs to add comments and create sub-tasks only if `tracker.writes.enabled` is on. A dedicated account is best. It is never used to move a ticket, so it needs no permission to.
+
+## For moving work
+
+Only if `tracker.moves` is switched on ([moves.md](moves.md)). People then move their own work from the boards, each with their own Jira account, and Jira decides what each may do.
+
+**Transitions between the mapped statuses.** A card can be moved to a column only if the workflow has a transition from the issue's current status to a status mapped to that column's stage. Rangefinder makes nothing up: no transition, no move, and the page says "Jira's workflow offers no such move for you from here."
+
+| To move between                                            | The workflow needs a transition                                                        |
+| :--------------------------------------------------------- | :------------------------------------------------------------------------------------- |
+| any two columns of the Team board                          | between the statuses mapped to those two stages, in the direction of the move          |
+| Proposed, Being sliced and Committed on the Upstream board | between the statuses mapped to them; or none at all where labels say the stage (below) |
+| Ready for release, In release testing and Released         | between the statuses mapped to them                                                    |
+| Released and Closed                                        | between the two statuses; or none where a label says closed                            |
+
+- The simplest workflow for this is one where every status can be reached from every other ("All" transitions). A stricter workflow works too: people are then offered only the moves it allows.
+- **Keep those transitions free of screens and required fields.** A transition that opens a screen, or requires a field (a resolution, say), is never attempted from Rangefinder: the page says the move must be made in Jira. Set a resolution with a post function on the transition if Jira's reports need one.
+- **One transition between two statuses** where you can. Where several transitions lead to statuses of the same stage, the person is asked to choose between them by name.
+- **The workflows of all three issue types.** Stories, sub-tasks and defects are each moved by their own workflow.
+- **Stages said by a label** (`tracker.stageLabels`) need no transition when the story is already in a status the label can refine: the label is added and the other stage labels are removed. People need the Edit issues permission for that.
+
+`rangefinder check` cannot see any of this: which transitions exist depends on the issue's status and on who is asking. Jira is asked, as the person, when they try.
+
+**Rank needs Jira Software.** Reordering on the Upstream board uses Jira Software's agile API and the Rank field its boards keep. A site without Jira Software has no rank, and the board is then in key order with nothing to reorder.
+
+**What a personal token carries.** An Atlassian API token has no scopes of its own: it can do whatever the account it belongs to can do. So what a person can move is what their account's project permissions allow:
+
+| To                                          | Their account needs |
+| :------------------------------------------ | :------------------ |
+| see the issue at all                        | Browse projects     |
+| move a card to another column               | Transition issues   |
+| have a stage's label set, or set a priority | Edit issues         |
+| reorder by rank                             | Schedule issues     |
+
+A person without one of these is told "Jira did not allow it: your account does not have the permission there." Nothing is retried with any other account.
 
 ## Automations worth having in Jira
 
@@ -132,5 +166,7 @@ Run `rangefinder check` after any change. Under the tracker it says:
 - which sprints are in scope, when the scope is by sprints;
 - how many slices were read in flight and released lately;
 - how many defects were read and how many are urgent, or that defects are not read because `tracker.defects` is not set.
+
+Under "Settings and store" it says whether moving work is on, how people connect and how many have. It does not check the workflow's transitions: those are not known until a person tries a move.
 
 None of this has yet been run against a real Jira site: see "Not yet proved" in [jira.md](jira.md).

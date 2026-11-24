@@ -1,6 +1,6 @@
 # Connecting Jira
 
-Rangefinder reads one Jira Cloud project as features, slices and tasks. It never moves a ticket. It writes to Jira only if you switch that on, and then only a note on a slice and the tasks of an approved plan: see "Writing to Jira" below.
+Rangefinder reads one Jira Cloud project as features, slices and tasks. With the account in this config it never moves a ticket; signed-in people can move their own work with their own accounts only if `tracker.moves` is switched on ([moves.md](moves.md)). It writes to Jira only if you switch that on, and then only a note on a slice and the tasks of an approved plan: see "Writing to Jira" below.
 
 For what the Jira project itself needs (statuses, fields, sprints), written for whoever administers it, see [jira-setup.md](jira-setup.md).
 
@@ -364,7 +364,7 @@ Set `"writes": { "enabled": true }` under `tracker` to allow two things, each on
 1. **A note on a slice.** The result of a plan check is left as one comment on the story. Asking again replaces the body of that comment instead of adding another. The comment ends with a line such as `rangefinder:plan-check`; that line is how it is found again, so leave it in place. A note is at most 30,000 characters; a longer one is refused, not cut.
 2. **The tasks of an approved plan.** Each is created under the story as an issue of the task type, with the label `rf-task-<id>` carrying the plan's task id, and `repo:<repo>` (your `tracker.repoLabelPrefix`) when the plan names a repo. A task already there for an id is reported and left exactly as it is, so asking twice creates nothing twice. At most 50 tasks at a time. A summary is one line of at most 255 characters.
 
-What it cannot do, because there is no code for it: move a ticket, set or change a status, assign anyone, edit a description or a summary, or delete anything. A new task starts in whatever status your workflow gives a new issue.
+What it cannot do, because the writer has no code for it: move a ticket, set or change a status, assign anyone, edit a description or a summary, or delete anything. (Moving work is a separate thing, done as each person with their own account and never with this one: [moves.md](moves.md).) A new task starts in whatever status your workflow gives a new issue.
 
 Everything written is plain text. A name with an `@`, a web address or markup in a plan arrives in Jira as those characters: nobody is notified and no link is made.
 

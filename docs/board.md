@@ -2,7 +2,7 @@
 
 The daily ritual in the book is to walk the board from the right: not person by person, but what is closest to done and what is stuck. This module gives the stand-up that reading, in the app and as a short chat message.
 
-It points things out. It never moves a ticket, and it never names or ranks a person.
+It points things out. It never moves a ticket by itself, and it never names or ranks a person.
 
 ## Turn it on
 
@@ -47,7 +47,7 @@ Where blockers come from depends on the tracker: for Jira, see "Blockers" in [ji
 
 ## The three board views
 
-The summary above is a reading for the stand-up. These are the boards themselves, for looking across the work at any time. All three are **read-only**: a card or chip opens the slice's page in Rangefinder, or its ticket in the tracker, and nothing on them moves a ticket, approves anything or releases anything. They follow the team chosen in the header, and each says so when the tracker hid work or cut a list short.
+The summary above is a reading for the stand-up. These are the boards themselves, for looking across the work at any time. All three are **read-only** unless the config file switches moves on: a card or chip opens the slice's page in Rangefinder, or its ticket in the tracker, and nothing on them moves a ticket, approves anything or releases anything. With `tracker.moves` on, a person who has connected their own Jira account can move a card to another column, reorder the Upstream board by rank and set a defect's priority, each as themselves, in Jira: [moves.md](moves.md). The boards still keep nothing of their own, and the Walk the board panel and everything else on them is unchanged. They follow the team chosen in the header, and each says so when the tracker hid work or cut a list short.
 
 ### Team board (`/board`)
 
