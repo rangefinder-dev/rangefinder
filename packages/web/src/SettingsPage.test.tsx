@@ -458,12 +458,18 @@ describe('secrets', () => {
     await user.type(name, 'MODEL_API_KEY');
     await user.type(value, MARKER);
     const save = within(secrets).getByRole('button', { name: 'Save the secret' });
+    // What it is for must be said: nothing is sent until it is, and the keyboard goes to the question.
+    await user.click(save);
+    expect(within(secrets).getByText('Say what the secret is for.')).toBeVisible();
+    expect(within(secrets).getByLabelText('What it is for')).toHaveFocus();
+    expect(sent).toHaveLength(0);
+    await user.selectOptions(within(secrets).getByLabelText('What it is for'), "A model's key");
     await user.click(save);
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({
       method: 'PUT',
       url: '/api/secrets/MODEL_API_KEY',
-      body: { value: MARKER },
+      body: { value: MARKER, purpose: 'model-key' },
       contentType: 'application/json',
     });
     // Once sent it is gone from the page: the box is empty and nothing shows it.
@@ -500,6 +506,7 @@ describe('secrets', () => {
     start(adminReads(), () => jsonResponse(400, { error: 'bad_secret_value' }));
     const secrets = await sectionOf('Secrets');
     await user.type(within(secrets).getByLabelText('Name'), 'A_NAME');
+    await user.selectOptions(within(secrets).getByLabelText('What it is for'), 'Something else');
     await user.type(within(secrets).getByLabelText('Value'), MARKER);
     await user.click(within(secrets).getByRole('button', { name: 'Save the secret' }));
     expect(await within(secrets).findByRole('alert')).toHaveTextContent(/1 to 8192 bytes/);
@@ -839,7 +846,7 @@ describe('the settings of drafting on the server', () => {
         key: 'plan.serverDraft.gitSecret',
         label: 'Secret that holds the token for cloning',
         description: 'The name of the vault secret whose token repos are cloned with.',
-        hint: { kind: 'secret-name' },
+        hint: { kind: 'secret-name', purpose: 'git-token' },
         value: values.gitSecret ?? null,
         fileValue: null,
       }),
@@ -848,8 +855,9 @@ describe('the settings of drafting on the server', () => {
   });
   const vault = {
     secrets: [
-      { name: 'GIT_TOKEN', by: ada, at: '2026-11-24T09:00:00.000Z' },
-      { name: 'MODEL_KEY', by: ada, at: '2026-11-24T09:00:00.000Z' },
+      { name: 'GIT_TOKEN', purpose: 'git-token', by: ada, at: '2026-11-24T09:00:00.000Z' },
+      { name: 'JIRA_TOKEN', purpose: 'other', by: ada, at: '2026-11-24T09:00:00.000Z' },
+      { name: 'MODEL_KEY', purpose: 'model-key', by: ada, at: '2026-11-24T09:00:00.000Z' },
     ],
   };
   const reads = (page: unknown) => ({
@@ -873,6 +881,9 @@ describe('the settings of drafting on the server', () => {
     await waitFor(() =>
       expect(within(secret).getByRole('option', { name: 'MODEL_KEY' })).toBeInTheDocument(),
     );
+    // Only secrets saved as a model's key are offered: the tracker's token and the git token are not.
+    expect(within(secret).queryByRole('option', { name: 'JIRA_TOKEN' })).not.toBeInTheDocument();
+    expect(within(secret).queryByRole('option', { name: 'GIT_TOKEN' })).not.toBeInTheDocument();
     // Names only: there is no box a key could be typed into.
     expect(model.queryByLabelText(/key/i, { selector: 'input' })).not.toBeInTheDocument();
     await user.selectOptions(secret, 'MODEL_KEY');
@@ -1033,5 +1044,41 @@ describe('the settings of drafting on the server', () => {
     expect(repos.getByText('legacy: https://git.example.com/acme/legacy at main')).toBeInTheDocument();
     expect(repos.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Test the saved/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('what a secret is for', () => {
+  it('is listed beside each secret and said in the history', async () => {
+    start({
+      '/api/settings': settings(),
+      '/api/secrets': {
+        secrets: [
+          { name: 'GIT_TOKEN', purpose: 'git-token', by: ada, at: '2026-11-24T09:00:00.000Z' },
+          { name: 'OLD_ONE', by: ada, at: '2026-11-24T09:00:00.000Z' },
+        ],
+      },
+      '/api/audit': {
+        entries: [
+          {
+            id: 2,
+            at: '2026-11-24T09:00:00.000Z',
+            by: ada,
+            kind: 'secret',
+            target: 'GIT_TOKEN',
+            action: 'set',
+            before: null,
+            after: null,
+            purpose: 'git-token',
+          },
+        ],
+      },
+    });
+    const secrets = await screen.findByRole('region', { name: 'Secrets' });
+    const rows = await within(secrets).findAllByRole('row');
+    expect(rows[1]).toHaveTextContent('GIT_TOKEN');
+    expect(rows[1]).toHaveTextContent('A token for cloning repos');
+    // A secret from before purposes were is for nothing in particular.
+    expect(rows[2]).toHaveTextContent('Something else');
+    expect(await screen.findByText('Set the secret GIT_TOKEN, as: a token for cloning repos')).toBeVisible();
   });
 });

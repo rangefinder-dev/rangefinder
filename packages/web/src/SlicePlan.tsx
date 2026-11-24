@@ -110,6 +110,7 @@ const DRAFT_CODES = new Set([
   'server_draft_repo_too_big',
   'server_draft_model_failed',
   'server_draft_limits_reached',
+  'server_draft_daily_limit',
 ]);
 
 const SEVERITY = { high: 'High', medium: 'Medium', low: 'Low' } as const;
@@ -154,7 +155,12 @@ function draftingTerms(draft: PlanDraftAvailability): string {
     const which = draft.server.listedOnly
       ? 'No task on this slice names a repo yet, so the repos an admin listed are read'
       : "The server reads its own copies of the repos this slice's tasks name";
-    return `${which}, through three read-only tools, and the file contents the model (${draft.agent ?? 'not named'}) asks for are sent to ${draft.server.modelHost ?? 'the model API'}. Read the draft before you keep it. The draft goes into the box below, and nothing is kept until you keep it.`;
+    const left = draft.server.leftToday;
+    const today =
+      left === null
+        ? ''
+        : ` You can have ${left} more ${left === 1 ? 'plan' : 'plans'} drafted today; the count starts again at 00:00 UTC.`;
+    return `${which}, through three read-only tools, and the file contents the model (${draft.agent ?? 'not named'}) asks for are sent to ${draft.server.modelHost ?? 'the model API'}. Read the draft before you keep it. The draft goes into the box below, and nothing is kept until you keep it.${today}`;
   }
   const agent = `Your agent${draft.agent ? ` (${draft.agent})` : ''}`;
   const repos = draft.allCheckouts

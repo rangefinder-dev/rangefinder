@@ -16,6 +16,7 @@ import {
   AuditResponseSchema,
   ModelTestResponseSchema,
   ReposTestResponseSchema,
+  type SecretPurpose,
   type SecretsResponse,
   SecretsResponseSchema,
   type Setting,
@@ -402,7 +403,8 @@ function merged(typed: Draft, was: Draft, now: Draft): { draft: Draft; notes: Re
 }
 
 /** The names of the secrets in the vault, for choosing one. Read again whenever `version` goes up. */
-function useSecretNames(wanted: boolean, version: number): string[] {
+function useSecretNames(purpose: SecretPurpose | null, version: number): string[] {
+  const wanted = purpose !== null;
   const [names, setNames] = useState<string[]>([]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is why it is read again
   useEffect(() => {
@@ -410,7 +412,12 @@ function useSecretNames(wanted: boolean, version: number): string[] {
     let current = true;
     readSecrets().then(
       (answer) => {
-        if (current) setNames(answer.secrets.map((secret) => secret.name));
+        // Only the secrets set for this purpose: any other is not one this setting can use.
+        if (current) {
+          setNames(
+            answer.secrets.filter((secret) => secret.purpose === purpose).map((secret) => secret.name),
+          );
+        }
       },
       // The list is a convenience: without it, the name in use is still shown and can be kept.
       () => undefined,
@@ -418,7 +425,7 @@ function useSecretNames(wanted: boolean, version: number): string[] {
     return () => {
       current = false;
     };
-  }, [wanted, version]);
+  }, [wanted, purpose, version]);
   return names;
 }
 
@@ -503,7 +510,10 @@ function SettingForm({
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
-  const secretNames = useSecretNames(hint.kind === 'model' || hint.kind === 'secret-name', secretsVersion);
+  const secretNames = useSecretNames(
+    hint.kind === 'model' ? 'model-key' : hint.kind === 'secret-name' ? hint.purpose : null,
+    secretsVersion,
+  );
 
   const edit = (part: string, text: string) => {
     setDraft((now) =>
@@ -711,7 +721,7 @@ function SettingForm({
             </Field>
             <Field
               label={MODEL_LABELS.keySecret}
-              hint="The key itself is kept under Secrets, below. Here only its name is chosen."
+              hint='The key itself is kept under Secrets, below, saved as "A model&apos;s key". Here only its name is chosen, among the secrets saved as that.'
               note={notes.keySecret}
               error={errors.keySecret}
             >
@@ -790,7 +800,7 @@ function SettingForm({
       {hint.kind === 'secret-name' && (
         <Field
           label={label}
-          hint="The token itself is kept under Secrets, below. Here only its name is chosen."
+          hint='The token itself is kept under Secrets, below, saved as "A token for cloning repos". Here only its name is chosen, among the secrets saved as that.'
           note={notes['']}
           error={errors['']}
         >
@@ -962,6 +972,13 @@ function SettingSection({
 }
 
 const readSecrets = () => call('GET', '/api/secrets', SecretsResponseSchema);
+
+/** What a secret is for, in words. The order is the order they are offered in. */
+const PURPOSES: Record<SecretPurpose, string> = {
+  'model-key': "A model's key",
+  'git-token': 'A token for cloning repos',
+  other: 'Something else',
+};
 const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);
 
 function SecretsSection({ onChanged }: { onChanged: () => void }) {
@@ -978,6 +995,10 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
   const valueBox = useRef<HTMLInputElement>(null);
   const nameId = useId();
   const valueId = useId();
+  const purposeId = useId();
+  const purposeBox = useRef<HTMLSelectElement>(null);
+  const [purpose, setPurpose] = useState<SecretPurpose | ''>('');
+  const [purposeError, setPurposeError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
   const [valueError, setValueError] = useState<string | null>(null);
@@ -1013,21 +1034,27 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
     const value = valueBox.current?.value ?? '';
     const badName = SECRET_NAME.test(name) ? null : SECRET_NAME_RULE;
     const badValue = value === '' ? 'Give the value to keep.' : null;
+    const badPurpose = purpose === '' ? 'Say what the secret is for.' : null;
     setNameError(badName);
     setValueError(badValue);
+    setPurposeError(badPurpose);
     setFailure(null);
     setSaid('');
-    if (badName || badValue) {
-      (badName ? nameBox : valueBox).current?.focus();
+    if (badName || badPurpose || badValue) {
+      (badName ? nameBox : badPurpose ? purposeBox : valueBox).current?.focus();
       return;
     }
     setBusy(true);
     try {
       changed(
-        await call('PUT', `/api/secrets/${encodeURIComponent(name)}`, SecretsResponseSchema, { value }),
+        await call('PUT', `/api/secrets/${encodeURIComponent(name)}`, SecretsResponseSchema, {
+          value,
+          purpose,
+        }),
       );
       setSaid(`Saved ${name}. Its value cannot be shown again.`);
       setName('');
+      setPurpose('');
     } catch (error) {
       setFailure(whyRefused(error));
     } finally {
@@ -1062,8 +1089,12 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
       </h2>
       <p className="notice">
         A secret's value can never be shown again once it is saved: not here, and not anywhere else in
-        Rangefinder. Only its name, who saved it and when are listed. To change one, save a new value under
-        the same name.
+        Rangefinder. Only its name, what it is for, who saved it and when are listed. To change one, or what
+        it is for, save a new value under the same name.
+      </p>
+      <p className="muted">
+        A secret is only ever used for what it was saved for: the model that drafts plans takes only a secret
+        saved as a model's key, and cloning only one saved as a token for cloning repos.
       </p>
       {state.status === 'loading' && <Loading>Loading secrets</Loading>}
       {state.status === 'failed' && (
@@ -1079,6 +1110,7 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
                 <thead>
                   <tr>
                     <th scope="col">Name</th>
+                    <th scope="col">What it is for</th>
                     <th scope="col">Saved by</th>
                     <th scope="col">When</th>
                     <th scope="col">
@@ -1090,6 +1122,7 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
                   {secrets.map((secret) => (
                     <tr key={secret.name}>
                       <td className="key">{secret.name}</td>
+                      <td>{PURPOSES[secret.purpose]}</td>
                       <td>{secret.by.name}</td>
                       <td>
                         <time dateTime={secret.at}>{when(secret.at)}</time>
@@ -1178,6 +1211,36 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
               )}
             </div>
             <div className="setting-field">
+              <label htmlFor={purposeId}>What it is for</label>
+              <select
+                id={purposeId}
+                ref={purposeBox}
+                value={purpose}
+                aria-invalid={purposeError !== null}
+                aria-describedby={`${purposeId}-hint${purposeError ? ` ${purposeId}-error` : ''}`}
+                onChange={(event) => {
+                  setPurpose(event.target.value as SecretPurpose | '');
+                  setPurposeError(null);
+                }}
+              >
+                <option value="">Choose what it is for</option>
+                {(Object.keys(PURPOSES) as SecretPurpose[]).map((one) => (
+                  <option key={one} value={one}>
+                    {PURPOSES[one]}
+                  </option>
+                ))}
+              </select>
+              <p className="muted" id={`${purposeId}-hint`}>
+                A secret is used only for this. It cannot be changed afterwards except by saving the secret
+                again.
+              </p>
+              {purposeError && (
+                <p className="field-error" id={`${purposeId}-error`}>
+                  {purposeError}
+                </p>
+              )}
+            </div>
+            <div className="setting-field">
               <label htmlFor={valueId}>Value</label>
               {/* Never filled in: not by the page, which is never sent a value, and not by the browser. */}
               <input
@@ -1222,7 +1285,7 @@ type AuditEntry = AuditResponse['entries'][number];
 function whatChanged(entry: AuditEntry): string {
   if (entry.kind === 'secret') {
     const did = entry.action === 'delete' ? 'Deleted' : entry.action === 'replace' ? 'Replaced' : 'Set';
-    return `${did} the secret ${entry.target}`;
+    return `${did} the secret ${entry.target}${entry.purpose ? `, as: ${PURPOSES[entry.purpose].toLowerCase()}` : ''}`;
   }
   if (entry.action === 'remove') {
     return `Returned ${entry.target} to the config file's value${entry.before === null ? '' : ` (it was ${entry.before})`}`;

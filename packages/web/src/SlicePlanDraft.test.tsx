@@ -553,6 +553,7 @@ describe('drafting a plan on the server', () => {
     server: {
       modelHost: 'api.model.example',
       listedOnly: false,
+      leftToday: 3,
       repos: [
         {
           name: 'acme/claims-service',
@@ -579,6 +580,9 @@ describe('drafting a plan on the server', () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/runs on this machine/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/You can have 3 more plans drafted today; the count starts again at 00:00 UTC\./),
+    ).toBeInTheDocument();
     const repos = within(screen.getByRole('list', { name: 'Repos the server will read' })).getAllByRole(
       'listitem',
     );

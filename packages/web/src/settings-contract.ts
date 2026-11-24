@@ -9,6 +9,10 @@ import { z } from 'zod';
 const ActorSchema = z.object({ name: z.string(), email: z.string() });
 
 /** What kind of form suits a setting. "json" is the fallback: the value as text. */
+/** What a secret was set for. A setting that names a secret takes one kind and no other. */
+export const SecretPurposeSchema = z.enum(['model-key', 'git-token', 'other']);
+export type SecretPurpose = z.infer<typeof SecretPurposeSchema>;
+
 export const SettingHintSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('number'), min: z.number(), max: z.number(), nullable: z.boolean() }),
   z.object({ kind: z.literal('text-list'), maxItems: z.number(), maxLength: z.number() }),
@@ -23,7 +27,7 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
   // The three settings of drafting on the server, each with a form of its own.
   z.object({ kind: z.literal('model') }),
   z.object({ kind: z.literal('repos') }),
-  z.object({ kind: z.literal('secret-name') }),
+  z.object({ kind: z.literal('secret-name'), purpose: SecretPurposeSchema.default('other') }),
   z.object({ kind: z.literal('json') }),
 ]);
 export type SettingHint = z.infer<typeof SettingHintSchema>;
@@ -62,7 +66,15 @@ export const SettingsResponseSchema = z.object({
 export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
 
 export const SecretsResponseSchema = z.object({
-  secrets: z.array(z.object({ name: z.string(), by: ActorSchema, at: z.string() })),
+  secrets: z.array(
+    z.object({
+      name: z.string(),
+      /** "other" from a server that does not say: such a secret is offered to no setting. */
+      purpose: SecretPurposeSchema.default('other'),
+      by: ActorSchema,
+      at: z.string(),
+    }),
+  ),
 });
 export type SecretsResponse = z.infer<typeof SecretsResponseSchema>;
 
@@ -77,6 +89,8 @@ export const AuditResponseSchema = z.object({
       action: z.enum(['set', 'remove', 'replace', 'delete']),
       before: z.string().nullable(),
       after: z.string().nullable(),
+      /** For a secret that was set or replaced: what it was said to be for. */
+      purpose: SecretPurposeSchema.nullable().default(null),
     }),
   ),
 });
