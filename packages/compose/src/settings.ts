@@ -1,4 +1,4 @@
-import type { Actor, SettingSchemas, StoredOverride, StoreProblem } from '@rangefinder-dev/store';
+import type { Actor, SecretPurpose, SettingSchemas, StoredOverride, StoreProblem } from '@rangefinder-dev/store';
 import { z } from 'zod';
 import {
   type RangefinderConfig,
@@ -38,6 +38,18 @@ export interface SettingDefinition {
   check?(file: RangefinderConfig, value: unknown): SettingProblem[];
   /** The form that suits it, for a setting whose shape alone does not say. */
   hint?: SettingHint;
+  /**
+   * The secrets a value names, each with the one purpose it must have been set for. Whoever saves
+   * the value checks that each is in the vault for that purpose; whoever uses it checks again.
+   */
+  secrets?(value: unknown): NamedSecret[];
+}
+
+export interface NamedSecret {
+  /** Where in the value the name is, dotted; empty for the value as a whole. */
+  path: string;
+  name: string;
+  purpose: SecretPurpose;
 }
 
 function define<S extends z.ZodType>(entry: {
@@ -49,14 +61,16 @@ function define<S extends z.ZodType>(entry: {
   write(config: RangefinderConfig, value: z.output<S>): RangefinderConfig;
   check?(file: RangefinderConfig, value: z.output<S>): SettingProblem[];
   hint?: SettingHint;
+  secrets?(value: z.output<S>): NamedSecret[];
 }): SettingDefinition {
-  const { check } = entry;
+  const { check, secrets } = entry;
   return {
     ...entry,
     write: (config, value) => entry.write(config, value as z.output<S>),
     ...(check
       ? { check: (file: RangefinderConfig, value: unknown) => check(file, value as z.output<S>) }
       : {}),
+    ...(secrets ? { secrets: (value: unknown) => secrets(value as z.output<S>) } : {}),
   };
 }
 
@@ -166,6 +180,8 @@ export const SETTINGS: readonly SettingDefinition[] = [
         : config,
     check: (file, model) =>
       file.plan.serverDraft ? serverDraftModelProblems(file.plan.serverDraft, model) : [],
+    // Only a secret set as a model's key: never the tracker's token or any other the vault holds.
+    secrets: (model) => [{ path: 'keySecret', name: model.keySecret, purpose: 'model-key' }],
   }),
   define({
     key: 'plan.serverDraft.repos',
@@ -189,7 +205,8 @@ export const SETTINGS: readonly SettingDefinition[] = [
     description:
       'The name of the vault secret whose token repos are cloned with; empty means no token is sent, which only public repos allow.',
     schema: SecretNameSetting,
-    hint: { kind: 'secret-name' },
+    hint: { kind: 'secret-name', purpose: 'git-token' },
+    secrets: (gitSecret) => (gitSecret === null ? [] : [{ path: '', name: gitSecret, purpose: 'git-token' }]),
     read: (config) =>
       config.plan.serverDraft ? { value: config.plan.serverDraft.gitSecret } : { whyNot: NO_SERVER_DRAFT },
     write: (config, gitSecret) =>
@@ -223,8 +240,8 @@ export type SettingHint =
   | { kind: 'model' }
   /** Rows of a repo's name, its address and a branch. */
   | { kind: 'repos' }
-  /** The name of one secret in the vault, or none. */
-  | { kind: 'secret-name' }
+  /** The name of one secret in the vault, or none: only a secret set for that purpose. */
+  | { kind: 'secret-name'; purpose: SecretPurpose }
   | { kind: 'json' };
 
 type Json = Record<string, unknown>;

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -8,6 +9,7 @@ import {
   type AuditEntry,
   DEFAULT_AUDIT_LISTED,
   isSecretName,
+  isSecretPurpose,
   MAX_ACTOR_EMAIL_CHARS,
   MAX_ACTOR_NAME_CHARS,
   MAX_AUDIT_KEPT,
@@ -15,6 +17,8 @@ import {
   MAX_SECRET_VALUE_BYTES,
   MAX_SECRETS,
   MAX_SETTING_JSON_CHARS,
+  SECRET_PURPOSES,
+  type SecretPurpose,
   type SecretSummary,
   type SettingIssue,
   SettingRejectedError,
@@ -27,7 +31,7 @@ import {
 } from './store.js';
 
 /** The newest schema this code knows. A store that names a later one is refused, never guessed at. */
-export const STORE_SCHEMA_VERSION = 2;
+export const STORE_SCHEMA_VERSION = 3;
 
 /** "RFND", so that a store is told from any other SQLite file before anything in it is believed. */
 const APPLICATION_ID = 0x52464e44;
@@ -39,6 +43,8 @@ const APPLICATION_ID = 0x52464e44;
 const READ_BUSY_TIMEOUT_MS = 250;
 const WRITE_BUSY_TIMEOUT_MS = 3000;
 const TABLES = ['meta', 'settings', 'secrets', 'audit'] as const;
+/** Tables added by a later version: looked for only once that version's migration has run. */
+const TABLES_SINCE: readonly { version: number; table: string }[] = [{ version: 3, table: 'usage' }];
 /** No deployment has this many settings; a file that says so is not read without end. */
 const MAX_SETTING_ROWS = 1000;
 const MAX_ISSUES = 10;
@@ -81,6 +87,19 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
       CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
         WHEN OLD.id > (SELECT MAX(id) FROM audit) - ${MAX_AUDIT_KEPT}
         BEGIN SELECT RAISE(ABORT, 'the history is append-only'); END;
+    `,
+  },
+  {
+    // What each secret is for, and counts of things done in a day. A secret that was there before
+    // purposes were is "other": it was never said to be a model's key or a git token, so it cannot
+    // be named as one until it is set again.
+    version: 3,
+    sql: `
+      ALTER TABLE secrets ADD COLUMN purpose TEXT NOT NULL DEFAULT 'other';
+      CREATE TABLE usage (
+        what TEXT NOT NULL, day TEXT NOT NULL, who TEXT NOT NULL, count INTEGER NOT NULL,
+        PRIMARY KEY (what, day, who)
+      );
     `,
   },
 ];
@@ -349,8 +368,12 @@ class SqliteStore implements Store {
               target: text(row.target, 200),
               action:
                 (['set', 'remove', 'replace', 'delete'] as const).find((a) => a === row.action) ?? 'set',
-              before: row.before === null ? null : text(row.before, MAX_SETTING_JSON_CHARS),
-              after: row.after === null ? null : text(row.after, MAX_SETTING_JSON_CHARS),
+              // A secret's row holds no value in either column: "after" holds what it was said to be for.
+              before:
+                row.kind === 'secret' || row.before === null ? null : text(row.before, MAX_SETTING_JSON_CHARS),
+              after:
+                row.kind === 'secret' || row.after === null ? null : text(row.after, MAX_SETTING_JSON_CHARS),
+              purpose: row.kind === 'secret' && isSecretPurpose(row.after) ? row.after : null,
             }),
           ),
       );
@@ -371,18 +394,25 @@ class SqliteStore implements Store {
     list: () =>
       this.#read('listing the secrets', (db) =>
         db
-          .prepare(`SELECT name, who_name, who_email, at FROM secrets ORDER BY name LIMIT ${MAX_SECRETS}`)
+          .prepare(
+            `SELECT name, purpose, who_name, who_email, at FROM secrets ORDER BY name LIMIT ${MAX_SECRETS}`,
+          )
           .all()
           .map(
             (row): SecretSummary => ({
               name: text(row.name, 200),
+              // Anything else in the column was put there by hand: it is no purpose a setting takes.
+              purpose: isSecretPurpose(row.purpose) ? row.purpose : 'other',
               by: actorOf(row.who_name, row.who_email),
               at: text(row.at, 40),
             }),
           ),
       ),
 
-    set: (name, value, by) => {
+    set: (name, value, by, purpose = 'other') => {
+      if (!isSecretPurpose(purpose)) {
+        throw new VaultError('bad_purpose', `A secret's purpose must be one of: ${SECRET_PURPOSES.join(', ')}.`);
+      }
       if (!isSecretName(name)) {
         // The name is not repeated: a secret pasted into the wrong box would be in the message.
         throw new VaultError(
@@ -412,13 +442,15 @@ class SqliteStore implements Store {
         }
         const at = this.#now().toISOString();
         db.prepare(
-          `INSERT INTO secrets (name, sealed, who_name, who_email, at) VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT (name) DO UPDATE SET sealed = excluded.sealed, who_name = excluded.who_name,
-             who_email = excluded.who_email, at = excluded.at`,
-        ).run(name, seal(key, `secret:${name}`, value), who.name, who.email, at);
-        // The history says that it happened and to which name: there is no column a value could go in by mistake.
+          `INSERT INTO secrets (name, sealed, purpose, who_name, who_email, at) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (name) DO UPDATE SET sealed = excluded.sealed, purpose = excluded.purpose,
+             who_name = excluded.who_name, who_email = excluded.who_email, at = excluded.at`,
+          // The purpose is sealed in with the name: a row whose purpose is changed by hand no longer opens.
+        ).run(name, seal(key, sealedAs(name, purpose), value), purpose, who.name, who.email, at);
+        // The history says that it happened, to which name and for what purpose. The purpose is one
+        // of a fixed list, checked above: there is still nowhere a value could go by mistake.
         const action = existed ? 'replace' : 'set';
-        this.#record(db, { at, by: who, kind: 'secret', target: name, action }, null, null);
+        this.#record(db, { at, by: who, kind: 'secret', target: name, action }, null, purpose);
         return existed ? 'replaced' : 'set';
       });
     },
@@ -435,13 +467,25 @@ class SqliteStore implements Store {
       });
     },
 
-    reveal: (name) => {
+    reveal: (name, wanted) => {
       if (!isSecretName(name)) return null;
       const key = this.#vaultKey();
       return this.#read('reading a secret', (db) => {
-        const row = db.prepare('SELECT sealed FROM secrets WHERE name = ?').get(name);
+        const row = db.prepare('SELECT sealed, purpose FROM secrets WHERE name = ?').get(name);
         if (row === undefined) return null;
-        const value = row.sealed instanceof Uint8Array ? open(key, `secret:${name}`, row.sealed) : null;
+        const purpose: SecretPurpose = isSecretPurpose(row.purpose) ? row.purpose : 'other';
+        if (wanted !== undefined && purpose !== wanted) {
+          throw new VaultError(
+            'wrong_purpose',
+            `The secret ${name} is not kept for that purpose (${wanted}). Set it again with that purpose to use it so.`,
+          );
+        }
+        let value = row.sealed instanceof Uint8Array ? open(key, sealedAs(name, purpose), row.sealed) : null;
+        // A secret set before purposes were is "other", and was sealed under its name alone. Only
+        // for "other": a row relabelled by hand as anything else finds no seal that fits.
+        if (value === null && purpose === 'other' && row.sealed instanceof Uint8Array) {
+          value = open(key, `secret:${name}`, row.sealed);
+        }
         if (value === null) {
           throw new VaultError(
             'unreadable',
@@ -453,6 +497,32 @@ class SqliteStore implements Store {
     },
   };
 
+  readonly usage: Store['usage'] = {
+    take: (use) =>
+      this.#write('counting a use', (db) => {
+        const who = whoOf(use.who);
+        // Earlier days are of no use to anyone: gone as soon as a later day is counted.
+        db.prepare('DELETE FROM usage WHERE what = ? AND day < ?').run(use.what, use.day);
+        const { person, all } = usageOf(db, use.what, use.day, who);
+        if (person >= use.perPerson) return { ok: false as const, limit: 'person' as const };
+        if (all >= use.perDay) return { ok: false as const, limit: 'all' as const };
+        db.prepare(
+          `INSERT INTO usage (what, day, who, count) VALUES (?, ?, ?, 1)
+           ON CONFLICT (what, day, who) DO UPDATE SET count = count + 1`,
+        ).run(use.what, use.day, who);
+        return { ok: true as const };
+      }),
+    giveBack: (use) =>
+      this.#write('counting a use', (db) => {
+        db.prepare('UPDATE usage SET count = count - 1 WHERE what = ? AND day = ? AND who = ? AND count > 0').run(
+          use.what,
+          use.day,
+          whoOf(use.who),
+        );
+      }),
+    count: (use) => this.#read('reading the counts', (db) => usageOf(db, use.what, use.day, whoOf(use.who))),
+  };
+
   close(): void {
     const db = this.#db;
     this.#db = null;
@@ -462,6 +532,18 @@ class SqliteStore implements Store {
       // Already closed, or never properly open: either way there is nothing left to release.
     }
   }
+}
+
+/** What a secret is sealed as: its purpose and its name together, so neither can be changed apart from the value. */
+const sealedAs = (name: string, purpose: SecretPurpose): string => `secret:${purpose}:${name}`;
+
+/** A person as the counts keep them: a hash of exactly what the identity provider gave, so nothing of them is kept. */
+const whoOf = (who: string): string => createHash('sha256').update(`who:${who}`).digest('hex');
+
+function usageOf(db: DatabaseSync, what: string, day: string, who: string): { person: number; all: number } {
+  const person = db.prepare('SELECT count AS n FROM usage WHERE what = ? AND day = ? AND who = ?').get(what, day, who);
+  const all = db.prepare('SELECT COALESCE(SUM(count), 0) AS n FROM usage WHERE what = ? AND day = ?').get(what, day);
+  return { person: Number(person?.n ?? 0), all: Number(all?.n ?? 0) };
 }
 
 const KEY_CHECK = 'rangefinder';
@@ -533,7 +615,10 @@ function prepare(db: DatabaseSync, options: OpenStoreOptions): void {
       );
     }
     if (!fresh) {
-      const gone = missingTables(TABLES);
+      const gone = missingTables([
+        ...TABLES,
+        ...TABLES_SINCE.filter((since) => since.version <= current).map((since) => since.table),
+      ]);
       if (gone) throw gone;
     }
     if (current < STORE_SCHEMA_VERSION && readOnly) {

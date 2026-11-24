@@ -178,6 +178,18 @@ export const PlanServerDraftConfigSchema = z.strictObject({
   maxRepoBytes: z.number().int().min(1_000_000).max(20_000_000_000).default(500_000_000),
   /** How long one draft may take, clones included. A browser may not wait longer than about five minutes. */
   timeoutSeconds: z.number().int().min(30).max(900).default(300),
+  /**
+   * How many plans may be drafted in a day (UTC): each asks a model, which costs money. Counted in
+   * the store, so a restart does not start the count again.
+   */
+  limits: z
+    .strictObject({
+      /** By one person. */
+      perPersonPerDay: z.number().int().min(1).max(1000).default(20),
+      /** By everyone together. */
+      perDay: z.number().int().min(1).max(10_000).default(100),
+    })
+    .prefault({}),
   /** The three below are the file's defaults for settings admins may change in the app. */
   model: ServerDraftModelSchema.nullable().default(null),
   repos: ServerDraftReposSchema.default({}),

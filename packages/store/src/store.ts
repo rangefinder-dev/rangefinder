@@ -32,6 +32,16 @@ export interface StoreProblem {
 
 export type AuditAction = 'set' | 'remove' | 'replace' | 'delete';
 
+/**
+ * What a secret is for, said when it is set and fixed until it is set again. A setting that names
+ * a secret says which purpose it takes, so a secret kept for one thing (the tracker's token, say)
+ * cannot be named as another (a model's key) and sent somewhere it was never meant to go.
+ */
+export const SECRET_PURPOSES = ['model-key', 'git-token', 'other'] as const;
+export type SecretPurpose = (typeof SECRET_PURPOSES)[number];
+export const isSecretPurpose = (value: unknown): value is SecretPurpose =>
+  typeof value === 'string' && (SECRET_PURPOSES as readonly string[]).includes(value);
+
 export interface AuditEntry {
   id: number;
   at: string;
@@ -43,11 +53,14 @@ export interface AuditEntry {
   /** A setting's value before and after, as JSON text. Always null for a secret. */
   before: string | null;
   after: string | null;
+  /** For a secret that was set or replaced: what it was said to be for. Null otherwise. */
+  purpose: SecretPurpose | null;
 }
 
 /** A secret as it may be listed: never its value. */
 export interface SecretSummary {
   name: string;
+  purpose: SecretPurpose;
   by: Actor;
   at: string;
 }
@@ -69,16 +82,46 @@ export interface Store {
   };
   readonly vault: {
     list(): SecretSummary[];
-    set(name: string, value: string, by: Actor): 'set' | 'replaced';
+    /** `purpose` is "other" when left out. Setting a secret again is the only way to change its purpose. */
+    set(name: string, value: string, by: Actor, purpose?: SecretPurpose): 'set' | 'replaced';
     /** True when there was something to delete. */
     delete(name: string, by: Actor): boolean;
     /**
      * The secret itself, or null when there is none by that name. For server-side code that is
      * about to use it: what this returns must never reach a response, a log or an error.
+     *
+     * With `purpose`, the secret must be one kept for exactly that: one kept for anything else
+     * throws VaultError("wrong_purpose") and nothing is revealed.
      */
-    reveal(name: string): string | null;
+    reveal(name: string, purpose?: SecretPurpose): string | null;
+  };
+  /**
+   * Counts of things done in a day, kept here so that a restart does not start them again. `who`
+   * is stored as a hash, never as given.
+   */
+  readonly usage: {
+    /**
+     * One more for this person today, provided neither this person nor everyone together is at a
+     * limit. Checked and counted in one step, so two at once cannot both take the last place.
+     */
+    take(use: UsageRequest): { ok: true } | { ok: false; limit: 'person' | 'all' };
+    /** Takes one back: for something that was counted and then did not happen. */
+    giveBack(use: Pick<UsageRequest, 'what' | 'day' | 'who'>): void;
+    /** How many this person, and everyone together, have today. */
+    count(use: Pick<UsageRequest, 'what' | 'day' | 'who'>): { person: number; all: number };
   };
   close(): void;
+}
+
+export interface UsageRequest {
+  /** What is being counted, such as "server-draft". */
+  what: string;
+  /** The day, as YYYY-MM-DD in UTC. Counts of earlier days are dropped. */
+  day: string;
+  /** Who, exactly as the identity provider names them. */
+  who: string;
+  perPerson: number;
+  perDay: number;
 }
 
 export type StoreErrorReason =
@@ -136,7 +179,14 @@ export class SettingRejectedError extends Error {
   }
 }
 
-export type VaultErrorCode = 'bad_name' | 'bad_value' | 'too_many' | 'no_key' | 'unreadable';
+export type VaultErrorCode =
+  | 'bad_name'
+  | 'bad_value'
+  | 'bad_purpose'
+  | 'wrong_purpose'
+  | 'too_many'
+  | 'no_key'
+  | 'unreadable';
 
 /** The vault refused. The message never holds a value, nor a name that was refused for its shape. */
 export class VaultError extends Error {
