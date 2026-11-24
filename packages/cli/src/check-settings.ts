@@ -71,11 +71,20 @@ function onPath(program: string, env: Env): boolean {
  * How drafting plans on the server stands: what the file allows it to reach, and whether what the
  * app chose is all there. Nothing is cloned and no model is asked; no secret's value is read.
  */
+/** A host name that looks like one inside a private network: reachable from the server and from nowhere else. */
+export function looksInternal(host: string): boolean {
+  return (
+    !host.includes('.') ||
+    /\.(internal|local|localhost|lan|corp|intranet)$/.test(host) ||
+    host.endsWith('.home.arpa')
+  );
+}
+
 function describeServerDraft(
   config: RangefinderConfig,
   env: Env,
   effective: Effective | null,
-  secretNames: readonly string[] | null,
+  secrets: readonly { name: string; purpose: string }[] | null,
 ): Pick<SettingsCheck, 'lines' | 'problems'> {
   const file = config.plan.serverDraft;
   if (!file) return { lines: [], problems: [] };
@@ -88,6 +97,19 @@ function describeServerDraft(
   lines.push(
     `  A model API may be at: ${file.allowedModelHosts.join(', ')} (plan.serverDraft.allowedModelHosts).`,
   );
+  lines.push(
+    `  At most ${file.limits.perPersonPerDay} plans a day are drafted for one person and ${file.limits.perDay} for everyone (plan.serverDraft.limits); the count starts again at 00:00 UTC.`,
+  );
+  // Nothing here looks a host up or asks whose it is: the lists say where a key and a token may be
+  // sent, and whoever wrote them is believed.
+  lines.push(
+    '  Hosts in the two allow-lists are trusted as written: the model key is sent to a model host, and the token for cloning to a git host, whatever those names resolve to from where Rangefinder runs.',
+  );
+  for (const host of [...file.allowedModelHosts, ...file.allowedGitHosts].filter(looksInternal)) {
+    lines.push(
+      `Warning: ${host} looks like a name inside a private network. If that is meant, nothing is wrong; if not, a name like this resolves to whatever the server's own network says it is. Check plan.serverDraft's allowed hosts.`,
+    );
+  }
   if (file.allowedRepos.length === 0) {
     lines.push(
       'Warning: no repo can be cloned: plan.serverDraft.allowedRepos is empty or left out, so no plan can be drafted. Name the repos, or an owner as "owner/*".',
@@ -113,11 +135,12 @@ function describeServerDraft(
     lines.push('  Which model and which repos are chosen is in the store, which could not be read here.');
     return { lines, problems };
   }
-  const inVault = (name: string) => secretNames === null || secretNames.includes(name);
-  const missing = (name: string, what: string) =>
+  const inVault = (name: string, purpose: string) =>
+    secrets === null || secrets.some((secret) => secret.name === name && secret.purpose === purpose);
+  const missing = (name: string, what: string, purpose: string) =>
     problems.push({
-      message: `The secret ${name}, named as ${what}, is not in the vault.`,
-      fix: 'Open Settings in the app as an admin and add it under Secrets. No plan can be drafted until it is there.',
+      message: `The secret ${name}, named as ${what}, is not in the vault as one kept for that (purpose ${purpose}).`,
+      fix: `Open Settings in the app as an admin and save it under Secrets with the purpose ${purpose}. A secret kept for anything else is never used here. No plan can be drafted until it is there.`,
     });
   if (settings.model === null) {
     lines.push(
@@ -127,7 +150,9 @@ function describeServerDraft(
     lines.push(
       `  The model is ${oneLine(settings.model.model)} (${settings.model.provider}); its key is the secret ${settings.model.keySecret}.`,
     );
-    if (!inVault(settings.model.keySecret)) missing(settings.model.keySecret, "the model's key");
+    if (!inVault(settings.model.keySecret, 'model-key')) {
+      missing(settings.model.keySecret, "the model's key", 'model-key');
+    }
   }
   const count = Object.keys(settings.repos).length;
   lines.push(
@@ -137,8 +162,9 @@ function describeServerDraft(
         : `the token for cloning is the secret ${settings.gitSecret}.`
     }`,
   );
-  if (settings.gitSecret !== null && !inVault(settings.gitSecret))
-    missing(settings.gitSecret, 'the token for cloning');
+  if (settings.gitSecret !== null && !inVault(settings.gitSecret, 'git-token')) {
+    missing(settings.gitSecret, 'the token for cloning', 'git-token');
+  }
   return { lines, problems };
 }
 
@@ -175,7 +201,7 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
     return { configured: false, lines, problems };
   }
   let effectiveRead: Effective | null = null;
-  let secretNames: string[] | null = null;
+  let secretNames: { name: string; purpose: string }[] | null = null;
   const { path, keyEnv } = config.store;
   lines.push(`The store is ${path} (store.path).`);
 
@@ -235,12 +261,12 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
         });
       }
       const secrets = store.vault.list();
-      secretNames = secrets.map((secret) => secret.name);
+      secretNames = secrets.map((secret) => ({ name: secret.name, purpose: secret.purpose }));
       lines.push(
         secrets.length === 0
           ? 'No secrets are in the vault.'
           : `${plural(secrets.length, 'secret is', 'secrets are')} in the vault: ${secrets
-              .map((secret) => oneLine(secret.name))
+              .map((secret) => `${oneLine(secret.name)} (${secret.purpose})`)
               .join(', ')}. Values are never shown.`,
       );
     } catch (error) {

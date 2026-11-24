@@ -5,6 +5,7 @@ import { settingSchemas } from '@rangefinder-dev/compose';
 import { newKey, openStore, readKey } from '@rangefinder-dev/store';
 import { expect, test } from 'vitest';
 import { parse as parseYaml } from 'yaml';
+import { looksInternal } from './check-settings.js';
 import { type Io, run } from './main.js';
 
 const MARKER = 'MARKER-s3cret-7f3a9c';
@@ -324,7 +325,8 @@ test('check says how drafting on the server stands, and never a secret', async (
   const dir = mkdtempSync(join(tmpdir(), 'rf-cli-sd-'));
   const s = setup(serverDraft(dir));
   const store = s.open();
-  store.vault.set('MODEL_KEY', MARKER, ada);
+  store.vault.set('MODEL_KEY', MARKER, ada, 'model-key');
+  store.vault.set('GIT_TOKEN', MARKER, ada, 'other');
   store.settings.set(
     'plan.serverDraft.model',
     {
@@ -345,7 +347,14 @@ test('check says how drafting on the server stands, and never a secret', async (
   expect(all).toContain('acme/*');
   expect(all).toContain('lets any signed-in person have the server clone any repo of that owner');
   expect(all).toContain('The model is drafter-1 (anthropic); its key is the secret MODEL_KEY.');
-  expect(all).toContain('The secret GIT_TOKEN, named as the token for cloning, is not in the vault.');
+  // It is there, but kept for something else: that is as good as not there.
+  expect(all).toContain(
+    'The secret GIT_TOKEN, named as the token for cloning, is not in the vault as one kept for that (purpose git-token).',
+  );
+  expect(all).toContain('MODEL_KEY (model-key)');
+  expect(all).toContain('At most 20 plans a day are drafted for one person and 100 for everyone');
+  expect(all).toContain('Hosts in the two allow-lists are trusted as written');
+  expect(all).not.toContain('looks like a name inside a private network');
   expect(all).toContain('is done on the server (plan.serverDraft)');
   expect(all).not.toContain(MARKER);
 });
@@ -365,4 +374,48 @@ test('check says nothing of drafting on the server where it is not set up', asyn
   const t = io(s.env);
   await run(['check'], t.value);
   expect(t.all()).not.toContain('plan.serverDraft');
+});
+
+test('check warns about allowed hosts that look like names inside a private network', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-cli-sd-'));
+  const s = setup(
+    serverDraft(dir, {
+      allowedModelHosts: ['llm.corp.internal', 'api.model.example'],
+      allowedGitHosts: ['git.local'],
+      allowedRepos: ['acme/*'],
+    }),
+  );
+  const t = io({ ...s.env, PATH: process.env.PATH });
+  await run(['check'], t.value);
+  expect(t.all()).toContain('Warning: llm.corp.internal looks like a name inside a private network.');
+  expect(t.all()).toContain('Warning: git.local looks like a name inside a private network.');
+  expect(t.all()).not.toContain('Warning: api.model.example');
+});
+
+test('the private-network test: single labels and the usual endings, and nothing else', () => {
+  for (const host of [
+    'gitlab',
+    'git.internal',
+    'llm.local',
+    'a.b.lan',
+    'x.corp',
+    'x.home.arpa',
+    'x.localhost',
+  ]) {
+    expect(looksInternal(host), host).toBe(true);
+  }
+  for (const host of ['github.com', 'api.anthropic.com', 'internal.example.com', 'local.dev.example.org']) {
+    expect(looksInternal(host), host).toBe(false);
+  }
+});
+
+test('plan draft under plan.serverDraft says that drafting is started from the page', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-cli-sd-'));
+  const s = setup(serverDraft(dir));
+  const t = io(s.env);
+  expect(await run(['plan', 'draft', 'CLAIM-1'], t.value)).toBe(1);
+  expect(t.all()).toContain('Plans are drafted on the server here (plan.serverDraft)');
+  expect(t.all()).toContain('press "Draft a plan"');
+  expect(t.all()).not.toContain('is not set up');
+  expect(t.out).toEqual([]);
 });

@@ -58,7 +58,8 @@ Commands:
   check                        Try each configured integration, reading only, and say what works
   context <slice>              Print what to give your agent to get a plan for the slice
   plan draft <slice>           Have the configured agent read the checked-out repos and print a plan.
-                               Needs plan.draft in the config. Keeps, checks and approves nothing
+                               Needs plan.draft in the config (with plan.serverDraft, drafting is
+                               started from the slice's page). Keeps, checks and approves nothing
   plan check <slice> --file F  Check a plan against the slice. Advises; changes nothing
   plan tasks <slice> --file F  Show the tasks a plan would create; --apply creates them and records your approval
   review <owner/name#N>        Review a pull request. Advises; --publish leaves comments, nothing more
