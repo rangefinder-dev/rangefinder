@@ -439,7 +439,14 @@ test('an admin sets, replaces, lists and deletes a secret; the value is never se
   const set = await h.as(ADA).send('PUT', '/api/secrets/MODEL_API_KEY', { value: MARKER });
   expect(set.status).toBe(200);
   expect(set.body).toEqual({
-    secrets: [{ name: 'MODEL_API_KEY', by: { name: `Name of ${ADA}`, email: ADA }, at: expect.any(String) }],
+    secrets: [
+      {
+        name: 'MODEL_API_KEY',
+        purpose: 'other',
+        by: { name: `Name of ${ADA}`, email: ADA },
+        at: expect.any(String),
+      },
+    ],
   });
   expect((await h.as(ADA).send('PUT', '/api/secrets/MODEL_API_KEY', { value: `${MARKER}-2` })).status).toBe(
     200,

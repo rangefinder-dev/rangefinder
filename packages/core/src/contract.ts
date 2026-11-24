@@ -538,6 +538,8 @@ export const PlanDraftAvailabilitySchema = z.object({
       modelHost: z.string().nullable(),
       /** True when no task names a repo yet, so the repos an admin listed by hand would be read. */
       listedOnly: z.boolean(),
+      /** How many more plans the person asking may have drafted today. Null when it is not known. */
+      leftToday: z.number().int().nonnegative().nullable().default(null),
       repos: z.array(
         z.object({
           name: z.string(),

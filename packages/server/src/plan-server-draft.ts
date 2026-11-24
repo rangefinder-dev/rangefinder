@@ -38,7 +38,7 @@ import {
 } from '@rangefinder-dev/core';
 import { buildContextPack, fence, newMarker, readGuidance } from '@rangefinder-dev/plan';
 import { agentFailureOf, agentFailurePhrase, PortUnavailableError } from '@rangefinder-dev/ports';
-import { isSecretName } from '@rangefinder-dev/store';
+import { isSecretName, type SecretPurpose, type UsageRequest } from '@rangefinder-dev/store';
 import { recordGate } from './gate-log.js';
 import { DraftGate, draftText, withdrawn } from './plan-draft.js';
 import { type PageDrafting, PlanRequestError } from './plan-page.js';
@@ -153,28 +153,70 @@ export class ServerDrafting implements PageDrafting {
   }
 
   /**
-   * A secret from the vault, by name. Only the vault: a name is chosen in the app, and one that
-   * fell through to the environment could name any secret the deployment holds (the store's own
-   * key, the tracker's token) and have it sent to a model API or a git host.
+   * A secret from the vault, by name, provided it is kept for this purpose. Only the vault: a name
+   * is chosen in the app, and one that fell through to the environment could name any secret the
+   * deployment holds. And only for the purpose: a secret set for something else (the tracker's
+   * token, kept as "other") is not a model's key however it is named, and is never sent as one.
    */
-  #secret(name: string): string | null {
+  #secret(name: string, purpose: SecretPurpose): string | null {
     const store = this.#live.store;
     if (!store?.hasKey || !isSecretName(name)) return null;
     try {
-      return store.vault.reveal(name);
+      return store.vault.reveal(name, purpose);
     } catch {
-      this.#logError(`The secret ${name} could not be read from the vault.`);
+      this.#logError(`The secret ${name} could not be read from the vault as a secret kept for ${purpose}.`);
       return null;
     }
   }
 
-  #hasSecret(name: string): boolean {
+  /** Whether the vault lists a secret of that name kept for that purpose. Reveals nothing. */
+  #hasSecret(name: string, purpose: SecretPurpose): boolean {
     const store = this.#live.store;
     if (!store || !isSecretName(name)) return false;
     try {
-      return store.vault.list().some((secret) => secret.name === name);
+      return store.vault.list().some((secret) => secret.name === name && secret.purpose === purpose);
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * What is counted for a person today. The person is the identity's id exactly as it was given:
+   * with a sign-in proxy that is the assertion's `sub`, which the identity provider promises is
+   * one person and never reused. It is not lower-cased, trimmed or matched to an email address:
+   * two ids that differ at all are two people, as the provider says, and each has a count of their
+   * own. (An identity provider that hands one person several subjects hands them several counts;
+   * the limit for everyone together still holds.)
+   */
+  #use(actor: Pick<User, 'id'>): UsageRequest {
+    const { limits } = this.#file();
+    return {
+      what: 'server-draft',
+      day: new Date(this.#now()).toISOString().slice(0, 10),
+      who: actor.id,
+      perPerson: limits.perPersonPerDay,
+      perDay: limits.perDay,
+    };
+  }
+
+  /** Why no more may be drafted today, in fixed words that say when the count starts again. */
+  #atLimit(which: 'person' | 'all'): string {
+    const { limits } = this.#file();
+    return which === 'person'
+      ? `You have had ${limits.perPersonPerDay} plans drafted today, which is as many as one person may here in a day (plan.serverDraft.limits.perPersonPerDay). The count starts again at 00:00 UTC.`
+      : `${limits.perDay} plans have been drafted here today, which is as many as may be in a day (plan.serverDraft.limits.perDay). The count starts again at 00:00 UTC.`;
+  }
+
+  /** How many more this person may have drafted today, or null when the counts cannot be read. */
+  #leftToday(actor: Pick<User, 'id'> | null): number | null {
+    const store = this.#live.store;
+    if (!store || actor === null) return null;
+    try {
+      const use = this.#use(actor);
+      const { person, all } = store.usage.count(use);
+      return Math.max(0, Math.min(use.perPerson - person, use.perDay - all));
+    } catch {
+      return null;
     }
   }
 
@@ -197,7 +239,12 @@ export class ServerDrafting implements PageDrafting {
   }
 
   /** Everything a draft needs, or the one reason it cannot be made. Runs nothing and reveals no secret. */
-  async #ready(deps: Deps, slice: Pick<Slice, 'key'>, admin: boolean): Promise<Ready | NotReady> {
+  async #ready(
+    deps: Deps,
+    slice: Pick<Slice, 'key'>,
+    admin: boolean,
+    actor: Pick<User, 'id'> | null,
+  ): Promise<Ready | NotReady> {
     const no = (code: Code, reason: string): NotReady => ({ ok: false, code, reason });
     const who = admin ? 'Set it on the Settings page.' : 'Ask an admin to set it on the Settings page.';
     const file = this.#file();
@@ -217,17 +264,28 @@ export class ServerDrafting implements PageDrafting {
         "The model's address is not at a host the config file allows (plan.serverDraft.allowedModelHosts).",
       );
     }
-    if (!this.#hasSecret(model.keySecret)) {
+    if (!this.#hasSecret(model.keySecret, 'model-key')) {
       return no(
         'server_draft_secret_missing',
-        `The secret ${model.keySecret}, which should hold the model's key, is not in the vault. ${who}`,
+        `The secret ${model.keySecret} is not in the vault as a model's key (a secret set with the purpose "model-key"), so nothing was sent. ${who}`,
       );
     }
-    if (settings.gitSecret !== null && !this.#hasSecret(settings.gitSecret)) {
+    if (settings.gitSecret !== null && !this.#hasSecret(settings.gitSecret, 'git-token')) {
       return no(
         'server_draft_secret_missing',
-        `The secret ${settings.gitSecret}, which should hold the token for cloning, is not in the vault. ${who}`,
+        `The secret ${settings.gitSecret} is not in the vault as a token for cloning (a secret set with the purpose "git-token"), so nothing was cloned. ${who}`,
       );
+    }
+    // Before anything is cloned: a person at their limit costs the server nothing more today.
+    if (actor !== null && this.#live.store) {
+      try {
+        const use = this.#use(actor);
+        const { person, all } = this.#live.store.usage.count(use);
+        if (person >= use.perPerson) return no('server_draft_daily_limit', this.#atLimit('person'));
+        if (all >= use.perDay) return no('server_draft_daily_limit', this.#atLimit('all'));
+      } catch {
+        // The counts are asked for again, and must answer, before a model is asked anything.
+      }
     }
     const { tasks } = await deps.tracker.listTasks(slice.key);
     const named = [...new Set(tasks.flatMap((task) => (task.repo ? [task.repo] : [])))].sort();
@@ -286,11 +344,11 @@ export class ServerDrafting implements PageDrafting {
       allCheckouts: false,
       reason,
       readOnlyBy: null,
-      server: { modelHost: null, listedOnly: false, repos: [] },
+      server: { modelHost: null, listedOnly: false, leftToday: this.#leftToday(user), repos: [] },
     });
     let state: Ready | NotReady;
     try {
-      state = await this.#ready(deps, slice, user !== null && isAdmin(this.#live.file, user));
+      state = await this.#ready(deps, slice, user !== null && isAdmin(this.#live.file, user), user);
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
       return none(
@@ -315,7 +373,12 @@ export class ServerDrafting implements PageDrafting {
       allCheckouts: false,
       reason: null,
       readOnlyBy: null,
-      server: { modelHost: state.modelHost, listedOnly: state.listedOnly, repos },
+      server: {
+        modelHost: state.modelHost,
+        listedOnly: state.listedOnly,
+        leftToday: this.#leftToday(user),
+        repos,
+      },
     };
   }
 
@@ -373,16 +436,22 @@ export class ServerDrafting implements PageDrafting {
   ): Promise<PlanDraftResponse> {
     const slice = await deps.tracker.getSlice(sliceKey);
     if (!slice) throw new PlanRequestError('slice_not_found', 404);
-    const state = await this.#ready(deps, slice, isAdmin(this.#live.file, actor));
-    if (!state.ok) throw new PlanRequestError(state.code, 409, state.reason);
+    const state = await this.#ready(deps, slice, isAdmin(this.#live.file, actor), actor);
+    if (!state.ok) {
+      throw new PlanRequestError(
+        state.code,
+        state.code === 'server_draft_daily_limit' ? 429 : 409,
+        state.reason,
+      );
+    }
     // Revealed only now, for the draft that is about to use them, and kept in no field.
-    const apiKey = this.#secret(state.model.keySecret);
-    const token = state.gitSecret === null ? undefined : (this.#secret(state.gitSecret) ?? null);
+    const apiKey = this.#secret(state.model.keySecret, 'model-key');
+    const token = state.gitSecret === null ? undefined : (this.#secret(state.gitSecret, 'git-token') ?? null);
     if (apiKey === null || token === null) {
       throw new PlanRequestError(
         'server_draft_secret_missing',
         409,
-        'A secret this needs could not be read from the vault.',
+        'A secret this needs is not in the vault for the purpose it is named for, so nothing was sent.',
       );
     }
     if (signal?.aborted) throw withdrawn();
@@ -434,6 +503,39 @@ export class ServerDrafting implements PageDrafting {
         ...(this.#options.readLimits ? { limits: this.#options.readLimits } : {}),
       });
       if (signal?.aborted) throw withdrawn();
+      // Counted now, in the store, in one step with the check: the clones are had and the model
+      // is about to be asked. A draft that fails before this point has cost nothing and counts
+      // for nothing.
+      const use = this.#use(actor);
+      const store = this.#live.store;
+      let taken: ReturnType<NonNullable<typeof store>['usage']['take']>;
+      try {
+        if (!store) throw new Error('no store');
+        taken = store.usage.take(use);
+      } catch {
+        // Not counted is not drafted: a limit that cannot be kept is not waved through.
+        throw new PlanRequestError(
+          'server_draft_limits_reached',
+          502,
+          "Today's drafts could not be counted just now, so no draft was started. Try again in a moment.",
+        );
+      }
+      if (!taken.ok) throw new PlanRequestError('server_draft_daily_limit', 429, this.#atLimit(taken.limit));
+      // Whether a request has gone to the model: one that never did is taken off the count again.
+      let asked = false;
+      const reach = this.#options.fetch ?? fetch;
+      const counted = ((...args: Parameters<typeof fetch>) => {
+        asked = true;
+        return reach(...args);
+      }) as typeof fetch;
+      const uncount = () => {
+        if (asked) return;
+        try {
+          store?.usage.giveBack(use);
+        } catch {
+          // The count stays one too high: the safe way to be wrong.
+        }
+      };
       try {
         const result = await exploreWithTools({
           provider: state.model.provider,
@@ -455,10 +557,11 @@ export class ServerDrafting implements PageDrafting {
           fence: (label, text) => fence(label, text, marker),
           limits: { ...this.#options.loopLimits, timeoutMs: Math.max(1, deadline - this.#now()) },
           signal,
-          ...(this.#options.fetch ? { fetch: this.#options.fetch } : {}),
+          fetch: counted,
         });
         answer = result.text;
       } catch (error) {
+        uncount();
         if (!(error instanceof PortUnavailableError) || error.port !== 'agent') throw error;
         const code = agentFailureOf(error)?.code;
         if (signal?.aborted || code === 'cancelled') throw withdrawn();
@@ -521,9 +624,9 @@ export class ServerDrafting implements PageDrafting {
       if (!modelBaseUrl(model.baseUrl, file.allowedModelHosts, model.provider).ok) {
         return { ok: false, message: 'The address is not at a host the config file allows.' };
       }
-      const apiKey = this.#secret(model.keySecret);
+      const apiKey = this.#secret(model.keySecret, 'model-key');
       if (apiKey === null)
-        return { ok: false, message: `The secret ${model.keySecret} is not in the vault.` };
+        return { ok: false, message: `The secret ${model.keySecret} is not in the vault as a model's key.` };
       try {
         await pingModel({
           provider: model.provider,
@@ -551,13 +654,13 @@ export class ServerDrafting implements PageDrafting {
       if (!settings) return { repos };
       let token: string | undefined;
       if (settings.gitSecret !== null) {
-        const held = this.#secret(settings.gitSecret);
+        const held = this.#secret(settings.gitSecret, 'git-token');
         if (held === null) {
           return {
             repos: Object.keys(settings.repos).map((name) => ({
               name,
               ok: false,
-              message: `The secret ${settings.gitSecret} is not in the vault.`,
+              message: `The secret ${settings.gitSecret} is not in the vault as a token for cloning.`,
             })),
           };
         }

@@ -71,7 +71,8 @@ type Code =
   | 'server_draft_clone_failed'
   | 'server_draft_repo_too_big'
   | 'server_draft_model_failed'
-  | 'server_draft_limits_reached';
+  | 'server_draft_limits_reached'
+  | 'server_draft_daily_limit';
 
 /** Why a request about a plan could not be carried out. `code` is what the API answers with. */
 export class PlanRequestError extends Error {

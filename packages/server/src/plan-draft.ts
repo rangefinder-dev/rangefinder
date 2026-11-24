@@ -293,7 +293,13 @@ export async function readContextPack(deps: Deps, sliceKey: string): Promise<Pla
   const draft = deps.config.plan.draft;
   const notices: string[] = [];
   let checkouts: Checkout[] = [];
-  if (draft === undefined) {
+  if (deps.config.plan.serverDraft !== undefined) {
+    // Plans are drafted on the server here. Its clones are for that and are not read for a pack
+    // handed out by hand, so the pack says what it lacks and where the fuller way is.
+    notices.push(
+      'Plans are drafted on the server here ("Draft a plan" on this page), which reads its own copies of the repos. This pack is for planning by hand and holds no guidance files from the repos: give your own agent the repos as well.',
+    );
+  } else if (draft === undefined) {
     notices.push(
       'No checkouts are configured here (plan.draft.checkouts), so no guidance files from the repos are included.',
     );

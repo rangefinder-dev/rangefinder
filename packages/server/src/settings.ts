@@ -4,6 +4,7 @@ import {
   type AuditEntry,
   DEFAULT_AUDIT_LISTED,
   MAX_AUDIT_LISTED,
+  SECRET_PURPOSES,
   type SecretSummary,
   type SettingIssue,
   SettingRejectedError,
@@ -72,7 +73,11 @@ export class SettingsRequestError extends Error {
 
 /** Exactly the one value. Anything else in the body is refused, so nothing can ride along with it. */
 const SettingBodySchema = z.strictObject({ value: z.json() });
-const SecretBodySchema = z.strictObject({ value: z.string() });
+/** What the secret is for, from the fixed list. Left out, it is "other", which no setting takes. */
+const SecretBodySchema = z.strictObject({
+  value: z.string(),
+  purpose: z.enum(SECRET_PURPOSES).default('other'),
+});
 
 /**
  * Names that mean something to JavaScript itself. No setting has a part called any of these, so a
@@ -147,6 +152,26 @@ export function putSetting(live: Live, user: User, key: string, body: unknown): 
     const against = fits.success ? setting.check(live.file, fits.data) : [];
     if (against.length > 0) throw new SettingsRequestError(400, 'invalid_setting', against);
   }
+  // A secret a setting names must be in the vault, and kept for exactly the purpose the setting
+  // takes: the tracker's token cannot be named as a model's key. Asked again each time it is used.
+  if (setting.secrets) {
+    const fits = setting.schema.safeParse(sent.data.value);
+    const named = fits.success ? setting.secrets(fits.data) : [];
+    const held = named.length === 0 ? [] : guarded(() => store.vault.list());
+    const wrong = named.flatMap((one) => {
+      const found = held.find((secret) => secret.name === one.name);
+      if (found?.purpose === one.purpose) return [];
+      return [
+        {
+          path: one.path,
+          message: found
+            ? `names a secret that is kept for another purpose. Only a secret set with the purpose "${one.purpose}" can be used here: set it again with that purpose`
+            : `names a secret that is not in the vault. Add it under Secrets first, with the purpose "${one.purpose}"`,
+        },
+      ];
+    });
+    if (wrong.length > 0) throw new SettingsRequestError(400, 'invalid_setting', wrong);
+  }
   guarded(() => {
     try {
       store.settings.set(setting.key, sent.data.value, actor(user));
@@ -194,11 +219,12 @@ export function putSecret(live: Live, user: User, name: string, body: unknown): 
   if (!sent?.success) throw new SettingsRequestError(400, 'bad_request');
   guarded(() => {
     try {
-      store.vault.set(name, sent.data.value, actor(user));
+      store.vault.set(name, sent.data.value, actor(user), sent.data.purpose);
     } catch (error) {
       if (!(error instanceof VaultError)) throw error;
       if (error.code === 'bad_name') throw new SettingsRequestError(400, 'bad_secret_name');
       if (error.code === 'bad_value') throw new SettingsRequestError(400, 'bad_secret_value');
+      if (error.code === 'bad_purpose') throw new SettingsRequestError(400, 'bad_request');
       if (error.code === 'too_many') throw new SettingsRequestError(409, 'too_many_secrets');
       throw new SettingsRequestError(503, 'store_unavailable');
     }

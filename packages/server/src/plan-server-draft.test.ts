@@ -205,8 +205,8 @@ function setup(options: Setup = {}) {
     return { status: res.status, body: JSON.parse(raw) as any };
   };
   if (options.seed !== false && options.serverDraft !== null) {
-    store.vault.set('MODEL_KEY', KEY, ada);
-    store.vault.set('GIT_TOKEN', TOKEN, ada);
+    store.vault.set('MODEL_KEY', KEY, ada, 'model-key');
+    store.vault.set('GIT_TOKEN', TOKEN, ada, 'git-token');
     store.settings.set('plan.serverDraft.model', MODEL, ada);
     store.settings.set('plan.serverDraft.gitSecret', 'GIT_TOKEN', ada);
   }
@@ -484,6 +484,12 @@ test('an admin can set them, but only within what the config file allows', async
   const h = setup({ seed: false });
   const put = (key: string, value: unknown) =>
     h.send(ADA, 'PUT', `/api/settings/plan.serverDraft.${key}`, { value });
+  expect(
+    (await h.send(ADA, 'PUT', '/api/secrets/MODEL_KEY', { value: KEY, purpose: 'model-key' })).status,
+  ).toBe(200);
+  expect(
+    (await h.send(ADA, 'PUT', '/api/secrets/GIT_TOKEN', { value: TOKEN, purpose: 'git-token' })).status,
+  ).toBe(200);
   expect((await put('model', MODEL)).status).toBe(200);
   for (const baseUrl of [
     'https://evil.example',
@@ -591,7 +597,7 @@ test('each thing that is missing has its own code and a sentence, and nothing is
   const noKey = await none.draft(BOB);
   expect(noKey.body.error).toBe('server_draft_secret_missing');
   expect(noKey.body.reason).toContain('MODEL_KEY');
-  none.store.vault.set('MODEL_KEY', KEY, ada);
+  none.store.vault.set('MODEL_KEY', KEY, ada, 'model-key');
   none.store.settings.set('plan.serverDraft.gitSecret', 'GIT_TOKEN', ada);
   expect((await none.draft(BOB)).body.error).toBe('server_draft_secret_missing');
   expect(none.sent).toHaveLength(0);
@@ -825,4 +831,210 @@ test('with plan.serverDraft absent nothing is different: no drafting, no test ro
   const page = PlanPageResponseSchema.parse((await h.get(BOB, '/api/slices/CLAIM-1/plan')).body).draft;
   expect(page.server).toBeNull();
   expect(existsSync(h.clones)).toBe(false);
+});
+
+// --- a secret is only used for what it was set for ---
+
+const JIRA = 'MARKER-jira-token-not-a-model-key';
+
+test('a secret kept for something else cannot be saved as the model key or the git token', async () => {
+  const h = setup({ seed: false });
+  await h.send(ADA, 'PUT', '/api/secrets/JIRA_TOKEN', { value: JIRA, purpose: 'other' });
+  await h.send(ADA, 'PUT', '/api/secrets/PLAIN', { value: JIRA });
+  await h.send(ADA, 'PUT', '/api/secrets/GIT_TOKEN', { value: TOKEN, purpose: 'git-token' });
+  for (const keySecret of ['JIRA_TOKEN', 'PLAIN', 'GIT_TOKEN', 'NOT_THERE']) {
+    const refused = await h.send(ADA, 'PUT', '/api/settings/plan.serverDraft.model', {
+      value: { ...MODEL, keySecret },
+    });
+    expect(refused.status, keySecret).toBe(400);
+    expect(refused.body.error).toBe('invalid_setting');
+    expect(refused.body.issues[0].path).toBe('keySecret');
+    expect(refused.body.issues[0].message).toContain('"model-key"');
+  }
+  const git = await h.send(ADA, 'PUT', '/api/settings/plan.serverDraft.gitSecret', { value: 'JIRA_TOKEN' });
+  expect(git.status).toBe(400);
+  expect(git.body.issues[0].message).toContain('"git-token"');
+  expect(
+    (await h.send(ADA, 'PUT', '/api/settings/plan.serverDraft.gitSecret', { value: 'GIT_TOKEN' })).status,
+  ).toBe(200);
+  expect((await h.send(ADA, 'PUT', '/api/secrets/X', { value: 'v', purpose: 'root' })).status).toBe(400);
+  expect(h.store.settings.all().overrides.map((o) => o.key)).toEqual(['plan.serverDraft.gitSecret']);
+  // The list says what each is for, and never its value.
+  const listed = await h.get(ADA, '/api/secrets');
+  expect(listed.body.secrets.map((s: { name: string; purpose: string }) => [s.name, s.purpose])).toEqual([
+    ['GIT_TOKEN', 'git-token'],
+    ['JIRA_TOKEN', 'other'],
+    ['PLAIN', 'other'],
+  ]);
+  const history = await h.get(ADA, '/api/audit');
+  expect(history.body.entries.find((e: { target: string }) => e.target === 'JIRA_TOKEN').purpose).toBe(
+    'other',
+  );
+  expect(h.everything()).not.toContain(JIRA);
+});
+
+test('named as the model key by a row put in the store by hand, another secret is never sent', async () => {
+  const h = setup();
+  h.store.vault.set('JIRA_TOKEN', JIRA, ada, 'other');
+  // Past the Settings page altogether: the store checks the shape of a setting and nothing more.
+  h.store.settings.set('plan.serverDraft.model', { ...MODEL, keySecret: 'JIRA_TOKEN' }, ada);
+  const { status, body } = await h.draft(BOB);
+  expect(status).toBe(409);
+  expect(body.error).toBe('server_draft_secret_missing');
+  expect(body.reason).toContain("is not in the vault as a model's key");
+  expect(body.reason).toContain('nothing was sent');
+  expect(h.sent).toHaveLength(0);
+  expect(cloneCount(h.clones)).toBe(0);
+  const test = await h.send(ADA, 'POST', '/api/plan/server-draft/test-model', {});
+  expect(test.body).toEqual({
+    ok: false,
+    message: "The secret JIRA_TOKEN is not in the vault as a model's key.",
+  });
+  expect(h.sent).toHaveLength(0);
+  // The same for the token repos are cloned with.
+  h.store.settings.set('plan.serverDraft.model', MODEL, ada);
+  h.store.settings.set('plan.serverDraft.gitSecret', 'JIRA_TOKEN', ada);
+  expect((await h.draft(BOB)).body.error).toBe('server_draft_secret_missing');
+  expect(cloneCount(h.clones)).toBe(0);
+  expect(h.everything()).not.toContain(JIRA);
+});
+
+test('a name that is given another purpose after it was chosen fails at use', async () => {
+  const h = setup();
+  expect((await h.draft(BOB)).status).toBe(200);
+  const before = h.sent.length;
+  // Set again, with another value and another purpose: the setting still names it.
+  h.store.vault.set('MODEL_KEY', JIRA, ada, 'other');
+  const { body } = await h.draft(BOB);
+  expect(body.error).toBe('server_draft_secret_missing');
+  expect(h.sent).toHaveLength(before);
+  expect(h.sent.map((one) => JSON.stringify(one.headers)).join('')).not.toContain(JIRA);
+});
+
+// --- how many in a day ---
+
+test('a person may have so many plans drafted in a day; the page counts down and the refusal says when it starts again', async () => {
+  const h = setup({ serverDraft: { limits: { perPersonPerDay: 2, perDay: 3 } } });
+  const left = async (who: string) =>
+    PlanPageResponseSchema.parse((await h.get(who, '/api/slices/CLAIM-1/plan')).body).draft.server?.leftToday;
+  expect(await left(BOB)).toBe(2);
+  expect((await h.draft(BOB)).status).toBe(200);
+  expect(await left(BOB)).toBe(1);
+  expect((await h.draft(BOB)).status).toBe(200);
+  expect(await left(BOB)).toBe(0);
+  const asked = h.sent.length;
+  const refused = await h.draft(BOB);
+  expect(refused.status).toBe(429);
+  expect(refused.body.error).toBe('server_draft_daily_limit');
+  expect(refused.body.reason).toBe(
+    'You have had 2 plans drafted today, which is as many as one person may here in a day (plan.serverDraft.limits.perPersonPerDay). The count starts again at 00:00 UTC.',
+  );
+  expect(h.sent).toHaveLength(asked);
+  const page = PlanPageResponseSchema.parse((await h.get(BOB, '/api/slices/CLAIM-1/plan')).body).draft;
+  expect(page.available).toBe(false);
+  expect(page.reason).toContain('00:00 UTC');
+  // Another person has their own count, until everyone together reaches theirs.
+  expect(await left('carol@example.com')).toBe(1);
+  expect((await h.draft('carol@example.com')).status).toBe(200);
+  const all = await h.draft('dave@example.com');
+  expect(all.status).toBe(429);
+  expect(all.body.reason).toContain('3 plans have been drafted here today');
+  expect(all.body.reason).toContain('00:00 UTC');
+  // The id is taken exactly as given: another spelling is another person, and still stopped by the total.
+  expect((await h.draft(BOB.toUpperCase())).body.error).toBe('server_draft_daily_limit');
+});
+
+test('a draft that fails before the model is asked does not count; one that fails at the model does', async () => {
+  const h = setup({
+    serverDraft: { limits: { perPersonPerDay: 2, perDay: 100 } },
+    model: [() => json({ error: { type: 'overloaded_error', message: 'busy' } }, 529)],
+  });
+  const count = () =>
+    h.store.usage.count({ what: 'server-draft', day: new Date().toISOString().slice(0, 10), who: BOB });
+  // A clone that cannot be had: no model request, nothing counted.
+  h.store.settings.set(
+    'plan.serverDraft.repos',
+    { 'insurer/ios-app': { url: 'https://git.example.com/insurer/no-such-repo' } },
+    ada,
+  );
+  expect((await h.draft(BOB)).body.error).toBe('server_draft_clone_failed');
+  expect(count().person).toBe(0);
+  // Not ready at all: nothing counted.
+  h.store.settings.remove('plan.serverDraft.repos', ada);
+  expect((await h.draft(BOB, 'CLAIM-2')).body.error).toBe('server_draft_no_repos');
+  expect(count().person).toBe(0);
+  // The model was asked and failed: that was spent, and counts.
+  expect((await h.draft(BOB)).body.error).toBe('server_draft_model_failed');
+  expect(count().person).toBe(1);
+  expect(h.sent).toHaveLength(1);
+});
+
+test('a draft withdrawn before any request to the model is taken off the count again', async () => {
+  const h = setup({ serverDraft: { limits: { perPersonPerDay: 1, perDay: 100 } } });
+  const drafting = ServerDrafting.of(
+    h.live,
+    {
+      ...h.serverDraft,
+      // The request never leaves: the network refuses before anything is sent.
+      fetch: (() => Promise.reject(new TypeError('fetch failed'))) as typeof fetch,
+    },
+    h.logError,
+  );
+  if (!drafting) throw new Error('expected drafting');
+  const bob: User = { id: BOB, name: 'Bob', email: BOB };
+  const gone = new AbortController();
+  gone.abort();
+  await drafting.draft(h.live.deps(), 'CLAIM-1', bob, { signal: gone.signal }).catch(() => undefined);
+  expect(
+    h.store.usage.count({ what: 'server-draft', day: new Date().toISOString().slice(0, 10), who: BOB })
+      .person,
+  ).toBe(0);
+});
+
+// --- what a running draft reads does not change under it ---
+
+test('a draft in flight reads the same files to the end, whatever an admin’s test of the repos fetches meanwhile', async () => {
+  let release: (response: Response) => void = () => undefined;
+  const held = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const read = () =>
+    use({ name: 'read_file', input: { repo: 'insurer/claims-service', path: 'src/claims.ts' } });
+  const h = setup({ model: [() => read(), () => held, () => done()] });
+  h.store.settings.set(
+    'plan.serverDraft.repos',
+    { 'insurer/claims-service': { url: 'https://git.example.com/insurer/claims-service' } },
+    ada,
+  );
+  const running = h.draft(BOB);
+  await expect.poll(() => h.sent.length, { timeout: 15_000 }).toBe(2);
+  const first = h.sent[1]?.text ?? '';
+  expect(first).toContain('export function submitClaim() {}');
+  // The repo changes, and an admin's test fetches the change onto the server.
+  const work = join(h.root, 'work', 'insurer', 'claims-service');
+  writeFileSync(join(work, 'src', 'claims.ts'), 'export function CHANGED() {}\n');
+  git(work, 'commit', '--quiet', '-am', 'changed');
+  git(work, 'push', '--quiet', join(h.root, 'remote', 'insurer', 'claims-service.git'), 'main');
+  const tested = await h.send(ADA, 'POST', '/api/plan/server-draft/test-repos', {});
+  expect(tested.body.repos).toEqual([{ name: 'insurer/claims-service', ok: true, message: 'Fetched.' }]);
+  // The draft reads the file again: the same bytes as before.
+  release(read());
+  expect((await running).status).toBe(200);
+  const third = h.sent[2]?.text ?? '';
+  expect(third.split('export function submitClaim() {}').length).toBe(3);
+  expect(third).not.toContain('CHANGED');
+  // And the next draft reads the new files.
+  const next = setup({ root: h.root, model: [() => read(), () => done()] });
+  void next;
+}, 30_000);
+
+// --- the context pack ---
+
+test('the context pack under plan.serverDraft says how plans are drafted here, not that checkouts are missing', async () => {
+  const h = setup();
+  const { status, body } = await h.get(BOB, '/api/slices/CLAIM-1/context');
+  expect(status).toBe(200);
+  expect(body.notices.join(' ')).toContain('Plans are drafted on the server here');
+  expect(body.notices.join(' ')).not.toContain('plan.draft');
+  expect(body.text).toContain('# Plan a slice');
 });
