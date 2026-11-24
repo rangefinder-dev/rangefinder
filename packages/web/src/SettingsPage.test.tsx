@@ -799,3 +799,239 @@ describe('after review', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 });
+
+describe('the settings of drafting on the server', () => {
+  const MODEL = {
+    provider: 'anthropic',
+    baseUrl: 'https://api.model.example',
+    model: 'drafter-1',
+    keySecret: 'MODEL_KEY',
+  };
+  const bounds = {
+    allowedModelHosts: ['api.model.example'],
+    allowedGitHosts: ['git.example.com'],
+    allowedRepos: ['acme/*'],
+  };
+  const drafting = (
+    over: Record<string, unknown> = {},
+    values: { model?: unknown; repos?: unknown; gitSecret?: unknown } = {},
+  ) => ({
+    ...settings(),
+    serverDraft: bounds,
+    settings: [
+      setting({
+        key: 'plan.serverDraft.model',
+        label: 'Model that drafts plans',
+        description: 'Which model API drafts plans on the server.',
+        hint: { kind: 'model' },
+        value: values.model ?? null,
+        fileValue: null,
+      }),
+      setting({
+        key: 'plan.serverDraft.repos',
+        label: 'Repos listed by hand',
+        description: 'Repos to clone for a task repo name that is not owner/repo.',
+        hint: { kind: 'repos' },
+        value: values.repos ?? {},
+        fileValue: {},
+      }),
+      setting({
+        key: 'plan.serverDraft.gitSecret',
+        label: 'Secret that holds the token for cloning',
+        description: 'The name of the vault secret whose token repos are cloned with.',
+        hint: { kind: 'secret-name' },
+        value: values.gitSecret ?? null,
+        fileValue: null,
+      }),
+    ],
+    ...over,
+  });
+  const vault = {
+    secrets: [
+      { name: 'GIT_TOKEN', by: ada, at: '2026-11-24T09:00:00.000Z' },
+      { name: 'MODEL_KEY', by: ada, at: '2026-11-24T09:00:00.000Z' },
+    ],
+  };
+  const reads = (page: unknown) => ({
+    '/api/settings': page,
+    '/api/secrets': vault,
+    '/api/audit': { entries: [] },
+  });
+  const section = (name: string) => screen.findByRole('region', { name });
+
+  it('the model is a provider, an address, a model id and a secret chosen by name from the vault', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(reads(drafting()), () => jsonResponse(200, drafting({}, { model: MODEL })));
+    const model = within(await section('Model that drafts plans'));
+    expect(
+      model.getByText(/The config file allows a model API at: api\.model\.example\./),
+    ).toBeInTheDocument();
+    await user.selectOptions(model.getByRole('combobox', { name: 'Provider' }), 'openai-compatible');
+    await user.type(model.getByRole('textbox', { name: 'Base address' }), 'https://api.model.example/v1');
+    await user.type(model.getByRole('textbox', { name: 'Model' }), 'drafter-1');
+    const secret = model.getByRole('combobox', { name: 'Secret that holds the key' });
+    await waitFor(() =>
+      expect(within(secret).getByRole('option', { name: 'MODEL_KEY' })).toBeInTheDocument(),
+    );
+    // Names only: there is no box a key could be typed into.
+    expect(model.queryByLabelText(/key/i, { selector: 'input' })).not.toBeInTheDocument();
+    await user.selectOptions(secret, 'MODEL_KEY');
+    await user.click(model.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      method: 'PUT',
+      url: '/api/settings/plan.serverDraft.model',
+      body: {
+        value: {
+          provider: 'openai-compatible',
+          baseUrl: 'https://api.model.example/v1',
+          model: 'drafter-1',
+          keySecret: 'MODEL_KEY',
+        },
+      },
+    });
+  });
+
+  it('an empty box is said beside it and nothing is sent; a refusal from the server is put beside the address', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(reads(drafting({}, { model: MODEL })), () =>
+      jsonResponse(400, {
+        error: 'invalid_setting',
+        issues: [
+          {
+            path: 'baseUrl',
+            message: 'names a host that is not allowed here. The config file allows: api.model.example',
+          },
+        ],
+      }),
+    );
+    const model = within(await section('Model that drafts plans'));
+    const address = model.getByRole('textbox', { name: 'Base address' });
+    await user.clear(address);
+    await user.click(model.getByRole('button', { name: 'Save' }));
+    expect(model.getByText('Must not be empty.')).toBeInTheDocument();
+    expect(sent).toHaveLength(0);
+    await user.type(address, 'https://evil.example');
+    await user.click(model.getByRole('button', { name: 'Save' }));
+    expect(
+      await model.findByText(
+        'This names a host that is not allowed here. The config file allows: api.model.example.',
+      ),
+    ).toBeInTheDocument();
+    expect(address).toHaveAccessibleDescription(/names a host that is not allowed here/);
+  });
+
+  it('repos are rows of name, address and branch; a row can be added, and an emptied name takes a row out', async () => {
+    const user = userEvent.setup();
+    const before = { legacy: { url: 'https://git.example.com/acme/legacy', ref: 'main' } };
+    const { sent } = start(reads(drafting({}, { repos: before })), () => jsonResponse(200, drafting()));
+    const repos = within(await section('Repos listed by hand'));
+    expect(
+      repos.getByText(/The config file allows these repos to be cloned, from git\.example\.com: acme\/\*\./),
+    ).toBeInTheDocument();
+    const first = within(repos.getByRole('group', { name: 'Repo 1' }));
+    expect(first.getByRole('textbox', { name: 'Address' })).toHaveValue(
+      'https://git.example.com/acme/legacy',
+    );
+    expect(first.getByRole('textbox', { name: 'Branch or tag' })).toHaveValue('main');
+    await user.click(repos.getByRole('button', { name: 'Add a repo' }));
+    const second = within(repos.getByRole('group', { name: 'Repo 2' }));
+    await waitFor(() =>
+      expect(second.getByRole('textbox', { name: 'Name, as tasks name the repo' })).toHaveFocus(),
+    );
+    await user.type(second.getByRole('textbox', { name: 'Name, as tasks name the repo' }), 'web');
+    await user.click(repos.getByRole('button', { name: 'Save' }));
+    expect(
+      second.getByText('Must be the address of the repo, such as https://host/owner/repo.'),
+    ).toBeInTheDocument();
+    expect(sent).toHaveLength(0);
+    await user.type(second.getByRole('textbox', { name: 'Address' }), 'https://git.example.com/acme/web');
+    await user.clear(first.getByRole('textbox', { name: 'Name, as tasks name the repo' }));
+    await user.click(repos.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      method: 'PUT',
+      url: '/api/settings/plan.serverDraft.repos',
+      body: { value: { web: { url: 'https://git.example.com/acme/web' } } },
+    });
+  });
+
+  it('says plainly when the config file allows no repo to be cloned', async () => {
+    start(reads(drafting({ serverDraft: { ...bounds, allowedRepos: [] } })));
+    const repos = within(await section('Repos listed by hand'));
+    expect(repos.getByText(/No repo can be cloned here: the config file allows none/)).toBeInTheDocument();
+  });
+
+  it('the token for cloning is chosen by name, or none', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(reads(drafting({}, { gitSecret: 'OLD_TOKEN' })), () =>
+      jsonResponse(200, drafting()),
+    );
+    const git = within(await section('Secret that holds the token for cloning'));
+    const choice = git.getByRole('combobox', { name: 'Secret that holds the token for cloning' });
+    // A name in use that the vault no longer has is still shown, and said to be missing.
+    expect(within(choice).getByRole('option', { name: 'OLD_TOKEN (not in the vault)' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(choice).getByRole('option', { name: 'GIT_TOKEN' })).toBeInTheDocument(),
+    );
+    await user.selectOptions(choice, 'None: no token is sent');
+    await user.click(git.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toEqual({ value: null });
+  });
+
+  it('Test asks the server about what is saved, sends nothing typed, and shows the server’s words', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(reads(drafting({}, { model: MODEL })), (one) =>
+      one.url.endsWith('test-model')
+        ? jsonResponse(200, { ok: false, message: 'The model did not answer: the model API answered 401.' })
+        : jsonResponse(200, {
+            repos: [
+              { name: 'legacy', ok: true, message: 'Cloned.' },
+              { name: 'web', ok: false, message: 'Could not be cloned.' },
+            ],
+          }),
+    );
+    const model = within(await section('Model that drafts plans'));
+    await user.type(model.getByRole('textbox', { name: 'Model' }), '-typed-and-not-saved');
+    await user.click(model.getByRole('button', { name: 'Test the saved model' }));
+    expect(
+      await model.findByText('The model did not answer: the model API answered 401.'),
+    ).toBeInTheDocument();
+    expect(sent[0]).toMatchObject({
+      method: 'POST',
+      url: '/api/plan/server-draft/test-model',
+      body: {},
+      contentType: 'application/json',
+    });
+    for (const status of model.getAllByRole('status')) {
+      expect(within(status).queryByRole('button')).not.toBeInTheDocument();
+    }
+    const repos = within(await section('Repos listed by hand'));
+    await user.click(repos.getByRole('button', { name: 'Test the saved repos' }));
+    expect(await repos.findByText('legacy: Cloned.')).toBeInTheDocument();
+    expect(repos.getByText('web: Could not be cloned.')).toBeInTheDocument();
+  });
+
+  it('a person who is not an admin sees the values as text, and nothing to edit or test', async () => {
+    start(
+      reads(
+        drafting(
+          { admin: false },
+          { model: MODEL, repos: { legacy: { url: 'https://git.example.com/acme/legacy', ref: 'main' } } },
+        ),
+      ),
+    );
+    const model = within(await section('Model that drafts plans'));
+    expect(
+      model.getByText(
+        'drafter-1 (anthropic) at https://api.model.example, with its key in the secret MODEL_KEY',
+      ),
+    ).toBeInTheDocument();
+    expect(model.queryByRole('button')).not.toBeInTheDocument();
+    const repos = within(await section('Repos listed by hand'));
+    expect(repos.getByText('legacy: https://git.example.com/acme/legacy at main')).toBeInTheDocument();
+    expect(repos.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Test the saved/ })).not.toBeInTheDocument();
+  });
+});

@@ -99,6 +99,17 @@ const DRAFT_CODES = new Set([
   'draft_running',
   'draft_busy',
   'draft_failed',
+  // Drafting on the server.
+  'draft_person_running',
+  'server_draft_model_not_set',
+  'server_draft_secret_missing',
+  'server_draft_host_not_allowed',
+  'server_draft_repo_not_allowed',
+  'server_draft_no_repos',
+  'server_draft_clone_failed',
+  'server_draft_repo_too_big',
+  'server_draft_model_failed',
+  'server_draft_limits_reached',
 ]);
 
 const SEVERITY = { high: 'High', medium: 'Medium', low: 'Low' } as const;
@@ -114,10 +125,20 @@ function routeText(route: Stored['routes'][number] | undefined): string {
 /** What a running draft is doing, in words: which agent, reading which repos. */
 function draftingWords(draft: PlanDraftAvailability): string {
   const repos = draft.repos.join(', ');
+  if (draft.server) {
+    return `Drafting with ${draft.agent ?? 'the model'}: the server is reading ${repos}, and sending what the model asks to read to ${draft.server.modelHost ?? 'the model API'}. This can take a few minutes.`;
+  }
   const which = draft.allCheckouts
     ? `every configured checkout, since no task names a repo yet (${repos})`
     : repos;
   return `Drafting with ${draft.agent ?? 'the agent'}: reading ${which}. This can take a few minutes.`;
+}
+
+/** How fresh the server's copy of a repo is, in words. The time is the server's, in UTC, to the minute. */
+function copyAge(fetchedAt: string | null): string {
+  return fetchedAt === null
+    ? 'the server has no copy yet, and will clone it first'
+    : `the server's copy was last fetched ${fetchedAt.slice(0, 16).replace('T', ' ')} UTC, and is fetched again first if that is more than a few minutes ago`;
 }
 
 /**
@@ -127,6 +148,14 @@ function draftingWords(draft: PlanDraftAvailability): string {
  * told to read what comes back.
  */
 function draftingTerms(draft: PlanDraftAvailability): string {
+  if (draft.server) {
+    // Drafting on the server: no agent is started. What matters to the person pressing is which
+    // repos are read and that their contents leave for the model's provider.
+    const which = draft.server.listedOnly
+      ? 'No task on this slice names a repo yet, so the repos an admin listed are read'
+      : "The server reads its own copies of the repos this slice's tasks name";
+    return `${which}, through three read-only tools, and the file contents the model (${draft.agent ?? 'not named'}) asks for are sent to ${draft.server.modelHost ?? 'the model API'}. Read the draft before you keep it. The draft goes into the box below, and nothing is kept until you keep it.`;
+  }
   const agent = `Your agent${draft.agent ? ` (${draft.agent})` : ''}`;
   const repos = draft.allCheckouts
     ? `No task on this slice names a repo yet, so the agent is given every configured checkout: ${draft.repos.join(', ')}.`
@@ -274,6 +303,16 @@ function SubmitPlan({
           </button>{' '}
           <span className="muted">{draftingTerms(draft)}</span>
         </p>
+      )}
+      {canDraft && draft.server && (
+        <ul className="muted" aria-label="Repos the server will read">
+          {draft.server.repos.map((repo) => (
+            <li key={repo.name}>
+              {repo.name} (from {repo.from}
+              {repo.ref ? `, at ${repo.ref}` : ''}): {copyAge(repo.fetchedAt)}
+            </li>
+          ))}
+        </ul>
       )}
       {drafting.step === 'confirming' && (
         <p className="notice notice-warning">
