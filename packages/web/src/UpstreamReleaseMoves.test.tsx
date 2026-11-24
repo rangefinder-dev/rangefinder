@@ -234,3 +234,113 @@ describe('the Release board', () => {
     );
   });
 });
+
+describe('slices shown from several stories, on the Upstream board', () => {
+  /** CLAIM-21 is such a slice (the server says nothing of it: it moves); CLAIM-22 is one of too many stories. */
+  const withGrouped = () => {
+    const board = twoCommitted();
+    return {
+      ...board,
+      cards: board.cards.map((held) =>
+        held.key === 'CLAIM-22'
+          ? {
+              ...held,
+              movable: false as const,
+              movableWhy: 'This slice is shown from more than 12 stories: make the change in Jira.',
+            }
+          : held,
+      ),
+    };
+  };
+
+  it('has the rank controls and can be dragged to reorder; the request names the slice and nothing else', async () => {
+    const routes = await upstreamBoard(withGrouped());
+    await moveButton('CLAIM-21');
+    routes.on(
+      'POST',
+      '/api/issues/CLAIM-21/rank',
+      jsonResponse(200, {
+        now: { key: 'CLAIM-21', stage: 'committed', status: 'x', priority: null, rank: '0|b:' },
+        written: 'CLAIM-21, CLAIM-31 and CLAIM-41 were put just before CLAIM-20 in the order of rank.',
+      }),
+      now('CLAIM-21'),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Move up CLAIM-21' }));
+    // The page never says which stories: the server finds them.
+    expect(routes.sent.at(-1)).toEqual({
+      method: 'POST',
+      path: '/api/issues/CLAIM-21/rank',
+      body: { before: 'CLAIM-20' },
+      contentType: 'application/json',
+    });
+    await waitFor(() =>
+      expect(routes.asked.filter((path) => path === '/api/upstream').length).toBeGreaterThan(1),
+    );
+    const item = (key: string) =>
+      screen.getByRole('link', { name: new RegExp(`^${key} `) }).closest('li') as HTMLElement;
+    await waitFor(() => expect(item('CLAIM-21')).toHaveAttribute('draggable', 'true'));
+    fireEvent.dragStart(item('CLAIM-21'));
+    fireEvent.dragOver(item('CLAIM-20'));
+    fireEvent.drop(item('CLAIM-20'));
+    await waitFor(() => expect(routes.sent).toHaveLength(2));
+    expect(routes.sent.at(-1)).toMatchObject({
+      path: '/api/issues/CLAIM-21/rank',
+      body: { before: 'CLAIM-20' },
+    });
+  });
+
+  it('one of more stories than are changed in one go has no controls, is not dragged, and is nothing to go before or after', async () => {
+    const routes = await upstreamBoard(withGrouped());
+    await moveButton('CLAIM-21');
+    for (const name of ['Move CLAIM-22', 'Move up CLAIM-22', 'Move down CLAIM-22', 'Move to top CLAIM-22']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    const item = screen.getByRole('link', { name: /^CLAIM-22 / }).closest('li') as HTMLElement;
+    expect(item).not.toHaveAttribute('draggable');
+    // CLAIM-21 is then last of those that can be reordered: there is nothing to go after.
+    expect(screen.queryByRole('button', { name: 'Move down CLAIM-21' })).not.toBeInTheDocument();
+    expect(routes.sent).toEqual([]);
+  });
+
+  it('a reordering Jira made only part of is said as that, with what the server said, and the board is read again', async () => {
+    const routes = await upstreamBoard(withGrouped());
+    await moveButton('CLAIM-21');
+    const message =
+      'Only part of the move was made. CLAIM-21 and CLAIM-31 were reordered. CLAIM-41 was not. Make the move again, or finish it in Jira.';
+    routes.on(
+      'POST',
+      '/api/issues/CLAIM-21/rank',
+      jsonResponse(502, {
+        error: 'move_partial',
+        message,
+        url: null,
+        choices: [],
+        cause: 'Jira answered 207',
+        changed: true,
+      }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Move up CLAIM-21' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(`${message} (Jira answered 207)`);
+    await waitFor(() =>
+      expect(routes.asked.filter((path) => path === '/api/upstream').length).toBeGreaterThan(1),
+    );
+  });
+
+  it('a slice that is being moved by another request says so, and nothing is read again', async () => {
+    const routes = await upstreamBoard(withGrouped());
+    await moveButton('CLAIM-21');
+    routes.on(
+      'POST',
+      '/api/issues/CLAIM-21/rank',
+      jsonResponse(409, {
+        error: 'slice_busy',
+        message:
+          'This slice is being moved by another request just now: wait for it to finish, then look again.',
+        changed: false,
+      }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Move up CLAIM-21' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/is being moved by another request/);
+    expect(routes.asked.filter((path) => path === '/api/upstream')).toHaveLength(1);
+  });
+});

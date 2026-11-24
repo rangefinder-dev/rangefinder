@@ -10,6 +10,7 @@ import {
   settingsAsConfig,
 } from '@rangefinder-dev/compose';
 import { GROUP_MOVE_CAP } from '@rangefinder-dev/core';
+import { freshReadingsPerMinute } from '@rangefinder-dev/ports';
 import { KeyError, openStore, readKey, type Store, StoreError } from '@rangefinder-dev/store';
 import { stringify } from 'yaml';
 
@@ -212,7 +213,7 @@ function describeMoves(config: RangefinderConfig, connected: number | null | 'un
   if (config.tracker.kind === 'jira') {
     if (config.tracker.platformStories) {
       lines.push(
-        `  A slice shown from several stories (tracker.platformStories) moves and is reordered as all its stories together, each as the person who asks: the list of what will change is confirmed first, none is changed unless every one can make the move, and a slice of more than ${GROUP_MOVE_CAP} stories is changed in Jira (at most ${GROUP_MOVE_CAP} stories in one go). A story shown as a task of its slice is not moved on its own; sub-tasks and defects are moved as usual.`,
+        `  A slice shown from several stories (tracker.platformStories) moves and is reordered as all its stories together, each as the person who asks: the list of what will change is confirmed first, none is changed unless every one can make the move, a story is moved never against the direction of the move, and a slice of more than ${GROUP_MOVE_CAP} stories is changed in Jira (at most ${GROUP_MOVE_CAP} stories in one go). A story shown as a task of its slice is not moved on its own; sub-tasks and defects are moved as usual. For such a move the stories are read afresh from Jira at most ${freshReadingsPerMinute(moves)} times a minute for everyone together (a tenth of tracker.moves.perMinute, never fewer than 6): about half that many moves, since the list and the move each read once.`,
       );
     }
     lines.push(

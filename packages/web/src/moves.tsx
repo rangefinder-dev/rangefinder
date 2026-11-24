@@ -11,6 +11,7 @@ import {
   type PrioritiesResponse,
   PrioritiesResponseSchema,
   type Stage,
+  stageIndex,
 } from '@rangefinder-dev/core/model';
 import {
   createContext,
@@ -688,21 +689,37 @@ function MemberName({ member }: { member: GroupMember }) {
   );
 }
 
-/** One ticket of the list to confirm: where it goes from and to, and the labels it gains and loses. */
-function MemberChange({ member }: { member: GroupMember }) {
-  if (member.outcome === 'already') {
-    return (
-      <li>
-        <MemberName member={member} />: already in {stageLabel(member.to)}, left as it is
-      </li>
-    );
-  }
+/** "Ready (Ready for Dev in Jira)": a stage as the boards name it, with the ticket's own status in Jira. */
+function stood(member: GroupMember, stage: Stage | null): string {
+  const name = stage === null ? 'no stage' : stageLabel(stage);
+  return member.status === null || member.status === '' ? name : `${name} (${member.status} in Jira)`;
+}
+
+/**
+ * What a move means for one ticket, in words: where it goes from and to, said as a move
+ * backwards when it is one; or that it is left as it is, or passed over, and why.
+ */
+function memberChange(member: GroupMember): string {
+  if (member.outcome === 'already') return `already in ${stood(member, member.to)}: left as it is`;
+  if (member.outcome === 'left') return `already in ${stood(member, member.from)}: left as it is`;
+  if (member.outcome === 'skipped') return `${stood(member, member.from)}: not moved from this board`;
+  const back = member.from !== null && stageIndex(member.to) < stageIndex(member.from);
   const labels = member.labels ? labelChanges(member.labels.add, member.labels.remove) : '';
+  return [
+    back
+      ? `${stood(member, member.from)} back to ${stageLabel(member.to)}: a move backwards`
+      : `${stood(member, member.from)} to ${stageLabel(member.to)}`,
+    ...(labels === '' ? [] : [labels]),
+  ].join('; ');
+}
+
+/** One ticket of the list to confirm: which it is (key, platform, its own title) and what the move means for it. */
+function MemberChange({ member }: { member: GroupMember }) {
   return (
     <li>
-      <MemberName member={member} />: {member.from === null ? 'no stage' : stageLabel(member.from)} to{' '}
-      {stageLabel(member.to)}
-      {labels !== '' && `; ${labels}`}
+      <MemberName member={member} />
+      {/* The ticket's own title, as Jira has it: untrusted, and only ever text. */}
+      {member.title !== null && member.title !== '' && ` ${member.title}`}: {memberChange(member)}
     </li>
   );
 }
@@ -710,37 +727,45 @@ function MemberChange({ member }: { member: GroupMember }) {
 /** What became of each ticket, under a few plain headings. Every ticket is in exactly one of them. */
 function MemberOutcomes({ members }: { members: readonly GroupMember[] }) {
   const id = useId();
+  const unchanged = (m: GroupMember): string =>
+    m.outcome === 'already'
+      ? `already in ${stageLabel(m.to)}`
+      : m.outcome === 'left'
+        ? `already in ${m.from === null ? 'no stage' : stageLabel(m.from)}: left as it is`
+        : m.outcome === 'skipped'
+          ? `${m.from === null ? 'no stage' : stageLabel(m.from)}: not moved from this board`
+          : 'could make the move';
   const sections: Array<{
     name: string;
     of: GroupMember['outcome'][];
     say: (m: GroupMember) => string | null;
   }> = [
     { name: 'Moved', of: ['moved'], say: (m) => m.said },
-    { name: 'Not moved', of: ['failed', 'partial', 'unknown'], say: (m) => m.said },
+    { name: 'Not moved', of: ['failed', 'partial'], say: (m) => m.said },
+    // Jira did not answer the change: not "not moved", since it may have been.
+    { name: 'May or may not have been moved', of: ['unknown'], say: (m) => m.said },
     { name: 'Not attempted', of: ['not_attempted'], say: () => null },
     { name: 'Cannot make the move', of: ['refused'], say: (m) => m.said },
-    {
-      name: 'Not changed',
-      of: ['will_move', 'already'],
-      say: (m) => (m.outcome === 'already' ? `already in ${stageLabel(m.to)}` : 'could make the move'),
-    },
+    { name: 'Not changed', of: ['will_move', 'already', 'left', 'skipped'], say: unchanged },
   ];
   return (
     <div className="move-members">
       {sections.map((section, at) => {
         const held = members.filter((member) => section.of.includes(member.outcome));
         if (held.length === 0) return null;
-        const said = (member: GroupMember) => section.say(member);
         return (
           <div key={section.name}>
             <p id={`${id}-${at}`}>{section.name}</p>
             <ul aria-labelledby={`${id}-${at}`}>
-              {held.map((member) => (
-                <li key={member.key}>
-                  <MemberName member={member} />
-                  {said(member) !== null && `: ${said(member)}`}
-                </li>
-              ))}
+              {held.map((member) => {
+                const said = section.say(member);
+                return (
+                  <li key={member.key}>
+                    <MemberName member={member} />
+                    {said !== null && `: ${said}`}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         );
@@ -749,12 +774,47 @@ function MemberOutcomes({ members }: { members: readonly GroupMember[] }) {
   );
 }
 
+/**
+ * A button whose press is a decision that changes tickets. A key that was already down when it
+ * appeared repeats, and a repeat is nobody's decision: while one is seen, a press does nothing,
+ * until the key is let go.
+ */
+function DecisionButton({ onDecide, children }: { onDecide: () => void; children: ReactNode }) {
+  const held = useRef(false);
+  return (
+    <button
+      type="button"
+      className="button"
+      onKeyDown={(event) => {
+        if (!event.repeat) return;
+        held.current = true;
+        // Stops the browser making a click of the repeat.
+        event.preventDefault();
+      }}
+      onKeyUp={() => {
+        held.current = false;
+      }}
+      onBlur={() => {
+        held.current = false;
+      }}
+      onClick={() => {
+        if (!held.current) onDecide();
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
 function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue; targets: Stage[] }) {
   const [open, setOpen] = useState(false);
   const status = mover.statusOf(issue.key);
-  const asking = status?.phase === 'confirm' || status?.phase === 'labels' || status?.phase === 'group';
+  const asking = status?.phase === 'confirm' || status?.phase === 'labels';
   const confirm = useFocusOnAppear(asking);
-  const first = useFocusOnAppear(status?.phase === 'choose');
+  // For a slice of several stories the keyboard goes to Cancel, never to a button that changes tickets.
+  const grouped = status?.phase === 'group' || (status?.phase === 'choose' && status.forKeys !== undefined);
+  const cancel = useFocusOnAppear(grouped);
+  const first = useFocusOnAppear(status?.phase === 'choose' && status.forKeys === undefined);
   const close = useCallback(() => setOpen(false), []);
   if (targets.length === 0 && status === undefined) return null;
   const busy = status?.phase === 'moving' || status?.phase === 'done';
@@ -808,7 +868,7 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
         <MoveGroup
           issueKey={issue.key}
           status={status}
-          confirm={confirm}
+          cancel={cancel}
           onConfirm={() => mover.confirm(issue)}
           onCancel={() => mover.dismiss(issue.key)}
         />
@@ -818,11 +878,10 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
           {status.phase === 'done' ? `${status.words}: done, reading the board again` : status.words}
         </span>
       )}
-      {status?.phase === 'choose' && (
+      {status?.phase === 'choose' && status.forKeys === undefined && (
         <fieldset className="move-ask">
           <legend>
-            Jira offers more than one way to move {listedKeys(status.forKeys ?? [issue.key])} to{' '}
-            {stageLabel(status.sending.toStage)}
+            Jira offers more than one way to move {issue.key} to {stageLabel(status.sending.toStage)}
           </legend>
           {status.choices.map((choice, at) => (
             <button
@@ -837,6 +896,31 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
             </button>
           ))}
           <button type="button" className="button" onClick={() => mover.dismiss(issue.key)}>
+            Cancel
+          </button>
+        </fieldset>
+      )}
+      {status?.phase === 'choose' && status.forKeys !== undefined && (
+        // For stories of a slice: Escape puts it away, and the keyboard starts on Cancel.
+        <fieldset
+          className="move-ask"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            mover.dismiss(issue.key);
+          }}
+        >
+          <legend>
+            Jira offers more than one way to move {listedKeys(status.forKeys)} to{' '}
+            {stageLabel(status.sending.toStage)}
+          </legend>
+          {status.choices.map((choice) => (
+            <DecisionButton key={choice.id} onDecide={() => mover.choose(issue, choice.id)}>
+              {/* Jira's own names, shown as text. */}
+              {choice.name} (to {choice.toStatus})
+            </DecisionButton>
+          ))}
+          <button type="button" className="button" ref={cancel} onClick={() => mover.dismiss(issue.key)}>
             Cancel
           </button>
         </fieldset>
@@ -882,13 +966,14 @@ function listedKeys(keys: readonly string[]): string {
 function MoveGroup({
   issueKey,
   status,
-  confirm,
+  cancel,
   onConfirm,
   onCancel,
 }: {
   issueKey: string;
   status: Extract<Status, { phase: 'group' }>;
-  confirm: Ref<HTMLButtonElement>;
+  /** Where the keyboard goes when the list appears: Cancel, never the button that moves. */
+  cancel: Ref<HTMLButtonElement>;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -896,24 +981,29 @@ function MoveGroup({
   const tickets = `${changing} ${changing === 1 ? 'ticket' : 'tickets'}`;
   const to = stageLabel(status.sending.toStage);
   return (
-    <fieldset className="move-ask move-group">
+    <fieldset
+      className="move-ask move-group"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        onCancel();
+      }}
+    >
       <legend>
         Moving {issueKey} to {to} changes {tickets} in Jira
       </legend>
       <p>
         {status.again && 'The tickets, or what would change, are no longer what you were shown. '}
-        {issueKey} is shown from {status.members.length} tickets, and they move together:
+        {issueKey} is shown from {status.members.length} tickets. This is what the move means for each:
       </p>
-      {/* Keys, platforms and label names are the server's own findings: shown as text. */}
+      {/* Keys, platforms, titles, statuses and label names are the server's findings: shown as text. */}
       <ul className="move-members">
         {status.members.map((member) => (
           <MemberChange key={member.key} member={member} />
         ))}
       </ul>
-      <button type="button" className="button" ref={confirm} onClick={onConfirm}>
-        Move {tickets}
-      </button>{' '}
-      <button type="button" className="button" onClick={onCancel}>
+      <DecisionButton onDecide={onConfirm}>Move {tickets}</DecisionButton>{' '}
+      <button type="button" className="button" ref={cancel} onClick={onCancel}>
         Cancel
       </button>
     </fieldset>

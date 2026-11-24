@@ -114,6 +114,9 @@ test('it says when another address may be connected, and how stories shown as on
     /A slice shown from several stories \(tracker\.platformStories\) moves and is reordered as all its stories together.*none is changed unless every one can make the move.*at most 12 stories/,
   );
   expect(said).not.toMatch(/are not moved from the boards/);
+  expect(said).toMatch(/never against the direction of the move/);
+  // For everyone together: how often the stories may be read afresh for such moves.
+  expect(said).toMatch(/read afresh from Jira at most 6 times a minute for everyone together/);
   // The bound on what a person's moves ask of Jira, beside the bound on moves.
   expect(said).toMatch(/at most 600 requests to Jira a minute/);
 });
