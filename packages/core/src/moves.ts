@@ -1,0 +1,276 @@
+import { z } from 'zod';
+import { MAX_PRIORITY_NAME } from './defect.js';
+import { RankSchema } from './rank.js';
+import { LinkUrlSchema } from './slice.js';
+import { STAGES, type Stage, StageSchema } from './stage.js';
+
+/**
+ * Moving work from the boards. A move is one person's own act, made with their own account in the
+ * tracker; Rangefinder holds no stage, rank or priority of its own, so everything here is about
+ * what may be asked for and what is said back, never about where work "is".
+ */
+
+/** The boards a card can be moved on. */
+export const MOVE_BOARDS = ['team', 'upstream', 'release'] as const;
+export type MoveBoard = (typeof MOVE_BOARDS)[number];
+
+/** What kind of issue a card stands for. What may be moved where depends on it. */
+export const MOVE_KINDS = ['slice', 'task', 'defect'] as const;
+export type MoveKind = (typeof MOVE_KINDS)[number];
+
+interface Lane {
+  /** The kinds of issue this lane is for. */
+  kinds: readonly MoveKind[];
+  /** The stages a card may be at to be moved here. */
+  from: readonly Stage[];
+  /** The stages a column of this board stands for, left to right: where a card may be moved to. */
+  to: readonly Stage[];
+}
+
+/**
+ * Which moves each board has columns for. A move is only ever between two columns of one board:
+ *
+ * - the Team board: its Backlog column (every stage before ready is shown there) and its own six;
+ * - the Upstream board: the stages before delivery, among themselves, and released with closed.
+ *   It has one column for all of delivery, which names no stage to move to, so it offers no way
+ *   into delivery or out of it: starting work is the team's act, on the Team board;
+ * - the Release board: ready for release, in release testing and released.
+ *
+ * And a move is tied to the kind of issue, by what each board draws: a task is a card on the Team
+ * board only; a defect is on the Team board and in the Release board's two columns before
+ * Released (there is no Released column for defects); only a slice is on the Upstream board.
+ */
+const LANES: Record<MoveBoard, readonly Lane[]> = {
+  team: [
+    {
+      kinds: ['slice', 'task', 'defect'],
+      from: [
+        'backlog',
+        'proposed',
+        'being-sliced',
+        'committed',
+        'ready',
+        'in-build',
+        'in-review',
+        'handover',
+        'in-testing',
+        'ready-for-release',
+      ],
+      to: ['backlog', 'ready', 'in-build', 'in-review', 'handover', 'in-testing', 'ready-for-release'],
+    },
+  ],
+  upstream: [
+    {
+      kinds: ['slice'],
+      from: ['backlog', 'proposed', 'being-sliced', 'committed', 'ready'],
+      to: ['proposed', 'being-sliced', 'committed'],
+    },
+    { kinds: ['slice'], from: ['released', 'closed'], to: ['released', 'closed'] },
+  ],
+  release: [
+    {
+      kinds: ['slice'],
+      from: ['ready-for-release', 'in-release-testing', 'released'],
+      to: ['ready-for-release', 'in-release-testing', 'released'],
+    },
+    {
+      kinds: ['defect'],
+      from: ['ready-for-release', 'in-release-testing'],
+      to: ['ready-for-release', 'in-release-testing'],
+    },
+  ],
+};
+
+const isStage = (value: unknown): value is Stage =>
+  typeof value === 'string' && (STAGES as readonly string[]).includes(value);
+
+const isKind = (value: unknown): value is MoveKind =>
+  typeof value === 'string' && (MOVE_KINDS as readonly string[]).includes(value);
+
+/** The stages a card of that kind at `from` can be moved to on one board, left to right. Never its own. */
+export function moveTargets(board: MoveBoard, from: Stage, kind: MoveKind = 'slice'): Stage[] {
+  if (!isStage(from) || !isKind(kind) || !Object.hasOwn(LANES, board)) return [];
+  const targets = new Set<Stage>();
+  for (const lane of LANES[board]) {
+    if (!lane.kinds.includes(kind) || !lane.from.includes(from)) continue;
+    for (const stage of lane.to) if (stage !== from) targets.add(stage);
+  }
+  return STAGES.filter((stage) => targets.has(stage));
+}
+
+/** Whether some one board has a column for both, for an issue of that kind: the only moves there are. */
+export function moveAllowed(from: Stage, to: Stage, kind: MoveKind = 'slice'): boolean {
+  if (!isStage(from) || !isStage(to) || from === to) return false;
+  return MOVE_BOARDS.some((board) => moveTargets(board, from, kind).includes(to));
+}
+
+/**
+ * What a move would take a limited column to, when that is past its limit: "This takes In build to
+ * 4 of 3." Null under the limit and where there is none. It is advice: the person may still go ahead.
+ */
+export function limitAdvice(column: { name: string; count: number; limit: number | null }): string | null {
+  if (column.limit === null || column.count + 1 <= column.limit) return null;
+  return `This takes ${column.name} to ${column.count + 1} of ${column.limit}.`;
+}
+
+/** Why a move was not made, as a word. Each has one fixed phrase: Jira's own words never reach a page. */
+export const MOVE_REFUSALS = [
+  'not_connected',
+  'reconnect_needed',
+  'bad_issue_key',
+  'not_movable',
+  'unmapped_stage',
+  'stage_not_on_board',
+  'no_such_move',
+  'move_in_jira',
+  'workflow_refused',
+  'choose_transition',
+  'confirm_labels',
+  'move_partial',
+  'rank_unavailable',
+  'not_a_defect',
+  'priority_not_allowed',
+  'not_allowed_by_jira',
+  'issue_not_found',
+  'jira_conflict',
+  'jira_unavailable',
+  'too_many_requests',
+] as const;
+export type MoveRefusal = (typeof MOVE_REFUSALS)[number];
+
+export const MOVE_PHRASES: Record<MoveRefusal, string> = {
+  not_connected: 'Connect your Jira account first, on the Settings page.',
+  reconnect_needed:
+    'Jira no longer accepts your connection. Connect your Jira account again on the Settings page.',
+  bad_issue_key: "That is not an issue of this tracker's project.",
+  not_movable: 'Rangefinder does not move this kind of issue: make the change in Jira.',
+  unmapped_stage: 'The issue is in a status Rangefinder has no stage for, so it cannot be moved from here.',
+  stage_not_on_board: 'That is not a move between two columns of a board.',
+  no_such_move: "Jira's workflow offers no such move for you from here.",
+  move_in_jira: 'This move needs fields or a screen that only Jira shows: make it in Jira.',
+  workflow_refused:
+    "Jira's workflow refused this move (a condition or a validator of the transition): make it in Jira.",
+  choose_transition: 'Jira offers more than one way to make this move: choose one.',
+  confirm_labels: 'This move changes labels on the issue in Jira: confirm it.',
+  move_partial: 'Only part of the move was made.',
+  rank_unavailable: 'Rank is not available just now, so nothing was reordered.',
+  not_a_defect: 'A priority can be set here for defects only.',
+  priority_not_allowed: 'That is not a priority Jira allows for this issue.',
+  not_allowed_by_jira: 'Jira did not allow it: your account does not have the permission there.',
+  issue_not_found: 'Jira has no such issue, or your account cannot see it.',
+  jira_conflict: 'Jira refused the change as the issue now stands. Reload and try again.',
+  jira_unavailable: 'Jira could not be reached or did not answer. Reload to see what Jira now says.',
+  too_many_requests: 'Too many changes in a short time: wait a minute and try again.',
+};
+
+/** A status or transition name as Jira gave it: untrusted, one bounded line, only ever shown as text. */
+export const MAX_MOVE_NAME = 100;
+const JiraNameSchema = z.string().max(MAX_MOVE_NAME);
+
+/** One issue as the tracker says it stands, read again after a move. */
+export const IssueNowSchema = z.object({
+  key: z.string().min(1).max(100),
+  /** Null when its status maps to no stage. */
+  stage: StageSchema.nullable(),
+  /** The tracker's own name for the status. */
+  status: JiraNameSchema.nullable(),
+  priority: z.string().min(1).max(MAX_PRIORITY_NAME).nullable(),
+  rank: RankSchema.nullable(),
+});
+export type IssueNow = z.infer<typeof IssueNowSchema>;
+
+/** One way the workflow offers to make a move, for a person to choose between. */
+export const MoveChoiceSchema = z.object({
+  /** The transition's id: what is sent back when it is chosen. */
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+  name: JiraNameSchema,
+  /** The status it leads to. */
+  toStatus: JiraNameSchema,
+});
+export type MoveChoice = z.infer<typeof MoveChoiceSchema>;
+export const MAX_MOVE_CHOICES = 20;
+
+/**
+ * A move that Jira accepted. `now` is the issue read again; null when the change was made and the
+ * issue could not then be read back, which is never a refusal: `written` says what was written.
+ */
+export const MoveResponseSchema = z.object({
+  now: IssueNowSchema.nullable(),
+  /** What was written in Jira, in a sentence of Rangefinder's own. */
+  written: z.string().max(400).default(''),
+});
+export type MoveResponse = z.infer<typeof MoveResponseSchema>;
+
+/** A move that was not made, or not wholly. `message` is one of the fixed phrases, with fixed additions. */
+export const MoveRefusedResponseSchema = z.object({
+  error: z.enum(MOVE_REFUSALS),
+  message: z.string().min(1).max(600),
+  /** The issue in the tracker, where the phrase sends the person there. */
+  url: LinkUrlSchema.nullable().default(null),
+  /** For `choose_transition`. */
+  choices: z.array(MoveChoiceSchema).max(MAX_MOVE_CHOICES).default([]),
+  /** A few safe words on why, such as "Jira answered 403": never Jira's own text. */
+  cause: z.string().max(200).nullable().default(null),
+  /** For `confirm_labels`: exactly the labels the move would add and take off. */
+  labels: z
+    .object({
+      add: z.array(z.string().max(255)).max(10),
+      remove: z.array(z.string().max(255)).max(10),
+    })
+    .nullable()
+    .default(null),
+  /**
+   * True when something was, or may have been, written in Jira before this was said: the page
+   * then reads the board again. False for a refusal made before any write.
+   */
+  changed: z.boolean().default(false),
+});
+export type MoveRefusedResponse = z.infer<typeof MoveRefusedResponseSchema>;
+
+/** The priorities the tracker allows for one defect, for the person asking. */
+export const PrioritiesResponseSchema = z.object({
+  current: z.string().min(1).max(MAX_PRIORITY_NAME).nullable(),
+  allowed: z.array(z.string().min(1).max(MAX_PRIORITY_NAME)).max(50),
+});
+export type PrioritiesResponse = z.infer<typeof PrioritiesResponseSchema>;
+
+/**
+ * A person's own connection to the tracker, as that person may see it. Never a token, and never
+ * anybody else's.
+ */
+export const ConnectionResponseSchema = z.object({
+  /** False when the config file does not switch moves on: nothing else here then means anything. */
+  enabled: z.boolean(),
+  /** Whether this person can move work now. */
+  connected: z.boolean(),
+  /** How: their own token, or (one person's own machine) the account the config names. */
+  via: z.enum(['token', 'configured-account', 'sample-data']).nullable().default(null),
+  /** The tracker's name for the account connected. */
+  displayName: z.string().max(200).nullable().default(null),
+  /** True when the tracker has since refused the credential: it must be connected again. */
+  needsReconnect: z.boolean().default(false),
+  /** Why nobody can connect here, when moves are on and that is so: no store, say. */
+  unavailable: z.string().max(300).nullable().default(null),
+  /** Whether an account with another email than the person's may be connected. */
+  otherEmailAllowed: z.boolean().default(false),
+  /** For admins only: how many people are connected. Null for anyone else. */
+  connectedPeople: z.number().int().min(0).nullable().default(null),
+});
+export type ConnectionResponse = z.infer<typeof ConnectionResponseSchema>;
+
+export const CONNECTION_REFUSALS = {
+  moves_off: 'Moving work from the boards is not switched on here.',
+  no_store: 'Nobody can connect here yet: the deployment has no store to keep a connection in.',
+  store_unavailable: 'The store could not be used just now. Try again.',
+  bad_token: 'That does not look like an API token.',
+  token_refused: 'Jira did not accept that token for that account.',
+  email_mismatch:
+    'That token belongs to a Jira account with another email address than the one you signed in with.',
+  email_unknown:
+    'Jira did not say which email address that account has, so it cannot be matched with the one you signed in with.',
+  jira_unavailable: 'Jira could not be reached to check the token. Nothing was saved.',
+  not_connected: 'You have no connection to remove.',
+  connection_unreadable: 'Your connection could not be read. Connect again.',
+  too_many_requests: 'Too many attempts in a short time: wait a minute and try again.',
+} as const;
+export type ConnectionRefusal = keyof typeof CONNECTION_REFUSALS;

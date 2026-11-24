@@ -40,6 +40,7 @@ import type { JiraCredentials, JiraTrackerConfig } from './config.js';
 import { splitDescription } from './examples.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
+import { type JiraNames, readNames } from './names.js';
 import { accountOf, findOwnNote, readNote } from './notes.js';
 import { listed, sharedFeature } from './platform-stories.js';
 import { listFields, RankFinder, type RankReading } from './rank-field.js';
@@ -91,6 +92,8 @@ const FLAGGED = 'Flagged in Jira';
  * slices, their tasks, the teams) is made from one reading; short enough that nobody waits for a change.
  */
 const SCAN_KEPT_MS = 10_000;
+/** How long the site's own names and ids are kept: they change rarely, and a move needs them every time. */
+const NAMES_KEPT_MS = 5 * 60_000;
 const KEYS_PER_QUERY = 100;
 /** How many pairs of slices with nearly the same title are named in one answer; the rest are counted. */
 const MAX_NEAR_MISSES = 10;
@@ -928,6 +931,52 @@ export class JiraTracker implements Tracker {
   }
 
   #scanned: { reading: Promise<Scan>; until: number | null } | null = null;
+
+  #names: { reading: Promise<JiraNames>; until: number | null } | null = null;
+
+  /**
+   * The site's own names for its statuses, issue types and priorities, by id, read with the
+   * configured account: what a person's move matches ids against, so that nothing is ever matched
+   * by a name read in that person's language. Two requests, shared by whoever asks together and
+   * kept for a few minutes; a reading that failed is not kept. A site's statuses change rarely,
+   * and one that is new is simply not yet a status anything can be moved to.
+   */
+  names(): Promise<JiraNames> {
+    const held = this.#names;
+    if (held && (held.until === null || this.#now() < held.until)) return held.reading;
+    const entry: { reading: Promise<JiraNames>; until: number | null } = {
+      until: null,
+      reading: Promise.all([
+        this.#request(
+          'GET',
+          `/rest/api/3/project/${encodeURIComponent(this.#config.projectKey)}/statuses`,
+          undefined,
+        ),
+        this.#request('GET', '/rest/api/3/priority', undefined),
+      ]).then(([statuses, priorities]) => readNames(statuses, priorities)),
+    };
+    entry.reading = entry.reading.then(
+      (names) => {
+        entry.until = this.#now() + NAMES_KEPT_MS;
+        return names;
+      },
+      (error: unknown) => {
+        if (this.#names === entry) this.#names = null;
+        throw error;
+      },
+    );
+    this.#names = entry;
+    return entry.reading;
+  }
+
+  /**
+   * Drops the reading of the stories that is kept for a few seconds, so the next answer is read
+   * from Jira again: for after something was changed there. The rank field and the sprints of a
+   * scope are not dropped: a move changes neither.
+   */
+  forget(): void {
+    this.#scanned = null;
+  }
 
   /**
    * The one reading of the stories that every answer about platform stories is made from: the list,

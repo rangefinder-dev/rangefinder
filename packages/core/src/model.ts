@@ -3,6 +3,7 @@ export * from './contract.js';
 export * from './defect.js';
 export * from './defect-count.js';
 export * from './example.js';
+export * from './moves.js';
 export * from './plan.js';
 export * from './platform-title.js';
 export * from './rank.js';

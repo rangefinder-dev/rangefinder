@@ -15,7 +15,15 @@ export const ModulesSchema = z.object({
 });
 export type Modules = z.infer<typeof ModulesSchema>;
 
-export const MeResponseSchema = z.object({ user: UserSchema, modules: ModulesSchema });
+export const MeResponseSchema = z.object({
+  user: UserSchema,
+  modules: ModulesSchema,
+  /**
+   * Present only where the config file lets people move work from the boards. It says nothing of
+   * whether the person asking has connected an account: that is asked of /api/connection.
+   */
+  moves: z.object({ enabled: z.boolean() }).optional(),
+});
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
 export const SliceProgressSchema = z.object({
@@ -180,6 +188,20 @@ export const BoardBlockerSchema = z.object({
 });
 export type BoardBlocker = z.infer<typeof BoardBlockerSchema>;
 
+/**
+ * Whether the server would move this card at all, so that a page offers a move exactly where the
+ * server would make one: false, with why, for a story shown together with others as one slice.
+ * It says nothing of the workflow or of the person: those are Jira's to say when a move is tried.
+ */
+function movable() {
+  return {
+    /** Said only when it is false: a card that says nothing is one the server would move. */
+    movable: z.literal(false).optional(),
+    /** Why not, in one sentence a page can show. Only with `movable: false`. */
+    movableWhy: z.string().max(300).optional(),
+  };
+}
+
 /** The most tasks a board card lists; the rest are counted. */
 export const MAX_CARD_TASKS = 50;
 /**
@@ -202,6 +224,7 @@ export const BoardTaskSchema = z.object({
   blockers: z.array(BoardBlockerSchema).max(MAX_CARD_BLOCKERS),
   /** Every blocker the task has, listed or not. */
   blockerCount: z.number().int().min(0),
+  ...movable(),
 });
 export type BoardTask = z.infer<typeof BoardTaskSchema>;
 
@@ -233,6 +256,7 @@ export const BoardCardSchema = z.object({
   tasks: z.array(BoardTaskSchema).max(MAX_CARD_TASKS),
   /** How many more tasks the slice has than are listed. Progress counts them all. */
   tasksMore: z.number().int().min(0),
+  ...movable(),
 });
 export type BoardCard = z.infer<typeof BoardCardSchema>;
 
@@ -420,6 +444,7 @@ export const ReleaseSliceSchema = z.object({
   blockerCount: z.number().int().min(0),
   /** Null when the plan module is off, and for a released slice: then no plan is looked for. */
   plan: ReleasePlanSchema.nullable(),
+  ...movable(),
 });
 export type ReleaseSlice = z.infer<typeof ReleaseSliceSchema>;
 

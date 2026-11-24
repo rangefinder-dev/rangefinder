@@ -1,0 +1,526 @@
+import { asciiLower, type Deps, isAdmin, type Live, movesOf } from '@rangefinder-dev/compose';
+import {
+  CONNECTION_REFUSALS,
+  type ConnectionRefusal,
+  type ConnectionResponse,
+  MOVE_PHRASES,
+  type MoveRefusal,
+  type MoveRefusedResponse,
+  type MoveResponse,
+  type PrioritiesResponse,
+  StageSchema,
+  type User,
+} from '@rangefinder-dev/core';
+import {
+  MoveRefusedError,
+  type PersonCredential,
+  PortUnavailableError,
+  type TrackerMovesConfig,
+} from '@rangefinder-dev/ports';
+import { type Store, StoreError, VaultError } from '@rangefinder-dev/store';
+import { z } from 'zod';
+
+/**
+ * Moving work from the boards, and each person's own connection to the tracker.
+ *
+ * Everything here runs inside a request a signed-in person made, for one named issue, and is the
+ * only place in Rangefinder that calls a move: nothing scheduled, nothing a model says and no
+ * rule ever does. A move is made with the credential of the person who asked; on a shared server
+ * that is only ever the token they pasted themselves, read from their own sealed row at the
+ * moment it is used.
+ */
+
+/** What a person's own row holds, sealed. Nothing outside this file reads it. */
+const KeptConnectionSchema = z.strictObject({
+  v: z.literal(1),
+  email: z.string().min(1).max(254),
+  token: z.string().min(1).max(2000),
+  displayName: z.string().max(200),
+  accountId: z.string().max(200),
+});
+type KeptConnection = z.infer<typeof KeptConnectionSchema>;
+
+/** What a pasted API token may look like: one line of printable ASCII, of a believable length. */
+const API_TOKEN = /^[\x21-\x7e]{8,2000}$/;
+const ConnectBodySchema = z.strictObject({
+  token: z.string(),
+  /** The Atlassian account's email, when it is not the one the person signed in with. */
+  email: z.email().max(254).optional(),
+});
+const EmptyBodySchema = z.strictObject({});
+
+/** An issue key by its shape. Whether it is of the tracker's project is asked next. */
+const ISSUE_KEY = /^[A-Za-z][A-Za-z0-9_]{0,49}-\d{1,12}$/;
+const MoveBodySchema = z.strictObject({
+  toStage: StageSchema,
+  /** The person's choice, when the workflow offers several ways. */
+  transitionId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,40}$/)
+    .optional(),
+  /** The person has been shown which labels the move changes, and said to go ahead. Only ever `true`. */
+  confirmLabels: z.literal(true).optional(),
+});
+const KeySchema = z.string().regex(ISSUE_KEY);
+/** Exactly one of the two. */
+const RankBodySchema = z.union([z.strictObject({ before: KeySchema }), z.strictObject({ after: KeySchema })]);
+const PriorityBodySchema = z.strictObject({ priority: z.string().min(1).max(100) });
+
+const STATUS: Record<MoveRefusal, 400 | 403 | 404 | 409 | 429 | 502> = {
+  not_connected: 409,
+  reconnect_needed: 409,
+  bad_issue_key: 400,
+  not_movable: 409,
+  unmapped_stage: 409,
+  stage_not_on_board: 400,
+  no_such_move: 409,
+  move_in_jira: 409,
+  workflow_refused: 409,
+  choose_transition: 409,
+  confirm_labels: 409,
+  move_partial: 502,
+  rank_unavailable: 409,
+  not_a_defect: 409,
+  priority_not_allowed: 400,
+  not_allowed_by_jira: 403,
+  issue_not_found: 404,
+  jira_conflict: 409,
+  jira_unavailable: 502,
+  too_many_requests: 429,
+};
+const CONNECTION_STATUS: Record<ConnectionRefusal, 400 | 404 | 409 | 429 | 502 | 503> = {
+  moves_off: 404,
+  no_store: 409,
+  store_unavailable: 503,
+  bad_token: 400,
+  token_refused: 400,
+  email_mismatch: 400,
+  email_unknown: 400,
+  jira_unavailable: 502,
+  not_connected: 409,
+  connection_unreadable: 409,
+  too_many_requests: 429,
+};
+
+/** A refusal with its status and the body to send: a word, its fixed phrase, and nothing of Jira's. */
+export class MovesRequestError extends Error {
+  readonly status: 400 | 403 | 404 | 409 | 429 | 502 | 503;
+  readonly body: Record<string, unknown>;
+  constructor(status: MovesRequestError['status'], body: Record<string, unknown>) {
+    super(String(body.error));
+    this.name = 'MovesRequestError';
+    this.status = status;
+    this.body = body;
+  }
+}
+
+const notFound = () => new MovesRequestError(404, { error: 'not_found' });
+const badRequest = () => new MovesRequestError(400, { error: 'bad_request' });
+
+function refusedConnection(code: ConnectionRefusal): MovesRequestError {
+  return new MovesRequestError(CONNECTION_STATUS[code], { error: code, message: CONNECTION_REFUSALS[code] });
+}
+
+function refusedMove(
+  code: MoveRefusal,
+  detail: Partial<Pick<MoveRefusedResponse, 'url' | 'choices' | 'cause' | 'labels' | 'changed'>> & {
+    message?: string;
+  } = {},
+): MovesRequestError {
+  const body: MoveRefusedResponse = {
+    error: code,
+    message: detail.message ?? MOVE_PHRASES[code],
+    url: detail.url ?? null,
+    choices: detail.choices ?? [],
+    cause: detail.cause ?? null,
+    labels: detail.labels ?? null,
+    changed: detail.changed === true,
+  };
+  return new MovesRequestError(STATUS[code], body);
+}
+
+/** Our own adapter's few words on an outage, such as "Jira answered 503": never Jira's text. */
+function causeOf(error: PortUnavailableError): string | null {
+  const said = error.cause instanceof Error ? error.cause.message.replace(/\s+/g, ' ').trim() : '';
+  return said === '' ? null : said.slice(0, 200);
+}
+
+const actor = (user: User) => ({ name: user.name, email: user.email });
+const PURPOSE = 'person-tracker' as const;
+const WINDOW_MS = 60_000;
+/**
+ * Reads made as a person (the priorities a defect may be given) have a bound of their own, this
+ * many times the bound on moves: opening a few controls must not use up the moves a person has.
+ */
+const READS_PER_MOVE = 5;
+/** How many people's counts are held at once: past this the longest idle are dropped. */
+const MAX_COUNTED = 10_000;
+
+export interface MovesOptions {
+  /** Milliseconds since the epoch, for tests that must not wait a minute. */
+  now?: () => number;
+  logError?: (error: unknown) => void;
+}
+
+type Held =
+  | { state: 'none' }
+  | { state: 'unreadable' }
+  | { state: 'kept'; kept: KeptConnection; refused: boolean };
+
+export class Moves {
+  readonly #live: Live;
+  readonly #now: () => number;
+  readonly #logError: (error: unknown) => void;
+  /** When each person last asked for something that changes Jira, or checks a connection: newest last. */
+  readonly #asked = new Map<string, number[]>();
+  /** The same for reads made as the person, which are counted apart. */
+  readonly #read = new Map<string, number[]>();
+
+  constructor(live: Live, options: MovesOptions = {}) {
+    this.#live = live;
+    this.#now = options.now ?? Date.now;
+    this.#logError = options.logError ?? (() => undefined);
+  }
+
+  /** Only the file says whether moves are on: no setting changed in the app can switch them on. */
+  get #moves(): TrackerMovesConfig | null {
+    return movesOf(this.#live.file);
+  }
+
+  get enabled(): boolean {
+    return this.#moves !== null;
+  }
+
+  /** The person's own connection, as only they may see it. An admin is told how many people have one. */
+  connection(deps: Deps, user: User): ConnectionResponse {
+    const moves = this.#moves;
+    const off: ConnectionResponse = {
+      enabled: false,
+      connected: false,
+      via: null,
+      displayName: null,
+      needsReconnect: false,
+      unavailable: null,
+      otherEmailAllowed: false,
+      connectedPeople: null,
+    };
+    if (!moves) return off;
+    const store = this.#live.store;
+    let people: number | null = null;
+    if (store && isAdmin(this.#live.file, user)) {
+      try {
+        people = store.people.count(PURPOSE);
+      } catch {
+        people = null;
+      }
+    }
+    const base = {
+      ...off,
+      enabled: true,
+      otherEmailAllowed: moves.allowOtherAccountEmail,
+      connectedPeople: people,
+    };
+    const held = this.#held(user);
+    if (held.state === 'kept') {
+      return {
+        ...base,
+        connected: !held.refused,
+        via: 'token',
+        displayName: held.kept.displayName,
+        needsReconnect: held.refused,
+      };
+    }
+    if (held.state === 'unreadable') return { ...base, needsReconnect: true };
+    if (deps.configuredAccount) {
+      return {
+        ...base,
+        connected: true,
+        via: this.#live.file.tracker.kind === 'memory' ? 'sample-data' : 'configured-account',
+      };
+    }
+    return { ...base, unavailable: store ? null : CONNECTION_REFUSALS.no_store };
+  }
+
+  /** Saves the person's own token, once Jira has said whose it is. */
+  async connect(deps: Deps, user: User, body: unknown): Promise<ConnectionResponse> {
+    const moves = this.#need();
+    const store = this.#store();
+    const sent = ConnectBodySchema.safeParse(body);
+    // Why is not said: the words of a parse failure can repeat what was sent, and that is a token.
+    if (!sent.success) throw badRequest();
+    if (!API_TOKEN.test(sent.data.token)) throw refusedConnection('bad_token');
+    const email = sent.data.email ?? user.email;
+    // Compared exactly but for ASCII letter case, as admins are: a look-alike is somebody else.
+    const own = (address: string) => asciiLower(address) === asciiLower(user.email);
+    // Before Jira is asked anything: a token for an account that is plainly not theirs goes nowhere.
+    if (!moves.allowOtherAccountEmail && !own(email)) throw refusedConnection('email_mismatch');
+    this.#count(user, 'connection');
+    const tracker = this.#tracker(deps);
+    let account: Awaited<ReturnType<typeof tracker.whoAmI>>;
+    try {
+      account = await tracker.whoAmI(tracker.tokenCredential({ email, token: sent.data.token }));
+    } catch (error) {
+      if (error instanceof MoveRefusedError) throw refusedConnection('token_refused');
+      if (error instanceof PortUnavailableError) {
+        this.#logError(error);
+        throw refusedConnection('jira_unavailable');
+      }
+      throw error;
+    }
+    if (!moves.allowOtherAccountEmail) {
+      // What Jira says the account's address is decides, not what was typed.
+      if (account.email === null) throw refusedConnection('email_unknown');
+      if (!own(account.email)) throw refusedConnection('email_mismatch');
+    }
+    const kept: KeptConnection = {
+      v: 1,
+      email,
+      token: sent.data.token,
+      displayName: account.displayName.slice(0, 200),
+      accountId: account.accountId.slice(0, 200),
+    };
+    this.#guarded(() => store.people.set(user.id, PURPOSE, JSON.stringify(kept), actor(user)));
+    return this.connection(deps, user);
+  }
+
+  /** Asks Jira whether the person's kept token is still taken, and remembers the answer. */
+  async test(deps: Deps, user: User, body: unknown): Promise<ConnectionResponse> {
+    this.#need();
+    if (!EmptyBodySchema.safeParse(body).success) throw badRequest();
+    const store = this.#store();
+    const held = this.#held(user);
+    // There is a row, and it does not open for this person: not the same as there being none.
+    if (held.state === 'unreadable') throw refusedConnection('connection_unreadable');
+    if (held.state !== 'kept') throw refusedConnection('not_connected');
+    this.#count(user, 'connection');
+    const tracker = this.#tracker(deps);
+    try {
+      await tracker.whoAmI(tracker.tokenCredential({ email: held.kept.email, token: held.kept.token }));
+      this.#guarded(() => store.people.mark(user.id, PURPOSE, false));
+    } catch (error) {
+      if (error instanceof MoveRefusedError) this.#guarded(() => store.people.mark(user.id, PURPOSE, true));
+      else if (error instanceof PortUnavailableError) {
+        this.#logError(error);
+        throw refusedConnection('jira_unavailable');
+      } else throw error;
+    }
+    return this.connection(deps, user);
+  }
+
+  /** Removes the person's own connection. There is no way to name anyone else's. */
+  disconnect(deps: Deps, user: User): ConnectionResponse {
+    this.#need();
+    const store = this.#store();
+    if (!this.#guarded(() => store.people.delete(user.id, PURPOSE, actor(user)))) {
+      throw refusedConnection('not_connected');
+    }
+    return this.connection(deps, user);
+  }
+
+  async move(deps: Deps, user: User, key: string, body: unknown): Promise<MoveResponse> {
+    this.#need();
+    const own = this.#issueKey(key);
+    const sent = MoveBodySchema.safeParse(body);
+    if (!sent.success) throw badRequest();
+    return this.#as(deps, user, (tracker, credential) =>
+      tracker.moveToStage(
+        own,
+        {
+          stage: sent.data.toStage,
+          ...(sent.data.transitionId === undefined ? {} : { transitionId: sent.data.transitionId }),
+          ...(sent.data.confirmLabels === true ? { confirmLabels: true } : {}),
+        },
+        credential,
+      ),
+    );
+  }
+
+  async rank(deps: Deps, user: User, key: string, body: unknown): Promise<MoveResponse> {
+    this.#need();
+    const own = this.#issueKey(key);
+    const sent = RankBodySchema.safeParse(body);
+    if (!sent.success) throw badRequest();
+    const where =
+      'before' in sent.data
+        ? { before: this.#issueKey(sent.data.before) }
+        : { after: this.#issueKey(sent.data.after) };
+    return this.#as(deps, user, (tracker, credential) => tracker.rank(own, where, credential));
+  }
+
+  /** A read, but one made as the person and of Jira: bounded and refused exactly as a move is. */
+  async priorities(deps: Deps, user: User, key: string): Promise<PrioritiesResponse> {
+    this.#need();
+    const own = this.#issueKey(key);
+    return this.#as(deps, user, (tracker, credential) => tracker.priorities(own, credential), false);
+  }
+
+  async setPriority(deps: Deps, user: User, key: string, body: unknown): Promise<MoveResponse> {
+    this.#need();
+    const own = this.#issueKey(key);
+    const sent = PriorityBodySchema.safeParse(body);
+    if (!sent.success) throw badRequest();
+    return this.#as(deps, user, (tracker, credential) =>
+      tracker.setPriority(own, sent.data.priority, credential),
+    );
+  }
+
+  /** With moves off the routes are simply not there, as they were before there were any. */
+  #need(): TrackerMovesConfig {
+    const moves = this.#moves;
+    if (!moves) throw notFound();
+    return moves;
+  }
+
+  #tracker(deps: Deps): NonNullable<Deps['trackerMoves']> {
+    if (!deps.trackerMoves) throw notFound();
+    return deps.trackerMoves;
+  }
+
+  #store(): Store {
+    const store = this.#live.store;
+    if (!store) throw refusedConnection('no_store');
+    return store;
+  }
+
+  #guarded<T>(work: () => T): T {
+    try {
+      return work();
+    } catch (error) {
+      if (error instanceof StoreError || error instanceof VaultError) {
+        throw refusedConnection('store_unavailable');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The key, when it has the shape of one and is of the tracker's project. Asked before the
+   * person's credential is read or anything is sent: a key from anywhere else goes nowhere.
+   */
+  #issueKey(key: string): string {
+    if (typeof key !== 'string' || !ISSUE_KEY.test(key)) throw refusedMove('bad_issue_key');
+    const tracker = this.#live.file.tracker;
+    if (tracker.kind === 'jira') {
+      const project = key.slice(0, key.lastIndexOf('-'));
+      if (project.toLowerCase() !== tracker.projectKey.toLowerCase()) throw refusedMove('bad_issue_key');
+      return key.toUpperCase();
+    }
+    return key;
+  }
+
+  /** The person's own row, opened. A row that does not open for this person is as good as refused. */
+  #held(user: User): Held {
+    const store = this.#live.store;
+    if (!store?.hasKey) return { state: 'none' };
+    try {
+      const status = store.people.status(user.id, PURPOSE);
+      if (!status) return { state: 'none' };
+      const sealed = store.people.reveal(user.id, PURPOSE);
+      const kept = sealed === null ? null : KeptConnectionSchema.safeParse(JSON.parse(sealed));
+      if (!kept?.success) return { state: 'unreadable' };
+      return { state: 'kept', kept: kept.data, refused: status.refused };
+    } catch {
+      // Not sealed for this person with this key, or not what this file wrote: never used.
+      return { state: 'unreadable' };
+    }
+  }
+
+  /**
+   * The credential a move by this person is made with: the token they connected themselves, or,
+   * for the one local person of a deployment whose file says so, the configured account. Never
+   * anything else, and never anyone else's: the row is found by the id of whoever is asking.
+   */
+  async #credential(deps: Deps, user: User): Promise<PersonCredential> {
+    const held = this.#held(user);
+    if (held.state === 'kept') {
+      if (held.refused) throw refusedMove('reconnect_needed');
+      return this.#tracker(deps).tokenCredential({ email: held.kept.email, token: held.kept.token });
+    }
+    if (held.state === 'unreadable') throw refusedMove('reconnect_needed');
+    // Set by compose only with local identity: on a shared server it is always null.
+    if (deps.configuredAccount && this.#live.file.identity.kind === 'local') return deps.configuredAccount;
+    throw refusedMove('not_connected');
+  }
+
+  /**
+   * One more for this person in the last minute, or a refusal: a stuck client cannot hammer Jira.
+   * Moves and checks of a connection share `tracker.moves.perMinute`; reads made as the person
+   * are counted apart, against a bound several times as large.
+   */
+  #count(user: User, kind: 'move' | 'connection' | 'read'): void {
+    const perMinute = this.#moves?.perMinute ?? 1;
+    const limit = kind === 'read' ? perMinute * READS_PER_MOVE : perMinute;
+    const counted = kind === 'read' ? this.#read : this.#asked;
+    const now = this.#now();
+    const recent = (counted.get(user.id) ?? []).filter((at) => now - at < WINDOW_MS);
+    if (recent.length >= limit) {
+      counted.set(user.id, recent);
+      throw kind === 'connection' ? refusedConnection('too_many_requests') : refusedMove('too_many_requests');
+    }
+    recent.push(now);
+    // Re-inserted, so that the map's order is who asked longest ago first.
+    counted.delete(user.id);
+    counted.set(user.id, recent);
+    if (counted.size > MAX_COUNTED) {
+      const oldest = counted.keys().next().value;
+      if (oldest !== undefined) counted.delete(oldest);
+    }
+  }
+
+  /**
+   * Runs one act as the person, and turns whatever went wrong into a word and its fixed phrase.
+   *
+   * Whenever Jira accepted a write, or may have, what the tracker holds of its own earlier
+   * readings is dropped before anything else is said: on success (whether or not the issue could
+   * be read back), on a refusal that came after a write, and when Jira did not answer a write at
+   * all. Only a refusal made before any write leaves the tracker's readings alone.
+   */
+  async #as<T>(
+    deps: Deps,
+    user: User,
+    work: (tracker: NonNullable<Deps['trackerMoves']>, credential: PersonCredential) => Promise<T>,
+    changes = true,
+  ): Promise<T> {
+    const tracker = this.#tracker(deps);
+    const credential = await this.#credential(deps, user);
+    this.#count(user, changes ? 'move' : 'read');
+    try {
+      const done = await work(tracker, credential);
+      if (changes) deps.tracker.forget?.();
+      return done;
+    } catch (error) {
+      if (error instanceof MoveRefusedError) {
+        if (error.code === 'reconnect_needed') this.#refusedByJira(user);
+        if (error.wrote) deps.tracker.forget?.();
+        throw refusedMove(error.code, {
+          url: error.url,
+          choices: error.choices,
+          cause: error.why,
+          labels: error.labels,
+          changed: error.wrote,
+          ...(error.partial
+            ? {
+                message: `${MOVE_PHRASES.move_partial} ${error.partial.done} ${error.partial.notDone} Make the move again, or finish it in Jira.`,
+              }
+            : {}),
+        });
+      }
+      if (error instanceof PortUnavailableError) {
+        this.#logError(error);
+        // Whether anything changed is not known: read afresh either way, and say so to the page.
+        if (changes) deps.tracker.forget?.();
+        throw refusedMove('jira_unavailable', { cause: causeOf(error), changed: changes });
+      }
+      throw error;
+    }
+  }
+
+  /** Jira did not take the person's kept token: remembered, so the page says to connect again. */
+  #refusedByJira(user: User): void {
+    try {
+      this.#live.store?.people.mark(user.id, PURPOSE, true);
+    } catch {
+      // The store is not answering: the next move will find out again.
+    }
+  }
+}

@@ -127,6 +127,61 @@ export interface FakeJiraOptions {
    * The boards are looked at when the query arrives, so a test may take a sprint away between two.
    */
   refuseUnknownSprints?: boolean;
+  /**
+   * The accounts that may sign in, by the text the Basic header carries ("email:token"). With
+   * this set, any other credential gets a 401; without it every credential is the one account,
+   * as before.
+   */
+  accounts?: Record<string, FakeAccount>;
+  /**
+   * The workflow's transitions, for the routes that move an issue. Like the adapter that calls
+   * them, the shapes are written from memory of Jira Cloud and are NOT verified.
+   */
+  transitions?: FakeTransition[];
+  /** The priority names an issue's edit metadata allows. Absent, the field cannot be edited. */
+  priorities?: string[];
+  /** Statuses the site has beyond those of its issues and transitions. */
+  statuses?: string[];
+}
+
+export interface FakeAccount {
+  accountId: string;
+  displayName: string;
+  /** Left out, Jira does not say (an account that hides its address). */
+  emailAddress?: string;
+  /** Writes (a transition, an edit, a rank) are answered 403. */
+  readOnly?: boolean;
+  /** Issues this account cannot see: every request for one is answered 404. */
+  cannotSee?: string[];
+  /**
+   * The names of statuses, issue types, priorities and transitions as Jira shows them to this
+   * account, by their names in the site's own language: an account set to another language is
+   * sent other words for the same things, with the same ids.
+   */
+  speaks?: Record<string, string>;
+}
+
+/** The id the fake gives a status, an issue type and a priority: fixed by its name in the site's language. */
+export const statusId = (name: string): string =>
+  `1${[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0)}`;
+export const typeId = (name: string): string => `2${[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0)}`;
+export const priorityId = (name: string): string =>
+  `3${[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0)}`;
+
+export interface FakeTransition {
+  id: string;
+  name: string;
+  /** The status it leads to. */
+  to: string;
+  /** The statuses it leads from. Left out, any. */
+  from?: string[];
+  hasScreen?: boolean;
+  /** Fields the transition asks for, as Jira lists them when asked to expand. */
+  fields?: Record<string, { required: boolean }>;
+  /** Only these accounts are offered it. Left out, everyone. */
+  onlyFor?: string[];
+  /** Listed with neither `hasScreen` nor `fields`: Jira not saying whether it needs anything. */
+  bare?: boolean;
 }
 
 /** The query is one Jira would answer with a 400. */
@@ -151,6 +206,10 @@ export interface FakeJira {
   addComment(issueKey: string, body: unknown, author?: string): string;
   /** An issue as stored, or undefined. */
   issue(key: string): JiraIssue | undefined;
+  /** Every request's whole address and fetch options, in order: for tests of where a credential went. */
+  requests: Array<{ url: string; init: RequestInit }>;
+  /** Make the next request that matches fail with this status, leaving the ones before it alone. */
+  failWhen(matches: (call: { method: string; path: string }) => boolean, status: number | 'network'): void;
 }
 
 /**
@@ -427,7 +486,21 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     return id;
   };
   const calls: FakeJira['calls'] = [];
+  const requests: FakeJira['requests'] = [];
   let failure: { with_: number | 'network'; body?: unknown } | null = null;
+  let failureWhen: {
+    matches: (call: { method: string; path: string }) => boolean;
+    status: number | 'network';
+  } | null = null;
+  const statusOf = (issue: JiraIssue): string =>
+    String((issue.fields.status as { name?: string })?.name ?? '');
+  const offered = (issue: JiraIssue, account: FakeAccount | null): FakeTransition[] =>
+    (options.transitions ?? []).filter(
+      (t) =>
+        (t.from === undefined ||
+          t.from.some((name) => name.toLowerCase() === statusOf(issue).toLowerCase())) &&
+        (t.onlyFor === undefined || (account !== null && t.onlyFor.includes(account.accountId))),
+    );
   const json = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -437,7 +510,14 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const headers = Object.fromEntries(new Headers(init?.headers).entries());
     calls.push({ method, path: url.pathname + url.search, body, headers });
+    requests.push({ url: String(input), init: init ?? {} });
 
+    if (failureWhen?.matches({ method, path: url.pathname + url.search })) {
+      const f = failureWhen;
+      failureWhen = null;
+      if (f.status === 'network') throw new TypeError('fetch failed');
+      return json(f.status, { errorMessages: ['simulated failure with a secret detail'] });
+    }
     if (failure) {
       const f = failure;
       failure = null;
@@ -447,6 +527,210 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     if (url.origin !== 'https://example.atlassian.net')
       throw new Error(`fake Jira: unexpected origin ${url.origin}`);
     if (!headers.authorization?.startsWith('Basic ')) return json(401, { errorMessages: ['no credentials'] });
+    let account: FakeAccount | null = null;
+    if (options.accounts) {
+      const said = Buffer.from(headers.authorization.slice('Basic '.length), 'base64').toString('utf8');
+      account = Object.hasOwn(options.accounts, said) ? (options.accounts[said] ?? null) : null;
+      if (!account)
+        return json(401, { errorMessages: ['Client must be authenticated to access this resource.'] });
+    }
+    const hidden = (key: string): boolean => account?.cannotSee?.includes(key) === true;
+    /** A name as this account is shown it. */
+    const said = (name: string): string =>
+      account?.speaks && Object.hasOwn(account.speaks, name) ? (account.speaks[name] ?? name) : name;
+    const nameOf = (value: unknown): string | null => {
+      const name = (value as { name?: unknown } | null | undefined)?.name;
+      return typeof name === 'string' ? name : null;
+    };
+    /** An issue's fields as Jira sends them: a status, a type and a priority each with an id, in the asker's words. */
+    const withIds = (fields: Record<string, unknown>): Record<string, unknown> => {
+      const out = { ...fields };
+      const status = nameOf(fields.status);
+      if (status !== null)
+        out.status = { ...(fields.status as object), id: statusId(status), name: said(status) };
+      const type = nameOf(fields.issuetype);
+      if (type !== null)
+        out.issuetype = { ...(fields.issuetype as object), id: typeId(type), name: said(type) };
+      const priority = nameOf(fields.priority);
+      if (priority !== null) out.priority = { id: priorityId(priority), name: said(priority) };
+      return out;
+    };
+    // What the site has, for whoever asks with the names in the site's own language: the
+    // configured account's view. From memory of Jira Cloud's REST API v3; not verified.
+    const projectStatuses = url.pathname.match(/^\/rest\/api\/3\/project\/([^/]+)\/statuses$/);
+    if (method === 'GET' && projectStatuses) {
+      const statuses = [
+        ...new Set([
+          ...Object.values(STAGE_TO_STATUS),
+          ...(options.statuses ?? []),
+          ...(options.transitions ?? []).map((t) => t.to),
+          ...issues.flatMap((i) => nameOf(i.fields.status) ?? []),
+        ]),
+      ];
+      const types = [
+        ...new Set([
+          'Epic',
+          'Story',
+          'Sub-task',
+          'Bug',
+          ...issues.flatMap((i) => nameOf(i.fields.issuetype) ?? []),
+        ]),
+      ];
+      return json(
+        200,
+        types.map((type) => ({
+          id: typeId(type),
+          name: said(type),
+          subtask: type === 'Sub-task',
+          self: 'https://elsewhere.example/type',
+          statuses: statuses.map((name) => ({ id: statusId(name), name: said(name) })),
+        })),
+      );
+    }
+    if (method === 'GET' && url.pathname === '/rest/api/3/priority') {
+      const names = [
+        ...new Set([
+          ...(options.priorities ?? []),
+          ...issues.flatMap((i) => nameOf(i.fields.priority) ?? []),
+        ]),
+      ];
+      return json(
+        200,
+        names.map((name) => ({ id: priorityId(name), name: said(name) })),
+      );
+    }
+    const mayNotWrite = (): Response | null =>
+      account?.readOnly ? json(403, { errorMessages: ['You do not have permission. secret detail'] }) : null;
+
+    /*
+     * The routes a person's move uses. Like the adapter that calls them, these shapes are written
+     * from memory of Jira Cloud's REST and agile APIs and are NOT verified against a real site.
+     */
+    const transitionsOf = url.pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)\/transitions$/);
+    if (transitionsOf) {
+      const key = decodeURIComponent(transitionsOf[1] ?? '');
+      const issue = issues.find((i) => i.key === key);
+      if (!issue || hidden(key)) return json(404, { errorMessages: ['Issue does not exist'] });
+      if (method === 'GET') {
+        if (url.search !== '?expand=transitions.fields')
+          throw new Error(`fake Jira: unexpected transitions query ${url.search}`);
+        return json(200, {
+          expand: 'transitions',
+          transitions: offered(issue, account).map((t) => ({
+            id: t.id,
+            name: said(t.name),
+            to: { id: statusId(t.to), name: said(t.to), self: 'https://elsewhere.example/status' },
+            // Left out altogether when a test says so: a site that does not say either way.
+            ...(t.bare ? {} : { hasScreen: t.hasScreen ?? false, fields: t.fields ?? {} }),
+            isAvailable: true,
+          })),
+        });
+      }
+      if (method === 'POST') {
+        const refused = mayNotWrite();
+        if (refused) return refused;
+        const keys = Object.keys(body ?? {});
+        const inner = Object.keys((body as { transition?: object })?.transition ?? {});
+        if (keys.join() !== 'transition' || inner.join() !== 'id')
+          throw new Error(`fake Jira: unexpected transition body ${JSON.stringify(body)}`);
+        const chosen = offered(issue, account).find((t) => t.id === body.transition.id);
+        if (!chosen)
+          return json(400, { errorMessages: ['Transition is not valid for this issue. secret detail'] });
+        if (Object.values(chosen.fields ?? {}).some((field) => field.required))
+          return json(400, { errorMessages: [], errors: { resolution: 'Resolution is required.' } });
+        issue.fields.status = { name: chosen.to };
+        return new Response(null, { status: 204 });
+      }
+    }
+    const editMeta = url.pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)\/editmeta$/);
+    if (method === 'GET' && editMeta) {
+      const key = decodeURIComponent(editMeta[1] ?? '');
+      if (!issues.some((i) => i.key === key) || hidden(key))
+        return json(404, { errorMessages: ['Issue does not exist'] });
+      if (url.search) throw new Error(`fake Jira: unexpected editmeta query ${url.search}`);
+      return json(200, {
+        fields: {
+          summary: { required: true, name: 'Summary', operations: ['set'] },
+          ...(options.priorities && !account?.readOnly
+            ? {
+                priority: {
+                  required: false,
+                  name: 'Priority',
+                  operations: ['set'],
+                  allowedValues: options.priorities.map((name) => ({
+                    id: priorityId(name),
+                    name: said(name),
+                    self: 'https://elsewhere.example/priority',
+                  })),
+                },
+              }
+            : {}),
+        },
+      });
+    }
+    const edited = url.pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)$/);
+    if (method === 'PUT' && edited) {
+      const key = decodeURIComponent(edited[1] ?? '');
+      const issue = issues.find((i) => i.key === key);
+      if (!issue || hidden(key)) return json(404, { errorMessages: ['Issue does not exist'] });
+      const refused = mayNotWrite();
+      if (refused) return refused;
+      const shape = JSON.stringify(Object.keys(body ?? {}));
+      if (shape === '["update"]' && JSON.stringify(Object.keys(body.update)) === '["labels"]') {
+        let labels = Array.isArray(issue.fields.labels) ? [...(issue.fields.labels as string[])] : [];
+        for (const op of body.update.labels as Array<{ add?: string; remove?: string }>) {
+          const names = Object.keys(op);
+          if (names.length !== 1 || !['add', 'remove'].includes(names[0] ?? ''))
+            throw new Error(`fake Jira: unexpected label operation ${JSON.stringify(op)}`);
+          if (op.add !== undefined && !labels.includes(op.add)) labels.push(op.add);
+          if (op.remove !== undefined) labels = labels.filter((label) => label !== op.remove);
+        }
+        issue.fields.labels = labels;
+        return new Response(null, { status: 204 });
+      }
+      if (shape === '["fields"]' && JSON.stringify(Object.keys(body.fields)) === '["priority"]') {
+        const id = (body.fields.priority as { id?: string }).id;
+        if (JSON.stringify(Object.keys(body.fields.priority)) !== '["id"]')
+          throw new Error(`fake Jira: unexpected priority ${JSON.stringify(body.fields.priority)}`);
+        const name = (options.priorities ?? []).find((held) => priorityId(held) === id);
+        if (name === undefined)
+          return json(400, { errorMessages: [], errors: { priority: 'Priority is invalid' } });
+        issue.fields.priority = { id, name };
+        return new Response(null, { status: 204 });
+      }
+      // A summary, an assignee, a description: the adapter must never send one.
+      throw new Error(`fake Jira: unexpected edit of an issue: ${JSON.stringify(body)}`);
+    }
+    if (method === 'PUT' && url.pathname === '/rest/agile/1.0/issue/rank') {
+      const refused = mayNotWrite();
+      if (refused) return refused;
+      const names = Object.keys(body ?? {})
+        .sort()
+        .join();
+      if (
+        names !== 'issues,rankAfterIssue,rankCustomFieldId' &&
+        names !== 'issues,rankBeforeIssue,rankCustomFieldId'
+      )
+        throw new Error(`fake Jira: unexpected rank body ${JSON.stringify(body)}`);
+      if (!Array.isArray(body.issues) || body.issues.length !== 1)
+        throw new Error('fake Jira: the adapter ranks one issue at a time');
+      const field = `customfield_${body.rankCustomFieldId}`;
+      const moving = issues.find((i) => i.key === body.issues[0]);
+      const other = issues.find((i) => i.key === (body.rankBeforeIssue ?? body.rankAfterIssue));
+      if (!moving || !other || hidden(moving.key) || hidden(other.key))
+        return json(404, { errorMessages: ['Issue does not exist'] });
+      // Every ranked issue in order, the one moved put in its new place, and the ranks dealt out
+      // again at one length: not how Jira does it, but the order afterwards is what Jira's would be.
+      const order = issues
+        .filter((i) => typeof i.fields[field] === 'string' && i !== moving)
+        .sort((a, b) => (String(a.fields[field]) < String(b.fields[field]) ? -1 : 1));
+      const at = order.indexOf(other) + (body.rankBeforeIssue ? 0 : 1);
+      order.splice(at < 0 ? order.length : at, 0, moving);
+      order.forEach((issue, index) => {
+        issue.fields[field] = `0|i${String(index + 1).padStart(5, '0')}:`;
+      });
+      return new Response(null, { status: 204 });
+    }
 
     if (method === 'POST' && url.pathname === '/rest/api/3/search/jql') {
       let matches: JiraIssue[];
@@ -505,7 +789,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     const one = url.pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)$/);
     if (method === 'GET' && one) {
       const issue = issues.find((i) => i.key === decodeURIComponent(one[1] ?? ''));
-      if (!issue) return json(404, { errorMessages: ['Issue does not exist'] });
+      if (!issue || hidden(issue.key)) return json(404, { errorMessages: ['Issue does not exist'] });
       const wanted = (url.searchParams.get('fields') ?? '').split(',');
       // Jira works out an issue's sub-tasks from its data, not from the search index.
       const subtasks = issues
@@ -514,7 +798,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       return json(200, {
         key: issue.key,
         fields: Object.fromEntries(
-          Object.entries({ ...issue.fields, subtasks }).filter(([name]) => wanted.includes(name)),
+          Object.entries(withIds({ ...issue.fields, subtasks })).filter(([name]) => wanted.includes(name)),
         ),
       });
     }
@@ -529,6 +813,14 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       return json(200, options.fieldList ?? DEFAULT_FIELD_LIST);
     }
     if (method === 'GET' && url.pathname === '/rest/api/3/myself') {
+      if (account) {
+        return json(200, {
+          accountId: account.accountId,
+          displayName: account.displayName,
+          ...(account.emailAddress === undefined ? {} : { emailAddress: account.emailAddress }),
+          self: 'https://elsewhere.example/user',
+        });
+      }
       return json(200, { accountId: FAKE_ACCOUNT, displayName: 'Rangefinder' });
     }
     const commentList = url.pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)\/comment$/);
@@ -630,5 +922,9 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     comments: (issueKey) => comments.get(issueKey) ?? [],
     addComment,
     issue: (key) => issues.find((i) => i.key === key),
+    requests,
+    failWhen: (matches, status) => {
+      failureWhen = { matches, status };
+    },
   };
 }

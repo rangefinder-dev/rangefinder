@@ -4,6 +4,7 @@ import {
   type BoardColumnsResponse,
   type BoardDefect,
   isNotStarted,
+  limitAdvice,
   STAGES,
   type Stage,
   StageSchema,
@@ -37,6 +38,7 @@ import {
   useNarrow,
 } from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
+import { type MoveIssue, MovesBoard, useDropZones, useMoveCard, useMover } from './moves';
 import { stageLabel } from './stage-label';
 import {
   anyDefectHidden,
@@ -194,8 +196,9 @@ function defectsText(column: BoardColumn, listed: number, work: string): string 
 
 function Card({ card, inLane = false }: { card: BoardCard; inLane?: boolean }) {
   const blocked = blockedText(card.blockers, card.blockerCount, card.key);
+  const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice', movable: card.movable });
   return (
-    <li className="board-card">
+    <li className="board-card" {...move.item}>
       <div className="board-card-top">
         <Link className="board-key" to={`/slices/${encodeURIComponent(card.key)}`}>
           {card.key}
@@ -221,6 +224,7 @@ function Card({ card, inLane = false }: { card: BoardCard; inLane?: boolean }) {
           </TrackerLink>
         )}
       </div>
+      {move.control}
     </li>
   );
 }
@@ -278,6 +282,7 @@ function Column({
   const name = stageLabel(column.stage);
   const folded = isFolded(shown);
   const fold = shown.fold && { ...shown.fold, controls: bodyId };
+  const zone = useDropZones();
   return (
     <section
       className="board-column"
@@ -286,7 +291,7 @@ function Column({
       data-folded={folded}
     >
       <ColumnHead shown={{ ...shown, fold }} countBy={countBy} headingId={headingId} />
-      <div id={bodyId} className="board-column-body" hidden={folded}>
+      <div id={bodyId} className="board-column-body" hidden={folded} {...zone(column.stage)}>
         {/* Folded, its cards are not rendered at all. */}
         {!folded && <DefectGroups kinds={defects} stage={column.stage} />}
         {folded ? null : cards.length === 0 ? (
@@ -341,6 +346,7 @@ function Lane({
 }) {
   const headingId = useId();
   const bodyId = useId();
+  const zone = useDropZones();
   return (
     <section className="board-lane" aria-labelledby={headingId}>
       <div className="board-lane-head">
@@ -365,7 +371,7 @@ function Lane({
             .map(({ column: { stage } }) => {
               const cards = group.cards.filter((card) => sliceColumn(card.stage) === stage);
               return (
-                <div key={stage} className="board-lane-cell">
+                <div key={stage} className="board-lane-cell" {...zone(stage)}>
                   {cards.length > 0 && (
                     <ul className="board-cards" aria-label={`${stageLabel(stage)}: ${group.name}`}>
                       {cards.map((card) => (
@@ -598,9 +604,17 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   };
 
   const opening = lede(serverColumns, onBoard.length, defectsGiven, view.showBacklog);
+  // What a move would do to a limit, said before it is made. The count is the server's, of what
+  // the limit counts: tasks or slices, and every defect.
+  const advice = (issue: MoveIssue, toStage: Stage): string | null => {
+    const counted = issue.kind === 'defect' || issue.kind === board.countBy;
+    const column = board.columns.find((held) => held.stage === toStage);
+    if (!counted || !column) return null;
+    return limitAdvice({ name: stageLabel(toStage), count: column.count, limit: column.limit });
+  };
 
   return (
-    <>
+    <MovesBoard board="team" data={board} columnOf={sliceColumn} advice={advice}>
       <p className="board-lede">
         {opening.defects !== '' && `${opening.defects} `}
         {board.defectsPastBoard > 0 && (
@@ -754,17 +768,23 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         {!narrow && view.walkOpen && <WalkPanel id={walkId} onClose={closeWalk} />}
       </div>
       <p className="board-note">
-        Read-only: a key opens the slice here, or its ticket in the tracker, and nothing on this page moves a
-        ticket. Work past ready for release is the release owner's, and is not on this board. Limits count{' '}
-        {board.countBy}s
+        <MovesNote /> Work past ready for release is the release owner's, and is not on this board. Limits
+        count {board.countBy}s
         {board.columns.some((column) => column.defects > 0) && ', and each defect once at its stage'}.
         {board.columns.some((column) => column.defectsNotCounted > 0) &&
           ' A defect with no team is shown to every team and is not counted against one team’s limits.'}{' '}
         A slice or a defect is called not updated after {plural(board.staleAfterDays, 'day')} without a change
         in the tracker.
       </p>
-    </>
+    </MovesBoard>
   );
+}
+
+/** What the page does and does not do to a ticket: nothing, unless the person can move work and does. */
+function MovesNote() {
+  return useMover()
+    ? 'A key opens the slice here, or its ticket in the tracker. A card you move is moved in Jira, as you, with your own account: Rangefinder moves nothing by itself and keeps no stage of its own.'
+    : 'Read-only: a key opens the slice here, or its ticket in the tracker, and nothing on this page moves a ticket.';
 }
 
 export function ColumnBoardPage() {

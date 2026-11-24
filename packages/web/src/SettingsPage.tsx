@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { ApiError } from './api';
+import { ConnectionSection } from './ConnectionSection';
 import { forgetAfterWrite } from './cache';
 import { errorMessage, LoadError, Loading, TableRegion, useLoad, usePageTitle } from './load';
 import {
@@ -965,7 +966,11 @@ function SettingSection({
           )}
         </>
       ) : (
-        <p className="muted">Does not apply here. {setting.whyNot}</p>
+        // A setting the config file keeps to itself still applies: it says so in its own words.
+        <p className="muted">
+          {setting.whyNot?.startsWith('It is set in the config file') ? '' : 'Does not apply here. '}
+          {setting.whyNot}
+        </p>
       )}
     </section>
   );
@@ -1283,6 +1288,14 @@ type AuditEntry = AuditResponse['entries'][number];
 
 /** One change, as a sentence. A secret's line never has a value: the history holds none. */
 function whatChanged(entry: AuditEntry): string {
+  // A person's own connection: that it happened, never to which account and never a value.
+  if (entry.kind === 'connection') {
+    return entry.action === 'delete'
+      ? 'Disconnected their own Jira account'
+      : entry.action === 'replace'
+        ? 'Connected their own Jira account again'
+        : 'Connected their own Jira account';
+  }
   if (entry.kind === 'secret') {
     const did = entry.action === 'delete' ? 'Deleted' : entry.action === 'replace' ? 'Replaced' : 'Set';
     return `${did} the secret ${entry.target}${entry.purpose ? `, as: ${PURPOSES[entry.purpose].toLowerCase()}` : ''}`;
@@ -1413,6 +1426,8 @@ export function SettingsPage() {
         These settings can be changed here by an admin, and take effect at once. Everything else, such as who
         the admins are and what Rangefinder connects to, is set only in the config file.
       </p>
+      {/* For everyone who is signed in, and about nobody but the person looking. */}
+      <ConnectionSection />
       {!data.store.configured &&
         (data.demo ? (
           <p className="notice">

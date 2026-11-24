@@ -6,6 +6,7 @@ import { BoardPage } from './BoardPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { newView, refreshEverything, useCacheStatus } from './cache';
 import { ModulesContext } from './modules';
+import { MovesEnabledContext } from './moves';
 import { ReleasePage } from './ReleasePage';
 import { ReviewPage } from './ReviewPage';
 import { SettingsPage } from './SettingsPage';
@@ -72,6 +73,8 @@ function RefreshControl() {
 export function App() {
   const [userName, setUserName] = useState<string | null>(null);
   const [modules, setModules] = useState<Modules | null>(null);
+  /** Whether the config file lets people move work from the boards. False until the server says so. */
+  const [movesEnabled, setMovesEnabled] = useState(false);
   const [meFailed, setMeFailed] = useState<string | null>(null);
   const [meTry, setMeTry] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
@@ -99,6 +102,7 @@ export function App() {
         if (!current) return;
         setUserName(me.user.name);
         setModules(me.modules);
+        setMovesEnabled(me.moves?.enabled === true);
         setMeFailed(null);
       },
       (error: unknown) => {
@@ -113,67 +117,69 @@ export function App() {
 
   return (
     <ModulesContext.Provider value={modules}>
-      <TeamProvider>
-        <header className="site-header">
-          <div className="site-header-inner">
-            <Link to="/" className="brand">
-              Rangefinder
-            </Link>
-            <nav aria-label="Main" className="site-nav">
-              {/* The page being shown is marked aria-current="page"; the stylesheet fills it in. */}
-              <Link
-                to="/"
-                aria-current={pathname === '/' || pathname.startsWith('/slices/') ? 'page' : undefined}
-              >
-                Slices
+      <MovesEnabledContext.Provider value={movesEnabled}>
+        <TeamProvider>
+          <header className="site-header">
+            <div className="site-header-inner">
+              <Link to="/" className="brand">
+                Rangefinder
               </Link>
-              {modules?.boardSummary &&
-                BOARD_LINKS.map(([to, label]) => (
-                  <Link key={to} to={to} aria-current={pathname === to ? 'page' : undefined}>
-                    {label}
-                  </Link>
-                ))}
-              {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
-              <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
-                Settings
-              </Link>
-            </nav>
-            <TeamPicker />
-            <RefreshControl />
-            <ThemeControl />
-            {userName !== null && (
-              <span className="user-name">
-                <span className="visually-hidden">Signed in as </span>
-                {userName}
-              </span>
-            )}
-          </div>
-        </header>
-        {meFailed && (
-          <p role="alert" className="notice notice-warning content">
-            Rangefinder could not find out what is switched on here, so some tabs and sections may be missing:{' '}
-            {meFailed}.{' '}
-            <button type="button" className="button" onClick={() => setMeTry((n) => n + 1)}>
-              Try again
-            </button>
-          </p>
-        )}
-        <main className="content" tabIndex={-1} ref={mainRef}>
-          <Routes>
-            <Route path="/" element={<SlicesPage />} />
-            <Route path="/slices/:key" element={<SlicePage />} />
-            <Route path="/board" element={<ColumnBoardPage />} />
-            <Route path="/upstream" element={<UpstreamPage />} />
-            {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
-            <Route path="/features" element={<Navigate to="/upstream" replace />} />
-            <Route path="/release" element={<ReleasePage />} />
-            <Route path="/walk" element={<BoardPage />} />
-            <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </main>
-      </TeamProvider>
+              <nav aria-label="Main" className="site-nav">
+                {/* The page being shown is marked aria-current="page"; the stylesheet fills it in. */}
+                <Link
+                  to="/"
+                  aria-current={pathname === '/' || pathname.startsWith('/slices/') ? 'page' : undefined}
+                >
+                  Slices
+                </Link>
+                {modules?.boardSummary &&
+                  BOARD_LINKS.map(([to, label]) => (
+                    <Link key={to} to={to} aria-current={pathname === to ? 'page' : undefined}>
+                      {label}
+                    </Link>
+                  ))}
+                {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
+                <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
+                  Settings
+                </Link>
+              </nav>
+              <TeamPicker />
+              <RefreshControl />
+              <ThemeControl />
+              {userName !== null && (
+                <span className="user-name">
+                  <span className="visually-hidden">Signed in as </span>
+                  {userName}
+                </span>
+              )}
+            </div>
+          </header>
+          {meFailed && (
+            <p role="alert" className="notice notice-warning content">
+              Rangefinder could not find out what is switched on here, so some tabs and sections may be
+              missing: {meFailed}.{' '}
+              <button type="button" className="button" onClick={() => setMeTry((n) => n + 1)}>
+                Try again
+              </button>
+            </p>
+          )}
+          <main className="content" tabIndex={-1} ref={mainRef}>
+            <Routes>
+              <Route path="/" element={<SlicesPage />} />
+              <Route path="/slices/:key" element={<SlicePage />} />
+              <Route path="/board" element={<ColumnBoardPage />} />
+              <Route path="/upstream" element={<UpstreamPage />} />
+              {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
+              <Route path="/features" element={<Navigate to="/upstream" replace />} />
+              <Route path="/release" element={<ReleasePage />} />
+              <Route path="/walk" element={<BoardPage />} />
+              <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </main>
+        </TeamProvider>
+      </MovesEnabledContext.Provider>
     </ModulesContext.Provider>
   );
 }

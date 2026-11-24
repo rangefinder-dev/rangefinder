@@ -150,7 +150,12 @@ export function composeLive(
   };
   /** The tracker config the tracker now in use was built from, as text: a change means a rebuild. */
   let trackerBuiltFrom = JSON.stringify(config.tracker);
-  let tracker = { tracker: base.tracker, trackerWriter: base.trackerWriter };
+  let tracker: ReturnType<typeof makeTracker> = {
+    tracker: base.tracker,
+    trackerWriter: base.trackerWriter,
+    trackerMoves: base.trackerMoves ?? null,
+    configuredAccount: base.configuredAccount ?? null,
+  };
   let problem: string | null = null;
   let askAgainAt = 0;
   const now = options.now ?? Date.now;

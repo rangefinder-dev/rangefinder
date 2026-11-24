@@ -2,6 +2,7 @@ import type { BoardDefect, Stage } from '@rangefinder-dev/core/model';
 import { type ReactNode, useId } from 'react';
 import { isBoardStage, isFolded, type ShownColumn } from './board-columns';
 import { blockedText, plural, stageInWords } from './board-shared';
+import { PriorityControl, useDropZones, useMoveCard } from './moves';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 
@@ -124,15 +125,16 @@ export function DefectCard({
 }: {
   defect: Pick<
     BoardDefect,
-    'key' | 'title' | 'url' | 'priority' | 'urgent' | 'owningTeam' | 'blockers' | 'blockerCount'
+    'key' | 'title' | 'stage' | 'url' | 'priority' | 'urgent' | 'owningTeam' | 'blockers' | 'blockerCount'
   >;
   routing: boolean;
   children?: ReactNode;
 }) {
   const priority = defect.priority === null ? null : `Priority: ${defect.priority}`;
   const blocked = blockedText(defect.blockers, defect.blockerCount);
+  const move = useMoveCard({ key: defect.key, stage: defect.stage, kind: 'defect' });
   return (
-    <li className="board-card board-task board-defect" data-urgent={defect.urgent}>
+    <li className="board-card board-task board-defect" data-urgent={defect.urgent} {...move.item}>
       <div className="board-card-top">
         <span className="board-key">
           <TrackerLink url={defect.url} name={`Open ${defect.key}`}>
@@ -154,6 +156,9 @@ export function DefectCard({
       {/* Nobody owns it, so nobody will pick it up: this is the defect that vanishes if it is not said. */}
       {routing && defect.owningTeam === null && <div className="board-flagged">No team: needs routing</div>}
       {children}
+      {move.control}
+      {/* Draws nothing unless the person can move work: then, the priorities Jira allows them to give it. */}
+      <PriorityControl issueKey={defect.key} />
     </li>
   );
 }
@@ -190,6 +195,7 @@ export function DefectLane({
 }) {
   const headingId = useId();
   const bodyId = useId();
+  const zone = useDropZones();
   return (
     <section className="board-lane board-defect-lane" aria-labelledby={headingId}>
       <div className="board-lane-head">
@@ -219,7 +225,7 @@ export function DefectLane({
           columns
             .filter((shown) => !isFolded(shown))
             .map(({ column: { stage } }) => (
-              <div key={stage} className="board-lane-cell">
+              <div key={stage} className="board-lane-cell" {...zone(stage)}>
                 <DefectCards kind={kind} stage={stage} />
               </div>
             ))}

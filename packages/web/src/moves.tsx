@@ -1,0 +1,890 @@
+import {
+  type ConnectionResponse,
+  ConnectionResponseSchema,
+  type MoveBoard,
+  type MoveChoice,
+  type MoveKind,
+  MoveRefusedResponseSchema,
+  MoveResponseSchema,
+  moveTargets,
+  type PrioritiesResponse,
+  PrioritiesResponseSchema,
+  type Stage,
+} from '@rangefinder-dev/core/model';
+import {
+  createContext,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Link } from 'react-router';
+import { forgetAfterWrite, refreshEverything, remembered } from './cache';
+import { stageLabel } from './stage-label';
+import { TrackerLink } from './TrackerLink';
+
+/**
+ * Moving work from the boards. Nothing here changes what a board shows: a move is asked of the
+ * server, which makes it in Jira as the person, and the board is then read again. A card never
+ * looks moved until Jira says it is.
+ *
+ * Where the config file has not switched moves on, none of this draws anything or asks anything.
+ */
+
+/** Whether the config file lets people move work: what /api/me said. False until it has, and where it has not. */
+export const MovesEnabledContext = createContext<boolean>(false);
+
+/** What is being moved: one issue, where it stands, and what kind of card it is. */
+export interface MoveIssue {
+  key: string;
+  stage: Stage;
+  kind: MoveKind;
+  /** False when the server says it would not move this card: it then has no control and is not dragged. */
+  movable?: boolean | undefined;
+}
+
+/** What a move to a stage is sent with, once the person has answered what was asked of them. */
+interface Sending {
+  toStage: Stage;
+  transitionId?: string;
+  confirmLabels?: true;
+}
+
+type Status =
+  /** A limit would be passed: said, and the person decides. */
+  | { phase: 'confirm'; sending: Sending; advice: string }
+  /** The move changes labels in Jira: exactly which is said, and the person decides. */
+  | { phase: 'labels'; sending: Sending; add: string[]; remove: string[] }
+  | { phase: 'moving'; words: string }
+  | { phase: 'choose'; sending: Sending; choices: MoveChoice[] }
+  | { phase: 'failed'; message: string; url: string | null }
+  /** Something to know that is not a refusal: the move was made, and this is what is not yet shown. */
+  | { phase: 'note'; message: string }
+  /** Made: the board is being read again, and the card is still where the last reading put it. */
+  | { phase: 'done'; words: string };
+
+interface Mover {
+  board: MoveBoard;
+  /** The column a stage is drawn in on this board: a move is only ever to another column. */
+  columnOf: (stage: Stage) => string;
+  statusOf(key: string): Status | undefined;
+  /** Whether a request for this card is on its way: there is only ever one at a time. */
+  busy(key: string): boolean;
+  request(issue: MoveIssue, toStage: Stage): void;
+  /** Go ahead with what was asked about: past a limit, or with the labels that were named. */
+  confirm(issue: MoveIssue): void;
+  choose(issue: MoveIssue, transitionId: string): void;
+  dismiss(key: string): void;
+  rank(key: string, where: { before: string } | { after: string }): void;
+  setPriority(key: string, priority: string): void;
+  /** What is being dragged, if anything of ours is. */
+  dragging: { current: MoveIssue | null };
+}
+
+const MoverContext = createContext<Mover | null>(null);
+
+/** The mover of the board this is drawn on, or null: moves are off, or the person is not connected. */
+export const useMover = (): Mover | null => useContext(MoverContext);
+
+type Sent =
+  | { ok: true; readBack: boolean; written: string }
+  | {
+      ok: false;
+      message: string;
+      url: string | null;
+      choices: MoveChoice[];
+      labels: { add: string[]; remove: string[] } | null;
+      code: string;
+      /** Whether Jira may have been changed all the same: the board is then read again. */
+      changed: boolean;
+    };
+
+const UNREACHABLE =
+  'Rangefinder could not be reached, so it is not known whether the move was made. Refresh to see what Jira now says.';
+const UNREADABLE =
+  'The server answered in a way this page does not understand. Refresh to see what Jira now says.';
+/** How long a card may say "done, reading the board again" before it says the board has not been read. */
+const DONE_SHOWN_MS = 10_000;
+
+/** One write, as JSON said to be JSON. The answer is the server's fixed phrase, or words of our own. */
+async function send(path: string, body: unknown): Promise<Sent> {
+  const failed = (message: string, code: string): Sent => ({
+    ok: false,
+    message,
+    url: null,
+    choices: [],
+    labels: null,
+    code,
+    // Not known: read the board again.
+    changed: true,
+  });
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return failed(UNREACHABLE, 'network');
+  }
+  const answer: unknown = await response.json().catch(() => undefined);
+  if (response.ok) {
+    const done = MoveResponseSchema.safeParse(answer);
+    return done.success
+      ? { ok: true, readBack: done.data.now !== null, written: done.data.written }
+      : failed(UNREADABLE, 'bad_response');
+  }
+  const refused = MoveRefusedResponseSchema.safeParse(answer);
+  if (!refused.success) return failed('The move was not made as asked: something went wrong.', 'unknown');
+  // The cause is a few words of the server's own ("Jira answered 403"): said after the phrase.
+  const cause = refused.data.cause ? ` (${refused.data.cause})` : '';
+  return {
+    ok: false,
+    message: `${refused.data.message}${cause}`,
+    url: refused.data.url,
+    choices: refused.data.choices,
+    labels: refused.data.labels,
+    code: refused.data.error,
+    changed: refused.data.changed,
+  };
+}
+
+const readConnection = (): Promise<ConnectionResponse> =>
+  remembered('/api/connection', async () => {
+    const response = await fetch('/api/connection', { headers: { accept: 'application/json' } });
+    const parsed = ConnectionResponseSchema.safeParse(await response.json().catch(() => undefined));
+    if (!response.ok || !parsed.success) throw new Error('connection');
+    return parsed.data;
+  });
+
+/** The person's own connection, where moves are on: null while it is being read, and where they are off. */
+export function useConnection(): ConnectionResponse | null {
+  const enabled = useContext(MovesEnabledContext);
+  const [connection, setConnection] = useState<ConnectionResponse | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    readConnection().then(
+      (read) => {
+        if (current) setConnection(read);
+      },
+      // Not known: the board is shown as it always was, with nothing to move with.
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [enabled]);
+  return enabled ? connection : null;
+}
+
+/** Where a person who has not connected is sent. One line, near the top of a board. */
+function ConnectLine({ connection }: { connection: ConnectionResponse }) {
+  return (
+    <p className="notice move-connect">
+      {connection.needsReconnect
+        ? 'Jira no longer accepts your connection, so you cannot move work from here. '
+        : 'To move work from here, as yourself: '}
+      <Link to="/settings#connection">Connect your Jira account</Link>
+    </p>
+  );
+}
+
+/**
+ * Wraps a board so that its cards can be moved. With moves off, or before the person's connection
+ * is known, it is the board and nothing more.
+ */
+export function MovesBoard({
+  board,
+  data,
+  columnOf = (stage) => stage,
+  advice,
+  children,
+}: {
+  board: MoveBoard;
+  /** What the board was last read as: when it changes, a move that was made has been read back. */
+  data: unknown;
+  columnOf?: (stage: Stage) => string;
+  /** What moving this issue to that stage would do to a limit, when it would pass one. */
+  advice?: (issue: MoveIssue, toStage: Stage) => string | null;
+  children: ReactNode;
+}) {
+  const connection = useConnection();
+  const [statuses, setStatuses] = useState<ReadonlyMap<string, Status>>(new Map());
+  const dragging = useRef<MoveIssue | null>(null);
+  /** Kept in refs so that what a card is given does not change with every draw of the page. */
+  const adviceRef = useRef(advice);
+  adviceRef.current = advice;
+  const columnRef = useRef(columnOf);
+  columnRef.current = columnOf;
+  /** The statuses as they stand now, for what must decide before the next draw: one request at a time. */
+  const now = useRef(statuses);
+  now.current = statuses;
+  /** The timers that turn a "done" nobody followed up into a note, by card. */
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  const set = useCallback((key: string, status: Status | null) => {
+    const next = new Map(now.current);
+    if (status === null) next.delete(key);
+    else next.set(key, status);
+    // Set here as well as in state: a second request in the same moment sees the first.
+    now.current = next;
+    setStatuses(next);
+    const timer = timers.current.get(key);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timers.current.delete(key);
+    }
+  }, []);
+
+  /** Where the keyboard goes when what it was on has gone: the card's own "Move" button. */
+  const focusControl = useCallback((key: string) => {
+    // After the draw that removes the button that was pressed.
+    setTimeout(() => {
+      document.querySelector<HTMLElement>(`[data-move-control="${CSS.escape(key)}"]`)?.focus();
+    }, 0);
+  }, []);
+
+  const isBusy = useCallback((key: string) => {
+    const phase = now.current.get(key)?.phase;
+    return phase === 'moving' || phase === 'done';
+  }, []);
+
+  /** What was changed in Jira, or may have been: nothing this tab holds can be trusted, and the page reads again. */
+  const readAgain = useCallback(() => {
+    forgetAfterWrite();
+    refreshEverything();
+  }, []);
+
+  const act = useCallback(
+    async (key: string, path: string, body: unknown, words: string, sending?: Sending) => {
+      // One request at a time for a card, whatever asked for it: a menu, a drop or a button.
+      if (isBusy(key)) return;
+      set(key, { phase: 'moving', words });
+      const answer = await send(path, body);
+      if (answer.ok) {
+        if (answer.readBack) {
+          set(key, { phase: 'done', words });
+          // A card must not say "done" for ever: if no new reading of the board follows, it says so.
+          timers.current.set(
+            key,
+            setTimeout(() => {
+              timers.current.delete(key);
+              if (now.current.get(key)?.phase !== 'done') return;
+              set(key, {
+                phase: 'note',
+                message: 'The move was made, but the board has not been read again yet: press Refresh.',
+              });
+            }, DONE_SHOWN_MS),
+          );
+        } else {
+          // Made, and not read back: never a refusal. What was written is said.
+          set(key, {
+            phase: 'note',
+            message:
+              `The move was made, but Rangefinder could not read the issue back from Jira. ${answer.written} Refresh to see it.`.replace(
+                /\s+/g,
+                ' ',
+              ),
+          });
+        }
+        readAgain();
+        return;
+      }
+      if (answer.code === 'choose_transition' && answer.choices.length > 0 && sending) {
+        set(key, { phase: 'choose', sending, choices: answer.choices });
+        return;
+      }
+      if (answer.code === 'confirm_labels' && answer.labels && sending) {
+        set(key, { phase: 'labels', sending, add: answer.labels.add, remove: answer.labels.remove });
+        return;
+      }
+      // Every outcome reads the board again but a refusal made before anything was written.
+      if (answer.changed) readAgain();
+      set(key, { phase: 'failed', message: answer.message, url: answer.url });
+      focusControl(key);
+    },
+    [set, focusControl, isBusy, readAgain],
+  );
+
+  const live = useMemo<Mover>(() => {
+    const move = (key: string, sending: Sending) =>
+      void act(
+        key,
+        `/api/issues/${encodeURIComponent(key)}/move`,
+        sending,
+        `Moving to ${stageLabel(sending.toStage)}`,
+        sending,
+      );
+    return {
+      board,
+      columnOf: (stage) => columnRef.current(stage),
+      statusOf: (key) => statuses.get(key),
+      busy: isBusy,
+      request: (issue, toStage) => {
+        if (isBusy(issue.key)) return;
+        const said = adviceRef.current?.(issue, toStage) ?? null;
+        if (said !== null) set(issue.key, { phase: 'confirm', sending: { toStage }, advice: said });
+        else move(issue.key, { toStage });
+      },
+      confirm: (issue) => {
+        const status = statuses.get(issue.key);
+        if (status?.phase === 'confirm') move(issue.key, status.sending);
+        // Exactly the labels that were named: the server works them out again and writes those.
+        if (status?.phase === 'labels') move(issue.key, { ...status.sending, confirmLabels: true });
+      },
+      choose: (issue, transitionId) => {
+        const status = statuses.get(issue.key);
+        if (status?.phase === 'choose') move(issue.key, { ...status.sending, transitionId });
+      },
+      dismiss: (key) => {
+        set(key, null);
+        focusControl(key);
+      },
+      rank: (key, where) => void act(key, `/api/issues/${encodeURIComponent(key)}/rank`, where, 'Reordering'),
+      setPriority: (key, priority) =>
+        void act(
+          key,
+          `/api/issues/${encodeURIComponent(key)}/priority`,
+          { priority },
+          'Setting the priority',
+        ),
+      dragging,
+    };
+  }, [board, statuses, act, set, focusControl, isBusy]);
+
+  // A new reading of the board has arrived: what was made is now shown by the board itself.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new reading is the reason to run
+  useEffect(() => {
+    const done = [...now.current].filter(([, status]) => status.phase === 'done').map(([key]) => key);
+    if (done.length === 0) return;
+    for (const key of done) set(key, null);
+    // The card was drawn again, perhaps in another column: the keyboard follows it there if it
+    // was left on nothing.
+    const last = done.at(-1);
+    if (last !== undefined && (document.activeElement === null || document.activeElement === document.body)) {
+      focusControl(last);
+    }
+  }, [data]);
+  // Nothing is left to fire once the board is gone.
+  useEffect(
+    () => () => {
+      for (const timer of timers.current.values()) clearTimeout(timer);
+    },
+    [],
+  );
+
+  if (connection === null || !connection.enabled) return <>{children}</>;
+  if (!connection.connected) {
+    return (
+      <>
+        <ConnectLine connection={connection} />
+        {children}
+      </>
+    );
+  }
+  return <MoverContext.Provider value={live}>{children}</MoverContext.Provider>;
+}
+
+/**
+ * The stages a card may be moved to from the board it is on: every other column the board has
+ * for a card of its kind. None for a card the server says it would not move.
+ */
+function targetsOf(mover: Mover, issue: MoveIssue): Stage[] {
+  if (issue.movable === false) return [];
+  const here = mover.columnOf(issue.stage);
+  return moveTargets(mover.board, issue.stage, issue.kind).filter((stage) => mover.columnOf(stage) !== here);
+}
+
+/** The first button of what has just appeared takes the keyboard: it was on a control that is now busy or gone. */
+function useFocusOnAppear(shown: boolean) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (shown) ref.current?.focus();
+  }, [shown]);
+  return ref;
+}
+
+interface MenuItem {
+  value: string;
+  text: string;
+  /** For a list of which one is in force: marks it, and it is where the keyboard starts. */
+  checked?: boolean;
+}
+
+/**
+ * A small button that opens a list of things to choose from. Nothing is chosen but by Enter,
+ * Space or a click on an item of the open list: a key pressed on the button, or a letter typed
+ * anywhere, chooses nothing. The arrow keys, Home and End move within the list; Escape and Tab
+ * close it, Escape giving the keyboard back to the button; so does a click anywhere else.
+ */
+function Menu({
+  buttonLabel,
+  buttonText,
+  listLabel,
+  controlKey,
+  items,
+  open,
+  busy,
+  onOpen,
+  onClose,
+  onChoose,
+}: {
+  /** The button's whole name, such as "Move CLAIM-2". */
+  buttonLabel: string;
+  /** The word on it. */
+  buttonText: string;
+  listLabel: string;
+  /** Marks the button as the place the keyboard returns to for this card. */
+  controlKey?: string;
+  items: readonly MenuItem[];
+  open: boolean;
+  busy: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+  onChoose: (value: string) => void;
+}) {
+  const listId = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const radio = items.some((item) => item.checked !== undefined);
+  const entries = (): HTMLElement[] => [
+    ...(list.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []),
+  ];
+
+  // Opened: the keyboard goes into the list, to the item in force or else the first.
+  useEffect(() => {
+    if (!open) return;
+    const all = [...(list.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
+    (all.find((item) => item.getAttribute('aria-checked') === 'true') ?? all[0])?.focus();
+  }, [open]);
+  // A click anywhere else puts it away, choosing nothing.
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && !list.current?.contains(target) && !button.current?.contains(target)) onClose();
+    };
+    document.addEventListener('mousedown', away);
+    return () => document.removeEventListener('mousedown', away);
+  }, [open, onClose]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const all = entries();
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const go = (index: number) => {
+      event.preventDefault();
+      all[(index + all.length) % all.length]?.focus();
+    };
+    if (event.key === 'ArrowDown') go(at + 1);
+    else if (event.key === 'ArrowUp') go(at - 1);
+    else if (event.key === 'Home') go(0);
+    else if (event.key === 'End') go(all.length - 1);
+    else if (event.key === 'Escape') {
+      event.preventDefault();
+      onClose();
+      button.current?.focus();
+    } else if (event.key === 'Tab') onClose();
+    // Any other key, a letter above all, does nothing: there is no choosing by typing.
+  };
+
+  return (
+    <span className="move-menu">
+      <button
+        type="button"
+        ref={button}
+        className="move-button"
+        aria-label={buttonLabel}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-busy={busy}
+        data-move-control={controlKey}
+        // Never disabled, so the keyboard can stay on it: while a request is on its way it opens nothing.
+        onClick={() => (open ? onClose() : !busy && onOpen())}
+      >
+        {buttonText}
+      </button>
+      {open && (
+        <div
+          id={listId}
+          ref={list}
+          className="move-list"
+          role="menu"
+          aria-label={listLabel}
+          onKeyDown={onKeyDown}
+        >
+          {items.map((item) => {
+            const choose = () => {
+              onClose();
+              button.current?.focus();
+              onChoose(item.value);
+            };
+            // A list of which one is in force marks it; a list of things to do has nothing to mark.
+            return radio ? (
+              <button
+                key={item.value}
+                type="button"
+                role="menuitemradio"
+                aria-checked={item.checked === true}
+                tabIndex={-1}
+                onClick={choose}
+              >
+                {item.text}
+              </button>
+            ) : (
+              <button key={item.value} type="button" role="menuitem" tabIndex={-1} onClick={choose}>
+                {item.text}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/**
+ * What a card needs to be moved: what to put on its list item so that it can be dragged, and the
+ * "Move" button that does the same from the keyboard. Both are nothing where moves are off, the
+ * person is not connected, the server would not move the card, or the board has no other column
+ * for it.
+ */
+export function useMoveCard(issue: MoveIssue): {
+  item: {
+    draggable?: true;
+    onDragStart?: (event: DragEvent) => void;
+    onDragEnd?: () => void;
+    'data-moving'?: true;
+  };
+  control: ReactNode;
+} {
+  const mover = useMover();
+  if (!mover) return { item: {}, control: null };
+  const targets = targetsOf(mover, issue);
+  const busy = mover.busy(issue.key);
+  return {
+    item:
+      targets.length === 0
+        ? {}
+        : {
+            draggable: true,
+            onDragStart: (event) => {
+              // While a request for it is on its way the card is not picked up again.
+              mover.dragging.current = busy ? null : issue;
+              // Firefox starts no drag without data. The key is all that is said, and nothing reads it back.
+              event.dataTransfer?.setData('text/plain', issue.key);
+              if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+            },
+            onDragEnd: () => {
+              mover.dragging.current = null;
+            },
+            ...(busy ? { 'data-moving': true as const } : {}),
+          },
+    control: <MoveControl mover={mover} issue={issue} targets={targets} />,
+  };
+}
+
+/** "adds label X, removes label Y": exactly what the server said it would write. */
+function labelChanges(add: readonly string[], remove: readonly string[]): string {
+  return [...add.map((name) => `adds label ${name}`), ...remove.map((name) => `removes label ${name}`)].join(
+    ', ',
+  );
+}
+
+function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue; targets: Stage[] }) {
+  const [open, setOpen] = useState(false);
+  const status = mover.statusOf(issue.key);
+  const asking = status?.phase === 'confirm' || status?.phase === 'labels';
+  const confirm = useFocusOnAppear(asking);
+  const first = useFocusOnAppear(status?.phase === 'choose');
+  const close = useCallback(() => setOpen(false), []);
+  if (targets.length === 0 && status === undefined) return null;
+  const busy = status?.phase === 'moving' || status?.phase === 'done';
+  return (
+    <div className="move">
+      {targets.length > 0 && (
+        <Menu
+          buttonLabel={`Move ${issue.key}`}
+          buttonText="Move"
+          listLabel={`Move ${issue.key} to`}
+          controlKey={issue.key}
+          items={targets.map((stage) => ({ value: stage, text: stageLabel(stage) }))}
+          open={open && !busy}
+          busy={busy}
+          onOpen={() => setOpen(true)}
+          onClose={close}
+          onChoose={(value) => {
+            const to = targets.find((stage) => stage === value);
+            if (to !== undefined) mover.request(issue, to);
+          }}
+        />
+      )}
+      {status?.phase === 'confirm' && (
+        <div className="move-ask">
+          {/* Advice, not a rule: the limit is the team's, and the person may still go ahead. */}
+          <span>{status.advice}</span>{' '}
+          <button type="button" className="button" ref={confirm} onClick={() => mover.confirm(issue)}>
+            Move anyway
+          </button>{' '}
+          <button type="button" className="button" onClick={() => mover.dismiss(issue.key)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {status?.phase === 'labels' && (
+        <div className="move-ask">
+          {/* Label names are the config file's, or the issue's own: shown as text. */}
+          <span>
+            Moving {issue.key} to {stageLabel(status.sending.toStage)} changes its labels in Jira:{' '}
+            {labelChanges(status.add, status.remove)}.
+          </span>{' '}
+          <button type="button" className="button" ref={confirm} onClick={() => mover.confirm(issue)}>
+            Move and change the labels
+          </button>{' '}
+          <button type="button" className="button" onClick={() => mover.dismiss(issue.key)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {busy && (
+        <span className="move-busy" role="status">
+          {status.phase === 'done' ? `${status.words}: done, reading the board again` : status.words}
+        </span>
+      )}
+      {status?.phase === 'choose' && (
+        <fieldset className="move-ask">
+          <legend>
+            Jira offers more than one way to move {issue.key} to {stageLabel(status.sending.toStage)}
+          </legend>
+          {status.choices.map((choice, at) => (
+            <button
+              key={choice.id}
+              type="button"
+              className="button"
+              ref={at === 0 ? first : undefined}
+              onClick={() => mover.choose(issue, choice.id)}
+            >
+              {/* Jira's own names, shown as text. */}
+              {choice.name} (to {choice.toStatus})
+            </button>
+          ))}
+          <button type="button" className="button" onClick={() => mover.dismiss(issue.key)}>
+            Cancel
+          </button>
+        </fieldset>
+      )}
+      {status?.phase === 'note' && (
+        <div className="move-note">
+          {/* Not a refusal, so not an alert: the move was made. */}
+          <span role="status">{status.message}</span>{' '}
+          <button type="button" className="button" onClick={() => mover.dismiss(issue.key)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {status?.phase === 'failed' && (
+        <div className="move-failed">
+          <span role="alert">{status.message}</span>{' '}
+          {status.url !== null && (
+            <TrackerLink url={status.url} name={`Open ${issue.key}`}>
+              open {issue.key}
+            </TrackerLink>
+          )}{' '}
+          <button type="button" className="button" onClick={() => mover.dismiss(issue.key)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What to put on a column's cell so that a card can be dropped there: a function of the stage the
+ * cell stands for. Nothing where there is nothing to move with. Only a card of this page, being
+ * dragged from another column this board lets it go to, is taken: anything else falls through.
+ */
+export function useDropZones(): (stage: Stage) => {
+  onDragOver?: (event: DragEvent) => void;
+  onDragLeave?: (event: DragEvent) => void;
+  onDrop?: (event: DragEvent) => void;
+} {
+  const mover = useMover();
+  return (stage) => {
+    if (!mover) return {};
+    const taking = (): { issue: MoveIssue; to: Stage } | null => {
+      const issue = mover.dragging.current;
+      if (!issue) return null;
+      const to = targetsOf(mover, issue).find((target) => mover.columnOf(target) === mover.columnOf(stage));
+      return to === undefined ? null : { issue, to };
+    };
+    return {
+      onDragOver: (event) => {
+        if (!taking()) return;
+        // Saying it may be dropped here is what makes the browser allow the drop.
+        event.preventDefault();
+        event.currentTarget.setAttribute('data-drop', 'over');
+      },
+      onDragLeave: (event) => event.currentTarget.removeAttribute('data-drop'),
+      onDrop: (event) => {
+        event.currentTarget.removeAttribute('data-drop');
+        const taken = taking();
+        mover.dragging.current = null;
+        if (!taken) return;
+        event.preventDefault();
+        mover.request(taken.issue, taken.to);
+      },
+    };
+  };
+}
+
+type PriorityState =
+  | { phase: 'closed' }
+  | { phase: 'loading' }
+  | { phase: 'open'; priorities: PrioritiesResponse }
+  | { phase: 'failed'; message: string };
+
+/**
+ * A defect's priority, from the names Jira allows this person to give it: asked for only when the
+ * list is opened, and set only by choosing an item of it.
+ */
+export function PriorityControl({ issueKey, movable = true }: { issueKey: string; movable?: boolean }) {
+  const mover = useMover();
+  const [state, setState] = useState<PriorityState>({ phase: 'closed' });
+  const close = useCallback(() => setState({ phase: 'closed' }), []);
+  if (!mover || !movable) return null;
+  const busy = mover.busy(issueKey) || state.phase === 'loading';
+  const load = async () => {
+    setState({ phase: 'loading' });
+    try {
+      const response = await fetch(`/api/issues/${encodeURIComponent(issueKey)}/priorities`, {
+        headers: { accept: 'application/json' },
+      });
+      const answer: unknown = await response.json().catch(() => undefined);
+      if (!response.ok) {
+        const refused = MoveRefusedResponseSchema.safeParse(answer);
+        setState({
+          phase: 'failed',
+          message: refused.success ? refused.data.message : 'The priorities could not be read.',
+        });
+        return;
+      }
+      const parsed = PrioritiesResponseSchema.safeParse(answer);
+      setState(
+        parsed.success
+          ? { phase: 'open', priorities: parsed.data }
+          : { phase: 'failed', message: UNREADABLE },
+      );
+    } catch {
+      setState({ phase: 'failed', message: 'Rangefinder could not be reached.' });
+    }
+  };
+  const priorities = state.phase === 'open' ? state.priorities : null;
+  const none = priorities !== null && priorities.allowed.length === 0;
+  return (
+    <div className="move move-priority">
+      <Menu
+        buttonLabel={`Change the priority of ${issueKey}`}
+        buttonText="Priority"
+        listLabel={`Priority of ${issueKey}`}
+        items={(priorities?.allowed ?? []).map((name) => ({
+          value: name,
+          text: name,
+          checked: name === priorities?.current,
+        }))}
+        open={priorities !== null && !none}
+        busy={busy}
+        onOpen={() => void load()}
+        onClose={close}
+        onChoose={(value) => {
+          const chosen = priorities?.allowed.find((name) => name === value);
+          if (chosen !== undefined && chosen !== priorities?.current) mover.setPriority(issueKey, chosen);
+        }}
+      />
+      {state.phase === 'failed' && (
+        <span role="alert" className="move-failed">
+          {state.message}
+        </span>
+      )}
+      {none && <span className="move-failed">Jira lets you set no priority on this issue.</span>}
+    </div>
+  );
+}
+
+/** Reordering one slice among those it is listed with, in the tracker's own order of rank. */
+export function RankControls({
+  issueKey,
+  above,
+  below,
+  top,
+}: {
+  issueKey: string;
+  /** The slice just above it in the list it is in, or null when it is first there. */
+  above: string | null;
+  below: string | null;
+  /** The highest-ranked slice of the column on the whole board, or null when this is it. */
+  top: string | null;
+}) {
+  const mover = useMover();
+  if (!mover) return null;
+  const busy = mover.busy(issueKey);
+  const button = (label: string, name: string, where: { before: string } | { after: string } | null) =>
+    where !== null && (
+      <button
+        type="button"
+        className="button move-rank"
+        aria-label={`${name} ${issueKey}`}
+        onClick={() => !busy && mover.rank(issueKey, where)}
+      >
+        {label}
+      </button>
+    );
+  return (
+    <span className="move-ranks">
+      {button('Up', 'Move up', above === null ? null : { before: above })}
+      {button('Down', 'Move down', below === null ? null : { after: below })}
+      {button('Top', 'Move to top', top === null ? null : { before: top })}
+    </span>
+  );
+}
+
+/** What a move did not do, beside the card it was for: for cards that have no "Move to" control. */
+export function MoveStatusLine({ issueKey }: { issueKey: string }) {
+  const mover = useMover();
+  const status = mover?.statusOf(issueKey);
+  if (!mover || !status) return null;
+  if (status.phase === 'moving' || status.phase === 'done') {
+    return (
+      <span className="move-busy" role="status">
+        {status.phase === 'done' ? `${status.words}: done, reading the board again` : status.words}
+      </span>
+    );
+  }
+  if (status.phase === 'note') {
+    return (
+      <span className="move-note">
+        <span role="status">{status.message}</span>{' '}
+        <button type="button" className="button" onClick={() => mover.dismiss(issueKey)}>
+          Dismiss
+        </button>
+      </span>
+    );
+  }
+  if (status.phase !== 'failed') return null;
+  return (
+    <span className="move-failed">
+      <span role="alert">{status.message}</span>{' '}
+      <button type="button" className="button" onClick={() => mover.dismiss(issueKey)}>
+        Dismiss
+      </button>
+    </span>
+  );
+}

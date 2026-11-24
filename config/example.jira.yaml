@@ -100,6 +100,18 @@ tracker:
   #     android:
   #       prefixes: ["[And]", "(And)", "AND -", "And -"]
   #       repo: your-org/android-app
+  # Moving work from the boards (docs/moves.md). Left out, Rangefinder moves no ticket and nothing
+  # on any page says otherwise. Switched on, a signed-in person can move one issue at a time, as
+  # themselves, with their OWN Jira account: each pastes an API token of their own on the Settings
+  # page, and it is kept sealed in the store. The account in "auth" above is never used for a move
+  # on a shared server. Rangefinder never moves anything by itself. Needs "store" (below).
+  # moves:
+  #   enabled: true
+  #   allowOtherAccountEmail: false   # true: an account with another email than the sign-in's may be connected
+  #   perMinute: 60                   # the most moves one person may make in a minute
+  #   # For ONE person on their own machine (identity.kind: local) only, in place of connecting:
+  #   # move with the account "auth" names. Refused with any other identity. Needs no store.
+  #   # useConfiguredAccount: true
 # Source control (docs/github.md). Give exactly one of tokenEnv and app.
 # sourceControl:
 #   kind: github

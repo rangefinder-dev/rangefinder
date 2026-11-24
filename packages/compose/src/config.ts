@@ -18,6 +18,7 @@ import {
   repoAllowed,
 } from '@rangefinder-dev/checkouts';
 import { AuditConfigSchema, ModulesSchema, UserSchema } from '@rangefinder-dev/core';
+import { TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
 import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
 
@@ -322,7 +323,8 @@ export const RangefinderConfigSchema = z
      */
     tracker: z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('none') }),
-      z.strictObject({ kind: z.literal('memory') }),
+      // The sample data may be moved too (the demo): by the one local person, and only there.
+      z.strictObject({ kind: z.literal('memory'), moves: TrackerMovesConfigSchema.optional() }),
       JiraTrackerConfigSchema,
     ]),
     /** Later plans add members: trusted proxy, ... */
@@ -410,6 +412,35 @@ export const RangefinderConfigSchema = z
         message:
           'cannot be set in demo mode: demo answers to anyone as the one local person, who is an admin. Remove store, or set demo to false',
       });
+    }
+    // Moves are each person's own act with their own account. The account the config names is
+    // everybody's on a shared server, so it may move only where there is one person: local identity.
+    const moves = config.tracker.kind === 'none' ? undefined : config.tracker.moves;
+    if (moves?.enabled) {
+      if (moves.useConfiguredAccount && config.identity.kind !== 'local') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['tracker', 'moves', 'useConfiguredAccount'],
+          message:
+            'is only for identity.kind local, one person on their own machine: with any other identity every signed-in person would move work as the one account the config names. Remove it, and each person connects their own account',
+        });
+      }
+      if (config.tracker.kind === 'memory' && !moves.useConfiguredAccount) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['tracker', 'moves', 'useConfiguredAccount'],
+          message:
+            "must be true for the sample data: it has no accounts for a person to connect, so its moves are the one local person's",
+        });
+      }
+      if (!moves.useConfiguredAccount && !config.store) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['tracker', 'moves'],
+          message:
+            'needs a store: each person\'s own connection to the tracker is kept there, sealed. Set "store" (docs/settings.md)',
+        });
+      }
     }
     const serverDraft = config.plan.serverDraft;
     if (serverDraft) {
