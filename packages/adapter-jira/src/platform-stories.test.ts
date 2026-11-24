@@ -1524,3 +1524,156 @@ describe('recently released slices, with platform stories shown as one', () => {
     ]);
   });
 });
+
+describe('which stories a slice is, asked afresh for a move', () => {
+  const stories = () => [
+    story('CLAIM-12', '[And] - Verification status polling'),
+    story('CLAIM-13', '[iOS] Verification status polling'),
+    story('CLAIM-14', 'A story on its own'),
+    story('CLAIM-15', '[iOS] Only one platform so far'),
+    subtask('CLAIM-20', 'CLAIM-12'),
+  ];
+  const asked = async (tracker: JiraTracker, keys: string[], fresh = true) =>
+    (await tracker.storyGroupings(keys, { fresh })).groupings;
+
+  test('the lead is the slice, with every story and its platform, lowest number first', async () => {
+    const { tracker } = make(stories());
+    const [lead, other, plain, alone, task, absent] = await asked(tracker, [
+      'CLAIM-12',
+      'CLAIM-13',
+      'CLAIM-14',
+      'CLAIM-15',
+      'CLAIM-20',
+      'CLAIM-999',
+    ]);
+    expect(lead).toEqual({
+      kind: 'group',
+      slice: 'CLAIM-12',
+      members: [
+        { key: 'CLAIM-12', platform: 'android' },
+        { key: 'CLAIM-13', platform: 'ios' },
+      ],
+    });
+    // Any other story of it is not the slice: it is said which slice it belongs to.
+    expect(other).toEqual({ kind: 'member', slice: 'CLAIM-12' });
+    // A story no other shares a title with is a slice of one, with or without a platform.
+    expect(plain).toEqual({ kind: 'single' });
+    expect(alone).toEqual({ kind: 'single' });
+    // What the reading of the stories does not hold is not known to it.
+    expect(task).toEqual({ kind: 'unknown' });
+    expect(absent).toEqual({ kind: 'unknown' });
+  });
+
+  test('every asking reads the stories again, whatever is still held', async () => {
+    const { tracker, jira, scans } = make(stories());
+    await tracker.listSlices({});
+    expect(scans()).toBe(1);
+    expect((await asked(tracker, ['CLAIM-14']))[0]).toEqual({ kind: 'single' });
+    expect(scans()).toBe(2);
+    // A story is retitled in Jira into the group: the very next asking has it, with no time passed.
+    (jira.issue('CLAIM-14') as JiraIssue).fields.summary = '(iOS) Verification status polling';
+    const [lead] = await asked(tracker, ['CLAIM-12']);
+    expect(scans()).toBe(3);
+    expect(lead?.kind === 'group' && lead.members.map((member) => member.key)).toEqual([
+      'CLAIM-12',
+      'CLAIM-13',
+      'CLAIM-14',
+    ]);
+    // One asking for two keys is one reading: both answers are of the same moment.
+    await asked(tracker, ['CLAIM-12', 'CLAIM-13']);
+    expect(scans()).toBe(4);
+  });
+
+  test('askings that arrive while the stories are being read share the one reading that follows, never one each', async () => {
+    const { tracker, scans } = make(stories());
+    const first = asked(tracker, ['CLAIM-12']);
+    // Five more arrive while the first is being read: none can use it, since it began before they came.
+    const later = [1, 2, 3, 4, 5].map(() => asked(tracker, ['CLAIM-12']));
+    const answers = await Promise.all([first, ...later]);
+    expect(scans()).toBe(2);
+    for (const [answer] of answers) expect(answer).toMatchObject({ kind: 'group', slice: 'CLAIM-12' });
+    // And one that arrives after those is a reading of its own again.
+    await asked(tracker, ['CLAIM-12']);
+    expect(scans()).toBe(3);
+  });
+
+  test('the shared reading that follows is of after they arrived: it has what changed meanwhile', async () => {
+    const { tracker, jira } = make(stories());
+    const first = asked(tracker, ['CLAIM-12']);
+    const second = asked(tracker, ['CLAIM-12']);
+    (jira.issue('CLAIM-14') as JiraIssue).fields.summary = '(iOS) Verification status polling';
+    await first;
+    const [lead] = await second;
+    expect(lead?.kind === 'group' && lead.members).toHaveLength(3);
+  });
+
+  test('a few fresh readings a minute for everyone together; past that it is said, with no reading', async () => {
+    const { tracker, scans, clock } = make(stories());
+    for (let i = 0; i < 6; i += 1) expect((await asked(tracker, ['CLAIM-12']))[0]?.kind).toBe('group');
+    expect(scans()).toBe(6);
+    const over = await tracker.storyGroupings(['CLAIM-12', 'CLAIM-14'], { fresh: true });
+    expect(over).toEqual({ groupings: [{ kind: 'busy' }, { kind: 'busy' }], requests: 0 });
+    expect(scans()).toBe(6);
+    // The boards are not held up by it: they read as they always did.
+    clock.now += 11_000;
+    await tracker.listSlices({});
+    expect(scans()).toBe(7);
+    clock.now += 50_000;
+    expect((await asked(tracker, ['CLAIM-12']))[0]?.kind).toBe('group');
+    // tracker.moves.perMinute widens it: a tenth as many, and never fewer than six.
+    const wide = make(stories(), { moves: { enabled: true, perMinute: 100 } });
+    for (let i = 0; i < 10; i += 1) expect((await asked(wide.tracker, ['CLAIM-12']))[0]?.kind).toBe('group');
+    expect((await asked(wide.tracker, ['CLAIM-12']))[0]?.kind).toBe('busy');
+  });
+
+  test('when the stories cannot be read, that is said, nothing is guessed, and the boards keep the reading they had', async () => {
+    const { tracker, jira, scans } = make(stories());
+    const before = (await tracker.listSlices({})).slices.map((slice) => slice.key);
+    expect(scans()).toBe(1);
+    jira.failNext(503);
+    const answer = await tracker.storyGroupings(['CLAIM-12'], { fresh: true });
+    expect(answer.groupings[0]?.kind).toBe('unavailable');
+    expect(JSON.stringify(answer)).not.toContain('secret');
+    // What the boards share was not dropped for the reading that failed: no new one is made for them.
+    const calls = jira.calls.length;
+    expect((await tracker.listSlices({})).slices.map((slice) => slice.key)).toEqual(before);
+    expect(jira.calls.slice(calls).some((call) => String(call.body?.jql).endsWith('ORDER BY key DESC'))).toBe(
+      false,
+    );
+  });
+
+  test('a fresh reading that worked is what the boards then share', async () => {
+    const { tracker, jira, scans } = make(stories());
+    await tracker.listSlices({});
+    (jira.issue('CLAIM-14') as JiraIssue).fields.summary = '(iOS) Verification status polling';
+    await asked(tracker, ['CLAIM-12']);
+    expect(scans()).toBe(2);
+    const slice = (await tracker.listSlices({})).slices.find((held) => held.key === 'CLAIM-12');
+    expect(scans()).toBe(2);
+    expect(slice?.grouped?.from).toEqual(['CLAIM-12', 'CLAIM-13', 'CLAIM-14']);
+  });
+
+  test('it says how many requests the reading took, and none when it used what the boards already share', async () => {
+    // Two stories to a page here: four stories are two pages.
+    const { tracker } = make(stories());
+    expect((await tracker.storyGroupings(['CLAIM-12'], { fresh: true })).requests).toBe(2);
+    // Not asked afresh: what is held is used, and costs nothing.
+    const held = await tracker.storyGroupings(['CLAIM-14', 'CLAIM-999'], { fresh: false });
+    expect(held).toEqual({ groupings: [{ kind: 'single' }, { kind: 'unknown' }], requests: 0 });
+    // With nothing held, it is read as a board would read it, once, and that is counted.
+    const cold = make(stories());
+    expect((await cold.tracker.storyGroupings(['CLAIM-14'], { fresh: false })).requests).toBe(2);
+    expect(cold.scans()).toBe(1);
+    expect((await cold.tracker.storyGroupings(['CLAIM-14'], { fresh: false })).requests).toBe(0);
+    expect(cold.scans()).toBe(1);
+  });
+
+  test('with the setting off every story is a slice of one, and nothing is read', async () => {
+    const { tracker, jira } = make(stories(), { platformStories: undefined });
+    expect(await tracker.storyGroupings(['CLAIM-12', 'CLAIM-13'], { fresh: true })).toEqual({
+      groupings: [{ kind: 'single' }, { kind: 'single' }],
+      requests: 0,
+    });
+    expect(jira.calls).toEqual([]);
+  });
+});

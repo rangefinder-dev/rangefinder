@@ -886,6 +886,39 @@ fieldset.move-ask {
   font-weight: 600;
 }
 
+/*
+ * The tickets of a slice shown from several stories: a small list, one ticket to a line, that
+ * wraps inside the card on a narrow screen. No columns: a phone reads it top to bottom.
+ */
+.move-group p,
+.move-members p {
+  margin: 0;
+}
+
+.move-members,
+ul.move-members,
+.move-members ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-weight: 400;
+}
+
+.move-members li {
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid currentColor;
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+.move-members > div {
+  margin-top: 4px;
+}
+
+.move-members > div > p {
+  font-weight: 600;
+}
+
 /* Said in words and marked by a border, never by colour alone. */
 .move-failed {
   flex-basis: 100%;

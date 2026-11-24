@@ -324,7 +324,15 @@ export const RangefinderConfigSchema = z
     tracker: z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('none') }),
       // The sample data may be moved too (the demo): by the one local person, and only there.
-      z.strictObject({ kind: z.literal('memory'), moves: TrackerMovesConfigSchema.optional() }),
+      z.strictObject({
+        kind: z.literal('memory'),
+        moves: TrackerMovesConfigSchema.optional(),
+        /**
+         * Adds to the sample data one slice shown from several stories, one per platform, as
+         * `tracker.platformStories` shows them with a real tracker: for a demo of moving such a slice.
+         */
+        groupedSlice: z.boolean().optional(),
+      }),
       JiraTrackerConfigSchema,
     ]),
     /** Later plans add members: trusted proxy, ... */

@@ -25,8 +25,9 @@ export const SAMPLE_TODAY = Date.parse('2026-11-23T00:00:00.000Z');
  * Each slice carries a rank, written the way Jira writes its own, and the ranks do not follow the
  * keys: the order of commitment on the Upstream board is then plainly not the order of the keys.
  */
-export function sampleData(today?: Date): TrackerSeed {
+export function sampleData(today?: Date, options: { groupedSlice?: boolean } = {}): TrackerSeed {
   const seed = writtenSample();
+  if (options.groupedSlice === true) addGroupedSlice(seed);
   const moved = today === undefined ? Number.NaN : today.getTime() - SAMPLE_TODAY;
   if (Number.isNaN(moved) || moved === 0) return seed;
   for (const dated of [...seed.slices, ...(seed.defects ?? [])]) {
@@ -35,6 +36,45 @@ export function sampleData(today?: Date): TrackerSeed {
     }
   }
   return seed;
+}
+
+/**
+ * One more slice, of the kind a tracker that shows one story per platform as one slice gives: it
+ * is shown from three stories, each of them a task of it, and stands where the least advanced
+ * stands. Only added when asked for, so that a demo can show such a slice being moved; the
+ * sample is otherwise exactly what it was.
+ */
+function addGroupedSlice(seed: TrackerSeed): void {
+  const title = 'See a claim change status as it happens';
+  seed.slices.push({
+    key: 'CLAIM-30',
+    title,
+    featureKey: 'CLAIM',
+    stage: 'ready',
+    intent: 'A policy holder watching a claim sees its status change without reloading, on every platform.',
+    intentBlocks: [],
+    examples: [
+      makeExample(
+        'CLAIM-30-E1',
+        'a policy holder with a claim open on their screen',
+        'the claim is approved',
+        'the screen says so within a minute, without being reloaded',
+      ),
+    ],
+    owningTeam: 'claims',
+    updatedAt: '2026-11-20T02:00:00.000Z',
+    blockers: [],
+    url: null,
+    rank: '0|i0002f:',
+    grouped: { from: ['CLAIM-30', 'CLAIM-31', 'CLAIM-32'] },
+  });
+  const story = { sliceKey: 'CLAIM-30', blockers: [], url: null };
+  seed.tasks.push(
+    { ...story, key: 'CLAIM-30', title: `[iOS] ${title}`, stage: 'ready', repo: 'insurer/ios-app' },
+    { ...story, key: 'CLAIM-31', title: `[And] ${title}`, stage: 'ready', repo: 'insurer/android-app' },
+    // Ahead of the others: a move of the slice forward to a stage it has passed leaves it as it is.
+    { ...story, key: 'CLAIM-32', title: `[Web] ${title}`, stage: 'in-review', repo: 'insurer/web-app' },
+  );
 }
 
 function writtenSample(): TrackerSeed {

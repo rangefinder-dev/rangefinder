@@ -16,7 +16,6 @@ import type {
   ErrorResponse,
   GateLogResponse,
   MeResponse,
-  MoveResponse,
   PlanCheckResponse,
   PlanContextResponse,
   PlanDraftResponse,
@@ -38,7 +37,7 @@ import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
 import { buildBoardColumns } from './board-views.js';
 import { readGateLog } from './gate-log.js';
-import { Moves, type MovesOptions, MovesRequestError } from './moves.js';
+import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
 import { DraftGate, draftPlan, readContextPack } from './plan-draft.js';
 import {
   approveStoredPlan,
@@ -597,15 +596,13 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   });
   const moveRoute = (
     path: string,
-    run: (deps: Deps, user: User, key: string, body: unknown) => Promise<MoveResponse>,
+    run: (deps: Deps, user: User, key: string, body: unknown) => Promise<MoveSaid>,
   ) =>
     app.post(path, async (c) => {
       const sent = await jsonBody(c);
       if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
       if (sent.status !== 200) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
-      return c.json<MoveResponse>(
-        await run(c.get('deps'), c.get('user'), c.req.param('key') ?? '', sent.body),
-      );
+      return c.json<MoveSaid>(await run(c.get('deps'), c.get('user'), c.req.param('key') ?? '', sent.body));
     });
   moveRoute('/api/issues/:key/move', (deps, user, key, body) => moves.move(deps, user, key, body));
   moveRoute('/api/issues/:key/rank', (deps, user, key, body) => moves.rank(deps, user, key, body));

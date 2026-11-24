@@ -163,6 +163,7 @@ function harness(
                 fetch: fake.fetch,
                 rank: async () => ({ from: RANK_FIELD }),
                 names: () => reader.names(),
+                groupings: (keys, options) => reader.storyGroupings(keys, options),
               })
             : null,
         };
@@ -1445,11 +1446,13 @@ describe('after the security review', () => {
     expect((await plain.as(ADA).get('/api/upstream')).body.cards.some(says)).toBe(false);
     expect((await plain.as(ADA).get('/api/release')).body.slices.some(says)).toBe(false);
 
+    // With stories shown together switched on, a story no other shares a title with is a slice
+    // of one: it says nothing, and is moved as any story is. (Slices of several stories have
+    // tests of their own, below.)
     const grouped = harness({
       tracker: jira({ enabled: true }, { platformStories: { platforms: { ios: { prefixes: ['[iOS]'] } } } }),
     });
     await connect(grouped, ADA, ADA_TOKEN);
-    const why = 'Stories shown together as one slice are not moved from here: move the story in Jira.';
     for (const [path, list] of [
       ['/api/board/columns', 'cards'],
       ['/api/upstream', 'cards'],
@@ -1457,17 +1460,17 @@ describe('after the security review', () => {
     ] as const) {
       const cards = (await grouped.as(ADA).get(path)).body[list];
       expect(cards.length).toBeGreaterThan(0);
-      expect(cards.every((card: Body) => card.movable === false && card.movableWhy === why)).toBe(true);
+      expect(cards.some(says)).toBe(false);
     }
-    // Their sub-tasks are still tasks, and still moved.
     const tasks = (await grouped.as(ADA).get('/api/board/columns')).body.cards.flatMap(
       (card: Body) => card.tasks,
     );
     expect(tasks.length).toBeGreaterThan(0);
     expect(tasks.some((task: Body) => 'movable' in task)).toBe(false);
     // What the flag says is what the server does.
-    const refused = await grouped.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
-    expect(refused.body.error).toBe('not_movable');
+    expect(
+      (await grouped.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' })).status,
+    ).toBe(200);
     expect(
       (await grouped.as(ADA).send('POST', '/api/issues/CLAIM-14/move', { toStage: 'in-review' })).status,
     ).toBe(200);
@@ -1593,5 +1596,483 @@ describe('after the security review', () => {
       'https://example.atlassian.net/browse/CLAIM-2',
       false,
     ]);
+  });
+});
+
+describe('a slice shown from several stories moves all of them together', () => {
+  const platformStories = {
+    platforms: {
+      ios: { prefixes: ['[iOS]'] },
+      android: { prefixes: ['[And]'] },
+      web: { prefixes: ['[Web]'] },
+    },
+  };
+  const story = (key: string, summary: string, status = 'Ready for Dev') => ({
+    key,
+    fields: {
+      summary,
+      issuetype: { name: 'Story' },
+      status: { name: status },
+      updated: '2026-11-20T10:00:00.000+1100',
+      labels: [],
+      description: null,
+      [RANK_FIELD]: `0|r${key.replace(/\D/g, '').padStart(5, '0')}:`,
+    },
+  });
+  const extraIssues = () => [
+    story('CLAIM-812', '[And] Status polling'),
+    story('CLAIM-813', '[iOS] Status polling'),
+    story('CLAIM-814', '[Web] Status polling'),
+    {
+      key: 'CLAIM-840',
+      fields: {
+        summary: 'Task CLAIM-840',
+        issuetype: { name: 'Sub-task' },
+        status: { name: 'In Dev' },
+        parent: { key: 'CLAIM-813' },
+        labels: [],
+      },
+    },
+    ...Array.from({ length: 13 }, (_, at) =>
+      story(`CLAIM-${900 + at}`, `${at % 2 ? '[iOS]' : '[And]'} Wide`),
+    ),
+    // Exactly as many stories as are changed in one go.
+    ...Array.from({ length: 12 }, (_, at) =>
+      story(`CLAIM-${950 + at}`, `${at % 2 ? '[iOS]' : '[And]'} Broad`),
+    ),
+  ];
+  const grouped = async (
+    moves: Record<string, unknown> = { enabled: true },
+    jiraOptions: FakeJiraOptions = {},
+  ) => {
+    const h = harness(
+      { tracker: jira(moves, { platformStories }) },
+      { jira: { extraIssues: extraIssues(), ...jiraOptions } },
+    );
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    return h;
+  };
+  const move = (h: Harness, body: Record<string, unknown>, email = ADA) =>
+    h.as(email).send('POST', '/api/issues/CLAIM-812/move', { toStage: 'in-build', ...body });
+  const confirmedMove = async (h: Harness, email = ADA) => {
+    const asked = await move(h, {}, email);
+    expect(asked.body.error).toBe('confirm_group');
+    return move(
+      h,
+      { confirmMembers: asked.body.members.map((m: Body) => m.key), confirmPlan: asked.body.plan },
+      email,
+    );
+  };
+  const MEMBERS = ['CLAIM-812', 'CLAIM-813', 'CLAIM-814'];
+
+  test('the cards say what the server would do: the slice moves, its stories do not on their own', async () => {
+    const h = await grouped();
+    const board = (await h.as(ADA).get('/api/board/columns')).body;
+    const card = board.cards.find((held: Body) => held.key === 'CLAIM-812');
+    expect('movable' in card).toBe(false);
+    expect(card.stories).toEqual(MEMBERS);
+    const tasks = Object.fromEntries(card.tasks.map((task: Body) => [task.key, task]));
+    for (const key of MEMBERS) {
+      expect(tasks[key].movable).toBe(false);
+      expect(tasks[key].movableWhy).toMatch(/move the slice/);
+    }
+    // A sub-task of one of the stories is a task as any other, and is moved as one.
+    expect('movable' in tasks['CLAIM-840']).toBe(false);
+    // A story on its own is a slice of one: it moves as any story does, and says nothing.
+    const alone = board.cards.find((held: Body) => held.key === 'CLAIM-2');
+    expect('movable' in alone).toBe(false);
+    expect('stories' in alone).toBe(false);
+    // More stories than are changed in one go: said on the card, as the server would refuse it.
+    const wide = board.cards.find((held: Body) => held.key === 'CLAIM-900');
+    expect(wide.movable).toBe(false);
+    expect(wide.movableWhy).toMatch(/more than 12 stories/);
+    for (const path of ['/api/upstream', '/api/release'] as const) {
+      const list = (await h.as(ADA).get(path)).body;
+      const cards: Body[] = list.cards ?? list.slices;
+      expect(cards.filter((held) => held.movable === false).map((held) => held.key)).toEqual(
+        cards.some((held) => held.key === 'CLAIM-900') ? ['CLAIM-900'] : [],
+      );
+    }
+    // What the flags say is what the server does.
+    expect(
+      (await h.as(ADA).send('POST', '/api/issues/CLAIM-813/move', { toStage: 'in-build' })).body.error,
+    ).toBe('move_the_slice');
+    expect(
+      (await h.as(ADA).send('POST', '/api/issues/CLAIM-900/move', { toStage: 'in-build' })).body.error,
+    ).toBe('group_too_large');
+    expect((await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' })).status).toBe(
+      200,
+    );
+    expect(
+      (await h.as(ADA).send('POST', '/api/issues/CLAIM-840/move', { toStage: 'in-review' })).status,
+    ).toBe(200);
+  });
+
+  test('unconfirmed it answers with the list to confirm, and writes nothing', async () => {
+    const h = await grouped();
+    const asked = await move(h, {});
+    expect(asked.status).toBe(409);
+    expect(asked.body).toMatchObject({
+      error: 'confirm_group',
+      message: MOVE_PHRASES.confirm_group,
+      changed: false,
+    });
+    expect(asked.body.plan).toMatch(/^[a-f0-9]{64}$/);
+    expect(asked.body.members.map((m: Body) => [m.key, m.platform, m.from, m.to, m.outcome])).toEqual([
+      ['CLAIM-812', 'android', 'ready', 'in-build', 'will_move'],
+      ['CLAIM-813', 'ios', 'ready', 'in-build', 'will_move'],
+      ['CLAIM-814', 'web', 'ready', 'in-build', 'will_move'],
+    ]);
+    expect(h.writes()).toEqual([]);
+  });
+
+  test('confirmed, every story is moved with the credential of the person who asked, and no other', async () => {
+    const h = await grouped();
+    const done = await confirmedMove(h);
+    expect(done.status).toBe(200);
+    expect(done.body.members.map((m: Body) => [m.key, m.outcome])).toEqual(
+      MEMBERS.map((key) => [key, 'moved']),
+    );
+    expect(done.body.now).toMatchObject({ key: 'CLAIM-812', stage: 'in-build' });
+    expect(MEMBERS.map((key) => statusOf(h, key))).toEqual(['In Dev', 'In Dev', 'In Dev']);
+    expect(h.writes()).toHaveLength(3);
+    for (const call of h.writes()) expect(call.headers.authorization).toBe(authOf(ADA, ADA_TOKEN));
+    // The board, read again, has the slice where its stories now are.
+    const board = (await h.as(ADA).get('/api/board/columns')).body;
+    expect(board.cards.find((held: Body) => held.key === 'CLAIM-812').stage).toBe('in-build');
+    noTokenAnywhere(h);
+  });
+
+  test("the tickets are the tracker's, never the request's: a key sent is compared, and a foreign one refused unsent", async () => {
+    const h = await grouped();
+    const asked = await move(h, {});
+    h.reset();
+    // A key of another project, or no key at all, is refused before the credential is read.
+    for (const body of [
+      { confirmMembers: [...MEMBERS, 'OTHER-1'], confirmPlan: asked.body.plan },
+      { confirmMembers: [...MEMBERS, 'nonsense'], confirmPlan: asked.body.plan },
+      { transitions: { 'OTHER-1': '31' } },
+    ]) {
+      const refused = await move(h, body);
+      expect(refused.status).toBe(400);
+      expect(h.jira.calls).toEqual([]);
+    }
+    // One of the project that is not of the slice is not added to it: the list is shown again.
+    const added = await move(h, { confirmMembers: [...MEMBERS, 'CLAIM-2'], confirmPlan: asked.body.plan });
+    expect(added.body.error).toBe('confirm_group');
+    expect(added.body.members.map((m: Body) => m.key)).toEqual(MEMBERS);
+    expect(h.writes()).toEqual([]);
+    expect(
+      h.jira.calls.some((call) => call.path.includes('CLAIM-2?') || call.path.includes('CLAIM-2/')),
+    ).toBe(false);
+    expect(statusOf(h, 'CLAIM-2')).not.toBe('In Dev');
+  });
+
+  test('a body with more keys than the cap, or anything else it does not take, is refused', async () => {
+    const h = await grouped();
+    const many = Array.from({ length: 13 }, (_, at) => `CLAIM-${at + 1}`);
+    for (const body of [
+      { confirmMembers: many },
+      { confirmMembers: [] },
+      { confirmMembers: 'CLAIM-812' },
+      { confirmPlan: 'not a plan' },
+      { members: MEMBERS },
+      { transitions: Object.fromEntries(many.map((key) => [key, '31'])) },
+    ]) {
+      expect((await move(h, body)).status).toBe(400);
+    }
+    expect(h.jira.calls).toEqual([]);
+  });
+
+  test('a story that cannot make the move refuses them all: 409, each ticket with its reason, nothing changed', async () => {
+    const transitions = open.map((t) =>
+      t.to === 'In Dev' ? { ...t, onlyIssues: ['CLAIM-812', 'CLAIM-814', 'CLAIM-2'] } : t,
+    );
+    const h = await grouped({ enabled: true }, { transitions });
+    const refused = await move(h, {});
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ error: 'group_refused', changed: false });
+    const second = refused.body.members[1];
+    expect(second).toMatchObject({
+      key: 'CLAIM-813',
+      outcome: 'refused',
+      reason: 'no_such_move',
+      said: MOVE_PHRASES.no_such_move,
+      url: 'https://example.atlassian.net/browse/CLAIM-813',
+    });
+    expect(h.writes()).toEqual([]);
+  });
+
+  test('a failure half way: what moved, what did not and what was not tried, said truthfully, and read afresh', async () => {
+    const h = await grouped();
+    const asked = await move(h, {});
+    await h.as(ADA).get('/api/board/columns');
+    h.jira.failWhen((call) => call.method === 'POST' && call.path.includes('CLAIM-813/transitions'), 403);
+    const partial = await move(h, {
+      confirmMembers: asked.body.members.map((m: Body) => m.key),
+      confirmPlan: asked.body.plan,
+    });
+    expect(partial.status).toBe(502);
+    expect(partial.body).toMatchObject({ error: 'move_partial', changed: true });
+    expect(partial.body.message).toBe(
+      'Only part of the move was made. 1 ticket was moved, 1 was not, and 1 was not attempted: each is listed. Nothing was put back, so what moved stays moved. Make the move again to move the rest, or finish it in Jira.',
+    );
+    expect(partial.body.members.map((m: Body) => [m.key, m.outcome, m.reason])).toEqual([
+      ['CLAIM-812', 'moved', null],
+      ['CLAIM-813', 'failed', 'not_allowed_by_jira'],
+      ['CLAIM-814', 'not_attempted', null],
+    ]);
+    expect(partial.body.members[0].said).toBe('The status was changed to "In Dev".');
+    expect(partial.body.members[1].said).toBe(`${MOVE_PHRASES.not_allowed_by_jira} (Jira answered 403)`);
+    expect(JSON.stringify(partial.body)).not.toContain('secret');
+    expect(MEMBERS.map((key) => statusOf(h, key))).toEqual(['In Dev', 'Ready for Dev', 'Ready for Dev']);
+    // What the tracker held is dropped: the next board is read from Jira, and shows the slice
+    // where its least advanced story still is, with the one that moved as a task ahead of it.
+    const card = (await h.as(ADA).get('/api/board/columns')).body.cards.find(
+      (c: Body) => c.key === 'CLAIM-812',
+    );
+    expect(card.stage).toBe('ready');
+    expect(card.tasks.find((task: Body) => task.key === 'CLAIM-812').stage).toBe('in-build');
+    // Making it again moves the two that are left.
+    const again = await confirmedMove(h);
+    expect(again.body.members.map((m: Body) => m.outcome)).toEqual(['already', 'moved', 'moved']);
+  });
+
+  test('a person Jira does not let write moves nothing, and is told so for the ticket it was refused on', async () => {
+    const h = await grouped();
+    await connect(h, BOB, BOB_TOKEN);
+    h.reset();
+    const refused = await confirmedMove(h, BOB);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ error: 'group_refused', changed: false });
+    expect(refused.body.members.map((m: Body) => [m.outcome, m.reason])).toEqual([
+      ['failed', 'not_allowed_by_jira'],
+      ['not_attempted', null],
+      ['not_attempted', null],
+    ]);
+    for (const call of h.jira.calls) expect(call.headers.authorization).toBe(authOf(BOB, BOB_TOKEN));
+    expect(MEMBERS.map((key) => statusOf(h, key))).toEqual([
+      'Ready for Dev',
+      'Ready for Dev',
+      'Ready for Dev',
+    ]);
+  });
+
+  test('a person who has not connected, or is signed out, moves none of them', async () => {
+    const h = await grouped();
+    expect((await move(h, { confirmMembers: MEMBERS, confirmPlan: 'a'.repeat(64) }, CAT)).body.error).toBe(
+      'not_connected',
+    );
+    expect(
+      (await h.as(null).send('POST', '/api/issues/CLAIM-812/move', { toStage: 'in-build' })).status,
+    ).toBe(401);
+    expect(h.jira.calls).toEqual([]);
+  });
+
+  test('one grouped move is one act against the bound on moves, however many tickets it changes; asking for its list is none', async () => {
+    // Two acts a minute, and connecting was one of them.
+    const h = await grouped({ enabled: true, perMinute: 2 });
+    // The list changes nothing and is not an act: asked for three times, it is answered three times.
+    for (let i = 0; i < 3; i += 1) expect((await move(h, {})).body.error).toBe('confirm_group');
+    // The move of all three tickets is one act: the second, and the last this minute.
+    expect((await confirmedMove(h)).status).toBe(200);
+    expect(h.writes()).toHaveLength(3);
+    // A request that may write is an act, and is now past the bound: nothing is asked of Jira for it.
+    h.reset();
+    const over = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    expect([over.status, over.body.error]).toEqual([429, 'too_many_requests']);
+    expect(h.jira.calls).toEqual([]);
+  });
+
+  test('what is asked of Jira has a bound of its own, which a slice of many stories cannot get past', async () => {
+    // Twelve acts a minute, so a hundred and twenty requests. Asking for the list of a slice of
+    // twelve stories asks Jira twenty-five things: a page of stories, every ticket, and every
+    // ticket's transitions. The list is no act, so only this bound stands in its way.
+    const h = await grouped({ enabled: true, perMinute: 12 });
+    const broad = () => h.as(ADA).send('POST', '/api/issues/CLAIM-950/move', { toStage: 'in-build' });
+    const answers: Array<[number, string]> = [];
+    for (let i = 0; i < 6; i += 1) {
+      const answer = await broad();
+      answers.push([answer.status, answer.body.error]);
+    }
+    expect(answers).toEqual([
+      [409, 'confirm_group'],
+      [409, 'confirm_group'],
+      [409, 'confirm_group'],
+      [409, 'confirm_group'],
+      [429, 'too_many_requests'],
+      [429, 'too_many_requests'],
+    ]);
+    // However often it is asked again, no more is asked of Jira as the person than the bound.
+    expect(h.jira.calls.length).toBeLessThanOrEqual(120);
+    expect(h.writes()).toEqual([]);
+    // A minute on, it may be asked again.
+    h.now.at += 61_000;
+    expect((await move(h, {})).status).toBe(409);
+  });
+
+  test('the stories are read afresh only so often for everyone together; past that it says to try again shortly', async () => {
+    const h = await grouped({ enabled: true, perMinute: 60 });
+    await connect(h, BOB, BOB_TOKEN);
+    h.reset();
+    for (let i = 0; i < 6; i += 1) {
+      expect((await move(h, {}, i % 2 ? BOB : ADA)).body.error).toBe('confirm_group');
+    }
+    const searches = () =>
+      h.all().filter((call) => String(call.body?.jql).endsWith('ORDER BY key DESC')).length;
+    const before = searches();
+    const busy = await move(h, {});
+    expect(busy.status).toBe(429);
+    expect(busy.body).toMatchObject({
+      error: 'grouping_busy',
+      message: MOVE_PHRASES.grouping_busy,
+      changed: false,
+    });
+    expect(searches()).toBe(before);
+    // The boards are read as ever, and a story on its own is moved as ever: neither needs a fresh reading.
+    expect((await h.as(ADA).get('/api/board/columns')).status).toBe(200);
+    expect((await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' })).status).toBe(
+      200,
+    );
+    expect(h.writes()).toHaveLength(1);
+  });
+
+  test('each ticket is listed with its title and its status in Jira; one beyond the stage is left as it is', async () => {
+    const h = await grouped();
+    (h.jira.issue('CLAIM-814') as { fields: Record<string, unknown> }).fields.status = { name: 'In QA' };
+    const asked = await move(h, {});
+    expect(
+      asked.body.members.map((m: Body) => [m.key, m.title, m.status, m.from, m.outcome, m.said]),
+    ).toEqual([
+      ['CLAIM-812', '[And] Status polling', 'Ready for Dev', 'ready', 'will_move', null],
+      ['CLAIM-813', '[iOS] Status polling', 'Ready for Dev', 'ready', 'will_move', null],
+      ['CLAIM-814', '[Web] Status polling', 'In QA', 'in-testing', 'left', null],
+    ]);
+    const done = await move(h, {
+      confirmMembers: asked.body.members.map((m: Body) => m.key),
+      confirmPlan: asked.body.plan,
+    });
+    expect(done.body.members.map((m: Body) => m.outcome)).toEqual(['moved', 'moved', 'left']);
+    expect(statusOf(h, 'CLAIM-814')).toBe('In QA');
+    expect(h.writes()).toHaveLength(2);
+    // Asked again: every ticket is there or left, and that is what is said, with nothing written.
+    const nothing = await move(h, {});
+    expect(nothing.status).toBe(409);
+    expect(nothing.body).toMatchObject({
+      error: 'nothing_to_move',
+      message: MOVE_PHRASES.nothing_to_move,
+      changed: false,
+    });
+    expect(nothing.body.members.map((m: Body) => m.outcome)).toEqual(['already', 'already', 'left']);
+    expect(h.writes()).toHaveLength(2);
+  });
+
+  test('a ticket Jira did not answer for may or may not have moved: counted and said as that, never as not moved', async () => {
+    const h = await grouped();
+    const asked = await move(h, {});
+    h.jira.failWhen(
+      (call) => call.method === 'POST' && call.path.includes('CLAIM-813/transitions'),
+      'network',
+    );
+    const partial = await move(h, {
+      confirmMembers: asked.body.members.map((m: Body) => m.key),
+      confirmPlan: asked.body.plan,
+    });
+    expect(partial.status).toBe(502);
+    expect(partial.body).toMatchObject({ error: 'move_partial', changed: true });
+    expect(partial.body.message).toBe(
+      'Only part of the move was made. 1 ticket was moved, 0 were not, 1 may or may not have been moved (Jira did not answer), and 1 was not attempted: each is listed. Nothing was put back, so what moved stays moved. Read the board again to see where each one is, then make the move again to move the rest, or finish it in Jira.',
+    );
+    expect(partial.body.members.map((m: Body) => m.outcome)).toEqual(['moved', 'unknown', 'not_attempted']);
+    expect(partial.body.members[1].said).toMatch(/^It may or may not have been moved: Jira did not answer/);
+  });
+
+  test('Jira too busy to make a change: that ticket was not changed, and it says to try again shortly', async () => {
+    const h = await grouped();
+    const asked = await move(h, {});
+    h.jira.failWhen((call) => call.method === 'POST' && call.path.includes('CLAIM-813/transitions'), 429);
+    const partial = await move(h, {
+      confirmMembers: asked.body.members.map((m: Body) => m.key),
+      confirmPlan: asked.body.plan,
+    });
+    expect(partial.body.members.map((m: Body) => [m.outcome, m.reason])).toEqual([
+      ['moved', null],
+      ['failed', 'jira_busy'],
+      ['not_attempted', null],
+    ]);
+    expect(partial.body.members[1].said).toBe(`${MOVE_PHRASES.jira_busy} (Jira answered 429)`);
+    expect(partial.body.message).toMatch(/1 ticket was moved, 1 was not, and 1 was not attempted/);
+    expect(statusOf(h, 'CLAIM-813')).toBe('Ready for Dev');
+  });
+
+  test('two requests to move one slice at the same moment: one moves it, the other is refused at once', async () => {
+    const h = await grouped();
+    const asked = await move(h, {});
+    const body = {
+      confirmMembers: asked.body.members.map((m: Body) => m.key),
+      confirmPlan: asked.body.plan,
+    };
+    const [first, second] = await Promise.all([move(h, body), move(h, body)]);
+    expect([first.status, second.status].sort()).toEqual([200, 409]);
+    const refused = first.status === 409 ? first : second;
+    expect(refused.body).toMatchObject({
+      error: 'slice_busy',
+      message: MOVE_PHRASES.slice_busy,
+      changed: false,
+    });
+    expect(h.writes()).toHaveLength(3);
+  });
+
+  test('rank: the stories go as one block in one call, as the person', async () => {
+    const h = await grouped();
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-812/rank', { before: 'CLAIM-2' });
+    expect(done.status).toBe(200);
+    expect(h.writes()).toHaveLength(1);
+    expect(h.writes()[0]).toMatchObject({
+      path: '/rest/agile/1.0/issue/rank',
+      body: { issues: MEMBERS, rankBeforeIssue: 'CLAIM-2' },
+    });
+    expect(h.writes()[0]?.headers.authorization).toBe(authOf(ADA, ADA_TOKEN));
+    expect(
+      (await h.as(ADA).send('POST', '/api/issues/CLAIM-813/rank', { before: 'CLAIM-2' })).body.error,
+    ).toBe('move_the_slice');
+  });
+
+  test('with stories not shown together, the fields of such a move are unknown fields, as they were', async () => {
+    const h = harness();
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    for (const body of [
+      { confirmMembers: ['CLAIM-2'] },
+      { confirmPlan: 'a'.repeat(64) },
+      { transitions: { 'CLAIM-2': '31' } },
+    ]) {
+      const refused = await h
+        .as(ADA)
+        .send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build', ...body });
+      expect([refused.status, refused.body.error]).toEqual([400, 'bad_request']);
+    }
+    expect(h.jira.calls).toEqual([]);
+    expect((await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' })).status).toBe(
+      200,
+    );
+  });
+
+  test('with moves off nothing changes: no route, and the cards say what they said before', async () => {
+    const h = harness({ tracker: jira(null, { platformStories }) }, { jira: { extraIssues: extraIssues() } });
+    expect((await move(h, { confirmMembers: MEMBERS })).status).toBe(404);
+    expect(h.writes()).toEqual([]);
+    const board = (await h.as(ADA).get('/api/board/columns')).body;
+    const why = 'Stories shown together as one slice are not moved from here: move the story in Jira.';
+    expect(board.cards.length).toBeGreaterThan(0);
+    expect(board.cards.every((card: Body) => card.movable === false && card.movableWhy === why)).toBe(true);
+    expect(board.cards.some((card: Body) => 'stories' in card)).toBe(false);
+    const card = board.cards.find((held: Body) => held.key === 'CLAIM-812');
+    expect(card.tasks.find((task: Body) => task.key === 'CLAIM-813')).toMatchObject({
+      movable: false,
+      movableWhy: why,
+    });
+    expect('movable' in card.tasks.find((task: Body) => task.key === 'CLAIM-840')).toBe(false);
   });
 });

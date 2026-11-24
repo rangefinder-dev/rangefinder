@@ -233,7 +233,7 @@ The [Upstream board](board.md) is in the order of commitment, and that order is 
 
 ## Stories that are really tasks
 
-Some projects hold one story per platform for the same piece of work, told apart by a prefix on the title: `[And] - Verification status polling` and `[iOS] Verification status polling`. In Rangefinder's terms those are two tasks of one slice, not two slices, and read as they stand every one of them is a slice with "No tasks yet". `tracker.platformStories` shows them as what they are, **in Rangefinder only**. Nothing in Jira is changed: no ticket is moved, linked, renamed or re-typed. Remove the setting and every story is a slice again.
+Some projects hold one story per platform for the same piece of work, told apart by a prefix on the title: `[And] - Verification status polling` and `[iOS] Verification status polling`. In Rangefinder's terms those are two tasks of one slice, not two slices, and read as they stand every one of them is a slice with "No tasks yet". `tracker.platformStories` shows them as what they are, **in Rangefinder only**. Nothing in Jira is changed: no ticket is moved, linked, renamed or re-typed. Remove the setting and every story is a slice again. (The setting itself changes nothing. Where `tracker.moves` is also on, a person who moves such a slice from a board moves all its stories together, as themselves: see [moves.md](moves.md), "A slice shown from several stories".)
 
 ```yaml
 tracker:

@@ -57,12 +57,13 @@ tracker:
     enabled: true
 ```
 
-| Setting                                | Default | Meaning                                                                                                                                                                         |
-| :------------------------------------- | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `tracker.moves.enabled`                | `false` | `true` lets a signed-in person who has connected their own account move one issue at a time. Needs a `store`, unless `useConfiguredAccount` is on.                              |
-| `tracker.moves.allowOtherAccountEmail` | `false` | Let a person connect a Jira account whose email address is not the one they signed in with.                                                                                     |
-| `tracker.moves.useConfiguredAccount`   | `false` | With `identity.kind: local` only: the one local person moves with the account `tracker.auth` names. A config error with any other identity. Must be `true` with `kind: memory`. |
-| `tracker.moves.perMinute`              | `60`    | The most moves and checks of a connection one person may make in a minute, 1 to 600. Priority lookups are counted apart, at five times this.                                    |
+| Setting                                | Default | Meaning                                                                                                                                                                                                                      |
+| :------------------------------------- | :------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tracker.moves.enabled`                | `false` | `true` lets a signed-in person who has connected their own account move one issue at a time. Needs a `store`, unless `useConfiguredAccount` is on.                                                                           |
+| `tracker.moves.allowOtherAccountEmail` | `false` | Let a person connect a Jira account whose email address is not the one they signed in with.                                                                                                                                  |
+| `tracker.moves.useConfiguredAccount`   | `false` | With `identity.kind: local` only: the one local person moves with the account `tracker.auth` names. A config error with any other identity. Must be `true` with `kind: memory`.                                              |
+| `tracker.groupedSlice`                 | absent  | With `kind: memory` only: `true` adds to the sample data one slice shown from three stories, one per platform, that move together, to try that on in a demo. See [moves.md](moves.md).                                       |
+| `tracker.moves.perMinute`              | `60`    | The most moves and checks of a connection one person may make in a minute, 1 to 600. Priority lookups are counted apart, at five times this; requests to Jira made by moves are bounded at ten times this (never under 120). |
 
 While `enabled` is true, `tracker.stageLabels` can only be set in this file: the Settings page shows it and cannot change it.
 

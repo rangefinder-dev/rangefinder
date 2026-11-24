@@ -17,6 +17,8 @@ tracker:
   moves:
     enabled: true
     useConfiguredAccount: true
+  # One more sample slice, shown from three stories (one per platform) that move together.
+  groupedSlice: true
 identity:
   kind: local
   user:

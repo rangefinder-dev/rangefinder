@@ -99,3 +99,136 @@ test('a task and a defect move only where a board shows them, and only a slice i
   );
   expect(await code(moves.rank('CLAIM-2', { before: 'CLAIM-70' }, nobody))).toBe('issue_not_found');
 });
+
+/** The sample data with one slice shown from two stories, each story a task of it. */
+function grouped() {
+  const seed = sampleData(new Date('2026-11-23T00:00:00.000Z'));
+  const like = seed.slices.find((slice) => slice.key === 'CLAIM-2');
+  if (!like) throw new Error('the sample has no CLAIM-2');
+  seed.slices.push({
+    ...like,
+    key: 'CLAIM-90',
+    title: 'Status polling',
+    stage: 'ready',
+    grouped: { from: ['CLAIM-90', 'CLAIM-91'] },
+  });
+  const task = { sliceKey: 'CLAIM-90', stage: 'ready' as const, repo: null, blockers: [], url: null };
+  seed.tasks.push(
+    { ...task, key: 'CLAIM-90', title: '[iOS] Status polling' },
+    { ...task, key: 'CLAIM-91', title: '[And] Status polling', stage: 'in-build' },
+    { ...task, key: 'CLAIM-92', title: 'A sub-task of one of them' },
+  );
+  const tracker = new InMemoryTracker(seed);
+  return { tracker, moves: new InMemoryTrackerMoves(tracker) };
+}
+async function refused(work: Promise<unknown>): Promise<MoveRefusedError> {
+  try {
+    await work;
+  } catch (error) {
+    if (error instanceof MoveRefusedError) return error;
+    throw error;
+  }
+  throw new Error('was not refused');
+}
+
+test('a slice shown from several stories asks for its list to be confirmed, then moves them all', async () => {
+  const { tracker, moves } = grouped();
+  const asked = await refused(moves.moveToStage('CLAIM-90', { stage: 'in-build' }, nobody));
+  expect(asked.code).toBe('confirm_group');
+  expect(asked.members.map((m) => [m.key, m.platform, m.from, m.to, m.outcome])).toEqual([
+    ['CLAIM-90', 'ios', 'ready', 'in-build', 'will_move'],
+    ['CLAIM-91', 'and', 'in-build', 'in-build', 'already'],
+  ]);
+  expect((await tracker.getSlice('CLAIM-90'))?.stage).toBe('ready');
+  // A confirmation of other tickets, or of another list, is not one for these.
+  for (const confirmation of [
+    { confirmMembers: ['CLAIM-90'], confirmPlan: asked.plan ?? '' },
+    { confirmMembers: ['CLAIM-90', 'CLAIM-91', 'CLAIM-2'], confirmPlan: asked.plan ?? '' },
+    { confirmMembers: ['CLAIM-90', 'CLAIM-91'], confirmPlan: 'f'.repeat(64) },
+  ]) {
+    expect(await code(moves.moveToStage('CLAIM-90', { stage: 'in-build', ...confirmation }, nobody))).toBe(
+      'confirm_group',
+    );
+  }
+  expect((await tracker.getSlice('CLAIM-2'))?.stage).toBe('ready');
+  const done = await moves.moveToStage(
+    'CLAIM-90',
+    { stage: 'in-build', confirmMembers: ['CLAIM-90', 'CLAIM-91'], confirmPlan: asked.plan ?? '' },
+    nobody,
+  );
+  expect(done.members?.map((m) => [m.key, m.outcome])).toEqual([
+    ['CLAIM-90', 'moved'],
+    ['CLAIM-91', 'already'],
+  ]);
+  expect(done.now).toMatchObject({ key: 'CLAIM-90', stage: 'in-build' });
+  expect((await tracker.getSlice('CLAIM-90'))?.stage).toBe('in-build');
+  const tasks = (await tracker.listTasks('CLAIM-90')).tasks;
+  expect(tasks.map((t) => [t.key, t.stage])).toEqual([
+    ['CLAIM-90', 'in-build'],
+    ['CLAIM-91', 'in-build'],
+    // Its sub-task is not one of the stories: it stays where it was.
+    ['CLAIM-92', 'ready'],
+  ]);
+});
+
+test('a story of such a slice is not moved on its own; its sub-task is', async () => {
+  const { moves } = grouped();
+  expect(await code(moves.moveToStage('CLAIM-91', { stage: 'in-review' }, nobody))).toBe('move_the_slice');
+  expect(await code(moves.rank('CLAIM-91', { before: 'CLAIM-2' }, nobody))).toBe('move_the_slice');
+  expect((await moves.moveToStage('CLAIM-92', { stage: 'in-build' }, nobody)).now?.stage).toBe('in-build');
+});
+
+test('a slice shown from several stories is reordered as the one slice it is', async () => {
+  const { tracker, moves } = grouped();
+  await moves.rank('CLAIM-90', { before: 'CLAIM-1' }, nobody);
+  const ranked = (await tracker.listSlices({})).slices
+    .filter((slice) => slice.rank !== null)
+    .sort((a, b) => compareRank(a.rank, b.rank))
+    .map((slice) => slice.key);
+  expect(ranked.indexOf('CLAIM-90')).toBe(ranked.indexOf('CLAIM-1') - 1);
+});
+
+test('the sample data carries a slice shown from several stories only when asked for', async () => {
+  const plain = sampleData(new Date('2026-11-23T00:00:00.000Z'));
+  expect(plain.slices.some((slice) => slice.grouped !== null)).toBe(false);
+  const seed = sampleData(new Date('2026-11-23T00:00:00.000Z'), { groupedSlice: true });
+  expect(seed.slices.length).toBe(plain.slices.length + 1);
+  const slice = seed.slices.find((held) => held.grouped !== null);
+  expect(slice?.grouped?.from).toEqual(['CLAIM-30', 'CLAIM-31', 'CLAIM-32']);
+  // Every story of it is a task of it, and it stands where the least advanced of them does.
+  const stories = seed.tasks.filter((task) => slice?.grouped?.from.includes(task.key));
+  expect(stories.map((task) => [task.sliceKey, task.stage])).toEqual([
+    ['CLAIM-30', 'ready'],
+    ['CLAIM-30', 'ready'],
+    ['CLAIM-30', 'in-review'],
+  ]);
+  expect(slice?.stage).toBe('ready');
+  // And it moves as one.
+  const tracker = new InMemoryTracker(seed);
+  const moves = new InMemoryTrackerMoves(tracker);
+  const asked = await refused(moves.moveToStage('CLAIM-30', { stage: 'in-build' }, nobody));
+  // The web story is already beyond In build: a move forward leaves it as it is.
+  expect(asked.members.map((m) => [m.platform, m.from, m.outcome])).toEqual([
+    ['ios', 'ready', 'will_move'],
+    ['and', 'ready', 'will_move'],
+    ['web', 'in-review', 'left'],
+  ]);
+  expect(asked.members[0]?.title).toBe('[iOS] See a claim change status as it happens');
+  const done = await moves.moveToStage(
+    'CLAIM-30',
+    { stage: 'in-build', confirmMembers: asked.members.map((m) => m.key), confirmPlan: asked.plan ?? '' },
+    nobody,
+  );
+  expect(done.members?.map((m) => m.outcome)).toEqual(['moved', 'moved', 'left']);
+  expect((await tracker.listTasks('CLAIM-30')).tasks.map((t) => t.stage)).toEqual([
+    'in-build',
+    'in-build',
+    'in-review',
+  ]);
+  // The slice stands where the least advanced of its stories now does.
+  expect((await tracker.getSlice('CLAIM-30'))?.stage).toBe('in-build');
+  // Asked again, every ticket is there or left: nothing to move, and it is said so.
+  const nothing = await refused(moves.moveToStage('CLAIM-30', { stage: 'in-build' }, nobody));
+  expect(nothing.code).toBe('nothing_to_move');
+  expect(nothing.members.map((m) => m.outcome)).toEqual(['already', 'already', 'left']);
+});

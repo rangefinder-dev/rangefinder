@@ -1,8 +1,18 @@
-import { asciiLower, type Deps, isAdmin, type Live, movesOf } from '@rangefinder-dev/compose';
+import {
+  asciiLower,
+  type Deps,
+  isAdmin,
+  type Live,
+  moveCallsPerMinute,
+  movesOf,
+} from '@rangefinder-dev/compose';
 import {
   CONNECTION_REFUSALS,
   type ConnectionRefusal,
   type ConnectionResponse,
+  GROUP_MOVE_CAP,
+  type GroupMember,
+  GroupPlanSchema,
   MOVE_PHRASES,
   type MoveRefusal,
   type MoveRefusedResponse,
@@ -12,7 +22,11 @@ import {
   type User,
 } from '@rangefinder-dev/core';
 import {
+  type CallBudget,
+  type MoveDone,
+  type MoveMember,
   MoveRefusedError,
+  type MoveTo,
   type PersonCredential,
   PortUnavailableError,
   type TrackerMovesConfig,
@@ -60,6 +74,21 @@ const MoveBodySchema = z.strictObject({
     .optional(),
   /** The person has been shown which labels the move changes, and said to go ahead. Only ever `true`. */
   confirmLabels: z.literal(true).optional(),
+  /**
+   * For a slice shown from several stories: the person's choice of transition for each story
+   * whose workflow offers several. Never more entries than a slice may have stories.
+   */
+  transitions: z
+    .record(z.string().regex(ISSUE_KEY), z.string().regex(/^[A-Za-z0-9_-]{1,40}$/))
+    .refine((chosen) => Object.keys(chosen).length <= GROUP_MOVE_CAP)
+    .optional(),
+  /**
+   * For a slice shown from several stories: the keys of the tickets the person was shown and
+   * confirmed. They are compared with what the tracker finds; they never say what to move.
+   */
+  confirmMembers: z.array(z.string().regex(ISSUE_KEY)).min(1).max(GROUP_MOVE_CAP).optional(),
+  /** What stood for the list that was confirmed: `plan` of the answer that listed it. */
+  confirmPlan: GroupPlanSchema.optional(),
 });
 const KeySchema = z.string().regex(ISSUE_KEY);
 /** Exactly one of the two. */
@@ -87,6 +116,16 @@ const STATUS: Record<MoveRefusal, 400 | 403 | 404 | 409 | 429 | 502> = {
   jira_conflict: 409,
   jira_unavailable: 502,
   too_many_requests: 429,
+  move_the_slice: 409,
+  confirm_group: 409,
+  group_refused: 409,
+  group_too_large: 409,
+  grouping_unavailable: 409,
+  nothing_to_move: 409,
+  slice_busy: 409,
+  grouping_busy: 429,
+  jira_busy: 502,
+  changed_meanwhile: 409,
 };
 const CONNECTION_STATUS: Record<ConnectionRefusal, 400 | 404 | 409 | 429 | 502 | 503> = {
   moves_off: 404,
@@ -123,7 +162,9 @@ function refusedConnection(code: ConnectionRefusal): MovesRequestError {
 
 function refusedMove(
   code: MoveRefusal,
-  detail: Partial<Pick<MoveRefusedResponse, 'url' | 'choices' | 'cause' | 'labels' | 'changed'>> & {
+  detail: Partial<
+    Pick<MoveRefusedResponse, 'url' | 'choices' | 'cause' | 'labels' | 'changed' | 'members' | 'plan'>
+  > & {
     message?: string;
   } = {},
 ): MovesRequestError {
@@ -134,9 +175,73 @@ function refusedMove(
     choices: detail.choices ?? [],
     cause: detail.cause ?? null,
     labels: detail.labels ?? null,
+    members: detail.members ?? [],
+    plan: detail.plan ?? null,
     changed: detail.changed === true,
   };
   return new MovesRequestError(STATUS[code], body);
+}
+
+/**
+ * One ticket of a slice as the page is told of it: the adapter's own findings, with the fixed
+ * phrase for its reason. Nothing of Jira's own words is in what the adapter gave.
+ */
+function memberSaid(member: MoveMember): GroupMember {
+  const why = member.why ? ` (${member.why})` : '';
+  const said =
+    member.outcome === 'unknown'
+      ? // Not "not moved": Jira did not answer the change, so whether it was made is not known.
+        `It may or may not have been moved: Jira did not answer${why}.`
+      : member.outcome === 'partial'
+        ? `${member.written} Its label was not changed${why}.`
+        : member.reason !== null
+          ? `${MOVE_PHRASES[member.reason]}${why}`
+          : member.written === ''
+            ? null
+            : member.written;
+  return {
+    key: member.key,
+    platform: member.platform,
+    title: member.title,
+    status: member.status,
+    from: member.from,
+    to: member.to,
+    outcome: member.outcome,
+    reason: member.reason,
+    said: said === null ? null : said.slice(0, 600),
+    url: member.url,
+    choices: member.choices,
+    labels: member.labels,
+  };
+}
+
+/** What a move that was made is answered with. The tickets are listed only where there were several. */
+export type MoveSaid = Omit<MoveResponse, 'members'> & { members?: GroupMember[] };
+
+const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * What became of a move of several tickets that stopped half way, in a sentence of fixed words
+ * and counts. A ticket Jira did not answer for is counted on its own, as one that may or may
+ * not have been moved: never among those that were not.
+ */
+function partlySaid(members: readonly MoveMember[]): string {
+  const of = (...outcomes: MoveMember['outcome'][]) =>
+    members.filter((member) => outcomes.includes(member.outcome)).length;
+  const unknown = of('unknown');
+  const counts = [
+    counted(of('moved'), 'ticket was moved', 'tickets were moved'),
+    counted(of('failed', 'partial'), 'was not', 'were not'),
+    ...(unknown > 0 ? [`${unknown} may or may not have been moved (Jira did not answer)`] : []),
+  ];
+  return [
+    MOVE_PHRASES.move_partial,
+    `${counts.join(', ')}, and ${counted(of('not_attempted'), 'was not attempted', 'were not attempted')}: each is listed.`,
+    'Nothing was put back, so what moved stays moved.',
+    unknown > 0
+      ? 'Read the board again to see where each one is, then make the move again to move the rest, or finish it in Jira.'
+      : 'Make the move again to move the rest, or finish it in Jira.',
+  ].join(' ');
 }
 
 /** Our own adapter's few words on an outage, such as "Jira answered 503": never Jira's text. */
@@ -175,6 +280,8 @@ export class Moves {
   readonly #asked = new Map<string, number[]>();
   /** The same for reads made as the person, which are counted apart. */
   readonly #read = new Map<string, number[]>();
+  /** What each person's moves asked of Jira lately, in requests: when, and how many. Newest last. */
+  readonly #calls = new Map<string, Array<{ at: number; calls: number }>>();
 
   constructor(live: Live, options: MovesOptions = {}) {
     this.#live = live;
@@ -317,25 +424,98 @@ export class Moves {
     return this.connection(deps, user);
   }
 
-  async move(deps: Deps, user: User, key: string, body: unknown): Promise<MoveResponse> {
+  async move(deps: Deps, user: User, key: string, body: unknown): Promise<MoveSaid> {
     this.#need();
     const own = this.#issueKey(key);
     const sent = MoveBodySchema.safeParse(body);
     if (!sent.success) throw badRequest();
-    return this.#as(deps, user, (tracker, credential) =>
-      tracker.moveToStage(
-        own,
-        {
-          stage: sent.data.toStage,
-          ...(sent.data.transitionId === undefined ? {} : { transitionId: sent.data.transitionId }),
-          ...(sent.data.confirmLabels === true ? { confirmLabels: true } : {}),
-        },
-        credential,
+    // Where stories are not shown together there is no slice of several stories, and what
+    // belongs to a move of one is no field of this route: refused as any unknown field is.
+    const tracker = this.#live.file.tracker;
+    const together = tracker.kind === 'memory' || (tracker.kind === 'jira' && tracker.platformStories);
+    if (
+      !together &&
+      (sent.data.confirmMembers !== undefined ||
+        sent.data.confirmPlan !== undefined ||
+        sent.data.transitions !== undefined)
+    ) {
+      throw badRequest();
+    }
+    // Every key the body names is checked as the issue's own is, before the person's credential
+    // is read or anything is sent: a key of another project goes nowhere, even to be compared.
+    const to: MoveTo = {
+      stage: sent.data.toStage,
+      ...(sent.data.transitionId === undefined ? {} : { transitionId: sent.data.transitionId }),
+      ...(sent.data.confirmLabels === true ? { confirmLabels: true } : {}),
+      ...(sent.data.transitions === undefined
+        ? {}
+        : {
+            transitions: Object.fromEntries(
+              Object.entries(sent.data.transitions).map(([name, id]) => [this.#issueKey(name), id]),
+            ),
+          }),
+      ...(sent.data.confirmMembers === undefined
+        ? {}
+        : { confirmMembers: sent.data.confirmMembers.map((name) => this.#issueKey(name)) }),
+      ...(sent.data.confirmPlan === undefined ? {} : { confirmPlan: sent.data.confirmPlan }),
+    };
+    return this.#said(
+      await this.#as(deps, user, (tracker, credential) =>
+        tracker.moveToStage(own, to, credential, this.#budget(user)),
       ),
     );
   }
 
-  async rank(deps: Deps, user: User, key: string, body: unknown): Promise<MoveResponse> {
+  /** A move that was made, as the page is told of it: with each ticket, where it was a slice of several. */
+  #said(done: MoveDone): MoveSaid {
+    const members = (done.members ?? []).slice(0, GROUP_MOVE_CAP).map(memberSaid);
+    return { now: done.now, written: done.written, ...(members.length > 0 ? { members } : {}) };
+  }
+
+  /**
+   * The bound on what this person's moves ask of Jira, for one act to count its requests
+   * against. Held in memory, over the last minute, as the bound on moves is.
+   */
+  #budget(user: User): CallBudget {
+    const limit = moveCallsPerMinute({ perMinute: this.#moves?.perMinute ?? 1 });
+    return {
+      take: (calls: number): boolean => {
+        if (!Number.isInteger(calls) || calls < 0) return false;
+        const now = this.#now();
+        const recent = (this.#calls.get(user.id) ?? []).filter((entry) => now - entry.at < WINDOW_MS);
+        const spent = recent.reduce((sum, entry) => sum + entry.calls, 0);
+        const allowed = spent + calls <= limit;
+        if (allowed && calls > 0) {
+          const last = recent[recent.length - 1];
+          // One entry for each moment, so that a move of many requests is not a list of many.
+          if (last && last.at === now) last.calls += calls;
+          else recent.push({ at: now, calls });
+        }
+        this.#calls.delete(user.id);
+        this.#calls.set(user.id, recent);
+        if (this.#calls.size > MAX_COUNTED) {
+          const oldest = this.#calls.keys().next().value;
+          if (oldest !== undefined) this.#calls.delete(oldest);
+        }
+        return allowed;
+      },
+      giveBack: (calls: number): void => {
+        if (!Number.isInteger(calls) || calls <= 0) return;
+        // Taken off the newest counts first: what is given back was counted just now.
+        const recent = this.#calls.get(user.id) ?? [];
+        let left = calls;
+        for (let at = recent.length - 1; at >= 0 && left > 0; at -= 1) {
+          const entry = recent[at];
+          if (!entry) continue;
+          const off = Math.min(entry.calls, left);
+          entry.calls -= off;
+          left -= off;
+        }
+      },
+    };
+  }
+
+  async rank(deps: Deps, user: User, key: string, body: unknown): Promise<MoveSaid> {
     this.#need();
     const own = this.#issueKey(key);
     const sent = RankBodySchema.safeParse(body);
@@ -344,7 +524,11 @@ export class Moves {
       'before' in sent.data
         ? { before: this.#issueKey(sent.data.before) }
         : { after: this.#issueKey(sent.data.after) };
-    return this.#as(deps, user, (tracker, credential) => tracker.rank(own, where, credential));
+    return this.#said(
+      await this.#as(deps, user, (tracker, credential) =>
+        tracker.rank(own, where, credential, this.#budget(user)),
+      ),
+    );
   }
 
   /** A read, but one made as the person and of Jira: bounded and refused exactly as a move is. */
@@ -354,13 +538,15 @@ export class Moves {
     return this.#as(deps, user, (tracker, credential) => tracker.priorities(own, credential), false);
   }
 
-  async setPriority(deps: Deps, user: User, key: string, body: unknown): Promise<MoveResponse> {
+  async setPriority(deps: Deps, user: User, key: string, body: unknown): Promise<MoveSaid> {
     this.#need();
     const own = this.#issueKey(key);
     const sent = PriorityBodySchema.safeParse(body);
     if (!sent.success) throw badRequest();
-    return this.#as(deps, user, (tracker, credential) =>
-      tracker.setPriority(own, sent.data.priority, credential),
+    return this.#said(
+      await this.#as(deps, user, (tracker, credential) =>
+        tracker.setPriority(own, sent.data.priority, credential),
+      ),
     );
   }
 
@@ -447,7 +633,7 @@ export class Moves {
    * Moves and checks of a connection share `tracker.moves.perMinute`; reads made as the person
    * are counted apart, against a bound several times as large.
    */
-  #count(user: User, kind: 'move' | 'connection' | 'read'): void {
+  #count(user: User, kind: 'move' | 'connection' | 'read'): () => void {
     const perMinute = this.#moves?.perMinute ?? 1;
     const limit = kind === 'read' ? perMinute * READS_PER_MOVE : perMinute;
     const counted = kind === 'read' ? this.#read : this.#asked;
@@ -465,6 +651,15 @@ export class Moves {
       const oldest = counted.keys().next().value;
       if (oldest !== undefined) counted.delete(oldest);
     }
+    // For what turned out to be no act at all: this one count is taken back, once.
+    let taken = true;
+    return () => {
+      if (!taken) return;
+      taken = false;
+      const held = counted.get(user.id);
+      const at = held?.lastIndexOf(now) ?? -1;
+      if (held && at !== -1) held.splice(at, 1);
+    };
   }
 
   /**
@@ -483,21 +678,41 @@ export class Moves {
   ): Promise<T> {
     const tracker = this.#tracker(deps);
     const credential = await this.#credential(deps, user);
-    this.#count(user, changes ? 'move' : 'read');
+    const uncount = this.#count(user, changes ? 'move' : 'read');
     try {
       const done = await work(tracker, credential);
       if (changes) deps.tracker.forget?.();
       return done;
     } catch (error) {
       if (error instanceof MoveRefusedError) {
-        if (error.code === 'reconnect_needed') this.#refusedByJira(user);
+        // Jira not taking the credential is remembered, for whichever ticket it said so on.
+        if (
+          error.code === 'reconnect_needed' ||
+          error.members.some((member) => member.reason === 'reconnect_needed')
+        ) {
+          this.#refusedByJira(user);
+        }
         if (error.wrote) deps.tracker.forget?.();
+        // Asking for the list of what a slice of several stories would change, or which way
+        // each story should go, changes nothing and could not have: it is not an act against
+        // the bound on moves. What it asked of Jira stays counted against the bound on requests.
+        if (
+          !error.wrote &&
+          (error.code === 'confirm_group' || (error.code === 'choose_transition' && error.members.length > 0))
+        ) {
+          uncount();
+        }
         throw refusedMove(error.code, {
           url: error.url,
           choices: error.choices,
           cause: error.why,
           labels: error.labels,
+          members: error.members.slice(0, GROUP_MOVE_CAP).map(memberSaid),
+          plan: error.plan,
           changed: error.wrote,
+          ...(error.code === 'move_partial' && error.members.length > 0
+            ? { message: partlySaid(error.members) }
+            : {}),
           ...(error.partial
             ? {
                 message: `${MOVE_PHRASES.move_partial} ${error.partial.done} ${error.partial.notDone} Make the move again, or finish it in Jira.`,

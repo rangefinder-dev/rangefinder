@@ -104,7 +104,9 @@ export function makeTracker(
     case 'none':
       return { tracker: new NoTracker(), trackerWriter: null, trackerMoves: null, configuredAccount: null };
     case 'memory': {
-      const memory = new InMemoryTracker(sampleData(new Date()));
+      const memory = new InMemoryTracker(
+        sampleData(new Date(), { groupedSlice: tracker.groupedSlice === true }),
+      );
       return {
         tracker: memory,
         trackerWriter: new InMemoryTrackerWriter(memory),
@@ -122,10 +124,15 @@ export function makeTracker(
       return {
         tracker: reader,
         trackerWriter: tracker.writes.enabled ? new JiraTrackerWriter(tracker, credentials) : null,
-        // Given the reader's word on rank, and the site's own names and ids as the reader reads
-        // them, and nothing else: no credential is passed to it.
+        // Given the reader's word on rank, the site's own names and ids as the reader reads
+        // them, and which stories a slice is shown from, and nothing else: no credential is
+        // passed to it.
         trackerMoves: moves
-          ? new JiraMoves(tracker, { rank: () => reader.rankSource(), names: () => reader.names() })
+          ? new JiraMoves(tracker, {
+              rank: () => reader.rankSource(),
+              names: () => reader.names(),
+              groupings: (keys, options) => reader.storyGroupings(keys, options),
+            })
           : null,
         configuredAccount: moves && own ? apiTokenCredential(credentials.email, credentials.token) : null,
       };
