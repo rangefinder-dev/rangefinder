@@ -79,9 +79,9 @@ async function call<T>(
   return parsed.data;
 }
 
-const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,99}$/;
 const SECRET_NAME_RULE =
-  'A name is letters, digits and underscores, not starting with a digit, such as MODEL_API_KEY.';
+  'A name is upper-case letters, digits and underscores, starting with a letter, such as MODEL_API_KEY.';
 
 /** Why a change was refused, in words. */
 function whyRefused(error: unknown): string {
@@ -249,11 +249,14 @@ function errorsFrom(error: ChangeError, hint: SettingHint): Record<string, strin
 function Field({
   label,
   hint,
+  note,
   error,
   children,
 }: {
   label: string;
   hint?: string | undefined;
+  /** Something the person should know about this box that is not a mistake of theirs. */
+  note?: string | undefined;
   error?: string | undefined;
   /** Given the ids to wire the box to its label, its hint and its error. */
   children: (wiring: {
@@ -265,7 +268,10 @@ function Field({
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
-  const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ');
+  const noteId = `${id}-note`;
+  const describedBy = [hint ? hintId : null, note ? noteId : null, error ? errorId : null]
+    .filter(Boolean)
+    .join(' ');
   return (
     <div className="setting-field">
       <label htmlFor={id}>{label}</label>
@@ -275,6 +281,11 @@ function Field({
           {hint}
         </p>
       )}
+      {note && (
+        <p className="notice" id={noteId}>
+          {note}
+        </p>
+      )}
       {error && (
         <p className="field-error" id={errorId}>
           {error}
@@ -282,6 +293,29 @@ function Field({
       )}
     </div>
   );
+}
+
+const partOf = (draft: Draft, part: string): string => (part === '' ? draft.one : (draft.each[part] ?? ''));
+
+/**
+ * The boxes after a new value has arrived from the server. A box nobody has typed in shows the new
+ * value. A box that holds something typed and not yet saved keeps it, with a note of what the saved
+ * value now is: another admin's change must never silently replace what a person is writing.
+ */
+function merged(typed: Draft, was: Draft, now: Draft): { draft: Draft; notes: Record<string, string> } {
+  const notes: Record<string, string> = {};
+  const settle = (part: string): string => {
+    const mine = partOf(typed, part);
+    const theirs = partOf(now, part);
+    if (mine === partOf(was, part) || mine === theirs) return theirs;
+    const shown = theirs === '' ? 'empty' : theirs.split('\n').join(', ');
+    notes[part] =
+      `The saved value has changed since you began typing: it is now ${shown}. Saving replaces it with what is in this box.`;
+    return mine;
+  };
+  const one = settle('');
+  const each = Object.fromEntries(Object.keys(now.each).map((part) => [part, settle(part)]));
+  return { draft: { one, each }, notes };
 }
 
 function SettingForm({
@@ -300,10 +334,20 @@ function SettingForm({
     [setting.source, setting.value],
   );
   const [draft, setDraft] = useState<Draft>(() => draftOf(setting));
+  /** The boxes as the value last seen from the server would fill them: what "not typed in" means. */
+  const [base, setBase] = useState<Draft>(() => draftOf(setting));
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const shown = useRef(held);
+  /** Set when this form's own save is what changed the value: the boxes then simply show it. */
+  const ownChange = useRef(false);
   if (shown.current !== held) {
     shown.current = held;
-    setDraft(draftOf(setting));
+    const now = draftOf(setting);
+    const next = ownChange.current ? { draft: now, notes: {} } : merged(draft, base, now);
+    ownChange.current = false;
+    setDraft(next.draft);
+    setNotes(next.notes);
+    setBase(now);
   }
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string | null>(null);
@@ -328,7 +372,11 @@ function SettingForm({
     setFailure(null);
     setSaid('');
     try {
-      onChanged(await change());
+      const answer = await change();
+      const mine = answer.settings.find((one) => one.key === key);
+      ownChange.current = mine !== undefined && JSON.stringify([mine.source, mine.value]) !== shown.current;
+      onChanged(answer);
+      setNotes({});
       setErrors({});
       setSaid(done);
       after?.();
@@ -376,7 +424,12 @@ function SettingForm({
   return (
     <form className="setting-form" onSubmit={save} noValidate ref={form}>
       {hint.kind === 'number' && (
-        <Field label={label} hint={emptyMeans ? 'Leave empty for no limit.' : undefined} error={errors['']}>
+        <Field
+          label={label}
+          hint={emptyMeans ? 'Leave empty for no limit.' : undefined}
+          note={notes['']}
+          error={errors['']}
+        >
           {(wiring) => (
             <input
               {...wiring}
@@ -397,7 +450,7 @@ function SettingForm({
           {emptyMeans && <p className="muted">Leave a box empty for no limit.</p>}
           <div className="setting-fields">
             {hint.keys.map((part) => (
-              <Field key={part} label={words(part)} error={errors[part]}>
+              <Field key={part} label={words(part)} note={notes[part]} error={errors[part]}>
                 {(wiring) => (
                   <input
                     {...wiring}
@@ -420,6 +473,7 @@ function SettingForm({
         <Field
           label={label}
           hint={`One on each line, ${hint.maxItems} at most. Leave it empty for none.`}
+          note={notes['']}
           error={errors['']}
         >
           {(wiring) => (
@@ -438,7 +492,7 @@ function SettingForm({
           <p className="muted">Leave a box empty for one that is not set.</p>
           <div className="setting-fields">
             {hint.keys.map((part) => (
-              <Field key={part} label={words(part)} error={errors[part]}>
+              <Field key={part} label={words(part)} note={notes[part]} error={errors[part]}>
                 {(wiring) => (
                   <input
                     {...wiring}
@@ -456,7 +510,7 @@ function SettingForm({
         </fieldset>
       )}
       {hint.kind === 'json' && (
-        <Field label={label} hint="The value, written as JSON." error={errors['']}>
+        <Field label={label} hint="The value, written as JSON." note={notes['']} error={errors['']}>
           {(wiring) => (
             <textarea
               {...wiring}
@@ -512,7 +566,8 @@ function SettingSection({
       </p>
       {setting.applies ? (
         <>
-          <ShownValue value={setting.value} hint={setting.hint} />
+          {/* Once: a person who can edit sees the value in the form's boxes, everyone else as text. */}
+          {!canEdit && <ShownValue value={setting.value} hint={setting.hint} />}
           <p className="muted">
             {setting.source === 'app'
               ? `Changed in the app by ${setting.by?.name ?? 'someone'} on ${(setting.at ?? '').slice(0, 10)}.`
@@ -718,56 +773,63 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
           </div>
         ))}
       <form className="setting-form" onSubmit={save} noValidate>
-        <h3>Add or replace a secret</h3>
-        <div className="setting-fields">
-          <div className="setting-field">
-            <label htmlFor={nameId}>Name</label>
-            <input
-              id={nameId}
-              ref={nameBox}
-              type="text"
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={100}
-              value={name}
-              aria-invalid={nameError !== null}
-              aria-describedby={nameError ? `${nameId}-error` : undefined}
-              onChange={(event) => {
-                setName(event.target.value);
-                setNameError(null);
-              }}
-            />
-            {nameError && (
-              <p className="field-error" id={`${nameId}-error`}>
-                {nameError}
+        <fieldset>
+          <legend>Add or replace a secret</legend>
+          <div className="setting-fields">
+            <div className="setting-field">
+              <label htmlFor={nameId}>Name</label>
+              <input
+                id={nameId}
+                ref={nameBox}
+                type="text"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                maxLength={100}
+                value={name}
+                aria-invalid={nameError !== null}
+                aria-describedby={`${nameId}-hint${nameError ? ` ${nameId}-error` : ''}`}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameError(null);
+                }}
+              />
+              <p className="muted" id={`${nameId}-hint`}>
+                Upper-case letters, digits and underscores, such as MODEL_API_KEY. The name is shown to
+                everyone who can see settings and kept in the history for good, so never put a secret in it.
               </p>
-            )}
+              {nameError && (
+                <p className="field-error" id={`${nameId}-error`}>
+                  {nameError}
+                </p>
+              )}
+            </div>
+            <div className="setting-field">
+              <label htmlFor={valueId}>Value</label>
+              {/* Never filled in: not by the page, which is never sent a value, and not by the browser. */}
+              <input
+                id={valueId}
+                ref={valueBox}
+                type="password"
+                autoComplete="new-password"
+                spellCheck={false}
+                aria-invalid={valueError !== null}
+                aria-describedby={valueError ? `${valueId}-error` : undefined}
+                onChange={() => setValueError(null)}
+              />
+              {valueError && (
+                <p className="field-error" id={`${valueId}-error`}>
+                  {valueError}
+                </p>
+              )}
+            </div>
           </div>
-          <div className="setting-field">
-            <label htmlFor={valueId}>Value</label>
-            {/* Never filled in: not by the page, which is never sent a value, and not by the browser. */}
-            <input
-              id={valueId}
-              ref={valueBox}
-              type="password"
-              autoComplete="new-password"
-              spellCheck={false}
-              aria-invalid={valueError !== null}
-              aria-describedby={valueError ? `${valueId}-error` : undefined}
-              onChange={() => setValueError(null)}
-            />
-            {valueError && (
-              <p className="field-error" id={`${valueId}-error`}>
-                {valueError}
-              </p>
-            )}
-          </div>
-        </div>
-        <p className="setting-actions">
-          <button type="submit" className="button" aria-disabled={busy}>
-            Save the secret
-          </button>
-        </p>
+          <p className="setting-actions">
+            <button type="submit" className="button" aria-disabled={busy}>
+              Save the secret
+            </button>
+          </p>
+        </fieldset>
         <p role="status" className="muted">
           {said}
         </p>
@@ -862,43 +924,71 @@ export function SettingsPage() {
   /** Goes up with every change, so the history below is read again. */
   const [version, setVersion] = useState(0);
 
-  if (state.status === 'loading') {
+  /**
+   * What was last read. Once the page has loaded it stays as it is whatever a later read does: a
+   * Refresh that fails must not take the forms, and what is typed in them, away.
+   */
+  const last = useRef<SettingsResponse | null>(null);
+  if (state.status === 'loaded') last.current = state.data;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [clearFailed, setClearFailed] = useState<string | null>(null);
+
+  const loaded = last.current;
+  if (!loaded) {
     return (
       <section>
         <h1>Settings</h1>
-        <Loading>Loading settings</Loading>
+        {state.status === 'failed' ? (
+          <LoadError error={state.error} onRetry={retry} />
+        ) : (
+          <Loading>Loading settings</Loading>
+        )}
       </section>
     );
   }
-  if (state.status === 'failed') {
-    return (
-      <section>
-        <h1>Settings</h1>
-        <LoadError error={state.error} onRetry={retry} />
-      </section>
-    );
-  }
-  const loaded = state.data;
   const data = fresh && fresh.over === loaded ? fresh.now : loaded;
   const canEdit = data.admin && data.store.configured;
   const changed = (now: SettingsResponse) => {
     setFresh({ over: loaded, now });
     setVersion((n) => n + 1);
   };
+  const clear = async (key: string) => {
+    setClearFailed(null);
+    try {
+      changed(await call('DELETE', `/api/settings/${encodeURIComponent(key)}`, SettingsResponseSchema));
+      // The button that was pressed goes with its line: the keyboard moves to the top of the page.
+      heading.current?.focus();
+    } catch (error) {
+      setClearFailed(whyRefused(error));
+    }
+  };
 
   return (
     <section>
-      <h1>Settings</h1>
+      <h1 tabIndex={-1} ref={heading}>
+        Settings
+      </h1>
+      {/* Above the forms and never in place of them: what was last read, and what is typed, stay. */}
+      {state.status === 'failed' && (
+        <LoadError error={state.error} onRetry={retry} focusAfterRetry={() => heading.current} />
+      )}
+      {state.status === 'loading' && <Loading>Reading the settings again</Loading>}
       <p className="muted">
         These settings can be changed here by an admin, and take effect at once. Everything else, such as who
         the admins are and what Rangefinder connects to, is set only in the config file.
       </p>
-      {!data.store.configured && (
-        <p className="notice">
-          No store is configured, so nothing can be changed here and every value below is the config file's.
-          To turn this on, name a store and the admins in the config file: docs/settings.md says how.
-        </p>
-      )}
+      {!data.store.configured &&
+        (data.demo ? (
+          <p className="notice">
+            This is a demo, and a demo cannot have a store: it answers to anyone as the same person. So
+            nothing can be changed here, and every value below is the demo config's.
+          </p>
+        ) : (
+          <p className="notice">
+            No store is configured, so nothing can be changed here and every value below is the config file's.
+            To turn this on, name a store and the admins in the config file: docs/settings.md says how.
+          </p>
+        ))}
       {data.store.configured && !data.admin && (
         <p className="notice">You can see these settings. Only an admin can change them.</p>
       )}
@@ -909,9 +999,27 @@ export function SettingsPage() {
             {data.problems.map((problem) => (
               <li key={`${problem.key}:${problem.message}`}>
                 {problem.key} {problem.message}: the config file's value is in use.
+                {canEdit && (
+                  <>
+                    {' '}
+                    <button
+                      type="button"
+                      className="button"
+                      aria-label={`Remove the stored value for ${problem.key}`}
+                      onClick={() => void clear(problem.key)}
+                    >
+                      Remove the stored value
+                    </button>
+                  </>
+                )}
               </li>
             ))}
           </ul>
+          {clearFailed && (
+            <p role="alert" className="field-error">
+              {clearFailed}
+            </p>
+          )}
         </section>
       )}
       {data.settings.map((setting) => (

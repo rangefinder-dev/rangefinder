@@ -172,12 +172,13 @@ store:
   keyEnv: RANGEFINDER_STORE_KEY
 ```
 
-| Setting        | Meaning                                                                                                                                                                                                                                                          |
-| :------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `admins`       | Up to 200 email addresses. A signed-in person whose address is listed (letter case ignored, otherwise exact) may change settings and secrets from the app. Empty or left out, nobody may. With `identity.kind: local` the one local person always may.           |
-| `store`        | Left out, there is no store and Rangefinder behaves as it does without one. Cannot be set with `demo: true`.                                                                                                                                                     |
-| `store.path`   | An absolute path to the store's file, a small SQLite database. Made on first start, for its owner alone; its directory must already exist.                                                                                                                       |
-| `store.keyEnv` | The **name** of the environment variable holding the master key: 32 bytes in base64, as `rangefinder store new-key` prints. With `store` set, the server refuses to start when the key is missing, the wrong length, or not the store's own; it never echoes it. |
+| Setting                            | Meaning                                                                                                                                                                                                                                                                          |
+| :--------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `admins`                           | Up to 200 email addresses. A signed-in person whose address is listed (letter case ignored, otherwise exact) may change settings and secrets from the app. Empty or left out, nobody may. With `identity.kind: local` the one local person always may.                           |
+| `identity.adminsNeedVerifiedEmail` | With `identity.kind: trusted-proxy` only. `true` (the default): a listed person is an admin only when the proxy's assertion says `email_verified: true`. Set `false`, deliberately, for an identity provider that does not send that claim. It does not affect who is signed in. |
+| `store`                            | Left out, there is no store and Rangefinder behaves as it does without one. Cannot be set with `demo: true`.                                                                                                                                                                     |
+| `store.path`                       | An absolute path to the store's file, a small SQLite database. Made on first start, for its owner alone; its directory must already exist.                                                                                                                                       |
+| `store.keyEnv`                     | The **name** of the environment variable holding the master key: 32 bytes in base64, as `rangefinder store new-key` prints. With `store` set, the server refuses to start when the key is missing, the wrong length, or not the store's own; it never echoes it.                 |
 
 ## `audit`
 

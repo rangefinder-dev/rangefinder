@@ -27,7 +27,7 @@ identity:
     - example.com
 ```
 
-Take the header name, key address, issuer and audience from your proxy's documentation. The remaining settings (`algorithms`, `claims`, `clockToleranceSeconds`, `jwksCacheSeconds`, `timeoutMs`) and exactly what is checked are described in [the adapter's README](../packages/adapter-identity-proxy/README.md).
+Take the header name, key address, issuer and audience from your proxy's documentation. One more setting, `adminsNeedVerifiedEmail` (default `true`), does not affect who is signed in: it says that changing settings from the app needs an assertion with `email_verified: true`. If your identity provider does not send that claim, nobody is an admin until you set it to `false`, which is a decision to make deliberately ([settings.md](settings.md), "admins"). The remaining settings (`algorithms`, `claims`, `clockToleranceSeconds`, `jwksCacheSeconds`, `timeoutMs`) and exactly what is checked are described in [the adapter's README](../packages/adapter-identity-proxy/README.md).
 
 ## The one thing Rangefinder cannot check for you
 
