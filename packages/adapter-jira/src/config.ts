@@ -1,5 +1,5 @@
 import { isReleased, StageSchema } from '@rangefinder-dev/core';
-import { RepoSchema } from '@rangefinder-dev/ports';
+import { RepoSchema, TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { RANK_FIELD_ID } from './rank-field.js';
 import { StageLabelsSchema } from './stage-labels.js';
@@ -336,6 +336,11 @@ export const JiraTrackerConfigSchema = z
      * approved plan. Off unless switched on, and the writer cannot be built while it is off.
      */
     writes: z.strictObject({ enabled: z.boolean().default(false) }).default({ enabled: false }),
+    /**
+     * Whether signed-in people may move work from the boards, each as themselves with their own
+     * Jira account. Absent, nothing can be moved. See docs/moves.md.
+     */
+    moves: TrackerMovesConfigSchema.optional(),
     timeoutMs: z.number().int().min(1).max(120_000).default(15_000),
   })
   .superRefine((config, ctx) => {

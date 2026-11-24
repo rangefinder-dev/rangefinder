@@ -8,15 +8,20 @@ import {
   type AuditAction,
   type AuditEntry,
   DEFAULT_AUDIT_LISTED,
+  isPersonPurpose,
   isSecretName,
   isSecretPurpose,
   MAX_ACTOR_EMAIL_CHARS,
   MAX_ACTOR_NAME_CHARS,
   MAX_AUDIT_KEPT,
   MAX_AUDIT_LISTED,
+  MAX_PEOPLE,
+  MAX_PERSON_ID_CHARS,
   MAX_SECRET_VALUE_BYTES,
   MAX_SECRETS,
   MAX_SETTING_JSON_CHARS,
+  PERSON_PURPOSES,
+  type PersonPurpose,
   SECRET_PURPOSES,
   type SecretPurpose,
   type SecretSummary,
@@ -31,7 +36,7 @@ import {
 } from './store.js';
 
 /** The newest schema this code knows. A store that names a later one is refused, never guessed at. */
-export const STORE_SCHEMA_VERSION = 3;
+export const STORE_SCHEMA_VERSION = 4;
 
 /** "RFND", so that a store is told from any other SQLite file before anything in it is believed. */
 const APPLICATION_ID = 0x52464e44;
@@ -44,7 +49,10 @@ const READ_BUSY_TIMEOUT_MS = 250;
 const WRITE_BUSY_TIMEOUT_MS = 3000;
 const TABLES = ['meta', 'settings', 'secrets', 'audit'] as const;
 /** Tables added by a later version: looked for only once that version's migration has run. */
-const TABLES_SINCE: readonly { version: number; table: string }[] = [{ version: 3, table: 'usage' }];
+const TABLES_SINCE: readonly { version: number; table: string }[] = [
+  { version: 3, table: 'usage' },
+  { version: 4, table: 'people' },
+];
 /** No deployment has this many settings; a file that says so is not read without end. */
 const MAX_SETTING_ROWS = 1000;
 const MAX_ISSUES = 10;
@@ -99,6 +107,20 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
       CREATE TABLE usage (
         what TEXT NOT NULL, day TEXT NOT NULL, who TEXT NOT NULL, count INTEGER NOT NULL,
         PRIMARY KEY (what, day, who)
+      );
+    `,
+  },
+  {
+    // What belongs to one person each: their own token for the tracker. A table of its own, so
+    // that nothing which lists, names or reveals the vault's secrets can ever reach a row of it.
+    // The person is a hash of their identity id; whether the outside system has since refused the
+    // value is kept beside it, in the clear, because it is no secret.
+    version: 4,
+    sql: `
+      CREATE TABLE people (
+        who TEXT NOT NULL, purpose TEXT NOT NULL, sealed BLOB NOT NULL, at TEXT NOT NULL,
+        refused INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (who, purpose)
       );
     `,
   },
@@ -246,7 +268,13 @@ class SqliteStore implements Store {
 
   #record(
     db: DatabaseSync,
-    entry: { at: string; by: Actor; kind: 'setting' | 'secret'; target: string; action: AuditAction },
+    entry: {
+      at: string;
+      by: Actor;
+      kind: 'setting' | 'secret' | 'connection';
+      target: string;
+      action: AuditAction;
+    },
     before: string | null,
     after: string | null,
   ): void {
@@ -364,17 +392,19 @@ class SqliteStore implements Store {
               id: Number(row.id),
               at: text(row.at, 40),
               by: actorOf(row.who_name, row.who_email),
-              kind: row.kind === 'secret' ? 'secret' : 'setting',
+              kind: row.kind === 'secret' ? 'secret' : row.kind === 'connection' ? 'connection' : 'setting',
               target: text(row.target, 200),
               action:
                 (['set', 'remove', 'replace', 'delete'] as const).find((a) => a === row.action) ?? 'set',
               // A secret's row holds no value in either column: "after" holds what it was said to be for.
               before:
-                row.kind === 'secret' || row.before === null
+                row.kind === 'secret' || row.kind === 'connection' || row.before === null
                   ? null
                   : text(row.before, MAX_SETTING_JSON_CHARS),
               after:
-                row.kind === 'secret' || row.after === null ? null : text(row.after, MAX_SETTING_JSON_CHARS),
+                row.kind === 'secret' || row.kind === 'connection' || row.after === null
+                  ? null
+                  : text(row.after, MAX_SETTING_JSON_CHARS),
               purpose: row.kind === 'secret' && isSecretPurpose(row.after) ? row.after : null,
             }),
           ),
@@ -502,6 +532,115 @@ class SqliteStore implements Store {
     },
   };
 
+  readonly people: Store['people'] = {
+    set: (who, purpose, value, by) => {
+      if (!isPersonPurpose(purpose)) {
+        throw new VaultError(
+          'bad_purpose',
+          `A person's value must be for one of: ${PERSON_PURPOSES.join(', ')}.`,
+        );
+      }
+      if (!isPersonId(who))
+        throw new VaultError('bad_name', 'The person has no usable id to keep a value under.');
+      const bytes = typeof value === 'string' ? Buffer.byteLength(value, 'utf8') : 0;
+      if (bytes < 1 || bytes > MAX_SECRET_VALUE_BYTES) {
+        throw new VaultError('bad_value', `A value must be text of 1 to ${MAX_SECRET_VALUE_BYTES} bytes.`);
+      }
+      const key = this.#vaultKey();
+      const actor = actorOf(by.name, by.email);
+      const hashed = personOf(who);
+      return this.#write("saving a person's value", (db) => {
+        const existed =
+          db.prepare('SELECT 1 AS one FROM people WHERE who = ? AND purpose = ?').get(hashed, purpose) !==
+          undefined;
+        if (!existed) {
+          const count = Number(db.prepare('SELECT COUNT(*) AS n FROM people').get()?.n ?? 0);
+          if (count >= MAX_PEOPLE) {
+            throw new VaultError('too_many', `The store keeps a value for at most ${MAX_PEOPLE} people.`);
+          }
+        }
+        const at = this.#now().toISOString();
+        db.prepare(
+          `INSERT INTO people (who, purpose, sealed, at, refused) VALUES (?, ?, ?, ?, 0)
+           ON CONFLICT (who, purpose) DO UPDATE SET sealed = excluded.sealed, at = excluded.at, refused = 0`,
+          // The person's own id and the purpose are sealed in: a row moved under another person,
+          // or copied among the vault's secrets, finds no seal that fits.
+        ).run(hashed, purpose, seal(key, personSealedAs(who, purpose), value), at);
+        // Who, when and what for. The row has nowhere a value could go, and holds no identity id.
+        const action = existed ? 'replace' : 'set';
+        this.#record(db, { at, by: actor, kind: 'connection', target: purpose, action }, null, null);
+        return existed ? 'replaced' : 'set';
+      });
+    },
+
+    reveal: (who, purpose) => {
+      if (!isPersonPurpose(purpose) || !isPersonId(who)) return null;
+      const key = this.#vaultKey();
+      return this.#read("reading a person's value", (db) => {
+        const row = db
+          .prepare('SELECT sealed FROM people WHERE who = ? AND purpose = ?')
+          .get(personOf(who), purpose);
+        if (row === undefined) return null;
+        const value =
+          row.sealed instanceof Uint8Array ? open(key, personSealedAs(who, purpose), row.sealed) : null;
+        if (value === null) {
+          throw new VaultError(
+            'unreadable',
+            'The value kept for this person could not be read: it was not sealed for them with this key, or it has been changed.',
+          );
+        }
+        return value;
+      });
+    },
+
+    delete: (who, purpose, by) => {
+      if (!isPersonPurpose(purpose) || !isPersonId(who)) return false;
+      const actor = actorOf(by.name, by.email);
+      return this.#write("deleting a person's value", (db) => {
+        const removed = db
+          .prepare('DELETE FROM people WHERE who = ? AND purpose = ?')
+          .run(personOf(who), purpose).changes;
+        if (Number(removed) === 0) return false;
+        const at = this.#now().toISOString();
+        this.#record(
+          db,
+          { at, by: actor, kind: 'connection', target: purpose, action: 'delete' },
+          null,
+          null,
+        );
+        return true;
+      });
+    },
+
+    count: (purpose) =>
+      isPersonPurpose(purpose)
+        ? this.#read('counting the people', (db) =>
+            Number(db.prepare('SELECT COUNT(*) AS n FROM people WHERE purpose = ?').get(purpose)?.n ?? 0),
+          )
+        : 0,
+
+    mark: (who, purpose, refused) => {
+      if (!isPersonPurpose(purpose) || !isPersonId(who)) return;
+      this.#write("marking a person's value", (db) => {
+        db.prepare('UPDATE people SET refused = ? WHERE who = ? AND purpose = ?').run(
+          refused ? 1 : 0,
+          personOf(who),
+          purpose,
+        );
+      });
+    },
+
+    status: (who, purpose) => {
+      if (!isPersonPurpose(purpose) || !isPersonId(who)) return null;
+      return this.#read("reading a person's value", (db) => {
+        const row = db
+          .prepare('SELECT at, refused FROM people WHERE who = ? AND purpose = ?')
+          .get(personOf(who), purpose);
+        return row === undefined ? null : { at: text(row.at, 40), refused: Number(row.refused) !== 0 };
+      });
+    },
+  };
+
   readonly usage: Store['usage'] = {
     take: (use) =>
       this.#write('counting a use', (db) => {
@@ -539,6 +678,18 @@ class SqliteStore implements Store {
 
 /** What a secret is sealed as: its purpose and its name together, so neither can be changed apart from the value. */
 const sealedAs = (name: string, purpose: SecretPurpose): string => `secret:${purpose}:${name}`;
+
+const isPersonId = (who: unknown): who is string =>
+  typeof who === 'string' && who.length >= 1 && who.length <= MAX_PERSON_ID_CHARS;
+
+/** A person as their own value is filed: a hash of exactly the id the identity provider gave. */
+const personOf = (who: string): string => createHash('sha256').update(`person:${who}`).digest('hex');
+
+/**
+ * What a person's value is sealed as: the purpose and the person's own id together. The prefix is
+ * not one any secret of the vault is sealed under ("secret:..."), so neither opens as the other.
+ */
+const personSealedAs = (who: string, purpose: PersonPurpose): string => `person:${purpose}:${who}`;
 
 /** A person as the counts keep them: a hash of exactly what the identity provider gave, so nothing of them is kept. */
 const whoOf = (who: string): string => createHash('sha256').update(`who:${who}`).digest('hex');

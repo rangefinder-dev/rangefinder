@@ -930,6 +930,15 @@ export class JiraTracker implements Tracker {
   #scanned: { reading: Promise<Scan>; until: number | null } | null = null;
 
   /**
+   * Drops the reading of the stories that is kept for a few seconds, so the next answer is read
+   * from Jira again: for after something was changed there. The rank field and the sprints of a
+   * scope are not dropped: a move changes neither.
+   */
+  forget(): void {
+    this.#scanned = null;
+  }
+
+  /**
    * The one reading of the stories that every answer about platform stories is made from: the list,
    * one slice, its tasks, the teams. Callers that ask while it is being read share it, and it is
    * kept for a few seconds after, so the parts of one page cannot be made from different readings

@@ -672,6 +672,7 @@ test('a store made before the history was bounded is brought up to date when ope
     CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
       BEGIN SELECT RAISE(ABORT, 'the history is append-only'); END;
     DROP TABLE usage;
+    DROP TABLE people;
     ALTER TABLE secrets DROP COLUMN purpose;
     DELETE FROM migrations WHERE version >= 2;
   `);
@@ -783,8 +784,9 @@ test('a store from before purposes is brought up to date: its secrets are "other
   first.close();
   const db = new DatabaseSync(path);
   db.exec('DROP TABLE usage');
+  db.exec('DROP TABLE people');
   db.exec('ALTER TABLE secrets DROP COLUMN purpose');
-  db.exec('DELETE FROM migrations WHERE version = 3');
+  db.exec('DELETE FROM migrations WHERE version >= 3');
   db.prepare('INSERT INTO secrets (name, sealed, who_name, who_email, at) VALUES (?, ?, ?, ?, ?)').run(
     'OLD_SECRET',
     seal(k, 'secret:OLD_SECRET', 'old-value'),

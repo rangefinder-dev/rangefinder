@@ -42,12 +42,22 @@ export type SecretPurpose = (typeof SECRET_PURPOSES)[number];
 export const isSecretPurpose = (value: unknown): value is SecretPurpose =>
   typeof value === 'string' && (SECRET_PURPOSES as readonly string[]).includes(value);
 
+/**
+ * What a person's own value is for. Apart from the purposes of the vault's secrets on purpose: no
+ * setting can name one of these, and nothing an admin can list or set is ever one.
+ */
+export const PERSON_PURPOSES = ['person-tracker'] as const;
+export type PersonPurpose = (typeof PERSON_PURPOSES)[number];
+export const isPersonPurpose = (value: unknown): value is PersonPurpose =>
+  typeof value === 'string' && (PERSON_PURPOSES as readonly string[]).includes(value);
+
 export interface AuditEntry {
   id: number;
   at: string;
   by: Actor;
-  kind: 'setting' | 'secret';
-  /** The setting's key or the secret's name. */
+  /** `connection`: a person connected or disconnected an account of their own; the target is what for. */
+  kind: 'setting' | 'secret' | 'connection';
+  /** The setting's key, the secret's name, or the purpose of a person's connection. */
   target: string;
   action: AuditAction;
   /** A setting's value before and after, as JSON text. Always null for a secret. */
@@ -94,6 +104,28 @@ export interface Store {
      * throws VaultError("wrong_purpose") and nothing is revealed.
      */
     reveal(name: string, purpose?: SecretPurpose): string | null;
+  };
+  /**
+   * Values that belong to one person each: a person's own token for the tracker. Kept apart from
+   * the vault's secrets: nothing here can be listed, no setting can name one, and the only thing
+   * anyone but the person can learn is how many people hold one.
+   *
+   * `who` is the person's id exactly as the identity provider gives it. It is stored only as a
+   * hash, and is bound, with the purpose, into the sealing: a row moved under another person or
+   * another purpose, or planted among the vault's secrets, does not open.
+   */
+  readonly people: {
+    set(who: string, purpose: PersonPurpose, value: string, by: Actor): 'set' | 'replaced';
+    /** The value, or null when the person holds none. For server-side code about to use it, as `vault.reveal`. */
+    reveal(who: string, purpose: PersonPurpose): string | null;
+    /** True when there was something to delete. */
+    delete(who: string, purpose: PersonPurpose, by: Actor): boolean;
+    /** How many people hold one. */
+    count(purpose: PersonPurpose): number;
+    /** Remembers that the outside system has refused the value (or accepts it again). No history: it is no person's act. */
+    mark(who: string, purpose: PersonPurpose, refused: boolean): void;
+    /** When it was set and whether it has been refused since, or null when the person holds none. */
+    status(who: string, purpose: PersonPurpose): { at: string; refused: boolean } | null;
   };
   /**
    * Counts of things done in a day, kept here so that a restart does not start them again. `who`
@@ -208,6 +240,9 @@ export const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,99}$/;
 export const MAX_SECRET_NAME_CHARS = 100;
 export const MAX_SECRET_VALUE_BYTES = 8192;
 export const MAX_SECRETS = 200;
+/** How many people may each hold a value of their own, and how long an identity's id may be. */
+export const MAX_PEOPLE = 10_000;
+export const MAX_PERSON_ID_CHARS = 1000;
 /** A setting's value as JSON. Every setting's own schema is far tighter; this is the last bound. */
 export const MAX_SETTING_JSON_CHARS = 16_000;
 export const MAX_AUDIT_LISTED = 500;

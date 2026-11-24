@@ -150,4 +150,10 @@ export interface Tracker {
    * has no defects.
    */
   listDefects?(query: DefectQuery): Promise<DefectList>;
+  /**
+   * Drops whatever the tracker holds of its own earlier readings, so that the next read asks
+   * afresh: called after something was changed in the tracker. A tracker that holds nothing has
+   * no need of it.
+   */
+  forget?(): void;
 }
