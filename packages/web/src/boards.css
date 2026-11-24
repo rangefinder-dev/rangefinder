@@ -766,3 +766,107 @@ p.board-not-shown {
   padding-bottom: 6px;
   border-bottom: 1px solid var(--border, #dde1e7);
 }
+
+/*
+ * Moving work from a board. Drawn only where the config file switches moves on and the person
+ * has connected an account of their own: nothing here applies anywhere else.
+ */
+.move {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.move-select {
+  max-width: 100%;
+  min-height: 24px;
+  padding: 1px 4px;
+  border: 1px solid var(--border, #dde1e7);
+  border-radius: var(--radius, 6px);
+  background: var(--surface, #ffffff);
+  color: var(--text, #161a22);
+  font: inherit;
+}
+
+.move .button {
+  min-height: 24px;
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+.move-ask {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--warn, #7a4a00);
+  border-radius: var(--radius, 6px);
+  background: var(--warn-bg, #fff1d6);
+  color: var(--warn, #7a4a00);
+}
+
+fieldset.move-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+
+.move-ask legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+/* Said in words and marked by a border, never by colour alone. */
+.move-failed {
+  flex-basis: 100%;
+  padding: 4px 6px;
+  border-left: 3px solid var(--warn, #7a4a00);
+  color: var(--warn, #7a4a00);
+  font-weight: 600;
+}
+
+.move-busy {
+  flex-basis: 100%;
+  color: var(--muted, #586172);
+  font-style: italic;
+}
+
+[data-moving] {
+  border-style: dashed;
+}
+
+/* Where a card being dragged may be dropped. */
+[data-drop="over"] {
+  outline: 2px dashed var(--accent, #2456c9);
+  outline-offset: -2px;
+}
+
+[draggable="true"] {
+  cursor: grab;
+}
+
+.move-ranks {
+  display: inline-flex;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.move-ranks .button {
+  min-height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.upstream-chips > li > .move {
+  margin-top: 2px;
+}
+
+@media (pointer: coarse) {
+  .move-select,
+  .move .button,
+  .move-ranks .button {
+    min-height: 44px;
+  }
+}

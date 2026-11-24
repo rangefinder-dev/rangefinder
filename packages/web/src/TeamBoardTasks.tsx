@@ -13,6 +13,7 @@ import {
 } from './board-columns';
 import { hasNoTasks } from './board-counts';
 import { blockedText, compareKeys, plural, progressText, stageInWords } from './board-shared';
+import { useDropZones, useMoveCard } from './moves';
 import { stageLabel } from './stage-label';
 import { DefectGroups, type DefectKind, DefectLanes, defectsIn } from './TeamBoardDefects';
 import { TrackerLink } from './TrackerLink';
@@ -109,8 +110,9 @@ function laneSummary({ card, tasks, partial }: TaskLane, showBacklog: boolean): 
 
 function TaskCard({ task }: { task: BoardTask }) {
   const blocked = blockedText(task.blockers, task.blockerCount);
+  const move = useMoveCard({ key: task.key, stage: task.stage, kind: 'task' });
   return (
-    <li className="board-card board-task">
+    <li className="board-card board-task" {...move.item}>
       <div className="board-card-top">
         <span className="board-key">
           <TrackerLink url={task.url} name={`Open ${task.key}`}>
@@ -121,20 +123,23 @@ function TaskCard({ task }: { task: BoardTask }) {
       </div>
       <div className="board-card-title">{task.title}</div>
       {blocked && <div className="board-flagged">{blocked}</div>}
+      {move.control}
     </li>
   );
 }
 
 /** The one card of a slice that has no tasks yet, in the slice's own column. */
 function SliceOnlyCard({ card }: { card: BoardCard }) {
+  const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice' });
   return (
-    <li className="board-card board-task">
+    <li className="board-card board-task" {...move.item}>
       <div className="board-card-top">
         <Link className="board-key" to={slicePath(card.key)}>
           {card.key}
         </Link>
       </div>
       <div className="board-card-note">No tasks yet</div>
+      {move.control}
     </li>
   );
 }
@@ -194,6 +199,8 @@ function SliceLane({
   const { card } = lane;
   const feature = featureName(card);
   const showBacklog = columns.some((shown) => shown.column.stage === 'backlog');
+  const zone = useDropZones();
+  const sliceMove = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice' });
   return (
     <section className="board-lane" aria-labelledby={headingId}>
       <div className="board-lane-head board-slice-head">
@@ -219,6 +226,8 @@ function SliceLane({
           <span className="board-lane-summary">Slice {stageInWords(card.stage)}</span>
           <span className="board-lane-summary">{laneSummary(lane, showBacklog)}</span>
           <SliceFacts card={card} />
+          {/* The slice itself has no card among its tasks: where it has tasks, it is moved from here. */}
+          {!hasNoTasks(card) && sliceMove.control}
         </div>
       </div>
       <div id={bodyId} className="board-lane-cells" hidden={folded}>
@@ -227,7 +236,7 @@ function SliceLane({
           columns
             .filter((shown) => !isFolded(shown))
             .map((shown) => (
-              <div key={shown.column.stage} className="board-lane-cell">
+              <div key={shown.column.stage} className="board-lane-cell" {...zone(shown.column.stage)}>
                 <Cell lane={lane} stage={shown.column.stage} />
               </div>
             ))}
@@ -314,12 +323,13 @@ export function TaskColumn({
   const headingId = useId();
   const bodyId = useId();
   const stage = shown.column.stage;
+  const zone = useDropZones();
   const here = lanes.filter((lane) => laneHasCardIn(lane, stage));
   const fold = shown.fold && { ...shown.fold, controls: bodyId };
   return (
     <section className="board-column" aria-labelledby={headingId} data-limit={shown.column.state}>
       <ColumnHead shown={{ ...shown, fold }} countBy={countBy} headingId={headingId} />
-      <div id={bodyId} className="board-column-body" hidden={isFolded(shown)}>
+      <div id={bodyId} className="board-column-body" hidden={isFolded(shown)} {...zone(stage)}>
         {/* Folded, its cards are not rendered at all. */}
         {!isFolded(shown) && <DefectGroups kinds={defects} stage={stage} />}
         {isFolded(shown)

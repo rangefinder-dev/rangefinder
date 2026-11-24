@@ -16,6 +16,7 @@ import {
   useNarrow,
 } from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
+import { MovesBoard, useDropZones, useMoveCard, useMover } from './moves';
 import {
   DEFECTS_LANE,
   defectMatches,
@@ -207,8 +208,9 @@ function Card({ slice, lane }: { slice: ReleaseSlice; lane?: string | null }) {
   const alsoIn = lane === undefined ? null : alsoInText(slice, lane);
   const released = columnOf(slice.stage) === 'released';
   const updated = released ? dayInUtc(slice.updatedAt) : null;
+  const move = useMoveCard({ key: slice.key, stage: slice.stage, kind: 'slice' });
   return (
-    <li className="board-card release-card">
+    <li className="board-card release-card" {...move.item}>
       <div className="release-card-top">
         <Link className="board-key" to={`/slices/${encodeURIComponent(slice.key)}`}>
           {slice.key}
@@ -235,6 +237,7 @@ function Card({ slice, lane }: { slice: ReleaseSlice; lane?: string | null }) {
           </TrackerLink>
         )}
       </div>
+      {move.control}
       {/* A slice with no tasks has nothing to list: the line above already says it has none. */}
       {repos.map(({ repo, tasks }) => (
         <div key={repo ?? ''} className="release-repo">
@@ -336,6 +339,7 @@ function Column({
   const bodyId = useId();
   // Every defect the column counts, listed or not. Released holds none.
   const defectsHere = column.stage === 'released' ? 0 : defectsAt(data, column.stage).all;
+  const zone = useDropZones();
   return (
     <section className="release-column" aria-labelledby={headingId}>
       <div className="release-column-head">
@@ -356,7 +360,7 @@ function Column({
         </h2>
         <span className="board-count">{column.count}</span>
       </div>
-      <div id={bodyId} className="release-column-body" hidden={foldable && folded}>
+      <div id={bodyId} className="release-column-body" hidden={foldable && folded} {...zone(column.stage)}>
         {!(foldable && folded) && (
           <>
             <ReleaseDefectGroups defects={defects} column={column.name} routing={routing} level={3} />
@@ -426,6 +430,7 @@ function Lane({
   const headingId = useId();
   const bodyId = useId();
   const name = repoName(group.repo);
+  const zone = useDropZones();
   return (
     <section className="release-lane" aria-labelledby={headingId}>
       <div className="release-lane-head">
@@ -457,7 +462,7 @@ function Lane({
               (slice) => columnOf(slice.stage) === column.stage && isShown(slice),
             );
             return (
-              <div key={column.stage} className="release-lane-cell">
+              <div key={column.stage} className="release-lane-cell" {...zone(column.stage)}>
                 {slices.length > 0 && (
                   <Cards
                     slices={slices}
@@ -598,7 +603,8 @@ function Release({ data }: { data: ReleaseResponse }) {
   const waiting = data.slices.filter((slice) => columnOf(slice.stage) !== 'released').length;
 
   return (
-    <>
+    // A closed slice is drawn in Released: this board has no column of its own for it.
+    <MovesBoard board="release" data={data} columnOf={(stage) => (stage === 'closed' ? 'released' : stage)}>
       <p className="board-lede">{releaseLine(data)}</p>
       {data.comingNext.inTesting > 0 && (
         <p className="board-note">
@@ -712,15 +718,20 @@ function Release({ data }: { data: ReleaseResponse }) {
         )}
       </ScrollRegion>
       <p className="board-note">
-        Read-only: a card opens the slice here, or its ticket in the tracker, and nothing on this page
-        releases anything or moves a ticket. A slice counts as released within{' '}
-        {inDays(data.released.withinDays)} by when the tracker last recorded a change to it, which is not
-        always the day it went out.
+        <MovesNote /> A slice counts as released within {inDays(data.released.withinDays)} by when the tracker
+        last recorded a change to it, which is not always the day it went out.
         {data.defects.length > 0 &&
           ' A defect is shown until it is released: the Released column holds slices only. Its key opens its ticket in the tracker.'}
       </p>
-    </>
+    </MovesBoard>
   );
+}
+
+/** What the page does and does not do: nothing, unless the person can move work and does. */
+function MovesNote() {
+  return useMover()
+    ? 'A card opens the slice here, or its ticket in the tracker. A card you move is moved in Jira, as you, with your own account: moving a ticket to Released records that it went out, and releases nothing.'
+    : 'Read-only: a card opens the slice here, or its ticket in the tracker, and nothing on this page releases anything or moves a ticket.';
 }
 
 export function ReleasePage() {

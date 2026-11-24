@@ -3,6 +3,7 @@ import { delimiter, join } from 'node:path';
 import {
   type Effective,
   effectiveConfig,
+  movesOf,
   type RangefinderConfig,
   settingSchemas,
   settingsAsConfig,
@@ -168,6 +169,55 @@ function describeServerDraft(
   return { lines, problems };
 }
 
+/**
+ * Whether people can move work from the boards, what that needs, and how many have connected an
+ * account of their own. It reads the config and a count from the store: nothing is asked of Jira,
+ * and there is no token here to print.
+ */
+function describeMoves(config: RangefinderConfig, connected: number | null | 'unread'): string[] {
+  const moves = movesOf(config);
+  if (!moves) {
+    return [
+      'Moving work from the boards is off (tracker.moves): Rangefinder moves no ticket, and nobody can from it. docs/moves.md says how to turn it on.',
+    ];
+  }
+  const lines = [
+    'Moving work from the boards is on (tracker.moves.enabled): a signed-in person can move one issue at a time, as themselves. A move is made only ever inside a request a signed-in person makes for one named issue: nothing scheduled, no model and no rule moves anything.',
+  ];
+  if (config.tracker.kind === 'memory') {
+    lines.push('  The tracker is sample data: a move changes it in memory, and nothing leaves this machine.');
+  } else if (moves.useConfiguredAccount) {
+    lines.push(
+      '  The one local person moves with the account the config names (tracker.moves.useConfiguredAccount): there is nothing to connect. A token pasted on the Settings page is used in its place when a store is configured.',
+    );
+  } else {
+    lines.push(
+      `  Each person connects their own Jira account on the Settings page, with an Atlassian API token of their own. It is checked with Jira, kept sealed in the store, used only for that person's own moves, and never shown again; an admin sees only how many people are connected. The account ${
+        moves.allowOtherAccountEmail
+          ? 'may have another email address than the person signed in with (tracker.moves.allowOtherAccountEmail).'
+          : 'must have the email address the person signed in with.'
+      }`,
+    );
+    lines.push(
+      connected === 'unread' || connected === null
+        ? '  How many people have connected an account is in the store, which could not be read here.'
+        : `  ${connected === 1 ? '1 person has' : `${connected} people have`} connected an account.`,
+    );
+  }
+  lines.push(`  At most ${moves.perMinute} moves a minute for one person (tracker.moves.perMinute).`);
+  if (config.tracker.kind === 'jira') {
+    if (config.tracker.platformStories) {
+      lines.push(
+        '  Stories shown together as one slice (tracker.platformStories) are not moved from the boards: their sub-tasks and the defects are.',
+      );
+    }
+    lines.push(
+      "  Not checked here: whether the workflow has a transition between the statuses of two stages, and whether a person's account may make it. Jira is asked, as that person, when they try: nothing is known until a person tries a move. docs/jira-setup.md lists what the boards need.",
+    );
+  }
+  return lines;
+}
+
 /** The store opened to read, or why not. A key that does not fit is said, and the store read without it. */
 function openToRead(
   path: string,
@@ -198,8 +248,11 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
       'No store is configured (store), so settings are changed only in the config file and there is no vault. docs/settings.md says how to turn one on.',
     );
     lines.push(adminsLine(config));
+    lines.push(...describeMoves(config, null));
     return { configured: false, lines, problems };
   }
+  /** How many people hold a connection of their own. A store not made yet holds none. */
+  let connected: number | 'unread' = 'unread';
   let effectiveRead: Effective | null = null;
   let secretNames: { name: string; purpose: string }[] | null = null;
   const { path, keyEnv } = config.store;
@@ -262,6 +315,8 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
       }
       const secrets = store.vault.list();
       secretNames = secrets.map((secret) => ({ name: secret.name, purpose: secret.purpose }));
+      // A count, and nothing else: there is no way here to ask who, or for what they keep.
+      connected = store.people.count('person-tracker');
       lines.push(
         secrets.length === 0
           ? 'No secrets are in the vault.'
@@ -283,11 +338,13 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
   if (opened.absent !== null) {
     effectiveRead = effectiveConfig(config, { overrides: [], problems: [] });
     secretNames = [];
+    connected = 0;
   }
   const serverDraft = describeServerDraft(config, env, effectiveRead, secretNames);
   lines.push(...serverDraft.lines);
   problems.push(...serverDraft.problems);
   lines.push(adminsLine(config));
+  lines.push(...describeMoves(config, connected));
   return { configured: true, lines, problems };
 }
 

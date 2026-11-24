@@ -1,7 +1,8 @@
-import type { ReleaseDefect, ReleaseResponse } from '@rangefinder-dev/core/model';
+import type { ReleaseDefect, ReleaseResponse, Stage } from '@rangefinder-dev/core/model';
 import { useId } from 'react';
 import { ShowMore, useCap } from './board-cells';
 import { plural, stageInWords } from './board-shared';
+import { useDropZones } from './moves';
 import { DefectCard } from './TeamBoardDefects';
 
 /** The two columns that hold defects. A released defect is not shown, so Released holds none. */
@@ -203,12 +204,13 @@ export function ReleaseDefectLane({
   data: ReleaseResponse;
   isShown: (defect: ReleaseDefect) => boolean;
   filtered: boolean;
-  columns: readonly { stage: string; name: string }[];
+  columns: readonly { stage: Stage; name: string }[];
   folded: boolean;
   onFold: (folded: boolean) => void;
 }) {
   const headingId = useId();
   const bodyId = useId();
+  const zone = useDropZones();
   const defects = data.defects;
   const routing = data.teamsKnown;
   const matching = defects.filter(isShown);
@@ -239,7 +241,7 @@ export function ReleaseDefectLane({
       <div id={bodyId} className="release-lane-cells" hidden={folded}>
         {!folded &&
           columns.map((column) => (
-            <div key={column.stage} className="release-lane-cell">
+            <div key={column.stage} className="release-lane-cell" {...zone(column.stage)}>
               <ReleaseDefectGroups
                 defects={matching.filter((defect) => defect.stage === column.stage)}
                 column={column.name}

@@ -6,7 +6,7 @@ import {
   type UpstreamCard,
   type UpstreamResponse,
 } from '@rangefinder-dev/core/model';
-import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type CSSProperties, type DragEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { api } from './api';
@@ -14,6 +14,7 @@ import { matchingText, ShowMore, useCap, useHeadsHeight } from './board-cells';
 import { ALL_FOLDED, FoldsSchema, isLaneFolded, laneId, NO_FOLDS, withFold } from './board-folds';
 import { BoardLoadError, compareKeys, plural, ScrollRegion, useNarrow } from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
+import { MoveStatusLine, MovesBoard, RankControls, useDropZones, useMoveCard, useMover } from './moves';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
@@ -75,6 +76,19 @@ const COLUMN_OF: Record<Stage, ColumnId> = {
 const saysStage = (stage: Stage): boolean => columnOf(stage) === 'in-delivery' || stage === 'ready';
 
 const columnOf = (stage: Stage): ColumnId => COLUMN_OF[stage];
+
+/**
+ * The stage a column stands for when a slice is dropped on it. In delivery holds six stages and
+ * names none: nothing can be moved into it from this board, and the server refuses it too.
+ */
+const STAGE_OF: Record<ColumnId, Stage> = {
+  proposed: 'proposed',
+  'being-sliced': 'being-sliced',
+  committed: 'committed',
+  'in-delivery': 'in-build',
+  released: 'released',
+  closed: 'closed',
+};
 
 const STORAGE_KEY = 'rangefinder.upstream-view';
 
@@ -218,7 +232,14 @@ function countInWords(column: ColumnSpec, board: UpstreamResponse): { text: stri
   return { text: against, warn: false };
 }
 
-function Chip({ card, sayStage }: { card: UpstreamCard; sayStage: boolean }) {
+/** Where a slice may be put in the order of rank from where it is listed: null where there is nowhere to go. */
+interface RankPlaces {
+  above: string | null;
+  below: string | null;
+  top: string | null;
+}
+
+function Chip({ card, sayStage, rank }: { card: UpstreamCard; sayStage: boolean; rank: RankPlaces | null }) {
   // A title is shown on two lines at most. Whether this one was cut depends on the width it was
   // given, so it is asked when the pointer or the keyboard arrives: only then is a tooltip wanted,
   // and a title that only repeats what is in view would be read out twice.
@@ -228,8 +249,41 @@ function Chip({ card, sayStage }: { card: UpstreamCard; sayStage: boolean }) {
     const title = titleRef.current;
     if (title) setCut(title.scrollHeight > title.clientHeight);
   };
+  const mover = useMover();
+  const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice' });
+  // A ranked slice dragged onto another of the same column is put just before it.
+  const takes = (): string | null => {
+    const dragged = mover?.dragging.current;
+    if (!mover || rank === null || !dragged || dragged.key === card.key) return null;
+    return columnOf(dragged.stage) === columnOf(card.stage) ? dragged.key : null;
+  };
+  const reorder =
+    mover && rank !== null
+      ? {
+          draggable: true as const,
+          onDragStart: (event: DragEvent) => {
+            mover.dragging.current = { key: card.key, stage: card.stage, kind: 'slice' };
+            event.dataTransfer?.setData('text/plain', card.key);
+          },
+          onDragEnd: () => {
+            mover.dragging.current = null;
+          },
+          onDragOver: (event: DragEvent) => {
+            if (takes() !== null) event.preventDefault();
+          },
+          onDrop: (event: DragEvent) => {
+            const dragged = takes();
+            if (dragged === null) return;
+            // Taken here: the cell behind must not also read it as a move to its column.
+            event.preventDefault();
+            event.stopPropagation();
+            mover.dragging.current = null;
+            mover.rank(dragged, { before: card.key });
+          },
+        }
+      : {};
   return (
-    <li>
+    <li {...move.item} {...reorder}>
       {/* Ticket text is rendered as text: React escapes it, and nothing here reads it as markup. */}
       <Link
         className="upstream-chip"
@@ -260,6 +314,12 @@ function Chip({ card, sayStage }: { card: UpstreamCard; sayStage: boolean }) {
           </>
         )}
       </Link>
+      {move.control}
+      {rank !== null && (
+        <RankControls issueKey={card.key} above={rank.above} below={rank.below} top={rank.top} />
+      )}
+      {/* A slice with no column to go to has no control to say what a reorder did: it is said here. */}
+      {move.control === null && <MoveStatusLine issueKey={card.key} />}
     </li>
   );
 }
@@ -271,10 +331,16 @@ function Cell({
   rowName,
   label,
   narrow,
+  topRanked,
 }: {
   column: ColumnSpec;
   /** In the order the board is in. */
   cards: readonly UpstreamCard[];
+  /**
+   * The highest-ranked slice in flight of this column on the whole board, where the board is in
+   * rank order; undefined where it is not, and nothing can be reordered.
+   */
+  topRanked: string | null | undefined;
   rowName: string;
   /** The column's heading, for where the rows stack and the shared headings above are gone. */
   label: string;
@@ -284,12 +350,25 @@ function Cell({
   // Under the feature's own heading, which is a level higher where the rows stack.
   const Label = narrow ? 'h3' : 'h4';
   const where = `${column.name}: ${rowName}`;
+  const zone = useDropZones();
+  // Only slices with a rank that are not yet out have a place in the order to change.
+  const ranked =
+    topRanked === undefined ? [] : cards.filter((card) => card.rank !== null && !isReleased(card.stage));
+  const places = (card: UpstreamCard): RankPlaces | null => {
+    const at = ranked.indexOf(card);
+    if (at === -1) return null;
+    return {
+      above: ranked[at - 1]?.key ?? null,
+      below: ranked[at + 1]?.key ?? null,
+      top: topRanked === null || topRanked === undefined || topRanked === card.key ? null : topRanked,
+    };
+  };
   return (
-    <div className="upstream-cell">
+    <div className="upstream-cell" {...zone(STAGE_OF[column.id])}>
       <Label className="upstream-cell-label">{label}</Label>
       <ul className="upstream-chips" aria-label={where}>
         {cap.shown.map((card) => (
-          <Chip key={card.key} card={card} sayStage={saysStage(card.stage)} />
+          <Chip key={card.key} card={card} sayStage={saysStage(card.stage)} rank={places(card)} />
         ))}
       </ul>
       <ShowMore cap={cap} where={where} />
@@ -297,10 +376,17 @@ function Cell({
   );
 }
 
+/** A cell with nothing in it: still somewhere a slice can be dropped. */
+function EmptyCell({ column }: { column: ColumnSpec }) {
+  const zone = useDropZones();
+  return <div className="upstream-cell upstream-cell-empty" {...zone(STAGE_OF[column.id])} />;
+}
+
 function FeatureRow({
   row,
   columns,
   isShown,
+  topRanked,
   compare,
   filtered,
   releasedWithinDays,
@@ -311,6 +397,8 @@ function FeatureRow({
   row: Row;
   /** The order of the chips within a cell. */
   compare: (a: UpstreamCard, b: UpstreamCard) => number;
+  /** Per column, the highest-ranked slice in flight on the board. Absent where the board is not in rank order. */
+  topRanked?: (column: ColumnId) => string | null;
   columns: readonly ColumnSpec[];
   /** Whether a card is drawn: in a column that is shown, and let through by the filter. */
   isShown: (card: UpstreamCard) => boolean;
@@ -359,12 +447,12 @@ function FeatureRow({
           columns.map((column) => {
             const cards = inColumn(row.cards, column.id).filter(isShown).sort(compare);
             // An empty cell still holds its place under the column's heading; there is nothing in it to read.
-            if (cards.length === 0)
-              return <div key={column.id} className="upstream-cell upstream-cell-empty" />;
+            if (cards.length === 0) return <EmptyCell key={column.id} column={column} />;
             return (
               <Cell
                 key={column.id}
                 column={column}
+                topRanked={topRanked?.(column.id)}
                 cards={cards}
                 rowName={row.name}
                 label={heading(column, releasedWithinDays)}
@@ -429,13 +517,22 @@ function Board({ board }: { board: UpstreamResponse }) {
     .map((part) => (/ (released|closed)$/.test(part) ? `${part} in the ${within}` : part))
     .join(', ');
   const { limit, state } = board.inDelivery;
+  /** The highest-ranked slice in flight of a column, among those on the page: where "to top" goes. */
+  const topRanked = (column: ColumnId): string | null => {
+    let best: UpstreamCard | null = null;
+    for (const card of onPage) {
+      if (columnOf(card.stage) !== column || card.rank === null || isReleased(card.stage)) continue;
+      if (best === null || compareRank(card.rank, best.rank) < 0) best = card;
+    }
+    return best?.key ?? null;
+  };
   const boardStyle = {
     '--upstream-columns': columns.length,
     ...(height === null ? {} : { '--heads-height': `${height}px` }),
   } as CSSProperties;
 
   return (
-    <>
+    <MovesBoard board="upstream" data={board} columnOf={columnOf}>
       <p className="board-lede">
         {plural(allRows.length, 'feature')}, {plural(board.cards.length, 'slice')}: {lede}.
       </p>
@@ -533,6 +630,7 @@ function Board({ board }: { board: UpstreamResponse }) {
             ? 'In key order'
             : 'In key order: the tracker gave no rank'}
       </p>
+      <ReorderLine byRank={byRank} ranked={ranked} />
       <ScrollRegion label="Upstream board">
         <div className="upstream-board" style={boardStyle}>
           {/* On a phone the rows stack and these are not drawn: a heading that is hidden still breaks the order. */}
@@ -562,6 +660,7 @@ function Board({ board }: { board: UpstreamResponse }) {
               columns={columns}
               isShown={isShown}
               compare={byRank ? byRankThenKey : byKey}
+              {...(byRank ? { topRanked } : {})}
               filtered={filtered}
               releasedWithinDays={board.releasedWithinDays}
               narrow={narrow}
@@ -572,15 +671,34 @@ function Board({ board }: { board: UpstreamResponse }) {
         </div>
       </ScrollRegion>
       <p className="board-note">
-        Read-only: a chip opens the slice here, and nothing on this page moves a ticket.{' '}
+        <MovesNote />{' '}
         {byRank
           ? 'Features are in the order of their highest-ranked slice that is not yet released and is in a column that is shown, and the slices in a cell are in rank order, any with no rank last.'
           : `Features and the slices in a cell are in key order, which is not an order of priority${ranked ? '' : ': the tracker gave no rank'}.`}{' '}
         A slice is called not updated after {plural(board.staleAfterDays, 'day')} without a change in the
         tracker.
       </p>
-    </>
+    </MovesBoard>
   );
+}
+
+/** Why nothing can be reordered, where a person who can move work would look for it. One line, or nothing. */
+function ReorderLine({ byRank, ranked }: { byRank: boolean; ranked: boolean }) {
+  if (!useMover() || byRank) return null;
+  return (
+    <p className="upstream-order">
+      {ranked
+        ? 'Slices can be reordered in rank order only: choose Order: Rank.'
+        : 'Slices cannot be reordered here: the tracker gave no rank.'}
+    </p>
+  );
+}
+
+/** What the page does and does not do to a ticket: nothing, unless the person can move work and does. */
+function MovesNote() {
+  return useMover()
+    ? 'A chip opens the slice here. A slice you move or reorder is changed in Jira, as you, with your own account: Rangefinder moves nothing by itself. Work is started, and released, from the Team and Release boards.'
+    : 'Read-only: a chip opens the slice here, and nothing on this page moves a ticket.';
 }
 
 export function UpstreamPage() {
