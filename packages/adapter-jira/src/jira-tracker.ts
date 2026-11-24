@@ -24,6 +24,7 @@ import {
 import {
   type DefectList,
   type DefectQuery,
+  freshReadingsPerMinute,
   NoteMarkerSchema,
   PortUnavailableError,
   type RankSource,
@@ -42,7 +43,7 @@ import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { type JiraNames, readNames } from './names.js';
 import { accountOf, findOwnNote, readNote } from './notes.js';
-import { listed, type StoryGrouping, sharedFeature } from './platform-stories.js';
+import { listed, type StoryGrouping, type StoryGroupingAnswer, sharedFeature } from './platform-stories.js';
 import { listFields, RankFinder, type RankReading } from './rank-field.js';
 import { type SprintCall, SprintScope } from './sprint-scope.js';
 import { refineStage } from './stage-labels.js';
@@ -139,6 +140,8 @@ interface Scan {
   nearMisses: Array<[Group, Group]>;
   /** The sprints the reading was scoped by, so that a list made from it reports their problems and no others. */
   sprints?: SprintCall['answer'];
+  /** How many search requests the reading took. */
+  requests?: number;
 }
 /** One line of the list of slices before it is cut and filled in: a group, or a story on its own. */
 interface Entry {
@@ -978,40 +981,125 @@ export class JiraTracker implements Tracker {
     this.#scanned = null;
   }
 
+  /** A reading of the stories made for a move: the one being made now, and the one that follows it. */
+  #fresh: { running: Promise<Scan | 'busy'> | null; next: Promise<Scan | 'busy'> | null } = {
+    running: null,
+    next: null,
+  };
+  /** When each fresh reading of the last minute began. */
+  #freshAt: number[] = [];
+
   /**
-   * What the grouping says of each of these keys, from one reading of the stories made now: what
-   * is held from an earlier reading is dropped first, so a move goes by the stories as Jira has
-   * them at the moment it is asked for, and several keys asked together are of the same moment.
+   * What the grouping says of each of these keys.
+   *
+   * `fresh` (the default): from a reading of the stories that began after this was asked, so a
+   * move goes by the stories as Jira has them at that moment. Askings that arrive while a
+   * reading is being made cannot use it (it began before they came), so they share the single
+   * reading that follows it: there is never one reading for each asking. Such readings are
+   * bounded for the deployment as a whole (`freshReadingsPerMinute`); past the bound nothing is
+   * read and every key is answered `busy`. What the boards share is not dropped first: a fresh
+   * reading that worked takes its place, and one that failed leaves the boards what they had.
+   *
+   * Not `fresh`: from the reading the boards already share, made only if there is none, exactly
+   * as a board would make it.
+   *
    * It never rejects: a reading that cannot be had, or that was cut short so that a group might
-   * lack stories, is said as `unavailable`. With the setting off every key is a slice of one and
-   * nothing is read.
+   * lack stories, is said as `unavailable`. `requests` is what the reading this answer came from
+   * took of Jira, and nothing when it was already held. With the setting off every key is a
+   * slice of one and nothing is read.
    */
-  async storyGroupings(keys: readonly string[]): Promise<StoryGrouping[]> {
-    if (!this.#platforms) return keys.map(() => ({ kind: 'single' }));
-    this.forget();
-    let scan: Scan;
+  async storyGroupings(
+    keys: readonly string[],
+    options: { fresh?: boolean } = {},
+  ): Promise<StoryGroupingAnswer> {
+    const all = (grouping: StoryGrouping, requests = 0): StoryGroupingAnswer => ({
+      groupings: keys.map(() => grouping),
+      requests,
+    });
+    if (!this.#platforms) return all({ kind: 'single' });
+    let scan: Scan | 'busy';
+    let requests: number;
     try {
-      scan = await this.#scan();
+      if (options.fresh !== false) {
+        scan = await this.#freshScan();
+        requests = scan === 'busy' ? 0 : (scan.requests ?? 0);
+      } else {
+        const held = this.#scanned;
+        const kept = held !== null && (held.until === null || this.#now() < held.until);
+        scan = await this.#scan();
+        requests = kept ? 0 : (scan.requests ?? 0);
+      }
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
-      return keys.map(() => ({ kind: 'unavailable', why: 'Jira could not be read' }));
+      return all({ kind: 'unavailable', why: 'Jira could not be read' });
     }
-    if (scan.degraded) return keys.map(() => ({ kind: 'unavailable', why: 'Jira took too long' }));
-    const plain = new Set(scan.plain.map((issue) => issue.key));
-    return keys.map((key): StoryGrouping => {
-      const group = scan.groupOf.get(key);
-      if (!group) return plain.has(key) ? { kind: 'single' } : { kind: 'unknown' };
-      // The oldest stories were not read: a group may lack some, and another story may lead it.
-      if (scan.cut) return { kind: 'unavailable', why: 'not every story could be read' };
-      const slice = group.all[0].issue.key;
-      if (slice !== key) return { kind: 'member', slice };
-      if (group.all.length === 1) return { kind: 'single' };
-      return {
-        kind: 'group',
-        slice,
-        members: group.all.map((member) => ({ key: member.issue.key, platform: member.platform })),
-      };
-    });
+    if (scan === 'busy') return all({ kind: 'busy' });
+    if (scan.degraded) return all({ kind: 'unavailable', why: 'Jira took too long' }, requests);
+    const read = scan;
+    const plain = new Set(read.plain.map((issue) => issue.key));
+    const cut: StoryGrouping = { kind: 'unavailable', why: 'not every story could be read' };
+    return {
+      requests,
+      groupings: keys.map((key): StoryGrouping => {
+        const group = read.groupOf.get(key);
+        if (!group) {
+          if (plain.has(key)) return { kind: 'single' };
+          // The oldest stories were not read: this may be one of them, and not one out of scope.
+          return read.cut ? cut : { kind: 'unknown' };
+        }
+        // The oldest stories were not read: a group may lack some, and another story may lead it.
+        if (read.cut) return cut;
+        const slice = group.all[0].issue.key;
+        if (slice !== key) return { kind: 'member', slice };
+        if (group.all.length === 1) return { kind: 'single' };
+        return {
+          kind: 'group',
+          slice,
+          members: group.all.map((member) => ({ key: member.issue.key, platform: member.platform })),
+        };
+      }),
+    };
+  }
+
+  /**
+   * A reading of the stories that begins after it is asked for. With none being made, one is
+   * begun. With one being made, the asking waits for the single reading that follows it, which
+   * every asking that arrives in the meantime shares.
+   */
+  #freshScan(): Promise<Scan | 'busy'> {
+    if (!this.#fresh.running) return this.#beginFresh();
+    if (!this.#fresh.next) {
+      const after = this.#fresh.running.then(
+        () => undefined,
+        () => undefined,
+      );
+      this.#fresh.next = after.then(() => {
+        this.#fresh.next = null;
+        return this.#beginFresh();
+      });
+    }
+    return this.#fresh.next;
+  }
+
+  #beginFresh(): Promise<Scan | 'busy'> {
+    const now = this.#now();
+    this.#freshAt = this.#freshAt.filter((at) => now - at < 60_000);
+    // Past the bound nothing is read: the boards' own readings are never crowded out by moves.
+    if (this.#freshAt.length >= freshReadingsPerMinute(this.#config.moves)) return Promise.resolve('busy');
+    this.#freshAt.push(now);
+    const running: Promise<Scan | 'busy'> = this.#readStories()
+      .then((scan) => {
+        // Only a reading that worked takes the place of what the boards share.
+        if (!scan.degraded) {
+          this.#scanned = { reading: Promise.resolve(scan), until: this.#now() + SCAN_KEPT_MS };
+        }
+        return scan;
+      })
+      .finally(() => {
+        if (this.#fresh.running === running) this.#fresh.running = null;
+      });
+    this.#fresh.running = running;
+    return running;
   }
 
   /**
@@ -1075,6 +1163,7 @@ export class JiraTracker implements Tracker {
     const issues: Issue[] = [];
     const seen = new Set<string>();
     let looked = 0;
+    const took = { requests: 0 };
     try {
       const scoped = await this.#searchScoped(
         call,
@@ -1092,17 +1181,30 @@ export class JiraTracker implements Tracker {
           if (same(typeName(issue), issueTypes.slice)) issues.push(issue);
           return true;
         },
+        took,
       );
       // No sprint to go by: there is no story to read, and so no group.
-      if (!scoped) return { ...this.#sortStories([], false), sprints: call.answer };
+      if (!scoped) return { ...this.#sortStories([], false), sprints: call.answer, requests: 0 };
     } catch (error) {
       // Too slow is not the same as down: the stories can still be shown, only not put together.
       if (error instanceof PortUnavailableError && error.cause instanceof TookTooLong) {
-        return { degraded: true, cut: false, groups: [], plain: [], groupOf: new Map(), nearMisses: [] };
+        return {
+          degraded: true,
+          cut: false,
+          groups: [],
+          plain: [],
+          groupOf: new Map(),
+          nearMisses: [],
+          requests: took.requests,
+        };
       }
       throw this.#blaming(error, call);
     }
-    return { ...this.#sortStories(issues, looked >= MAX_SCAN), sprints: call.answer };
+    return {
+      ...this.#sortStories(issues, looked >= MAX_SCAN),
+      sprints: call.answer,
+      requests: took.requests,
+    };
   }
 
   /** The sprints in scope as one list call sees them: asked for once, and null without the setting. */
@@ -1126,15 +1228,23 @@ export class JiraTracker implements Tracker {
     fields: string[],
     limit: number,
     visit: (issue: Issue) => boolean,
+    /** Counts the search requests made, for a caller that has to say what a reading took. */
+    took?: { requests: number },
   ): Promise<boolean> {
     const scoped = this.#scopeClauses(call);
     if (scoped === null) return false;
     let visited = 0;
     try {
-      await this.#search(`${[...clauses, ...scoped].join(' AND ')} ${order}`, fields, limit, (issue) => {
-        visited += 1;
-        return visit(issue);
-      });
+      await this.#search(
+        `${[...clauses, ...scoped].join(' AND ')} ${order}`,
+        fields,
+        limit,
+        (issue) => {
+          visited += 1;
+          return visit(issue);
+        },
+        took,
+      );
       return true;
     } catch (error) {
       const stale = call.answer;
@@ -1148,7 +1258,7 @@ export class JiraTracker implements Tracker {
         throw error;
       call.retried = true;
       call.answer = await this.#sprints.again(stale);
-      return await this.#searchScoped(call, clauses, order, fields, limit, visit);
+      return await this.#searchScoped(call, clauses, order, fields, limit, visit, took);
     }
   }
 
@@ -1689,11 +1799,13 @@ export class JiraTracker implements Tracker {
     fields: string[],
     limit: number,
     visit: (issue: Issue) => boolean,
+    took?: { requests: number },
   ): Promise<void> {
     const deadline = this.#now() + this.#config.timeoutMs * SEARCH_BUDGET;
     let looked = 0;
     let nextPageToken: string | undefined;
     for (let page = 0; page < MAX_PAGES; page += 1) {
+      if (took) took.requests += 1;
       const body = await this.#request('POST', '/rest/api/3/search/jql', {
         jql,
         fields,

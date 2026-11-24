@@ -72,7 +72,8 @@ function addGroupedSlice(seed: TrackerSeed): void {
   seed.tasks.push(
     { ...story, key: 'CLAIM-30', title: `[iOS] ${title}`, stage: 'ready', repo: 'insurer/ios-app' },
     { ...story, key: 'CLAIM-31', title: `[And] ${title}`, stage: 'ready', repo: 'insurer/android-app' },
-    { ...story, key: 'CLAIM-32', title: `[Web] ${title}`, stage: 'in-build', repo: 'insurer/web-app' },
+    // Ahead of the others: a move of the slice forward to a stage it has passed leaves it as it is.
+    { ...story, key: 'CLAIM-32', title: `[Web] ${title}`, stage: 'in-review', repo: 'insurer/web-app' },
   );
 }
 

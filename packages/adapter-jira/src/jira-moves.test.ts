@@ -333,7 +333,7 @@ describe('moving to a stage', () => {
     expect(writes()).toEqual([]);
   });
 
-  test('stories shown together as one slice are not moved from here; their sub-tasks still are', async () => {
+  test('with stories shown together and nothing wired to say which stories a slice is, it fails closed: no story is moved; sub-tasks still are', async () => {
     const platformStories = { platforms: { ios: { prefixes: ['[iOS]'] } } };
     const { moves, writes } = make({}, { platformStories });
     expect((await refusal(moves.moveToStage('CLAIM-2', { stage: 'in-build' }, ada))).code).toBe(
@@ -868,7 +868,7 @@ describe('rank has the checks a status move has', () => {
     expect(writes()).toEqual([]);
   });
 
-  test('stories shown together as one slice are not ranked from here', async () => {
+  test('with stories shown together and nothing wired to say which stories a slice is, it fails closed: no story is ranked', async () => {
     const { moves, writes } = make({}, { platformStories: { platforms: { ios: { prefixes: ['[iOS]'] } } } });
     expect((await refusal(moves.rank('CLAIM-2', { before: 'CLAIM-1' }, ada))).code).toBe('not_movable');
     expect(writes()).toEqual([]);

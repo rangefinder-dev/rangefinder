@@ -36,11 +36,19 @@ export function listed(names: readonly string[]): string {
  *   it that was read, lowest issue number first;
  * - `member`: one of the stories of a slice shown under another key;
  * - `unknown`: the reading of the stories does not hold it (out of scope, ignored, or no story);
- * - `unavailable`: the stories could not be read, or not all of them, so nothing can be said.
+ * - `unavailable`: the stories could not be read, or not all of them, so nothing can be said;
+ * - `busy`: the stories have been read afresh too often lately, and were not read again.
  */
 export type StoryGrouping =
   | { kind: 'single' }
   | { kind: 'group'; slice: string; members: Array<{ key: string; platform: string }> }
   | { kind: 'member'; slice: string }
   | { kind: 'unknown' }
-  | { kind: 'unavailable'; why: string };
+  | { kind: 'unavailable'; why: string }
+  | { kind: 'busy' };
+
+/** What was said of each key asked about, and how many requests to the tracker the saying took. */
+export interface StoryGroupingAnswer {
+  groupings: StoryGrouping[];
+  requests: number;
+}

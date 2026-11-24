@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  GROUP_MEMBER_OUTCOMES,
   GROUP_MOVE_CAP,
+  GroupMemberSchema,
+  groupMemberPart,
   limitAdvice,
   MAX_GROUPED_FROM,
   MOVE_PHRASES,
@@ -180,5 +183,66 @@ describe('a grouped slice', () => {
       expect(MOVE_REFUSALS).toContain(code);
       expect(MOVE_PHRASES[code]).toMatch(/^[A-Z]/);
     }
+  });
+});
+
+describe('which stories of a slice a move is for', () => {
+  it('forward: only the stories behind the stage move; one at it or beyond it is left as it is', () => {
+    expect(groupMemberPart('ready', 'ready', 'in-testing')).toBe('will_move');
+    expect(groupMemberPart('ready', 'in-build', 'in-testing')).toBe('will_move');
+    expect(groupMemberPart('ready', 'in-testing', 'in-testing')).toBe('already');
+    expect(groupMemberPart('ready', 'ready-for-release', 'in-testing')).toBe('left');
+    expect(groupMemberPart('ready', 'released', 'in-testing')).toBe('left');
+  });
+
+  it('backward: only the stories ahead of the stage move; one at it or behind it is left', () => {
+    expect(groupMemberPart('in-testing', 'in-testing', 'in-build')).toBe('will_move');
+    expect(groupMemberPart('in-testing', 'ready-for-release', 'in-build')).toBe('will_move');
+    expect(groupMemberPart('in-testing', 'in-build', 'in-build')).toBe('already');
+    // Cannot be behind the slice, which stands where its least advanced story does; said all the same.
+    expect(groupMemberPart('in-testing', 'ready', 'in-build')).toBe('left');
+  });
+
+  it('a story that would move, but is where no board moves a slice from to there, is skipped', () => {
+    expect(groupMemberPart('in-testing', 'released', 'in-build')).toBe('skipped');
+    expect(groupMemberPart('in-testing', 'closed', 'ready')).toBe('skipped');
+  });
+
+  it('a move to where the slice already stands moves nothing', () => {
+    expect(groupMemberPart('in-build', 'in-build', 'in-build')).toBe('already');
+    expect(groupMemberPart('in-build', 'in-testing', 'in-build')).toBe('left');
+  });
+
+  it('the new outcomes and reasons have their words', () => {
+    expect(GROUP_MEMBER_OUTCOMES).toEqual(expect.arrayContaining(['left', 'skipped']));
+    for (const code of [
+      'nothing_to_move',
+      'slice_busy',
+      'grouping_busy',
+      'jira_busy',
+      'changed_meanwhile',
+    ] as const) {
+      expect(MOVE_PHRASES[code]).toMatch(/^[A-Z]/);
+    }
+    expect(MOVE_PHRASES.jira_busy).toMatch(/try again shortly/);
+    expect(MOVE_PHRASES.grouping_busy).toMatch(/try again shortly/);
+    expect(MOVE_PHRASES.slice_busy).toMatch(/is being moved/);
+    expect(MOVE_PHRASES.nothing_to_move).toMatch(/already there or is left as it is/);
+  });
+
+  it('a ticket carries its title and its status in Jira, as bounded text', () => {
+    const member = { key: 'CLAIM-1', platform: 'ios', from: 'ready', to: 'in-build', outcome: 'will_move' };
+    expect(GroupMemberSchema.parse(member)).toMatchObject({ title: null, status: null });
+    expect(GroupMemberSchema.parse({ ...member, title: 'T', status: 'Ready for Dev' }).status).toBe(
+      'Ready for Dev',
+    );
+    expect(GroupMemberSchema.safeParse({ ...member, title: 'x'.repeat(301) }).success).toBe(false);
+  });
+
+  it('limit advice says "at least" when not everything arriving could be counted', () => {
+    expect(limitAdvice({ name: 'In build', count: 3, limit: 4 }, 2, true)).toBe(
+      'This takes In build to at least 5 of 4.',
+    );
+    expect(limitAdvice({ name: 'In build', count: 1, limit: 4 }, 2, true)).toBeNull();
   });
 });

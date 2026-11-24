@@ -131,7 +131,7 @@ export function makeTracker(
           ? new JiraMoves(tracker, {
               rank: () => reader.rankSource(),
               names: () => reader.names(),
-              groupings: (keys) => reader.storyGroupings(keys),
+              groupings: (keys, options) => reader.storyGroupings(keys, options),
             })
           : null,
         configuredAccount: moves && own ? apiTokenCredential(credentials.email, credentials.token) : null,

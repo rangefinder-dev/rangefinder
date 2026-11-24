@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { MAX_PRIORITY_NAME } from './defect.js';
 import { RankSchema } from './rank.js';
 import { LinkUrlSchema, MAX_GROUPED_FROM } from './slice.js';
-import { STAGES, type Stage, StageSchema } from './stage.js';
+import { STAGES, type Stage, StageSchema, stageIndex } from './stage.js';
 
 /**
  * Moving work from the boards. A move is one person's own act, made with their own account in the
@@ -112,9 +112,11 @@ export function limitAdvice(
   column: { name: string; count: number; limit: number | null },
   /** How many of what the limit counts the move brings: one, but for a slice whose stories are counted as tasks. */
   adding = 1,
+  /** Not everything the move brings could be counted: what is said is then the least it could be. */
+  atLeast = false,
 ): string | null {
   if (adding < 1 || column.limit === null || column.count + adding <= column.limit) return null;
-  return `This takes ${column.name} to ${column.count + adding} of ${column.limit}.`;
+  return `This takes ${column.name} to ${atLeast ? 'at least ' : ''}${column.count + adding} of ${column.limit}.`;
 }
 
 /**
@@ -150,6 +152,11 @@ export const MOVE_REFUSALS = [
   'group_refused',
   'group_too_large',
   'grouping_unavailable',
+  'nothing_to_move',
+  'slice_busy',
+  'grouping_busy',
+  'jira_busy',
+  'changed_meanwhile',
 ] as const;
 export type MoveRefusal = (typeof MOVE_REFUSALS)[number];
 
@@ -184,6 +191,14 @@ export const MOVE_PHRASES: Record<MoveRefusal, string> = {
     'This slice is shown from more stories than Rangefinder changes in one go: make the change in Jira.',
   grouping_unavailable:
     'Which stories make up this slice could not be read from Jira just now, so nothing was changed.',
+  nothing_to_move: 'Every ticket of this slice is already there or is left as it is: nothing was changed.',
+  slice_busy:
+    'This slice is being moved by another request just now: wait for it to finish, then look again.',
+  grouping_busy:
+    'The stories have been read afresh from Jira too often in the last minute: nothing was changed, try again shortly.',
+  jira_busy: 'Jira is taking too many requests just now and did not make this change: try again shortly.',
+  changed_meanwhile:
+    'This ticket was changed in Jira while the move was being made, so it was left as it now is.',
 };
 
 /** A status or transition name as Jira gave it: untrusted, one bounded line, only ever shown as text. */
@@ -215,13 +230,17 @@ export const MAX_MOVE_CHOICES = 20;
 
 /**
  * What became, or would become, of one ticket of a slice shown from several stories:
- * - before anything is written: `will_move`, `already` (at the stage, left alone), `refused`;
+ * - before anything is written: `will_move`, `already` (at the stage, left alone), `left` (at or
+ *   beyond the stage in the direction of the move, so not moved against it), `skipped` (where no
+ *   board moves a slice from to there) and `refused`;
  * - after: `moved`, `partial` (its status changed and its label did not), `failed` (Jira refused
  *   the write, so it is unchanged), `unknown` (Jira did not answer the write) and `not_attempted`.
  */
 export const GROUP_MEMBER_OUTCOMES = [
   'will_move',
   'already',
+  'left',
+  'skipped',
   'refused',
   'moved',
   'partial',
@@ -231,16 +250,45 @@ export const GROUP_MEMBER_OUTCOMES = [
 ] as const;
 export type GroupMemberOutcome = (typeof GROUP_MEMBER_OUTCOMES)[number];
 
+/**
+ * What a move of a slice shown from several stories means for one of them. A story is never
+ * moved against the direction of the person's act, and the direction is the slice's own: where
+ * it is shown (where the least advanced of its stories stands) against where it is moved to.
+ *
+ * - Forward: only a story behind the stage moves. One at it is `already` there; one beyond it
+ *   is `left` as it is.
+ * - Backward: only a story ahead of the stage moves; one at or behind it is left.
+ * - A story that would move, but stands where no board moves a slice from to that stage (one
+ *   already released, say), is `skipped`: it does not stop the others.
+ */
+export function groupMemberPart(
+  slice: Stage,
+  member: Stage,
+  target: Stage,
+): 'will_move' | 'already' | 'left' | 'skipped' {
+  if (member === target) return 'already';
+  const forward = stageIndex(target) >= stageIndex(slice);
+  const behind = stageIndex(member) < stageIndex(target);
+  if (forward ? !behind : behind) return 'left';
+  return moveAllowed(member, target, 'slice') ? 'will_move' : 'skipped';
+}
+
 const LabelChangesSchema = z.object({
   add: z.array(z.string().max(255)).max(10),
   remove: z.array(z.string().max(255)).max(10),
 });
+
+export const MAX_MEMBER_TITLE = 300;
 
 /** One ticket of a grouped slice, in a confirmation, a refusal or an outcome. */
 export const GroupMemberSchema = z.object({
   key: z.string().min(1).max(100),
   /** The platform its title names, as the config calls it. Null when that is not known. */
   platform: z.string().max(30).nullable(),
+  /** The ticket's own title, as the tracker gave it: untrusted, one bounded line, only ever shown as text. */
+  title: z.string().max(MAX_MEMBER_TITLE).nullable().default(null),
+  /** The tracker's own name for the status it was in when read. */
+  status: z.string().max(MAX_MOVE_NAME).nullable().default(null),
   /** Where it stood when it was read. Null when it could not be read, or has no stage. */
   from: StageSchema.nullable(),
   to: StageSchema,

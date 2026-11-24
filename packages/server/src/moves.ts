@@ -121,6 +121,11 @@ const STATUS: Record<MoveRefusal, 400 | 403 | 404 | 409 | 429 | 502> = {
   group_refused: 409,
   group_too_large: 409,
   grouping_unavailable: 409,
+  nothing_to_move: 409,
+  slice_busy: 409,
+  grouping_busy: 429,
+  jira_busy: 502,
+  changed_meanwhile: 409,
 };
 const CONNECTION_STATUS: Record<ConnectionRefusal, 400 | 404 | 409 | 429 | 502 | 503> = {
   moves_off: 404,
@@ -184,16 +189,21 @@ function refusedMove(
 function memberSaid(member: MoveMember): GroupMember {
   const why = member.why ? ` (${member.why})` : '';
   const said =
-    member.reason !== null && member.outcome !== 'partial'
-      ? `${MOVE_PHRASES[member.reason]}${why}`
+    member.outcome === 'unknown'
+      ? // Not "not moved": Jira did not answer the change, so whether it was made is not known.
+        `It may or may not have been moved: Jira did not answer${why}.`
       : member.outcome === 'partial'
         ? `${member.written} Its label was not changed${why}.`
-        : member.written === ''
-          ? null
-          : member.written;
+        : member.reason !== null
+          ? `${MOVE_PHRASES[member.reason]}${why}`
+          : member.written === ''
+            ? null
+            : member.written;
   return {
     key: member.key,
     platform: member.platform,
+    title: member.title,
+    status: member.status,
     from: member.from,
     to: member.to,
     outcome: member.outcome,
@@ -210,15 +220,27 @@ export type MoveSaid = Omit<MoveResponse, 'members'> & { members?: GroupMember[]
 
 const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
-/** What became of a move of several tickets that stopped half way, in a sentence of fixed words and counts. */
+/**
+ * What became of a move of several tickets that stopped half way, in a sentence of fixed words
+ * and counts. A ticket Jira did not answer for is counted on its own, as one that may or may
+ * not have been moved: never among those that were not.
+ */
 function partlySaid(members: readonly MoveMember[]): string {
   const of = (...outcomes: MoveMember['outcome'][]) =>
     members.filter((member) => outcomes.includes(member.outcome)).length;
+  const unknown = of('unknown');
+  const counts = [
+    counted(of('moved'), 'ticket was moved', 'tickets were moved'),
+    counted(of('failed', 'partial'), 'was not', 'were not'),
+    ...(unknown > 0 ? [`${unknown} may or may not have been moved (Jira did not answer)`] : []),
+  ];
   return [
     MOVE_PHRASES.move_partial,
-    `${counted(of('moved'), 'ticket was moved', 'tickets were moved')}, ${counted(of('failed', 'partial', 'unknown'), 'was not', 'were not')}, and ${counted(of('not_attempted'), 'was not attempted', 'were not attempted')}: each is listed.`,
+    `${counts.join(', ')}, and ${counted(of('not_attempted'), 'was not attempted', 'were not attempted')}: each is listed.`,
     'Nothing was put back, so what moved stays moved.',
-    'Make the move again to move the rest, or finish it in Jira.',
+    unknown > 0
+      ? 'Read the board again to see where each one is, then make the move again to move the rest, or finish it in Jira.'
+      : 'Make the move again to move the rest, or finish it in Jira.',
   ].join(' ');
 }
 
@@ -407,6 +429,18 @@ export class Moves {
     const own = this.#issueKey(key);
     const sent = MoveBodySchema.safeParse(body);
     if (!sent.success) throw badRequest();
+    // Where stories are not shown together there is no slice of several stories, and what
+    // belongs to a move of one is no field of this route: refused as any unknown field is.
+    const tracker = this.#live.file.tracker;
+    const together = tracker.kind === 'memory' || (tracker.kind === 'jira' && tracker.platformStories);
+    if (
+      !together &&
+      (sent.data.confirmMembers !== undefined ||
+        sent.data.confirmPlan !== undefined ||
+        sent.data.transitions !== undefined)
+    ) {
+      throw badRequest();
+    }
     // Every key the body names is checked as the issue's own is, before the person's credential
     // is read or anything is sent: a key of another project goes nowhere, even to be compared.
     const to: MoveTo = {
@@ -451,7 +485,7 @@ export class Moves {
         const recent = (this.#calls.get(user.id) ?? []).filter((entry) => now - entry.at < WINDOW_MS);
         const spent = recent.reduce((sum, entry) => sum + entry.calls, 0);
         const allowed = spent + calls <= limit;
-        if (allowed) {
+        if (allowed && calls > 0) {
           const last = recent[recent.length - 1];
           // One entry for each moment, so that a move of many requests is not a list of many.
           if (last && last.at === now) last.calls += calls;
@@ -464,6 +498,19 @@ export class Moves {
           if (oldest !== undefined) this.#calls.delete(oldest);
         }
         return allowed;
+      },
+      giveBack: (calls: number): void => {
+        if (!Number.isInteger(calls) || calls <= 0) return;
+        // Taken off the newest counts first: what is given back was counted just now.
+        const recent = this.#calls.get(user.id) ?? [];
+        let left = calls;
+        for (let at = recent.length - 1; at >= 0 && left > 0; at -= 1) {
+          const entry = recent[at];
+          if (!entry) continue;
+          const off = Math.min(entry.calls, left);
+          entry.calls -= off;
+          left -= off;
+        }
       },
     };
   }
@@ -586,7 +633,7 @@ export class Moves {
    * Moves and checks of a connection share `tracker.moves.perMinute`; reads made as the person
    * are counted apart, against a bound several times as large.
    */
-  #count(user: User, kind: 'move' | 'connection' | 'read'): void {
+  #count(user: User, kind: 'move' | 'connection' | 'read'): () => void {
     const perMinute = this.#moves?.perMinute ?? 1;
     const limit = kind === 'read' ? perMinute * READS_PER_MOVE : perMinute;
     const counted = kind === 'read' ? this.#read : this.#asked;
@@ -604,6 +651,15 @@ export class Moves {
       const oldest = counted.keys().next().value;
       if (oldest !== undefined) counted.delete(oldest);
     }
+    // For what turned out to be no act at all: this one count is taken back, once.
+    let taken = true;
+    return () => {
+      if (!taken) return;
+      taken = false;
+      const held = counted.get(user.id);
+      const at = held?.lastIndexOf(now) ?? -1;
+      if (held && at !== -1) held.splice(at, 1);
+    };
   }
 
   /**
@@ -622,7 +678,7 @@ export class Moves {
   ): Promise<T> {
     const tracker = this.#tracker(deps);
     const credential = await this.#credential(deps, user);
-    this.#count(user, changes ? 'move' : 'read');
+    const uncount = this.#count(user, changes ? 'move' : 'read');
     try {
       const done = await work(tracker, credential);
       if (changes) deps.tracker.forget?.();
@@ -637,6 +693,15 @@ export class Moves {
           this.#refusedByJira(user);
         }
         if (error.wrote) deps.tracker.forget?.();
+        // Asking for the list of what a slice of several stories would change, or which way
+        // each story should go, changes nothing and could not have: it is not an act against
+        // the bound on moves. What it asked of Jira stays counted against the bound on requests.
+        if (
+          !error.wrote &&
+          (error.code === 'confirm_group' || (error.code === 'choose_transition' && error.members.length > 0))
+        ) {
+          uncount();
+        }
         throw refusedMove(error.code, {
           url: error.url,
           choices: error.choices,

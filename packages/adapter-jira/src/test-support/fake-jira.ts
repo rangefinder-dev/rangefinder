@@ -142,6 +142,11 @@ export interface FakeJiraOptions {
   priorities?: string[];
   /** Statuses the site has beyond those of its issues and transitions. */
   statuses?: string[];
+  /**
+   * Issues the rank route does not reorder when asked to with others: it reorders the rest and
+   * answers 207 with an entry for each, as the agile API is believed to. From memory; not verified.
+   */
+  rankRefuses?: string[];
 }
 
 export interface FakeAccount {
@@ -210,6 +215,8 @@ export interface FakeJira {
   issue(key: string): JiraIssue | undefined;
   /** Every request's whole address and fetch options, in order: for tests of where a credential went. */
   requests: Array<{ url: string; init: RequestInit }>;
+  /** Make the next rank request answer with this status and exactly this body, changing nothing. */
+  failNextRank(status: number, body: unknown): void;
   /** Make the next request that matches fail with this status, leaving the ones before it alone. */
   failWhen(matches: (call: { method: string; path: string }) => boolean, status: number | 'network'): void;
 }
@@ -490,6 +497,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
   const calls: FakeJira['calls'] = [];
   const requests: FakeJira['requests'] = [];
   let failure: { with_: number | 'network'; body?: unknown } | null = null;
+  let rankFailure: { status: number; body: unknown } | null = null;
   let failureWhen: {
     matches: (call: { method: string; path: string }) => boolean;
     status: number | 'network';
@@ -707,6 +715,11 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     if (method === 'PUT' && url.pathname === '/rest/agile/1.0/issue/rank') {
       const refused = mayNotWrite();
       if (refused) return refused;
+      if (rankFailure) {
+        const f = rankFailure;
+        rankFailure = null;
+        return json(f.status, f.body);
+      }
       const names = Object.keys(body ?? {})
         .sort()
         .join();
@@ -723,7 +736,9 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       const other = issues.find((i) => i.key === (body.rankBeforeIssue ?? body.rankAfterIssue));
       if (!other || hidden(other.key) || moving.some((issue) => !issue || hidden(issue.key)))
         return json(404, { errorMessages: ['Issue does not exist'] });
-      const block = moving as JiraIssue[];
+      const asked = moving as JiraIssue[];
+      const refusing = options.rankRefuses ?? [];
+      const block = asked.filter((issue) => !refusing.includes(issue.key));
       if (block.includes(other))
         return json(400, { errorMessages: ['An issue cannot be ranked against itself'] });
       // Every ranked issue in order, those moved put in their new place in the order given, and
@@ -737,6 +752,16 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       order.forEach((issue, index) => {
         issue.fields[field] = `0|i${String(index + 1).padStart(5, '0')}:`;
       });
+      if (block.length < asked.length) {
+        return json(207, {
+          entries: asked.map((issue, index) => ({
+            issueId: 10_000 + index,
+            issueKey: issue.key,
+            status: block.includes(issue) ? 200 : 403,
+            ...(block.includes(issue) ? {} : { errors: ['You may not rank this issue. secret detail'] }),
+          })),
+        });
+      }
       return new Response(null, { status: 204 });
     }
 
@@ -931,6 +956,9 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     addComment,
     issue: (key) => issues.find((i) => i.key === key),
     requests,
+    failNextRank: (status, body) => {
+      rankFailure = { status, body };
+    },
     failWhen: (matches, status) => {
       failureWhen = { matches, status };
     },

@@ -1,11 +1,13 @@
 import {
   compareRank,
   GROUP_MOVE_CAP,
+  groupMemberPart,
   type IssueNow,
   type MoveKind,
   moveAllowed,
   STAGES,
   type Stage,
+  stageIndex,
 } from '@rangefinder-dev/core';
 import {
   groupPlanDigest,
@@ -129,28 +131,35 @@ export class InMemoryTrackerMoves implements TrackerMoves {
       const task = this.#seed.tasks.find((held) => held.key === key && held.sliceKey === slice.key);
       return task ? [task] : [];
     });
-    const members = tasks.map((task): MoveMember => {
-      const allowed = (STAGES as readonly string[]).includes(target) && moveAllowed(task.stage, target);
-      return {
+    if (!(STAGES as readonly string[]).includes(target)) throw new MoveRefusedError('stage_not_on_board');
+    // Where the slice is shown is where the least advanced of its stories stands: that, against
+    // the stage asked for, is the direction of the move, and no story is moved against it.
+    const shown = tasks.reduce<Stage | null>(
+      (least, task) => (least === null || stageIndex(task.stage) < stageIndex(least) ? task.stage : least),
+      null,
+    );
+    if (shown === null) throw new MoveRefusedError('issue_not_found');
+    if (shown !== target && !moveAllowed(shown, target)) throw new MoveRefusedError('stage_not_on_board');
+    const members = tasks.map(
+      (task): MoveMember => ({
         key: task.key,
         // The sample's stories say their platform as a title in brackets: "[iOS] ...".
         platform: task.title.match(/^\[([A-Za-z][A-Za-z0-9_-]{0,29})\]/)?.[1]?.toLowerCase() ?? null,
+        title: task.title.slice(0, 300),
+        status: null,
         from: task.stage,
         to: target,
-        outcome: task.stage === target ? 'already' : allowed ? 'will_move' : 'refused',
-        reason: task.stage === target || allowed ? null : 'stage_not_on_board',
+        outcome: groupMemberPart(shown, task.stage, target),
+        reason: null,
         why: null,
         written: '',
         url: null,
         choices: [],
         labels: null,
-      };
-    });
-    if (members.some((member) => member.outcome === 'refused')) {
-      throw new MoveRefusedError('group_refused', { members });
-    }
+      }),
+    );
     if (!members.some((member) => member.outcome === 'will_move')) {
-      throw new MoveRefusedError('stage_not_on_board');
+      throw new MoveRefusedError('nothing_to_move', { members });
     }
     const plan = groupPlanDigest(members.map((member) => ({ ...member, transitionId: null })));
     const confirmed = to.confirmMembers ?? [];
@@ -161,11 +170,15 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     if (!sameTickets || to.confirmPlan !== plan) {
       throw new MoveRefusedError('confirm_group', { members, plan });
     }
-    for (const task of tasks) task.stage = target;
-    slice.stage = target;
+    for (const [at, task] of tasks.entries()) if (members[at]?.outcome === 'will_move') task.stage = target;
+    // The slice then stands where the least advanced of its stories does.
+    slice.stage = tasks.reduce<Stage>(
+      (least, task) => (stageIndex(task.stage) < stageIndex(least) ? task.stage : least),
+      tasks[0]?.stage ?? target,
+    );
     return {
       now: this.#now(slice.key),
-      written: `The sample data now has every story of it at ${target}.`,
+      written: 'The sample data now has the stories that were to move at that stage.',
       members: members.map((member) =>
         member.outcome === 'will_move'
           ? { ...member, outcome: 'moved', written: `The sample data now has it at ${target}.` }

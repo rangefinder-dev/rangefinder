@@ -51,6 +51,10 @@ export interface TrackerAccount {
 export interface MoveMember {
   key: string;
   platform: string | null;
+  /** Its own title as the tracker gave it, as one bounded line: only ever shown as text. */
+  title: string | null;
+  /** The site's own name for the status it was in when read. */
+  status: string | null;
   /** Where it stood when read as the person. Null when it could not be read or has no stage. */
   from: Stage | null;
   to: Stage;
@@ -99,6 +103,18 @@ export function groupPlanDigest(
  */
 export interface CallBudget {
   take(calls: number): boolean;
+  /** So many that were taken were not made after all: they are not counted against the person. */
+  giveBack?(calls: number): void;
+}
+
+/**
+ * How many times in a minute, for everyone together, the stories may be read afresh from the
+ * tracker to know which of them a slice is: a tenth of `tracker.moves.perMinute`, and never
+ * fewer than six. Such a reading is made with the configured account and is what the boards
+ * share, so it is bounded for the deployment as a whole, not for each person.
+ */
+export function freshReadingsPerMinute(moves: { perMinute: number } | undefined): number {
+  return Math.max(6, Math.floor((moves?.perMinute ?? 60) / 10));
 }
 
 /**

@@ -200,16 +200,35 @@ test('the sample data carries a slice shown from several stories only when asked
   expect(stories.map((task) => [task.sliceKey, task.stage])).toEqual([
     ['CLAIM-30', 'ready'],
     ['CLAIM-30', 'ready'],
-    ['CLAIM-30', 'in-build'],
+    ['CLAIM-30', 'in-review'],
   ]);
   expect(slice?.stage).toBe('ready');
   // And it moves as one.
   const tracker = new InMemoryTracker(seed);
   const moves = new InMemoryTrackerMoves(tracker);
   const asked = await refused(moves.moveToStage('CLAIM-30', { stage: 'in-build' }, nobody));
-  expect(asked.members.map((m) => [m.platform, m.outcome])).toEqual([
-    ['ios', 'will_move'],
-    ['and', 'will_move'],
-    ['web', 'already'],
+  // The web story is already beyond In build: a move forward leaves it as it is.
+  expect(asked.members.map((m) => [m.platform, m.from, m.outcome])).toEqual([
+    ['ios', 'ready', 'will_move'],
+    ['and', 'ready', 'will_move'],
+    ['web', 'in-review', 'left'],
   ]);
+  expect(asked.members[0]?.title).toBe('[iOS] See a claim change status as it happens');
+  const done = await moves.moveToStage(
+    'CLAIM-30',
+    { stage: 'in-build', confirmMembers: asked.members.map((m) => m.key), confirmPlan: asked.plan ?? '' },
+    nobody,
+  );
+  expect(done.members?.map((m) => m.outcome)).toEqual(['moved', 'moved', 'left']);
+  expect((await tracker.listTasks('CLAIM-30')).tasks.map((t) => t.stage)).toEqual([
+    'in-build',
+    'in-build',
+    'in-review',
+  ]);
+  // The slice stands where the least advanced of its stories now does.
+  expect((await tracker.getSlice('CLAIM-30'))?.stage).toBe('in-build');
+  // Asked again, every ticket is there or left: nothing to move, and it is said so.
+  const nothing = await refused(moves.moveToStage('CLAIM-30', { stage: 'in-build' }, nobody));
+  expect(nothing.code).toBe('nothing_to_move');
+  expect(nothing.members.map((m) => m.outcome)).toEqual(['already', 'already', 'left']);
 });

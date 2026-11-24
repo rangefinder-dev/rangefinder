@@ -1,15 +1,19 @@
 import {
   compareRank,
   GROUP_MOVE_CAP,
+  groupMemberPart,
   type IssueNow,
   isLinkUrl,
   isNotStarted,
+  MAX_MEMBER_TITLE,
   MAX_MOVE_CHOICES,
   MAX_MOVE_NAME,
   MAX_PRIORITY_NAME,
   type MoveChoice,
   type MoveRefusal,
   moveAllowed,
+  type PlatformPrefixes,
+  platformTitle,
   rankOf,
   STAGES,
   type Stage,
@@ -33,7 +37,7 @@ import { JiraConfigError, type JiraTrackerConfig } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { JIRA_ID, type JiraNames } from './names.js';
 import { apiTokenCredential } from './person-credential.js';
-import { listed, type StoryGrouping } from './platform-stories.js';
+import { listed, type StoryGrouping, type StoryGroupingAnswer } from './platform-stories.js';
 import { RANK_FIELD_ID } from './rank-field.js';
 import { LABEL_STAGES, type LabelStage, refineStage } from './stage-labels.js';
 
@@ -58,12 +62,9 @@ const AUTHORIZATION = /^(?:Basic|Bearer) [A-Za-z0-9+/=._~-]{1,8000}$/;
 /** An answer to one of these requests is small; anything larger is not read. */
 const MAX_ANSWER_BYTES = 2_000_000;
 
-/**
- * What reading the stories afresh, to know which of them a slice is, counts for against a
- * person's bound on requests: it is made with the configured account and may take several
- * requests, so it is counted as this many, whatever it took.
- */
-const GROUPING_COST = 10;
+/** What Jira's rank route answers when it reordered only some of what it was asked to. From memory; not verified. */
+const RankAnswerSchema = z.object({ entries: z.array(z.unknown()).max(1000) });
+const RankEntrySchema = z.object({ issueKey: z.string().min(1).max(100), status: z.number().int() });
 
 /** Something Jira names, known here by its id alone: the name it comes with is in the asker's language. */
 const IdSchema = z.object({ id: z.string().regex(JIRA_ID) });
@@ -148,16 +149,24 @@ type Prepared =
 interface Dry {
   key: string;
   platform: string;
+  title: string | null;
+  /** The site's own name for the status it was read in. */
+  status: string | null;
   from: Stage | null;
+  /** What the move means for it, once where every story stands is known. */
+  part: 'will_move' | 'already' | 'left' | 'skipped' | null;
   plan: Prepared | null;
   refused: MoveRefusedError | null;
+  /** What it was read as, to tell just before its write whether it is still that. */
+  seen: string | null;
 }
 
 /**
  * A person's credential for the length of one act, counting each request made with it against
  * the bound its caller keeps. A request past the bound is not made: it is refused here, before
  * the credential is even asked for. `reserve` takes what a run of writes needs in one go, before
- * the first of them, so that the bound can never stop a move half way.
+ * the first of them, so that the bound can never stop a move half way; `settle` gives back
+ * whatever of that was then not used.
  */
 class Metered implements PersonCredential {
   readonly #as: PersonCredential;
@@ -167,14 +176,23 @@ class Metered implements PersonCredential {
     this.#as = as;
     this.#budget = budget;
   }
-  /** Counts so many requests now, to be made later or (for the reading of the stories) made otherwise. */
-  spend(calls: number, keep = false): void {
-    if (!this.#budget) return;
+  /** Counts so many requests made otherwise than with the credential: the reading of the stories. */
+  spend(calls: number): void {
+    if (!this.#budget || calls <= 0) return;
     if (!this.#budget.take(calls)) throw new MoveRefusedError('too_many_requests');
-    if (keep) this.#reserved += calls;
+  }
+  /** So many that were counted were not made. */
+  refund(calls: number): void {
+    if (calls > 0) this.#budget?.giveBack?.(calls);
   }
   reserve(calls: number): void {
-    this.spend(calls, true);
+    this.spend(calls);
+    if (this.#budget) this.#reserved += calls;
+  }
+  /** The act is over: what was reserved and not used is given back. */
+  settle(): void {
+    this.refund(this.#reserved);
+    this.#reserved = 0;
   }
   async authorization(): Promise<string> {
     if (this.#reserved > 0) this.#reserved -= 1;
@@ -197,12 +215,13 @@ export interface JiraMovesOptions {
    */
   names: () => Promise<JiraNames>;
   /**
-   * With `tracker.platformStories`: what the tracker's grouping says of each of these keys, from
-   * a reading of the stories made at that moment (`JiraTracker.storyGroupings`). It is the only
+   * With `tracker.platformStories`: what the tracker's grouping says of each of these keys
+   * (`JiraTracker.storyGroupings`): from a reading of the stories that began after it was asked
+   * when `fresh`, and otherwise from the reading the boards already share. It is the only
    * source of which stories a slice is: no caller of a move can name them. Without it, where the
    * config shows stories together, no story is moved or ranked at all.
    */
-  groupings?: (keys: readonly string[]) => Promise<StoryGrouping[]>;
+  groupings?: (keys: readonly string[], options: { fresh: boolean }) => Promise<StoryGroupingAnswer>;
 }
 
 /**
@@ -226,7 +245,14 @@ export class JiraMoves implements TrackerMoves {
   readonly #fetch: typeof fetch;
   readonly #rank: () => Promise<RankSource>;
   readonly #names: () => Promise<JiraNames>;
-  readonly #groupingsOf: ((keys: readonly string[]) => Promise<StoryGrouping[]>) | undefined;
+  readonly #groupingsOf: JiraMovesOptions['groupings'];
+  /** The prefixes that make a title one platform's story, as the tracker groups by them. Null with the setting off. */
+  readonly #platforms: PlatformPrefixes[] | null;
+  /**
+   * The stories being moved or reordered at this moment, by key: one move of a slice at a time.
+   * In this process only; a deployment is one process.
+   */
+  readonly #moving = new Set<string>();
 
   /** Refuses to be built unless the config switches moves on. */
   constructor(config: JiraTrackerConfig, options: JiraMovesOptions) {
@@ -238,6 +264,30 @@ export class JiraMoves implements TrackerMoves {
     this.#rank = options.rank;
     this.#names = options.names;
     this.#groupingsOf = options.groupings;
+    this.#platforms = config.platformStories
+      ? Object.entries(config.platformStories.platforms).map(([platform, { prefixes }]) => ({
+          platform,
+          prefixes,
+        }))
+      : null;
+  }
+
+  /**
+   * Takes these stories for one move, or refuses at once when any of them is already being moved
+   * or reordered: a second request never waits and never writes. Keys already held by this same
+   * act (`mine`) are passed over. What was taken is added to `mine`, for `#free` to give up.
+   */
+  #take(keys: readonly string[], mine: string[]): void {
+    const wanted = keys.filter((key) => !mine.includes(key));
+    if (wanted.some((key) => this.#moving.has(key))) throw new MoveRefusedError('slice_busy');
+    for (const key of wanted) {
+      this.#moving.add(key);
+      mine.push(key);
+    }
+  }
+
+  #free(mine: readonly string[]): void {
+    for (const key of mine) this.#moving.delete(key);
   }
 
   /**
@@ -292,38 +342,51 @@ export class JiraMoves implements TrackerMoves {
       throw new MoveRefusedError('no_such_move', { url });
     }
     const person = new Metered(as, budget);
-    const site = await this.#site();
-    const issue = await this.#issue(own, person);
-    const kind = this.#movable(issue, site, url);
-    if (kind === 'slice' && this.#config.platformStories) {
-      // Which stories the slice is, is the tracker's to say, from a reading made now. Nothing
-      // the request carries can add a story to it.
-      const [grouping] = await this.#groupings([own], person);
-      const stories = this.#storiesOf(own, grouping);
-      const confirmed = (to.confirmMembers ?? []).map((name) => String(name).toUpperCase());
-      // A slice of one story moves as any story does. But a confirmation made for another set
-      // of stories is not one for this: the one there now is shown, to be confirmed afresh.
-      const alone = stories.length === 1 && (confirmed.length === 0 || confirmed.join() === own);
-      if (!alone) return this.#moveGroup(own, stories, issue, to, person, site);
-    }
-    const plan = await this.#prepare(own, issue, kind, target, to.transitionId, person, site, {
-      current: null,
-    });
-    if (plan.state !== 'move') throw new MoveRefusedError('stage_not_on_board');
-    if (plan.operations.length > 0 && to.confirmLabels !== true) {
-      throw new MoveRefusedError('confirm_labels', {
-        url,
-        labels: {
-          add: plan.adds.map((name) => oneLine(name, 255)),
-          remove: plan.removes.map((name) => oneLine(name, 255)),
-        },
+    const mine: string[] = [];
+    try {
+      // One move of an issue at a time: held from here, before anything is asked or worked out,
+      // to the last write, so whoever asked first is the one that goes on. With stories shown
+      // together, every story of the slice is taken as well, once it is known which they are.
+      this.#take([own], mine);
+      const site = await this.#site();
+      const issue = await this.#issue(own, person);
+      const kind = this.#movable(issue, site, url);
+      if (kind === 'slice') {
+        if (this.#platforms) {
+          const stories = await this.#storiesFor(own, issue, person);
+          this.#take(
+            stories.map((story) => story.key),
+            mine,
+          );
+          const confirmed = (to.confirmMembers ?? []).map((name) => String(name).toUpperCase());
+          // A slice of one story moves as any story does. But a confirmation made for another set
+          // of stories is not one for this: the one there now is shown, to be confirmed afresh.
+          const alone = stories.length === 1 && (confirmed.length === 0 || confirmed.join() === own);
+          if (!alone) return await this.#moveGroup(own, stories, issue, to, person, site);
+        }
+      }
+      const plan = await this.#prepare(own, issue, kind, target, to.transitionId, person, site, {
+        current: null,
       });
+      if (plan.state !== 'move') throw new MoveRefusedError('stage_not_on_board');
+      if (plan.operations.length > 0 && to.confirmLabels !== true) {
+        throw new MoveRefusedError('confirm_labels', {
+          url,
+          labels: {
+            add: plan.adds.map((name) => oneLine(name, 255)),
+            remove: plan.removes.map((name) => oneLine(name, 255)),
+          },
+        });
+      }
+      // Everything the writes and the reading back need is counted before the first write: the
+      // bound on requests can refuse a move, but never leave one half made.
+      person.reserve(writesOf(plan) + 1);
+      const written = await this.#apply(own, plan, person);
+      return await this.#readBack(own, person, site, written.join(' '));
+    } finally {
+      this.#free(mine);
+      person.settle();
     }
-    // Everything the writes and the reading back need is counted before the first write: the
-    // bound on requests can refuse a move, but never leave one half made.
-    person.reserve(writesOf(plan) + 1);
-    const written = await this.#apply(own, plan, person);
-    return this.#readBack(own, person, site, written.join(' '));
   }
 
   /**
@@ -485,22 +548,66 @@ export class JiraMoves implements TrackerMoves {
   }
 
   /**
-   * What the tracker's grouping says of these keys, from a reading of the stories made now with
-   * the configured account. Counted against the person's bound, since it is their act that asks.
+   * What the tracker's grouping says of these keys, read with the configured account. Counted
+   * against the person's bound by what it took, since it is their act that asks: one request is
+   * taken before it is asked for, so that a spent bound asks for nothing, and the rest (or the
+   * one back, when what was already held served) once it is known.
    */
-  async #groupings(keys: readonly string[], person: Metered): Promise<StoryGrouping[]> {
+  async #groupings(keys: readonly string[], person: Metered, fresh: boolean): Promise<StoryGrouping[]> {
     // Nothing to say which stories a slice is: no story is moved, as before there was any way to.
     if (!this.#groupingsOf) throw new MoveRefusedError('not_movable');
-    person.spend(GROUPING_COST);
-    let found: StoryGrouping[];
+    person.spend(1);
+    let found: StoryGroupingAnswer;
     try {
-      found = await this.#groupingsOf(keys);
+      found = await this.#groupingsOf(keys, { fresh });
     } catch (error) {
+      person.refund(1);
       if (!(error instanceof PortUnavailableError)) throw error;
       throw new MoveRefusedError('grouping_unavailable', { why: whyOf(error) });
     }
-    if (found.length !== keys.length) throw new MoveRefusedError('grouping_unavailable');
-    return found;
+    const took = Number.isInteger(found.requests) && found.requests > 0 ? found.requests : 0;
+    if (took === 0) person.refund(1);
+    else person.spend(took - 1);
+    if (found.groupings.length !== keys.length) throw new MoveRefusedError('grouping_unavailable');
+    return found.groupings;
+  }
+
+  /** Whether a story's title, as Jira has it now, is one platform's story by the tracker's own rule. */
+  #namesPlatform(issue: Issue): boolean {
+    // The title exactly as Jira gave it, as the tracker reads it: not the line made of it for showing.
+    const title = issue.fields.summary;
+    return platformTitle(typeof title === 'string' ? title : '', this.#platforms ?? []) !== null;
+  }
+
+  /**
+   * The stories a move or a reordering of this story acts on, where stories are shown together:
+   * itself, or every story of the slice it is shown as.
+   *
+   * A title that names no platform is in no slice of several stories, whatever any reading of
+   * the stories says: the tracker puts stories together by exactly this rule
+   * (`platformTitle`, with the same configured prefixes) and by nothing else, and the title
+   * here is the issue's own, just read as the person, which is newer than any search. So such a
+   * story needs no fresh reading. What it is still asked is whether the boards show it at all
+   * (the tracker's scope), and that is asked of the reading the boards already share.
+   *
+   * A title that does name a platform is asked about afresh, always.
+   */
+  async #storiesFor(
+    own: string,
+    issue: Issue,
+    person: Metered,
+  ): Promise<Array<{ key: string; platform: string | null }>> {
+    if (this.#namesPlatform(issue)) {
+      const [grouping] = await this.#groupings([own], person, true);
+      return this.#storiesOf(own, grouping);
+    }
+    const [held] = await this.#groupings([own], person, false);
+    return this.#storiesOf(own, held === undefined || this.#shown(held) ? { kind: 'single' } : held);
+  }
+
+  /** For a story whose title names no platform: whether the reading held says the boards show it. */
+  #shown(held: StoryGrouping): boolean {
+    return held.kind === 'single' || held.kind === 'group' || held.kind === 'member';
   }
 
   /**
@@ -524,6 +631,8 @@ export class JiraMoves implements TrackerMoves {
         throw new MoveRefusedError('not_movable', { url });
       case 'unavailable':
         throw new MoveRefusedError('grouping_unavailable', { why: oneLine(grouping.why, 200) });
+      case 'busy':
+        throw new MoveRefusedError('grouping_busy');
       case 'group': {
         // Over the cap nothing is asked about any of its stories: the change is made in Jira.
         if (grouping.members.length > GROUP_MOVE_CAP) throw new MoveRefusedError('group_too_large', { url });
@@ -538,11 +647,15 @@ export class JiraMoves implements TrackerMoves {
   }
 
   /**
-   * Moves every story of a slice shown from several, together. A dry pass as the person over
-   * every story first; no write unless every one can make the move and the list of changes was
-   * confirmed as it stands now; then one story at a time in the order of their keys, stopping at
-   * the first failure. Nothing is rolled back: a reverse transition may not exist, and making
-   * one would be a second change nobody asked for.
+   * Moves the stories of a slice shown from several, together. A dry pass as the person over
+   * every story first; no write unless every story that is to move can, and the list of changes
+   * was confirmed as it stands now; then one story at a time in the order of their keys,
+   * stopping at the first failure. Nothing is rolled back: a reverse transition may not exist,
+   * and making one would be a second change nobody asked for.
+   *
+   * Which stories are to move goes by the direction of the person's act (`groupMemberPart`): no
+   * story is ever moved against it, and one that stands where this move cannot be made from is
+   * passed over without stopping the rest.
    */
   async #moveGroup(
     slice: string,
@@ -561,52 +674,88 @@ export class JiraMoves implements TrackerMoves {
       if (!keys.includes(key)) throw new MoveRefusedError('bad_issue_key');
       choices.set(key, String(id));
     }
+    /** A dead credential and a spent bound are about the person, not one story: they end it all. */
+    const ofOneStory = (error: unknown): error is MoveRefusedError =>
+      error instanceof MoveRefusedError &&
+      error.code !== 'reconnect_needed' &&
+      error.code !== 'too_many_requests';
 
-    // The dry pass: every story read as the person, and what its move comes to worked out.
+    // The dry pass, first part: every story read as the person, and where each one stands.
     const dry: Dry[] = [];
+    const read = new Map<string, Issue>();
     for (const story of stories) {
-      const seen: { current: Stage | null } = { current: null };
       const url = this.#browseUrl(story.key);
       const entry: Dry = {
         key: story.key,
         platform: story.platform ?? '',
+        title: null,
+        status: null,
         from: null,
+        part: null,
         plan: null,
         refused: null,
+        seen: null,
       };
       try {
         const issue = story.key === slice ? lead : await this.#issue(story.key, person);
+        read.set(story.key, issue);
+        entry.title = titleOf(issue);
+        entry.status = this.#statusName(issue, site);
+        entry.seen = fingerprint(issue);
         if (this.#movable(issue, site, url) !== 'slice') throw new MoveRefusedError('not_movable', { url });
+        const statusStage = this.#statusStage(issue, site);
+        if (statusStage === undefined) throw new MoveRefusedError('unmapped_stage', { url });
+        entry.from = refineStage(statusStage, labelsOf(issue), this.#config.stageLabels);
+      } catch (error) {
+        if (!ofOneStory(error)) throw error;
+        entry.refused = error;
+      }
+      dry.push(entry);
+    }
+    // Where the slice is shown is where the least advanced of its stories stands: that, against
+    // the stage asked for, is the direction of the move.
+    let shown: Stage | null = null;
+    for (const entry of dry) {
+      if (entry.from !== null && (shown === null || stageIndex(entry.from) < stageIndex(shown))) {
+        shown = entry.from;
+      }
+    }
+    const allRead = dry.every((entry) => entry.refused === null);
+    // The act itself has to be a move some board has: from where the slice stands to the stage.
+    if (allRead && shown !== null && shown !== target && !moveAllowed(shown, target, 'slice')) {
+      throw new MoveRefusedError('stage_not_on_board');
+    }
+    // Second part: for each story that is to move, what its move comes to. A story left as it
+    // is, or passed over, is asked nothing more.
+    for (const entry of dry) {
+      const issue = read.get(entry.key);
+      if (entry.refused || entry.from === null || shown === null || !issue) continue;
+      entry.part = groupMemberPart(shown, entry.from, target);
+      if (entry.part !== 'will_move') continue;
+      try {
         entry.plan = await this.#prepare(
-          story.key,
+          entry.key,
           issue,
           'slice',
           target,
-          choices.get(story.key),
+          choices.get(entry.key),
           person,
           site,
-          seen,
+          { current: null },
           true,
         );
       } catch (error) {
-        // A dead credential and a spent bound are about the person, not this story: they end it all.
-        if (
-          !(error instanceof MoveRefusedError) ||
-          error.code === 'reconnect_needed' ||
-          error.code === 'too_many_requests'
-        ) {
-          throw error;
-        }
+        if (!ofOneStory(error)) throw error;
         entry.refused = error;
       }
-      entry.from = seen.current;
-      dry.push(entry);
     }
 
     const listedAs = (entry: Dry): MoveMember => {
       const base = {
         key: entry.key,
         platform: entry.platform === '' ? null : entry.platform,
+        title: entry.title,
+        status: entry.status,
         from: entry.from,
         to: target,
         why: null,
@@ -624,7 +773,10 @@ export class JiraMoves implements TrackerMoves {
           choices: entry.refused.choices,
         };
       }
-      if (entry.plan?.state !== 'move') return { ...base, outcome: 'already', reason: null };
+      if (entry.plan?.state !== 'move') {
+        const part = entry.part === 'left' || entry.part === 'skipped' ? entry.part : 'already';
+        return { ...base, outcome: part, reason: null };
+      }
       const { adds, removes } = entry.plan;
       return {
         ...base,
@@ -640,17 +792,19 @@ export class JiraMoves implements TrackerMoves {
       };
     };
     const members = dry.map(listedAs);
-    // One that cannot make the move at all: none is changed, and each is listed with its reason.
+    // One that is to move and cannot: none is changed, and each is listed with its reason.
     if (dry.some((entry) => entry.refused && entry.refused.code !== 'choose_transition')) {
       throw new MoveRefusedError('group_refused', { members });
     }
     // Several ways for some: asked of the person, story by story, before anything else.
     if (dry.some((entry) => entry.refused)) throw new MoveRefusedError('choose_transition', { members });
     const movers = dry.filter((entry) => entry.plan?.state === 'move');
-    if (movers.length === 0) throw new MoveRefusedError('stage_not_on_board');
+    // Every ticket is already there or is left as it is: said, with each one, and nothing written.
+    if (movers.length === 0) throw new MoveRefusedError('nothing_to_move', { members });
 
     // What was confirmed must be exactly what there is now: the same tickets, and the same
-    // changes to each. The keys sent are only ever compared; they select nothing.
+    // changes to each, those left and passed over included. The keys sent are only ever
+    // compared; they select nothing.
     const plan = groupPlanDigest(
       dry.map((entry, at) => ({
         key: entry.key,
@@ -670,9 +824,9 @@ export class JiraMoves implements TrackerMoves {
       throw new MoveRefusedError('confirm_group', { members, plan });
     }
 
-    // Every write, and every reading back, counted before the first write.
+    // For each ticket: reading it again, every write, and reading it back, counted before the first write.
     let needed = 0;
-    for (const entry of movers) if (entry.plan?.state === 'move') needed += writesOf(entry.plan) + 1;
+    for (const entry of movers) if (entry.plan?.state === 'move') needed += writesOf(entry.plan) + 2;
     person.reserve(needed);
 
     const outcome = members.map(
@@ -684,7 +838,27 @@ export class JiraMoves implements TrackerMoves {
     for (const [at, entry] of dry.entries()) {
       const member = outcome[at];
       if (entry.plan?.state !== 'move' || !member) continue;
+      // Just before its write the ticket is read again, as the person. Somebody may have moved
+      // it since the list was shown: at the stage, it counts as done and is not sent again;
+      // anything else that is not what the list was made from stops the move here.
+      let sent = false;
       try {
+        const now = await this.#issue(entry.key, person);
+        const statusStage = this.#statusStage(now, site);
+        const stage =
+          statusStage === undefined
+            ? null
+            : refineStage(statusStage, labelsOf(now), this.#config.stageLabels);
+        if (stage === target) {
+          outcome[at] = {
+            ...member,
+            outcome: 'already',
+            written: 'It was already there when its turn came.',
+          };
+          continue;
+        }
+        if (fingerprint(now) !== entry.seen) throw new MoveRefusedError('changed_meanwhile');
+        sent = true;
         const written = await this.#apply(entry.key, entry.plan, person);
         outcome[at] = { ...member, outcome: 'moved', written: written.join(' ') };
         anyWritten = true;
@@ -701,9 +875,14 @@ export class JiraMoves implements TrackerMoves {
             : { ...member, outcome: 'failed', reason: error.code, why: error.why };
           anyWritten ||= error.wrote;
         } else if (error instanceof PortUnavailableError) {
-          // Jira did not answer the write: whether it was made is not known, and is said as that.
-          outcome[at] = { ...member, outcome: 'unknown', reason: 'jira_unavailable', why: whyOf(error) };
-          anyWritten = true;
+          if (sent) {
+            // Jira did not answer the write: whether it was made is not known, and is said as that.
+            outcome[at] = { ...member, outcome: 'unknown', reason: 'jira_unavailable', why: whyOf(error) };
+            anyWritten = true;
+          } else {
+            // It could not be read again, so nothing was sent for it: it is not changed.
+            outcome[at] = { ...member, outcome: 'failed', reason: 'jira_unavailable', why: whyOf(error) };
+          }
         } else throw error;
         stopped = true;
         break;
@@ -720,26 +899,35 @@ export class JiraMoves implements TrackerMoves {
 
     // Jira accepted every change. Whatever becomes of reading them back, the move was made.
     const moved = outcome.filter((member) => member.outcome === 'moved').map((member) => member.key);
-    const stood = outcome.filter((member) => member.outcome === 'already').map((member) => member.key);
+    const stood = outcome.filter((member) => member.outcome !== 'moved').map((member) => member.key);
     const written = [
-      `${listed(moved)} ${moved.length === 1 ? 'was' : 'were'} moved.`,
-      ...(stood.length > 0 ? [`${listed(stood)} ${stood.length === 1 ? 'was' : 'were'} already there.`] : []),
+      ...(moved.length > 0 ? [`${listed(moved)} ${moved.length === 1 ? 'was' : 'were'} moved.`] : []),
+      ...(stood.length > 0
+        ? [
+            `${listed(stood)} ${stood.length === 1 ? 'was' : 'were'} left as ${stood.length === 1 ? 'it was' : 'they were'}.`,
+          ]
+        : []),
     ]
       .join(' ')
       .slice(0, 400);
-    let least: Stage | null = target;
+    // Where the slice stands is where the least advanced of its stories does: those moved, as
+    // read back, and the others as they were read. With one not read back that is not known,
+    // and is not guessed.
+    let least: Stage | null = null;
+    let known = true;
     let leadNow: IssueNow | null = null;
-    for (const key of moved) {
-      const read = await this.#readBack(key, person, site, '');
-      if (key === slice) leadNow = read.now;
-      const stage = read.now?.stage ?? null;
-      if (stage === null || least === null) least = null;
-      else if (stageIndex(stage) < stageIndex(least)) least = stage;
+    for (const [at, entry] of dry.entries()) {
+      let stage: Stage | null = outcome[at]?.outcome === 'already' ? target : entry.from;
+      if (outcome[at]?.outcome === 'moved') {
+        const back = await this.#readBack(entry.key, person, site, '');
+        if (entry.key === slice) leadNow = back.now;
+        stage = back.now?.stage ?? null;
+      }
+      if (stage === null) known = false;
+      else if (least === null || stageIndex(stage) < stageIndex(least)) least = stage;
     }
-    // Where the slice stands is where the least advanced of its stories does. With one of them
-    // not read back that is not known, and is not guessed.
     const now: IssueNow | null =
-      least === null ? null : { ...(leadNow ?? this.#now(lead, site)), key: slice, stage: least };
+      !known || least === null ? null : { ...(leadNow ?? this.#now(lead, site)), key: slice, stage: least };
     return { now, written, members: outcome };
   }
 
@@ -752,80 +940,144 @@ export class JiraMoves implements TrackerMoves {
     const own = this.#ownKey(key);
     const other = this.#ownKey('before' in where ? where.before : where.after);
     if (other === own) throw new MoveRefusedError('bad_issue_key');
-    const source = await this.#rank();
-    // Our own adapter's words on why, never Jira's: bounded all the same.
-    if (source.from === null) {
-      throw new MoveRefusedError('rank_unavailable', { why: oneLine(source.why, 200) });
-    }
-    if (!RANK_FIELD_ID.test(source.from)) throw new MoveRefusedError('rank_unavailable');
     const person = new Metered(as, budget);
-    const site = await this.#site();
-    // With stories shown together, a slice is reordered as all its stories, and stands where
-    // they stand: which stories those are is the tracker's to say, from a reading made now.
-    let mine = [own];
-    let theirs = [other];
-    const together = this.#config.platformStories !== undefined;
-    if (together) {
-      const [first, second] = await this.#groupings([own, other], person);
-      mine = this.#storiesOf(own, first).map((story) => story.key);
-      theirs = this.#storiesOf(other, second).map((story) => story.key);
-      if (mine.some((story) => theirs.includes(story))) throw new MoveRefusedError('bad_issue_key');
-    }
-    // Every one is read as the person first, exactly as for a move: each must be there for them
-    // to see, be the issue that was asked for, and be a slice that can be moved. Rank is the
-    // order of slices; an epic, a defect or a task has no place in it here.
-    const ranks = new Map<string, string | null>();
-    for (const each of [...mine, ...theirs]) {
-      const issue = await this.#issue(each, person, together ? source.from : undefined);
-      if (this.#movable(issue, site, this.#browseUrl(each)) !== 'slice') {
-        throw new MoveRefusedError('not_movable', { url: this.#browseUrl(each) });
+    const mine: string[] = [];
+    try {
+      // One move or reordering of a slice at a time: both are held, the one reordered and the
+      // one it goes before or after, from here (before anything is asked) to the write.
+      this.#take([own, other], mine);
+      const source = await this.#rank();
+      // Our own adapter's words on why, never Jira's: bounded all the same.
+      if (source.from === null) {
+        throw new MoveRefusedError('rank_unavailable', { why: oneLine(source.why, 200) });
       }
-      ranks.set(each, rankOf(issue.fields[source.from]));
-    }
-    const byRank = (keys: string[]): string[] => {
-      if (keys.length === 1) return keys;
-      // Their order among themselves is kept, so every one of them has to have a place in it.
-      if (keys.some((story) => (ranks.get(story) ?? null) === null)) {
-        throw new MoveRefusedError('rank_unavailable', { why: 'a story of the slice has no rank' });
+      if (!RANK_FIELD_ID.test(source.from)) throw new MoveRefusedError('rank_unavailable');
+      const rankField = source.from;
+      const site = await this.#site();
+      const together = this.#platforms !== null;
+      // Every one is read as the person first, exactly as for a move: each must be there for
+      // them to see, be the issue that was asked for, and be a slice that can be moved. Rank is
+      // the order of slices; an epic, a defect or a task has no place in it here.
+      const ranks = new Map<string, string | null>();
+      const reading = async (each: string): Promise<Issue> => {
+        const issue = await this.#issue(each, person, together ? rankField : undefined);
+        if (this.#movable(issue, site, this.#browseUrl(each)) !== 'slice') {
+          throw new MoveRefusedError('not_movable', { url: this.#browseUrl(each) });
+        }
+        ranks.set(each, rankOf(issue.fields[rankField]));
+        return issue;
+      };
+      const first = await reading(own);
+      const second = await reading(other);
+      // With stories shown together, a slice is reordered as all its stories, and stands where
+      // they stand: which stories those are is the tracker's to say. Afresh when either title
+      // names a platform; see `#storiesFor` for why a title that names none needs no fresh reading.
+      let block = [own];
+      let others = [other];
+      if (together) {
+        const fresh = this.#namesPlatform(first) || this.#namesPlatform(second);
+        const [mineIs, theirsIs] = await this.#groupings([own, other], person, fresh);
+        const storiesOf = (each: string, issue: Issue, found: StoryGrouping | undefined): string[] =>
+          this.#storiesOf(
+            each,
+            !this.#namesPlatform(issue) && found !== undefined && this.#shown(found)
+              ? { kind: 'single' }
+              : found,
+          ).map((story) => story.key);
+        block = storiesOf(own, first, mineIs);
+        others = storiesOf(other, second, theirsIs);
+        if (block.some((story) => others.includes(story))) throw new MoveRefusedError('bad_issue_key');
+        this.#take([...block, ...others], mine);
+        for (const each of [...block, ...others]) if (!ranks.has(each)) await reading(each);
       }
-      return [...keys].sort(
-        (a, b) => compareRank(ranks.get(a) ?? null, ranks.get(b) ?? null) || (a < b ? -1 : 1),
-      );
-    };
-    const block = byRank(mine);
-    const others = byRank(theirs);
-    // Before a slice of several stories is before the best ranked of them, and after it is after
-    // the worst: the block then lands wholly on the right side of every one.
-    const before = 'before' in where;
-    const anchor = (before ? others[0] : others[others.length - 1]) ?? other;
-    person.reserve(2);
-    const answer = await this.#ask(person, 'PUT', '/rest/agile/1.0/issue/rank', {
-      issues: block,
-      ...(before ? { rankBeforeIssue: anchor } : { rankAfterIssue: anchor }),
-      rankCustomFieldId: Number(source.from.slice('customfield_'.length)),
-    });
-    // 207 is how the agile API says "not all of them": with one issue asked for, that is none.
-    if (answer.status === 207) {
-      if (block.length === 1) {
-        throw new MoveRefusedError('jira_conflict', { url: this.#browseUrl(own), why: 'Jira answered 207' });
-      }
-      throw new MoveRefusedError('move_partial', {
-        url: this.#browseUrl(own),
-        why: 'Jira answered 207',
-        wrote: true,
-        partial: {
-          done: 'Jira reordered some of the stories of this slice.',
-          notDone: 'It did not reorder the others, and which they are is not known here.',
-        },
+      const byRank = (keys: string[]): string[] => {
+        if (keys.length === 1) return keys;
+        // Their order among themselves is kept, so every one of them has to have a place in it.
+        if (keys.some((story) => (ranks.get(story) ?? null) === null)) {
+          throw new MoveRefusedError('rank_unavailable', { why: 'a story of the slice has no rank' });
+        }
+        return [...keys].sort(
+          (a, b) => compareRank(ranks.get(a) ?? null, ranks.get(b) ?? null) || (a < b ? -1 : 1),
+        );
+      };
+      block = byRank(block);
+      others = byRank(others);
+      // Before a slice of several stories is before the best ranked of them, and after it is
+      // after the worst: the block then lands wholly on the right side of every one.
+      const before = 'before' in where;
+      const anchor = (before ? others[0] : others[others.length - 1]) ?? other;
+      person.reserve(2);
+      const answer = await this.#ask(person, 'PUT', '/rest/agile/1.0/issue/rank', {
+        issues: block,
+        ...(before ? { rankBeforeIssue: anchor } : { rankAfterIssue: anchor }),
+        rankCustomFieldId: Number(rankField.slice('customfield_'.length)),
       });
+      // 207 is how the agile API says "not all of them": with one issue asked for, that is none.
+      if (answer.status === 207) {
+        if (block.length === 1) {
+          throw new MoveRefusedError('jira_conflict', {
+            url: this.#browseUrl(own),
+            why: 'Jira answered 207',
+          });
+        }
+        throw this.#partlyRanked(own, block, answer.body);
+      }
+      this.#done(answer, this.#browseUrl(own));
+      const placed = before ? `just before ${other}` : `just after ${other}`;
+      const written =
+        block.length === 1
+          ? `It was put ${placed} in the order of rank.`
+          : `${listed(block)} were put ${placed} in the order of rank.`.slice(0, 400);
+      return await this.#readBack(own, person, site, written, rankField);
+    } finally {
+      this.#free(mine);
+      person.settle();
     }
-    this.#done(answer, this.#browseUrl(own));
-    const placed = before ? `just before ${other}` : `just after ${other}`;
-    const written =
-      block.length === 1
-        ? `It was put ${placed} in the order of rank.`
-        : `${listed(block)} were put ${placed} in the order of rank.`.slice(0, 400);
-    return this.#readBack(own, person, site, written, source.from);
+  }
+
+  /**
+   * What Jira's answer that it reordered only some of a block comes to. Its entries are read
+   * for a key and a status and nothing else (never its words). Only when every story of the
+   * block is accounted for, once, is it said which were reordered and which were not; anything
+   * less and it is said that it is not known which, or whether any.
+   */
+  #partlyRanked(own: string, block: readonly string[], body: unknown): MoveRefusedError {
+    const url = this.#browseUrl(own);
+    const why = 'Jira answered 207';
+    const unknown = new MoveRefusedError('move_partial', {
+      url,
+      why,
+      wrote: true,
+      partial: {
+        done: 'Jira answered that it did not reorder every story of this slice.',
+        notDone: 'It is not known which were reordered, or whether any was.',
+      },
+    });
+    const answer = RankAnswerSchema.safeParse(body);
+    if (!answer.success) return unknown;
+    const said = new Map<string, boolean>();
+    for (const raw of answer.data.entries) {
+      const entry = RankEntrySchema.safeParse(raw);
+      if (!entry.success) return unknown;
+      const key = entry.data.issueKey.toUpperCase();
+      if (!block.includes(key) || said.has(key)) return unknown;
+      said.set(key, entry.data.status >= 200 && entry.data.status < 300);
+    }
+    if (said.size !== block.length) return unknown;
+    const ranked = block.filter((key) => said.get(key) === true);
+    const not = block.filter((key) => said.get(key) !== true);
+    // Jira says none of them was: nothing was changed.
+    if (ranked.length === 0) return new MoveRefusedError('jira_conflict', { url, why });
+    // It answered 207 and yet lists every one as reordered: it does not add up, so nothing is claimed.
+    if (not.length === 0) return unknown;
+    const were = (keys: readonly string[], verb: string) =>
+      `${listed(keys)} ${keys.length === 1 ? 'was' : 'were'} ${verb}.`;
+    return new MoveRefusedError('move_partial', {
+      url,
+      why,
+      wrote: true,
+      partial: { done: were(ranked, 'reordered'), notDone: were(not, 'not') },
+    });
   }
 
   async priorities(
@@ -930,7 +1182,16 @@ export class JiraMoves implements TrackerMoves {
 
   /** The issue as the person sees it. One Jira answers for under another key was moved: it is not ours. */
   async #issue(own: string, as: PersonCredential, rankField?: string): Promise<Issue> {
-    const fields = ['issuetype', 'status', 'labels', 'priority', 'parent', ...(rankField ? [rankField] : [])];
+    const fields = [
+      'issuetype',
+      'status',
+      'labels',
+      'priority',
+      'parent',
+      // The title says whether it is one platform's story: asked for only where that matters.
+      ...(this.#platforms ? ['summary'] : []),
+      ...(rankField ? [rankField] : []),
+    ];
     const path = `/rest/api/3/issue/${encodeURIComponent(own)}?fields=${encodeURIComponent(fields.join(','))}`;
     const issue = parse(IssueSchema, this.#ok(await this.#ask(as, 'GET', path), this.#browseUrl(own)).body);
     if (issue.key.toUpperCase() !== own) throw new MoveRefusedError('issue_not_found');
@@ -947,6 +1208,13 @@ export class JiraMoves implements TrackerMoves {
   #kind(issue: Issue, site: Site): Kind | null {
     const type = IdSchema.safeParse(issue.fields.issuetype);
     return type.success ? (site.kindOf.get(type.data.id) ?? null) : null;
+  }
+
+  /** The site's own name for the issue's status, as one bounded line. Null when it has none the site lists. */
+  #statusName(issue: Issue, site: Site): string | null {
+    const id = statusIdOf(issue);
+    const name = oneLine((id === null ? undefined : site.statusName.get(id)) ?? '', MAX_MOVE_NAME);
+    return name === '' ? null : name;
   }
 
   #isBlocked(issue: Issue, site: Site): boolean {
@@ -1064,7 +1332,10 @@ export class JiraMoves implements TrackerMoves {
             ? 'issue_not_found'
             : status === 400 || status === 409 || status === 422
               ? 'jira_conflict'
-              : null;
+              : // Too many requests: Jira did not do what was asked, and says to come back.
+                status === 429
+                ? 'jira_busy'
+                : null;
     if (code === null) return new PortUnavailableError('tracker', new Error(why));
     return new MoveRefusedError(code, { url, why });
   }
@@ -1111,6 +1382,15 @@ export class JiraMoves implements TrackerMoves {
         new Error(`Jira could not be reached: ${describeFailure(error)}`),
       );
     }
+    if (response.status === 207) {
+      // "Not all of them": which is in the body, read within the same bound. One that cannot be
+      // read is no answer to that, and is treated as none.
+      try {
+        return { status: 207, body: await readJson(response, MAX_ANSWER_BYTES) };
+      } catch {
+        return { status: 207, body: undefined };
+      }
+    }
     if (response.status !== 200) {
       // Whatever came with it is not read: a failure's text is Jira's, and a success here has none.
       await response.body?.cancel().catch(() => undefined);
@@ -1128,6 +1408,19 @@ const statusIdOf = (issue: Issue): string | null => {
   const status = IdSchema.safeParse(issue.fields.status);
   return status.success ? status.data.id : null;
 };
+
+/** The issue's own title as one bounded line, or null when it has none. Only ever shown as text, and read for its prefix. */
+function titleOf(issue: Issue): string | null {
+  const title = issue.fields.summary;
+  if (typeof title !== 'string') return null;
+  const line = oneLine(title, MAX_MEMBER_TITLE);
+  return line === '' ? null : line;
+}
+
+/** What a move's plan for an issue was made from: its status and its labels. Changed, and the plan is not for it. */
+function fingerprint(issue: Issue): string {
+  return JSON.stringify([statusIdOf(issue), [...labelsOf(issue)].sort()]);
+}
 
 function labelsOf(issue: Issue): string[] {
   const labels = issue.fields.labels;
