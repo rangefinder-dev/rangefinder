@@ -1,0 +1,216 @@
+import {
+  isSecretName,
+  KeyError,
+  openStore,
+  readKey,
+  type Store,
+  StoreError,
+  VaultError,
+} from '@rangefinder-dev/store';
+import { compose, type Deps, type Env, makeTracker } from './compose.js';
+import { ConfigError, type RangefinderConfig } from './config.js';
+import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
+
+export interface OpenStoreChoice {
+  /**
+   * "serve" (the default) is for the server: the key is required and the file is made when it is
+   * not there. "read" is for a command that only reads settings: no key is asked for, nothing is
+   * made or changed, and a store that has not been made yet is as if there were none.
+   */
+  mode?: 'serve' | 'read';
+}
+
+/**
+ * The store the config names, or null when it names none.
+ *
+ * A store that is configured and cannot be used stops whoever asked, with a ConfigError that names
+ * the setting: the app does not start on the file's values alone. Doing so would quietly drop every
+ * change an admin had made and every secret a later feature needs, while looking healthy.
+ */
+export function openConfiguredStore(
+  config: RangefinderConfig,
+  env: Env = process.env,
+  choice: OpenStoreChoice = {},
+): Store | null {
+  const { store } = config;
+  if (!store) return null;
+  const reading = choice.mode === 'read';
+  let key: Buffer | null = null;
+  if (!reading) {
+    try {
+      key = readKey(env[store.keyEnv], store.keyEnv);
+    } catch (error) {
+      // The message names the variable and the shape wanted, and never holds what the variable held.
+      if (error instanceof KeyError) throw new ConfigError(`${error.message} (store.keyEnv)`);
+      throw error;
+    }
+  }
+  try {
+    return openStore({ path: store.path, key, schemas: settingSchemas(), readOnly: reading });
+  } catch (error) {
+    if (!(error instanceof StoreError)) throw error;
+    if (reading && error.reason === 'absent') return null;
+    throw new ConfigError(
+      `The store at ${store.path} (store.path) cannot be used: ${error.message}${
+        error.reason === 'wrong-key' ? ` The key is read from ${store.keyEnv} (store.keyEnv).` : ''
+      }`,
+    );
+  }
+}
+
+/**
+ * One place to ask for a secret by name: the vault first, then the environment. Undefined when
+ * neither has it. A vault row that cannot be read is an error and not a reason to use the
+ * environment's value: quietly using an older secret is worse than saying so.
+ */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export function secretResolver(store: Store | null, env: Env): (name: string) => string | undefined {
+  return (name) => {
+    if (typeof name !== 'string' || name.length > 100 || !ENV_NAME.test(name)) return undefined;
+    // The vault's names are upper case only; a variable's name in the environment need not be.
+    if (store?.hasKey && isSecretName(name)) {
+      let held: string | null;
+      try {
+        held = store.vault.reveal(name);
+      } catch (error) {
+        // The vault's words name the secret and never hold a value.
+        if (error instanceof VaultError) throw new ConfigError(error.message);
+        throw new ConfigError(`The secret ${name} could not be read from the vault.`);
+      }
+      if (held !== null) return held;
+    }
+    return Object.hasOwn(env, name) ? env[name] || undefined : undefined;
+  };
+}
+
+export interface LiveOptions extends OpenStoreChoice {
+  /** A store already open, in place of the one the config names. For tests. */
+  store?: Store | null;
+  /** Where it is said, once per outage, that the store stopped answering. */
+  logError?: (line: string) => void;
+  /** Milliseconds since the epoch. For tests. */
+  now?: () => number;
+}
+
+/** The composition as it stands now: the file's config with what the store overrides, read afresh each time. */
+export interface Live {
+  /** The config exactly as the file gave it. Everything the app may not change is read from here. */
+  readonly file: RangefinderConfig;
+  /** Null when no store is configured (or, for a reading command, not made yet). */
+  readonly store: Store | null;
+  /**
+   * The adapters and the config in use. Called once per request: the store is asked each time, so a
+   * change takes effect at once and without a restart, and the same Deps are handed back for as
+   * long as nothing has changed.
+   */
+  deps(): Deps;
+  /** Each setting with its value in use, where that came from, and the stored values left out. */
+  settings(): Effective;
+  /** Why the store could not be read just now, or null. While it cannot, the file's values are in use. */
+  storeProblem(): string | null;
+  /** A secret by name: the vault first, then the environment. For later features; nothing uses it yet. */
+  secretOf(name: string): string | undefined;
+  close(): void;
+}
+
+const STORE_UNREADABLE =
+  "The store could not be read, so the config file's values are in use until it can be.";
+const STORE_LOCKED =
+  'The store is locked by another program, so the values last read are in use until it is free.';
+/**
+ * After a read fails the store is left alone for this long. A file locked from outside then costs
+ * one short wait every few seconds, and not one on every request.
+ */
+const HOLD_AFTER_FAILURE_MS = 5000;
+
+/**
+ * Composes the adapters and keeps their config in step with the store.
+ *
+ * Reading the store is one small query in the same process, so it is asked on every call and not
+ * held for a while; only after a read has failed is it left alone for a few seconds. Only the Jira tracker is ever rebuilt, and only when a setting it was built
+ * with has changed: identity, source control, the agent, the notifier and the sample tracker are
+ * made once, from the file.
+ */
+export function composeLive(
+  config: RangefinderConfig,
+  env: Env = process.env,
+  options: LiveOptions = {},
+): Live {
+  // Opened first: a store that cannot be used stops start-up before anything else is built.
+  const store = options.store !== undefined ? options.store : openConfiguredStore(config, env, options);
+  const base = compose(config, env);
+  const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
+  const logError = options.logError ?? ((line: string) => console.error(line));
+
+  let held: { signature: string; effective: Effective; deps: Deps } = {
+    signature: '',
+    effective: fileOnly,
+    deps: base,
+  };
+  /** The tracker config the tracker now in use was built from, as text: a change means a rebuild. */
+  let trackerBuiltFrom = JSON.stringify(config.tracker);
+  let tracker = { tracker: base.tracker, trackerWriter: base.trackerWriter };
+  let problem: string | null = null;
+  let askAgainAt = 0;
+  const now = options.now ?? Date.now;
+
+  const current = (): { effective: Effective; deps: Deps } => {
+    if (!store) return held;
+    if (problem !== null && now() < askAgainAt) return held;
+    let stored: ReturnType<Store['settings']['all']>;
+    try {
+      stored = store.settings.all();
+      problem = null;
+    } catch (error) {
+      const locked = error instanceof StoreError && error.reason === 'busy';
+      const words = locked ? STORE_LOCKED : STORE_UNREADABLE;
+      // Said once per outage, in fixed words: what the failure itself holds is not known.
+      if (problem === null) logError(words);
+      problem = words;
+      askAgainAt = now() + HOLD_AFTER_FAILURE_MS;
+      // Only locked: the file is whole and someone else has it for a moment. What was last read
+      // is still the best answer, and falling back to the file's values would flap the boards.
+      if (locked) return held;
+      stored = { overrides: [], problems: [] };
+    }
+    const signature = JSON.stringify(stored);
+    if (signature === held.signature) return held;
+    const effective = effectiveConfig(config, stored);
+    const trackerConfig = JSON.stringify(effective.config.tracker);
+    if (trackerConfig !== trackerBuiltFrom) {
+      // Only Jira has settings here. The sample tracker holds what was written to it: never rebuilt.
+      if (effective.config.tracker.kind === 'jira') tracker = makeTracker(effective.config, env);
+      trackerBuiltFrom = trackerConfig;
+    }
+    held = { signature, effective, deps: { ...base, config: effective.config, ...tracker } };
+    return held;
+  };
+
+  return {
+    file: config,
+    store,
+    deps: () => current().deps,
+    settings: () => current().effective,
+    storeProblem: () => {
+      current();
+      return problem;
+    },
+    secretOf: secretResolver(store, env),
+    close: () => store?.close(),
+  };
+}
+
+/** Deps that are already made, as a Live with no store: for an app built without one, and for tests. */
+export function fixedLive(deps: Deps, env: Env = {}): Live {
+  const effective = effectiveConfig(deps.config, { overrides: [], problems: [] });
+  return {
+    file: deps.config,
+    store: null,
+    deps: () => deps,
+    settings: () => effective,
+    storeProblem: () => null,
+    secretOf: secretResolver(null, env),
+    close: () => undefined,
+  };
+}

@@ -10,5 +10,6 @@ export * from './plan-page.js';
 export * from './review-run.js';
 export * from './reviews.js';
 export * from './schedule.js';
+export * from './settings.js';
 export * from './slices.js';
 export * from './start.js';

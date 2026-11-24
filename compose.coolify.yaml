@@ -21,6 +21,13 @@ services:
       RANGEFINDER_GITHUB_TOKEN: ${RANGEFINDER_GITHUB_TOKEN:-}
       RANGEFINDER_GITHUB_APP_KEY: ${RANGEFINDER_GITHUB_APP_KEY:-}
       RANGEFINDER_MODEL_KEY: ${RANGEFINDER_MODEL_KEY:-}
+      # The store's master key (docs/settings.md): 32 bytes in base64, from "rangefinder store new-key".
+      # Only needed when your config sets "store"; the app then refuses to start without it. Mark it
+      # a secret, and keep a copy elsewhere: without it the secrets in the store cannot be read.
+      RANGEFINDER_STORE_KEY: ${RANGEFINDER_STORE_KEY:-}
+    # Where the store lives when the config sets store.path under /data. It outlives a redeploy.
+    volumes:
+      - rangefinder-data:/data
     # Reachable by the other service only. Do not give this service a domain in Coolify, and do
     # not publish a port: the tunnel is the only way in.
     expose:
@@ -36,3 +43,7 @@ services:
     depends_on:
       rangefinder:
         condition: service_healthy
+
+volumes:
+  # The settings changed from the app, the vault and their history: the one thing here to back up.
+  rangefinder-data:

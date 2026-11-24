@@ -22,6 +22,7 @@
     "@rangefinder-dev/ports": "workspace:*",
     "yaml": "^2.9.1",
     "zod": "^4.6.7",
-    "@rangefinder-dev/adapter-notifier-teams": "workspace:*"
+    "@rangefinder-dev/adapter-notifier-teams": "workspace:*",
+    "@rangefinder-dev/store": "workspace:*"
   }
 }

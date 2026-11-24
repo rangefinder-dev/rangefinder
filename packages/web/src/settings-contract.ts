@@ -1,0 +1,76 @@
+import { z } from 'zod';
+
+/**
+ * What the server says about settings, secrets and their history, checked on arrival like every
+ * other response. There is no field here that could hold a secret's value: the server sends none.
+ * A test in the server package parses its real answers with these, so the two cannot drift apart.
+ */
+
+const ActorSchema = z.object({ name: z.string(), email: z.string() });
+
+/** What kind of form suits a setting. "json" is the fallback: the value as text. */
+export const SettingHintSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('number'), min: z.number(), max: z.number(), nullable: z.boolean() }),
+  z.object({ kind: z.literal('text-list'), maxItems: z.number(), maxLength: z.number() }),
+  z.object({
+    kind: z.literal('number-map'),
+    keys: z.array(z.string()),
+    min: z.number(),
+    max: z.number(),
+    nullable: z.boolean(),
+  }),
+  z.object({ kind: z.literal('text-map'), keys: z.array(z.string()) }),
+  z.object({ kind: z.literal('json') }),
+]);
+export type SettingHint = z.infer<typeof SettingHintSchema>;
+
+export const SettingSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  description: z.string(),
+  hint: SettingHintSchema,
+  value: z.unknown(),
+  fileValue: z.unknown(),
+  source: z.enum(['file', 'app']),
+  by: ActorSchema.nullable(),
+  at: z.string().nullable(),
+  applies: z.boolean(),
+  whyNot: z.string().nullable(),
+});
+export type Setting = z.infer<typeof SettingSchema>;
+
+export const SettingsResponseSchema = z.object({
+  admin: z.boolean(),
+  demo: z.boolean(),
+  store: z.object({ configured: z.boolean(), problem: z.string().nullable() }),
+  settings: z.array(SettingSchema),
+  problems: z.array(z.object({ key: z.string(), message: z.string() })),
+});
+export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
+
+export const SecretsResponseSchema = z.object({
+  secrets: z.array(z.object({ name: z.string(), by: ActorSchema, at: z.string() })),
+});
+export type SecretsResponse = z.infer<typeof SecretsResponseSchema>;
+
+export const AuditResponseSchema = z.object({
+  entries: z.array(
+    z.object({
+      id: z.number(),
+      at: z.string(),
+      by: ActorSchema,
+      kind: z.enum(['setting', 'secret']),
+      target: z.string(),
+      action: z.enum(['set', 'remove', 'replace', 'delete']),
+      before: z.string().nullable(),
+      after: z.string().nullable(),
+    }),
+  ),
+});
+export type AuditResponse = z.infer<typeof AuditResponseSchema>;
+
+/** A refusal: a code, and for a value that does not fit, where and why. */
+export const SettingsErrorSchema = z.object({
+  error: z.string(),
+  issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
+});

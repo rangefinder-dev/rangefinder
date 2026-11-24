@@ -1,0 +1,801 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { App } from './App';
+import { refreshEverything } from './cache';
+import { SettingsPage } from './SettingsPage';
+import { jsonResponse, mockFetch } from './test/fixtures';
+
+const MARKER = 'MARKER-s3cret-7f3a9c';
+const ada = { name: 'Ada Admin', email: 'ada@example.com' };
+
+const setting = (over: Record<string, unknown>) => ({
+  label: 'A setting',
+  description: 'What it does.',
+  source: 'file',
+  by: null,
+  at: null,
+  applies: true,
+  whyNot: null,
+  ...over,
+});
+const limits = { ready: 6, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 };
+const settings = (
+  over: Record<string, unknown> = {},
+  each: Record<string, Record<string, unknown>> = {},
+) => ({
+  admin: true,
+  demo: false,
+  store: { configured: true, problem: null },
+  problems: [],
+  settings: [
+    setting({
+      key: 'board.limits',
+      label: 'Work-in-progress limits',
+      description: 'The most work each column of the Team board may hold; empty means no limit.',
+      hint: { kind: 'number-map', keys: Object.keys(limits), min: 1, max: 1000, nullable: true },
+      value: limits,
+      fileValue: limits,
+      ...each['board.limits'],
+    }),
+    setting({
+      key: 'board.releasedWithinDays',
+      label: 'Days a released slice stays listed',
+      description: 'How long a released slice stays on the Upstream and Release boards.',
+      hint: { kind: 'number', min: 1, max: 90, nullable: false },
+      value: 14,
+      fileValue: 14,
+      ...each['board.releasedWithinDays'],
+    }),
+    setting({
+      key: 'board.upstreamLimit',
+      label: 'Limit on slices in delivery',
+      description: 'The most slices that may be in delivery at once; empty means no limit.',
+      hint: { kind: 'number', min: 1, max: 1000, nullable: true },
+      value: null,
+      fileValue: null,
+      ...each['board.upstreamLimit'],
+    }),
+    setting({
+      key: 'tracker.defects.urgentPriorities',
+      label: 'Priorities that make a defect urgent',
+      description: 'The priority names that mean "fix first".',
+      hint: { kind: 'text-list', maxItems: 10, maxLength: 100 },
+      value: ['Highest', 'High'],
+      fileValue: ['Highest', 'High'],
+      ...each['tracker.defects.urgentPriorities'],
+    }),
+    setting({
+      key: 'tracker.stageLabels',
+      label: 'Labels that say a stage',
+      description: 'A Jira label for each upstream stage the workflow has no status for.',
+      hint: { kind: 'text-map', keys: ['proposed', 'being-sliced', 'committed', 'closed'] },
+      value: { committed: 'rf-committed' },
+      fileValue: { committed: 'rf-committed' },
+      ...each['tracker.stageLabels'],
+    }),
+  ],
+  ...over,
+});
+
+interface Sent {
+  method: string;
+  url: string;
+  body: unknown;
+  contentType: string | null;
+}
+
+/** Answers GETs from `reads` (by path) and everything else from `write`, and remembers what was sent. */
+function start(
+  reads: Record<string, unknown>,
+  write: (sent: Sent) => Response = () => jsonResponse(200, settings()),
+) {
+  const sent: Sent[] = [];
+  const asked: string[] = [];
+  const fetchMock = mockFetch();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (method === 'GET') {
+      asked.push(url);
+      const body = reads[url];
+      return body === undefined ? jsonResponse(404, { error: 'not_found' }) : jsonResponse(200, body);
+    }
+    const one: Sent = {
+      method,
+      url,
+      body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      contentType: new Headers(init?.headers).get('content-type'),
+    };
+    sent.push(one);
+    return write(one);
+  });
+  render(
+    <MemoryRouter initialEntries={['/settings']}>
+      <SettingsPage />
+    </MemoryRouter>,
+  );
+  return { sent, asked, reads };
+}
+const adminReads = (over: Record<string, unknown> = {}) => ({
+  '/api/settings': settings(),
+  '/api/secrets': { secrets: [] },
+  '/api/audit': { entries: [] },
+  ...over,
+});
+const sectionOf = async (name: string) => screen.findByRole('region', { name });
+
+describe('the settings page, for everyone', () => {
+  it('shows each setting with its label, what it does, its value and where the value came from', async () => {
+    start({
+      '/api/settings': settings(
+        { admin: false },
+        {
+          'board.releasedWithinDays': {
+            value: 30,
+            source: 'app',
+            by: ada,
+            at: '2026-11-20T03:04:05.000Z',
+          },
+        },
+      ),
+    });
+    const days = await sectionOf('Days a released slice stays listed');
+    expect(within(days).getByText(/How long a released slice stays/)).toBeVisible();
+    expect(within(days).getByText('30')).toBeVisible();
+    expect(within(days).getByText(/Changed in the app by Ada Admin on 2026-11-20/)).toBeVisible();
+    const upstream = await sectionOf('Limit on slices in delivery');
+    expect(within(upstream).getByText('No limit')).toBeVisible();
+    expect(within(upstream).getByText('From the config file.')).toBeVisible();
+    const wip = await sectionOf('Work-in-progress limits');
+    expect(within(wip).getByText('In build')).toBeVisible();
+    const urgent = await sectionOf('Priorities that make a defect urgent');
+    expect(within(urgent).getByText('Highest, High')).toBeVisible();
+    expect(document.title).toBe('Settings - Rangefinder');
+  });
+
+  it("gives a person who is not an admin nothing to edit, and asks for nothing that is the admins' alone", async () => {
+    const { asked } = start({ '/api/settings': settings({ admin: false }) });
+    await sectionOf('Limit on slices in delivery');
+    expect(screen.getByText(/Only an admin can change them/)).toBeVisible();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Secrets' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Changes' })).not.toBeInTheDocument();
+    expect(asked).toEqual(['/api/settings']);
+  });
+
+  it('says how to turn the store on when there is none, and offers nothing to edit', async () => {
+    start(adminReads({ '/api/settings': settings({ store: { configured: false, problem: null } }) }));
+    expect(await screen.findByText(/No store is configured/)).toBeVisible();
+    expect(screen.getByText(/docs\/settings\.md/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Save/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Secrets' })).not.toBeInTheDocument();
+  });
+
+  it('says so when the store cannot be read, and when a stored value no longer fits', async () => {
+    start(
+      adminReads({
+        '/api/settings': settings({
+          store: {
+            configured: true,
+            problem: "The store could not be read, so the config file's values are in use until it can be.",
+          },
+          problems: [{ key: 'tracker.stageLabels', message: 'no longer fits the setting' }],
+        }),
+      }),
+    );
+    expect(await screen.findByText(/The store could not be read/)).toBeVisible();
+    expect(screen.getByText(/tracker\.stageLabels no longer fits the setting/)).toBeVisible();
+  });
+
+  it('says why a setting does not apply here, and offers no form for it', async () => {
+    start(
+      adminReads({
+        '/api/settings': settings(
+          {},
+          {
+            'tracker.stageLabels': {
+              applies: false,
+              value: null,
+              fileValue: null,
+              whyNot: 'It is a setting of the Jira tracker, and the tracker here is not Jira.',
+            },
+          },
+        ),
+      }),
+    );
+    const labels = await sectionOf('Labels that say a stage');
+    expect(within(labels).getByText(/the tracker here is not Jira/)).toBeVisible();
+    expect(within(labels).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('shows what a setting holds as text, whatever it holds', async () => {
+    start({
+      '/api/settings': settings(
+        { admin: false },
+        { 'tracker.defects.urgentPriorities': { value: ['<img src=x onerror=alert(1)>'] } },
+      ),
+    });
+    const urgent = await sectionOf('Priorities that make a defect urgent');
+    expect(within(urgent).getByText('<img src=x onerror=alert(1)>')).toBeVisible();
+    expect(document.querySelector('img')).toBeNull();
+  });
+
+  it('says what went wrong when the settings cannot be loaded, with a way to try again', async () => {
+    mockFetch(new TypeError('Failed to fetch'));
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Rangefinder could not be reached')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+  });
+});
+
+describe('the settings page, for an admin', () => {
+  it('saves a number, sent as JSON, and says it was saved without moving the keyboard', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(adminReads(), () =>
+      jsonResponse(
+        200,
+        settings(
+          {},
+          {
+            'board.releasedWithinDays': { value: 30, source: 'app', by: ada, at: '2026-11-24T01:00:00.000Z' },
+          },
+        ),
+      ),
+    );
+    const days = await sectionOf('Days a released slice stays listed');
+    const box = within(days).getByRole('spinbutton', { name: 'Days a released slice stays listed' });
+    expect(box).toHaveValue(14);
+    await user.clear(box);
+    await user.type(box, '30');
+    const save = within(days).getByRole('button', { name: 'Save' });
+    await user.click(save);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      method: 'PUT',
+      url: '/api/settings/board.releasedWithinDays',
+      body: { value: 30 },
+      contentType: 'application/json',
+    });
+    expect(await within(days).findByText(/Changed in the app by Ada Admin/)).toBeVisible();
+    const status = within(days).getByRole('status');
+    expect(status).toHaveTextContent('Saved.');
+    expect(within(status).queryByRole('button')).not.toBeInTheDocument();
+    expect(save).toHaveFocus();
+  });
+
+  it('sends an empty box of a limit that may be lifted as no limit', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(
+      adminReads({ '/api/settings': settings({}, { 'board.upstreamLimit': { value: 5 } }) }),
+    );
+    const upstream = await sectionOf('Limit on slices in delivery');
+    const box = within(upstream).getByRole('spinbutton');
+    expect(within(upstream).getByText(/Leave empty for no limit/)).toBeVisible();
+    await user.clear(box);
+    await user.click(within(upstream).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toEqual({ value: null });
+  });
+
+  it('edits the limit of each column in a box of its own', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(adminReads());
+    const wip = await sectionOf('Work-in-progress limits');
+    const group = within(wip).getByRole('group', { name: 'Work-in-progress limits' });
+    const ready = within(group).getByRole('spinbutton', { name: 'Ready' });
+    const review = within(group).getByRole('spinbutton', { name: 'In review' });
+    expect(ready).toHaveValue(6);
+    expect(review).toHaveValue(null);
+    await user.clear(ready);
+    await user.type(review, '2');
+    await user.click(within(wip).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      url: '/api/settings/board.limits',
+      body: { value: { ready: null, 'in-build': 4, 'in-review': 2, handover: null, 'in-testing': 3 } },
+    });
+  });
+
+  it('edits a list of text one line at a time', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(adminReads());
+    const urgent = await sectionOf('Priorities that make a defect urgent');
+    const box = within(urgent).getByRole('textbox', { name: /Priorities that make a defect urgent/ });
+    expect(box).toHaveValue('Highest\nHigh');
+    await user.clear(box);
+    await user.type(box, 'Blocker\n\n  Critical  \n');
+    await user.click(within(urgent).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toEqual({ value: ['Blocker', 'Critical'] });
+  });
+
+  it('edits a map of text, leaving out what is left empty', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(adminReads());
+    const labels = await sectionOf('Labels that say a stage');
+    const group = within(labels).getByRole('group', { name: 'Labels that say a stage' });
+    expect(within(group).getByRole('textbox', { name: 'Committed' })).toHaveValue('rf-committed');
+    await user.clear(within(group).getByRole('textbox', { name: 'Committed' }));
+    await user.type(within(group).getByRole('textbox', { name: 'Being sliced' }), 'rf-slicing');
+    await user.click(within(labels).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toEqual({ value: { 'being-sliced': 'rf-slicing' } });
+  });
+
+  it('says in plain words what is wrong with a number before sending anything', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(adminReads());
+    const days = await sectionOf('Days a released slice stays listed');
+    const box = within(days).getByRole('spinbutton');
+    await user.clear(box);
+    await user.type(box, '500');
+    await user.click(within(days).getByRole('button', { name: 'Save' }));
+    const error = await within(days).findByText('Must be a whole number from 1 to 90.');
+    expect(error).toBeVisible();
+    expect(box).toHaveAttribute('aria-invalid', 'true');
+    expect(box).toHaveAccessibleDescription(expect.stringContaining('Must be a whole number from 1 to 90.'));
+    expect(sent).toEqual([]);
+    // Typing again clears the complaint.
+    await user.clear(box);
+    await user.type(box, '5');
+    expect(within(days).queryByText('Must be a whole number from 1 to 90.')).not.toBeInTheDocument();
+  });
+
+  it('shows what the server refused beside the field it is about', async () => {
+    const user = userEvent.setup();
+    start(adminReads(), () =>
+      jsonResponse(400, {
+        error: 'invalid_setting',
+        issues: [{ path: 'committed', message: 'must be one Jira label: 1 to 255 characters, no spaces' }],
+      }),
+    );
+    const labels = await sectionOf('Labels that say a stage');
+    const committed = within(labels).getByRole('textbox', { name: 'Committed' });
+    await user.type(committed, ' two words');
+    await user.click(within(labels).getByRole('button', { name: 'Save' }));
+    expect(await within(labels).findByText(/must be one Jira label/)).toBeVisible();
+    expect(committed).toHaveAttribute('aria-invalid', 'true');
+    expect(committed).toHaveAccessibleDescription(expect.stringContaining('must be one Jira label'));
+    expect(within(labels).getByRole('textbox', { name: 'Proposed' })).not.toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    // What was typed is still there to be put right.
+    expect(committed).toHaveValue('rf-committed two words');
+  });
+
+  it('says so in words when a save is refused for another reason', async () => {
+    const user = userEvent.setup();
+    start(adminReads(), () => jsonResponse(403, { error: 'not_admin' }));
+    const days = await sectionOf('Days a released slice stays listed');
+    await user.click(within(days).getByRole('button', { name: 'Save' }));
+    expect(await within(days).findByRole('alert')).toHaveTextContent(/Only an admin can change this/);
+  });
+
+  it("returns a setting to the config file's value, and puts the keyboard on the setting's heading", async () => {
+    const user = userEvent.setup();
+    const { sent } = start(
+      adminReads({
+        '/api/settings': settings(
+          {},
+          {
+            'board.releasedWithinDays': { value: 30, source: 'app', by: ada, at: '2026-11-20T03:04:05.000Z' },
+          },
+        ),
+      }),
+    );
+    const days = await sectionOf('Days a released slice stays listed');
+    // Offered only where there is something to return from.
+    const upstream = await sectionOf('Limit on slices in delivery');
+    expect(
+      within(upstream).queryByRole('button', { name: /Return to the config file/ }),
+    ).not.toBeInTheDocument();
+    await user.click(within(days).getByRole('button', { name: "Return to the config file's value" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      method: 'DELETE',
+      url: '/api/settings/board.releasedWithinDays',
+      body: undefined,
+      contentType: 'application/json',
+    });
+    expect(await within(days).findByText('From the config file.')).toBeVisible();
+    expect(within(days).getByRole('spinbutton')).toHaveValue(14);
+    expect(within(days).getByRole('heading', { name: 'Days a released slice stays listed' })).toHaveFocus();
+    expect(within(days).getByRole('status')).toHaveTextContent("Returned to the config file's value.");
+  });
+
+  it('forgets what the other pages hold after a change, so a board is read again with it', async () => {
+    const user = userEvent.setup();
+    const { remembered } = await import('./cache');
+    let reads = 0;
+    const read = () => remembered('/api/board/columns', async () => ++reads);
+    await read();
+    await read();
+    expect(reads).toBe(1);
+    start(adminReads());
+    const days = await sectionOf('Days a released slice stays listed');
+    await user.click(within(days).getByRole('button', { name: 'Save' }));
+    await within(days).findByText('Saved.');
+    await read();
+    expect(reads).toBe(2);
+  });
+});
+
+describe('secrets', () => {
+  const held = {
+    secrets: [
+      { name: 'MODEL_API_KEY', by: ada, at: '2026-11-20T03:04:05.000Z' },
+      { name: 'OTHER_KEY', by: ada, at: '2026-11-21T03:04:05.000Z' },
+    ],
+  };
+
+  it('lists names with who set them and when, and says plainly that a value is never shown again', async () => {
+    start(adminReads({ '/api/secrets': held }));
+    const secrets = await sectionOf('Secrets');
+    expect(await within(secrets).findByText('MODEL_API_KEY')).toBeVisible();
+    expect(within(secrets).getAllByText(/Ada Admin/).length).toBeGreaterThan(0);
+    expect(within(secrets).getByText(/2026-11-20 03:04 UTC/)).toBeVisible();
+    expect(within(secrets).getByText(/can never be shown again/)).toBeVisible();
+  });
+
+  it('adds a secret through a password box that is never filled in for you', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(adminReads(), () => jsonResponse(200, held));
+    const secrets = await sectionOf('Secrets');
+    const name = within(secrets).getByLabelText('Name');
+    const value = within(secrets).getByLabelText('Value');
+    expect(value).toHaveAttribute('type', 'password');
+    expect(value).toHaveAttribute('autocomplete', 'new-password');
+    expect(value).toHaveValue('');
+    await user.type(name, 'MODEL_API_KEY');
+    await user.type(value, MARKER);
+    const save = within(secrets).getByRole('button', { name: 'Save the secret' });
+    await user.click(save);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      method: 'PUT',
+      url: '/api/secrets/MODEL_API_KEY',
+      body: { value: MARKER },
+      contentType: 'application/json',
+    });
+    // Once sent it is gone from the page: the box is empty and nothing shows it.
+    expect(await within(secrets).findByText(/Saved MODEL_API_KEY/)).toBeVisible();
+    expect(within(secrets).getByLabelText('Value')).toHaveValue('');
+    expect(within(secrets).getByLabelText('Name')).toHaveValue('');
+    expect(document.body.innerHTML).not.toContain(MARKER);
+    expect(save).toHaveFocus();
+    expect(await within(secrets).findByText('OTHER_KEY')).toBeVisible();
+  });
+
+  it('refuses a name that is not one before sending, and never repeats what was typed as a value', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(adminReads());
+    const secrets = await sectionOf('Secrets');
+    await user.type(within(secrets).getByLabelText('Name'), 'not a name');
+    await user.type(within(secrets).getByLabelText('Value'), MARKER);
+    await user.click(within(secrets).getByRole('button', { name: 'Save the secret' }));
+    expect(
+      await within(secrets).findByText(/A name is upper-case letters, digits and underscores/),
+    ).toBeVisible();
+    expect(within(secrets).getByLabelText('Name')).toHaveAttribute('aria-invalid', 'true');
+    expect(sent).toEqual([]);
+    await user.clear(within(secrets).getByLabelText('Name'));
+    await user.type(within(secrets).getByLabelText('Name'), 'A_NAME');
+    await user.clear(within(secrets).getByLabelText('Value'));
+    await user.click(within(secrets).getByRole('button', { name: 'Save the secret' }));
+    expect(await within(secrets).findByText(/Give the value/)).toBeVisible();
+    expect(sent).toEqual([]);
+  });
+
+  it('says so when the server refuses a secret, without showing it', async () => {
+    const user = userEvent.setup();
+    start(adminReads(), () => jsonResponse(400, { error: 'bad_secret_value' }));
+    const secrets = await sectionOf('Secrets');
+    await user.type(within(secrets).getByLabelText('Name'), 'A_NAME');
+    await user.type(within(secrets).getByLabelText('Value'), MARKER);
+    await user.click(within(secrets).getByRole('button', { name: 'Save the secret' }));
+    expect(await within(secrets).findByRole('alert')).toHaveTextContent(/1 to 8192 bytes/);
+    expect(document.body.textContent).not.toContain(MARKER);
+  });
+
+  it('deletes only after a second, deliberate step, and looks after the keyboard at each one', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(adminReads({ '/api/secrets': held }), () =>
+      jsonResponse(200, { secrets: [held.secrets[1]] }),
+    );
+    const secrets = await sectionOf('Secrets');
+    const remove = await within(secrets).findByRole('button', { name: 'Delete MODEL_API_KEY' });
+    await user.click(remove);
+    expect(sent).toEqual([]);
+    expect(
+      within(secrets).getByText(/Delete MODEL_API_KEY\? Anything that uses it will stop working/),
+    ).toBeVisible();
+    const cancel = within(secrets).getByRole('button', { name: 'Keep MODEL_API_KEY' });
+    expect(cancel).toHaveFocus();
+    await user.click(cancel);
+    expect(sent).toEqual([]);
+    expect(within(secrets).getByRole('button', { name: 'Delete MODEL_API_KEY' })).toHaveFocus();
+    await user.click(within(secrets).getByRole('button', { name: 'Delete MODEL_API_KEY' }));
+    await user.click(within(secrets).getByRole('button', { name: 'Yes, delete MODEL_API_KEY' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      method: 'DELETE',
+      url: '/api/secrets/MODEL_API_KEY',
+      contentType: 'application/json',
+    });
+    await waitFor(() => expect(within(secrets).queryByText('MODEL_API_KEY')).not.toBeInTheDocument());
+    expect(within(secrets).getByRole('heading', { name: 'Secrets' })).toHaveFocus();
+    expect(within(secrets).getByRole('status')).toHaveTextContent('Deleted MODEL_API_KEY.');
+  });
+
+  it('says there are none when there are none', async () => {
+    start(adminReads());
+    const secrets = await sectionOf('Secrets');
+    expect(await within(secrets).findByText('No secrets are kept yet.')).toBeVisible();
+  });
+});
+
+describe('changes', () => {
+  const entry = (over: Record<string, unknown>) => ({
+    id: 1,
+    at: '2026-11-20T03:04:05.000Z',
+    by: ada,
+    kind: 'setting',
+    target: 'board.upstreamLimit',
+    action: 'set',
+    before: null,
+    after: '3',
+    ...over,
+  });
+
+  it('lists who changed what and when, newest first as the server sent them', async () => {
+    start(
+      adminReads({
+        '/api/audit': {
+          entries: [
+            entry({ id: 4, kind: 'secret', target: 'MODEL_API_KEY', action: 'delete', after: null }),
+            entry({ id: 3, action: 'remove', before: '5', after: null }),
+            entry({ id: 2, before: '3', after: '5' }),
+            entry({ id: 1 }),
+          ],
+        },
+      }),
+    );
+    const changes = await sectionOf('Changes');
+    const rows = await within(changes).findAllByRole('row');
+    expect(rows.slice(1).map((row) => within(row).getAllByRole('cell')[2]?.textContent)).toEqual([
+      'Deleted the secret MODEL_API_KEY',
+      "Returned board.upstreamLimit to the config file's value (it was 5)",
+      'Changed board.upstreamLimit from 3 to 5',
+      'Set board.upstreamLimit to 3',
+    ]);
+    expect(within(rows[1] as HTMLElement).getByText('2026-11-20 03:04 UTC')).toBeVisible();
+    expect(within(rows[1] as HTMLElement).getByText(/Ada Admin/)).toBeVisible();
+    expect(within(changes).getByRole('region', { name: 'List of changes' })).toHaveAttribute('tabindex', '0');
+  });
+
+  it('is read again after a change is made on the page', async () => {
+    const user = userEvent.setup();
+    const { asked } = start(adminReads());
+    const days = await sectionOf('Days a released slice stays listed');
+    await within(await sectionOf('Changes')).findByText('Nothing has been changed in the app yet.');
+    const before = asked.filter((url) => url === '/api/audit').length;
+    await user.click(within(days).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(asked.filter((url) => url === '/api/audit').length).toBe(before + 1));
+  });
+});
+
+describe('the way in', () => {
+  const me = {
+    user: { id: 'u', name: 'Demo User', email: 'demo@example.com' },
+    modules: { plan: false, review: false, boardSummary: false },
+  };
+
+  it('is a tab that everyone has, marked as the page being shown', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/me') return jsonResponse(200, me);
+      if (url === '/api/settings') return jsonResponse(200, settings({ admin: false }));
+      return jsonResponse(200, { slices: [], problems: [], teams: [] });
+    });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    );
+    const link = await screen.findByRole('link', { name: 'Settings' });
+    expect(link).not.toHaveAttribute('aria-current');
+    await user.click(link);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
+  });
+});
+
+describe('after review', () => {
+  /** A page whose answers can be changed, and made to fail, between one read and the next. */
+  function changing(first: unknown) {
+    const world = { settings: first as unknown, failing: false, sent: [] as Sent[] };
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (method !== 'GET') {
+        world.sent.push({
+          method,
+          url,
+          body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+          contentType: new Headers(init?.headers).get('content-type'),
+        });
+        return jsonResponse(200, world.settings);
+      }
+      if (url === '/api/settings') {
+        return world.failing ? jsonResponse(502, { error: 'internal' }) : jsonResponse(200, world.settings);
+      }
+      if (url === '/api/secrets') return jsonResponse(200, { secrets: [] });
+      return jsonResponse(200, { entries: [] });
+    });
+    render(
+      <MemoryRouter initialEntries={['/settings']}>
+        <SettingsPage />
+      </MemoryRouter>,
+    );
+    return world;
+  }
+
+  it('keeps what is being typed when a Refresh fails, says so above the forms, and keeps it when Retry works', async () => {
+    const user = userEvent.setup();
+    const world = changing(settings());
+    const days = await sectionOf('Days a released slice stays listed');
+    const box = within(days).getByRole('spinbutton');
+    await user.clear(box);
+    await user.type(box, '33');
+    const secrets = await sectionOf('Secrets');
+    await user.type(within(secrets).getByLabelText('Name'), 'HALF_TYPED');
+
+    world.failing = true;
+    refreshEverything();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Something went wrong');
+    // The very same boxes, with what was typed still in them.
+    expect(box).toBeInTheDocument();
+    expect(box).toHaveValue(33);
+    expect(within(secrets).getByLabelText('Name')).toHaveValue('HALF_TYPED');
+    // The notice comes before the forms, not in place of them.
+    expect(alert.compareDocumentPosition(days) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    world.failing = false;
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(box).toBeInTheDocument();
+    expect(box).toHaveValue(33);
+    expect(within(secrets).getByLabelText('Name')).toHaveValue('HALF_TYPED');
+  });
+
+  it('does not replace what you are typing when someone else changes the value: it says what the saved value now is', async () => {
+    const user = userEvent.setup();
+    const world = changing(settings());
+    const days = await sectionOf('Days a released slice stays listed');
+    const upstream = await sectionOf('Limit on slices in delivery');
+    const box = within(days).getByRole('spinbutton');
+    await user.clear(box);
+    await user.type(box, '20');
+    // Another admin changes both; this page reads again.
+    world.settings = settings(
+      {},
+      {
+        'board.releasedWithinDays': { value: 45, source: 'app', by: ada, at: '2026-11-24T01:00:00.000Z' },
+        'board.upstreamLimit': { value: 8, source: 'app', by: ada, at: '2026-11-24T01:00:00.000Z' },
+      },
+    );
+    refreshEverything();
+    // The box nobody was typing in simply shows the new value.
+    await waitFor(() => expect(within(upstream).getByRole('spinbutton')).toHaveValue(8));
+    expect(box).toHaveValue(20);
+    const note = within(days).getByText(/The saved value has changed since you began typing: it is now 45\./);
+    expect(note).toBeVisible();
+    expect(box).toHaveAccessibleDescription(expect.stringContaining('it is now 45'));
+    // Saving your own value settles it.
+    world.settings = settings(
+      {},
+      { 'board.releasedWithinDays': { value: 20, source: 'app', by: ada, at: '2026-11-24T02:00:00.000Z' } },
+    );
+    await user.click(within(days).getByRole('button', { name: 'Save' }));
+    await within(days).findByText('Saved.');
+    expect(world.sent[0]?.body).toEqual({ value: 20 });
+    expect(within(days).queryByText(/The saved value has changed/)).not.toBeInTheDocument();
+    expect(box).toHaveValue(20);
+  });
+
+  it('keeps each box of a group apart: only the one being typed in is left alone', async () => {
+    const user = userEvent.setup();
+    const world = changing(settings());
+    const wip = await sectionOf('Work-in-progress limits');
+    const ready = within(wip).getByRole('spinbutton', { name: 'Ready' });
+    await user.clear(ready);
+    await user.type(ready, '9');
+    world.settings = settings({}, { 'board.limits': { value: { ...limits, ready: 2, 'in-testing': 7 } } });
+    refreshEverything();
+    await waitFor(() => expect(within(wip).getByRole('spinbutton', { name: 'In testing' })).toHaveValue(7));
+    expect(ready).toHaveValue(9);
+    expect(within(wip).getByText(/it is now 2\./)).toBeVisible();
+    expect(within(wip).getAllByText(/The saved value has changed/)).toHaveLength(1);
+  });
+
+  it('shows an admin each value once, in its form; a person who cannot edit sees it as text', async () => {
+    start(adminReads());
+    const days = await sectionOf('Days a released slice stays listed');
+    expect(within(days).getByRole('spinbutton')).toHaveValue(14);
+    expect(within(days).queryByText('14')).not.toBeInTheDocument();
+    expect(within(days).getByText('From the config file.')).toBeVisible();
+    const wip = await sectionOf('Work-in-progress limits');
+    expect(within(wip).queryByRole('term')).not.toBeInTheDocument();
+  });
+
+  it('puts the name and value of a secret in one named group, and says beside the name that it is not private', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(adminReads());
+    const secrets = await sectionOf('Secrets');
+    const group = within(secrets).getByRole('group', { name: 'Add or replace a secret' });
+    const name = within(group).getByLabelText('Name');
+    const value = within(group).getByLabelText('Value');
+    expect(value).toHaveAttribute('type', 'password');
+    expect(value).toHaveAttribute('autocomplete', 'new-password');
+    expect(name).toHaveAccessibleDescription(
+      expect.stringMatching(
+        /shown to everyone who can see settings.*kept in the history for good.*never put a secret/s,
+      ),
+    );
+    // Upper case only: a lower-case name is put right before anything is sent.
+    await user.type(name, 'model_api_key');
+    await user.type(value, MARKER);
+    await user.click(within(group).getByRole('button', { name: 'Save the secret' }));
+    expect(await within(group).findByText(/upper-case letters, digits and underscores/)).toBeVisible();
+    expect(sent).toEqual([]);
+  });
+
+  it('says in a demo that a demo cannot have a store, not how to turn one on', async () => {
+    start({ '/api/settings': settings({ demo: true, store: { configured: false, problem: null } }) });
+    expect(await screen.findByText(/This is a demo, and a demo cannot have a store/)).toBeVisible();
+    expect(screen.queryByText(/To turn this on/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Save/ })).not.toBeInTheDocument();
+  });
+
+  it('lets an admin clear a stored value that is not in use, and nobody else', async () => {
+    const user = userEvent.setup();
+    const problems = [
+      { key: 'board.oldSetting', message: 'is no longer a setting that can be changed in the app' },
+    ];
+    const { sent } = start(adminReads({ '/api/settings': settings({ problems }) }), () =>
+      jsonResponse(200, settings()),
+    );
+    const clear = await screen.findByRole('button', { name: 'Remove the stored value for board.oldSetting' });
+    await user.click(clear);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      method: 'DELETE',
+      url: '/api/settings/board.oldSetting',
+      contentType: 'application/json',
+    });
+    await waitFor(() => expect(screen.queryByText(/board\.oldSetting/)).not.toBeInTheDocument());
+    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
+  });
+
+  it('offers a person who is not an admin no way to clear one', async () => {
+    const problems = [
+      { key: 'board.oldSetting', message: 'is no longer a setting that can be changed in the app' },
+    ];
+    start({ '/api/settings': settings({ admin: false, problems }) });
+    expect(await screen.findByText(/board\.oldSetting/)).toBeVisible();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+});

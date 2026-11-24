@@ -1,0 +1,1032 @@
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { ApiError } from './api';
+import { forgetAfterWrite } from './cache';
+import { errorMessage, LoadError, Loading, TableRegion, useLoad, usePageTitle } from './load';
+import {
+  type AuditResponse,
+  AuditResponseSchema,
+  type SecretsResponse,
+  SecretsResponseSchema,
+  type Setting,
+  type SettingHint,
+  SettingsErrorSchema,
+  type SettingsResponse,
+  SettingsResponseSchema,
+} from './settings-contract';
+
+/**
+ * The settings an admin may change from the app, the vault of secrets, and the history of both.
+ * Everyone can read the settings; only an admin is shown anything to edit, and the server checks
+ * again on every change. Everything shown here is plain text, whoever wrote it.
+ */
+
+interface Parser<T> {
+  safeParse(value: unknown): { success: true; data: T } | { success: false };
+}
+
+/** A refused change, with where and why when the server said. */
+class ChangeError extends ApiError {
+  readonly issues: { path: string; message: string }[];
+  constructor(status: number, code: string, issues: { path: string; message: string }[] = []) {
+    super(status, code);
+    this.issues = issues;
+  }
+}
+
+async function call<T>(
+  method: 'GET' | 'PUT' | 'DELETE',
+  path: string,
+  schema: Parser<T>,
+  body?: unknown,
+): Promise<T> {
+  const writing = method !== 'GET';
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...(writing ? { method } : {}),
+      headers: {
+        accept: 'application/json',
+        // Every change says it is JSON, a DELETE included: that is what the server asks of a write.
+        ...(writing ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new ChangeError(0, 'network');
+  }
+  const answer: unknown = await response.json().catch(() => undefined);
+  // A setting may have changed: what the other pages hold was made with the old one.
+  if (writing) forgetAfterWrite();
+  if (!response.ok) {
+    const refusal = SettingsErrorSchema.safeParse(answer);
+    throw new ChangeError(
+      response.status,
+      refusal.success ? refusal.data.error : 'unknown',
+      refusal.success ? refusal.data.issues : [],
+    );
+  }
+  const parsed = schema.safeParse(answer);
+  if (!parsed.success) throw new ChangeError(response.status, 'bad_response');
+  return parsed.data;
+}
+
+const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,99}$/;
+const SECRET_NAME_RULE =
+  'A name is upper-case letters, digits and underscores, starting with a letter, such as MODEL_API_KEY.';
+
+/** Why a change was refused, in words. */
+function whyRefused(error: unknown): string {
+  if (!(error instanceof ApiError)) return 'Something went wrong in the page';
+  switch (error.code) {
+    case 'not_admin':
+      return 'Only an admin can change this. Admins are listed in the config file.';
+    case 'no_store':
+      return 'No store is configured, so nothing can be changed here.';
+    case 'store_unavailable':
+      return 'The store could not be used just now, so nothing was changed. Try again.';
+    case 'setting_not_applicable':
+      return 'This setting does not apply here.';
+    case 'unknown_setting':
+      return 'The server does not know this setting: the page and the server are different versions. Reload.';
+    case 'invalid_setting':
+      return 'That value does not fit the setting.';
+    case 'bad_request':
+      return 'The server could not read what was sent.';
+    case 'bad_secret_name':
+      return SECRET_NAME_RULE;
+    case 'bad_secret_value':
+      return 'A value must be text of 1 to 8192 bytes.';
+    case 'too_many_secrets':
+      return 'The vault is full: delete a secret first.';
+    case 'secret_not_found':
+      return 'That secret is no longer there.';
+    default:
+      return errorMessage(error);
+  }
+}
+
+/** Times are shown to the minute in UTC, as the gate log shows them, so they read alike for everyone. */
+const when = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
+
+/** A key of a setting as words: "in-build" is "In build". */
+function words(key: string): string {
+  const spaced = key.replace(/-/g, ' ');
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** One value, as text. */
+function plain(value: unknown, hint: SettingHint): string {
+  if (value === null || value === undefined) {
+    return hint.kind === 'number' || hint.kind === 'number-map' ? 'No limit' : 'Not set';
+  }
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    return String(value);
+  return JSON.stringify(value);
+}
+
+function ShownValue({ value, hint }: { value: unknown; hint: SettingHint }) {
+  if ((hint.kind === 'number-map' || hint.kind === 'text-map') && isRecord(value)) {
+    return (
+      <dl className="facts">
+        {hint.keys.map((key) => (
+          <div key={key}>
+            <dt>{words(key)}</dt>
+            <dd>{plain(value[key], hint)}</dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
+  if (hint.kind === 'text-list' && Array.isArray(value)) {
+    return <p className="setting-value">{value.length === 0 ? 'None' : value.map(String).join(', ')}</p>;
+  }
+  return <p className="setting-value">{plain(value, hint)}</p>;
+}
+
+/** What is in the form's boxes: text throughout, as boxes hold. */
+type Draft = { one: string; each: Record<string, string> };
+
+function draftOf(setting: Setting): Draft {
+  const { hint, value } = setting;
+  const text = (item: unknown): string => (item === null || item === undefined ? '' : String(item));
+  if (hint.kind === 'number') return { one: text(value), each: {} };
+  if (hint.kind === 'text-list') {
+    return { one: Array.isArray(value) ? value.map(String).join('\n') : '', each: {} };
+  }
+  if (hint.kind === 'number-map' || hint.kind === 'text-map') {
+    const held = isRecord(value) ? value : {};
+    return { one: '', each: Object.fromEntries(hint.keys.map((key) => [key, text(held[key])])) };
+  }
+  return { one: JSON.stringify(value, null, 2) ?? '', each: {} };
+}
+
+const rangeRule = (hint: { min: number; max: number; nullable: boolean }): string =>
+  hint.nullable
+    ? `Must be a whole number from ${hint.min} to ${hint.max}, or empty for no limit.`
+    : `Must be a whole number from ${hint.min} to ${hint.max}.`;
+
+/** The number in a box, null for an empty box that may be empty, or undefined when it is neither. */
+function numberIn(
+  text: string,
+  hint: { min: number; max: number; nullable: boolean },
+): number | null | undefined {
+  const trimmed = text.trim();
+  if (trimmed === '') return hint.nullable ? null : undefined;
+  if (!/^\d{1,9}$/.test(trimmed)) return undefined;
+  const number = Number(trimmed);
+  return number >= hint.min && number <= hint.max ? number : undefined;
+}
+
+/** The value the boxes say, or which boxes are wrong. The key of a wrong box is its part of the value; '' is the one box. */
+function readDraft(draft: Draft, hint: SettingHint): { value: unknown } | { errors: Record<string, string> } {
+  if (hint.kind === 'number') {
+    const number = numberIn(draft.one, hint);
+    return number === undefined ? { errors: { '': rangeRule(hint) } } : { value: number };
+  }
+  if (hint.kind === 'number-map') {
+    const errors: Record<string, string> = {};
+    const value: Record<string, number | null> = {};
+    for (const key of hint.keys) {
+      const number = numberIn(draft.each[key] ?? '', hint);
+      if (number === undefined) errors[key] = rangeRule(hint);
+      else value[key] = number;
+    }
+    return Object.keys(errors).length > 0 ? { errors } : { value };
+  }
+  if (hint.kind === 'text-list') {
+    return {
+      value: draft.one
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line !== ''),
+    };
+  }
+  if (hint.kind === 'text-map') {
+    const value: Record<string, string> = {};
+    for (const key of hint.keys) {
+      const text = (draft.each[key] ?? '').trim();
+      if (text !== '') value[key] = text;
+    }
+    return { value };
+  }
+  try {
+    return { value: JSON.parse(draft.one) };
+  } catch {
+    return { errors: { '': 'Must be a value written as JSON.' } };
+  }
+}
+
+/** What the server refused, put beside the box each part is about. */
+function errorsFrom(error: ChangeError, hint: SettingHint): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const issue of error.issues) {
+    if (hint.kind === 'number') errors[''] = rangeRule(hint);
+    else if (hint.kind === 'number-map') {
+      const key = hint.keys.includes(issue.path) ? issue.path : '';
+      errors[key] = key === '' ? issue.message : rangeRule(hint);
+    } else if (hint.kind === 'text-map') {
+      errors[hint.keys.includes(issue.path) ? issue.path : ''] = issue.message;
+    } else if (hint.kind === 'text-list') {
+      const line = /^\d+$/.test(issue.path) ? `Line ${Number(issue.path) + 1}: ` : '';
+      errors[''] = [errors[''], `${line}${issue.message}`].filter(Boolean).join(' ');
+    } else errors[''] = issue.message;
+  }
+  return errors;
+}
+
+function Field({
+  label,
+  hint,
+  note,
+  error,
+  children,
+}: {
+  label: string;
+  hint?: string | undefined;
+  /** Something the person should know about this box that is not a mistake of theirs. */
+  note?: string | undefined;
+  error?: string | undefined;
+  /** Given the ids to wire the box to its label, its hint and its error. */
+  children: (wiring: {
+    id: string;
+    'aria-describedby': string | undefined;
+    'aria-invalid': boolean;
+  }) => ReactNode;
+}) {
+  const id = useId();
+  const hintId = `${id}-hint`;
+  const errorId = `${id}-error`;
+  const noteId = `${id}-note`;
+  const describedBy = [hint ? hintId : null, note ? noteId : null, error ? errorId : null]
+    .filter(Boolean)
+    .join(' ');
+  return (
+    <div className="setting-field">
+      <label htmlFor={id}>{label}</label>
+      {children({ id, 'aria-describedby': describedBy || undefined, 'aria-invalid': error !== undefined })}
+      {hint && (
+        <p className="muted" id={hintId}>
+          {hint}
+        </p>
+      )}
+      {note && (
+        <p className="notice" id={noteId}>
+          {note}
+        </p>
+      )}
+      {error && (
+        <p className="field-error" id={errorId}>
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const partOf = (draft: Draft, part: string): string => (part === '' ? draft.one : (draft.each[part] ?? ''));
+
+/**
+ * The boxes after a new value has arrived from the server. A box nobody has typed in shows the new
+ * value. A box that holds something typed and not yet saved keeps it, with a note of what the saved
+ * value now is: another admin's change must never silently replace what a person is writing.
+ */
+function merged(typed: Draft, was: Draft, now: Draft): { draft: Draft; notes: Record<string, string> } {
+  const notes: Record<string, string> = {};
+  const settle = (part: string): string => {
+    const mine = partOf(typed, part);
+    const theirs = partOf(now, part);
+    if (mine === partOf(was, part) || mine === theirs) return theirs;
+    const shown = theirs === '' ? 'empty' : theirs.split('\n').join(', ');
+    notes[part] =
+      `The saved value has changed since you began typing: it is now ${shown}. Saving replaces it with what is in this box.`;
+    return mine;
+  };
+  const one = settle('');
+  const each = Object.fromEntries(Object.keys(now.each).map((part) => [part, settle(part)]));
+  return { draft: { one, each }, notes };
+}
+
+function SettingForm({
+  setting,
+  onChanged,
+  focusHeading,
+}: {
+  setting: Setting;
+  onChanged: (now: SettingsResponse) => void;
+  focusHeading: () => void;
+}) {
+  const { hint, key, label } = setting;
+  // The boxes follow the server: after a save or a return they show what is now in use.
+  const held = useMemo(
+    () => JSON.stringify([setting.source, setting.value]),
+    [setting.source, setting.value],
+  );
+  const [draft, setDraft] = useState<Draft>(() => draftOf(setting));
+  /** The boxes as the value last seen from the server would fill them: what "not typed in" means. */
+  const [base, setBase] = useState<Draft>(() => draftOf(setting));
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const shown = useRef(held);
+  /** Set when this form's own save is what changed the value: the boxes then simply show it. */
+  const ownChange = useRef(false);
+  if (shown.current !== held) {
+    shown.current = held;
+    const now = draftOf(setting);
+    const next = ownChange.current ? { draft: now, notes: {} } : merged(draft, base, now);
+    ownChange.current = false;
+    setDraft(next.draft);
+    setNotes(next.notes);
+    setBase(now);
+  }
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [failure, setFailure] = useState<string | null>(null);
+  const [said, setSaid] = useState('');
+  const [busy, setBusy] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+
+  const edit = (part: string, text: string) => {
+    setDraft((now) =>
+      part === '' ? { ...now, one: text } : { ...now, each: { ...now.each, [part]: text } },
+    );
+    setErrors((now) => {
+      if (!(part in now)) return now;
+      const { [part]: _cleared, ...rest } = now;
+      return rest;
+    });
+    setSaid('');
+  };
+
+  const send = async (change: () => Promise<SettingsResponse>, done: string, after?: () => void) => {
+    setBusy(true);
+    setFailure(null);
+    setSaid('');
+    try {
+      const answer = await change();
+      const mine = answer.settings.find((one) => one.key === key);
+      ownChange.current = mine !== undefined && JSON.stringify([mine.source, mine.value]) !== shown.current;
+      onChanged(answer);
+      setNotes({});
+      setErrors({});
+      setSaid(done);
+      after?.();
+    } catch (error) {
+      const beside = error instanceof ChangeError ? errorsFrom(error, hint) : {};
+      setErrors(beside);
+      // Said once: beside the boxes when the server said which, and otherwise as one line.
+      setFailure(Object.keys(beside).length > 0 ? null : whyRefused(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const read = readDraft(draft, hint);
+    if ('errors' in read) {
+      setErrors(read.errors);
+      setSaid('');
+      // The keyboard goes to the first box that needs putting right.
+      queueMicrotask(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+      return;
+    }
+    void send(
+      () =>
+        call('PUT', `/api/settings/${encodeURIComponent(key)}`, SettingsResponseSchema, {
+          value: read.value,
+        }),
+      'Saved.',
+    );
+  };
+
+  const giveBack = () => {
+    if (busy) return;
+    void send(
+      () => call('DELETE', `/api/settings/${encodeURIComponent(key)}`, SettingsResponseSchema),
+      "Returned to the config file's value.",
+      // The button that was pressed is about to go: the keyboard moves to the setting's heading.
+      focusHeading,
+    );
+  };
+
+  const emptyMeans = 'nullable' in hint && hint.nullable;
+  return (
+    <form className="setting-form" onSubmit={save} noValidate ref={form}>
+      {hint.kind === 'number' && (
+        <Field
+          label={label}
+          hint={emptyMeans ? 'Leave empty for no limit.' : undefined}
+          note={notes['']}
+          error={errors['']}
+        >
+          {(wiring) => (
+            <input
+              {...wiring}
+              type="number"
+              inputMode="numeric"
+              min={hint.min}
+              max={hint.max}
+              step={1}
+              value={draft.one}
+              onChange={(event) => edit('', event.target.value)}
+            />
+          )}
+        </Field>
+      )}
+      {hint.kind === 'number-map' && (
+        <fieldset>
+          <legend>{label}</legend>
+          {emptyMeans && <p className="muted">Leave a box empty for no limit.</p>}
+          <div className="setting-fields">
+            {hint.keys.map((part) => (
+              <Field key={part} label={words(part)} note={notes[part]} error={errors[part]}>
+                {(wiring) => (
+                  <input
+                    {...wiring}
+                    type="number"
+                    inputMode="numeric"
+                    min={hint.min}
+                    max={hint.max}
+                    step={1}
+                    value={draft.each[part] ?? ''}
+                    onChange={(event) => edit(part, event.target.value)}
+                  />
+                )}
+              </Field>
+            ))}
+          </div>
+          {errors[''] && <p className="field-error">{errors['']}</p>}
+        </fieldset>
+      )}
+      {hint.kind === 'text-list' && (
+        <Field
+          label={label}
+          hint={`One on each line, ${hint.maxItems} at most. Leave it empty for none.`}
+          note={notes['']}
+          error={errors['']}
+        >
+          {(wiring) => (
+            <textarea
+              {...wiring}
+              rows={Math.min(hint.maxItems, Math.max(3, draft.one.split('\n').length + 1))}
+              value={draft.one}
+              onChange={(event) => edit('', event.target.value)}
+            />
+          )}
+        </Field>
+      )}
+      {hint.kind === 'text-map' && (
+        <fieldset>
+          <legend>{label}</legend>
+          <p className="muted">Leave a box empty for one that is not set.</p>
+          <div className="setting-fields">
+            {hint.keys.map((part) => (
+              <Field key={part} label={words(part)} note={notes[part]} error={errors[part]}>
+                {(wiring) => (
+                  <input
+                    {...wiring}
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={draft.each[part] ?? ''}
+                    onChange={(event) => edit(part, event.target.value)}
+                  />
+                )}
+              </Field>
+            ))}
+          </div>
+          {errors[''] && <p className="field-error">{errors['']}</p>}
+        </fieldset>
+      )}
+      {hint.kind === 'json' && (
+        <Field label={label} hint="The value, written as JSON." note={notes['']} error={errors['']}>
+          {(wiring) => (
+            <textarea
+              {...wiring}
+              rows={6}
+              spellCheck={false}
+              value={draft.one}
+              onChange={(event) => edit('', event.target.value)}
+            />
+          )}
+        </Field>
+      )}
+      <p className="setting-actions">
+        <button type="submit" className="button" aria-disabled={busy}>
+          Save
+        </button>{' '}
+        {setting.source === 'app' && (
+          <button type="button" className="button" aria-disabled={busy} onClick={giveBack}>
+            Return to the config file's value
+          </button>
+        )}
+      </p>
+      {/* Words only: a status is read out whole, so nothing to press is ever put inside one. */}
+      <p role="status" className="muted">
+        {said}
+      </p>
+      {failure && (
+        <p role="alert" className="field-error">
+          {failure}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function SettingSection({
+  setting,
+  canEdit,
+  onChanged,
+}: {
+  setting: Setting;
+  canEdit: boolean;
+  onChanged: (now: SettingsResponse) => void;
+}) {
+  const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  return (
+    <section className="setting" aria-labelledby={headingId}>
+      <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
+        {setting.label}
+      </h2>
+      <p className="muted">
+        {setting.description} <span className="key">{setting.key}</span>
+      </p>
+      {setting.applies ? (
+        <>
+          {/* Once: a person who can edit sees the value in the form's boxes, everyone else as text. */}
+          {!canEdit && <ShownValue value={setting.value} hint={setting.hint} />}
+          <p className="muted">
+            {setting.source === 'app'
+              ? `Changed in the app by ${setting.by?.name ?? 'someone'} on ${(setting.at ?? '').slice(0, 10)}.`
+              : 'From the config file.'}
+          </p>
+          {canEdit && (
+            <SettingForm
+              setting={setting}
+              onChanged={onChanged}
+              focusHeading={() => heading.current?.focus()}
+            />
+          )}
+        </>
+      ) : (
+        <p className="muted">Does not apply here. {setting.whyNot}</p>
+      )}
+    </section>
+  );
+}
+
+const readSecrets = () => call('GET', '/api/secrets', SecretsResponseSchema);
+const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);
+
+function SecretsSection({ onChanged }: { onChanged: () => void }) {
+  const { state, retry } = useLoad(readSecrets);
+  /** What the last change answered with, until the list is next read from the server. */
+  const [fresh, setFresh] = useState<{ over: unknown; now: SecretsResponse } | null>(null);
+  const loaded = state.status === 'loaded' ? state.data : null;
+  const secrets = fresh && fresh.over === loaded ? fresh.now.secrets : (loaded?.secrets ?? []);
+
+  const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const nameBox = useRef<HTMLInputElement>(null);
+  // Not held in the page's state: what is typed here lives in the box alone, and is emptied once sent.
+  const valueBox = useRef<HTMLInputElement>(null);
+  const nameId = useId();
+  const valueId = useId();
+  const [name, setName] = useState('');
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [valueError, setValueError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [said, setSaid] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  /** Where the keyboard goes once the page has been drawn again. */
+  const [focusNext, setFocusNext] = useState<{ on: 'keep' | 'delete' | 'heading'; name: string } | null>(
+    null,
+  );
+  const table = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!focusNext) return;
+    if (focusNext.on === 'heading') heading.current?.focus();
+    else {
+      const buttons =
+        table.current?.querySelectorAll<HTMLElement>(`button[data-act="${focusNext.on}"]`) ?? [];
+      for (const button of buttons) if (button.dataset.secret === focusNext.name) button.focus();
+    }
+    setFocusNext(null);
+  }, [focusNext]);
+
+  const changed = (now: SecretsResponse) => {
+    setFresh({ over: loaded, now });
+    onChanged();
+  };
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const value = valueBox.current?.value ?? '';
+    const badName = SECRET_NAME.test(name) ? null : SECRET_NAME_RULE;
+    const badValue = value === '' ? 'Give the value to keep.' : null;
+    setNameError(badName);
+    setValueError(badValue);
+    setFailure(null);
+    setSaid('');
+    if (badName || badValue) {
+      (badName ? nameBox : valueBox).current?.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      changed(
+        await call('PUT', `/api/secrets/${encodeURIComponent(name)}`, SecretsResponseSchema, { value }),
+      );
+      setSaid(`Saved ${name}. Its value cannot be shown again.`);
+      setName('');
+    } catch (error) {
+      setFailure(whyRefused(error));
+    } finally {
+      // Sent or refused, the value does not stay on the page.
+      if (valueBox.current) valueBox.current.value = '';
+      setBusy(false);
+    }
+  };
+
+  const remove = async (secret: string) => {
+    if (busy) return;
+    setBusy(true);
+    setFailure(null);
+    setSaid('');
+    try {
+      changed(await call('DELETE', `/api/secrets/${encodeURIComponent(secret)}`, SecretsResponseSchema));
+      setSaid(`Deleted ${secret}.`);
+    } catch (error) {
+      setFailure(whyRefused(error));
+    } finally {
+      setConfirming(null);
+      // The row and its buttons are gone, or about to be: the keyboard goes to the section's heading.
+      setFocusNext({ on: 'heading', name: secret });
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="setting" aria-labelledby={headingId}>
+      <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
+        Secrets
+      </h2>
+      <p className="notice">
+        A secret's value can never be shown again once it is saved: not here, and not anywhere else in
+        Rangefinder. Only its name, who saved it and when are listed. To change one, save a new value under
+        the same name.
+      </p>
+      {state.status === 'loading' && <Loading>Loading secrets</Loading>}
+      {state.status === 'failed' && (
+        <LoadError error={state.error} onRetry={retry} focusAfterRetry={() => heading.current} />
+      )}
+      {state.status === 'loaded' &&
+        (secrets.length === 0 ? (
+          <p className="muted">No secrets are kept yet.</p>
+        ) : (
+          <div ref={table}>
+            <TableRegion label="List of secrets">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Saved by</th>
+                    <th scope="col">When</th>
+                    <th scope="col">
+                      <span className="visually-hidden">Delete</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {secrets.map((secret) => (
+                    <tr key={secret.name}>
+                      <td className="key">{secret.name}</td>
+                      <td>{secret.by.name}</td>
+                      <td>
+                        <time dateTime={secret.at}>{when(secret.at)}</time>
+                      </td>
+                      <td>
+                        {confirming === secret.name ? (
+                          <>
+                            <span>Delete {secret.name}? Anything that uses it will stop working.</span>{' '}
+                            <button
+                              type="button"
+                              className="button"
+                              data-act="keep"
+                              data-secret={secret.name}
+                              aria-label={`Keep ${secret.name}`}
+                              onClick={() => {
+                                setConfirming(null);
+                                setFocusNext({ on: 'delete', name: secret.name });
+                              }}
+                            >
+                              Keep it
+                            </button>{' '}
+                            <button
+                              type="button"
+                              className="button"
+                              aria-label={`Yes, delete ${secret.name}`}
+                              aria-disabled={busy}
+                              onClick={() => void remove(secret.name)}
+                            >
+                              Yes, delete it
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="button"
+                            data-act="delete"
+                            data-secret={secret.name}
+                            aria-label={`Delete ${secret.name}`}
+                            onClick={() => {
+                              setConfirming(secret.name);
+                              // The safe answer is the one the keyboard lands on.
+                              setFocusNext({ on: 'keep', name: secret.name });
+                            }}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableRegion>
+          </div>
+        ))}
+      <form className="setting-form" onSubmit={save} noValidate>
+        <fieldset>
+          <legend>Add or replace a secret</legend>
+          <div className="setting-fields">
+            <div className="setting-field">
+              <label htmlFor={nameId}>Name</label>
+              <input
+                id={nameId}
+                ref={nameBox}
+                type="text"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                maxLength={100}
+                value={name}
+                aria-invalid={nameError !== null}
+                aria-describedby={`${nameId}-hint${nameError ? ` ${nameId}-error` : ''}`}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameError(null);
+                }}
+              />
+              <p className="muted" id={`${nameId}-hint`}>
+                Upper-case letters, digits and underscores, such as MODEL_API_KEY. The name is shown to
+                everyone who can see settings and kept in the history for good, so never put a secret in it.
+              </p>
+              {nameError && (
+                <p className="field-error" id={`${nameId}-error`}>
+                  {nameError}
+                </p>
+              )}
+            </div>
+            <div className="setting-field">
+              <label htmlFor={valueId}>Value</label>
+              {/* Never filled in: not by the page, which is never sent a value, and not by the browser. */}
+              <input
+                id={valueId}
+                ref={valueBox}
+                type="password"
+                autoComplete="new-password"
+                spellCheck={false}
+                aria-invalid={valueError !== null}
+                aria-describedby={valueError ? `${valueId}-error` : undefined}
+                onChange={() => setValueError(null)}
+              />
+              {valueError && (
+                <p className="field-error" id={`${valueId}-error`}>
+                  {valueError}
+                </p>
+              )}
+            </div>
+          </div>
+          <p className="setting-actions">
+            <button type="submit" className="button" aria-disabled={busy}>
+              Save the secret
+            </button>
+          </p>
+        </fieldset>
+        <p role="status" className="muted">
+          {said}
+        </p>
+        {failure && (
+          <p role="alert" className="field-error">
+            {failure}
+          </p>
+        )}
+      </form>
+    </section>
+  );
+}
+
+type AuditEntry = AuditResponse['entries'][number];
+
+/** One change, as a sentence. A secret's line never has a value: the history holds none. */
+function whatChanged(entry: AuditEntry): string {
+  if (entry.kind === 'secret') {
+    const did = entry.action === 'delete' ? 'Deleted' : entry.action === 'replace' ? 'Replaced' : 'Set';
+    return `${did} the secret ${entry.target}`;
+  }
+  if (entry.action === 'remove') {
+    return `Returned ${entry.target} to the config file's value${entry.before === null ? '' : ` (it was ${entry.before})`}`;
+  }
+  return entry.before === null
+    ? `Set ${entry.target} to ${entry.after ?? 'nothing'}`
+    : `Changed ${entry.target} from ${entry.before} to ${entry.after ?? 'nothing'}`;
+}
+
+function ChangesSection({ version }: { version: number }) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version is a reason to read again
+  const load = useCallback(() => readAudit(), [version]);
+  const { state: now, retry } = useLoad(load);
+  /** What was last shown stays while the history is read again, so the page does not jump. */
+  const last = useRef<typeof now | null>(null);
+  if (now.status !== 'loading') last.current = now;
+  const state = now.status === 'loading' && last.current ? last.current : now;
+  const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  return (
+    <section className="setting" aria-labelledby={headingId}>
+      <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
+        Changes
+      </h2>
+      <p className="muted">
+        Every change made here to a setting or a secret, newest first. It cannot be edited.
+      </p>
+      {state.status === 'loading' && <Loading>Loading changes</Loading>}
+      {state.status === 'failed' && (
+        <LoadError error={state.error} onRetry={retry} focusAfterRetry={() => heading.current} />
+      )}
+      {state.status === 'loaded' &&
+        (state.data.entries.length === 0 ? (
+          <p className="muted">Nothing has been changed in the app yet.</p>
+        ) : (
+          <TableRegion label="List of changes">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">When</th>
+                  <th scope="col">Who</th>
+                  <th scope="col">What</th>
+                </tr>
+              </thead>
+              <tbody>
+                {state.data.entries.map((entry) => (
+                  <tr key={entry.id}>
+                    <td className="key">
+                      <time dateTime={entry.at}>{when(entry.at)}</time>
+                    </td>
+                    <td>
+                      {entry.by.name} <span className="muted">({entry.by.email})</span>
+                    </td>
+                    <td>{whatChanged(entry)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableRegion>
+        ))}
+    </section>
+  );
+}
+
+const readSettings = () => call('GET', '/api/settings', SettingsResponseSchema);
+
+export function SettingsPage() {
+  usePageTitle('Settings');
+  const { state, retry } = useLoad(readSettings);
+  /** What the last change answered with, until the page next reads from the server. */
+  const [fresh, setFresh] = useState<{ over: unknown; now: SettingsResponse } | null>(null);
+  /** Goes up with every change, so the history below is read again. */
+  const [version, setVersion] = useState(0);
+
+  /**
+   * What was last read. Once the page has loaded it stays as it is whatever a later read does: a
+   * Refresh that fails must not take the forms, and what is typed in them, away.
+   */
+  const last = useRef<SettingsResponse | null>(null);
+  if (state.status === 'loaded') last.current = state.data;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [clearFailed, setClearFailed] = useState<string | null>(null);
+
+  const loaded = last.current;
+  if (!loaded) {
+    return (
+      <section>
+        <h1>Settings</h1>
+        {state.status === 'failed' ? (
+          <LoadError error={state.error} onRetry={retry} />
+        ) : (
+          <Loading>Loading settings</Loading>
+        )}
+      </section>
+    );
+  }
+  const data = fresh && fresh.over === loaded ? fresh.now : loaded;
+  const canEdit = data.admin && data.store.configured;
+  const changed = (now: SettingsResponse) => {
+    setFresh({ over: loaded, now });
+    setVersion((n) => n + 1);
+  };
+  const clear = async (key: string) => {
+    setClearFailed(null);
+    try {
+      changed(await call('DELETE', `/api/settings/${encodeURIComponent(key)}`, SettingsResponseSchema));
+      // The button that was pressed goes with its line: the keyboard moves to the top of the page.
+      heading.current?.focus();
+    } catch (error) {
+      setClearFailed(whyRefused(error));
+    }
+  };
+
+  return (
+    <section>
+      <h1 tabIndex={-1} ref={heading}>
+        Settings
+      </h1>
+      {/* Above the forms and never in place of them: what was last read, and what is typed, stay. */}
+      {state.status === 'failed' && (
+        <LoadError error={state.error} onRetry={retry} focusAfterRetry={() => heading.current} />
+      )}
+      {state.status === 'loading' && <Loading>Reading the settings again</Loading>}
+      <p className="muted">
+        These settings can be changed here by an admin, and take effect at once. Everything else, such as who
+        the admins are and what Rangefinder connects to, is set only in the config file.
+      </p>
+      {!data.store.configured &&
+        (data.demo ? (
+          <p className="notice">
+            This is a demo, and a demo cannot have a store: it answers to anyone as the same person. So
+            nothing can be changed here, and every value below is the demo config's.
+          </p>
+        ) : (
+          <p className="notice">
+            No store is configured, so nothing can be changed here and every value below is the config file's.
+            To turn this on, name a store and the admins in the config file: docs/settings.md says how.
+          </p>
+        ))}
+      {data.store.configured && !data.admin && (
+        <p className="notice">You can see these settings. Only an admin can change them.</p>
+      )}
+      {data.store.problem && <p className="notice notice-warning">{data.store.problem}</p>}
+      {data.problems.length > 0 && (
+        <section className="notice notice-warning" aria-label="Stored values that are not in use">
+          <ul>
+            {data.problems.map((problem) => (
+              <li key={`${problem.key}:${problem.message}`}>
+                {problem.key} {problem.message}: the config file's value is in use.
+                {canEdit && (
+                  <>
+                    {' '}
+                    <button
+                      type="button"
+                      className="button"
+                      aria-label={`Remove the stored value for ${problem.key}`}
+                      onClick={() => void clear(problem.key)}
+                    >
+                      Remove the stored value
+                    </button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+          {clearFailed && (
+            <p role="alert" className="field-error">
+              {clearFailed}
+            </p>
+          )}
+        </section>
+      )}
+      {data.settings.map((setting) => (
+        <SettingSection key={setting.key} setting={setting} canEdit={canEdit} onChanged={changed} />
+      ))}
+      {canEdit && <SecretsSection onChanged={() => setVersion((n) => n + 1)} />}
+      {canEdit && <ChangesSection version={version} />}
+    </section>
+  );
+}

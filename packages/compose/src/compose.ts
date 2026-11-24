@@ -68,7 +68,8 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
   };
 }
 
-function makeTracker(
+/** The tracker and its writer alone: also what is rebuilt when a tracker setting is changed in the app. */
+export function makeTracker(
   config: RangefinderConfig,
   env: Env,
 ): { tracker: Tracker; trackerWriter: TrackerWriter | null } {

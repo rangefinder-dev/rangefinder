@@ -95,6 +95,13 @@ export const TrustedProxyIdentityConfigSchema = z.strictObject({
     .default(CLAIM_DEFAULTS),
   /** When set, only emails at exactly these domains are signed in. Subdomains are not implied. */
   allowedEmailDomains: z.array(DomainSchema).min(1).max(100).optional(),
+  /**
+   * Whether changing settings and secrets from the app needs an assertion that says
+   * `email_verified: true`. On unless switched off: an admin is picked out by email address, so
+   * the address has to be one the provider vouches for. A provider that never sends the claim
+   * needs this switched off, deliberately, or nobody is an admin. Signing in is not affected.
+   */
+  adminsNeedVerifiedEmail: z.boolean().default(true),
   clockToleranceSeconds: z.number().int().min(0).max(300).default(30),
   jwksCacheSeconds: z.number().int().min(10).max(86_400).default(600),
   timeoutMs: z.number().int().min(1).max(30_000).default(5000),

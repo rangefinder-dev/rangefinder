@@ -85,6 +85,36 @@ export const PlanDraftConfigSchema = z.strictObject({
 });
 export type PlanDraftConfig = z.infer<typeof PlanDraftConfigSchema>;
 
+/** A variable NAME. A key does not fit, so one pasted here is refused unseen. */
+const EnvNameSchema = z
+  .string()
+  .max(100)
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be the name of an environment variable, not the secret itself');
+
+/** Letter case in ASCII only: Unicode's lower-casing turns some look-alikes into ordinary letters. */
+export const asciiLower = (text: string): string =>
+  text.replace(/[A-Z]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
+
+/**
+ * Where Rangefinder keeps what is changed from the app: the settings admins override, the secrets
+ * in the vault and the history of both. Only the shape is checked here; the file and the key are
+ * checked when the store is opened.
+ */
+export const StoreConfigSchema = z.strictObject({
+  /** The store's file. It is made when it is not there; its directory must already exist. */
+  path: z
+    .string()
+    .min(1)
+    .max(1000)
+    .refine(
+      (path) => isAbsolute(path) && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(path),
+      'must be an absolute path to a file',
+    ),
+  /** The NAME of the variable holding the master key: 32 bytes in base64. Never the key itself. */
+  keyEnv: EnvNameSchema,
+});
+export type StoreConfig = z.infer<typeof StoreConfigSchema>;
+
 export const RangefinderConfigSchema = z
   .strictObject({
     server: z
@@ -174,8 +204,28 @@ export const RangefinderConfigSchema = z
       .default(null),
     /** Demo mode: sample data, and local identity allowed on any host. Never set this for real use. */
     demo: z.boolean().default(false),
+    /**
+     * Who may change settings and secrets from the app, by the email address they sign in with.
+     * Letter case is ignored. Empty or left out, nobody can; with local identity the one local
+     * person always can. Only ever set here: the app cannot add to its own admins.
+     */
+    admins: z
+      .array(z.email().max(254))
+      .max(200)
+      .transform((emails) => [...new Set(emails.map(asciiLower))])
+      .default([]),
+    /** Left out, there is no store: nothing can be changed from the app, and nothing else changes. */
+    store: StoreConfigSchema.optional(),
   })
   .superRefine((config, ctx) => {
+    if (config.demo && config.store) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['store'],
+        message:
+          'cannot be set in demo mode: demo answers to anyone as the one local person, who is an admin. Remove store, or set demo to false',
+      });
+    }
     if (config.schedule.boardSummary && config.notifier.kind === 'none') {
       ctx.addIssue({
         code: 'custom',

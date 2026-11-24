@@ -345,6 +345,23 @@ describe('TrustedProxyIdentity: fails closed', () => {
     expect(reasons()).toEqual(['email not verified']);
   });
 
+  it('says the email is verified only when the provider says so outright; absent, the person still signs in', async () => {
+    const { identify } = setUp();
+    const plain = { id: 'user-17', email: 'ada@example.com', name: 'Ada Lovelace' };
+    expect(await identify(await token(es, { claims: { email_verified: true } }))).toEqual({
+      ...plain,
+      emailVerified: true,
+    });
+    const absent = await identify(await token(es));
+    expect(absent).toEqual(plain);
+    expect(absent).not.toHaveProperty('emailVerified');
+    for (const said of ['true', 1, 'yes', null, {}]) {
+      const user = await identify(await token(es, { claims: { email_verified: said } }));
+      expect(user).toEqual(plain);
+      expect(user).not.toHaveProperty('emailVerified');
+    }
+  });
+
   it('an email outside the allowed domains', async () => {
     const { identify, reasons } = setUp({ allowedEmailDomains: ['example.com'] });
     expect(await identify(await token(es))).not.toBeNull();

@@ -15,6 +15,7 @@
     { "path": "packages/adapter-notifier-teams" },
     { "path": "packages/review" },
     { "path": "packages/testing" },
+    { "path": "packages/store" },
     { "path": "packages/compose" },
     { "path": "packages/server" },
     { "path": "packages/cli" }

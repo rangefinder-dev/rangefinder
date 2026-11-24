@@ -19,3 +19,5 @@ defaultTeam: null
 demo: true
 sourceControl:
   kind: memory
+# No "store" here: demo mode answers to anyone as the one local person, who is an admin, so a demo
+# cannot have one. The Settings page shows these values and offers nothing to change.

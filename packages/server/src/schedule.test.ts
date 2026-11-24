@@ -1,7 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import type { InMemoryTracker } from '@rangefinder-dev/adapter-memory';
-import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
+import { compose, composeLive, type Deps, loadConfig, settingSchemas } from '@rangefinder-dev/compose';
 import { NotifierCardSchema, type NotifierMessage, PortUnavailableError } from '@rangefinder-dev/ports';
+import { newKey, openMemoryStore, readKey } from '@rangefinder-dev/store';
 import { describe, expect, test } from 'vitest';
 import { buildBoard } from './board.js';
 import { boardMessage, nextRun, startSchedule } from './schedule.js';
@@ -194,6 +195,31 @@ describe('the schedule', () => {
     expect(w.logged.join('\n')).toMatch(/skipped/);
     await w.advanceTo('2026-11-23T21:46:00Z');
     expect(w.sent).toHaveLength(1);
+  });
+
+  test('the summary is made with the settings in the store when it is due, not those at start-up', async () => {
+    const w = world('2026-11-22T20:00:00Z');
+    const store = openMemoryStore({ key: readKey(newKey(), 'K'), schemas: settingSchemas() });
+    const live = composeLive(w.deps.config, {}, { store });
+    // As the server starts it: the adapters of this test's world, the config as the store has it.
+    const current = (): Deps => ({ ...w.deps, config: live.deps().config });
+    startSchedule(w.deps, { ...w.options, current });
+    const inBuild = () => w.sent.at(-1)?.card?.facts.find((fact) => fact.label === 'In build')?.value;
+    await w.advanceTo('2026-11-22T21:46:00Z');
+    expect(inBuild()).toMatch(/ of 4/);
+    // An admin changes the limit while the server runs: the next morning's summary has it.
+    store.settings.set(
+      'board.limits',
+      { ready: 6, 'in-build': 9, 'in-review': null, handover: null, 'in-testing': 3 },
+      { name: 'Ada', email: 'ada@example.com' },
+    );
+    await w.advanceTo('2026-11-23T21:46:00Z');
+    expect(w.sent).toHaveLength(2);
+    expect(inBuild()).toMatch(/ of 9/);
+    // And returning to the file's value is followed too.
+    store.settings.remove('board.limits', { name: 'Ada', email: 'ada@example.com' });
+    await w.advanceTo('2026-11-24T21:46:00Z');
+    expect(inBuild()).toMatch(/ of 4/);
   });
 
   test('stopping it cancels what was pending', async () => {

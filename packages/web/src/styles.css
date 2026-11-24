@@ -393,6 +393,8 @@ ul.notice {
 select,
 textarea,
 input[type="search"],
+input[type="text"],
+input[type="password"],
 input[type="number"] {
   font: inherit;
   color: var(--text);
@@ -405,6 +407,8 @@ input[type="number"] {
 .button,
 select,
 input[type="search"],
+input[type="text"],
+input[type="password"],
 input[type="number"] {
   min-height: var(--control);
   padding: 4px 8px;
@@ -858,4 +862,82 @@ td.key {
 /* The place a running draft is announced: there all the time, and taking no room while it says nothing. */
 .decision [role="status"]:empty {
   margin: 0;
+}
+
+/* Settings: one block for each, with its form under its value. */
+
+.setting {
+  margin: 0 0 var(--gap);
+  padding: 14px 0 0;
+  border-top: 1px solid var(--border);
+}
+
+.setting-heading {
+  margin: 0 0 4px;
+}
+
+.setting-value {
+  margin: 0 0 4px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.setting-form {
+  max-width: 44rem;
+  margin: 10px 0 0;
+}
+
+.setting-form fieldset {
+  margin: 0 0 10px;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.setting-form legend,
+.setting-field label {
+  font-weight: 600;
+}
+
+.setting-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+
+.setting-field {
+  margin: 0 0 10px;
+}
+
+.setting-field label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.setting-field textarea {
+  display: block;
+  width: 100%;
+  min-width: min(28rem, 80vw);
+}
+
+.setting-field input[type="number"] {
+  width: 7rem;
+}
+
+.setting-field p,
+.setting-form [role="status"] {
+  margin: 4px 0 0;
+}
+
+.setting-actions {
+  margin: 0;
+}
+
+.setting [aria-invalid="true"] {
+  border-color: var(--warn);
+}
+
+.setting .button[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
 }

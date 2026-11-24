@@ -1,0 +1,132 @@
+# Settings, admins, the store and the vault
+
+Rangefinder is configured by one file, read when it starts ([configuration.md](configuration.md)). On a shared server that means a redeploy for every change, and secrets can only be environment variables. This page describes the part that can be changed while it runs: a few settings, by admins, from the **Settings** page; and secrets kept in a vault.
+
+Nothing here is on unless the config file turns it on. With no `store` in the file, Rangefinder behaves exactly as it did before there was one.
+
+## Three tiers
+
+Every setting is in exactly one of three tiers. The split is the design: it is what stops the app from being used to widen its own reach.
+
+| Tier                             | What is in it                                                                                                                                                                                                                                                 | Changed how                                           |
+| :------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :---------------------------------------------------- |
+| 1. The file and the environment  | `identity`, `server.*`, `demo`, the tracker connection and `tracker.writes.enabled`, `plan.draft`, the source control connection, `agent`, `notifier`, `modules`, every name of a secret's environment variable, `admins`, `store`. Everything not in tier 2. | Edit the config file and restart. Never from the app. |
+| 2. Settings the app can override | A fixed list: `board.limits`, `board.releasedWithinDays`, `board.upstreamLimit`, `tracker.defects.urgentPriorities`, `tracker.stageLabels`.                                                                                                                   | By an admin, on the Settings page. No restart.        |
+| 3. Secrets                       | Named values in the vault.                                                                                                                                                                                                                                    | By an admin, on the Settings page. Write-only.        |
+
+**Why tier 1 stays in the file.** Each of those settings decides who a person is, who may do what, where data comes from or is sent to, or whether Rangefinder may write. If the app could change them, anyone who got an admin's session could point it at another tracker, switch writes on, or add themselves as an admin. The file is changed by whoever can deploy; that is a different, smaller group, and it stays that way. There is no code path from the Settings page to a tier 1 setting: the key in the address of a change is looked up in the registry and nowhere else, and the body is one value checked by that key's own schema.
+
+**Tier 2: the file gives the default, the store overrides it.** Each setting on the page says where its value came from: "From the config file", or "Changed in the app by Ada on 2026-11-20". **Return to the config file's value** removes the override. A change takes effect on the next request; nothing is restarted. `board.limits` is saved whole from the app: every column is sent, so what is stored and shown in the history is exactly what the admin saw (the file may still leave columns out and take the defaults). The value is checked by the same schema the config file uses, when it is saved and again every time it is read: a stored value that no longer fits (after an upgrade that narrows a setting, say) is left out, the file's value is used, and the page and `rangefinder check` both say so.
+
+Two of the five only apply to a Jira tracker, and `tracker.defects.urgentPriorities` only where the file sets `tracker.defects`: whether defects are read at all is the file's to say. A setting that does not apply says why and cannot be set.
+
+Adding a setting to tier 2 is one entry in `packages/compose/src/settings.ts` and a test.
+
+**Tier 3: write-only.** A secret can be set, replaced and deleted. Its value is never sent back: not by any API route, not in a log line or an error, not by `rangefinder check` or `rangefinder settings export`, and not in the history, which records that a secret was set, by whom and when, and has no column a value could go in. The page says so plainly, because it means a lost value cannot be recovered here: set it again.
+
+Nothing in Rangefinder reads a secret from the vault yet. The secrets the config names today (`tracker.auth.tokenEnv` and the rest) are still environment variables. The vault, and one resolver that looks in the vault first and then the environment, are there for features that come next.
+
+## Turning it on
+
+```yaml
+admins:
+  - ada@your-domain.example
+  - bob@your-domain.example
+store:
+  path: /data/rangefinder-store.db
+  keyEnv: RANGEFINDER_STORE_KEY
+```
+
+1. Make a key, once: `rangefinder store new-key`. It prints 32 random bytes in base64.
+2. Put it in the environment variable `store.keyEnv` names, as you would any other secret. **Keep a copy somewhere safe**, such as your password manager.
+3. Make sure the directory of `store.path` exists and Rangefinder can write to it. The file is made on first start, readable by its owner alone (mode `0600`), and set to that again every time the server opens it. Deleted values are overwritten in the file (`secure_delete`), not merely unlinked.
+4. Restart. `rangefinder check` then has a "Settings and store" section.
+
+### `admins`
+
+Who may change settings and secrets, by the email address they sign in with. Up to 200 addresses. Letter case is ignored (`Ada@Example.com` is `ada@example.com`); nothing else is: the comparison is exact, with no trimming and no Unicode folding, so an address that merely looks like an admin's is somebody else's.
+
+- Empty or left out: nobody can change anything from the app, whatever else is configured.
+- With `identity.kind: local` the one local person is always an admin: the machine is theirs.
+- The addresses are those your identity proxy vouches for ([sign-in.md](sign-in.md)). An admin list is only as good as the sign-in in front of it.
+- **The address must be verified.** Behind a proxy, a listed person is an admin only when the proxy's assertion says `email_verified: true`. A token that says `false` is not signed in at all; one that does not say signs in as before and is never an admin. This is `identity.adminsNeedVerifiedEmail`, on by default and set only in the file. An identity provider that does not send the claim needs it switched off, deliberately (`adminsNeedVerifiedEmail: false`), or nobody is an admin; do that only where the proxy lets in nobody whose address it has not checked itself.
+
+Everyone who is signed in can read the Settings page: the values in use are no secret. Only admins see the forms, the vault and the history, and the server checks again on every change.
+
+### `store`
+
+| Setting        | Meaning                                                                                                                                  |
+| :------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| `store.path`   | An absolute path to the store's file. Made when it is not there; its directory must already exist.                                       |
+| `store.keyEnv` | The **name** of the environment variable holding the master key. A key pasted here in place of the name is refused without being echoed. |
+
+The store is one SQLite file (Node's built-in `node:sqlite`; there is no database to run). It holds the overridden settings, the vault and the history. It uses SQLite's ordinary rollback journal, not WAL: writes are a handful a day, and one file is simpler to back up and to keep private than three.
+
+`store` cannot be set together with `demo: true`. Demo mode answers to anyone on the network as the one local person, and that person is an admin; so in demo there is no store, the Settings page shows the file's values, and nothing can be changed.
+
+## The vault
+
+Each secret is sealed with AES-256-GCM under the master key, with a fresh random nonce every time it is set. The secret's name is bound into the sealing, so a row copied under another name does not open. A row that has been changed, or a store opened with another key, fails whole: no part of a value is ever returned.
+
+- A name is upper-case letters, digits and underscores, starting with a letter, at most 100 characters: `MODEL_API_KEY`. **A name is not private.** It is listed to every admin, kept in the history for good, and printed by `rangefinder check`, so never put a secret in it. The narrow shape is partly so that a value pasted into the wrong box is refused. (The names of environment variables in the config file are not affected: those may be any case.)
+- A value is text of 1 to 8192 bytes. At most 200 secrets.
+- Only the value is sealed. Names, who set them and when are stored in the clear, as are the settings and the history.
+
+## The history
+
+Every change to a setting or a secret is a row: when, who (name and email), what, and for a setting the value before and after. It cannot be rewritten: the database itself refuses to change a row, or to delete any of the newest 5,000. Those 5,000 are what is kept: when a change is recorded, rows older than that are removed in the same step, so the file does not grow without end. Admins see the newest 100 on the Settings page under **Changes**. Two changes sent at the same moment are both recorded, each with the value it really replaced.
+
+## Backup and restore
+
+**The file and the key restore it. Losing the key loses the secrets.**
+
+- Back up `store.path` as you would any small file; copy it while Rangefinder is stopped, or with `sqlite3 <path> ".backup <copy>"` while it runs.
+- Keep the key somewhere else. A backup of the file without the key restores the settings and the history but none of the secrets: there is no way to recover them, by design.
+- To restore: put the file back at `store.path`, set the same key, start.
+- To see the settings in use as text, to keep or to move into the config file: `rangefinder settings export` prints them as YAML under the same keys the file uses. It needs no key and prints no secret.
+
+## When the store cannot be used
+
+**At start-up, Rangefinder refuses to start** if a store is configured and cannot be used, and says why in one line:
+
+| What it says                                             | What happened                                                                                                                                            | What to do                                                                                              |
+| :------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------ |
+| the variable is not set / does not hold a key            | The key is missing, or is not 32 bytes of base64.                                                                                                        | Set the key the store was made with. The value is never echoed.                                         |
+| the key is not the one this store was made with          | A different key from the one in use when the store was made.                                                                                             | Set the right key. If it is lost: move the file aside, start with a new key, and set the secrets again. |
+| not a database, or is damaged                            | The file is corrupt, cut short, or is some other kind of file.                                                                                           | Restore a backup, or move it aside to start empty.                                                      |
+| a database that Rangefinder did not make                 | `store.path` points at another program's SQLite file. Not written to.                                                                                    | Point `store.path` at a file of its own.                                                                |
+| written by a newer version of Rangefinder                | The store's schema is later than this version knows. Not changed.                                                                                        | Run the newer version, or restore a backup made by this one.                                            |
+| cannot be made                                           | The directory does not exist or cannot be written.                                                                                                       | Create it, or fix its owner.                                                                            |
+| cannot be written to                                     | The file opens but a write is refused: a read-only volume, or a file or directory the app's user cannot write. Found at start-up, not at the first Save. | Mount the volume read-write, or fix the owner.                                                          |
+| permission was refused                                   | The file or its directory cannot be opened by the user Rangefinder runs as.                                                                              | Fix the owner and mode.                                                                                 |
+| is a symbolic link                                       | `store.path` is a link, dangling or not. The store is only opened at a path that is the file itself.                                                     | Give the real path.                                                                                     |
+| is missing tables / a schema version that makes no sense | A Rangefinder store that has been altered or half-restored. Not changed.                                                                                 | Restore a backup, or move it aside to start empty.                                                      |
+
+It refuses, and does not fall back to the file's values, on purpose. Starting without the store would quietly drop every change an admin had made and every secret a feature depends on, while looking healthy; an operator who configured a store is better served by a clear stop. Nothing in the file is changed by a refusal.
+
+The command-line tools that read the tracker (`slices`, `board`, `audit` and the rest) read the store too, read-only and without the key, so they use the same values the server does. They stop for the same reasons, except that a store not yet made is simply no store. `rangefinder check` never stops for the store: it reports it and checks everything else.
+
+**While running**, if the store stops answering (the disk goes away, say), the server keeps serving with the config file's values, says so once in its log and on the Settings page, and refuses changes with a 503 until the store answers again. After a failed read the store is left alone for five seconds before it is asked again.
+
+**A store locked by another program** (a backup tool holding the file, say) is different: the file is whole, so the values last read stay in use. A read waits at most a quarter of a second for the lock, once every five seconds and not on every request; a change waits up to three seconds and then answers 503. The file's values are always safe to serve: they are what the deployment was configured with, and every tier 2 setting only changes what is shown.
+
+**One stored value that no longer fits** never stops anything: it is left out, the file's value is used, and it is listed on the Settings page and by `rangefinder check` until an admin saves the setting again or removes it with the button beside it. That button also clears a value kept for something that is no longer a setting at all, after an upgrade; clearing is recorded in the history like any change.
+
+## The API
+
+For the record; the Settings page is the only client.
+
+| Route                                            | Who              | What                                                                                                     |
+| :----------------------------------------------- | :--------------- | :------------------------------------------------------------------------------------------------------- |
+| `GET /api/settings`                              | anyone signed in | Each setting: value in use, the file's value, where it came from, who and when, and a hint for its form. |
+| `PUT /api/settings/:key` with `{"value": ...}`   | admins           | Override a setting. `DELETE` returns it to the file's value.                                             |
+| `GET /api/secrets`                               | admins           | Names, who and when. Never a value.                                                                      |
+| `PUT /api/secrets/:name` with `{"value": "..."}` | admins           | Set or replace. `DELETE` removes.                                                                        |
+| `GET /api/audit`                                 | admins           | The history, newest first; `?limit=` up to 500.                                                          |
+
+A person who is not an admin gets 403. With no store, a change gets 409 `no_store`. A change must be sent as `application/json`, a `DELETE` included, which a form on another site cannot do: the same protection every other writing route has. A key that is not in the registry is 404, whatever the body says; the one exception is `DELETE` for a name that still has a stored row, which clears it. A refusal never repeats a field name or a value that was sent.
+
+## Not yet proved
+
+- The store has only been run by its tests, on Node 22 on Linux. The image runs Node 26; `node:sqlite` is part of Node itself in both. On Node versions that still call it experimental, Node prints one warning line the first time a store is opened. Rangefinder does not hide it, and a deployment with no store never loads the module.
+- The Coolify volume and the image's `/data` directory ([deploy-coolify.md](deploy-coolify.md)) have not been run on a real Coolify.

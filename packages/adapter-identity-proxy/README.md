@@ -18,6 +18,7 @@ identity:
   algorithms: [ES256, RS256]
   claims: { id: sub, email: email, name: name }
   allowedEmailDomains: [example.com] # no default: unset means any email the proxy signs
+  adminsNeedVerifiedEmail: true # the default: changing settings from the app needs email_verified: true
   clockToleranceSeconds: 30 # at most 300
   jwksCacheSeconds: 600
   timeoutMs: 5000

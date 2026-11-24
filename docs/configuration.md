@@ -2,10 +2,11 @@
 
 One file, named by `--config` or the `RANGEFINDER_CONFIG` environment variable. It is YAML (`.yaml` or `.yml`), which allows comments, or JSON (`.json`); the extension decides. It lives outside this repository, with your other settings.
 
-Three rules hold everywhere:
+Four rules hold everywhere:
 
 - **Unknown settings are refused.** A typo never becomes a silent default. Start-up fails and names the setting.
 - **Secrets never go in the file.** Where a secret is needed, the file gives the **name** of an environment variable that holds it. A value that does not look like a variable name is refused without being echoed, so a secret pasted in by mistake is not printed.
+- **The file is the guard.** A few settings can also be changed while Rangefinder runs, by admins, from its Settings page ([settings.md](settings.md)); the file still gives their defaults. Everything that decides who people are, what Rangefinder connects to or whether it may write can only be set here.
 - **Nothing is guessed.** A tracker status with no mapping is hidden and reported, not put in a likely stage.
 
 Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine).
@@ -29,6 +30,8 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                                                                        |
 | `notifier`      | no       | Where the morning summary is posted. Default: none.                                                                                                    |
 | `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.                                                                              |
+| `admins`        | no       | Who may change settings and secrets from the app, by email address. Default: nobody. See below.                                                        |
+| `store`         | no       | Where what is changed from the app is kept: `path` and `keyEnv`. Default: no store, and nothing can be changed from the app. See below.                |
 
 ## `modules`
 
@@ -155,6 +158,28 @@ board:
   upstreamLimit: 4
 ```
 
+The three settings in that table, with `tracker.defects.urgentPriorities` and `tracker.stageLabels` ([jira.md](jira.md)), are the ones an admin can also change from the Settings page when a `store` is configured. The file's value is then the default, and "Return to the config file's value" on the page goes back to it. `rangefinder settings export` prints the values in use, as YAML under these same keys.
+
+## `admins` and `store`
+
+Both can only be set in this file: the app cannot add to its own admins or move its own store. [settings.md](settings.md) has the whole of it; in short:
+
+```yaml
+admins:
+  - ada@your-domain.example
+store:
+  path: /data/rangefinder-store.db
+  keyEnv: RANGEFINDER_STORE_KEY
+```
+
+| Setting                            | Meaning                                                                                                                                                                                                                                                                          |
+| :--------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `admins`                           | Up to 200 email addresses. A signed-in person whose address is listed (letter case ignored, otherwise exact) may change settings and secrets from the app. Empty or left out, nobody may. With `identity.kind: local` the one local person always may.                           |
+| `identity.adminsNeedVerifiedEmail` | With `identity.kind: trusted-proxy` only. `true` (the default): a listed person is an admin only when the proxy's assertion says `email_verified: true`. Set `false`, deliberately, for an identity provider that does not send that claim. It does not affect who is signed in. |
+| `store`                            | Left out, there is no store and Rangefinder behaves as it does without one. Cannot be set with `demo: true`.                                                                                                                                                                     |
+| `store.path`                       | An absolute path to the store's file, a small SQLite database. Made on first start, for its owner alone; its directory must already exist.                                                                                                                                       |
+| `store.keyEnv`                     | The **name** of the environment variable holding the master key: 32 bytes in base64, as `rangefinder store new-key` prints. With `store` set, the server refuses to start when the key is missing, the wrong length, or not the store's own; it never echoes it.                 |
+
 ## `audit`
 
 The thresholds [`rangefinder audit`](audit.md) uses. Every setting is optional, a whole number of days from 1 to 3650, and any other setting is refused.
@@ -172,13 +197,13 @@ audit:
 
 ## Environment variables
 
-| Variable                   | Meaning                                                                                                         |
-| :------------------------- | :-------------------------------------------------------------------------------------------------------------- |
-| `RANGEFINDER_CONFIG`       | Path of the config file.                                                                                        |
-| `RANGEFINDER_CONFIG_YAML`  | The config itself, as YAML text, in place of a file. Wins over `RANGEFINDER_CONFIG`; `--config` wins over both. |
-| `RANGEFINDER_STATIC_DIR`   | Where the built web app is. Set in the image.                                                                   |
-| `RANGEFINDER_VERSION`      | Set at build time. Shown by `/healthz` and `--version`.                                                         |
-| whatever your config names | The secrets: tracker credentials, source control token, webhook address, anything the agent needs.              |
+| Variable                   | Meaning                                                                                                                                  |
+| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| `RANGEFINDER_CONFIG`       | Path of the config file.                                                                                                                 |
+| `RANGEFINDER_CONFIG_YAML`  | The config itself, as YAML text, in place of a file. Wins over `RANGEFINDER_CONFIG`; `--config` wins over both.                          |
+| `RANGEFINDER_STATIC_DIR`   | Where the built web app is. Set in the image.                                                                                            |
+| `RANGEFINDER_VERSION`      | Set at build time. Shown by `/healthz` and `--version`.                                                                                  |
+| whatever your config names | The secrets: tracker credentials, source control token, webhook address, anything the agent needs, and the store's key (`store.keyEnv`). |
 
 ## A whole file
 

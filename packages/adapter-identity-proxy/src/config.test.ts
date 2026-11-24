@@ -18,6 +18,7 @@ describe('TrustedProxyIdentityConfigSchema', () => {
       ...minimal,
       algorithms: ['ES256', 'RS256'],
       claims: { id: 'sub', email: 'email', name: 'name' },
+      adminsNeedVerifiedEmail: true,
       clockToleranceSeconds: 30,
       jwksCacheSeconds: 600,
       timeoutMs: 5000,
