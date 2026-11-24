@@ -132,6 +132,8 @@ importers:
         specifier: workspace:*
         version: link:../adapter-memory
 
+  packages/checkouts: {}
+
   packages/cli:
     dependencies:
       '@rangefinder-dev/board-summary':
