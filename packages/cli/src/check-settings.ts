@@ -204,13 +204,18 @@ function describeMoves(config: RangefinderConfig, connected: number | null | 'un
         : `  ${connected === 1 ? '1 person has' : `${connected} people have`} connected an account.`,
     );
   }
-  lines.push(`  At most ${moves.perMinute} moves a minute for one person (tracker.moves.perMinute).`);
+  lines.push(
+    `  At most ${moves.perMinute} moves and checks of a connection a minute for one person (tracker.moves.perMinute); looking up the priorities a defect may be given is counted apart, at most ${moves.perMinute * 5} a minute.`,
+  );
   if (config.tracker.kind === 'jira') {
     if (config.tracker.platformStories) {
       lines.push(
         '  Stories shown together as one slice (tracker.platformStories) are not moved from the boards: their sub-tasks and the defects are.',
       );
     }
+    lines.push(
+      "  tracker.stageLabels is the config file's alone while moves are on: a move writes those labels to Jira, so the Settings page cannot change them, and a value kept for them in the store is not used.",
+    );
     lines.push(
       "  Not checked here: whether the workflow has a transition between the statuses of two stages, and whether a person's account may make it. Jira is asked, as that person, when they try: nothing is known until a person tries a move. docs/jira-setup.md lists what the boards need.",
     );

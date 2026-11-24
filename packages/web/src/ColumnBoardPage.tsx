@@ -196,7 +196,7 @@ function defectsText(column: BoardColumn, listed: number, work: string): string 
 
 function Card({ card, inLane = false }: { card: BoardCard; inLane?: boolean }) {
   const blocked = blockedText(card.blockers, card.blockerCount, card.key);
-  const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice' });
+  const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice', movable: card.movable });
   return (
     <li className="board-card" {...move.item}>
       <div className="board-card-top">

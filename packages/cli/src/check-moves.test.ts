@@ -85,8 +85,12 @@ test('with moves on it says what they need, how many people are connected, and w
   expect(said).toMatch(/Each person connects their own Jira account on the Settings page/);
   expect(said).toMatch(/must have the email address the person signed in with/);
   expect(said).toMatch(/2 people have connected an account/);
-  expect(said).toMatch(/At most 30 moves a minute for one person \(tracker\.moves\.perMinute\)/);
+  expect(said).toMatch(
+    /At most 30 moves and checks of a connection a minute for one person \(tracker\.moves\.perMinute\)/,
+  );
   expect(said).toMatch(/Not checked here: whether the workflow has a transition/);
+  expect(said).toMatch(/tracker\.stageLabels is the config file's alone while moves are on/);
+  expect(said).toMatch(/priorities.*150 a minute/);
   expect(said).toMatch(/until a person tries a move/);
   expect(all).not.toContain(TOKEN);
   expect(all).not.toContain(SHARED);

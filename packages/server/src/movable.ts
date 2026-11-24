@@ -10,12 +10,10 @@ import type { Slice } from '@rangefinder-dev/core';
  * slice (`tracker.platformStories`). Which story such a card stands for can change, so no story
  * is moved from the boards there; the moves adapter refuses the same.
  */
-export interface Movable {
-  movable: boolean;
-  movableWhy: string | null;
-}
+export type Movable = { movable?: false; movableWhy?: string };
 
-const YES: Movable = { movable: true, movableWhy: null };
+/** Said only when it is not: a card with nothing said is movable, which is what the contract's default reads it as. */
+const YES: Movable = {};
 const GROUPED: Movable = {
   movable: false,
   movableWhy: 'Stories shown together as one slice are not moved from here: move the story in Jira.',

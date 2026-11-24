@@ -1438,16 +1438,12 @@ describe('after the security review', () => {
     const plain = harness();
     const board = (await plain.as(ADA).get('/api/board/columns')).body;
     expect(board.cards.length).toBeGreaterThan(3);
-    expect(board.cards.every((card: Body) => card.movable === true && card.movableWhy === null)).toBe(true);
-    expect(board.cards.flatMap((card: Body) => card.tasks).every((task: Body) => task.movable === true)).toBe(
-      true,
-    );
-    expect(
-      (await plain.as(ADA).get('/api/upstream')).body.cards.every((card: Body) => card.movable === true),
-    ).toBe(true);
-    expect(
-      (await plain.as(ADA).get('/api/release')).body.slices.every((slice: Body) => slice.movable === true),
-    ).toBe(true);
+    // Said only when a card is not movable: one that says nothing is one the server would move.
+    const says = (card: Body) => 'movable' in card || 'movableWhy' in card;
+    expect(board.cards.some(says)).toBe(false);
+    expect(board.cards.flatMap((card: Body) => card.tasks).some(says)).toBe(false);
+    expect((await plain.as(ADA).get('/api/upstream')).body.cards.some(says)).toBe(false);
+    expect((await plain.as(ADA).get('/api/release')).body.slices.some(says)).toBe(false);
 
     const grouped = harness({
       tracker: jira({ enabled: true }, { platformStories: { platforms: { ios: { prefixes: ['[iOS]'] } } } }),
@@ -1468,7 +1464,7 @@ describe('after the security review', () => {
       (card: Body) => card.tasks,
     );
     expect(tasks.length).toBeGreaterThan(0);
-    expect(tasks.every((task: Body) => task.movable === true)).toBe(true);
+    expect(tasks.some((task: Body) => 'movable' in task)).toBe(false);
     // What the flag says is what the server does.
     const refused = await grouped.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
     expect(refused.body.error).toBe('not_movable');

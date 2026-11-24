@@ -20,6 +20,8 @@ Every setting is in exactly one of three tiers. The split is the design: it is w
 
 Two of the five only apply to a Jira tracker, and `tracker.defects.urgentPriorities` only where the file sets `tracker.defects`: whether defects are read at all is the file's to say. A setting that does not apply says why and cannot be set.
 
+**`tracker.stageLabels` is tier 1 while moves are on.** Where the file sets `tracker.moves.enabled: true` ([moves.md](moves.md)), those labels are what a person's move writes to Jira. An admin's session must not be able to choose what other people's moves write, so the setting is then the file's alone: the page shows it as set in the config file while moves are on, with the file's labels; a change is refused; and a value already in the store is not used, for reading or for moving, and is listed as a stored value that does not apply until it is removed. Switch moves off and it is a tier 2 setting again.
+
 Adding a setting to tier 2 is one entry in `packages/compose/src/settings.ts` and a test.
 
 **Tier 3: write-only.** A secret can be set, replaced and deleted. Its value is never sent back: not by any API route, not in a log line or an error, not by `rangefinder check` or `rangefinder settings export`, and not in the history, which records that a secret was set, by whom and when, and has no column a value could go in. The page says so plainly, because it means a lost value cannot be recovered here: set it again.
@@ -81,9 +83,10 @@ Each secret is sealed with AES-256-GCM under the master key, with a fresh random
 
 Where the config file switches moves on (`tracker.moves`, [moves.md](moves.md)), every signed-in person, admin or not, has a section of the Settings page called **Your Jira connection**, where they paste an API token of their own. It is kept in the store, and it is not a secret of the vault:
 
-- It is in a table of its own (store schema version 4), one row per person, found by a hash of the person's identity id. The id itself and the purpose (`person-tracker`) are bound into the sealing: a row moved under another person, relabelled, or copied among the vault's secrets does not open, and a vault secret copied into a person's row does not either.
+- It is in a table of its own (store schema version 4: the store moves to it on the first start after upgrading, an older Rangefinder then refuses the file, and rolling back means restoring a backup made before), one row per person, found by a hash of the person's identity id. The id itself and the purpose (`person-tracker`) are bound into the sealing: a row moved under another person, relabelled, or copied among the vault's secrets does not open, and a vault secret copied into a person's row does not either.
 - **Nothing an admin can do reaches it.** `GET /api/secrets` does not list it, no setting can name it (`person-tracker` is not a purpose a secret can be saved or asked for with, so the purpose check that guards a model's key and a git token refuses it), and no route reads, tests, uses or removes another person's row. An admin sees one thing: how many people are connected.
 - A person can write, test and delete their own, and only their own: the row is found from who is signed in, and nothing in a request can name anyone else.
+- It is unsealed only inside that person's own request: when a page of theirs asks for their connection (to show the Jira display name kept with it), and when they test it, move, reorder, or look up or set a priority. Never on a schedule, and never for anyone else.
 - The history records that a person connected, connected again or disconnected, with who and when. It has nowhere a value could go, and it does not hold the person's identity id.
 - It is backed up and restored with the store, and lost with the key, like the vault's secrets: after a lost key each person connects again.
 

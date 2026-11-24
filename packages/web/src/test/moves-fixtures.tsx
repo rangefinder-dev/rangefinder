@@ -1,5 +1,6 @@
 import type { ConnectionResponse } from '@rangefinder-dev/core/model';
-import { render } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { vi } from 'vitest';
@@ -74,3 +75,29 @@ export const renderWithMoves = (page: ReactNode, enabled = true) =>
       <MemoryRouter>{page}</MemoryRouter>
     </MovesEnabledContext.Provider>,
   );
+
+const ANY_MOVE = /^Move [A-Z]+-\d+$/;
+/** The small "Move" button on a card: what opens the list of columns it can go to. */
+export const moveButton = (key: string) => screen.findByRole('button', { name: `Move ${key}` });
+/** The first of them, or null when no card has one. */
+export const anyMoveButton = () => screen.queryAllByRole('button', { name: ANY_MOVE })[0] ?? null;
+export const allMoveButtons = () => screen.queryAllByRole('button', { name: ANY_MOVE });
+/** Opens a card's menu and gives the list. */
+export async function openMove(key: string): Promise<HTMLElement> {
+  await userEvent.click(await moveButton(key));
+  return screen.getByRole('menu', { name: `Move ${key} to` });
+}
+/** The columns a card's menu offers, read by opening it and closing it again. */
+export async function moveTargetsOf(key: string): Promise<(string | null)[]> {
+  const menu = await openMove(key);
+  const names = within(menu)
+    .getAllByRole('menuitem')
+    .map((item) => item.textContent);
+  await userEvent.keyboard('{Escape}');
+  return names;
+}
+/** Opens a card's menu and chooses a column, as a click would. */
+export async function chooseMove(key: string, column: string): Promise<void> {
+  const menu = await openMove(key);
+  await userEvent.click(within(menu).getByRole('menuitem', { name: column }));
+}

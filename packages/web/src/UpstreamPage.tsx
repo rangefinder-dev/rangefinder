@@ -250,11 +250,13 @@ function Chip({ card, sayStage, rank }: { card: UpstreamCard; sayStage: boolean;
     if (title) setCut(title.scrollHeight > title.clientHeight);
   };
   const mover = useMover();
-  const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice' });
+  const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice', movable: card.movable });
   // A ranked slice dragged onto another of the same column is put just before it.
   const takes = (): string | null => {
     const dragged = mover?.dragging.current;
     if (!mover || rank === null || !dragged || dragged.key === card.key) return null;
+    // One request at a time for a card: while one is on its way, it is not dropped anywhere.
+    if (mover.busy(dragged.key)) return null;
     return columnOf(dragged.stage) === columnOf(card.stage) ? dragged.key : null;
   };
   const reorder =
@@ -262,7 +264,9 @@ function Chip({ card, sayStage, rank }: { card: UpstreamCard; sayStage: boolean;
       ? {
           draggable: true as const,
           onDragStart: (event: DragEvent) => {
-            mover.dragging.current = { key: card.key, stage: card.stage, kind: 'slice' };
+            mover.dragging.current = mover.busy(card.key)
+              ? null
+              : { key: card.key, stage: card.stage, kind: 'slice', movable: card.movable };
             event.dataTransfer?.setData('text/plain', card.key);
           },
           onDragEnd: () => {
@@ -353,7 +357,10 @@ function Cell({
   const zone = useDropZones();
   // Only slices with a rank that are not yet out have a place in the order to change.
   const ranked =
-    topRanked === undefined ? [] : cards.filter((card) => card.rank !== null && !isReleased(card.stage));
+    topRanked === undefined
+      ? []
+      : // A slice the server would not move is not one it would reorder either.
+        cards.filter((card) => card.rank !== null && !isReleased(card.stage) && card.movable !== false);
   const places = (card: UpstreamCard): RankPlaces | null => {
     const at = ranked.indexOf(card);
     if (at === -1) return null;
@@ -522,6 +529,7 @@ function Board({ board }: { board: UpstreamResponse }) {
     let best: UpstreamCard | null = null;
     for (const card of onPage) {
       if (columnOf(card.stage) !== column || card.rank === null || isReleased(card.stage)) continue;
+      if (card.movable === false) continue;
       if (best === null || compareRank(card.rank, best.rank) < 0) best = card;
     }
     return best?.key ?? null;

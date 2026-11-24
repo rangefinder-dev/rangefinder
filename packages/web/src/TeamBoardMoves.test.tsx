@@ -6,7 +6,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { boardColumns, card, defect } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
-import { connected, renderWithMoves, routedFetch, unconnected } from './test/moves-fixtures';
+import {
+  allMoveButtons,
+  anyMoveButton,
+  chooseMove,
+  connected,
+  moveButton,
+  moveTargetsOf,
+  openMove,
+  renderWithMoves,
+  routedFetch,
+  unconnected,
+} from './test/moves-fixtures';
 
 const VIEW_KEY = 'rangefinder.board-view';
 const column = (name: string) => screen.getByRole('region', { name });
@@ -31,7 +42,6 @@ async function board(
   await screen.findByRole('heading', { level: 2, name: 'In build' });
   return routes;
 }
-const moveControl = (key: string) => screen.findByRole('combobox', { name: `Move ${key} to` });
 
 describe('with moves off', () => {
   it('nothing on the Team board hints at moving, and the connection is never asked for', async () => {
@@ -44,7 +54,7 @@ describe('with moves off', () => {
     );
     await screen.findByRole('heading', { level: 2, name: 'In build' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(anyMoveButton()).not.toBeInTheDocument();
     expect(screen.queryByText(/Connect your Jira account/)).not.toBeInTheDocument();
     expect(document.querySelector('[draggable="true"]')).toBeNull();
     expect(screen.queryByText(/Move/)).not.toBeInTheDocument();
@@ -56,7 +66,7 @@ describe('with moves off', () => {
     renderWithMoves(<ColumnBoardPage />, false);
     await screen.findByRole('heading', { level: 2, name: 'In build' });
     expect(routes.asked).toEqual(['/api/board/columns']);
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(anyMoveButton()).not.toBeInTheDocument();
   });
 });
 
@@ -65,7 +75,7 @@ describe('with moves on and no connection', () => {
     await board(unconnected());
     const link = await screen.findByRole('link', { name: 'Connect your Jira account' });
     expect(link).toHaveAttribute('href', '/settings#connection');
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(anyMoveButton()).not.toBeInTheDocument();
     expect(document.querySelector('[draggable="true"]')).toBeNull();
     expect(screen.getAllByText(/Connect your Jira account/)).toHaveLength(1);
   });
@@ -74,21 +84,25 @@ describe('with moves on and no connection', () => {
     await board(unconnected({ needsReconnect: true }));
     expect(await screen.findByText(/Jira no longer accepts your connection/)).toBeVisible();
     expect(screen.getByRole('link', { name: 'Connect your Jira account' })).toBeVisible();
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(anyMoveButton()).not.toBeInTheDocument();
   });
 });
 
 describe('moving a card from the keyboard', () => {
   it('every card has a "Move to" control listing the other columns of the board', async () => {
     await board();
-    const control = await moveControl('CLAIM-1');
-    expect(
-      within(control)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Move to...', 'Backlog', 'Ready', 'In review', 'Handover', 'In testing', 'Ready for release']);
-    // One for every slice card on the page.
-    expect(screen.getAllByRole('combobox', { name: /^Move .* to$/ })).toHaveLength(6);
+    expect(await moveTargetsOf('CLAIM-1')).toEqual([
+      'Backlog',
+      'Ready',
+      'In review',
+      'Handover',
+      'In testing',
+      'Ready for release',
+    ]);
+    // One for every slice card on the page, and no list is open until one is asked for.
+    expect(allMoveButtons()).toHaveLength(6);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
   it('choosing a column asks the server for that one issue, as JSON, and the board is read again', async () => {
@@ -99,7 +113,7 @@ describe('moving a card from the keyboard', () => {
       '/api/issues/QUOTE-2/move',
       () => new Promise<Response>((resolve) => (release = resolve)),
     );
-    await userEvent.selectOptions(await moveControl('QUOTE-2'), 'In review');
+    await chooseMove('QUOTE-2', 'In review');
     expect(routes.sent).toEqual([
       {
         method: 'POST',
@@ -127,8 +141,7 @@ describe('moving a card from the keyboard', () => {
       '/api/issues/QUOTE-2/move',
       refused(409, 'no_such_move', { url: 'https://example.atlassian.net/browse/QUOTE-2', cause: null }),
     );
-    const control = await moveControl('QUOTE-2');
-    await userEvent.selectOptions(control, 'In review');
+    await chooseMove('QUOTE-2', 'In review');
     const ready = column('Ready');
     const alert = await within(ready).findByRole('alert');
     expect(alert).toHaveTextContent(MOVE_PHRASES.no_such_move);
@@ -137,14 +150,13 @@ describe('moving a card from the keyboard', () => {
     ).toHaveAttribute('href', 'https://example.atlassian.net/browse/QUOTE-2');
     expect(within(ready).getByRole('link', { name: 'QUOTE-2' })).toBeVisible();
     expect(within(column('In review')).queryByRole('link', { name: 'QUOTE-2' })).not.toBeInTheDocument();
-    expect(await moveControl('QUOTE-2')).toHaveFocus();
-    expect(await moveControl('QUOTE-2')).toHaveValue('');
+    expect(await moveButton('QUOTE-2')).toHaveFocus();
     // Nothing was read again: nothing changed.
     expect(routes.asked.filter((path) => path === '/api/board/columns')).toHaveLength(1);
     // The phrase can be put away.
     await userEvent.click(within(ready).getByRole('button', { name: 'Dismiss' }));
     expect(within(ready).queryByRole('alert')).not.toBeInTheDocument();
-    expect(await moveControl('QUOTE-2')).toHaveFocus();
+    expect(await moveButton('QUOTE-2')).toHaveFocus();
   });
 
   it('a server that cannot be reached is said in words, and nothing is left looking moved', async () => {
@@ -152,7 +164,7 @@ describe('moving a card from the keyboard', () => {
     routes.on('POST', '/api/issues/QUOTE-2/move', () => {
       throw new TypeError('network');
     });
-    await userEvent.selectOptions(await moveControl('QUOTE-2'), 'In review');
+    await chooseMove('QUOTE-2', 'In review');
     expect(await within(column('Ready')).findByRole('alert')).toHaveTextContent(
       'Rangefinder could not be reached, so it is not known whether the move was made. Refresh to see what Jira now says.',
     );
@@ -171,7 +183,7 @@ describe('moving a card from the keyboard', () => {
       }),
       now('QUOTE-2', 'in-review'),
     );
-    await userEvent.selectOptions(await moveControl('QUOTE-2'), 'In review');
+    await chooseMove('QUOTE-2', 'In review');
     const chooser = await screen.findByRole('group', {
       name: 'Jira offers more than one way to move QUOTE-2 to In review',
     });
@@ -196,11 +208,11 @@ describe('moving a card from the keyboard', () => {
         ],
       }),
     );
-    await userEvent.selectOptions(await moveControl('QUOTE-2'), 'In review');
+    await chooseMove('QUOTE-2', 'In review');
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('group', { name: /more than one way/ })).not.toBeInTheDocument();
     expect(routes.sent).toHaveLength(1);
-    expect(await moveControl('QUOTE-2')).toHaveFocus();
+    expect(await moveButton('QUOTE-2')).toHaveFocus();
   });
 });
 
@@ -209,7 +221,7 @@ describe('a column limit', () => {
     // Limits here count slices, so a slice moved into a column is one more against its limit.
     const routes = await board(connected(), { ...boardColumns(), countBy: 'slice' });
     routes.on('POST', '/api/issues/QUOTE-2/move', now('QUOTE-2', 'in-build'));
-    await userEvent.selectOptions(await moveControl('QUOTE-2'), 'In build');
+    await chooseMove('QUOTE-2', 'In build');
     expect(await screen.findByText('This takes In build to 6 of 4.')).toBeVisible();
     expect(routes.sent).toEqual([]);
     const go = screen.getByRole('button', { name: 'Move anyway' });
@@ -220,17 +232,17 @@ describe('a column limit', () => {
 
   it('and may think better of it', async () => {
     const routes = await board(connected(), { ...boardColumns(), countBy: 'slice' });
-    await userEvent.selectOptions(await moveControl('QUOTE-2'), 'In build');
+    await chooseMove('QUOTE-2', 'In build');
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(screen.queryByText(/This takes/)).not.toBeInTheDocument();
     expect(routes.sent).toEqual([]);
-    expect(await moveControl('QUOTE-2')).toHaveFocus();
+    expect(await moveButton('QUOTE-2')).toHaveFocus();
   });
 
   it('says nothing of a column under its limit, or of a card the limit does not count', async () => {
     const routes = await board(connected(), { ...boardColumns(), countBy: 'slice' });
     routes.on('POST', '/api/issues/QUOTE-2/move', now('QUOTE-2', 'in-review'));
-    await userEvent.selectOptions(await moveControl('QUOTE-2'), 'In review');
+    await chooseMove('QUOTE-2', 'In review');
     expect(screen.queryByText(/This takes/)).not.toBeInTheDocument();
     expect(routes.sent).toHaveLength(1);
   });
@@ -240,7 +252,7 @@ describe('dragging a card', () => {
   it('a card dropped on another column asks for the same move as the control', async () => {
     const routes = await board();
     routes.on('POST', '/api/issues/QUOTE-2/move', now('QUOTE-2', 'in-review'));
-    await moveControl('QUOTE-2');
+    await moveButton('QUOTE-2');
     const item = within(column('Ready')).getByRole('listitem');
     expect(item).toHaveAttribute('draggable', 'true');
     fireEvent.dragStart(item);
@@ -261,7 +273,7 @@ describe('dragging a card', () => {
 
   it('dropped on its own column, or on nothing, it asks for nothing', async () => {
     const routes = await board();
-    await moveControl('QUOTE-2');
+    await moveButton('QUOTE-2');
     const item = within(column('Ready')).getByRole('listitem');
     fireEvent.dragStart(item);
     fireEvent.drop(column('Ready').querySelector('.board-column-body') as HTMLElement);
@@ -273,7 +285,7 @@ describe('dragging a card', () => {
 
   it('a drop into a column past its limit asks first, as the control does', async () => {
     const routes = await board(connected(), { ...boardColumns(), countBy: 'slice' });
-    await moveControl('QUOTE-2');
+    await moveButton('QUOTE-2');
     fireEvent.dragStart(within(column('Ready')).getByRole('listitem'));
     fireEvent.drop(column('In build').querySelector('.board-column-body') as HTMLElement);
     expect(await screen.findByText('This takes In build to 6 of 4.')).toBeVisible();
@@ -285,7 +297,7 @@ describe('tasks and defects', () => {
   it('a task card has the control too, and moving it names the task', async () => {
     const routes = await board(connected(), boardColumns(), { cards: 'tasks' });
     routes.on('POST', '/api/issues/CLAIM-14/move', now('CLAIM-14', 'handover'));
-    await userEvent.selectOptions(await moveControl('CLAIM-14'), 'Handover');
+    await chooseMove('CLAIM-14', 'Handover');
     expect(routes.sent[0]).toMatchObject({
       path: '/api/issues/CLAIM-14/move',
       body: { toStage: 'handover' },
@@ -294,9 +306,9 @@ describe('tasks and defects', () => {
 
   it('a task past the board is not offered a move from it', async () => {
     await board(connected(), boardColumns(), { cards: 'tasks' });
-    await moveControl('CLAIM-14');
+    await moveButton('CLAIM-14');
     // CLAIM-11 is released: the Team board shows it in its last column, and has no column to move it from.
-    expect(screen.queryByRole('combobox', { name: 'Move CLAIM-11 to' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Move CLAIM-11' })).not.toBeInTheDocument();
   });
 
   it('a defect card has the control, and a priority control listing what Jira allows', async () => {
@@ -308,18 +320,21 @@ describe('tasks and defects', () => {
       '/api/issues/CLAIM-71/priorities': { current: 'Medium', allowed: ['Highest', 'High', 'Medium', 'Low'] },
     });
     renderWithMoves(<ColumnBoardPage />);
-    expect(await moveControl('CLAIM-71')).toBeVisible();
+    expect(await moveButton('CLAIM-71')).toBeVisible();
     // The allowed priorities are asked of Jira only when the person opens the control.
     expect(routes.asked).not.toContain('/api/issues/CLAIM-71/priorities');
     await userEvent.click(screen.getByRole('button', { name: 'Change the priority of CLAIM-71' }));
-    const priority = await screen.findByRole('combobox', { name: 'Priority of CLAIM-71' });
-    expect(
-      within(priority)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Highest', 'High', 'Medium', 'Low']);
-    expect(priority).toHaveValue('Medium');
-    expect(priority).toHaveFocus();
+    const priority = await screen.findByRole('menu', { name: 'Priority of CLAIM-71' });
+    const items = within(priority).getAllByRole('menuitemradio');
+    expect(items.map((item) => item.textContent)).toEqual(['Highest', 'High', 'Medium', 'Low']);
+    // The one it has is marked, and is where the keyboard starts.
+    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual([
+      'false',
+      'false',
+      'true',
+      'false',
+    ]);
+    expect(items[2]).toHaveFocus();
     routes.on(
       'POST',
       '/api/issues/CLAIM-71/priority',
@@ -327,7 +342,7 @@ describe('tasks and defects', () => {
         now: { key: 'CLAIM-71', stage: 'ready', status: 'Ready', priority: 'Highest', rank: null },
       }),
     );
-    await userEvent.selectOptions(priority, 'Highest');
+    await userEvent.click(within(priority).getByRole('menuitemradio', { name: 'Highest' }));
     expect(routes.sent).toEqual([
       {
         method: 'POST',
@@ -350,9 +365,10 @@ describe('tasks and defects', () => {
     renderWithMoves(<ColumnBoardPage />);
     await userEvent.click(await screen.findByRole('button', { name: 'Change the priority of CLAIM-71' }));
     routes.on('POST', '/api/issues/CLAIM-71/priority', refused(403, 'not_allowed_by_jira'));
-    await userEvent.selectOptions(
-      await screen.findByRole('combobox', { name: 'Priority of CLAIM-71' }),
-      'High',
+    await userEvent.click(
+      within(await screen.findByRole('menu', { name: 'Priority of CLAIM-71' })).getByRole('menuitemradio', {
+        name: 'High',
+      }),
     );
     expect(await screen.findByRole('alert')).toHaveTextContent(MOVE_PHRASES.not_allowed_by_jira);
   });
@@ -363,7 +379,7 @@ describe('tasks and defects', () => {
       { ...boardColumns(), cards: [card('CLAIM-9', 'in-build', { tasks: [] })] },
       { cards: 'tasks' },
     );
-    expect(await moveControl('CLAIM-9')).toBeVisible();
+    expect(await moveButton('CLAIM-9')).toBeVisible();
   });
 });
 
@@ -376,8 +392,211 @@ describe('the Walk the board panel', () => {
       '/api/board': { nope: true },
     });
     renderWithMoves(<ColumnBoardPage />);
-    await moveControl('QUOTE-2');
+    await moveButton('QUOTE-2');
     await userEvent.click(screen.getByRole('button', { name: /Walk the board/ }));
     expect(screen.getByRole('button', { name: /Walk the board/ })).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('no move on a stray key press', () => {
+  it('nothing is asked for until an item of the list is chosen: letters, arrows and Escape move nothing', async () => {
+    const routes = await board();
+    const button = await moveButton('QUOTE-2');
+    button.focus();
+    // Typing on the button, as someone would who thought the keyboard was elsewhere.
+    await userEvent.keyboard('irh{ArrowDown}{ArrowUp}');
+    expect(routes.sent).toEqual([]);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    // Opened, the arrow keys move within the list and letters do nothing.
+    await userEvent.keyboard('{Enter}');
+    const menu = screen.getByRole('menu', { name: 'Move QUOTE-2 to' });
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items[0]).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(items[1]).toHaveFocus();
+    await userEvent.keyboard('{ArrowUp}{ArrowUp}');
+    expect(items.at(-1)).toHaveFocus();
+    await userEvent.keyboard('{Home}');
+    expect(items[0]).toHaveFocus();
+    await userEvent.keyboard('{End}irh');
+    expect(items.at(-1)).toHaveFocus();
+    expect(routes.sent).toEqual([]);
+    // Escape closes it and gives the keyboard back to the button.
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(routes.sent).toEqual([]);
+  });
+
+  it('Enter on an item chooses it', async () => {
+    const routes = await board();
+    routes.on('POST', '/api/issues/QUOTE-2/move', now('QUOTE-2', 'in-review'));
+    (await moveButton('QUOTE-2')).focus();
+    await userEvent.keyboard('{Enter}{ArrowDown}{ArrowDown}{Enter}');
+    expect(routes.sent).toEqual([
+      {
+        method: 'POST',
+        path: '/api/issues/QUOTE-2/move',
+        body: { toStage: 'in-review' },
+        contentType: 'application/json',
+      },
+    ]);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('a click elsewhere, or Tab, closes the list and chooses nothing', async () => {
+    const routes = await board();
+    await openMove('QUOTE-2');
+    await userEvent.click(screen.getByRole('heading', { level: 1 }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    await openMove('QUOTE-2');
+    await userEvent.tab();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(routes.sent).toEqual([]);
+  });
+});
+
+describe('what the page does with what the server says', () => {
+  it('a move that changes labels says exactly which, and waits to be told to go ahead', async () => {
+    const routes = await board();
+    routes.on(
+      'POST',
+      '/api/issues/QUOTE-2/move',
+      refused(409, 'confirm_labels', {
+        labels: { add: ['rf-committed'], remove: ['rf-proposed', 'rf-slicing'] },
+      }),
+      now('QUOTE-2', 'backlog'),
+    );
+    await chooseMove('QUOTE-2', 'Backlog');
+    expect(
+      await screen.findByText(
+        'Moving QUOTE-2 to Backlog changes its labels in Jira: adds label rf-committed, removes label rf-proposed, removes label rf-slicing.',
+      ),
+    ).toBeVisible();
+    expect(routes.sent).toHaveLength(1);
+    const go = screen.getByRole('button', { name: 'Move and change the labels' });
+    expect(go).toHaveFocus();
+    await userEvent.click(go);
+    expect(routes.sent.at(-1)?.body).toEqual({ toStage: 'backlog', confirmLabels: true });
+  });
+
+  it('and can be put away with nothing more sent', async () => {
+    const routes = await board();
+    routes.on(
+      'POST',
+      '/api/issues/QUOTE-2/move',
+      refused(409, 'confirm_labels', { labels: { add: [], remove: ['rf-committed'] } }),
+    );
+    await chooseMove('QUOTE-2', 'In review');
+    await screen.findByText(/removes label rf-committed/);
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(routes.sent).toHaveLength(1);
+    expect(await moveButton('QUOTE-2')).toHaveFocus();
+  });
+
+  it('a move that was made and could not be read back is said as made, with what was written, and the board is read again', async () => {
+    const routes = await board();
+    routes.on(
+      'POST',
+      '/api/issues/QUOTE-2/move',
+      jsonResponse(200, { now: null, written: 'The status was changed to "Code Review".' }),
+    );
+    await chooseMove('QUOTE-2', 'In review');
+    expect(
+      await screen.findByText(
+        'The move was made, but Rangefinder could not read the issue back from Jira. The status was changed to "Code Review". Refresh to see it.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() => expect(routes.asked.filter((path) => path === '/api/board/columns').length).toBe(2));
+  });
+
+  it('a refusal made before anything was written reads nothing again; one after a write does', async () => {
+    const routes = await board();
+    routes.on('POST', '/api/issues/QUOTE-2/move', refused(409, 'no_such_move', { changed: false }));
+    await chooseMove('QUOTE-2', 'In review');
+    await screen.findByRole('alert');
+    expect(routes.asked.filter((path) => path === '/api/board/columns')).toHaveLength(1);
+    routes.on(
+      'POST',
+      '/api/issues/CLAIM-3/move',
+      refused(502, 'move_partial', {
+        changed: true,
+        message: 'Only part of the move was made. The status was changed.',
+      }),
+    );
+    await chooseMove('CLAIM-3', 'Handover');
+    await waitFor(() => expect(routes.asked.filter((path) => path === '/api/board/columns').length).toBe(2));
+    expect(await screen.findByText(/Only part of the move was made/)).toBeVisible();
+  });
+
+  it('a card the server says it would not move has no control and cannot be dragged', async () => {
+    const body = boardColumns();
+    const cards = body.cards.map((held) =>
+      held.key === 'QUOTE-2'
+        ? {
+            ...held,
+            movable: false as const,
+            movableWhy: 'Stories shown together as one slice are not moved from here.',
+          }
+        : held,
+    );
+    await board(connected(), { ...body, cards });
+    await moveButton('CLAIM-1');
+    expect(screen.queryByRole('button', { name: 'Move QUOTE-2' })).not.toBeInTheDocument();
+    expect(within(column('Ready')).getByRole('listitem')).not.toHaveAttribute('draggable');
+  });
+
+  it('one request at a time for a card: a second choice or drop while it is being moved asks for nothing', async () => {
+    const routes = await board();
+    let release: (response: Response) => void = () => undefined;
+    routes.on(
+      'POST',
+      '/api/issues/QUOTE-2/move',
+      () => new Promise<Response>((resolve) => (release = resolve)),
+    );
+    await chooseMove('QUOTE-2', 'In review');
+    expect(routes.sent).toHaveLength(1);
+    // While it is in flight the button is busy and opens nothing.
+    await userEvent.click(await moveButton('QUOTE-2'));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    fireEvent.dragStart(within(column('Ready')).getByRole('listitem'));
+    fireEvent.drop(column('Handover').querySelector('.board-column-body') as HTMLElement);
+    expect(routes.sent).toHaveLength(1);
+    release(now('QUOTE-2', 'in-review'));
+    await waitFor(() => expect(routes.asked.filter((path) => path === '/api/board/columns').length).toBe(2));
+  });
+
+  it('a card never stays on "done": when the board has not been read again after a while, it says so', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      localStorage.setItem(VIEW_KEY, JSON.stringify({ cards: 'slices' }));
+      // The board answers once and then never again: the reading after the move does not arrive.
+      let reads = 0;
+      const body = boardColumns();
+      const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+        const path = String(input);
+        if (init?.method === 'POST') return now('QUOTE-2', 'in-review');
+        if (path === '/api/connection') return jsonResponse(200, connected());
+        reads += 1;
+        if (reads > 1) return new Promise<Response>(() => undefined);
+        return jsonResponse(200, body);
+      });
+      globalThis.fetch = fetchMock;
+      renderWithMoves(<ColumnBoardPage />);
+      await screen.findByRole('heading', { level: 2, name: 'In build' });
+      await chooseMove('QUOTE-2', 'In review');
+      expect(await screen.findByText(/done, reading the board again/)).toBeVisible();
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(
+        await screen.findByText(
+          'The move was made, but the board has not been read again yet: press Refresh.',
+        ),
+      ).toBeVisible();
+      expect(screen.queryByText(/done, reading the board again/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

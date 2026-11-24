@@ -1,11 +1,20 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReleasePage } from './ReleasePage';
 import { release, releaseDefect } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
-import { connected, renderWithMoves, routedFetch, unconnected } from './test/moves-fixtures';
+import {
+  anyMoveButton,
+  chooseMove,
+  connected,
+  moveButton,
+  moveTargetsOf,
+  renderWithMoves,
+  routedFetch,
+  unconnected,
+} from './test/moves-fixtures';
 import { card, rankedUpstream, upstream } from './test/upstream-fixtures';
 import { UpstreamPage } from './UpstreamPage';
 
@@ -53,7 +62,7 @@ describe('the Upstream board with moves off', () => {
     );
     await screen.findByRole('heading', { level: 2, name: 'In delivery' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(anyMoveButton()).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Move / })).not.toBeInTheDocument();
     expect(screen.queryByText(/Connect your Jira account|reorder/i)).not.toBeInTheDocument();
     expect(screen.getByText(/nothing on this page moves a ticket/)).toBeVisible();
@@ -63,22 +72,13 @@ describe('the Upstream board with moves off', () => {
 describe('the Upstream board with moves on', () => {
   it('a slice before delivery can be moved between the upstream columns, and never into delivery from here', async () => {
     const routes = await upstreamBoard();
-    const control = await screen.findByRole('combobox', { name: 'Move CLAIM-20 to' });
-    expect(
-      within(control)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Move to...', 'Proposed', 'Being sliced']);
+    expect(await moveTargetsOf('CLAIM-20')).toEqual(['Proposed', 'Being sliced']);
     // A slice in delivery has no column to go to from this board.
-    expect(screen.queryByRole('combobox', { name: 'Move CLAIM-1 to' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Move CLAIM-1' })).not.toBeInTheDocument();
     // A released slice can be closed.
-    expect(
-      within(await screen.findByRole('combobox', { name: 'Move CLAIM-2 to' }))
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Move to...', 'Closed']);
+    expect(await moveTargetsOf('CLAIM-2')).toEqual(['Closed']);
     routes.on('POST', '/api/issues/CLAIM-20/move', now('CLAIM-20'));
-    await userEvent.selectOptions(control, 'Being sliced');
+    await chooseMove('CLAIM-20', 'Being sliced');
     expect(routes.sent).toEqual([
       {
         method: 'POST',
@@ -91,7 +91,7 @@ describe('the Upstream board with moves on', () => {
 
   it('in rank order, a slice can be moved up, down and to the top among those it is listed with', async () => {
     const routes = await upstreamBoard();
-    await screen.findByRole('combobox', { name: 'Move CLAIM-20 to' });
+    await moveButton('CLAIM-20');
     // CLAIM-20 (d), CLAIM-21 (e) and CLAIM-22 (g) are CLAIM's committed slices, in that order.
     expect(screen.queryByRole('button', { name: 'Move up CLAIM-20' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Move down CLAIM-20' })).toBeVisible();
@@ -121,7 +121,7 @@ describe('the Upstream board with moves on', () => {
 
   it('a slice dropped on another of its cell is put before it', async () => {
     const routes = await upstreamBoard();
-    await screen.findByRole('combobox', { name: 'Move CLAIM-20 to' });
+    await moveButton('CLAIM-20');
     const item = (key: string) =>
       screen.getByRole('link', { name: new RegExp(`^${key} `) }).closest('li') as HTMLElement;
     routes.on('POST', '/api/issues/CLAIM-22/rank', now('CLAIM-22'));
@@ -142,7 +142,7 @@ describe('the Upstream board with moves on', () => {
 
   it('a slice dropped on another column is moved there', async () => {
     const routes = await upstreamBoard();
-    await screen.findByRole('combobox', { name: 'Move CLAIM-20 to' });
+    await moveButton('CLAIM-20');
     const item = screen.getByRole('link', { name: /^CLAIM-20 / }).closest('li') as HTMLElement;
     const target = screen
       .getByRole('list', { name: 'Proposed: No feature' })
@@ -161,7 +161,7 @@ describe('the Upstream board with moves on', () => {
 
   it('in key order the reordering controls are not shown, and one line says why', async () => {
     await upstreamBoard(twoCommitted(), connected(), { showProposed: true, order: 'key' });
-    await screen.findByRole('combobox', { name: 'Move CLAIM-20 to' });
+    await moveButton('CLAIM-20');
     expect(screen.queryByRole('button', { name: /^Move (up|down|to top) / })).not.toBeInTheDocument();
     expect(screen.getByText('Slices can be reordered in rank order only: choose Order: Rank.')).toBeVisible();
   });
@@ -172,7 +172,7 @@ describe('the Upstream board with moves on', () => {
       cards: [...upstream().cards, card('CLAIM-20', 'committed'), card('CLAIM-21', 'committed')],
     };
     await upstreamBoard(board);
-    await screen.findByRole('combobox', { name: 'Move CLAIM-20 to' });
+    await moveButton('CLAIM-20');
     expect(screen.queryByRole('button', { name: /^Move (up|down|to top) / })).not.toBeInTheDocument();
     expect(screen.getByText('Slices cannot be reordered here: the tracker gave no rank.')).toBeVisible();
   });
@@ -180,7 +180,7 @@ describe('the Upstream board with moves on', () => {
   it('a person who has not connected sees one line and no controls', async () => {
     await upstreamBoard(twoCommitted(), unconnected());
     expect(await screen.findByRole('link', { name: 'Connect your Jira account' })).toBeVisible();
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(anyMoveButton()).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Move / })).not.toBeInTheDocument();
     expect(screen.queryByText(/reordered/)).not.toBeInTheDocument();
   });
@@ -202,7 +202,7 @@ describe('the Release board', () => {
     );
     await screen.findByRole('heading', { level: 2, name: 'Ready for release' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(anyMoveButton()).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /priority/i })).not.toBeInTheDocument();
     expect(document.querySelector('[draggable="true"]')).toBeNull();
   });
@@ -210,16 +210,13 @@ describe('the Release board', () => {
   it('a slice and a defect can be moved between its columns, by the control and by a drop', async () => {
     const routes = routedFetch({ '/api/release': body, '/api/connection': connected() });
     renderWithMoves(<ReleasePage />);
-    const control = await screen.findByRole('combobox', { name: 'Move CLAIM-4 to' });
-    expect(
-      within(control)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Move to...', 'In release testing', 'Released']);
-    expect(screen.getByRole('combobox', { name: 'Move CLAIM-72 to' })).toBeVisible();
+    expect(await moveTargetsOf('CLAIM-4')).toEqual(['In release testing', 'Released']);
+    // A defect has no Released column on this board: it goes between the two before it.
+    expect(await moveTargetsOf('CLAIM-72')).toEqual(['Ready for release']);
+    expect(screen.getByRole('button', { name: 'Move CLAIM-72' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Change the priority of CLAIM-72' })).toBeVisible();
     routes.on('POST', '/api/issues/CLAIM-4/move', now('CLAIM-4'));
-    await userEvent.selectOptions(control, 'Released');
+    await chooseMove('CLAIM-4', 'Released');
     expect(routes.sent[0]).toMatchObject({ path: '/api/issues/CLAIM-4/move', body: { toStage: 'released' } });
     routes.on('POST', '/api/issues/CLAIM-8/move', now('CLAIM-8'));
     const item = (await screen.findByRole('link', { name: 'CLAIM-8' })).closest('li') as HTMLElement;

@@ -249,3 +249,45 @@ describe('in the app', () => {
     expect(routes.asked).not.toContain('/api/connection');
   });
 });
+
+describe('a setting the file keeps to itself while moves are on', () => {
+  it('says so in its own words, and not that it does not apply', async () => {
+    const { SettingsPage } = await import('./SettingsPage');
+    const why =
+      'It is set in the config file while moves are on (tracker.moves): a move writes these labels to Jira as the person who makes it, so which labels they are is not something the app can change. The config file has: committed is rf-committed.';
+    routedFetch({
+      '/api/settings': {
+        admin: true,
+        demo: false,
+        store: { configured: true, problem: null },
+        problems: [],
+        settings: [
+          {
+            key: 'tracker.stageLabels',
+            label: 'Labels that say a stage',
+            description: 'A Jira label for each upstream stage.',
+            hint: { kind: 'text-map', keys: ['committed'] },
+            value: null,
+            fileValue: null,
+            source: 'file',
+            by: null,
+            at: null,
+            applies: false,
+            whyNot: why,
+          },
+        ],
+      },
+      '/api/secrets': { secrets: [] },
+      '/api/audit': { entries: [] },
+    });
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(why)).toBeVisible();
+    expect(screen.queryByText(/Does not apply here/)).not.toBeInTheDocument();
+    const section = screen.getByRole('region', { name: 'Labels that say a stage' });
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+  });
+});

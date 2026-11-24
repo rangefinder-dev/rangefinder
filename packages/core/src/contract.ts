@@ -195,9 +195,10 @@ export type BoardBlocker = z.infer<typeof BoardBlockerSchema>;
  */
 function movable() {
   return {
-    movable: z.boolean().default(true),
-    /** Why not, in one sentence a page can show. Null when it is movable. */
-    movableWhy: z.string().max(300).nullable().default(null),
+    /** Said only when it is false: a card that says nothing is one the server would move. */
+    movable: z.literal(false).optional(),
+    /** Why not, in one sentence a page can show. Only with `movable: false`. */
+    movableWhy: z.string().max(300).optional(),
   };
 }
 

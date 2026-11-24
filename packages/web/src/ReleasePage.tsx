@@ -208,7 +208,7 @@ function Card({ slice, lane }: { slice: ReleaseSlice; lane?: string | null }) {
   const alsoIn = lane === undefined ? null : alsoInText(slice, lane);
   const released = columnOf(slice.stage) === 'released';
   const updated = released ? dayInUtc(slice.updatedAt) : null;
-  const move = useMoveCard({ key: slice.key, stage: slice.stage, kind: 'slice' });
+  const move = useMoveCard({ key: slice.key, stage: slice.stage, kind: 'slice', movable: slice.movable });
   return (
     <li className="board-card release-card" {...move.item}>
       <div className="release-card-top">

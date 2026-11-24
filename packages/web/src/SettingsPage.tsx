@@ -966,7 +966,11 @@ function SettingSection({
           )}
         </>
       ) : (
-        <p className="muted">Does not apply here. {setting.whyNot}</p>
+        // A setting the config file keeps to itself still applies: it says so in its own words.
+        <p className="muted">
+          {setting.whyNot?.startsWith('It is set in the config file') ? '' : 'Does not apply here. '}
+          {setting.whyNot}
+        </p>
       )}
     </section>
   );

@@ -110,7 +110,7 @@ function laneSummary({ card, tasks, partial }: TaskLane, showBacklog: boolean): 
 
 function TaskCard({ task }: { task: BoardTask }) {
   const blocked = blockedText(task.blockers, task.blockerCount);
-  const move = useMoveCard({ key: task.key, stage: task.stage, kind: 'task' });
+  const move = useMoveCard({ key: task.key, stage: task.stage, kind: 'task', movable: task.movable });
   return (
     <li className="board-card board-task" {...move.item}>
       <div className="board-card-top">
@@ -130,7 +130,7 @@ function TaskCard({ task }: { task: BoardTask }) {
 
 /** The one card of a slice that has no tasks yet, in the slice's own column. */
 function SliceOnlyCard({ card }: { card: BoardCard }) {
-  const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice' });
+  const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice', movable: card.movable });
   return (
     <li className="board-card board-task" {...move.item}>
       <div className="board-card-top">
@@ -200,7 +200,7 @@ function SliceLane({
   const feature = featureName(card);
   const showBacklog = columns.some((shown) => shown.column.stage === 'backlog');
   const zone = useDropZones();
-  const sliceMove = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice' });
+  const sliceMove = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice', movable: card.movable });
   return (
     <section className="board-lane" aria-labelledby={headingId}>
       <div className="board-lane-head board-slice-head">
