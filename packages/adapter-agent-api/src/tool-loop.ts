@@ -56,7 +56,14 @@ export const DEFAULT_TOOL_LOOP_LIMITS: ToolLoopLimits = {
   maxTurns: 40,
   maxToolCalls: 150,
   maxCallsPerTurn: 16,
-  maxInputBytes: 24_000_000,
+  // Proportionate to what the tools can hand back. The whole conversation is sent again on every
+  // turn, so what is sent in all is roughly (turns x prompt) + (what the tools returned x the
+  // number of turns it was then carried for). With the read tools' own cap of 600,000 bytes for a
+  // draft, read evenly over 40 turns, each byte is carried for 20 turns on average:
+  //   600,000 x 20 = 6,000,000, plus a prompt of 50,000 x 40 = 2,000,000, is 8,000,000 bytes,
+  // about two million tokens: the most one draft can cost. A model that reads everything at once
+  // and then keeps asking reaches this well before the turn limit, and is stopped.
+  maxInputBytes: 8_000_000,
   maxArgumentBytes: 10_000,
   maxResultBytes: 100_000,
   timeoutMs: 300_000,

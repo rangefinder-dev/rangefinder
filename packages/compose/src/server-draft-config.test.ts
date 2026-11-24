@@ -286,8 +286,13 @@ test('the example server-draft config in the repo is valid, and can be served be
 });
 
 test('the limits on drafts in a day are file-only, with defaults, and bounded', () => {
-  expect(parsed({ limits: { perPersonPerDay: 5 } }).plan.serverDraft?.limits).toEqual({ perPersonPerDay: 5, perDay: 100 });
-  expect(problems(raw({ limits: { perPersonPerDay: 0 } }))).toContain('plan.serverDraft.limits.perPersonPerDay');
+  expect(parsed({ limits: { perPersonPerDay: 5 } }).plan.serverDraft?.limits).toEqual({
+    perPersonPerDay: 5,
+    perDay: 100,
+  });
+  expect(problems(raw({ limits: { perPersonPerDay: 0 } }))).toContain(
+    'plan.serverDraft.limits.perPersonPerDay',
+  );
   expect(problems(raw({ limits: { perDay: 10_001 } }))).toContain('plan.serverDraft.limits.perDay');
   expect(problems(raw({ limits: { perHour: 1 } }))).toContain('plan.serverDraft.limits');
   expect(settingOf('plan.serverDraft.limits')).toBeUndefined();
@@ -295,7 +300,11 @@ test('the limits on drafts in a day are file-only, with defaults, and bounded', 
 });
 
 test('the settings that name a secret say which purpose it must have', () => {
-  expect(settingOf('plan.serverDraft.model')?.secrets?.(MODEL)).toEqual([{ path: 'keySecret', name: 'MODEL_KEY', purpose: 'model-key' }]);
-  expect(settingOf('plan.serverDraft.gitSecret')?.secrets?.('GIT_TOKEN')).toEqual([{ path: '', name: 'GIT_TOKEN', purpose: 'git-token' }]);
+  expect(settingOf('plan.serverDraft.model')?.secrets?.(MODEL)).toEqual([
+    { path: 'keySecret', name: 'MODEL_KEY', purpose: 'model-key' },
+  ]);
+  expect(settingOf('plan.serverDraft.gitSecret')?.secrets?.('GIT_TOKEN')).toEqual([
+    { path: '', name: 'GIT_TOKEN', purpose: 'git-token' },
+  ]);
   expect(settingOf('plan.serverDraft.gitSecret')?.secrets?.(null)).toEqual([]);
 });

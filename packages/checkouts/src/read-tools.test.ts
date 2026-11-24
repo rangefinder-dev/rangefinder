@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
@@ -424,4 +424,45 @@ test('path parts: ordinary names only', () => {
   expect(pathParts(undefined)).toEqual([]);
   expect(pathParts('...')).toEqual(['...']);
   expect(() => pathParts('a/../b')).toThrow(ToolRefusal);
+});
+
+test('a directory swapped for a link between the check and the open is caught on the open file', async () => {
+  const { root, repo } = world();
+  // Outside the clone, a directory laid out like the one inside it.
+  mkdirSync(join(root, 'twin', 'api'), { recursive: true });
+  writeFileSync(join(root, 'twin', 'api', 'claims.ts'), `${OUTSIDE}\n`);
+  let swapped = 0;
+  const reader = new RepoReader({
+    repos: new Map([['acme/claims', repo]]),
+    beforeOpen: () => {
+      if (swapped > 0) return;
+      swapped += 1;
+      // After the path was resolved and found inside, and before it is opened.
+      renameSync(join(repo, 'src'), join(repo, 'src-was'));
+      symlinkSync(join(root, 'twin'), join(repo, 'src'));
+    },
+  });
+  const answer = await refusal(reader.call('read_file', { repo: 'acme/claims', path: 'src/api/claims.ts' }));
+  expect(swapped).toBe(1);
+  expect(answer).not.toContain(OUTSIDE);
+  expect(answer).toContain('leads outside the repo');
+  // And a search over the swapped tree finds nothing of the outside either.
+  const found = await new RepoReader({ repos: new Map([['acme/claims', repo]]) }).call('search', {
+    repo: 'acme/claims',
+    pattern: 'MARKER',
+  });
+  expect(found).not.toContain(OUTSIDE);
+});
+
+test('a file swapped for another inside the same place is still only a file of the repo', async () => {
+  const { repo } = world();
+  const reader = new RepoReader({
+    repos: new Map([['acme/claims', repo]]),
+    beforeOpen: (real) => {
+      writeFileSync(real, 'rewritten in place\n');
+    },
+  });
+  expect(await reader.call('read_file', { repo: 'acme/claims', path: 'README.md' })).toBe(
+    '1: rewritten in place',
+  );
 });

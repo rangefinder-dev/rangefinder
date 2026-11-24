@@ -1,4 +1,10 @@
-import type { Actor, SecretPurpose, SettingSchemas, StoredOverride, StoreProblem } from '@rangefinder-dev/store';
+import type {
+  Actor,
+  SecretPurpose,
+  SettingSchemas,
+  StoredOverride,
+  StoreProblem,
+} from '@rangefinder-dev/store';
 import { z } from 'zod';
 import {
   type RangefinderConfig,

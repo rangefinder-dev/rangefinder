@@ -10,6 +10,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   writeFile,
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -90,7 +91,7 @@ export interface CheckoutsOptions {
 }
 
 export interface CheckoutLease {
-  /** The checked-out files. */
+  /** The checked-out files. Not changed, and not removed, until `release` is called. */
   dir: string;
   /** When the files were last fetched, in milliseconds since the epoch. */
   fetchedAt: number;
@@ -105,7 +106,8 @@ const DEFAULT_REFRESH_AFTER_MS = 5 * 60_000;
 /** More files than this and a repo is "too big" whatever its bytes: counting must end. */
 export const MAX_REPO_ENTRIES = 200_000;
 const MAX_STDERR_BYTES = 16_000;
-const WATCH_EVERY_MS = 400;
+/** How often the size of what git is writing is looked at. A fetch can pass the cap by what arrives in between. */
+const WATCH_EVERY_MS = 100;
 const TOKEN = /^[\x21-\x7e]{1,4096}$/;
 
 /**
@@ -163,7 +165,10 @@ interface Meta {
   key: string;
   fetchedAt: number;
   usedAt: number;
+  /** The directory, inside the clone's slot, that holds the files now. */
+  tree: string;
 }
+const TREE_NAME = /^t-[0-9a-f]{12}$/;
 
 interface Ran {
   how: 'ok' | 'exit' | 'timeout' | 'cancelled' | 'not_started' | 'too_big';
@@ -210,8 +215,16 @@ export class Checkouts {
   readonly #now: () => number;
   /** The last operation on each clone: the next waits for it, so there is one at a time per repo. */
   readonly #queue = new Map<string, Promise<unknown>>();
-  /** How many drafts are reading each clone now. */
+  /** How many askers hold each clone now, waiting for it or reading it: such a clone is never removed to make room. */
   readonly #inUse = new Map<string, number>();
+  /** How many leases are out on each tree, by its directory. A leased tree is never changed or removed. */
+  readonly #leases = new Map<string, number>();
+  /** Trees that have been superseded or condemned while leased: each goes when its last lease is released. */
+  readonly #doomed = new Set<string>();
+  /** Making room, one repo at a time across all repos, so that the count of clones is exact. */
+  #room: Promise<unknown> = Promise.resolve();
+  /** Removals under way, for `settled`. */
+  readonly #removals = new Set<Promise<unknown>>();
   #prepared: Promise<void> | null = null;
 
   constructor(options: CheckoutsOptions) {
@@ -261,6 +274,7 @@ export class Checkouts {
     return this.#prepared;
   }
 
+  /** The record of a clone, provided the tree it names is there. */
   async #meta(key: string): Promise<Meta | null> {
     try {
       const slot = this.#slot(key);
@@ -271,12 +285,19 @@ export class Checkouts {
         typeof meta !== 'object' ||
         meta.key !== key ||
         typeof meta.fetchedAt !== 'number' ||
-        !Number.isFinite(meta.fetchedAt)
+        !Number.isFinite(meta.fetchedAt) ||
+        typeof meta.tree !== 'string' ||
+        !TREE_NAME.test(meta.tree)
       ) {
         return null;
       }
-      if (!(await lstat(join(slot, 'tree'))).isDirectory()) return null;
-      return { key, fetchedAt: meta.fetchedAt, usedAt: typeof meta.usedAt === 'number' ? meta.usedAt : 0 };
+      if (!(await lstat(join(slot, meta.tree))).isDirectory()) return null;
+      return {
+        key,
+        fetchedAt: meta.fetchedAt,
+        usedAt: typeof meta.usedAt === 'number' ? meta.usedAt : 0,
+        tree: meta.tree,
+      };
     } catch {
       return null;
     }
@@ -299,9 +320,28 @@ export class Checkouts {
     return repoAllowed(spec.id, this.#options.allowed) && (spec.ref === undefined || isRepoRef(spec.ref));
   }
 
+  /** Resolves once every removal begun so far has finished. For tests, and for a tidy shutdown. */
+  async settled(): Promise<void> {
+    while (this.#removals.size > 0) await Promise.allSettled([...this.#removals]);
+  }
+
+  #remove(path: string): void {
+    const going = rm(path, { recursive: true, force: true })
+      .catch(() => undefined)
+      .finally(() => this.#removals.delete(going));
+    this.#removals.add(going);
+  }
+
+  /** A tree that is no longer the clone: removed now when nobody reads it, and otherwise when its last reader has done. */
+  async #retire(tree: string): Promise<void> {
+    if ((this.#leases.get(tree) ?? 0) > 0) this.#doomed.add(tree);
+    else await rm(tree, { recursive: true, force: true }).catch(() => undefined);
+  }
+
   /**
-   * The clone of a repo, made if there is none and refreshed if it is old. A refresh that fails
-   * keeps the files there were. The clone is held until `release` is called.
+   * The clone of a repo, made if there is none and refreshed if it is old. A refresh that fails to
+   * fetch keeps the files there were. The tree a lease names is never changed while the lease is
+   * held: a refresh makes a new tree beside it, and the old one goes when its last lease is released.
    */
   async ensure(
     spec: CheckoutSpec,
@@ -319,28 +359,45 @@ export class Checkouts {
     const key = cloneKey(spec.id, spec.ref);
     // Held from now, so that making room for another repo cannot remove this one while it waits.
     this.#inUse.set(key, (this.#inUse.get(key) ?? 0) + 1);
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
+    const letGo = () => {
       const left = (this.#inUse.get(key) ?? 1) - 1;
       if (left <= 0) this.#inUse.delete(key);
       else this.#inUse.set(key, left);
     };
     const before = this.#queue.get(key) ?? Promise.resolve();
-    const run = () => this.#ensure(key, spec, secret, options.signal, options.refresh === true);
+    const run = async () => {
+      const got = await this.#ensure(key, spec, secret, options.signal, options.refresh === true);
+      // Before anything else can run for this repo: the tree is leased from the moment it is given.
+      this.#leases.set(got.dir, (this.#leases.get(got.dir) ?? 0) + 1);
+      return got;
+    };
     const work = before.then(run, run);
     this.#queue.set(
       key,
       work.catch(() => undefined),
     );
+    let got: Omit<CheckoutLease, 'release'>;
     try {
-      const got = await work;
-      return { ...got, release };
+      got = await work;
     } catch (error) {
-      release();
+      letGo();
       throw error;
     }
+    let released = false;
+    return {
+      ...got,
+      release: () => {
+        if (released) return;
+        released = true;
+        letGo();
+        const left = (this.#leases.get(got.dir) ?? 1) - 1;
+        if (left > 0) this.#leases.set(got.dir, left);
+        else {
+          this.#leases.delete(got.dir);
+          if (this.#doomed.delete(got.dir)) this.#remove(got.dir);
+        }
+      },
+    };
   }
 
   async #ensure(
@@ -353,60 +410,172 @@ export class Checkouts {
     if (signal?.aborted) throw new CheckoutError('cancelled');
     await this.#ready();
     const slot = this.#slot(key);
-    const tree = join(slot, 'tree');
     const url = cloneUrl(spec.id);
     const host = new URL(url).hostname;
-    const meta = await this.#meta(key);
     const now = this.#now();
+    let meta = await this.#meta(key);
+    await this.#sweep(slot, meta?.tree);
+
     if (meta !== null) {
+      const tree = join(slot, meta.tree);
+      // A tree with git's lock left in it, or with no repo in it, was left half done by something
+      // that died. It is not read and not mended: it is dropped, and the repo cloned afresh.
+      if (await this.#wedged(tree)) {
+        await rm(join(slot, 'meta.json'), { force: true });
+        await this.#retire(tree);
+        meta = null;
+      }
+    }
+    if (meta !== null) {
+      const tree = join(slot, meta.tree);
+      const current = meta;
+      const touch = () => this.#writeMeta(key, { ...current, usedAt: now }).catch(() => undefined);
       if (!refresh && now - meta.fetchedAt < (this.#options.refreshAfterMs ?? DEFAULT_REFRESH_AFTER_MS)) {
-        await this.#writeMeta(key, { ...meta, usedAt: now }).catch(() => undefined);
+        await touch();
         return { dir: tree, fetchedAt: meta.fetchedAt, how: 'fresh' };
       }
-      const refreshed = await this.#fetchInto(tree, slot, url, host, spec.ref, token, signal);
-      if (refreshed.how === 'ok') {
-        await this.#writeMeta(key, { key, fetchedAt: now, usedAt: now });
-        return { dir: tree, fetchedAt: now, how: 'refreshed' };
+      // Into a new tree beside the old one, which is not touched: whoever is reading it reads on.
+      const made = await this.#cloneInto(slot, url, host, spec.ref, token, signal);
+      if (made.ok) {
+        await this.#writeMeta(key, { key, fetchedAt: now, usedAt: now, tree: made.name });
+        await this.#retire(tree);
+        return { dir: join(slot, made.name), fetchedAt: now, how: 'refreshed' };
       }
-      if (refreshed.how === 'cancelled') throw new CheckoutError('cancelled');
-      if (refreshed.how !== 'too_big') {
-        // The files there were are still a true copy, only older: used, and said to be old.
-        await this.#writeMeta(key, { ...meta, usedAt: now }).catch(() => undefined);
-        return { dir: tree, fetchedAt: meta.fetchedAt, how: 'kept' };
+      if (made.ran.how === 'too_big') {
+        // The repo has outgrown the cap: there is no clone of it any more. Its old tree goes now,
+        // or when whoever is reading it has done.
+        await rm(join(slot, 'meta.json'), { force: true });
+        await this.#retire(tree);
+        // The slot too, when nothing is left in it.
+        await rmdir(slot).catch(() => undefined);
+        throw new CheckoutError('too_big');
       }
-      // Over the cap after a refresh may only be history piled up by many refreshes: start again
-      // from nothing, and if that is over too, the repo is.
+      if (made.stage !== 'fetch' || made.ran.how === 'cancelled') throw this.#failure(made.ran, token);
+      // Only this: the fetch failed, and the tree there was is whole, since nothing wrote to it.
+      await touch();
+      return { dir: tree, fetchedAt: meta.fetchedAt, how: 'kept' };
     }
-    await rm(slot, { recursive: true, force: true });
-    await this.#makeRoom(key);
-    const fresh = join(slot, 'new');
+
+    await this.#makeRoom(key, slot);
+    const made = await this.#cloneInto(slot, url, host, spec.ref, token, signal);
+    if (!made.ok) {
+      // Only when nothing is left in it: a condemned tree someone still reads may be.
+      await rmdir(slot).catch(() => undefined);
+      throw this.#failure(made.ran, token);
+    }
     try {
-      await mkdir(slot, { mode: 0o700 });
-      const init = await this.#git(['init', '--quiet', '--template=', '--', fresh], {
+      await this.#writeMeta(key, { key, fetchedAt: now, usedAt: now, tree: made.name });
+    } catch {
+      await rm(join(slot, made.name), { recursive: true, force: true }).catch(() => undefined);
+      throw new CheckoutError('unusable', 'the directory for clones cannot be written to');
+    }
+    return { dir: join(slot, made.name), fetchedAt: now, how: 'cloned' };
+  }
+
+  /** Whether a tree was left half done: git's own lock is in it, or its repo is not. */
+  async #wedged(tree: string): Promise<boolean> {
+    const there = (path: string) =>
+      lstat(path).then(
+        () => true,
+        () => false,
+      );
+    return (await there(join(tree, '.git', 'index.lock'))) || !(await there(join(tree, '.git', 'HEAD')));
+  }
+
+  /** Removes trees in a slot that are neither the clone nor leased: what a crash mid-clone leaves behind. */
+  async #sweep(slot: string, current: string | undefined): Promise<void> {
+    let names: string[];
+    try {
+      names = await readdir(slot);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (name === current || name === 'meta.json') continue;
+      const path = join(slot, name);
+      if ((this.#leases.get(path) ?? 0) > 0) continue;
+      await rm(path, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * A whole new shallow clone in a new directory of the slot. Nothing that exists is written to.
+   * A reset that fails or is killed leaves a tree that cannot be trusted: it is dropped and the
+   * clone made once more from nothing; a fetch that fails is simply reported.
+   */
+  async #cloneInto(
+    slot: string,
+    url: string,
+    host: string,
+    ref: string | undefined,
+    token: string | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<{ ok: true; name: string } | { ok: false; stage: 'init' | 'fetch' | 'reset'; ran: Ran }> {
+    const remote = this.#options.fileRemotes ? this.#options.fileRemotes(url) : url;
+    for (let attempt = 1; ; attempt += 1) {
+      const name = `t-${randomBytes(6).toString('hex')}`;
+      const tree = join(slot, name);
+      const fail = async (stage: 'init' | 'fetch' | 'reset', ran: Ran) => {
+        await rm(tree, { recursive: true, force: true }).catch(() => undefined);
+        return { ok: false as const, stage, ran };
+      };
+      const init = await this.#git(['init', '--quiet', '--template=', '--', tree], {
         cwd: slot,
         host,
         token: undefined,
         signal,
       });
-      if (init.how !== 'ok') throw this.#failure(init, token);
-      const fetched = await this.#fetchInto(fresh, slot, url, host, spec.ref, token, signal);
-      if (fetched.how !== 'ok') throw this.#failure(fetched, token);
-      await rename(fresh, tree);
-      await this.#writeMeta(key, { key, fetchedAt: now, usedAt: now });
-      return { dir: tree, fetchedAt: now, how: 'cloned' };
-    } catch (error) {
-      await rm(slot, { recursive: true, force: true }).catch(() => undefined);
-      if (error instanceof CheckoutError) throw error;
-      throw new CheckoutError('unusable', 'the directory for clones cannot be written to');
+      if (init.how !== 'ok') return fail('init', init);
+      const inRepo = { cwd: tree, host, signal, repo: tree, watch: tree };
+      const fetched = await this.#git(
+        [
+          'fetch',
+          '--quiet',
+          '--depth=1',
+          '--no-tags',
+          '--no-recurse-submodules',
+          '--',
+          remote,
+          ref ?? 'HEAD',
+        ],
+        { ...inRepo, token },
+      );
+      if (fetched.how !== 'ok') return fail('fetch', fetched);
+      // The token is not needed to write files out, so it is not given.
+      const reset = await this.#git(
+        ['reset', '--hard', '--quiet', '--no-recurse-submodules', 'FETCH_HEAD', '--'],
+        { ...inRepo, token: undefined },
+      );
+      if (reset.how === 'ok') {
+        const size = await dirSize(tree, this.#options.maxRepoBytes);
+        if (size.over) return fail('reset', { how: 'too_big', stderr: '' });
+        if (await this.#wedged(tree)) return fail('reset', { how: 'exit', stderr: '' });
+        return { ok: true, name };
+      }
+      const failed = await fail('reset', reset);
+      // Once more from nothing, unless it was stopped on purpose or for its size.
+      if (
+        attempt >= 2 ||
+        reset.how === 'cancelled' ||
+        reset.how === 'too_big' ||
+        reset.how === 'not_started'
+      ) {
+        return failed;
+      }
     }
   }
 
   #failure(ran: Ran, token: string | undefined): CheckoutError {
-    // git's own words are for the operator alone, and never with the token in them.
-    const said = (token ? ran.stderr.split(token).join('[removed]') : ran.stderr)
+    // git's own words are for the operator alone, and never with the token in them: neither the
+    // whole of a "name:token" secret nor its token part on its own.
+    const secrets = token === undefined ? [] : [token, /^[^:]{1,100}:(.+)$/.exec(token)?.[1] ?? token];
+    const without = (text: string) =>
+      secrets.reduce((kept, secret) => kept.split(secret).join('[removed]'), text);
+    const said = without(ran.stderr)
       .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ')
       .trim();
-    const detail = (token ? said.split(token).join('[removed]') : said).slice(0, 300);
+    // Again after the line is made: taking characters out can bring the halves of a secret together.
+    const detail = without(said).slice(0, 300);
     switch (ran.how) {
       case 'too_big':
         return new CheckoutError('too_big');
@@ -421,38 +590,21 @@ export class Checkouts {
     }
   }
 
-  /** Fetches the ref into the repo at `tree` and makes its files those of the fetched commit. */
-  async #fetchInto(
-    tree: string,
-    slot: string,
-    url: string,
-    host: string,
-    ref: string | undefined,
-    token: string | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<Ran> {
-    const remote = this.#options.fileRemotes ? this.#options.fileRemotes(url) : url;
-    const inRepo = { cwd: tree, host, signal, repo: tree, watch: slot };
-    const fetched = await this.#git(
-      ['fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', '--', remote, ref ?? 'HEAD'],
-      { ...inRepo, token },
+  /**
+   * Makes the slot for a new clone, first removing the least recently used clones that nobody
+   * holds until there is room. One at a time across every repo: two new repos arriving together
+   * each see the other's slot, so the number of clones never passes the limit.
+   */
+  #makeRoom(forKey: string, slot: string): Promise<void> {
+    const work = this.#room.then(
+      () => this.#makeRoomNow(forKey, slot),
+      () => this.#makeRoomNow(forKey, slot),
     );
-    if (fetched.how !== 'ok') return fetched;
-    // The token is not needed to write files out, so it is not given.
-    const reset = await this.#git(
-      ['reset', '--hard', '--quiet', '--no-recurse-submodules', 'FETCH_HEAD', '--'],
-      {
-        ...inRepo,
-        token: undefined,
-      },
-    );
-    if (reset.how !== 'ok') return reset;
-    const size = await dirSize(slot, this.#options.maxRepoBytes);
-    return size.over ? { how: 'too_big', stderr: '' } : reset;
+    this.#room = work.catch(() => undefined);
+    return work;
   }
 
-  /** Removes the least recently used clones that nobody is reading, until there is room for one more. */
-  async #makeRoom(forKey: string): Promise<void> {
+  async #makeRoomNow(forKey: string, slot: string): Promise<void> {
     let names: string[];
     try {
       names = (await readdir(this.#repos())).filter((name) => /^[0-9a-f]{32}$/.test(name));
@@ -484,6 +636,12 @@ export class Checkouts {
       count -= 1;
     }
     if (count >= this.#options.maxRepos) throw new CheckoutError('full');
+    try {
+      // Made here, inside the one-at-a-time step: the next repo to ask counts this one.
+      await mkdir(slot, { recursive: true, mode: 0o700 });
+    } catch {
+      throw new CheckoutError('unusable', 'the directory for clones cannot be written to');
+    }
   }
 
   /** How many clones are on disk now. */

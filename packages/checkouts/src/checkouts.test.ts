@@ -130,7 +130,7 @@ test('a repo is cloned on first need, shallow, into a directory named by a hash 
   expect(lease.how).toBe('cloned');
   expect(readFileSync(join(lease.dir, 'src/a.ts'), 'utf8')).toBe('export const a = 1;\n');
   expect(lease.dir).not.toContain('claims');
-  expect(lease.dir).toMatch(/\/repos\/[0-9a-f]{32}\/tree$/);
+  expect(lease.dir).toMatch(/\/repos\/[0-9a-f]{32}\/t-[0-9a-f]{12}$/);
   expect(statSync(join(lease.dir, '..')).mode & 0o777).toBe(0o700);
   expect(statSync(join(dir, 'repos')).mode & 0o777).toBe(0o700);
   expect(git(lease.dir, 'rev-list', '--count', 'HEAD').trim()).toBe('1');
@@ -146,9 +146,8 @@ test('the token is nowhere in the clone directory, and the address is not in its
   const all = everything(dir);
   expect(all).not.toContain(TOKEN);
   expect(all).not.toContain('x-access-token');
-  expect(
-    readFileSync(join(dir, 'repos', Checkouts.dirName(`${HOST}/acme/claims`), 'tree/.git/config'), 'utf8'),
-  ).not.toContain('url');
+  const lease = await made.ensure(acme('claims'), TOKEN);
+  expect(readFileSync(join(lease.dir, '.git/config'), 'utf8')).not.toContain('url');
 });
 
 /** A stand-in for git that writes down its arguments and its environment, and makes what a clone would. */
@@ -167,7 +166,7 @@ for a in "$@"; do printf '%s\\n' "$a"; done > "${log}/$n.argv"
 env > "${log}/$n.env"
 ${behaviour}
 for a in "$@"; do last="$a"; done
-case " $* " in *" init "*) mkdir -p "$last/.git";; esac
+case " $* " in *" init "*) mkdir -p "$last/.git"; : > "$last/.git/HEAD";; esac
 exit 0
 `,
   );
@@ -510,4 +509,185 @@ test('the directory for clones is never the root, the home directory or a link',
   mkdirSync(join(root, 'real'));
   symlinkSync(join(root, 'real'), link);
   expect(await code(checkouts(root, { dir: link }).made.ensure(acme('claims'), TOKEN))).toBe('unusable');
+});
+
+// --- a tree is never changed under its reader ---
+
+test('a lease held across a refresh reads the same bytes throughout, and its tree goes when it is released', async () => {
+  const root = scratch();
+  const origin = remote(root, 'acme', 'claims', { 'a.txt': 'one\n', 'gone.txt': 'here\n' });
+  const { made, tick } = checkouts(root, { refreshAfterMs: 60_000 });
+  const held = await made.ensure(acme('claims'), TOKEN);
+  const before = everything(held.dir);
+  origin.push({ 'a.txt': 'two\n' });
+  git(origin.work, 'rm', '--quiet', 'gone.txt');
+  origin.push({});
+  tick(120_000);
+  const next = await made.ensure(acme('claims'), TOKEN);
+  expect(next.how).toBe('refreshed');
+  expect(next.dir).not.toBe(held.dir);
+  expect(readFileSync(join(next.dir, 'a.txt'), 'utf8')).toBe('two\n');
+  expect(existsSync(join(next.dir, 'gone.txt'))).toBe(false);
+  // The first reader's tree is exactly as it was.
+  expect(everything(held.dir)).toBe(before);
+  // A second lease on the old tree would keep it too: it goes with the last one.
+  next.release();
+  expect(existsSync(held.dir)).toBe(true);
+  held.release();
+  await made.settled();
+  expect(existsSync(held.dir)).toBe(false);
+  expect(existsSync(next.dir)).toBe(true);
+  expect(await made.count()).toBe(1);
+});
+
+test('a forced refresh, as the admin test of repos does, leaves a held tree alone', async () => {
+  const root = scratch();
+  const origin = remote(root, 'acme', 'claims', { 'a.txt': 'one\n' });
+  const { made } = checkouts(root);
+  const held = await made.ensure(acme('claims'), TOKEN);
+  const before = everything(held.dir);
+  origin.push({ 'a.txt': 'two\n' });
+  const tested = await made.ensure(acme('claims'), TOKEN, { refresh: true });
+  expect(tested.how).toBe('refreshed');
+  tested.release();
+  expect(everything(held.dir)).toBe(before);
+  held.release();
+  await made.settled();
+  expect(existsSync(held.dir)).toBe(false);
+});
+
+test('a repo that outgrows the cap is no longer a clone, but a held tree is read to the end', async () => {
+  const root = scratch();
+  const origin = remote(root, 'acme', 'claims', { 'a.txt': 'one\n' });
+  const { made, tick, dir } = checkouts(root, { refreshAfterMs: 60_000, maxRepoBytes: 1_000_000 });
+  const held = await made.ensure(acme('claims'), TOKEN);
+  const before = everything(held.dir);
+  writeFileSync(join(origin.work, 'big.bin'), Buffer.alloc(3_000_000, 0x61));
+  origin.push({});
+  tick(120_000);
+  expect(await code(made.ensure(acme('claims'), TOKEN))).toBe('too_big');
+  expect(await made.fetchedAt(acme('claims'))).toBeNull();
+  expect(everything(held.dir)).toBe(before);
+  held.release();
+  await made.settled();
+  expect(existsSync(held.dir)).toBe(false);
+  expect(everything(dir)).not.toContain('big.bin');
+});
+
+// --- a wedged clone heals ---
+
+test('a clone with a stale index.lock is dropped and cloned afresh, never mended or read', async () => {
+  const root = scratch();
+  remote(root, 'acme', 'claims', { 'a.txt': 'one\n' });
+  const { made } = checkouts(root);
+  const first = await made.ensure(acme('claims'), TOKEN);
+  first.release();
+  writeFileSync(join(first.dir, '.git', 'index.lock'), '');
+  writeFileSync(join(first.dir, 'a.txt'), 'half written\n');
+  const again = await made.ensure(acme('claims'), TOKEN);
+  expect(again.how).toBe('cloned');
+  expect(again.dir).not.toBe(first.dir);
+  expect(readFileSync(join(again.dir, 'a.txt'), 'utf8')).toBe('one\n');
+  expect(existsSync(join(again.dir, '.git', 'index.lock'))).toBe(false);
+  expect(existsSync(first.dir)).toBe(false);
+});
+
+test('a reset that is killed is tried once more from nothing; "kept" is only said of a failed fetch', async () => {
+  const root = scratch();
+  const marker = join(root, 'reset-failed-once');
+  // The first reset dies half way, leaving its lock; every later one works.
+  const stub = stubGit(
+    root,
+    `for a in "$@"; do last="$a"; done
+case " $* " in *" reset "*) if [ ! -e "${marker}" ]; then : > "${marker}"; : > "$GIT_DIR/index.lock"; kill -9 $$; fi;; esac`,
+  );
+  const { made, dir, tick } = checkouts(root, { git: stub.program, refreshAfterMs: 60_000 });
+  const lease = await made.ensure(acme('claims'), TOKEN);
+  expect(lease.how).toBe('cloned');
+  expect(existsSync(join(lease.dir, '.git', 'index.lock'))).toBe(false);
+  const commands = stub
+    .calls()
+    .map((call) => call.argv.find((arg) => ['init', 'fetch', 'reset'].includes(arg)));
+  expect(commands).toEqual(['init', 'fetch', 'reset', 'init', 'fetch', 'reset']);
+  // Nothing of the first try is left beside the clone.
+  expect(readdirSync(join(lease.dir, '..')).sort()).toEqual(
+    [lease.dir.split('/').at(-1), 'meta.json'].sort(),
+  );
+  lease.release();
+
+  // A reset that always dies: no clone, an error, and the old tree is not passed off as "kept".
+  const dead = stubGit(scratch(), `case " $* " in *" reset "*) kill -9 $$;; esac`);
+  const failing = new Checkouts({
+    dir,
+    allowed: patterns('acme/*'),
+    maxRepos: 5,
+    maxRepoBytes: 5_000_000,
+    git: dead.program,
+    refreshAfterMs: 60_000,
+    now: () => 9_000_000_000,
+  });
+  expect(await code(failing.ensure(acme('claims'), TOKEN))).toBe('clone_failed');
+  void tick;
+  // A fetch that fails, with the tree whole: that, and only that, is "kept".
+  const noFetch = stubGit(scratch(), `case " $* " in *" fetch "*) exit 128;; esac`);
+  const keeping = new Checkouts({
+    dir,
+    allowed: patterns('acme/*'),
+    maxRepos: 5,
+    maxRepoBytes: 5_000_000,
+    git: noFetch.program,
+    refreshAfterMs: 60_000,
+    now: () => 9_000_000_000,
+  });
+  const kept = await keeping.ensure(acme('claims'), TOKEN);
+  expect(kept.how).toBe('kept');
+  expect(kept.dir).toBe(lease.dir);
+});
+
+test('trees left by a crash in the middle of a clone are swept away', async () => {
+  const root = scratch();
+  remote(root, 'acme', 'claims', { 'a.txt': 'one\n' });
+  const { made } = checkouts(root);
+  const first = await made.ensure(acme('claims'), TOKEN);
+  first.release();
+  const slot = join(first.dir, '..');
+  mkdirSync(join(slot, 't-0123456789ab', '.git'), { recursive: true });
+  mkdirSync(join(slot, 'new'));
+  (await made.ensure(acme('claims'), TOKEN)).release();
+  expect(readdirSync(slot).sort()).toEqual([first.dir.split('/').at(-1), 'meta.json'].sort());
+});
+
+// --- room is made one repo at a time ---
+
+test('new repos arriving together never make more clones than the limit', async () => {
+  const root = scratch();
+  const names = ['a', 'b', 'c', 'd', 'e', 'f'];
+  for (const name of names) remote(root, 'acme', name, { 'f.txt': `${name}\n` });
+  const { made, dir } = checkouts(root, { maxRepos: 2 });
+  const results = await Promise.allSettled(names.map((name) => made.ensure(acme(name), TOKEN)));
+  // Every one that was given is held, so none could be removed to make room: two, and no more.
+  expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(2);
+  for (const result of results) {
+    if (result.status === 'rejected') expect((result.reason as CheckoutError).code).toBe('full');
+  }
+  expect(readdirSync(join(dir, 'repos'))).toHaveLength(2);
+  expect(await made.count()).toBe(2);
+});
+
+// --- the token, whole and in part ---
+
+test('a "name:token" secret is removed from git\'s words whole and as its token alone', async () => {
+  const root = scratch();
+  const stub = stubGit(
+    root,
+    `case " $* " in *" fetch "*) echo "fatal: denied for $RANGEFINDER_GIT_USER with $RANGEFINDER_GIT_TOKEN, also deploy:$RANGEFINDER_GIT_TOKEN" >&2; exit 128;; esac`,
+  );
+  const { made } = checkouts(root, { git: stub.program });
+  const error = (await made
+    .ensure(acme('claims'), `deploy:${TOKEN}`)
+    .catch((e: unknown) => e)) as CheckoutError;
+  expect(error.code).toBe('clone_failed');
+  expect(error.detail).not.toContain(TOKEN);
+  expect(error.detail).toContain('[removed]');
+  expect(stub.calls()[1]?.env).toContain('RANGEFINDER_GIT_USER=deploy');
 });

@@ -1,6 +1,7 @@
 import { type AgentFailure, agentFailureOf, PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import {
+  DEFAULT_TOOL_LOOP_LIMITS,
   exploreWithTools,
   type LoopTool,
   modelBaseUrl,
@@ -499,4 +500,25 @@ test('a ping asks for one token and says only whether the model answered', async
     }),
   );
   expect(found.code).toBe('http_404');
+});
+
+test('with the limits as they come, a model that reads all it can and keeps asking is stopped by the bytes sent', async () => {
+  // What the read tools allow one draft in all, handed over in ten answers and then carried.
+  const next = counter();
+  const server = api(() => json(use({ id: `t${next()}`, name: 'read_file', input: {} })));
+  let given = 0;
+  const req = request(server, {
+    callTool: async () => {
+      if (given >= 600_000)
+        return { ok: false, message: 'The limit on how much may be read has been reached.' };
+      given += 60_000;
+      return { ok: true, text: 'r'.repeat(60_000) };
+    },
+  });
+  expect((await failure(exploreWithTools(req))).code).toBe('limits');
+  const total = server.sent.reduce((sum, one) => sum + String(one.init.body).length, 0);
+  expect(DEFAULT_TOOL_LOOP_LIMITS.maxInputBytes).toBe(8_000_000);
+  expect(total).toBeLessThanOrEqual(8_000_000);
+  // Well short of the forty turns it would otherwise have had.
+  expect(server.sent.length).toBeLessThan(25);
 });

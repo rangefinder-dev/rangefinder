@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, open, opendir, realpath } from 'node:fs/promises';
+import { lstat, open, opendir, readlink, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 
 /**
@@ -55,7 +55,8 @@ export const DEFAULT_READ_LIMITS: ReadLimits = {
   maxLines: 400,
   maxLineChars: 500,
   maxResultBytes: 64_000,
-  maxTotalBytes: 1_500_000,
+  // Kept in step with the model loop's limit on bytes sent, which is worked out from this.
+  maxTotalBytes: 600_000,
   maxDepth: 40,
 };
 
@@ -151,6 +152,8 @@ export interface RepoReaderOptions {
   repos: ReadonlyMap<string, string>;
   limits?: Partial<ReadLimits>;
   now?: () => number;
+  /** For tests: called with a path after it has been checked and before it is opened. */
+  beforeOpen?: (real: string) => void | Promise<void>;
 }
 
 export class RepoReader {
@@ -158,12 +161,14 @@ export class RepoReader {
   readonly #limits: ReadLimits;
   readonly #now: () => number;
   readonly #roots = new Map<string, string>();
+  readonly #beforeOpen: RepoReaderOptions['beforeOpen'];
   #returned = 0;
 
   constructor(options: RepoReaderOptions) {
     this.#repos = options.repos;
     this.#limits = { ...DEFAULT_READ_LIMITS, ...options.limits };
     this.#now = options.now ?? Date.now;
+    this.#beforeOpen = options.beforeOpen;
   }
 
   /** Bytes handed back so far, by every tool together. */
@@ -251,7 +256,14 @@ export class RepoReader {
     const names: string[] = [];
     let more = false;
     // Read one entry at a time: a directory of a million entries costs no more than the limit.
-    for await (const entry of await opendir(real)) {
+    const listing = await opendir(real);
+    // A directory has no descriptor to ask, so the path is resolved again once it is open: it
+    // must still be where it was checked to be.
+    if ((await realpath(real).catch(() => null)) !== real) {
+      await listing.close().catch(() => undefined);
+      throw new ToolRefusal('That path leads outside the repo, so it is not readable.');
+    }
+    for await (const entry of listing) {
       if (isGit(entry.name)) continue;
       if (names.length >= this.#limits.maxEntries) {
         more = true;
@@ -288,7 +300,7 @@ export class RepoReader {
     if (first.isDirectory())
       todo.push({ ...start, depth: start.shown === '' ? 0 : start.shown.split('/').length });
     else if (first.isFile()) {
-      await this.#searchFile(start.real, start.shown, pattern, matches);
+      await this.#searchFile(root, start.real, start.shown, pattern, matches);
     }
     walk: while (todo.length > 0) {
       const at = todo.pop() as { real: string; shown: string; depth: number };
@@ -320,7 +332,7 @@ export class RepoReader {
           break walk;
         }
         files += 1;
-        await this.#searchFile(real, shown, pattern, matches);
+        await this.#searchFile(root, real, shown, pattern, matches);
         if (matches.length >= limits.maxMatches) {
           stopped = `there are more matches than the ${limits.maxMatches} shown`;
           break walk;
@@ -333,8 +345,14 @@ export class RepoReader {
   }
 
   /** Adds the lines of one file that hold the text. A file that is large, binary or unreadable is passed over. */
-  async #searchFile(real: string, shown: string, pattern: string, matches: string[]): Promise<void> {
-    const read = await this.#text(real).catch(() => null);
+  async #searchFile(
+    root: string,
+    real: string,
+    shown: string,
+    pattern: string,
+    matches: string[],
+  ): Promise<void> {
+    const read = await this.#text(root, real).catch(() => null);
     if (read === null || read.binary) return;
     if (!read.text.includes(pattern)) return;
     const lines = read.text.split('\n');
@@ -352,11 +370,20 @@ export class RepoReader {
    * The start of a regular file. Opened without following a link (the path is already real, so a
    * link here means something changed underneath), and never more than the limit read.
    */
-  async #text(real: string): Promise<{ text: string; binary: boolean; size: number; whole: boolean }> {
+  async #text(
+    root: string,
+    real: string,
+  ): Promise<{ text: string; binary: boolean; size: number; whole: boolean }> {
+    const before = await lstat(real);
+    await this.#beforeOpen?.(real);
     const handle = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = await handle.stat();
       if (!info.isFile()) throw new ToolRefusal('That is not a file.');
+      // What was checked was a path; what will be read is this open file. Between the two a
+      // directory on the way could have been swapped for a link, so the open file itself is asked
+      // where it is, and that must be the place that was checked, inside the repo.
+      await this.#sameFile(root, real, handle.fd, before, info);
       const length = Math.min(info.size, this.#limits.maxFileBytes);
       const buffer = Buffer.allocUnsafe(length);
       const { bytesRead } = await handle.read(buffer, 0, length, 0);
@@ -373,6 +400,36 @@ export class RepoReader {
     }
   }
 
+  /**
+   * Refuses unless the open file is the one that was checked. Where the system says where an open
+   * file is (/proc/self/fd on Linux) that is asked and compared; elsewhere, the open file must be
+   * the very same file (device and number) the path named just before it was opened, and the path
+   * must still resolve to where it did.
+   */
+  async #sameFile(
+    root: string,
+    real: string,
+    fd: number,
+    before: { dev: number; ino: number },
+    opened: { dev: number; ino: number },
+  ): Promise<void> {
+    const outside = new ToolRefusal('That path leads outside the repo, so it is not readable.');
+    let at: string | null = null;
+    try {
+      at = await readlink(`/proc/self/fd/${fd}`);
+    } catch {
+      at = null;
+    }
+    if (at !== null) {
+      if (at !== real || (at !== root && !at.startsWith(root + sep))) throw outside;
+      if (at.slice(root.length).split(sep).some(isGit))
+        throw new ToolRefusal('The .git directory is not readable.');
+      return;
+    }
+    if (before.dev !== opened.dev || before.ino !== opened.ino) throw outside;
+    if ((await realpath(real).catch(() => null)) !== real) throw outside;
+  }
+
   async #readFile(args: Record<string, unknown>): Promise<string> {
     const root = await this.#root(args.repo);
     if (typeof args.path !== 'string' || args.path === '') throw new ToolRefusal('"path" must name a file.');
@@ -382,7 +439,7 @@ export class RepoReader {
     const info = await lstat(real);
     if (info.isDirectory()) throw new ToolRefusal('That is a directory, not a file: use list_files.');
     if (!info.isFile()) throw new ToolRefusal('That is not a file.');
-    const read = await this.#text(real);
+    const read = await this.#text(root, real);
     // Named, never returned: bytes that are not text are of no use in a plan, and could be anything.
     if (read.binary)
       return `${shownName(shown)} is a binary file of ${read.size} bytes. Its contents are not shown.`;

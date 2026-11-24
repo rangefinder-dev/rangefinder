@@ -370,7 +370,9 @@ class SqliteStore implements Store {
                 (['set', 'remove', 'replace', 'delete'] as const).find((a) => a === row.action) ?? 'set',
               // A secret's row holds no value in either column: "after" holds what it was said to be for.
               before:
-                row.kind === 'secret' || row.before === null ? null : text(row.before, MAX_SETTING_JSON_CHARS),
+                row.kind === 'secret' || row.before === null
+                  ? null
+                  : text(row.before, MAX_SETTING_JSON_CHARS),
               after:
                 row.kind === 'secret' || row.after === null ? null : text(row.after, MAX_SETTING_JSON_CHARS),
               purpose: row.kind === 'secret' && isSecretPurpose(row.after) ? row.after : null,
@@ -411,7 +413,10 @@ class SqliteStore implements Store {
 
     set: (name, value, by, purpose = 'other') => {
       if (!isSecretPurpose(purpose)) {
-        throw new VaultError('bad_purpose', `A secret's purpose must be one of: ${SECRET_PURPOSES.join(', ')}.`);
+        throw new VaultError(
+          'bad_purpose',
+          `A secret's purpose must be one of: ${SECRET_PURPOSES.join(', ')}.`,
+        );
       }
       if (!isSecretName(name)) {
         // The name is not repeated: a secret pasted into the wrong box would be in the message.
@@ -514,11 +519,9 @@ class SqliteStore implements Store {
       }),
     giveBack: (use) =>
       this.#write('counting a use', (db) => {
-        db.prepare('UPDATE usage SET count = count - 1 WHERE what = ? AND day = ? AND who = ? AND count > 0').run(
-          use.what,
-          use.day,
-          whoOf(use.who),
-        );
+        db.prepare(
+          'UPDATE usage SET count = count - 1 WHERE what = ? AND day = ? AND who = ? AND count > 0',
+        ).run(use.what, use.day, whoOf(use.who));
       }),
     count: (use) => this.#read('reading the counts', (db) => usageOf(db, use.what, use.day, whoOf(use.who))),
   };
@@ -541,8 +544,12 @@ const sealedAs = (name: string, purpose: SecretPurpose): string => `secret:${pur
 const whoOf = (who: string): string => createHash('sha256').update(`who:${who}`).digest('hex');
 
 function usageOf(db: DatabaseSync, what: string, day: string, who: string): { person: number; all: number } {
-  const person = db.prepare('SELECT count AS n FROM usage WHERE what = ? AND day = ? AND who = ?').get(what, day, who);
-  const all = db.prepare('SELECT COALESCE(SUM(count), 0) AS n FROM usage WHERE what = ? AND day = ?').get(what, day);
+  const person = db
+    .prepare('SELECT count AS n FROM usage WHERE what = ? AND day = ? AND who = ?')
+    .get(what, day, who);
+  const all = db
+    .prepare('SELECT COALESCE(SUM(count), 0) AS n FROM usage WHERE what = ? AND day = ?')
+    .get(what, day);
   return { person: Number(person?.n ?? 0), all: Number(all?.n ?? 0) };
 }
 
