@@ -265,6 +265,8 @@ export function TaskLanes({
   onFold: (key: string, folded: boolean) => void;
   onShowBacklog: () => void;
 }) {
+  // A lane whose every card is in a column folded away would be a heading with nothing under it.
+  const inView = lanes.filter((lane) => !onlyInFolded(columns, (stage) => laneHasCardIn(lane, stage)));
   return (
     <LaneBoard columns={columns} countBy={countBy} min={180}>
       <DefectLanes
@@ -274,9 +276,10 @@ export function TaskLanes({
         onFold={onFold}
         onShowBacklog={onShowBacklog}
       />
+      <OnlyInFolded columns={columns} count={lanes.length - inView.length} one="slice" />
       {lanes.length === 0
         ? defects.length === 0 && <p className="board-empty">Nothing here</p>
-        : lanes.map((lane) => (
+        : inView.map((lane) => (
             <SliceLane
               key={lane.card.key}
               lane={lane}
@@ -286,6 +289,35 @@ export function TaskLanes({
             />
           ))}
     </LaneBoard>
+  );
+}
+
+/**
+ * Whether everything a lane has to draw is in columns that are folded away: something in a folded
+ * column and nothing in an open one. A lane with nothing anywhere is not that, and is left as it was.
+ */
+export function onlyInFolded(columns: readonly ShownColumn[], hasCardIn: (stage: Stage) => boolean): boolean {
+  const withCards = columns.filter((shown) => hasCardIn(shown.column.stage));
+  return withCards.length > 0 && withCards.every(isFolded);
+}
+
+/** Says how many lanes are left out because their work is all in a folded column, so none goes missing unsaid. */
+export function OnlyInFolded({
+  columns,
+  count,
+  one,
+}: {
+  columns: readonly ShownColumn[];
+  count: number;
+  one: 'slice' | 'feature';
+}) {
+  if (count === 0) return null;
+  const names = columns.filter(isFolded).map((shown) => stageLabel(shown.column.stage));
+  return (
+    <p className="board-empty board-only-folded">
+      {count} {count === 1 ? `${one} is` : `${one}s are`} only in {names.join(' or ')}, which is folded away:
+      open it to see {count === 1 ? 'it' : 'them'}.
+    </p>
   );
 }
 

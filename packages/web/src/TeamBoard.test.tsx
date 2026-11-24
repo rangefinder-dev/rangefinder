@@ -878,3 +878,34 @@ describe('the Team board: asking again', () => {
     expect(section).toContainElement(document.activeElement as HTMLElement);
   });
 });
+
+describe('the Team board: a lane with work only in a folded column', () => {
+  const laneFor = (key: string) => laneNames().filter((name) => name?.includes(key));
+
+  it('leaves out a slice whose tasks are all in the folded Ready for release, says so, and brings it back', async () => {
+    await renderBoard();
+    expect(laneFor('CLAIM-4')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Ready for release' }));
+    expect(laneFor('CLAIM-4')).toHaveLength(0);
+    // A slice with work in an open column keeps its lane.
+    expect(laneFor('CLAIM-3')).toHaveLength(1);
+    expect(screen.getByText(/1 slice is only in Ready for release, which is folded away/)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Ready for release' }));
+    expect(laneFor('CLAIM-4')).toHaveLength(1);
+    expect(screen.queryByText(/which is folded away/)).not.toBeInTheDocument();
+  });
+
+  it('leaves out a feature whose slices are all in the folded Ready for release', async () => {
+    remember({ cards: 'slices', groupByFeature: true });
+    const renew = { key: 'RENEW', title: 'Renew a policy', url: null };
+    const body = boardColumns();
+    await renderBoard({
+      ...body,
+      cards: [...body.cards, card('RENEW-9', 'ready-for-release', { featureKey: 'RENEW', feature: renew })],
+    });
+    expect(laneFor('Renew a policy')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Ready for release' }));
+    expect(laneFor('Renew a policy')).toHaveLength(0);
+    expect(screen.getByText(/1 feature is only in Ready for release, which is folded away/)).toBeVisible();
+  });
+});

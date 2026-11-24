@@ -52,6 +52,8 @@ import {
 } from './TeamBoardDefects';
 import {
   laneHasCardIn,
+  OnlyInFolded,
+  onlyInFolded,
   onTeamBoard,
   TaskColumn,
   type TaskLane,
@@ -407,7 +409,12 @@ function Lanes({
   onFold: (key: string, folded: boolean) => void;
   onShowBacklog: () => void;
 }) {
-  const groups = byFeature(shown);
+  const every = byFeature(shown);
+  // A feature whose every slice is in a column folded away would be a heading with nothing under it.
+  const groups = every.filter(
+    (group) =>
+      !onlyInFolded(columns, (stage) => group.cards.some((card) => sliceColumn(card.stage) === stage)),
+  );
   return (
     <LaneBoard columns={columns} countBy={countBy} min={210}>
       <DefectLanes
@@ -417,7 +424,8 @@ function Lanes({
         onFold={onFold}
         onShowBacklog={onShowBacklog}
       />
-      {groups.length === 0
+      <OnlyInFolded columns={columns} count={every.length - groups.length} one="feature" />
+      {every.length === 0
         ? defects.length === 0 && <p className="board-empty">Nothing here</p>
         : groups.map((group) => (
             <Lane
