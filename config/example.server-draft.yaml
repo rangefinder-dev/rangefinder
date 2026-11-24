@@ -57,6 +57,8 @@ plan:
     # Where the clones live: a directory of its own, apart from the store's. In the published image
     # and compose.coolify.yaml this is a volume.
     dir: /clones
+    # Hosts in the two lists below are trusted as written: the model's key and the git token are sent
+    # to them, whatever the names resolve to from where the server runs.
     # The hosts a model API may be at. An admin chooses the model on the Settings page; its address
     # must be at one of these, over https. Exact host names: no scheme, no port, no path.
     allowedModelHosts:
@@ -74,12 +76,19 @@ plan:
       - your-org/*
     # The most clones kept on disk (1 to 50; default 10). When full, the least recently used goes.
     maxRepos: 10
-    # The most one clone may take on disk, in bytes (default 500 MB). A larger repo is not read.
+    # About the most one clone may take on disk, in bytes (default 500 MB). A larger repo is not read.
     maxRepoBytes: 500000000
     # How long one draft may take, clones included: 30 to 900 seconds. A browser may drop a response
     # held longer than about five minutes, so the default of 300 is the most that is useful.
     timeoutSeconds: 300
+    # How many plans may be drafted in a day (UTC): each asks a model many times, which costs money.
+    # Counted in the store, so a restart does not start the count again.
+    limits:
+      perPersonPerDay: 20
+      perDay: 100
     # Not here, but on the Settings page (an admin sets them; they can also be given here as defaults):
     #   model:     which provider, address, model id and the NAME of the vault secret holding its key
+    #              (one saved there as "A model's key")
     #   gitSecret: the NAME of the vault secret holding the token for cloning
+    #              (one saved there as "A token for cloning repos")
     #   repos:     rows for a repo a task names in some other way than owner/repo, or at another branch

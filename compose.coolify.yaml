@@ -51,6 +51,8 @@ services:
 volumes:
   # The settings changed from the app, the vault and their history: the one thing here to back up.
   rangefinder-data:
-  # Copies of repos, cloned by the server to draft plans from. Not worth backing up. Its size is at
-  # most plan.serverDraft.maxRepos times plan.serverDraft.maxRepoBytes.
+  # Copies of repos, cloned by the server to draft plans from. Not worth backing up. Its size is
+  # about plan.serverDraft.maxRepos times plan.serverDraft.maxRepoBytes, and some more: the cap is
+  # checked as git runs, a refresh briefly holds two copies of one repo, and one repo at two refs is
+  # two clones.
   rangefinder-clones:

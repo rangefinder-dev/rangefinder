@@ -721,7 +721,7 @@ function SettingForm({
             </Field>
             <Field
               label={MODEL_LABELS.keySecret}
-              hint='The key itself is kept under Secrets, below, saved as "A model&apos;s key". Here only its name is chosen, among the secrets saved as that.'
+              hint={`The key itself is kept under Secrets, below, saved as "A model's key". Here only its name is chosen, among the secrets saved as that.`}
               note={notes.keySecret}
               error={errors.keySecret}
             >

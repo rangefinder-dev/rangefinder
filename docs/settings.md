@@ -24,7 +24,9 @@ Adding a setting to tier 2 is one entry in `packages/compose/src/settings.ts` an
 
 **Tier 3: write-only.** A secret can be set, replaced and deleted. Its value is never sent back: not by any API route, not in a log line or an error, not by `rangefinder check` or `rangefinder settings export`, and not in the history, which records that a secret was set, by whom and when, and has no column a value could go in. The page says so plainly, because it means a lost value cannot be recovered here: set it again.
 
-One feature reads secrets from the vault: drafting plans on the server ([plan-check.md](plan-check.md)), for the model's key and the token repos are cloned with. It reads them from the vault only, by the name a setting gives, at the moment it uses them. The secrets the config names (`tracker.auth.tokenEnv` and the rest) are still environment variables.
+One feature reads secrets from the vault: drafting plans on the server ([plan-check.md](plan-check.md)), for the model's key and the token repos are cloned with. It reads them from the vault only, by the name a setting gives, at the moment it uses them, and only when the secret was saved for that purpose.
+
+**A secret has a purpose**, said when it is saved, from a fixed list: a model's key (`model-key`), a token for cloning repos (`git-token`), or something else (`other`). A setting that names a secret takes one purpose and no other, checked when the setting is saved and again each time the secret is used, so a secret kept for one thing can never be named as another and sent somewhere it was not meant to go. The purpose is listed beside the name, recorded in the history, and sealed in with the value: it changes only by saving the secret again, and a row relabelled by hand in the store's file no longer opens. Secrets saved before purposes existed are `other` after the upgrade (store schema version 3) and still open; to use one as a model's key or a git token, save it again as that. The secrets the config names (`tracker.auth.tokenEnv` and the rest) are still environment variables.
 
 **Three of the tier 2 settings point outward, and the file bounds them.** `plan.serverDraft.model` says which model API is asked; `plan.serverDraft.repos` lists repos to clone; `plan.serverDraft.gitSecret` names the secret holding the token. An admin's session must not be enough to send the deployment's secrets or its repos somewhere new, so what these may point at is tier 1: `plan.serverDraft.allowedModelHosts`, `allowedGitHosts` and `allowedRepos` in the file. A value is checked against those when it is saved, whenever it is read from the store, and each time it is used; one that points outside is left out and reported, exactly as a value of the wrong shape is. The three apply only where the file sets `plan.serverDraft`; elsewhere each says it does not apply and cannot be set. Each has a form of its own on the page, and a secret is only ever chosen there by name.
 
@@ -72,6 +74,7 @@ Each secret is sealed with AES-256-GCM under the master key, with a fresh random
 
 - A name is upper-case letters, digits and underscores, starting with a letter, at most 100 characters: `MODEL_API_KEY`. **A name is not private.** It is listed to every admin, kept in the history for good, and printed by `rangefinder check`, so never put a secret in it. The narrow shape is partly so that a value pasted into the wrong box is refused. (The names of environment variables in the config file are not affected: those may be any case.)
 - A value is text of 1 to 8192 bytes. At most 200 secrets.
+- The name and the purpose are both bound into the sealing: a row moved under another name, or given another purpose, by hand does not open.
 - Only the value is sealed. Names, who set them and when are stored in the clear, as are the settings and the history.
 
 ## The history
@@ -123,7 +126,7 @@ For the record; the Settings page is the only client.
 | `GET /api/settings`                              | anyone signed in | Each setting: value in use, the file's value, where it came from, who and when, and a hint for its form. |
 | `PUT /api/settings/:key` with `{"value": ...}`   | admins           | Override a setting. `DELETE` returns it to the file's value.                                             |
 | `GET /api/secrets`                               | admins           | Names, who and when. Never a value.                                                                      |
-| `PUT /api/secrets/:name` with `{"value": "..."}` | admins           | Set or replace. `DELETE` removes.                                                                        |
+| `PUT /api/secrets/:name` with `{"value": "..."}` | admins           | Set or replace; `"purpose"` is `model-key`, `git-token` or `other` (the default). `DELETE` removes.      |
 | `GET /api/audit`                                 | admins           | The history, newest first; `?limit=` up to 500.                                                          |
 | `POST /api/plan/server-draft/test-model`         | admins           | Whether the saved model answers one small request. The body is `{}`; the answer is a fixed sentence.     |
 | `POST /api/plan/server-draft/test-repos`         | admins           | Whether each repo listed by hand can be cloned or fetched. The body is `{}`; fixed sentences.            |
