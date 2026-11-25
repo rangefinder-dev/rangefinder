@@ -941,3 +941,103 @@ td.key {
   color: var(--muted);
   cursor: default;
 }
+
+/* The specification of a slice */
+
+.spec-list {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+.spec-list > li {
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+
+.spec-conditions {
+  list-style: none;
+  padding-left: 0;
+}
+
+/* Something to look at twice that is not a failure: said in words, and set apart by a rule. */
+.spec-note {
+  display: block;
+  margin-top: 2px;
+  padding-left: 8px;
+  border-left: 3px solid var(--warn);
+}
+
+.spec-item-head {
+  margin: 0 0 4px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.spec-item-foot,
+.spec-cited {
+  margin: 4px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.spec-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+/* A control beside a line of text: smaller than one that stands alone, and still a button. */
+.button-quiet {
+  min-height: 0;
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+.spec-form {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.spec-form .spec-input,
+.spec-form input[type="file"] {
+  display: block;
+  width: 100%;
+  max-width: 40rem;
+  margin-bottom: var(--gap);
+}
+
+.spec-form .spec-inline-label {
+  display: inline;
+  font-weight: 400;
+}
+
+.spec-offers {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.spec-offers h4 {
+  margin: 12px 0 4px;
+}
+
+.spec-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (max-width: 40rem) {
+  /* Pressed with a finger: the small controls beside a line grow to a size that can be hit. */
+  .button-quiet {
+    min-height: var(--control);
+    padding: 4px 12px;
+    font-size: inherit;
+  }
+
+  .spec-actions .button {
+    flex: 1 1 100%;
+  }
+}

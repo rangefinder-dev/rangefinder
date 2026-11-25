@@ -4,10 +4,12 @@ import { Link, useParams } from 'react-router';
 import { api } from './api';
 import { LinkedText } from './LinkedText';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
+import { useModules } from './modules';
 import { SliceGateLog } from './SliceGateLog';
 import { SliceIntent } from './SliceIntent';
 import { SlicePlan } from './SlicePlan';
 import { SlicePullRequests } from './SlicePullRequests';
+import { SliceSpecification } from './SliceSpecification';
 import { TrackerLink } from './TrackerLink';
 
 /**
@@ -62,6 +64,9 @@ function GroupedFrom({ from, tasks }: { from: string[]; tasks: SliceDetailRespon
 function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
   /** How many times something has been recorded for the slice from this page: the gate log reads again. */
   const [recorded, setRecorded] = useState(0);
+  // With the Specify module on, the examples are shown once, in the Specification section, with
+  // where each came from. With it off this page is exactly as it was.
+  const specify = useModules()?.specify === true;
   return (
     <article>
       <h1>
@@ -118,7 +123,8 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
             <SliceIntent intent={slice.intent} blocks={slice.intentBlocks} />
           </section>
 
-          <section>
+          <SliceSpecification sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
+          <section hidden={specify}>
             <h2>Examples</h2>
             {slice.examples.length === 0 ? (
               <p className="muted">No examples agreed yet</p>

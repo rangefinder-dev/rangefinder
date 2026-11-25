@@ -4,6 +4,7 @@ import { exampleHash } from './example-hash.js';
 import { brief } from './plan-check.js';
 import type { Slice } from './slice.js';
 import {
+  changesWords,
   MAX_SPEC_DECISIONS,
   MAX_SPEC_EXAMPLES,
   MAX_SPEC_NAME,
@@ -370,21 +371,6 @@ export function applySpecOperation(
 }
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
-
-/** What a session changed, in a few words. Empty when it changed nothing. */
-export function changesWords(changes: SpecSessionChanges): string {
-  const parts: string[] = [];
-  if (changes.examplesAdded) parts.push(`${count(changes.examplesAdded, 'example', 'examples')} added`);
-  if (changes.examplesChanged)
-    parts.push(`${count(changes.examplesChanged, 'example', 'examples')} reworded`);
-  if (changes.examplesRemoved) parts.push(`${count(changes.examplesRemoved, 'example', 'examples')} removed`);
-  if (changes.outOfScopeAdded)
-    parts.push(`${count(changes.outOfScopeAdded, 'out-of-scope line', 'out-of-scope lines')} added`);
-  if (changes.questionsAnswered)
-    parts.push(`${count(changes.questionsAnswered, 'question', 'questions')} answered`);
-  if (changes.decisions) parts.push(`${count(changes.decisions, 'decision', 'decisions')} recorded`);
-  return parts.join(', ');
-}
 
 function viewsWords(views: SpecViews): string {
   const names = [views.business, views.technical, views.testing, ...(views.design ? [views.design] : [])].map(

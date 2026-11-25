@@ -80,7 +80,7 @@ const MAX_GATHERS_AT_ONCE = 2;
 /** What the daily counts are kept under in the store. */
 const USAGE = 'specify-gather';
 /** As many slices as the walk of the board reads the specification of. */
-const MAX_BOARD_SLICES_READ = 30;
+const MAX_BOARD_SLICES_READ = 20;
 const MAX_BOARD_SLICES_LISTED = 10;
 const BOARD_READS_AT_ONCE = 4;
 

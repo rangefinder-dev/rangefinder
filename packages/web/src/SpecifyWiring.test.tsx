@@ -1,0 +1,178 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { BoardPage } from './BoardPage';
+import { forgetEverything } from './cache';
+import { ModulesContext } from './modules';
+import { SlicePage } from './SlicePage';
+import { jsonResponse, mockFetch, sliceDetail } from './test/fixtures';
+
+beforeEach(() => forgetEverything());
+
+const conditions = ['perspectives', 'examples', 'out-of-scope', 'open-questions', 'scenarios'].map((id) => ({
+  id,
+  met: false,
+  reason: 'Not yet.',
+}));
+const specifyPage = {
+  canWrite: true,
+  specification: null,
+  revision: null,
+  descriptionExamples: 1,
+  conditions,
+  gather: { available: false, agent: null, reason: null, documents: null, leftToday: null },
+  notices: [],
+};
+
+function renderSlice(specify: boolean | 'absent') {
+  const fetchMock = mockFetch();
+  fetchMock.mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.endsWith('/specify')) return jsonResponse(200, specifyPage);
+    if (url.endsWith('/gate-log')) return jsonResponse(200, { entries: [] });
+    if (url.endsWith('/pull-requests')) return jsonResponse(200, { pullRequests: [], problems: [] });
+    return jsonResponse(200, sliceDetail);
+  });
+  render(
+    <ModulesContext.Provider
+      value={{
+        plan: false,
+        review: false,
+        boardSummary: false,
+        ...(specify === 'absent' ? {} : { specify }),
+      }}
+    >
+      <MemoryRouter initialEntries={['/slices/CLAIM-1']}>
+        <Routes>
+          <Route path="/slices/:key" element={<SlicePage />} />
+        </Routes>
+      </MemoryRouter>
+    </ModulesContext.Provider>,
+  );
+  return fetchMock;
+}
+
+describe('the slice page', () => {
+  it('with the module off is exactly as it was: the examples of the description, and no Specification', async () => {
+    for (const off of [false, 'absent'] as const) {
+      const fetchMock = renderSlice(off);
+      expect(await screen.findByRole('heading', { level: 2, name: 'Examples' })).toBeVisible();
+      expect(screen.queryByRole('heading', { name: 'Specification' })).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('/specify'))).toBe(false);
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('with the module on has one place for the examples: the Specification section', async () => {
+    renderSlice(true);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Specification' })).toBeVisible();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Examples' })).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        /No specification yet\. The slice's examples are the 1 in the ticket's description/,
+      ),
+    ).toBeVisible();
+  });
+});
+
+const board = {
+  summary: {
+    asOf: '2026-11-23T00:00:00.000Z',
+    countBy: 'task',
+    staleAfterDays: 3,
+    columns: [{ stage: 'ready', count: 2, limit: 6, state: 'under' }],
+    stuck: [],
+    nearlyDone: [],
+    startNothingNew: false,
+    startNothingNewReasons: [],
+    headline: 'Nothing is over its limit.',
+  },
+  problems: [],
+};
+const renderBoard = () =>
+  render(
+    <MemoryRouter>
+      <BoardPage />
+    </MemoryRouter>,
+  );
+
+describe('the walk of the board', () => {
+  it('says nothing of specifications when the server says nothing of them', async () => {
+    mockFetch(jsonResponse(200, board));
+    renderBoard();
+    await screen.findByText(board.summary.headline);
+    expect(
+      screen.queryByRole('heading', { name: 'Not ready by their specification' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('points out slices in Ready or later that are not ready, in words, with a link to each', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        specify: {
+          notReady: [
+            {
+              key: 'CLAIM-2',
+              title: 'See the status <b>of a claim</b>',
+              stage: 'ready',
+              why: '2 open questions would change what gets built',
+            },
+            {
+              key: 'CLAIM-1',
+              title: 'Claim for one item',
+              stage: 'in-build',
+              why: 'no three-perspectives session has been held',
+            },
+          ],
+          notReadyMore: 3,
+          unspecified: 4,
+          notLookedAt: 2,
+        },
+      }),
+    );
+    renderBoard();
+    const heading = await screen.findByRole('heading', { name: 'Not ready by their specification' });
+    const section = heading.closest('section') as HTMLElement;
+    const items = within(section).getAllByRole('listitem');
+    expect(items[0]).toHaveTextContent(
+      'CLAIM-2 See the status <b>of a claim</b>: in Ready, but 2 open questions would change what gets built.',
+    );
+    expect(items[1]).toHaveTextContent('CLAIM-1 Claim for one item: in build, but no three-perspectives');
+    expect(within(section).getByRole('link', { name: 'CLAIM-2' })).toHaveAttribute('href', '/slices/CLAIM-2');
+    expect(section).toHaveTextContent('And 3 more.');
+    expect(section).toHaveTextContent('4 slices in Ready or later have no specification.');
+    expect(section).toHaveTextContent('2 more were not looked at.');
+    expect(section).toHaveTextContent('This advises: nothing is blocked or moved by it.');
+    expect(section.querySelector('b')).toBeNull();
+    // It moves nothing: there is nothing to press in it.
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('with nothing to point out but slices with no specification, says only that', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        specify: { notReady: [], notReadyMore: 0, unspecified: 1, notLookedAt: 0 },
+      }),
+    );
+    renderBoard();
+    const heading = await screen.findByRole('heading', { name: 'Not ready by their specification' });
+    expect(heading.closest('section')).toHaveTextContent('1 slice in Ready or later has no specification.');
+    await waitFor(() => expect(screen.queryByText(/And \d+ more/)).not.toBeInTheDocument());
+  });
+
+  it('with everything ready says nothing at all', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        specify: { notReady: [], notReadyMore: 0, unspecified: 0, notLookedAt: 0 },
+      }),
+    );
+    renderBoard();
+    await screen.findByText(board.summary.headline);
+    expect(
+      screen.queryByRole('heading', { name: 'Not ready by their specification' }),
+    ).not.toBeInTheDocument();
+  });
+});

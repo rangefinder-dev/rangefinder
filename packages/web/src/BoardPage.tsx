@@ -1,4 +1,4 @@
-import { StageSchema, TrackerProblemSchema } from '@rangefinder-dev/core/model';
+import { BoardSpecifySchema, StageSchema, TrackerProblemSchema } from '@rangefinder-dev/core/model';
 import { type ReactNode, useCallback, useId } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
@@ -80,6 +80,8 @@ const BoardResponseSchema = z.object({
     headline: z.string(),
   }),
   problems: z.array(TrackerProblemSchema),
+  /** Only where the Specify module is on: the slices in Ready or later that are not ready by their specification. */
+  specify: BoardSpecifySchema.optional(),
 });
 type BoardResponse = z.infer<typeof BoardResponseSchema>;
 type Column = BoardResponse['summary']['columns'][number];
@@ -157,7 +159,41 @@ function Heading({ level, id, children }: { level: Level; id?: string; children:
   return level === 2 ? <h2 id={id}>{children}</h2> : <h3 id={id}>{children}</h3>;
 }
 
-function Board({ summary, problems, level }: BoardResponse & { level: Level }) {
+/** "in Ready", "in build": a stage as it reads after "in", whatever its name begins with. */
+const inStage = (label: string): string => `in ${label.startsWith('In ') ? label.slice(3) : label}`;
+
+/**
+ * Slices in Ready or later whose specification does not meet the ready conditions. Words and
+ * links only: it advises, and there is nothing in it to press.
+ */
+function NotReady({ specify, level }: { specify: NonNullable<BoardResponse['specify']>; level: Level }) {
+  if (specify.notReady.length === 0 && specify.unspecified === 0) return null;
+  return (
+    <section>
+      <Heading level={level}>Not ready by their specification</Heading>
+      {specify.notReady.length > 0 && (
+        <ul className="plain-list">
+          {specify.notReady.map((slice) => (
+            <li key={slice.key}>
+              <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>{' '}
+              <LinkedText text={slice.title} />: {inStage(stageLabel(slice.stage))}, but{' '}
+              <LinkedText text={slice.why} />.
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="muted">
+        {specify.notReadyMore > 0 && `And ${specify.notReadyMore} more. `}
+        {specify.unspecified > 0 &&
+          `${specify.unspecified} ${specify.unspecified === 1 ? 'slice' : 'slices'} in Ready or later ${specify.unspecified === 1 ? 'has' : 'have'} no specification. `}
+        {specify.notLookedAt > 0 && `${specify.notLookedAt} more were not looked at. `}
+        This advises: nothing is blocked or moved by it.
+      </p>
+    </section>
+  );
+}
+
+function Board({ summary, problems, specify, level }: BoardResponse & { level: Level }) {
   const nothingNewId = useId();
   // A board is read from the right: what is nearest to done comes first.
   const columns = [...summary.columns].reverse();
@@ -211,6 +247,8 @@ function Board({ summary, problems, level }: BoardResponse & { level: Level }) {
           )}
         </section>
       )}
+
+      {specify && <NotReady specify={specify} level={level} />}
 
       <section>
         <Heading level={level}>Columns, nearest to done first</Heading>
