@@ -102,7 +102,7 @@ With a Proposed status, an existing "Backlog" status can stay mapped to `backlog
 | Priority          | Jira's Priority field on every defect. Decide which priority names mean "fix first".                                           | `tracker.defects.urgentPriorities` (default Highest, High)       | With no priority on a defect it is never urgent: it shows under "Other defects".                              |
 
 | Release | Jira's **Fix version** on every story, sub-task and defect that goes out in a release. Versions belong to the project. | none; `modules.release` turns the reading on | No release can be shown: the release pages are empty. |
-| Dark | A label on a ticket whose change is merged and inactive: on a sub-task, or on the story when the whole slice is behind a flag. | `release.darkLabel` (default `dark`) | Nothing is shown as dark, and such work is listed as "merged but neither" in a release. |
+| Dark | A label on a ticket whose change is merged and inactive: on a sub-task, or on the story when the whole slice is behind a flag. | `release.darkLabel` (default `dark`) | Nothing is shown as dark, and such work is listed under "Needs attention" in a release. |
 
 Rangefinder still takes order from Rank, not Priority. Priority is read on defects only, and only to decide which of the two defect rows a defect is in: the names in `tracker.defects.urgentPriorities` are urgent, whatever their letter case. Use the names your site shows in the Priority field; a site that has renamed them (P1, Blocker) lists its own.
 

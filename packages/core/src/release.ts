@@ -81,58 +81,109 @@ export type ReleaseGroup = z.infer<typeof ReleaseGroupSchema>;
 export const RELEASE_GROUP_WORDS: Record<ReleaseGroup, string> = {
   proved: 'Proved and ready',
   dark: 'Dark and safe to ship',
-  attention: 'Merged but neither',
+  attention: 'Needs attention',
 };
+
+/** Whether the work of a ticket is merged, as far as source control can say, and how that is known. */
+export const MergeStateSchema = z.strictObject({
+  /** `open`: a pull request for it is still open. `unknown`: nothing says either way. */
+  state: z.enum(['merged', 'open', 'unknown']),
+  /** A few plain words: which pull request, or why it is not known. Empty when merged. */
+  why: z.string().max(300),
+});
+export type MergeState = z.infer<typeof MergeStateSchema>;
 
 export interface PlaceInput {
   kind: 'slice' | 'task';
   level: FlagLevel;
   /** Carries the dark label. */
   dark: boolean;
-  /** Where the flag of the slice (a task's: its slice's) stands. Null when nothing is known. */
+  /** Where the flag of the slice (a task's: its slice's) stands. Null when nothing is recorded. */
   rung: Rung | null;
   /** The slice's proof (a task's: its slice's) where its flag level says it must be proved. Null when it could not be read. */
   proved: Proved | null;
   /** For a task: its slice. */
   sliceKey: string | null;
+  merged: MergeState;
 }
 
 /**
- * Which of the three groups a ticket of a release is in, and why, in one plain sentence.
+ * Which of the three groups a ticket of a release is in, and why, in plain sentences.
  *
- * - Dark and safe to ship: it carries the dark label, its flag is not recorded on for anyone, and,
- *   for an all-or-nothing flag, the system has a recorded pass with the flag off.
+ * - Needs attention, first of all, when a pull request for it is still open: it is not merged.
+ * - Dark and safe to ship: it carries the dark label, and its flag is not on for customers. With
+ *   an all-or-nothing flag that means not recorded as on, and a recorded pass of the system with
+ *   the flag off. With a targeted or gradual flag it means a RECORDED state, off or on for testers:
+ *   with nothing recorded, nobody knows who can see it.
  * - Proved and ready: a slice that does not carry the dark label and is proved where its flag
  *   level says it must be.
- * - Merged but neither: everything else. What cannot be known is here too, saying so.
+ * - Needs attention: everything else. What cannot be known is here too, saying so.
+ *
+ * Where source control cannot say whether the work is merged, the reason says that it is not
+ * known, and the group is decided by the rest.
  */
 export function placeInRelease(input: PlaceInput): { group: ReleaseGroup; reason: string } {
+  const placed = placeByProof(input);
+  const { merged } = input;
+  if (merged.state === 'open') {
+    return { group: 'attention', reason: `Not merged: ${merged.why}. ${placed.reason}`.slice(0, 1200) };
+  }
+  if (merged.state === 'unknown') {
+    return {
+      group: placed.group,
+      reason: `${placed.reason} Whether it is merged is not known: ${merged.why}.`,
+    };
+  }
+  return placed;
+}
+
+function placeByProof(input: PlaceInput): { group: ReleaseGroup; reason: string } {
   const { kind, level, dark, rung, proved, sliceKey } = input;
   const where = proved?.environment;
+  const its = kind === 'task' ? "its slice's flag" : 'its flag';
   if (dark) {
-    if (rung !== null && rung !== 'off') {
-      return {
-        group: 'attention',
-        reason: `Carries the dark label, but ${kind === 'task' ? "its slice's flag" : 'its flag'} is recorded as ${RUNG_WORDS[rung]}.`,
-      };
-    }
-    if (level === 'all-or-nothing' && proved?.flagOff !== 'passed') {
+    if (level === 'none') {
       return {
         group: 'attention',
         reason:
-          proved === null
-            ? 'Carries the dark label, but whether the system passes with the flag off could not be read.'
-            : proved.flagOff === 'failed'
-              ? `Carries the dark label, but the system failed with the flag off in ${where}.`
-              : `Carries the dark label, but no pass of the system with the flag off is recorded in ${where}.`,
+          'Carries the dark label, but slices here are released behind no flag (release.flagLevel is none), so nothing is known to keep it inactive.',
+      };
+    }
+    if (rung === 'group' || rung === 'everyone') {
+      return {
+        group: 'attention',
+        reason: `Carries the dark label, but ${its} is recorded as ${RUNG_WORDS[rung]}.`,
+      };
+    }
+    if (level === 'all-or-nothing') {
+      const off = proved?.flagOff;
+      if (off !== 'passed' && off !== 'overridden') {
+        return {
+          group: 'attention',
+          reason:
+            proved === null
+              ? 'Carries the dark label, but whether the system passes with the flag off could not be read.'
+              : off === 'failed'
+                ? `Carries the dark label, but the system failed with the flag off in ${where}.`
+                : off === 'disagree'
+                  ? `Carries the dark label, but a run and a person disagree about the system with the flag off in ${where}.`
+                  : `Carries the dark label, but no pass of the system with the flag off is recorded in ${where}.`,
+        };
+      }
+      return {
+        group: 'dark',
+        reason: `Carries the dark label, and the system passed with the flag off in ${where}${off === 'overridden' ? ' (a person overrode a failing run)' : ''}.`,
+      };
+    }
+    if (rung === null) {
+      return {
+        group: 'attention',
+        reason: `Carries the dark label, but the state of ${its} is not recorded, so who can see it is not known.`,
       };
     }
     return {
       group: 'dark',
-      reason:
-        level === 'all-or-nothing'
-          ? `Carries the dark label, and the system passed with the flag off in ${where}.`
-          : `Carries the dark label, and ${rung === 'off' ? 'its flag is recorded as off' : 'no step of its flag is recorded'}.`,
+      reason: `Carries the dark label, and ${its} is recorded as ${RUNG_WORDS[rung]}.`,
     };
   }
   if (kind === 'task') {
@@ -141,12 +192,13 @@ export function placeInRelease(input: PlaceInput): { group: ReleaseGroup; reason
       reason: `A task in this release without the dark label, whose slice${sliceKey ? ` ${sliceKey}` : ''} is not in it.`,
     };
   }
-  if (proved === null) return { group: 'attention', reason: 'Its proof could not be read.' };
+  if (proved === null) return { group: 'attention', reason: 'Not dark, and its proof could not be read.' };
   if (proved.state === 'proved') {
-    const { total } = proved.counts;
+    const { total, overridden } = proved.counts;
+    const flagWords = level === 'none' ? '' : ' with the flag on';
     return {
       group: 'proved',
-      reason: `Proved in ${where}: ${total} of ${total} example${total === 1 ? '' : 's'} with the flag on${proved.flagOff === 'passed' ? ', and the system with it off' : ''}.`,
+      reason: `Proved in ${where}: ${total} of ${total} example${total === 1 ? '' : 's'}${flagWords}${proved.flagOff === 'passed' || proved.flagOff === 'overridden' ? ', and the system with it off' : ''}${overridden > 0 ? ` (${overridden} by a person's override of a failing run)` : ''}.`,
     };
   }
   return {
@@ -175,8 +227,11 @@ export const ReleaseItemSchema = z.strictObject({
   proved: ProvedSchema.nullable(),
   /** Where the flag stands, in the ladder's words, or null when nothing is known. */
   rung: RungSchema.nullable(),
+  /** For a group: which, in the words of whoever recorded the step. */
+  audience: z.string().max(100).nullable(),
   /** Status against flag, when they disagree. */
   mismatch: z.string().max(300).nullable(),
+  merged: MergeStateSchema,
 });
 export type ReleaseItem = z.infer<typeof ReleaseItemSchema>;
 
@@ -207,6 +262,18 @@ export const ReleaseDecisionSchema = z.strictObject({
   tickets: z.array(z.string().min(1).max(100)).max(MAX_RELEASE_TICKETS),
 });
 export type ReleaseDecision = z.infer<typeof ReleaseDecisionSchema>;
+
+/** A decision as a release's page shows it: on how many of the release's slices it is held. */
+export const ReleaseDecisionShownSchema = ReleaseDecisionSchema.extend({
+  /** It is of this very pack, and every slice of the release holds it. */
+  current: z.boolean(),
+  /** It was made on this very pack. */
+  samePack: z.boolean(),
+  /** How many of the release's slices hold it, of how many there are. */
+  slices: z.number().int().min(0),
+  of: z.number().int().min(0),
+});
+export type ReleaseDecisionShown = z.infer<typeof ReleaseDecisionShownSchema>;
 
 /** The decisions kept on one slice: the newest for each release, for the last few releases. */
 export const MAX_DECISIONS_KEPT = 5;
@@ -265,8 +332,11 @@ export const ReleasePackResponseSchema = z.object({
   /** Identifies exactly this pack: the three documents and the list of tickets. */
   hash: z.string().regex(/^[0-9a-f]{64}$/),
   tickets: z.array(z.string().min(1).max(100)).max(MAX_RELEASE_TICKETS),
-  /** The newest decision recorded for the release. `current`: it was made on this very pack. */
-  decision: ReleaseDecisionSchema.extend({ current: z.boolean() }).nullable(),
+  /**
+   * Every decision the slices of the release hold for it, newest first. `slices` of `of` slices
+   * hold it; `current` only when every slice holds it and it was made on this very pack.
+   */
+  decisions: z.array(ReleaseDecisionShownSchema).max(10),
   /** Whether the person asking may record a decision now, and, when not, why. */
   canDecide: z.boolean(),
   whyNot: z.string().max(600).nullable(),
@@ -277,7 +347,8 @@ export type ReleasePackResponse = z.infer<typeof ReleasePackResponseSchema>;
 /** What the flag ladder of one slice shows. */
 export const SliceFlagSchema = z.object({
   level: FlagLevelSchema,
-  rungs: z.array(RungSchema).min(2).max(4),
+  /** Empty where slices are released behind no flag at all. */
+  rungs: z.array(RungSchema).max(4),
   /** Where the state comes from: `recorded` is a person's record on the slice. */
   source: z.string().min(1).max(60),
   /** Oldest first. The last is where the flag stands; empty when nothing is known. */
@@ -285,6 +356,8 @@ export const SliceFlagSchema = z.object({
   /** Whether a person records the steps here. False where a flag service is the source. */
   recordable: z.boolean(),
   mismatch: z.string().max(300).nullable(),
+  /** How many of the oldest steps are no longer kept. */
+  dropped: z.number().int().min(0),
 });
 export type SliceFlag = z.infer<typeof SliceFlagSchema>;
 
@@ -297,8 +370,13 @@ export const SliceProofResponseSchema = z.object({
   /** The system as a whole, by environment and flag state. */
   system: z.array(SystemProofSchema).max(20),
   proved: ProvedSchema,
-  /** The newest run reported, for its counts. Null when no run has reported. */
-  lastRun: EvidenceRunSchema.nullable(),
+  /** The runs reported, newest first, for their counts. */
+  runs: z.array(EvidenceRunSchema).max(10),
+  /**
+   * True where the tracker shows this slice from several stories: nothing can be recorded for
+   * such a slice in this deployment yet.
+   */
+  grouped: z.boolean(),
   flag: SliceFlagSchema,
   dark: z.object({
     label: z.string().max(255),

@@ -20,34 +20,80 @@ const capital = (text: string): string => text.charAt(0).toUpperCase() + text.sl
 
 const STATE_WORDS: Record<ProofCell['state'], string> = {
   passed: 'Passed',
+  overridden: 'Overridden',
   failed: 'Failed',
+  'failed-since-passed': 'Failed since it passed',
+  disagree: 'Run and person disagree',
+  unconfirmed: 'Unconfirmed wording',
+  'flag-unknown': 'Flag not said',
   'not-run': 'Not run',
   none: 'None',
   void: 'Void',
 };
 
-/** Who, or which run, and when: all of it text. */
-function from(evidence: Evidence): string {
-  const who =
-    evidence.kind === 'person'
-      ? (evidence.by ?? 'a person')
-      : evidence.commit
-        ? `run ${evidence.commit.slice(0, 7)}`
-        : 'a run';
-  return `${who}, ${day(evidence.at)}${evidence.flag === 'n/a' ? '' : `, flag ${evidence.flag}`}`;
+const who = (evidence: Pick<Evidence, 'kind' | 'by' | 'commit'>): string =>
+  evidence.kind === 'person'
+    ? (evidence.by ?? 'a person')
+    : evidence.commit
+      ? `run ${evidence.commit.slice(0, 7)}`
+      : 'a run';
+
+const RESULT_WORDS: Record<Evidence['result'], string> = {
+  passed: 'Passed',
+  failed: 'Failed',
+  'not-run': 'Not run',
+};
+
+/** One result in full: what, who or which run, when, with which flag state. All of it text. */
+function resultLine(evidence: Evidence, hash: string): string {
+  const what = `${RESULT_WORDS[evidence.result]}${evidence.override ? ', as an override of the failing run' : ''}`;
+  const flag = evidence.flag === 'n/a' ? ', no flag state' : `, flag ${evidence.flag}`;
+  const extra = [
+    evidence.passedAt ? ` (it passed on ${day(evidence.passedAt)})` : '',
+    evidence.exampleHash !== hash ? ' (for earlier wording)' : '',
+    evidence.tagged ? ' (the tag names this wording)' : '',
+    evidence.unconfirmed && !evidence.confirmedBy
+      ? ' (the test is not shown to have changed with the wording)'
+      : '',
+    evidence.confirmedBy
+      ? ` (${evidence.confirmedBy} confirmed the test still fits${evidence.confirmedAt ? `, ${day(evidence.confirmedAt)}` : ''})`
+      : '',
+  ].join('');
+  return `${what}: ${who(evidence)}, ${day(evidence.at)}${flag}${extra}`;
 }
 
-function Cell({ cell }: { cell: ProofCell }) {
+function Cell({
+  cell,
+  row,
+  onConfirm,
+}: {
+  cell: ProofCell;
+  row: { exampleId: string; hash: string };
+  onConfirm: ((exampleId: string, environment: string) => void) | null;
+}) {
   return (
     <td className={`proof-cell proof-${cell.state}`}>
       <span className="proof-state">{STATE_WORDS[cell.state]}</span>
-      {cell.shown && (
-        <span className="proof-by" title={cell.shown.note}>
-          {from(cell.shown)}
+      {/* Every result the cell holds is drawn: a pass never hides a failure behind it. */}
+      {cell.results.map((one) => (
+        <span key={`${one.kind}:${one.flag}:${one.exampleHash}:${one.at}`} className="proof-by">
+          {resultLine(one, row.hash)}
+          {/* A person's note is on the page as text: a phone has no hover. */}
+          {one.note && <span className="proof-note">“{one.note}”</span>}
         </span>
-      )}
+      ))}
       {cell.state === 'void' && (
         <span className="visually-hidden">: the example changed after it was proved</span>
+      )}
+      {cell.state === 'unconfirmed' && onConfirm && (
+        <button
+          type="button"
+          className="button proof-confirm"
+          aria-label={`Confirm the test still fits ${row.exampleId} in ${cell.environment}`}
+          onClick={() => onConfirm(row.exampleId, cell.environment)}
+        >
+          Confirm the test still fits
+        </button>
       )}
     </td>
   );
@@ -96,6 +142,17 @@ function ProofForm({ sliceKey, proof, onDone }: FormProps) {
       setError('Say whether it passed or failed, and whether the flag was on or off.');
       return;
     }
+    const override = form.get('override') === 'yes';
+    const note = String(form.get('note') ?? '');
+    if (override && (result !== 'passed' || note.trim() === '')) {
+      setSaid(null);
+      setError(
+        result !== 'passed'
+          ? 'Only a pass can override a failing run.'
+          : 'An override needs its reason in the note.',
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     setSaid(null);
@@ -106,7 +163,8 @@ function ProofForm({ sliceKey, proof, onDone }: FormProps) {
           environment: String(form.get('environment') ?? ''),
           result,
           flag,
-          note: String(form.get('note') ?? ''),
+          note,
+          override,
         }),
       );
       setSaid('Recorded.');
@@ -155,8 +213,12 @@ function ProofForm({ sliceKey, proof, onDone }: FormProps) {
             <input type="radio" name="flag" value="off" /> Flag off
           </label>
         </fieldset>
+        <label className="proof-override">
+          <input type="checkbox" name="override" value="yes" /> This overrides a failing run: I have proved it
+          by hand, and the note says why. It is shown as an override wherever the result is shown.
+        </label>
         <label htmlFor={`${id}-note`}>Note</label>
-        <textarea id={`${id}-note`} name="note" rows={2} maxLength={500} />
+        <textarea id={`${id}-note`} name="note" rows={2} maxLength={300} />
         <button type="submit" className="button" aria-disabled={busy}>
           Record my proof
         </button>
@@ -182,6 +244,17 @@ function SystemForm({ sliceKey, proof, onDone }: FormProps) {
       setError('Say whether the system passed or failed.');
       return;
     }
+    const override = form.get('override') === 'yes';
+    const note = String(form.get('note') ?? '');
+    if (override && (result !== 'passed' || note.trim() === '')) {
+      setSaid(null);
+      setError(
+        result !== 'passed'
+          ? 'Only a pass can override a failing run.'
+          : 'An override needs its reason in the note.',
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     setSaid(null);
@@ -190,7 +263,8 @@ function SystemForm({ sliceKey, proof, onDone }: FormProps) {
         await releaseApi.recordSystem(sliceKey, {
           environment: String(form.get('environment') ?? ''),
           result,
-          note: String(form.get('note') ?? ''),
+          note,
+          override,
         }),
       );
       setSaid('Recorded.');
@@ -224,8 +298,12 @@ function SystemForm({ sliceKey, proof, onDone }: FormProps) {
             <input type="radio" name="system-result" value="failed" /> The system failed
           </label>
         </fieldset>
+        <label className="proof-override">
+          <input type="checkbox" name="override" value="yes" /> This overrides a failing run of the whole
+          suite with the flag off: the note says why.
+        </label>
         <label htmlFor={`${id}-note`}>Note on the system with the flag off</label>
-        <textarea id={`${id}-note`} name="note" rows={2} maxLength={500} />
+        <textarea id={`${id}-note`} name="note" rows={2} maxLength={300} />
         <button type="submit" className="button" aria-disabled={busy}>
           Record it
         </button>
@@ -400,6 +478,17 @@ function Flag({ flag }: { flag: SliceProofResponse['flag'] }) {
   const now = flag.steps.at(-1) ?? null;
   // Newest first, as the gate log is; a row is told apart by its place, since two steps can read alike.
   const rows = flag.steps.map((step, place) => ({ step, place })).reverse();
+  if (flag.level === 'none') {
+    return (
+      <>
+        <h3>Flag</h3>
+        <p className="muted">
+          Slices here are released behind no flag (release.flagLevel is none), so there is no ladder and no
+          flag state to record.
+        </p>
+      </>
+    );
+  }
   return (
     <>
       <h3>Flag</h3>
@@ -457,9 +546,25 @@ function Flag({ flag }: { flag: SliceProofResponse['flag'] }) {
           </table>
         </TableRegion>
       )}
+      {flag.dropped > 0 && (
+        <p className="muted">
+          {flag.dropped === 1
+            ? '1 older step is no longer kept'
+            : `${flag.dropped.toLocaleString('en')} older steps are no longer kept`}
+          : the ticket's note has room for the newest only.
+        </p>
+      )}
     </>
   );
 }
+
+const LEVEL_RULE: Record<SliceProofResponse['flag']['level'], string> = {
+  'all-or-nothing':
+    'Every example must pass there with the flag on, and the whole suite with the flag off. A failure newer than a pass undoes it.',
+  targeted: 'Every example must pass there with the flag on. A failure newer than a pass undoes it.',
+  gradual: 'Every example must pass there with the flag on. A failure newer than a pass undoes it.',
+  none: 'Every example must pass there. A failure newer than a pass undoes it.',
+};
 
 function Proof({
   sliceKey,
@@ -470,24 +575,43 @@ function Proof({
   proof: SliceProofResponse;
   onDone(next: SliceProofResponse): void;
 }) {
-  const { proved, dark, lastRun } = proof;
+  const { proved, dark, runs } = proof;
   const darkTasks = dark.tasks.join(', ');
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  // Nothing can be recorded for a slice the tracker shows from several stories, and the page says so.
+  const canRecord = proof.canWrite && !proof.grouped;
+  const confirm = async (exampleId: string, environment: string) => {
+    if (confirming) return;
+    setConfirming(true);
+    setConfirmError(null);
+    try {
+      onDone(await releaseApi.confirmWording(sliceKey, { exampleId, environment }));
+    } catch (caught) {
+      setConfirmError(explainRelease(caught));
+    } finally {
+      setConfirming(false);
+    }
+  };
   return (
     <>
       <p>
         {proved.state === 'proved' && `Proved in ${proved.environment}.`}
         {proved.state === 'not-proved' && `Not proved in ${proved.environment}.`}
         {proved.state === 'n/a' && `Whether it is proved in ${proved.environment}: n/a.`}{' '}
-        <span className="muted">
-          {proof.flag.level === 'all-or-nothing'
-            ? 'Every example must pass there with the flag on, and the system with the flag off.'
-            : 'Every example must pass there with the flag on.'}
-        </span>
+        <span className="muted">{LEVEL_RULE[proof.flag.level]}</span>
       </p>
       {proved.reasons.length > 0 && (
         <ul className="plain-list proof-reasons">
           {proved.reasons.map((reason) => (
             <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      )}
+      {proved.pointedOut.length > 0 && (
+        <ul className="plain-list proof-pointed">
+          {proved.pointedOut.map((line) => (
+            <li key={line}>Worth a look: {line}</li>
           ))}
         </ul>
       )}
@@ -502,71 +626,95 @@ function Proof({
         </p>
       )}
       {proof.grid.length > 0 && (
-        <TableRegion label="Examples against environments">
-          <table className="proof-grid">
-            <thead>
-              <tr>
-                <th scope="col">Example</th>
-                {proof.environments.map((name) => (
-                  <th key={name} scope="col">
-                    {name}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {proof.grid.map((row) => (
-                <tr key={row.exampleId}>
-                  <th scope="row" className="key">
-                    {row.exampleId}
-                  </th>
-                  {row.cells.map((cell) => (
-                    <Cell key={cell.environment} cell={cell} />
+        <>
+          <TableRegion label="Examples against environments">
+            <table className="proof-grid">
+              <thead>
+                <tr>
+                  <th scope="col">Example</th>
+                  {proof.environments.map((name) => (
+                    <th key={name} scope="col">
+                      {name}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableRegion>
+              </thead>
+              <tbody>
+                {proof.grid.map((row) => (
+                  <tr key={row.exampleId}>
+                    <th scope="row" className="key">
+                      {row.exampleId}
+                      <span className="proof-hash">@{row.hash.slice(0, 6)}</span>
+                    </th>
+                    {row.cells.map((cell) => (
+                      <Cell
+                        key={cell.environment}
+                        cell={cell}
+                        row={row}
+                        onConfirm={
+                          canRecord ? (example, environment) => void confirm(example, environment) : null
+                        }
+                      />
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableRegion>
+          <p className="muted">
+            The letters after each example are the short hash of its wording now. A test may carry them in its
+            tag, as in [{proof.grid[0]?.exampleId}@{proof.grid[0]?.hash.slice(0, 6)}], to say which wording it
+            proves.
+          </p>
+          {confirmError && (
+            <p className="field-error" role="alert">
+              {confirmError}
+            </p>
+          )}
+        </>
       )}
       {proof.system.length > 0 && (
         <ul className="plain-list">
           {proof.system.map((system) => (
-            <li key={`${system.environment}:${system.flag}`}>
-              The system with the flag {system.flag} in {system.environment}: {system.result},{' '}
-              {system.kind === 'person'
-                ? (system.by ?? 'a person')
-                : system.commit
-                  ? `run ${system.commit.slice(0, 7)}`
-                  : 'a run'}
-              , {day(system.at)}.
+            <li key={`${system.environment}:${system.flag}:${system.kind}`}>
+              The system with the flag {system.flag} in {system.environment}: {system.result}
+              {system.override ? ', as an override of the failing run' : ''}, {who(system)}, {day(system.at)}
+              {system.kind === 'automated' &&
+                system.tests !== undefined &&
+                ` (${system.tests.toLocaleString('en')} tests, ${(system.failed ?? 0).toLocaleString('en')} failed outside the slice's examples, ${(system.skipped ?? 0).toLocaleString('en')} skipped)`}
+              .{system.note && <span className="proof-note"> “{system.note}”</span>}
             </li>
           ))}
         </ul>
       )}
-      {lastRun && (
-        <p className="muted">
-          Last run reported, {day(lastRun.at)} in {lastRun.environment}: {lastRun.tests.toLocaleString('en')}{' '}
-          tests, {lastRun.tagged.toLocaleString('en')} naming an example of this slice,{' '}
-          {lastRun.untagged.toLocaleString('en')} naming none ({lastRun.failedUntagged.toLocaleString('en')}{' '}
-          of those failed).
-          {lastRun.unknown.length > 0 &&
-            ` Tests named examples this slice does not have: ${lastRun.unknown.join(', ')}.`}
-        </p>
+      {runs.length > 0 && (
+        <ul className="plain-list muted" aria-label="Runs reported">
+          {runs.map((run) => (
+            <li key={`${run.at}:${run.environment}:${run.flag}`}>
+              {day(run.at)} in {run.environment}, {run.flag === 'n/a' ? 'no flag state' : `flag ${run.flag}`}
+              {run.commit ? `, run ${run.commit.slice(0, 7)}` : ''}: {run.tests.toLocaleString('en')} tests,{' '}
+              {run.tagged.toLocaleString('en')} naming an example of this slice,{' '}
+              {run.untagged.toLocaleString('en')} naming none ({run.failedUntagged.toLocaleString('en')} of
+              those failed), {run.skipped.toLocaleString('en')} skipped
+              {run.wholeSuite ? ', declared the whole suite' : ''}.
+              {run.unknown.length > 0 &&
+                ` Tests named examples this slice does not have: ${run.unknown.join(', ')}.`}
+              {run.oldWording.length > 0 && ` A test names the old wording of: ${run.oldWording.join(', ')}.`}
+            </li>
+          ))}
+        </ul>
       )}
       {proof.notes.map((note) => (
         <p key={note} className="muted">
           {note}
         </p>
       ))}
-      {proof.canWrite && proof.grid.length > 0 && (
-        <ProofForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
-      )}
-      {proof.canWrite && proof.flag.level === 'all-or-nothing' && (
+      {canRecord && proof.grid.length > 0 && <ProofForm sliceKey={sliceKey} proof={proof} onDone={onDone} />}
+      {canRecord && proof.flag.level === 'all-or-nothing' && (
         <SystemForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
       )}
       <Flag flag={proof.flag} />
-      {proof.canWrite && proof.flag.recordable && (
+      {canRecord && proof.flag.recordable && proof.flag.rungs.length > 0 && (
         <FlagForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
       )}
       {!proof.canWrite && (

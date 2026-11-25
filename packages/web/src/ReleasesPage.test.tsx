@@ -31,8 +31,11 @@ const item = {
   darkTasks: [],
   proved: null,
   rung: null,
+  audience: null,
   mismatch: null,
+  merged: { state: 'merged' as const, why: '' },
 };
+const made = { release: '2026.11', versionId: 'rel-2026-11' };
 const pack: ReleasePackResponse = {
   version: versions.versions[0] as ReleasePackResponse['version'],
   flagLevel: 'gradual',
@@ -64,8 +67,9 @@ const pack: ReleasePackResponse = {
       title: 'Apply a discount code',
       group: 'attention',
       reason:
-        'Not dark, and not proved in production. The example changed after it was proved, so its evidence is void: QUOTE-4-E1.',
+        'Not merged: pull request #19 is still open. Not dark, and not proved in production. The example changed after it was proved, so its evidence is void: QUOTE-4-E1.',
       mismatch: 'The flag is recorded as on for everyone, but the stage is not Released.',
+      merged: { state: 'open', why: 'pull request #19 is still open' },
     },
   ],
   defects: {
@@ -101,7 +105,7 @@ const pack: ReleasePackResponse = {
   },
   hash: 'ab'.repeat(32),
   tickets: ['CLAIM-1', 'CLAIM-6', 'QUOTE-4'],
-  decision: null,
+  decisions: [],
   canDecide: true,
   whyNot: null,
   notes: ['2 tickets are of a type Rangefinder reads as neither a slice, a task nor a defect.'],
@@ -173,13 +177,16 @@ describe('the release page', () => {
     expect(within(dark).getByRole('link', { name: 'CLAIM-6' })).toHaveAttribute('href', '/slices/CLAIM-3');
     expect(within(dark).getByText('Attach a photo <script>alert(1)</script>')).toBeVisible();
     expect(within(dark).getByText('Dark')).toBeVisible();
-    const attention = group('Merged but neither (1)');
+    const attention = group('Needs attention (1)');
+    expect(within(attention).getByText(/Not merged: pull request #19 is still open/)).toBeVisible();
     expect(within(attention).getByText(/The example changed after it was proved/)).toBeVisible();
     expect(
       within(attention).getByText(/The flag is recorded as on for everyone, but the stage is not Released/),
     ).toBeVisible();
     expect(document.querySelector('script')).toBeNull();
-    expect(screen.getByText(/Only the last group needs attention/)).toBeVisible();
+    expect(
+      screen.getByText(/1 ticket proved and ready, 1 dark and safe to ship, 1 needs attention/),
+    ).toBeVisible();
     expect(screen.getByText(/QUOTE-71/)).toBeVisible();
     expect(screen.getByText(/and 2 more/)).toBeVisible();
     expect(screen.getByText(/neither a slice, a task nor a defect/)).toBeVisible();
@@ -205,32 +212,58 @@ describe('the release page', () => {
     );
     expect(copied).toEqual([pack.documents.changeLog]);
     expect(await screen.findByText('Copied.')).toBeVisible();
-    const download = within(region.parentElement as HTMLElement).getByRole('link', {
-      name: 'Download the technical change log',
+    // A download is a Blob handed to the browser: never a data: address, which some browsers refuse or cut short.
+    const made: Blob[] = [];
+    const revoked: string[] = [];
+    const clicked: string[] = [];
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: (blob: Blob) => {
+        made.push(blob);
+        return 'blob:made';
+      },
+      revokeObjectURL: (url: string) => void revoked.push(url),
     });
-    expect(download).toHaveAttribute('download', '2026.11-change-log.md');
-    expect(download.getAttribute('href')).toMatch(/^data:text\/markdown;charset=utf-8,/);
-    expect(decodeURIComponent((download.getAttribute('href') ?? '').split(',')[1] ?? '')).toBe(
-      pack.documents.changeLog,
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicked.push(`${this.download}|${this.getAttribute('href')}`);
+    });
+    await user.click(
+      within(region.parentElement as HTMLElement).getByRole('button', {
+        name: 'Download the technical change log',
+      }),
     );
+    expect(clicked).toEqual(['2026.11-change-log.md|blob:made']);
+    expect(made[0]?.type).toBe('text/markdown;charset=utf-8');
+    expect(await made[0]?.text()).toBe(pack.documents.changeLog);
+    expect(revoked).toEqual(['blob:made']);
+    expect(document.querySelector('a[href^="data:"]')).toBeNull();
+    click.mockRestore();
+    vi.unstubAllGlobals();
   });
 
   it('the owner records a decision bound to the pack they were shown, only on pressing the button', async () => {
     const user = userEvent.setup();
     const decided = {
       ...pack,
-      decision: {
-        release: '2026.11',
-        versionId: 'rel-2026-11',
-        decision: 'release' as const,
-        reason: 'Proved.',
-        by: 'Ana Lima',
-        email: 'ana@example.test',
-        at: '2026-11-24T10:00:00.000Z',
-        packHash: pack.hash,
-        tickets: pack.tickets,
-        current: true,
-      },
+      decisions: [
+        {
+          release: '2026.11',
+          versionId: 'rel-2026-11',
+          decision: 'release' as const,
+          reason: 'Proved.',
+          by: 'Ana Lima',
+          email: 'ana@example.test',
+          at: '2026-11-24T10:00:00.000Z',
+          packHash: pack.hash,
+          tickets: pack.tickets,
+          current: true,
+          samePack: true,
+          slices: 1,
+          of: 1,
+        },
+      ],
     };
     const fetchMock = mockFetch();
     fetchMock.mockImplementation(async (url, init) => {
@@ -255,7 +288,8 @@ describe('the release page', () => {
       reason: 'Proved.',
       packHash: pack.hash,
     });
-    expect(await screen.findByText(/Decision: release, by Ana Lima on 2026-11-24/)).toBeVisible();
+    expect(await screen.findByText(/Release, by Ana Lima on 2026-11-24/)).toBeVisible();
+    expect(screen.getByText(/Recorded on every slice of the release, on this pack/)).toBeVisible();
     expect(screen.getByText(/It releases nothing/)).toBeVisible();
   });
 
@@ -265,23 +299,48 @@ describe('the release page', () => {
       canDecide: false,
       whyNot:
         'Only a release owner records the decision: the addresses in release.owners in the config file.',
-      decision: {
-        release: '2026.11',
-        versionId: 'rel-2026-11',
-        decision: 'do-not-release' as const,
-        reason: 'A defect.',
-        by: 'Ana Lima',
-        email: 'ana@example.test',
-        at: '2026-11-24T10:00:00.000Z',
-        packHash: 'cd'.repeat(32),
-        tickets: ['CLAIM-1'],
-        current: false,
-      },
+      decisions: [
+        {
+          ...made,
+          decision: 'release' as const,
+          reason: 'Go.',
+          by: 'Ben Okoro',
+          email: 'ben@example.test',
+          at: '2026-11-25T10:00:00.000Z',
+          packHash: pack.hash,
+          tickets: pack.tickets,
+          current: false,
+          samePack: true,
+          slices: 2,
+          of: 3,
+        },
+        {
+          ...made,
+          decision: 'do-not-release' as const,
+          reason: 'A defect.',
+          by: 'Ana Lima',
+          email: 'ana@example.test',
+          at: '2026-11-24T10:00:00.000Z',
+          packHash: 'cd'.repeat(32),
+          tickets: ['CLAIM-1'],
+          current: false,
+          samePack: false,
+          slices: 3,
+          of: 3,
+        },
+      ],
     };
     answering(() => jsonResponse(200, stale));
     show();
-    expect(await screen.findByText(/Decision: do not release, by Ana Lima/)).toBeVisible();
-    expect(screen.getByText(/made on an older pack/)).toBeVisible();
+    // Two owners who decided differently are both shown, newest first; neither is called current.
+    const lines = within(await screen.findByRole('list', { name: 'Decisions recorded' })).getAllByRole(
+      'listitem',
+    );
+    expect(lines[0]).toHaveTextContent(/Release, by Ben Okoro on 2026-11-25/);
+    expect(lines[0]).toHaveTextContent(/Recorded on 2 of 3 slices/);
+    expect(lines[1]).toHaveTextContent(/Do not release, by Ana Lima on 2026-11-24/);
+    expect(lines[1]).toHaveTextContent(/made on an older pack/);
+    expect(screen.getByText(/No decision covers the release as it is now/)).toBeVisible();
     expect(screen.getByText(/Only a release owner records the decision/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Record my decision' })).toBeNull();
   });

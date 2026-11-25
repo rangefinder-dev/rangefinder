@@ -3,6 +3,7 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   flagStageMismatch,
   flagState,
+  isReleased,
   type Slice,
   stageIndex,
   type Task,
@@ -120,9 +121,10 @@ async function mergedWork(
 const MAX_FLAG_READS = 30;
 
 /**
- * The slices from in testing onward whose flag is recorded as on for everyone while the ticket is
- * not Released. Only those near release are asked about: a flag is not switched on before that,
- * and each one asked is a read of the tracker. A tracker that cannot answer costs this one
+ * The slices from in testing onward whose stage and flag disagree: on for everyone while the
+ * ticket is not Released, or Released (or Closed) while the flag is recorded as less. Only those
+ * near release or past it are asked about: a flag is not switched on before that, and each one
+ * asked is a read of the tracker. A tracker that cannot answer costs this one
  * reading, never the board.
  */
 async function flagMismatches(
@@ -176,8 +178,26 @@ export async function buildBoard(
   // Source control being down costs this one reading, never the board.
   const merged = sourceControl ? await mergedWork(sourceControl, taskList.tasks, notes) : null;
   // Only with the release module on: without it no flag is known, and the summary is as it was.
-  const flagged =
-    config.modules.release === true && flags ? await flagMismatches(flags, list.slices, notes) : null;
+  let flagged: Awaited<ReturnType<typeof flagMismatches>> = null;
+  if (config.modules.release === true && flags) {
+    // Both directions: on for everyone and not yet Released (work in flight), and Released while
+    // the flag is recorded as less (work released lately, which the walk does not otherwise read).
+    const lately = await tracker
+      .listSlices({
+        ...(team === null ? {} : { owningTeam: team }),
+        released: { withinDays: config.board.releasedWithinDays },
+      })
+      .then((found) => found.slices.filter((slice) => isReleased(slice.stage)))
+      .catch((error: unknown) => {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        notes.push({
+          code: 'evidence_unavailable',
+          message: 'The slices released lately could not be read, so their flags were not checked.',
+        });
+        return [];
+      });
+    flagged = await flagMismatches(flags, [...list.slices, ...lately], notes);
+  }
   return {
     summary: summariseBoard({
       slices: list.slices,

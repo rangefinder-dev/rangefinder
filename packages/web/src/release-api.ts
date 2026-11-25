@@ -82,6 +82,8 @@ export interface PersonProof {
   result: 'passed' | 'failed';
   flag: 'on' | 'off';
   note: string;
+  /** True to prove it by hand although the run is failing. The note is then the reason. */
+  override: boolean;
 }
 export interface FlagStepRequest {
   rung: string;
@@ -99,8 +101,13 @@ export const releaseApi = {
     request(`${slicePath(key)}/evidence`, SliceProofResponseSchema, proof),
   recordSystem: (
     key: string,
-    proof: { environment: string; result: 'passed' | 'failed'; note: string },
+    proof: { environment: string; result: 'passed' | 'failed'; note: string; override: boolean },
   ): Promise<SliceProofResponse> => request(`${slicePath(key)}/system`, SliceProofResponseSchema, proof),
+  /** A person's act, in their name: the test still fits the example as it is worded now. */
+  confirmWording: (
+    key: string,
+    confirmed: { exampleId: string; environment: string },
+  ): Promise<SliceProofResponse> => request(`${slicePath(key)}/confirm`, SliceProofResponseSchema, confirmed),
   recordFlagStep: (key: string, step: FlagStepRequest): Promise<SliceProofResponse> =>
     request(`${slicePath(key)}/flag`, SliceProofResponseSchema, step),
   listReleases: (): Promise<ReleaseVersionsResponse> =>
@@ -133,6 +140,22 @@ export function explainRelease(error: unknown): string {
       return reason ?? 'The flag has no such step here.';
     case 'record_full':
       return reason ?? 'There is no room left on the ticket for this record.';
+    case 'note_unreadable':
+      return (
+        reason ??
+        'There is a note on the ticket that Rangefinder could not read. Nothing was written, so that it is not overwritten.'
+      );
+    case 'not_kept':
+      return reason ?? 'What was written could not be read back from the ticket. Record it again.';
+    case 'nothing_to_override':
+      return (
+        reason ??
+        'No failing run is recorded there, so there is nothing to override. Record it as a plain pass.'
+      );
+    case 'nothing_to_confirm':
+      return reason ?? 'Nothing there is waiting to be confirmed: reload the page.';
+    case 'cross_site':
+      return 'The request did not come from this page, so nothing was recorded. Reload and try again.';
     case 'flag_not_recorded_here':
       return 'The state of the flag is not recorded here.';
     case 'not_release_owner':

@@ -10,6 +10,7 @@ import {
 import type { Context, Hono } from 'hono';
 import type { z } from 'zod';
 import {
+  ConfirmWordingSchema,
   FlagStepRequestSchema,
   PersonProofSchema,
   ReleaseRequestError,
@@ -17,11 +18,14 @@ import {
   recordFlagStep,
   recordPersonProof,
   recordSystemProof,
+  recordWordingConfirmed,
   SystemProofRequestSchema,
 } from './proof.js';
 import {
   buildReleasePack,
+  forgetReleasePacks,
   listReleaseVersions,
+  type PackOptions,
   ReleaseDecisionRequestSchema,
   type ReleaseMarks,
   readReleaseMarks,
@@ -39,6 +43,13 @@ type Sent = { status: 200; body: unknown } | { status: 400 | 415 };
 export interface ReleaseRouteOptions {
   /** The app's own rule for a write: JSON sent as JSON, which a form on another site cannot send. */
   jsonBody(c: { req: { header(name: string): string | undefined; json(): Promise<unknown> } }): Promise<Sent>;
+  /**
+   * The app's own test of whether a request says it was made by a page of another site: the one
+   * the routes that move work as a person use. Here it is applied to every write, always.
+   */
+  fromAnotherSite(c: { req: { header(name: string): string | undefined; url: string } }): boolean;
+  /** How a release's pack is held between requests. */
+  pack?: PackOptions | undefined;
 }
 
 /**
@@ -73,11 +84,20 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
     <S extends z.ZodType, T>(schema: S, run: (c: Context<Env>, request: z.infer<S>) => Promise<T>) =>
     async (c: Context<Env>) => {
       if (!on) return notThere(c);
+      // Each of these is a person's own act. A page of another site cannot have one made for them.
+      if (options.fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
       const sent = await options.jsonBody(c);
       if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
       const request = schema.safeParse(sent.status === 200 ? sent.body : undefined);
       if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
-      return answering((inner) => run(inner, request.data))(c);
+      return answering(async (inner) => {
+        try {
+          return await run(inner, request.data);
+        } finally {
+          // Whatever was or was not written, a pack made before this may now be out of date.
+          forgetReleasePacks(inner.get('deps'));
+        }
+      })(c);
     };
   const key = (c: Context<Env>): string => c.req.param('key') ?? '';
   const id = (c: Context<Env>): string => c.req.param('id') ?? '';
@@ -99,6 +119,12 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
     ),
   );
   app.post(
+    '/api/slices/:key/proof/confirm',
+    writing(ConfirmWordingSchema, (c, request) =>
+      recordWordingConfirmed(c.get('deps'), key(c), request, c.get('user')),
+    ),
+  );
+  app.post(
     '/api/slices/:key/proof/flag',
     writing(FlagStepRequestSchema, (c, request) =>
       recordFlagStep(c.get('deps'), key(c), request, c.get('user')),
@@ -111,7 +137,9 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
   );
   app.get(
     '/api/releases/:id',
-    answering<ReleasePackResponse>((c) => buildReleasePack(c.get('deps'), id(c), c.get('user'))),
+    answering<ReleasePackResponse>((c) =>
+      buildReleasePack(c.get('deps'), id(c), c.get('user'), options.pack),
+    ),
   );
   app.post(
     '/api/releases/:id/decision',

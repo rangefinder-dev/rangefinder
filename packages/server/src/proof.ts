@@ -3,8 +3,11 @@ import {
   brief,
   type Evidence,
   EvidenceFullError,
+  exampleStanding,
+  FLAG_NOTE_MARKER,
   facesCustomers,
   flagAdvice,
+  flagOffStanding,
   flagStageMismatch,
   flagState,
   MAX_EVIDENCE_NAME,
@@ -24,17 +27,30 @@ import {
 import {
   type FlagReading,
   FlagRecordFullError,
+  NOTE_UNREADABLE,
+  NoteNotKeptError,
+  type NoteReader,
+  NoteUnreadableError,
+  notesOnce,
   PortUnavailableError,
   StructuredNoteTooLongError,
 } from '@rangefinder-dev/ports';
-import { addEvidence, readEvidence } from '@rangefinder-dev/release';
+import {
+  addEvidence,
+  confirmWording,
+  EvidenceNoteFullError,
+  proofMarker,
+  RELEASE_DECISION_MARKER,
+  readEvidence,
+} from '@rangefinder-dev/release';
 import { z } from 'zod';
 import { recordGate } from './gate-log.js';
 
 /**
  * The Proof section of a slice: its examples against the environments, the flag ladder and the
- * dark marker, and the three things a person may record there, each as their own act: a proof of
- * an example, a pass of the system with the flag off, and a step of the flag.
+ * dark marker, and the things a person may record there, each as their own act: a proof of an
+ * example (or an override of a failing run, with a reason), that a run's test still fits a
+ * reworded example, how the system did with the flag off, and a step of the flag.
  *
  * Nothing here is a run's evidence: that is written by `rangefinder evidence report` alone. What
  * a person records is always marked as a person's and named from their sign-in; the request has
@@ -52,6 +68,10 @@ type Code =
   | 'flag_not_recorded_here'
   | 'flag_advice'
   | 'record_full'
+  | 'note_unreadable'
+  | 'not_kept'
+  | 'nothing_to_override'
+  | 'nothing_to_confirm'
   | 'not_release_owner'
   | 'pack_changed'
   | 'release_too_big'
@@ -72,12 +92,23 @@ export class ReleaseRequestError extends Error {
   }
 }
 
+/**
+ * A person's note: plain text, a few lines at most. Characters that turn text round or hide in it
+ * (bidirectional marks, zero-width characters) are taken out on the way in, so that what is kept
+ * reads the way it is stored.
+ */
 const note = (max: number) =>
   z
     .string()
-    .max(max)
-    // Line ends are kept: a note may be a few lines. Other control characters are not text.
-    .regex(/^[^\u0000-\u0009\u000b-\u001f\u007f-\u009f]*$/u, 'must be plain text');
+    .max(max * 2)
+    .transform((text) => text.replace(/[\p{Cf}\u2028\u2029]/gu, ''))
+    .pipe(
+      z
+        .string()
+        .max(max)
+        // Line ends are kept. Other control characters are not text.
+        .regex(/^[^\u0000-\u0009\u000b-\u001f\u007f-\u009f]*$/u, 'must be plain text'),
+    );
 
 /** A person's proof of one example. Who, when and what kind are not theirs to say. */
 export const PersonProofSchema = z.strictObject({
@@ -86,6 +117,11 @@ export const PersonProofSchema = z.strictObject({
   result: z.enum(['passed', 'failed']),
   flag: z.enum(['on', 'off']),
   note: note(MAX_EVIDENCE_NOTE),
+  /**
+   * True to prove it by hand although the run is failing: an override. The note is then the
+   * reason and must say something.
+   */
+  override: z.boolean().default(false),
 });
 
 /** A person's record that the system as a whole passed, or did not, with the slice's flag off. */
@@ -93,6 +129,13 @@ export const SystemProofRequestSchema = z.strictObject({
   environment: z.string().min(1).max(40),
   result: z.enum(['passed', 'failed']),
   note: note(MAX_EVIDENCE_NOTE),
+  override: z.boolean().default(false),
+});
+
+/** A person's word that the run's test still fits an example as it is now worded. */
+export const ConfirmWordingSchema = z.strictObject({
+  exampleId: z.string().min(1).max(100),
+  environment: z.string().min(1).max(40),
 });
 
 /** A step of the flag a person says they made. */
@@ -119,14 +162,49 @@ function writerOrFail(deps: Deps) {
 
 const UNKNOWN_FLAG: FlagReading = { source: 'not configured', steps: [] };
 
+/** Every note the module keeps on a slice: asked for together, so a ticket is read once. */
+export function releaseMarkers(environments: readonly string[]): string[] {
+  return [...environments.map(proofMarker), FLAG_NOTE_MARKER, RELEASE_DECISION_MARKER];
+}
+
+/** A reader that reads each slice's ticket once for everything this module keeps there. Per request. */
+export function releaseNotesOnce(deps: Pick<Deps, 'tracker' | 'config'>): NoteReader {
+  return notesOnce(deps.tracker, releaseMarkers(releaseSettings(deps.config).environments));
+}
+
+/** What a page says of notes it could not read and results it left out. Fixed words. */
+export function evidenceNotes(read: { unreadable: readonly string[]; ignored: number }): string[] {
+  const notes = read.unreadable.map(
+    (environment) =>
+      `There is a proof note for ${environment} on the ticket that Rangefinder could not read: it was written by a newer version, or it is damaged. It is not treated as empty, and nothing can be recorded for ${environment} until it is removed or repaired.`,
+  );
+  if (read.ignored > 0) {
+    notes.push(
+      `${read.ignored} result${read.ignored === 1 ? ' is' : 's are'} dated in the future and ${read.ignored === 1 ? 'was' : 'were'} left out.`,
+    );
+  }
+  return notes;
+}
+
+export const GROUPED_LINE =
+  'This slice is shown from several platform stories. Nothing can be recorded for such a slice in this deployment yet.';
+
 async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
   const settings = releaseSettings(deps.config);
-  const [evidence, flag, taskList] = await Promise.all([
-    readEvidence(deps.tracker, slice.key),
-    deps.flags ? deps.flags.read(slice.key) : UNKNOWN_FLAG,
+  const notesReader = releaseNotesOnce(deps);
+  const [read, flag, taskList] = await Promise.all([
+    readEvidence(notesReader, slice.key, settings.environments, deps.clock.now()),
+    deps.flags ? deps.flags.read(slice.key, notesReader) : UNKNOWN_FLAG,
     deps.tracker.listTasks(slice.key),
   ]);
-  const notes: string[] = [];
+  const { evidence } = read;
+  const notes = evidenceNotes(read);
+  if (slice.grouped) notes.unshift(GROUPED_LINE);
+  if (flag.unreadable === true) {
+    notes.push(
+      'There is a record of the flag on the ticket that Rangefinder could not read, so where the flag stands is not known, and no step can be recorded until it is removed or repaired.',
+    );
+  }
   const taskKeys = taskList.tasks.map((task) => task.key).slice(0, 200);
   // Which tickets are dark is detail: a tracker that cannot say costs that detail, never the section.
   let dark: string[] = [];
@@ -145,17 +223,23 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
     canWrite: deps.trackerWriter !== null,
     environments: settings.environments,
     proveIn: settings.proveIn,
-    grid: proofGrid(slice.examples.slice(0, 200), evidence, settings.environments),
-    system: evidence?.system ?? [],
+    grid: proofGrid(slice.examples.slice(0, 200), evidence, settings.environments, settings.flagLevel),
+    system: (evidence?.system ?? []).slice().sort((a, b) => (a.at < b.at ? 1 : -1)),
     proved: provedIn(slice.examples, evidence, settings.proveIn, settings.flagLevel),
-    lastRun: evidence?.runs.at(-1) ?? null,
+    runs: (evidence?.runs ?? [])
+      .slice()
+      .sort((a, b) => (a.at < b.at ? 1 : -1))
+      .slice(0, 10),
+    grouped: slice.grouped != null,
     flag: {
       level: settings.flagLevel,
       rungs: rungsFor(settings.flagLevel),
       source: flag.source,
       steps: flag.steps.slice(-40),
-      recordable: deps.flags?.record !== undefined,
+      recordable:
+        deps.flags?.record !== undefined && flag.unreadable !== true && settings.flagLevel !== 'none',
       mismatch: flagStageMismatch(slice.stage, state),
+      dropped: flag.dropped ?? 0,
     },
     dark: {
       label: settings.darkLabel,
@@ -163,7 +247,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
       tasks: taskKeys.filter((key) => dark.includes(key)),
       known,
     },
-    notes,
+    notes: notes.slice(0, 20),
   };
 }
 
@@ -174,8 +258,13 @@ export async function readSliceProof(deps: Deps, sliceKey: string): Promise<Slic
 
 const who = (user: User): string => brief(user.name, MAX_EVIDENCE_NAME) || 'a signed-in person';
 
-/** What a full note becomes for the person: a refusal that says so. Anything else is thrown on. */
-function refuseWhenFull(error: unknown): never {
+/** What a write that could not be kept becomes for the person: a refusal that says why. Anything else is thrown on. */
+export function refuseUnkept(error: unknown): never {
+  if (error instanceof NoteUnreadableError)
+    throw new ReleaseRequestError('note_unreadable', 409, NOTE_UNREADABLE);
+  if (error instanceof NoteNotKeptError) throw new ReleaseRequestError('not_kept', 409, error.message);
+  if (error instanceof EvidenceNoteFullError)
+    throw new ReleaseRequestError('record_full', 409, error.message);
   if (
     error instanceof StructuredNoteTooLongError ||
     error instanceof FlagRecordFullError ||
@@ -201,9 +290,30 @@ function environmentOrFail(deps: Deps, environment: string): string {
   return environment;
 }
 
+/** An override gives its reason, and is of a pass. */
+function overrideOrFail(request: { override: boolean; result: string; note: string }): void {
+  if (!request.override) return;
+  if (request.result !== 'passed') {
+    throw new ReleaseRequestError(
+      'bad_request',
+      400,
+      'An override says it passed, by hand, although the run fails.',
+    );
+  }
+  if (request.note.trim() === '') {
+    throw new ReleaseRequestError(
+      'bad_request',
+      400,
+      'An override needs its reason: say why the failing run is set aside.',
+    );
+  }
+}
+
 /**
  * One person's proof of one example in one environment. The example's wording is taken from the
- * slice as it is now, never from the request, so the proof is of what the person could see.
+ * slice as it is now, never from the request, so the proof is of what the person could see. It
+ * never takes the place of a run's result: both are kept. An override is recorded only when the
+ * run for that example is in fact failing there, and says that it is one.
  */
 export async function recordPersonProof(
   deps: Deps,
@@ -214,8 +324,28 @@ export async function recordPersonProof(
   const slice = await sliceOrFail(deps, sliceKey);
   const writer = writerOrFail(deps);
   const environment = environmentOrFail(deps, request.environment);
+  const settings = releaseSettings(deps.config);
   const example = slice.examples.find((one) => one.id === request.exampleId);
   if (!example) throw new ReleaseRequestError('no_such_example', 400, 'The slice has no such example now.');
+  overrideOrFail(request);
+  if (request.override) {
+    const read = await readEvidence(deps.tracker, slice.key, [environment], deps.clock.now());
+    const failing = (read.evidence?.entries ?? []).some(
+      (entry) =>
+        entry.exampleId === example.id &&
+        entry.exampleHash === example.hash &&
+        entry.kind === 'automated' &&
+        entry.result === 'failed' &&
+        entry.flag !== 'off',
+    );
+    if (!failing) {
+      throw new ReleaseRequestError(
+        'nothing_to_override',
+        409,
+        'There is no failing run for this example here to override. Record it as an ordinary proof.',
+      );
+    }
+  }
   const entry: Evidence = {
     exampleId: example.id,
     exampleHash: example.hash,
@@ -226,18 +356,27 @@ export async function recordPersonProof(
     at: deps.clock.now().toISOString(),
     by: who(actor),
     ...(request.note.trim() !== '' ? { note: request.note.trim() } : {}),
+    ...(request.override ? { override: true as const } : {}),
   };
   const kept = await addEvidence(
     { tracker: deps.tracker, writer },
     slice.key,
+    environment,
     { entries: [entry] },
     actor,
-  ).catch(refuseWhenFull);
+  ).catch(refuseUnkept);
   if (!kept) throw new ReleaseRequestError('slice_not_found', 404);
+  const now = exampleStanding(
+    kept.entries.filter((one) => one.exampleId === example.id),
+    example.hash,
+    settings.flagLevel,
+  );
   await recordGate(
     deps,
     slice.key,
-    `Proof by hand: ${example.id} ${request.result} in ${environment} with the flag ${request.flag}`,
+    request.override
+      ? `Override by hand: ${example.id} passed in ${environment} with the flag ${request.flag} although the run is failing, because: ${request.note.trim()}`
+      : `Proof by hand: ${example.id} ${request.result} in ${environment} with the flag ${request.flag}${now === 'disagree' ? ' (a run and a person now disagree)' : ''}`,
     actor,
   );
   return pageOf(deps, slice);
@@ -253,6 +392,21 @@ export async function recordSystemProof(
   const slice = await sliceOrFail(deps, sliceKey);
   const writer = writerOrFail(deps);
   const environment = environmentOrFail(deps, request.environment);
+  overrideOrFail(request);
+  if (request.override) {
+    const read = await readEvidence(deps.tracker, slice.key, [environment], deps.clock.now());
+    const standing = flagOffStanding(
+      (read.evidence?.system ?? []).filter((proof) => proof.kind === 'automated'),
+      environment,
+    );
+    if (standing !== 'failed') {
+      throw new ReleaseRequestError(
+        'nothing_to_override',
+        409,
+        'There is no failing run with the flag off here to override. Record it as an ordinary pass.',
+      );
+    }
+  }
   const proof: SystemProof = {
     environment,
     flag: 'off',
@@ -261,18 +415,63 @@ export async function recordSystemProof(
     at: deps.clock.now().toISOString(),
     by: who(actor),
     ...(request.note.trim() !== '' ? { note: request.note.trim() } : {}),
+    ...(request.override ? { override: true as const } : {}),
   };
   const kept = await addEvidence(
     { tracker: deps.tracker, writer },
     slice.key,
+    environment,
     { system: [proof] },
     actor,
-  ).catch(refuseWhenFull);
+  ).catch(refuseUnkept);
   if (!kept) throw new ReleaseRequestError('slice_not_found', 404);
   await recordGate(
     deps,
     slice.key,
-    `Proof by hand: the system ${request.result} in ${environment} with the flag off`,
+    request.override
+      ? `Override by hand: the system passed in ${environment} with the flag off although the run is failing, because: ${request.note.trim()}`
+      : `Proof by hand: the system ${request.result} in ${environment} with the flag off`,
+    actor,
+  );
+  return pageOf(deps, slice);
+}
+
+/**
+ * One person's word that the run's test still fits an example as it is worded now. Until someone
+ * says so (or the test's tag carries the new wording's hash), a run made after the example was
+ * reworded proves nothing. It is their act, in their name, and it is logged.
+ */
+export async function recordWordingConfirmed(
+  deps: Deps,
+  sliceKey: string,
+  request: z.infer<typeof ConfirmWordingSchema>,
+  actor: User,
+): Promise<SliceProofResponse> {
+  const slice = await sliceOrFail(deps, sliceKey);
+  const writer = writerOrFail(deps);
+  const environment = environmentOrFail(deps, request.environment);
+  const example = slice.examples.find((one) => one.id === request.exampleId);
+  if (!example) throw new ReleaseRequestError('no_such_example', 400, 'The slice has no such example now.');
+  const marked = await confirmWording(
+    { tracker: deps.tracker, writer },
+    slice.key,
+    environment,
+    example.id,
+    example.hash,
+    actor,
+    deps.clock.now(),
+  ).catch(refuseUnkept);
+  if (marked === 0) {
+    throw new ReleaseRequestError(
+      'nothing_to_confirm',
+      409,
+      'No run for this example here is waiting to be confirmed against its wording.',
+    );
+  }
+  await recordGate(
+    deps,
+    slice.key,
+    `Confirmed that the test for ${example.id} still fits its wording (${example.hash.slice(0, 6)}), in ${environment}`,
     actor,
   );
   return pageOf(deps, slice);
@@ -305,7 +504,9 @@ export async function recordFlagStep(
     throw new ReleaseRequestError(
       'no_such_rung',
       400,
-      `A flag that is ${settings.flagLevel} has no such rung.`,
+      settings.flagLevel === 'none'
+        ? 'Slices here are released behind no flag (release.flagLevel is none), so there is no step to record.'
+        : `A flag that is ${settings.flagLevel} has no such rung.`,
     );
   }
   const customers = facesCustomers(request.rung);
@@ -315,16 +516,18 @@ export async function recordFlagStep(
   if (customers && request.rehearsed === null) {
     throw new ReleaseRequestError('bad_request', 400, 'Say whether turning it off was rehearsed.');
   }
-  const [reading, evidence] = await Promise.all([
-    flags.read(slice.key),
-    readEvidence(deps.tracker, slice.key),
+  const notesReader = releaseNotesOnce(deps);
+  const [reading, read] = await Promise.all([
+    flags.read(slice.key, notesReader),
+    readEvidence(notesReader, slice.key, settings.environments, deps.clock.now()),
   ]);
+  if (reading.unreadable === true) throw new ReleaseRequestError('note_unreadable', 409, NOTE_UNREADABLE);
   const advice = flagAdvice({
     level: settings.flagLevel,
     steps: reading.steps,
     to: request.rung,
     rehearsed: customers ? request.rehearsed : null,
-    proved: provedIn(slice.examples, evidence, settings.proveIn, settings.flagLevel).state,
+    proved: provedIn(slice.examples, read.evidence, settings.proveIn, settings.flagLevel).state,
     proveIn: settings.proveIn,
   });
   if (advice.length > 0 && request.reason === null) {
@@ -345,7 +548,7 @@ export async function recordFlagStep(
       actor,
       deps.clock.now(),
     )
-    .catch(refuseWhenFull);
+    .catch(refuseUnkept);
   if (!recorded) throw new ReleaseRequestError('slice_not_found', 404);
   await recordGate(
     deps,

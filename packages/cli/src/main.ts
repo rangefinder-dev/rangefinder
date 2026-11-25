@@ -71,7 +71,7 @@ Commands:
   review <owner/name#N>        Review a pull request. Advises; --publish leaves comments, nothing more
   board                        Print the walk-the-board summary; --send posts it to the team's chat
   audit                        Point out tickets that may not need to be open. Reads only; changes nothing
-  evidence report --slice K --junit F... --environment E
+  evidence report --slice K --junit F... --environment E --flag on|off|n/a
                                For a build: read JUnit files and keep, on the slice, what the tests
                                tagged with its examples show. Writes evidence and nothing else
   evidence show <slice>        Print a slice's proof: examples against environments, flag, dark label
@@ -94,9 +94,14 @@ Options:
                      Default: defaultTeam from the config
   --slice <key>      With "review": the slice the change belongs to, when it cannot be found.
                      With "evidence report": the slice the evidence is for
-  --junit <file>     With "evidence report": a JUnit XML file. Repeatable, or several after one
+  --junit <path>     With "evidence report": a JUnit XML file, a directory of them, or a pattern.
+                     Repeatable, or several after one
   --environment <e>  With "evidence report": where the tests ran, one of release.environments
-  --flag on|off      With "evidence report": the slice's flag during the run. Left out: not said
+  --flag on|off|n/a  With "evidence report": the slice's flag during the run. Required. n/a is
+                     for a slice that has no flag, and proves only where release.flagLevel is none
+  --whole-suite      With "evidence report" and --flag off: these files are the whole suite, so
+                     how the tests outside the slice's examples did is recorded as the system's
+  --at <time>        With "evidence report": when the tests ran, if not now. Never in the future
   --commit <sha>     With "evidence report": the commit that was tested
   --run-url <url>    With "evidence report": an https link to the run
   --publish          With "review": leave the summary and inline findings on the pull request
@@ -238,9 +243,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (!values.slice) return usage('evidence report needs --slice <key>.');
       if (junit.length === 0) return usage('evidence report needs --junit <file>.');
       if (!values.environment) return usage('evidence report needs --environment <name>.');
-      if (values.flag !== undefined && values.flag !== 'on' && values.flag !== 'off') {
-        return usage('--flag is "on" or "off". Leave it out when the run does not know.');
+      // Never assumed: a run that does not say the flag state is refused, so that a failing run
+      // can never be filed where it dents nothing.
+      if (values.flag !== 'on' && values.flag !== 'off' && values.flag !== 'n/a') {
+        return usage(
+          'evidence report needs --flag on, --flag off, or --flag n/a (only for a slice that has no flag).',
+        );
       }
+      const settle = Number(io.env.RANGEFINDER_EVIDENCE_SETTLE_MS);
       return emit(
         await evidenceReportCommand(demoDeps(), {
           slice: values.slice,
@@ -249,6 +259,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
           flag: values.flag,
           commit: values.commit,
           runUrl: values['run-url'],
+          wholeSuite: values['whole-suite'],
+          at: values.at,
+          ...(Number.isFinite(settle) && settle >= 0 && io.env.RANGEFINDER_EVIDENCE_SETTLE_MS
+            ? { settleMs: settle }
+            : {}),
         }),
       );
     }
@@ -514,6 +529,8 @@ function parse(argv: string[]) {
       flag: { type: 'string' },
       commit: { type: 'string' },
       'run-url': { type: 'string' },
+      'whole-suite': { type: 'boolean', default: false },
+      at: { type: 'string' },
       team: { type: 'string' },
       out: { type: 'string' },
       'no-source-control': { type: 'boolean', default: false },

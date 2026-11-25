@@ -126,6 +126,12 @@ export interface Tracker {
    */
   getNote(sliceKey: string, marker: string): Promise<TrackerNote | null>;
   /**
+   * Several of Rangefinder's own notes on one slice, by marker, in ONE reading of the ticket: what
+   * `getNote` would answer for each, null for a marker with no note and for every marker when the
+   * slice is not there. A tracker without this is asked with `getNote`, once per marker.
+   */
+  getNotes?(sliceKey: string, markers: readonly string[]): Promise<Record<string, TrackerNote | null>>;
+  /**
    * The owning teams of the slices in flight, for a tracker that knows more of them than the slices
    * show: one that shows several tickets as one slice lists it for each of those tickets' teams, and
    * a slice names only one. Without this, the teams are the owners of `listSlices({})`.

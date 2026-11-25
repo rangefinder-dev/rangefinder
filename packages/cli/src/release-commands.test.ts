@@ -10,7 +10,7 @@ import {
   loadConfig,
   RangefinderConfigSchema,
 } from '@rangefinder-dev/compose';
-import { readEvidence } from '@rangefinder-dev/release';
+import { proofMarker, readEvidence } from '@rangefinder-dev/release';
 import { readGateLog } from '@rangefinder-dev/server';
 import { expect, test } from 'vitest';
 import { type Io, run } from './main.js';
@@ -71,8 +71,13 @@ const report = (d: Deps, over: Record<string, unknown> = {}) =>
     environment: 'pre-production',
     flag: 'on',
     commit: 'ABCDEF1234',
+    wholeSuite: false,
+    settleMs: 0,
     ...over,
   });
+const ENVS = ['test', 'pre-production', 'production'];
+const held = async (d: Deps, key = 'CLAIM-1') =>
+  (await readEvidence(d.tracker, key, ENVS, new Date())).evidence;
 
 test('evidence report reads JUnit, links tests to examples by their tag, and keeps the evidence on the slice', async () => {
   const d = clean();
@@ -90,7 +95,7 @@ test('evidence report reads JUnit, links tests to examples by their tag, and kee
   // Nothing of a test's own name is printed or kept.
   expect(`${out}${lines.err.join('\n')}`).not.toMatch(/script|rounds totals/);
 
-  const kept = await readEvidence(d.tracker, 'CLAIM-1');
+  const kept = await held(d);
   expect(kept?.entries.map((e) => [e.exampleId, e.result, e.kind, e.environment, e.flag, e.commit])).toEqual([
     ['CLAIM-1-E1', 'passed', 'automated', 'pre-production', 'on', 'abcdef1234'],
     ['CLAIM-1-E2', 'failed', 'automated', 'pre-production', 'on', 'abcdef1234'],
@@ -110,8 +115,8 @@ test('several runs merge by example and environment: the newest wins', async () 
     '<testsuite><testcase name="[CLAIM-1-E2] approves a small claim"/></testsuite>',
   );
   await report(d, { junit: [fixed] });
-  await report(d, { junit: [fixed], environment: 'test', flag: undefined });
-  const kept = await readEvidence(d.tracker, 'CLAIM-1');
+  await report(d, { junit: [fixed], environment: 'test', flag: 'n/a' });
+  const kept = await held(d);
   expect(kept?.entries.map((e) => [e.exampleId, e.environment, e.flag, e.result]).sort()).toEqual([
     ['CLAIM-1-E1', 'pre-production', 'on', 'passed'],
     ['CLAIM-1-E2', 'pre-production', 'on', 'passed'],
@@ -121,15 +126,122 @@ test('several runs merge by example and environment: the newest wins', async () 
   expect(kept?.runs).toHaveLength(3);
 });
 
-test('a run with the flag off records how the rest of the system did', async () => {
+test('the system with the flag off is recorded only from a run declared as the whole suite, with its numbers', async () => {
   const d = clean();
-  const lines = await report(d, { flag: 'off' });
-  expect(lines.out.join('\n')).toMatch(
-    /With the flag off, the tests naming no example of the slice passed: recorded as a pass of the system/,
+  // Not declared whole: one passing test outside the slice proves nothing about the system, and it says why.
+  const part = await report(d, { flag: 'off' });
+  expect(part.out.join('\n')).toMatch(
+    /not declared as the whole suite \(--whole-suite\), so nothing was recorded about the system/,
   );
-  expect((await readEvidence(d.tracker, 'CLAIM-1'))?.system).toEqual([
-    expect.objectContaining({ flag: 'off', result: 'passed', kind: 'automated', tests: 3, failed: 0 }),
+  expect((await held(d))?.system).toEqual([]);
+  const whole = await report(d, { flag: 'off', wholeSuite: true });
+  expect(whole.out.join('\n')).toMatch(
+    /With the flag off, the whole suite passed outside the slice's examples: 5 tests, 0 failed there, 0 skipped\. Recorded as a pass of the system with the flag off/,
+  );
+  expect((await held(d))?.system).toEqual([
+    expect.objectContaining({
+      flag: 'off',
+      result: 'passed',
+      kind: 'automated',
+      tests: 5,
+      failed: 0,
+      skipped: 0,
+      commit: 'abcdef1234',
+    }),
   ]);
+});
+
+test('a later failing run dents the proof, whatever flag state it gives', async () => {
+  const d = clean();
+  await report(d);
+  const failing = file(
+    'failing.xml',
+    '<testsuite><testcase name="[CLAIM-1-E1] shows the status"><failure/></testcase></testsuite>',
+  );
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const lines = await report(d, { junit: [failing], flag: 'n/a' });
+  expect(lines.out.join('\n')).toMatch(/CLAIM-1-E1\s+failed/);
+  const shown = (await evidenceShowCommand(d, 'CLAIM-1', { json: false })).out.join('\n');
+  expect(shown).toMatch(/CLAIM-1-E1 \([0-9a-f]{6}\)\s+none\s+failed since it passed/);
+});
+
+test("a tag may carry the wording's hash; an old hash is reported, and a reworded example's run is marked until confirmed", async () => {
+  const d = clean();
+  const slice = await d.tracker.getSlice('CLAIM-1');
+  const [first, second] = slice?.examples ?? [];
+  if (!first || !second) throw new Error('no examples');
+  const tagged = file(
+    'tagged.xml',
+    `<testsuite><testcase name="[CLAIM-1-E1@${first.hash.slice(0, 6)}] a"/><testcase classname="ClaimTest" name="CLAIM_1_E2_000000_oldWords"/></testsuite>`,
+  );
+  const lines = await report(d, { junit: [tagged] });
+  expect(lines.out.join('\n')).toMatch(
+    /CLAIM-1-E1\s+passed\s+\(1 test\), the tag carries this wording's hash/,
+  );
+  expect(lines.err.join('\n')).toMatch(/names the old wording of CLAIM-1-E2/);
+  expect((await held(d))?.entries.map((e) => [e.exampleId, e.tagged])).toEqual([[first.id, true]]);
+
+  // The example is reworded; the tests carry no hash: recorded, marked, and it proves nothing yet.
+  const getSlice = d.tracker.getSlice.bind(d.tracker);
+  d.tracker.getSlice = async (key) => {
+    const found = await getSlice(key);
+    return found ? { ...found, examples: [{ ...first, hash: 'ffffffffffff' }, second] } : found;
+  };
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const plain = file('plain.xml', '<testsuite><testcase name="[CLAIM-1-E1] a"/></testsuite>');
+  const after = await report(d, { junit: [plain] });
+  expect(after.err.join('\n')).toMatch(
+    /CLAIM-1-E1 was reworded after its test last proved it.*\[CLAIM-1-E1@ffffff\]/s,
+  );
+  expect((await held(d))?.entries.find((e) => e.exampleHash === 'ffffffffffff')).toMatchObject({
+    unconfirmed: true,
+  });
+});
+
+test('--junit takes directories and globs, one file per class, within stated bounds', async () => {
+  const d = clean();
+  const reports = join(dir, 'surefire');
+  mkdirSync(join(reports, 'nested'), { recursive: true });
+  for (let i = 0; i < 60; i += 1) {
+    writeFileSync(
+      join(reports, i % 2 ? 'nested' : '.', `TEST-Class${i}.xml`),
+      `<testsuite name="Class${i}"><testcase name="t${i}"/></testsuite>`,
+    );
+  }
+  writeFileSync(join(reports, 'notes.txt'), 'not a report');
+  const all = await report(d, { junit: [reports] });
+  expect(all.out.join('\n')).toMatch(/from 60 files \(60 tests\)/);
+  const globbed = await report(d, { junit: [join(reports, 'nested', '*.xml')] });
+  expect(globbed.out.join('\n')).toMatch(/from 30 files/);
+  await expect(report(d, { junit: [join(reports, 'nothing-*.xml')] })).rejects.toThrow(/matched no file/);
+  await expect(report(d, { junit: [reports], maxFiles: 10 })).rejects.toThrow(
+    /more than 10 JUnit files.*Nothing was recorded/s,
+  );
+  await expect(report(d, { junit: [reports], maxTotalBytes: 500 })).rejects.toThrow(
+    /more than 500 bytes.*Nothing was recorded/s,
+  );
+});
+
+test('a time in the future is refused, and nothing is recorded', async () => {
+  const d = clean();
+  await expect(report(d, { at: '2099-01-01T00:00:00.000Z' })).rejects.toThrow(/--at is in the future/);
+  await expect(report(d, { at: 'yesterday' })).rejects.toThrow(/--at/);
+  expect(await held(d)).toBeNull();
+  await report(d, { at: '2026-11-01T00:00:00.000Z' });
+  expect((await held(d))?.entries[0]?.at).toBe('2026-11-01T00:00:00.000Z');
+});
+
+test('a note that cannot be read, or is full, stops the report and says exactly what to do', async () => {
+  const d = clean();
+  const writer = d.trackerWriter;
+  if (!writer) throw new Error('no writer');
+  await writer.upsertNote('CLAIM-1', {
+    marker: proofMarker('pre-production'),
+    text: 'typed over',
+    actor: { id: 'x', name: 'X', email: 'x@example.test' },
+  });
+  await expect(report(d)).rejects.toThrow(/could not read.*Nothing was written/s);
+  expect((await d.tracker.getNote('CLAIM-1', proofMarker('pre-production')))?.text).toBe('typed over');
 });
 
 test('hostile or broken JUnit is refused with a short reason, and nothing is written', async () => {
@@ -157,7 +269,7 @@ test('hostile or broken JUnit is refused with a short reason, and nothing is wri
   await expect(report(d, { junit: [join(dir, 'missing.xml')] })).rejects.toBeInstanceOf(InputError);
   await expect(report(d, { junit: [dir] })).rejects.toBeInstanceOf(InputError);
   await expect(report(d, { junit: [] })).rejects.toBeInstanceOf(InputError);
-  expect(await readEvidence(d.tracker, 'CLAIM-1')).toBeNull();
+  expect(await held(d)).toBeNull();
 });
 
 test('what the run says of itself is checked before anything is read or written', async () => {
@@ -167,10 +279,10 @@ test('what the run says of itself is checked before anything is read or written'
   await expect(report(d, { runUrl: 'javascript:alert(1)' })).rejects.toThrow(/--run-url/);
   await expect(report(d, { runUrl: 'http://ci.example/run/1' })).rejects.toThrow(/--run-url/);
   await expect(report(d, { slice: 'NOPE-1' })).rejects.toBeInstanceOf(InputError);
-  expect(await readEvidence(d.tracker, 'CLAIM-1')).toBeNull();
+  expect(await held(d)).toBeNull();
   const ok = await report(d, { runUrl: 'https://ci.example/run/1' });
   expect(ok.out.length).toBeGreaterThan(0);
-  expect((await readEvidence(d.tracker, 'CLAIM-1'))?.entries[0]?.runUrl).toBe('https://ci.example/run/1');
+  expect((await held(d))?.entries[0]?.runUrl).toBe('https://ci.example/run/1');
 });
 
 test('it writes only with the module on and tracker writes on', async () => {
@@ -184,7 +296,7 @@ test('it writes only with the module on and tracker writes on', async () => {
 test('evidence show prints the examples against the environments, the flag, and whether the slice is proved', async () => {
   const lines = await evidenceShowCommand(deps(), 'CLAIM-1', { json: false });
   const out = lines.out.join('\n');
-  expect(out).toMatch(/CLAIM-1-E1\s+passed\s+passed\s+passed/);
+  expect(out).toMatch(/CLAIM-1-E1 \([0-9a-f]{6}\)\s+passed\s+passed\s+passed/);
   expect(out).toMatch(/Proved in production/);
   expect(out).toMatch(
     /Flag \(gradual, recorded\): on for a group \(Pilot: 200 policy holders in the north-west\)/,
@@ -200,9 +312,7 @@ test("release show prints the three groups, by the release's name or its id", as
     expect(out).toMatch(/Release 2026\.11/);
     expect(out).toMatch(/Proved and ready \(1\)\n {2}CLAIM-1 /);
     expect(out).toMatch(/Dark and safe to ship \(2\)/);
-    expect(out).toMatch(
-      /Merged but neither \(1\)\n {2}QUOTE-4 .*\n {4}Not dark, and not proved in production/,
-    );
+    expect(out).toMatch(/Needs attention \(1\)\n {2}QUOTE-4 .*\n {4}Not dark, and not proved in production/);
     expect(out).toMatch(/No decision is recorded/);
   }
   await expect(releaseShowCommand(deps(), 'no such release', { json: false })).rejects.toBeInstanceOf(
@@ -242,7 +352,7 @@ const releaseConfig = file(
 );
 
 test('from the command line: the commands, their arguments and their exit codes', async () => {
-  const env = { RANGEFINDER_CONFIG: releaseConfig };
+  const env = { RANGEFINDER_CONFIG: releaseConfig, RANGEFINDER_EVIDENCE_SETTLE_MS: '0' };
   const ok = io(env);
   expect(
     await run(
@@ -264,11 +374,24 @@ test('from the command line: the commands, their arguments and their exit codes'
     ),
   ).toBe(0);
   expect(ok.out.join('\n')).toMatch(/CLAIM-2: evidence recorded for test/);
-  // Several files after one --junit, as a shell glob gives them.
+  // Several files after one --junit, as a shell glob gives them. A file named twice is read once.
   const many = io(env);
   expect(
     await run(
-      ['evidence', 'report', '--slice', 'CLAIM-2', '--environment', 'test', '--junit', junit, junit],
+      [
+        'evidence',
+        'report',
+        '--slice',
+        'CLAIM-2',
+        '--environment',
+        'test',
+        '--flag',
+        'n/a',
+        '--junit',
+        junit,
+        file('second.xml', readFileSync(junit, 'utf8')),
+        junit,
+      ],
       many.value,
     ),
   ).toBe(0);
@@ -276,9 +399,11 @@ test('from the command line: the commands, their arguments and their exit codes'
 
   const usage: string[][] = [
     ['evidence'],
-    ['evidence', 'report', '--junit', junit, '--environment', 'test'],
-    ['evidence', 'report', '--slice', 'CLAIM-2', '--environment', 'test'],
-    ['evidence', 'report', '--slice', 'CLAIM-2', '--junit', junit],
+    ['evidence', 'report', '--junit', junit, '--environment', 'test', '--flag', 'on'],
+    ['evidence', 'report', '--slice', 'CLAIM-2', '--environment', 'test', '--flag', 'on'],
+    ['evidence', 'report', '--slice', 'CLAIM-2', '--junit', junit, '--flag', 'on'],
+    // The flag state is never assumed: a run that does not say it is refused.
+    ['evidence', 'report', '--slice', 'CLAIM-2', '--junit', junit, '--environment', 'test'],
     [
       'evidence',
       'report',
@@ -309,7 +434,7 @@ test('from the command line: the commands, their arguments and their exit codes'
   expect(off.err.join('\n')).toMatch(/modules\.release/);
   expect(
     await run(
-      ['evidence', 'report', '--slice', 'CLAIM-2', '--junit', junit, '--environment', 'test'],
+      ['evidence', 'report', '--slice', 'CLAIM-2', '--junit', junit, '--environment', 'test', '--flag', 'on'],
       io({ RANGEFINDER_CONFIG: DEMO }).value,
     ),
   ).toBe(1);

@@ -116,6 +116,38 @@ test('a step to testers or back to off draws no advice, and a rung the level lac
   ).toMatch(/skips/);
 });
 
+test('with no step recorded the advice says so, and does not call the flag off', () => {
+  const advice = flagAdvice({
+    level: 'targeted',
+    steps: [],
+    to: 'everyone',
+    rehearsed: true,
+    proved: 'proved',
+    proveIn: 'production',
+  });
+  expect(advice.join(' ')).toMatch(/skips "on for testers": no flag step is recorded/);
+  expect(advice.join(' ')).not.toMatch(/recorded as off/);
+  const afterOff = flagAdvice({
+    level: 'targeted',
+    steps: [step({ rung: 'off' })],
+    to: 'everyone',
+    rehearsed: true,
+    proved: 'proved',
+    proveIn: 'production',
+  });
+  expect(afterOff.join(' ')).toMatch(/the flag is recorded as off/);
+});
+
+test('a closed slice is called Closed, and with no flag at all there is no ladder', () => {
+  expect(flagStageMismatch('closed', step({ rung: 'testers' }))).toBe(
+    'The stage is Closed, but the flag is recorded as on for testers.',
+  );
+  expect(flagStageMismatch('released', step({ rung: 'off' }))).toBe(
+    'The stage is Released, but the flag is recorded as off.',
+  );
+  expect(rungsFor('none')).toEqual([]);
+});
+
 test('status against flag: on for everyone and not released, or released and not on for everyone', () => {
   expect(flagStageMismatch('in-testing', step({ rung: 'everyone' }))).toMatch(/on for everyone/);
   expect(flagStageMismatch('released', step({ rung: 'testers' }))).toMatch(/Released/);

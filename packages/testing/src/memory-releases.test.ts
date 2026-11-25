@@ -1,5 +1,5 @@
 import { InMemoryReleases, InMemoryTracker, sampleData } from '@rangefinder-dev/adapter-memory';
-import { FlagRecordSchema, SliceEvidenceSchema } from '@rangefinder-dev/core';
+import { EvidenceNoteSchema, FlagRecordSchema } from '@rangefinder-dev/core';
 import { readStructuredNote } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { releasesContract } from './releases-contract.js';
@@ -38,11 +38,18 @@ test("the release sample is the book's example: four tasks shipped dark, a flag 
   );
   expect(flag.steps.map((step) => step.rung)).toEqual(['off', 'testers', 'group']);
   expect(flag.steps.at(-1)?.audience).toMatch(/pilot/i);
-  const proof = SliceEvidenceSchema.parse(
-    readStructuredNote((await tracker.getNote('CLAIM-1', 'proof'))?.text ?? ''),
+  const production = EvidenceNoteSchema.parse(
+    readStructuredNote((await tracker.getNote('CLAIM-1', 'proof:production'))?.text ?? ''),
   );
-  expect(proof.entries.some((entry) => entry.kind === 'person')).toBe(true);
-  expect(proof.entries.some((entry) => entry.kind === 'automated')).toBe(true);
+  expect(production.entries.every((entry) => entry.kind === 'person')).toBe(true);
+  const preProduction = EvidenceNoteSchema.parse(
+    readStructuredNote((await tracker.getNote('CLAIM-1', 'proof:pre-production'))?.text ?? ''),
+  );
+  expect(preProduction.entries.every((entry) => entry.kind === 'automated')).toBe(true);
+  // And the two things that must never read as green: a failure after a pass, and a disagreement.
+  const saved = (await tracker.getNotes('QUOTE-5', ['proof:pre-production', 'proof:production'])) ?? {};
+  expect(saved['proof:pre-production']?.text).toMatch(/"passedAt"/);
+  expect(saved['proof:production']?.text).toMatch(/"automated".*"person"/);
   expect(JSON.stringify(seed)).not.toMatch(/https?:\/\//);
 });
 

@@ -298,9 +298,12 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
     if (m && method === 'GET') {
       const found = (repo.comparisons ?? []).find((c) => c.base === m?.[1] && c.head === m?.[2]);
       if (!found) return notFound();
+      // GitHub pages the commits of a comparison, at most a hundred to a page.
+      const perPage = Math.min(100, Number(url.searchParams.get('per_page') ?? '30'));
+      const from = (Number(url.searchParams.get('page') ?? '1') - 1) * perPage;
       return json(200, {
         total_commits: found.commits.length,
-        commits: found.commits.map((c) => ({
+        commits: found.commits.slice(from, from + perPage).map((c) => ({
           sha: c.sha,
           commit: { message: c.title, author: { name: c.author } },
         })),

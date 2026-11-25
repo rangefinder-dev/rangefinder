@@ -40,8 +40,32 @@
   border-left-color: var(--accent);
 }
 
-.proof-failed {
+.proof-failed,
+.proof-failed-since-passed,
+.proof-disagree {
   border-left-color: var(--warn);
+}
+
+.proof-note {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.proof-hash {
+  display: block;
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  user-select: all;
+}
+
+.proof-confirm {
+  margin-top: 4px;
+}
+
+.proof-override {
+  font-weight: 400;
 }
 
 .proof-void .proof-state {
@@ -59,6 +83,10 @@
   font-size: 12px;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+.proof-by + .proof-by {
+  margin-top: 4px;
 }
 
 .proof-reasons {

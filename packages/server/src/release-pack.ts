@@ -7,11 +7,13 @@ import {
   isTeamDone,
   MAX_DECISION_REASON,
   MAX_RELEASE_PACK_SLICES,
+  type MergeState,
   type Proved,
   placeInRelease,
   proofGrid,
   provedIn,
   type ReleaseDecision,
+  type ReleaseDecisionShown,
   type ReleaseDefectLine,
   type ReleaseItem,
   type ReleasePackResponse,
@@ -24,7 +26,14 @@ import {
   type User,
   VERSION_ID,
 } from '@rangefinder-dev/core';
-import { isRef, isRepo, PortUnavailableError, type ReleaseTicketList } from '@rangefinder-dev/ports';
+import {
+  isRef,
+  isRepo,
+  NoteNotKeptError,
+  NoteUnreadableError,
+  PortUnavailableError,
+  type ReleaseTicketList,
+} from '@rangefinder-dev/ports';
 import {
   buildDocuments,
   keepDecision,
@@ -37,15 +46,22 @@ import {
 } from '@rangefinder-dev/release';
 import { z } from 'zod';
 import { recordGate } from './gate-log.js';
-import { ReleaseRequestError } from './proof.js';
+import { evidenceNotes, ReleaseRequestError, releaseNotesOnce } from './proof.js';
 import { compareSliceKeys, inBatches } from './slices.js';
 
 /**
  * A release as whoever assembles it needs to see it: the tickets carrying its name in three
- * groups, its defects, and the three documents, made afresh on every read from the tracker and
- * source control. And the owner's decision, which is theirs: this records it, bound to exactly
- * what they were shown, and does nothing else. It does not mark the release released, switch a
- * flag, or move or close a ticket.
+ * groups, its defects, and the three documents, made from the tracker and source control. And the
+ * owner's decision, which is theirs: this records it, bound to exactly what they were shown, and
+ * does nothing else. It does not mark the release released, switch a flag, or move or close a
+ * ticket.
+ *
+ * What it costs. One search for the release's tickets; for each slice read in full (at most 30),
+ * one read of the slice and ONE reading of its comments for every note; one search for their
+ * tasks; one read per feature; one search for open defects; one search of pull requests per repo
+ * and one request per `compare:` line. A pack is held for a few seconds, so that a page, its
+ * reload and a decision made from it do not each pay that again, and is dropped the moment
+ * anything is recorded through Rangefinder.
  */
 
 const READS_AT_ONCE = 4;
@@ -56,6 +72,9 @@ const MAX_KEYS = 200;
 const MAX_DEFERRED = 50;
 const MAX_COMPARISONS = 5;
 const MAX_OTHER_NAMED = 10;
+const MAX_DECISIONS_SHOWN = 10;
+/** How long a pack is held, unless a caller says otherwise. */
+export const PACK_KEPT_MS = 5_000;
 
 export const ReleaseDecisionRequestSchema = z.strictObject({
   decision: z.enum(['release', 'do-not-release']),
@@ -76,20 +95,34 @@ interface ReadSlice {
   slice: Slice;
   evidence: SliceEvidence | null;
   rung: Rung | null;
-  proved: Proved;
+  audience: string | null;
+  /** Null when the proof for the environment that matters could not be read. */
+  proved: Proved | null;
   decisions: ReleaseDecision[];
 }
 
 /** `compare: owner/name base...head`, one to a line of the release's description. */
-const COMPARE_LINE = /^\s*compare:\s*(\S+)\s+(\S+?)\.\.\.(\S+)\s*$/i;
+const COMPARE_LINE = /^\s*compare:\s*(.*)$/i;
+const COMPARE_ARGS = /^(\S+)\s+(\S+?)\.\.\.(\S+)$/;
+
+interface Changes {
+  changes: PackChanges;
+  /** For each ticket of the release a pull request mentions: its pull requests, and which are open. */
+  pulls: Map<string, { merged: string[]; open: string[] }>;
+  /** Why merge state is not known for a ticket nothing was found for. */
+  unknownWhy: string;
+}
 
 async function changesOf(
   deps: Pick<Deps, 'sourceControl'>,
   list: ReleaseTicketList,
   tasks: readonly Task[],
-): Promise<PackChanges> {
+): Promise<Changes> {
+  const pulls: Changes['pulls'] = new Map();
   const sourceControl = deps.sourceControl;
-  if (!sourceControl) return { state: 'not-configured' };
+  if (!sourceControl) {
+    return { changes: { state: 'not-configured' }, pulls, unknownWhy: 'source control is not configured' };
+  }
   const notes: string[] = [];
   const inRelease = new Set(list.tickets.map((ticket) => ticket.key));
   const sliceKeys = new Set(
@@ -134,6 +167,14 @@ async function changesOf(
         if (matches.truncated)
           notes.push(`${repo} has more pull requests than were searched; older ones may be missing.`);
         for (const { pullRequest, mentions } of matches.matches) {
+          // One closed without merging is evidence of nothing: it is left out.
+          if (pullRequest.state === 'closed') continue;
+          const name = `${pullRequest.repo} #${pullRequest.number}`;
+          for (const key of mentions) {
+            const held = pulls.get(key) ?? { merged: [], open: [] };
+            held[pullRequest.state === 'merged' ? 'merged' : 'open'].push(name);
+            pulls.set(key, held);
+          }
           if (pullRequest.state !== 'merged') continue;
           pullRequests.push({
             repo: pullRequest.repo,
@@ -146,30 +187,68 @@ async function changesOf(
         }
       });
     }
-    const comparisons: Extract<PackChanges, { state: 'read' }>['comparisons'] = [];
-    for (const line of list.version.description.split('\n')) {
-      const match = COMPARE_LINE.exec(line);
-      if (!match || comparisons.length >= MAX_COMPARISONS) continue;
-      const [, repo = '', base = '', head = ''] = match;
-      // What a release names is untrusted text: only a repo and refs that could be ones are asked about.
-      if (!isRepo(repo) || !isRef(base) || !isRef(head)) continue;
-      const result = sourceControl.compareRefs
-        ? await sourceControl.compareRefs(repo, base, head)
-        : undefined;
+  } catch (error) {
+    // Source control being down costs the change log, and the change log says so.
+    if (error instanceof PortUnavailableError && error.port === 'source-control') {
+      return {
+        changes: { state: 'unavailable' },
+        pulls: new Map(),
+        unknownWhy: 'source control could not be reached',
+      };
+    }
+    throw error;
+  }
+
+  const comparisons: Extract<PackChanges, { state: 'read' }>['comparisons'] = [];
+  let unreadable = 0;
+  let dropped = 0;
+  for (const line of list.version.description.split('\n')) {
+    const said = COMPARE_LINE.exec(line);
+    if (!said) continue;
+    const match = COMPARE_ARGS.exec((said[1] ?? '').trim());
+    const [, repo = '', base = '', head = ''] = match ?? [];
+    // What a release names is untrusted text: only a repo and refs that could be ones are asked
+    // about. A line that cannot be read uses up no place: it is counted, and said.
+    if (!match || !isRepo(repo) || !isRef(base) || !isRef(head)) {
+      unreadable += 1;
+      continue;
+    }
+    if (comparisons.length >= MAX_COMPARISONS) {
+      dropped += 1;
+      continue;
+    }
+    if (!sourceControl.compareRefs) {
+      comparisons.push({ repo, base, head, result: 'cannot-compare' });
+      continue;
+    }
+    try {
       comparisons.push({
         repo,
         base,
         head,
-        result: result === undefined ? 'cannot-compare' : (result ?? 'not-found'),
+        result: (await sourceControl.compareRefs(repo, base, head)) ?? 'not-found',
       });
+    } catch (error) {
+      // One comparison that is slow or fails costs that comparison, never the rest of the log.
+      if (!(error instanceof PortUnavailableError)) throw error;
+      comparisons.push({ repo, base, head, result: 'unavailable' });
     }
-    return { state: 'read', pullRequests, comparisons, notes };
-  } catch (error) {
-    // Source control being down costs the change log, and the change log says so.
-    if (error instanceof PortUnavailableError && error.port === 'source-control')
-      return { state: 'unavailable' };
-    throw error;
   }
+  if (unreadable > 0) {
+    notes.push(
+      `${unreadable} compare line${unreadable === 1 ? '' : 's'} in the release's description could not be read as "compare: owner/name base...head" and ${unreadable === 1 ? 'was' : 'were'} passed over.`,
+    );
+  }
+  if (dropped > 0) {
+    notes.push(
+      `${dropped} more compare line${dropped === 1 ? ' was' : 's were'} not read: at most ${MAX_COMPARISONS} are.`,
+    );
+  }
+  return {
+    changes: { state: 'read', pullRequests, comparisons, notes },
+    pulls,
+    unknownWhy: 'no pull request mentions it in the repos its tasks name',
+  };
 }
 
 const defectLine = (
@@ -183,14 +262,49 @@ const defectLine = (
   urgent: ticket.urgent,
 });
 
+/** A pack as it is for everyone: what the person asking may do is added per person. */
 interface Pack {
-  response: ReleasePackResponse;
+  response: Omit<ReleasePackResponse, 'canDecide' | 'whyNot'>;
   /** The slices carrying the release, by key: where a decision is written. */
   sliceKeys: string[];
   cut: boolean;
 }
 
-async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> {
+/** The decisions held for this release across its slices: each with how many slices hold it. */
+function decisionsShown(
+  held: ReadonlyArray<readonly ReleaseDecision[]>,
+  versionId: string,
+  hash: string,
+  of: number,
+): ReleaseDecisionShown[] {
+  const found = new Map<string, { decision: ReleaseDecision; slices: number }>();
+  for (const decisions of held) {
+    for (const decision of decisions) {
+      if (decision.versionId !== versionId) continue;
+      const identity = JSON.stringify([
+        decision.at,
+        decision.email,
+        decision.decision,
+        decision.packHash,
+        decision.reason,
+      ]);
+      const seen = found.get(identity);
+      if (seen) seen.slices += 1;
+      else found.set(identity, { decision, slices: 1 });
+    }
+  }
+  return [...found.values()]
+    .sort((a, b) => (a.decision.at < b.decision.at ? 1 : a.decision.at > b.decision.at ? -1 : 0))
+    .slice(0, MAX_DECISIONS_SHOWN)
+    .map(({ decision, slices }, place) => {
+      const samePack = decision.packHash === hash;
+      // Only the newest can be current, and never while some slice of the release does not hold
+      // it (it is then partly recorded) or while it is of another pack.
+      return { ...decision, samePack, slices, of, current: place === 0 && samePack && slices === of };
+    });
+}
+
+async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
   const { tracker, releases, flags, config } = deps;
   if (!releases || !VERSION_ID.test(versionId)) throw new ReleaseRequestError('release_not_found', 404);
   const list = await releases.listTickets(versionId);
@@ -201,6 +315,11 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
     notes.push(
       `The release holds more tickets than are read: only the first ${list.tickets.length} are here.`,
     );
+  if (config.tracker.kind === 'jira' && config.tracker.platformStories) {
+    notes.push(
+      'Slices shown from several platform stories are listed here story by story, each on its own, and nothing can be recorded for them in this deployment yet.',
+    );
+  }
 
   const sliceTickets = list.tickets.filter((ticket) => ticket.kind === 'slice');
   const sliceKeys = sliceTickets.map((ticket) => ticket.key);
@@ -226,21 +345,38 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
       `Only ${MAX_RELEASE_PACK_SLICES} slices of a release are read in full: ${wanted.length - toRead.length} more were not read, and what is said of them is that their proof could not be read.`,
     );
   }
+  // Each slice's ticket is read once for all of its notes: its proof, its flag and its decisions.
+  const notesReader = releaseNotesOnce(deps);
+  const now = deps.clock.now();
   const read = new Map<string, ReadSlice>();
   await inBatches(toRead, READS_AT_ONCE, async (key) => {
     const slice = await tracker.getSlice(key);
     if (!slice) return;
     const [evidence, reading, decisions] = await Promise.all([
-      readEvidence(tracker, key),
-      flags ? flags.read(key) : null,
-      inRelease.has(key) ? readDecisions(tracker, key) : [],
+      readEvidence(notesReader, key, settings.environments, now),
+      flags ? flags.read(key, notesReader) : null,
+      inRelease.has(key) ? readDecisions(notesReader, key) : { decisions: [], unreadable: false },
     ]);
+    for (const note of evidenceNotes(evidence)) notes.push(`${key}: ${note}`);
+    if (reading?.unreadable === true) {
+      notes.push(
+        `${key}: there is a record of its flag that could not be read, so where the flag stands is not known.`,
+      );
+    }
+    if (decisions.unreadable) {
+      notes.push(`${key}: there is a decision note that could not be read; any decision in it is not shown.`);
+    }
+    const state = reading ? flagState(reading.steps) : null;
     read.set(key, {
       slice,
-      evidence,
-      rung: reading ? (flagState(reading.steps)?.rung ?? null) : null,
-      proved: provedIn(slice.examples, evidence, settings.proveIn, settings.flagLevel),
-      decisions,
+      evidence: evidence.evidence,
+      rung: state?.rung ?? null,
+      audience: state?.audience ?? null,
+      // Proof that is there and cannot be read is not "no proof": it is not known.
+      proved: evidence.unreadable.includes(settings.proveIn)
+        ? null
+        : provedIn(slice.examples, evidence.evidence, settings.proveIn, settings.flagLevel),
+      decisions: decisions.decisions,
     });
   });
   const taskList = await tracker.listTasksFor([...read.keys()]);
@@ -253,10 +389,36 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
   );
   const featureOf = new Map(features.filter((f): f is Feature => f !== null).map((f) => [f.key, f.title]));
 
+  const { changes, pulls, unknownWhy } = await changesOf(deps, list, taskList.tasks);
+  /** Whether a ticket's work is merged: its own pull requests and, for a slice, its tasks' in this release. */
+  const mergedOf = (ticket: ReleaseTicket): MergeState => {
+    const keys = [
+      ticket.key,
+      ...list.tickets
+        .filter((one) => one.kind === 'task' && one.parentKey === ticket.key)
+        .map((one) => one.key),
+    ];
+    const open = keys.flatMap((key) => pulls.get(key)?.open ?? []);
+    if (open.length > 0) {
+      const named = [...new Set(open)];
+      return {
+        state: 'open',
+        why: brief(
+          `${named.slice(0, 3).join(', ')}${named.length > 3 ? ` and ${named.length - 3} more` : ''} ${named.length === 1 ? 'is' : 'are'} open`,
+          300,
+        ),
+      };
+    }
+    return keys.some((key) => (pulls.get(key)?.merged.length ?? 0) > 0)
+      ? { state: 'merged', why: '' }
+      : { state: 'unknown', why: unknownWhy };
+  };
+
   const items: ReleaseItem[] = [];
   for (const ticket of [...sliceTickets, ...loneTasks].sort((a, b) => compareSliceKeys(a.key, b.key))) {
     const isSlice = ticket.kind === 'slice';
     const held = read.get(isSlice ? ticket.key : (ticket.parentKey ?? ''));
+    const merged = mergedOf(ticket);
     const placed = placeInRelease({
       kind: isSlice ? 'slice' : 'task',
       level: settings.flagLevel,
@@ -264,6 +426,7 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
       rung: held?.rung ?? null,
       proved: held?.proved ?? null,
       sliceKey: isSlice ? null : ticket.parentKey,
+      merged,
     });
     items.push({
       key: ticket.key,
@@ -284,10 +447,12 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
       reason: placed.reason.slice(0, 1200),
       proved: isSlice ? (held?.proved ?? null) : null,
       rung: held?.rung ?? null,
+      audience: held?.audience?.slice(0, 100) ?? null,
       mismatch:
         isSlice && held && ticket.stage
           ? flagStageMismatch(ticket.stage, held.rung ? { rung: held.rung } : null)
           : null,
+      merged,
     });
   }
 
@@ -320,18 +485,27 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
         examples: held.slice.examples.length,
         hashes: Object.fromEntries(held.slice.examples.map((example) => [example.id, example.hash])),
         evidence: held.evidence,
-        grid: proofGrid(held.slice.examples.slice(0, 200), held.evidence, settings.environments),
+        grid: proofGrid(
+          held.slice.examples.slice(0, 200),
+          held.evidence,
+          settings.environments,
+          settings.flagLevel,
+        ),
+        proved:
+          held.proved ?? provedIn(held.slice.examples, held.evidence, settings.proveIn, settings.flagLevel),
       },
     ];
   });
   const changedAfterProof = sliceKeys.flatMap((key) => {
     const held = read.get(key);
     if (!held) return [];
-    const now = new Map(held.slice.examples.map((example) => [example.id, example.hash]));
+    const current = new Map(held.slice.examples.map((example) => [example.id, example.hash]));
     const examples = [
       ...new Set(
         (held.evidence?.entries ?? [])
-          .filter((entry) => now.has(entry.exampleId) && now.get(entry.exampleId) !== entry.exampleHash)
+          .filter(
+            (entry) => current.has(entry.exampleId) && current.get(entry.exampleId) !== entry.exampleHash,
+          )
           .map((entry) => entry.exampleId),
       ),
     ];
@@ -340,7 +514,6 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
       : [];
   });
 
-  const changes = await changesOf(deps, list, taskList.tasks);
   const documents = buildDocuments({
     version: list.version,
     flagLevel: settings.flagLevel,
@@ -354,26 +527,12 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
     notes,
   });
   const tickets = list.tickets.map((ticket) => ticket.key);
-  const hash = packHash(list.version, tickets, documents);
-
-  // The newest decision any slice of the release holds for it. One recorded before a ticket joined
-  // is still on the tickets that were there.
-  const newest = [...read.values()]
-    .flatMap((held) => held.decisions)
-    .filter((decision) => decision.versionId === list.version.id)
-    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))[0];
-
-  const whyNot = !isReleaseOwner(config, user)
-    ? 'Only a release owner records the decision: the addresses in release.owners in the config file.'
-    : deps.trackerWriter === null
-      ? 'Writing to the tracker is switched off, so a decision cannot be kept.'
-      : sliceKeys.length === 0
-        ? 'No slice carries this release, so there is nowhere to keep a decision.'
-        : sliceKeys.length > MAX_RELEASE_PACK_SLICES
-          ? `The release has more than ${MAX_RELEASE_PACK_SLICES} slices, which is more than a decision is written on: it would rest on slices that were not read.`
-          : list.cut
-            ? 'The release holds more tickets than were read, so a decision would rest on a pack that is not whole.'
-            : null;
+  const hash = packHash(
+    list.version,
+    tickets,
+    sliceKeys.map((key) => [key, read.get(key)?.rung ?? null] as const),
+    documents,
+  );
 
   return {
     sliceKeys,
@@ -389,28 +548,90 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
       documents,
       hash,
       tickets,
-      decision: newest ? { ...newest, current: newest.packHash === hash } : null,
-      canDecide: whyNot === null,
-      whyNot,
+      decisions: decisionsShown(
+        sliceKeys.map((key) => read.get(key)?.decisions ?? []),
+        list.version.id,
+        hash,
+        sliceKeys.length,
+      ),
       notes: notes.slice(0, 40),
     },
   };
 }
+
+/** Packs lately made, by the tracker they were read from. Dropped on any write through Rangefinder. */
+const kept = new WeakMap<object, Map<string, { at: number; pack: Promise<Pack> }>>();
+
+/** Drops every pack held: something was recorded, and what is held may now be out of date. */
+export function forgetReleasePacks(deps: Pick<Deps, 'tracker'>): void {
+  kept.delete(deps.tracker);
+}
+
+export interface PackOptions {
+  /** How long a pack is held. 0 holds none. Default PACK_KEPT_MS. */
+  keptMs?: number | undefined;
+  /** The time in milliseconds. Tests pass their own. */
+  now?: (() => number) | undefined;
+}
+
+/** The pack, made now or held from a moment ago. A failed making is never held. */
+function packOf(deps: Deps, versionId: string, options: PackOptions = {}): Promise<Pack> {
+  const keptMs = options.keptMs ?? PACK_KEPT_MS;
+  if (keptMs <= 0) return buildPack(deps, versionId);
+  const now = (options.now ?? Date.now)();
+  let held = kept.get(deps.tracker);
+  if (!held) {
+    held = new Map();
+    kept.set(deps.tracker, held);
+  }
+  const found = held.get(versionId);
+  if (found && now - found.at < keptMs) return found.pack;
+  const pack = buildPack(deps, versionId);
+  held.set(versionId, { at: now, pack });
+  pack.catch(() => {
+    if (held.get(versionId)?.pack === pack) held.delete(versionId);
+  });
+  return pack;
+}
+
+/** Why this person may not record a decision on this pack now, or null when they may. */
+function whyNotOf(deps: Deps, pack: Pack, user: User): string | null {
+  const { sliceKeys } = pack;
+  return !isReleaseOwner(deps.config, user)
+    ? 'Only a release owner records the decision: the addresses in release.owners in the config file.'
+    : deps.trackerWriter === null
+      ? 'Writing to the tracker is switched off, so a decision cannot be kept.'
+      : sliceKeys.length === 0
+        ? 'No slice carries this release, so there is nowhere to keep a decision.'
+        : sliceKeys.length > MAX_RELEASE_PACK_SLICES
+          ? `The release has more than ${MAX_RELEASE_PACK_SLICES} slices, which is more than a decision is written on: it would rest on slices that were not read.`
+          : pack.cut
+            ? 'The release holds more tickets than were read, so a decision would rest on a pack that is not whole.'
+            : null;
+}
+
+const shown = (deps: Deps, pack: Pack, user: User): ReleasePackResponse => {
+  const whyNot = whyNotOf(deps, pack, user);
+  return { ...pack.response, canDecide: whyNot === null, whyNot };
+};
 
 /** The release as it stands now. Reads only. */
 export async function buildReleasePack(
   deps: Deps,
   versionId: string,
   user: User,
+  options: PackOptions = {},
 ): Promise<ReleasePackResponse> {
-  return (await packOf(deps, versionId, user)).response;
+  return shown(deps, await packOf(deps, versionId, options), user);
 }
 
 /**
  * The owner's decision on a release: "release" or "do not release", with a reason. Only a listed
- * owner may record one, and only for the pack they were shown: the pack is made again here, and
+ * owner may record one, and only for the pack they were shown: the pack is made here, once, and
  * when its hash is not the one sent, nothing is recorded. It is written on each slice of the
- * release and in each slice's gate log, and that is all that happens.
+ * release and in each slice's gate log, and that is all that happens. When it could not be
+ * written on every slice, that is said, with how many: such a decision is shown as partly
+ * recorded, never as current.
  */
 export async function recordReleaseDecision(
   deps: Deps,
@@ -421,9 +642,11 @@ export async function recordReleaseDecision(
   if (!isReleaseOwner(deps.config, actor)) throw new ReleaseRequestError('not_release_owner', 403);
   const writer = deps.trackerWriter;
   if (!writer) throw new ReleaseRequestError('writes_off', 409);
-  const pack = await packOf(deps, versionId, actor);
-  if (pack.response.whyNot !== null)
-    throw new ReleaseRequestError('release_too_big', 409, pack.response.whyNot);
+  // Made afresh, and once: the decision is bound to what the tracker says now, not a moment ago.
+  forgetReleasePacks(deps);
+  const pack = await buildPack(deps, versionId);
+  const whyNot = whyNotOf(deps, pack, actor);
+  if (whyNot !== null) throw new ReleaseRequestError('release_too_big', 409, whyNot);
   if (pack.response.hash !== request.packHash) throw new ReleaseRequestError('pack_changed', 409);
   const decision: ReleaseDecision = {
     release: pack.response.version.name,
@@ -438,24 +661,50 @@ export async function recordReleaseDecision(
   };
   const words = `Release ${brief(decision.release, 80)}: decided ${request.decision === 'release' ? 'to release' : 'not to release'}, on pack ${decision.packHash.slice(0, 12)}`;
   const written = await inBatches(pack.sliceKeys, READS_AT_ONCE, async (key) => {
-    const kept = await keepDecision({ tracker: deps.tracker, writer }, key, decision, actor).catch(
+    const done = await keepDecision({ tracker: deps.tracker, writer }, key, decision, actor).catch(
       (error: unknown) => {
-        if (error instanceof PortUnavailableError) return false;
+        // A slice it could not be kept on is one it is not on: counted, and said.
+        if (
+          error instanceof PortUnavailableError ||
+          error instanceof NoteUnreadableError ||
+          error instanceof NoteNotKeptError
+        ) {
+          return false;
+        }
         throw error;
       },
     );
-    if (kept) await recordGate(deps, key, words, actor);
-    return kept;
+    if (done) await recordGate(deps, key, words, actor);
+    return done;
   });
+  forgetReleasePacks(deps);
   const count = written.filter(Boolean).length;
   if (count < pack.sliceKeys.length) {
     throw new ReleaseRequestError(
       'decision_partly_recorded',
       502,
-      `The decision was recorded on ${count} of the ${pack.sliceKeys.length} slices of the release. Record it again.`,
+      `The decision was recorded on ${count} of the ${pack.sliceKeys.length} slices of the release. It is shown as partly recorded until it is on all of them: record it again.`,
     );
   }
-  return (await packOf(deps, versionId, actor)).response;
+  // What was just written is known: the pack is not read a second time to say so.
+  // This person's earlier decision for the release is replaced; another owner's stays, and is no longer the newest.
+  const others = pack.response.decisions.filter(
+    (one) => one.email.toLowerCase() !== decision.email.toLowerCase(),
+  );
+  return shown(
+    deps,
+    {
+      ...pack,
+      response: {
+        ...pack.response,
+        decisions: [
+          { ...decision, samePack: true, slices: count, of: pack.sliceKeys.length, current: true },
+          ...others.map((one) => ({ ...one, current: false })),
+        ].slice(0, MAX_DECISIONS_SHOWN),
+      },
+    },
+    actor,
+  );
 }
 
 /** How many slices of the Release board have their flag read for its marks. */

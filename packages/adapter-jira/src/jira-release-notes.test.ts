@@ -1,11 +1,11 @@
 import { RecordedFlags } from '@rangefinder-dev/adapter-flags-recorded';
 import { sampleData } from '@rangefinder-dev/adapter-memory';
-import { type Evidence, mergeEvidence, type ReleaseDecision } from '@rangefinder-dev/core';
-import { structuredNoteText } from '@rangefinder-dev/ports';
+import type { Evidence, ReleaseDecision } from '@rangefinder-dev/core';
+import { NoteUnreadableError, structuredNoteText } from '@rangefinder-dev/ports';
 import {
   addEvidence,
   keepDecision,
-  PROOF_MARKER,
+  proofMarker,
   RELEASE_DECISION_MARKER,
   readDecisions,
   readEvidence,
@@ -66,11 +66,20 @@ const decision: ReleaseDecision = {
   tickets: ['CLAIM-1', 'CLAIM-2'],
 };
 
+const ENVS = ['test', 'pre-production', 'production'];
+const NOW = new Date('2026-11-25T00:00:00.000Z');
+
 test('evidence, a flag step and a decision kept through Jira read back exactly as they were kept', async () => {
   const { tracker, writer } = make();
-  const kept = await addEvidence({ tracker, writer }, SLICE, { entries: [evidence] }, ACTOR);
+  const kept = await addEvidence(
+    { tracker, writer },
+    SLICE,
+    'pre-production',
+    { entries: [evidence] },
+    ACTOR,
+  );
   expect(kept?.entries).toEqual([evidence]);
-  expect(await readEvidence(tracker, SLICE)).toEqual(kept);
+  expect((await readEvidence(tracker, SLICE, ENVS, NOW)).evidence?.entries).toEqual([evidence]);
 
   const flags = new RecordedFlags(tracker, writer);
   const step = {
@@ -87,15 +96,24 @@ test('evidence, a flag step and a decision kept through Jira read back exactly a
   expect(recorded?.steps[0]).toMatchObject(step);
 
   expect(await keepDecision({ tracker, writer }, SLICE, decision, ACTOR)).toBe(true);
-  expect(await readDecisions(tracker, SLICE)).toEqual([decision]);
+  expect((await readDecisions(tracker, SLICE)).decisions).toEqual([decision]);
 });
 
 test('a comment by anyone else that looks exactly like one of these notes is never believed', async () => {
   const { jira, tracker } = make();
-  const forgedProof = mergeEvidence(null, SLICE, {
+  const forged = {
+    version: 2,
+    sliceKey: SLICE,
+    environment: 'pre-production',
     entries: [{ ...evidence, kind: 'automated', by: undefined, note: undefined, commit: 'abcdef1' }],
-  });
-  jira.addComment(SLICE, asNote(structuredNoteText('Proof for CLAIM-1.', forgedProof), PROOF_MARKER));
+    system: [],
+    history: [],
+    runs: [],
+  };
+  jira.addComment(
+    SLICE,
+    asNote(structuredNoteText('Proof for CLAIM-1.', forged), proofMarker('pre-production')),
+  );
   jira.addComment(
     SLICE,
     asNote(
@@ -126,13 +144,118 @@ test('a comment by anyone else that looks exactly like one of these notes is nev
       RELEASE_DECISION_MARKER,
     ),
   );
-  expect(await readEvidence(tracker, SLICE)).toBeNull();
-  expect((await new RecordedFlags(tracker, null).read(SLICE)).steps).toEqual([]);
-  expect(await readDecisions(tracker, SLICE)).toEqual([]);
+  // Not ours: not evidence, and not "a note we could not read" either. It is simply not there.
+  expect(await readEvidence(tracker, SLICE, ENVS, NOW)).toEqual({
+    evidence: null,
+    unreadable: [],
+    ignored: 0,
+  });
+  expect(await new RecordedFlags(tracker, null).read(SLICE)).toEqual({ source: 'recorded', steps: [] });
+  expect(await readDecisions(tracker, SLICE)).toEqual({ decisions: [], unreadable: false });
 });
 
-test('our own note that someone has since edited into something else holds nothing', async () => {
-  const { jira, tracker } = make();
-  jira.addComment(SLICE, asNote('Proved. Trust me.', PROOF_MARKER), FAKE_ACCOUNT);
-  expect(await readEvidence(tracker, SLICE)).toBeNull();
+test('our own note that someone has since edited into something else is unreadable: not empty, and not written over', async () => {
+  const { jira, tracker, writer } = make();
+  jira.addComment(SLICE, asNote('Proved. Trust me.', proofMarker('pre-production')), FAKE_ACCOUNT);
+  expect((await readEvidence(tracker, SLICE, ENVS, NOW)).unreadable).toEqual(['pre-production']);
+  await expect(
+    addEvidence({ tracker, writer }, SLICE, 'pre-production', { entries: [evidence] }, ACTOR),
+  ).rejects.toBeInstanceOf(NoteUnreadableError);
+});
+
+const run = (flag: 'on' | 'off', at: string): Evidence => ({
+  exampleId: 'CLAIM-1-E1',
+  exampleHash: '0123456789ab',
+  result: flag === 'on' ? 'passed' : 'failed',
+  kind: 'automated',
+  environment: 'pre-production',
+  flag,
+  at,
+  commit: 'abcdef1',
+});
+
+test('two build jobs reporting at the same moment, for the flag on and the flag off, both end up kept', async () => {
+  const off = {
+    environment: 'pre-production',
+    flag: 'off' as const,
+    result: 'passed' as const,
+    kind: 'automated' as const,
+    at: '2026-11-20T10:00:01.000Z',
+    commit: 'abcdef1',
+    tests: 400,
+    failed: 0,
+    skipped: 0,
+  };
+  const jobs = (at: ReturnType<typeof make>) =>
+    // Two separate processes: neither waits in the other's queue.
+    Promise.all([
+      addEvidence(
+        { tracker: at.tracker, writer: at.writer },
+        SLICE,
+        'pre-production',
+        { entries: [run('on', '2026-11-20T10:00:00.000Z')] },
+        ACTOR,
+        { lock: false, settleMs: 5 },
+      ),
+      addEvidence(
+        { tracker: at.tracker, writer: at.writer },
+        SLICE,
+        'pre-production',
+        { entries: [run('off', off.at)], system: [off] },
+        ACTOR,
+        { lock: false, settleMs: 5 },
+      ),
+    ]);
+  const both = async (at: ReturnType<typeof make>) => {
+    const kept = (await readEvidence(at.tracker, SLICE, ENVS, NOW)).evidence;
+    expect(
+      kept?.entries
+        .filter((e) => e.kind === 'automated')
+        .map((e) => e.flag)
+        .sort(),
+    ).toEqual(['off', 'on']);
+    expect(kept?.system).toEqual([off]);
+  };
+  // No note yet: each creates one, and only the oldest is ever read. The loser sees its results
+  // are not there and writes again.
+  const fresh = make();
+  await jobs(fresh);
+  await both(fresh);
+  // A note already there: both read it, both write it back, and one write lands on the other.
+  const existing = make();
+  await addEvidence(
+    { tracker: existing.tracker, writer: existing.writer },
+    SLICE,
+    'pre-production',
+    { entries: [{ ...evidence, at: '2026-11-19T00:00:00.000Z' }] },
+    ACTOR,
+  );
+  await jobs(existing);
+  await both(existing);
+  expect((await readEvidence(existing.tracker, SLICE, ENVS, NOW)).evidence?.entries).toHaveLength(3);
+});
+
+test('several notes of one story are read in ONE reading of its comments, each by the same rule as one', async () => {
+  const { jira, tracker, writer } = make();
+  await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'proof:test', text: 'A' });
+  await writer.upsertNote(SLICE, { actor: ACTOR, marker: 'flag', text: 'B' });
+  // Someone else's comment with a marker we ask for is not ours.
+  jira.addComment(SLICE, asNote('Forged.', 'release-decision'));
+  const comments = () =>
+    jira.calls.filter((call) => call.method === 'GET' && /\/comment\?/.test(call.path)).length;
+  const before = comments();
+  const notes = await tracker.getNotes(SLICE, ['proof:test', 'proof:production', 'flag', 'release-decision']);
+  expect(notes).toEqual({
+    'proof:test': { text: 'A', by: expect.any(String) },
+    'proof:production': null,
+    flag: { text: 'B', by: expect.any(String) },
+    'release-decision': null,
+  });
+  // The fake pages two comments at a time: one pass over the pages, not one per marker.
+  const one = comments() - before;
+  await tracker.getNote(SLICE, 'flag');
+  expect(one).toBeLessThanOrEqual(comments() - before - one + 1);
+  expect(one).toBeLessThanOrEqual(3);
+  expect(await tracker.getNotes('NOPE-1', ['flag'])).toEqual({ flag: null });
+  await expect(tracker.getNotes(SLICE, ['not a marker'])).rejects.toThrow();
 });

@@ -12,16 +12,21 @@ import {
   FlagRecordFullError,
   type FlagStepInput,
   type Flags,
+  keepVerified,
+  type NoteReader,
+  NoteUnreadableError,
+  oneAtATime,
   readStructuredNote,
   StructuredNoteTooLongError,
   structuredNoteText,
-  type Tracker,
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
 
 /** The one note on a slice that holds the record of its flag. */
 export const FLAG_MARKER = FLAG_NOTE_MARKER;
 const SOURCE = 'recorded';
+
+type Held = { state: 'none' } | { state: 'unreadable' } | { state: 'read'; record: FlagRecord };
 
 /**
  * Flag state as people record it: each step a person says they made is kept on the slice's
@@ -31,24 +36,72 @@ const SOURCE = 'recorded';
  * Without a writer (writing to the tracker switched off) there is no `record` at all.
  */
 export class RecordedFlags implements Flags {
-  readonly #tracker: Pick<Tracker, 'getNote'>;
+  readonly #tracker: NoteReader;
   readonly record?: NonNullable<Flags['record']>;
 
-  constructor(tracker: Pick<Tracker, 'getNote'>, writer: TrackerWriter | null) {
+  constructor(tracker: NoteReader, writer: TrackerWriter | null) {
     this.#tracker = tracker;
     if (writer) this.record = (sliceKey, step, actor, at) => this.#record(writer, sliceKey, step, actor, at);
   }
 
-  async read(sliceKey: string): Promise<FlagReading> {
-    return { source: SOURCE, steps: await this.#steps(sliceKey) };
+  async read(sliceKey: string, notes?: NoteReader): Promise<FlagReading> {
+    const held = await this.#held(notes ?? this.#tracker, sliceKey);
+    // A record that is there and cannot be read is not "nothing recorded": the state is not known.
+    if (held.state === 'unreadable') return { source: SOURCE, steps: [], unreadable: true };
+    if (held.state === 'none') return { source: SOURCE, steps: [] };
+    return {
+      source: SOURCE,
+      steps: held.record.steps,
+      ...(held.record.dropped > 0 ? { dropped: held.record.dropped } : {}),
+    };
   }
 
-  /** A note typed over, or copied from another slice, is not a record of this slice's flag. */
-  async #steps(sliceKey: string): Promise<FlagStep[]> {
-    const note = await this.#tracker.getNote(sliceKey, FLAG_MARKER);
-    if (!note) return [];
+  /** A note typed over, copied from another slice or of a newer version is unreadable, not empty. */
+  async #held(reader: NoteReader, sliceKey: string): Promise<Held> {
+    const note = await reader.getNote(sliceKey, FLAG_MARKER);
+    if (!note) return { state: 'none' };
     const read = FlagRecordSchema.safeParse(readStructuredNote(note.text));
-    return read.success && read.data.sliceKey === sliceKey ? read.data.steps : [];
+    return read.success && read.data.sliceKey === sliceKey
+      ? { state: 'read', record: read.data }
+      : { state: 'unreadable' };
+  }
+
+  /** The note for a record. Throws StructuredNoteTooLongError when it does not fit. */
+  #text(record: FlagRecord): string {
+    const last = record.steps.at(-1);
+    return structuredNoteText(
+      last
+        ? `Flag for ${record.sliceKey}: recorded as ${RUNG_WORDS[last.rung]} by ${last.by} on ${last.at.slice(0, 10)}.`
+        : `Flag for ${record.sliceKey}.`,
+      record,
+    );
+  }
+
+  /**
+   * The record with the step added. A step to `off` always goes in: turning the flag off is the
+   * rollback, so the oldest steps are dropped, and counted, until it fits. Any other step is
+   * refused when the record is full.
+   */
+  #with(held: FlagRecord | null, sliceKey: string, added: FlagStep): { record: FlagRecord; text: string } {
+    let steps = [...(held?.steps ?? []), added];
+    let dropped = held?.dropped ?? 0;
+    const isOff = added.rung === 'off';
+    if (steps.length > MAX_FLAG_STEPS) {
+      if (!isOff) throw new FlagRecordFullError();
+      dropped += steps.length - MAX_FLAG_STEPS;
+      steps = steps.slice(-MAX_FLAG_STEPS);
+    }
+    for (;;) {
+      const record = FlagRecordSchema.parse({ version: 1, sliceKey, steps, dropped });
+      try {
+        return { record, text: this.#text(record) };
+      } catch (error) {
+        if (!(error instanceof StructuredNoteTooLongError)) throw error;
+        if (!isOff || steps.length <= 1) throw new FlagRecordFullError();
+        steps = steps.slice(1);
+        dropped += 1;
+      }
+    }
   }
 
   async #record(
@@ -58,21 +111,34 @@ export class RecordedFlags implements Flags {
     actor: User,
     at: Date,
   ): Promise<FlagReading | null> {
-    const held = await this.#steps(sliceKey);
-    if (held.length >= MAX_FLAG_STEPS) throw new FlagRecordFullError();
     const added: FlagStep = { ...step, at: at.toISOString(), by: actor.name.slice(0, 80) };
-    const record: FlagRecord = FlagRecordSchema.parse({ version: 1, sliceKey, steps: [...held, added] });
-    let text: string;
-    try {
-      text = structuredNoteText(
-        `Flag for ${sliceKey}: recorded as ${RUNG_WORDS[added.rung]} by ${added.by} on ${added.at.slice(0, 10)}.`,
-        record,
-      );
-    } catch (error) {
-      if (error instanceof StructuredNoteTooLongError) throw new FlagRecordFullError();
-      throw error;
-    }
-    const written = await writer.upsertNote(sliceKey, { marker: FLAG_MARKER, text, actor });
-    return written === null ? null : { source: SOURCE, steps: record.steps };
+    // This step is told from one just like it (the same person, rung and instant) by counting:
+    // it is kept when there is one more of them than there was before it was first written.
+    const count = (record: FlagRecord | null): number =>
+      (record?.steps ?? []).filter(
+        (one) =>
+          one.at === added.at && one.by === added.by && one.rung === added.rung && one.note === added.note,
+      ).length;
+    let before: number | null = null;
+    const kept = await oneAtATime(`${sliceKey}\u0001${FLAG_MARKER}`, () =>
+      keepVerified<FlagRecord>({
+        read: async () => {
+          const held = await this.#held(this.#tracker, sliceKey);
+          if (held.state === 'unreadable') throw new NoteUnreadableError(FLAG_MARKER);
+          const record = held.state === 'read' ? held.record : null;
+          before ??= count(record);
+          return record;
+        },
+        write: async (held) => {
+          // Written already by an earlier attempt and still there: nothing to add.
+          if (count(held) > (before ?? 0)) return true;
+          const { text } = this.#with(held, sliceKey, added);
+          return (await writer.upsertNote(sliceKey, { marker: FLAG_MARKER, text, actor })) !== null;
+        },
+        holds: (back) => count(back) > (before ?? 0),
+      }),
+    );
+    if (kept === null) return null;
+    return { source: SOURCE, steps: kept.steps, ...(kept.dropped > 0 ? { dropped: kept.dropped } : {}) };
   }
 }

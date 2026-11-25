@@ -1,6 +1,6 @@
 # Proof and release
 
-Deploy is a technical event: frequent, dull, and invisible to users, because the work goes to production dark, behind a flag that is off. Release is a business decision with a named owner. This module is about the gap between the two: what has been proved, what is dark, where each flag stands, and what a release holds. It points things out and keeps the record. **It does not decide to release, and it does not sign anything off.** It never marks a version released, switches a flag, or moves or closes a ticket.
+Deploy is a technical event: frequent, dull, and invisible to users, because the work goes to production dark, behind a flag that is off. Release is a business decision with a named owner. This module is about the gap between the two: what has been proved, what is dark, where each flag stands, and what a release holds. It points things out and keeps the record. One rule runs through it: **a failure sticks and is seen; nothing is proved by default; whatever is not known is said.** **It does not decide to release, and it does not sign anything off.** It never marks a version released, switches a flag, or moves or closes a ticket.
 
 Off by default. Turn it on with `modules.release: true`. With it off, nothing here exists: no page, no section, no route, no command.
 
@@ -8,7 +8,7 @@ Off by default. Turn it on with `modules.release: true`. With it off, nothing he
 modules:
   release: true
 release:
-  flagLevel: all-or-nothing # or targeted, or gradual
+  flagLevel: all-or-nothing # or targeted, gradual, or none
   environments: [test, pre-production, production]
   darkLabel: dark
   owners: [product.owner@example.com]
@@ -20,63 +20,104 @@ Every setting under `release` is the config file's alone. None can be changed fr
 
 In the tracker, on the slice's ticket, as notes Rangefinder writes and reads back: the same way the plan is kept. Rangefinder holds none of it.
 
-| Note               | Holds                                                           | Written by                                                      |
-| :----------------- | :-------------------------------------------------------------- | :-------------------------------------------------------------- |
-| `proof`            | The evidence for each example, by environment and flag state    | `rangefinder evidence report` in a build, and people in the app |
-| `flag`             | Each step of the slice's flag, as a person recorded it          | People in the app                                               |
-| `release-decision` | The release owner's decision for each of the last five releases | A release owner in the app                                      |
+| Note                  | Holds                                                                   | Written by                                                      |
+| :-------------------- | :---------------------------------------------------------------------- | :-------------------------------------------------------------- |
+| `proof:<environment>` | The evidence for each example in that one environment, by flag and kind | `rangefinder evidence report` in a build, and people in the app |
+| `flag`                | Each step of the slice's flag, as a person recorded it                  | People in the app                                               |
+| `release-decision`    | Release owners' decisions for the last few releases (five entries)      | A release owner in the app                                      |
 
-Each note is a line of words for whoever reads the ticket, a line asking them to leave it alone, and one line of data. One of each per slice, replaced in place. All of this needs `tracker.writes.enabled`; with it off everything can still be read and nothing can be recorded, and the pages say so.
+Each note is a line of words for whoever reads the ticket, a line asking them to leave it alone, and one line of data, replaced in place. There is one proof note for each environment, so that a build of one environment never rewrites another's. All of this needs `tracker.writes.enabled`; with it off everything can still be read and nothing can be recorded, and the pages say so.
 
-A note counts only if the tracker's adapter says Rangefinder's own account wrote it (for Jira, see "Writing to Jira" in [jira.md](jira.md)). A note that someone has typed over, or copied from another ticket, holds no data and is ignored. A record too big to keep in one note is refused whole, never cut. As with the gate log, anyone who may edit comments in the tracker can change these notes: they are a record of convenience, and the tracker's own history is the audit trail.
+A note counts only if the tracker's adapter says Rangefinder's own account wrote it (for Jira, see "Writing to Jira" in [jira.md](jira.md)). A note that someone has typed over, or copied from another ticket, holds no data and is ignored.
+
+**This is a record of convenience.** Anyone who may edit comments in Jira can change or delete these notes, and the pages show whatever the notes say. The tracker's history shows that a comment was edited and by whom; it is not proof of what a build or a person recorded here. A signed data line, which would let Rangefinder tell its own writing from an edit, is a possible later step and is not built.
+
+### Writes are checked, never assumed
+
+- **Read back.** After writing a note Rangefinder reads it again. If what it wrote is not there (someone else wrote in between), it reads, merges and writes again, up to four times in all, and then fails with an error that says nothing was kept. It never reports a write it has not seen.
+- **Two builds at once.** Two jobs of one pipeline, one with the flag on and one with it off, may report at the same moment. Within one process, writes to one slice queue. Across processes each job, having written, waits a moment (1.5 seconds; `RANGEFINDER_EVIDENCE_SETTLE_MS` changes it) and looks a second time, so the job whose write was replaced notices and merges again. Both results are kept.
+- **A note that cannot be read is never treated as empty.** If a proof, flag or decision note is there and Rangefinder cannot read it (a newer version wrote it, or it is damaged), the page says so, that part of the picture is said to be unknown, and every write to it is refused with one fixed phrase: "There is a note on the ticket that Rangefinder could not read: it was written by a newer version, or it is damaged. Nothing was written, so that it is not overwritten." Remove or repair the note on the ticket to go on.
+- **A result dated in the future** (more than five minutes ahead of the clock) is refused from the command line, and one found in a note is left out, with a line on the page saying how many were.
 
 ## Evidence, keyed to examples
 
 Proof is decided before the build and drawn from the acceptance examples. So evidence is recorded per example, and carries the example's wording as a hash. **When the wording of an example changes, its evidence is void**, everywhere: in the grid, in whether the slice is proved, in the release groups, in the documents, and in a decision made before the change.
 
-One piece of evidence says: which example, passed or failed or not run, by a run (`automated`) or by a person, in which environment, with the slice's flag on or off (or `n/a` when nobody said), where it came from (a commit and a link to the run, or the person and their note), and when.
+One piece of evidence says: which example, passed or failed or not run, by a run (`automated`) or by a person, in which environment, with the slice's flag `on`, `off` or `n/a`, where it came from (a commit and a link to the run, or the person and their note), and when. One result is held for each combination of **example, environment, flag state and kind**: a person's result never replaces a run's, and a run's never replaces a person's.
+
+### A failure sticks
+
+- A failure newer than a pass undoes it. The cell reads **Failed since it passed**, the slice is not proved, and that is so in the grid, the release groups, the three documents and the pack. It stays so until the same kind of evidence passes again.
+- A failure with the flag on, or with no flag state said (`n/a`), counts against the example. With the flag off the slice's examples are not expected to pass, so such a run speaks for the system, not the example. A failing run cannot be filed where it dents nothing by leaving the flag out: `evidence report` **requires** `--flag on`, `--flag off` or `--flag n/a`.
+- When a run and a person disagree, the cell reads **Run and person disagree**, both results are drawn, and the example is not proved until the failing kind passes again, or a person **overrides** it.
+- **Override.** A person may record a pass by hand although the run is failing, as a named choice with a reason. It is refused unless a failing run is actually recorded there. It then counts as proved, and is shown as an override wherever the result is shown: in the cell, in the release group's reason, in the test summary and in the gate log. The same goes for the system with the flag off.
+- The page draws **every** result a cell holds, newest first: none is hidden behind another.
 
 ### From a build
 
 ```bash
 rangefinder evidence report --slice CLAIM-1 \
-  --junit reports/*.xml \
+  --junit reports/ \
   --environment pre-production --flag on \
   --commit "$GIT_SHA" --run-url "$RUN_URL"
 ```
 
-It reads JUnit XML, finds the tests that name an example of the slice, and keeps what they show on the slice. A test names an example by carrying the example's id in its name or its suite's name, such as `it('[CLAIM-1-E1] records the claim')`: the id as a whole word, letter case ignored. It is the same convention the review uses ([review.md](review.md)).
+It reads JUnit XML, finds the tests that name an example of the slice, and keeps what they show on the slice.
+
+**Naming an example.** A test names an example by carrying its id in its name or its suite's name, letter case ignored. Two forms are read:
+
+| Form        | Example                                          | With the wording's short hash |
+| :---------- | :----------------------------------------------- | :---------------------------- |
+| Hyphens     | `it('[CLAIM-1-E2] refuses a blur')`              | `[CLAIM-1-E2@8b78ae]`         |
+| Underscores | `void claim_1_e2_refuses_a_blur()`, `CLAIM_1_E2` | `CLAIM_1_E2_8b78ae`           |
+
+The underscore form is for languages whose test names cannot hold a hyphen. The id must not run on: `CLAIM_1_E21` and `CLAIM-1-E21` do not name `CLAIM-1-E2`, and `XCLAIM_1_E2` does not either. In the underscore form more words may follow after an underscore (`claim_1_e2_refuses`), and nothing may come directly before the key but a non-letter that is not an underscore.
+
+**Example ids are positional.** `CLAIM-1-E2` is the second example of the slice as it stands. Insert or remove an example above it and the id now belongs to different wording. That is why evidence is tied to the wording's hash, and why a tag can carry it.
+
+**Tied to the wording.** Each example's short hash (the first six characters) is shown beside it on the slice's page and by `evidence show`, to copy into the tag.
+
+- A tag with the **current** hash says which wording the test proves. The result counts.
+- A tag with an **old** hash is reported as "a test names the old wording", and nothing is recorded for it.
+- A tag with **no** hash counts as before, with one exception: when the example's wording has changed since a run last proved it, the result is recorded but marked "the test is not shown to have changed with the wording". It proves nothing until a person confirms on the slice's page that the test still fits (their act, in their name, in the gate log), or the tag carries the new hash. An example counts as tagged with the hash only when every test naming it carries it.
+
+**What it records.**
 
 - Of the tests naming an example, one failure fails it; otherwise one pass passes it; when every one was skipped it was not run.
 - Tests that name no example of the slice are **counted and said, never guessed at**.
-- A test that names something shaped like an example of this slice (`CLAIM-1-` and more) that the slice does not have is **reported**, and nothing is recorded for it. An id that does not start with the slice's key cannot be told from an ordinary word, so only that shape is reported.
-- With `--flag off`, the tests that name none of the slice's examples are the rest of the system, and how they did is recorded as a pass or a failure "of the system with the flag off". With none of them run, no such pass is recorded.
-- Several runs merge by example, environment and flag state: the newest wins, and what it replaced goes to a history of at most 60 entries (the oldest go first, and sooner if the note is full). The last ten runs keep their counts.
+- A test that names something shaped like an example of this slice that the slice does not have is **reported**, and nothing is recorded for it.
+- `--flag n/a` is for a slice with no flag. A pass recorded with it proves only where `release.flagLevel` is `none`; anywhere else the command warns, the pass proves nothing, and a failure still counts.
+- **The system with the flag off** is recorded only from `--flag off --whole-suite`: the build declares that these files are the whole suite. It is recorded with its numbers (tests, failures outside the slice's examples, skips, commit), as a pass when none of those failed and at least one ran. Without `--whole-suite` nothing is recorded about the system, and the command says why: one passing untagged test is not the system.
+- A flag-off pass is **pointed out, not blocked**, when its commit differs from that of the newest flag-on run in the same environment, or when it held fewer than half as many tests as that run.
+- The last ten runs keep their counts, and the page lists them all.
 - Nothing of a test's own name is kept or printed: only the slice's example ids, counts, and tags made of letters, digits, hyphens and underscores.
-- It writes that one note and a line in the gate log, as the tracker's service account, and nothing else. It is the only way a run's evidence is ever written: the app has no route for it.
-- It exits 0 when the evidence was recorded, whatever the tests did: the evidence of a failure is evidence too, and failing the build is the test step's job. Exit codes are those of the other commands: 1 for the config (the module or tracker writes off), 2 for usage, 3 when the tracker cannot be reached, 5 for an input that cannot be used (a slice that is not there, a file that is not a JUnit report).
+- It writes one proof note and a line in the gate log, as the tracker's service account, and nothing else. It is the only way a run's evidence is ever written: the app has no route for it.
+- It exits 0 when the evidence was recorded, whatever the tests did: the evidence of a failure is evidence too, and failing the build is the test step's job. Exit codes are those of the other commands: 1 for the config (the module or tracker writes off), 2 for usage (a missing `--flag` among them), 3 when the tracker cannot be reached, 5 for an input that cannot be used (a slice that is not there, a file that is not a JUnit report, a note that cannot be read or kept).
+
+**Which files.** `--junit` takes files, directories (every `.xml` file under them, eight levels deep, links not followed) and patterns with `*`, and may be repeated. One report reads at most 2,000 files and 200 MB in all; more is an error that says so, and nothing is recorded. `--at` gives the time the tests ran when it is not now.
 
 The JUnit file comes from a build, and a build runs whatever a pull request holds, so the file is read as hostile. A file with a document type is refused outright, so no entity is ever defined, expanded or fetched; `&lt; &gt; &amp; &quot; &apos;` and numbered characters are read and any other `&name;` stays the text it is. Files over 20 MB, nested more than 32 deep, or with more than 50,000 test cases are refused. UTF-8 and UTF-16 (with a byte order mark), ISO-8859-1 and Windows-1252 are read; anything else is refused. Every refusal is a short fixed sentence that quotes none of the file, and nothing is recorded.
 
-A workflow to copy is in [examples/evidence-workflow.yml](examples/evidence-workflow.yml).
+A workflow to copy is in [examples/evidence-workflow.yml](examples/evidence-workflow.yml): a job after the merge, one for each flag state.
 
 ### From a person
 
-In the Proof section of a slice's page, anyone signed in can record, for one example in one environment: passed or failed, flag on or off, and a note. It is their act: it is marked as a person's, named from their sign-in, and written to the gate log. The request has no field for who, when or what kind, and one that sends such a field is refused: evidence cannot be made to look like a run's from a browser.
+In the Proof section of a slice's page, anyone signed in can record, for one example in one environment: passed or failed, flag on or off, a note of at most 300 characters, and whether it is an override of a failing run. It is their act: it is marked as a person's, named from their sign-in, and written to the gate log. The request has no field for who, when or what kind, and one that sends such a field is refused: evidence cannot be made to look like a run's from a browser. Characters that turn text round or hide in it are taken out of a note on the way in, and the note is shown on the page as plain text beside the result.
 
 ### Proved
 
-A slice is **proved in an environment** when every one of its examples has passing evidence there, from a run or a person, made **with the flag on**, against the example as it is worded now. A pass whose flag state nobody recorded does not count, and the page says which examples those are.
+A slice is **proved in an environment** when every one of its examples stands as passed (or overridden) there, **with the flag on**, against the example as it is worded now, with no newer failure, no disagreement and no unconfirmed wording. A pass whose flag state nobody recorded does not count, and the page says which examples those are. Nothing is proved by default.
 
-With an all-or-nothing flag there is one more condition: a recorded **pass of the system with the flag off** in the same environment. That is the only proof that shipping it dark breaks nothing. A build records it with `--flag off`; a person records it in the Proof section.
+With an all-or-nothing flag there is one more condition: a recorded **pass of the system with the flag off** in the same environment, from a declared whole suite or from a person. That is the only proof that shipping it dark breaks nothing.
 
 Where a slice must be proved depends on the flag (`release.proveIn` overrides it):
 
-| `release.flagLevel` | Proved in                           | Needs                                                      |
-| :------------------ | :---------------------------------- | :--------------------------------------------------------- |
-| `all-or-nothing`    | `pre-production`                    | every example with the flag on, and the system with it off |
-| `targeted`          | the last environment (`production`) | every example with the flag on (by its testers)            |
-| `gradual`           | the last environment (`production`) | every example with the flag on (by its testers)            |
+| `release.flagLevel` | Proved in                           | Needs                                                           |
+| :------------------ | :---------------------------------- | :-------------------------------------------------------------- |
+| `all-or-nothing`    | `pre-production`                    | every example with the flag on, and the whole suite with it off |
+| `targeted`          | the last environment (`production`) | every example with the flag on (by its testers)                 |
+| `gradual`           | the last environment (`production`) | every example with the flag on (by its testers)                 |
+| `none`              | the last environment (`production`) | every example, with flag state `n/a` or on                      |
 
 Rangefinder never invents a number. A slice with no acceptance examples is "n/a: the slice has no acceptance examples, so there is nothing to prove it against", not 0 of 0.
 
@@ -93,6 +134,7 @@ A ticket carrying the label in `release.darkLabel` (default `dark`) is merged an
 | `all-or-nothing` | off, on for everyone                                                     |
 | `targeted`       | off, on for testers, on for everyone                                     |
 | `gradual`        | off, on for testers, on for a named group or percentage, on for everyone |
+| `none`           | none: slices are released behind no flag, and there is nothing to record |
 
 **Where the state comes from.** The source of truth ought to be whatever switches the flag. Which that will be is not decided, so for now a person records each step: `release.flags.kind: recorded`, the only kind there is. The state sits behind a port (`Flags`) with that one adapter. A flag service is added by writing another adapter that reads it; it has no "record", so nobody is then asked to record anything, and nothing else changes. No adapter can switch a flag: the port has no method for it.
 
@@ -102,13 +144,15 @@ A person records a step in the Proof section: which rung, for a group which grou
 
 - turning it off has not been rehearsed;
 - the slice is not proved where its flag level says it must be (or that cannot be known, because it has no examples);
-- the step skips a rung.
+- the step skips a rung; or no flag step is recorded at all, so there is nothing to step up from.
 
 The person then gives a reason and goes ahead, or does not. If they go ahead, the step is recorded with what was pointed out and their reason, and the gate log says so. Nothing is ever refused for these reasons.
 
 Nothing recorded is nothing known: Rangefinder does not assume a flag is off.
 
-**Status against flag.** A slice whose flag is recorded as on for everyone while its stage is not Released, or whose stage is Released (or Closed) while its flag is recorded as anything less, is pointed out: on the slice's Proof section, on the Release board, on the release's page, and (for a slice from in testing onward, at most 30 of them) in the walk-the-board summary. Whichever is behind is for its owner to put right. Rangefinder moves nothing. A slice with no step recorded is never pointed out.
+**"Off" can always be recorded.** The record holds at most 40 steps and must fit in one note. When it is full, the oldest steps are dropped to make room, the page says how many are no longer kept, and the step is recorded. Turning a flag off is the rollback: its record is never refused for want of room.
+
+**Status against flag.** A slice whose flag is recorded as on for everyone while its stage is not Released, or whose stage is Released or Closed (each called by its own name) while its flag is recorded as anything less, is pointed out: on the slice's Proof section, on the Release board, on the release's page, and in the walk-the-board summary, in both directions (slices from in testing onward and those released lately, at most 30 of them). Whichever is behind is for its owner to put right. Rangefinder moves nothing. A slice with no step recorded is never pointed out.
 
 ## Releases
 
@@ -116,15 +160,19 @@ A release is a Jira **fix version** of the configured project. The Release board
 
 ### The three groups
 
-Whoever assembles a release sees its tickets in three groups. Only the last needs attention.
+Whoever assembles a release sees its tickets in three groups, each ticket with its reason in a sentence.
 
-| Group                 | A ticket is here when                                                                                                                                                            |
-| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Dark and safe to ship | It carries the dark label, its flag (a task's: its slice's) is not recorded as on for anyone, and, for an all-or-nothing flag, the system has a recorded pass with the flag off. |
-| Proved and ready      | It is a slice, does not carry the dark label, and is proved where its flag level says.                                                                                           |
-| Merged but neither    | Anything else, with the reason in a sentence. What cannot be known is here too, saying so.                                                                                       |
+| Group                 | A ticket is here when                                                                                                                                                                                                                                                                                                                     |
+| :-------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dark and safe to ship | It carries the dark label, and its flag (a task's: its slice's) is not on for customers. With an all-or-nothing flag: not recorded as on, and a recorded pass of the system with the flag off. With a targeted or gradual flag: a **recorded** state of off or on for testers. Nothing recorded is not safe: nobody knows who can see it. |
+| Proved and ready      | It is a slice, does not carry the dark label, and is proved where its flag level says.                                                                                                                                                                                                                                                    |
+| Needs attention       | Anything else. What cannot be known is here too, saying so.                                                                                                                                                                                                                                                                               |
+
+**Merged or not.** Where source control is configured, each ticket's pull requests are looked at. A ticket with a pull request still open is in Needs attention, saying "Not merged" and which. Where source control cannot say (none is configured, no pull request mentions the ticket, or the search failed), the reason says that whether it is merged is **not known** and why; the group is then decided by the rest.
 
 The tickets grouped are the slices carrying the release, and the tasks carrying it whose slice does not: a sub-task that ships dark in this build while its slice completes in a later one. A task whose slice also carries the release is listed under that slice. Defects are listed apart, and a ticket of any other type is named in a note and is in no group.
+
+Slices that the tracker shows from several platform stories (`tracker.platformStories`) are listed story by story, and nothing can be recorded for them in this deployment yet. The slice's Proof section and the release's page each say so in a line.
 
 The page also lists:
 
@@ -133,59 +181,77 @@ The page also lists:
 
 ### The three documents
 
-None is written by hand, and none is written by a model. Each is Markdown, made afresh from the tracker and source control each time the page is read, shown as text with **Copy** and **Download**.
+None is written by hand, and none is written by a model. Each is Markdown, made afresh from the tracker and source control, shown as text with **Copy** and **Download**.
 
-| Document             | For                          | From                                                                                                                                        |
-| :------------------- | :--------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
-| Technical change log | audit, engineers             | Source control: the merged pull requests that mention a ticket carrying the release, with number, title, repo and merge commit.             |
-| Release notes        | business, support, customers | One line for each slice in "Proved and ready": its title and the first sentence of its intent, grouped by feature. Nothing dark.            |
-| Test summary         | whoever approves             | Examples proved by environment, the runs' counts, people's proofs with their names, defects fixed and deferred, what is not proved and why. |
+| Document             | For                          | From                                                                                                                                                                                                                 |
+| :------------------- | :--------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Technical change log | audit, engineers             | Source control: the merged pull requests that mention a ticket carrying the release, with number, title, repo and merge commit.                                                                                      |
+| Release notes        | business, support, customers | One line for each proved slice **whose flag is recorded as on for everyone** (or that has no flag), grouped by feature. Proved slices not yet on for everyone are under "Proved, not yet switched on". Nothing dark. |
+| Test summary         | whoever approves             | The results for each example, automated and by hand, overrides marked; every run drawn on, with its counts; the system with the flag off; defects fixed and deferred; what needs attention and why.                  |
 
-The change log also lists the commits between two refs when the release names them and the source control can compare: put a line such as `compare: owner/name v1.2.0...v1.3.0` in the version's description in Jira. With no source control configured the change log says so, and invents nothing. Every piece of text from a ticket, a pull request or a commit is escaped, so nothing in it can start markup where a document is pasted.
+The change log also lists the commits between two refs when the release names them and the source control can compare: put a line such as `compare: owner/name v1.2.0...v1.3.0` in the version's description in Jira. At most five such lines are read. A line that cannot be read does not use one of the five and is said; lines past the fifth are said; a comparison that fails or is slow says so for that line and leaves the rest of the log as it is. GitHub lists a comparison's commits a page of 100 at a time and at most 250 in all: when there are more, the log says how many commits are not listed. With no source control configured the change log says so, and invents nothing.
 
-The three documents and the list of tickets together are the **pack**, and the pack has a hash.
+Every piece of text from a ticket, a pull request or a commit is escaped, so nothing in it can start markup where a document is pasted. Bare addresses and mentions are broken too (`https://`, `www.` and `@name`), so that a chat tool or a wiki does not turn a ticket's text into a link or a notification.
+
+### The pack and its hash
+
+The pack's hash covers exactly: the version's id, its name and whether the tracker marks it released; the keys of the tickets in the release; where each slice's flag stands (its rung, or nothing recorded); and the full text of the three documents. Evidence, groups, reasons and defects are covered through the documents, which state them. Nothing else is covered: a change to a ticket that alters none of those leaves the hash as it was.
 
 ### The decision
 
 The release owner records **release** or **do not release**, with a reason. It is their act, in their name.
 
 - **Who.** Only an address in `release.owners`, compared exactly but for letter case, and only when the identity provider says the address is verified (as for `admins`). With local identity the one local person may. Nobody else is offered the form, and the server refuses anyone else.
-- **On what.** The request carries the hash of the pack the person was shown. The server makes the pack again; if the hash is not the same, nothing is recorded and the person is told to read it again. Nobody can decide on a pack they were not shown.
+- **On what.** The request carries the hash of the pack the person was shown. The server makes the pack once more; if the hash is not the same, nothing is recorded and the person is told to read it again. Nobody can decide on a pack they were not shown.
 - **Where.** It is written on each slice carrying the release, as the `release-decision` note, with the pack's hash and the list of tickets at that moment, and as a line in each slice's gate log. A release with more than 30 slices, or with more tickets than are read, is refused a decision and says why: it would rest on tickets nobody read.
-- **Afterwards.** If the pack changes (a ticket joins or leaves, evidence changes, an example is reworded), the decision is shown as **made on an older pack**. It is not withdrawn and not renewed: it is for the owner to decide again.
+- **How it is shown.** Every decision the slices hold for the release is listed, newest first, with who made it and on how many slices it is held: "recorded on 2 of 3 slices" when a write failed part way. Two owners who decided differently are both shown. A decision is called current only when it is the newest, every slice holds it, and it was made on the pack as it is now. Anything less is said to be less.
+- **Afterwards.** If the pack changes (a ticket joins or leaves, evidence changes, an example is reworded, a flag moves, the version is marked released), the decision is shown as **made on an older pack**. It is not withdrawn and not renewed: it is for the owner to decide again.
 
 That is all it does. Marking the version released, switching the flag and moving the tickets are done where they always were, by the people who do them.
 
+Every request that writes anything in this module is refused when the browser says it came from another site.
+
 ## On the pages
 
-- **A slice's page** has a **Proof** section: whether the slice is proved and why not; the examples against the environments (Passed, Failed, Not run, None or Void, with who or which run); the last run's counts; the flag ladder with where it stands and its history; and what is dark. It shows nothing that is empty.
+- **A slice's page** has a **Proof** section: whether the slice is proved and why not, and what is worth a look; the examples against the environments, each with its short hash and every result held (Passed, Overridden, Failed, Failed since it passed, Run and person disagree, Unconfirmed wording, Flag not said, Not run, None or Void, with who or which run, and a person's note as text); the system with the flag off and its numbers; every run reported; the flag ladder with where it stands and its history; and what is dark. It shows nothing that is empty.
 - **The Release board** shows the dark marker on slices and tasks, lists the releases, and points out status against flag.
-- **A release's page** (`/releases/<id>`) has the three groups, the defects, the documents and the decision.
+- **A release's page** (`/releases/<id>`) has the three groups, the defects, the documents and the decisions.
 
 ## Commands
 
 ```bash
-rangefinder evidence report --slice K --junit F... --environment E [--flag on|off] [--commit sha] [--run-url url]
-rangefinder evidence show <slice>          # the grid, whether it is proved, the flag, what is dark
-rangefinder release show <version>         # the three groups, by the release's name or id
+rangefinder evidence report --slice K --junit PATH... --environment E --flag on|off|n/a \
+  [--whole-suite] [--commit sha] [--run-url url] [--at time]
+rangefinder evidence show <slice>          # the grid with short hashes, whether it is proved, the flag, what is dark
+rangefinder release show <version>         # the three groups and the decisions, by the release's name or id
 rangefinder release pack <version>         # prints the three documents
 rangefinder release pack <version> --out <dir>   # writes change-log.md, release-notes.md, test-summary.md
 ```
 
 `--out` is refused inside a git checkout, as the audit's is: the documents name real tickets. `rangefinder check` has a "Proof and release" section saying how the module is set up, who may decide, whether anything can be kept, and whether the releases can be read. There is no command that records a decision: that is done in the app, by a signed-in owner.
 
+## What it costs
+
+- **A slice's Proof section:** one read of the slice, one reading of its comments (every note comes from that one reading), one list of its tasks and one search for the dark label.
+- **A release's page:** one search for the release's tickets; for each slice read in full (at most 30), one read of the slice and one reading of its comments; one search for their tasks; one read for each feature (at most 20); one search for open defects; one search of pull requests for each repo (at most 20); one request for each `compare:` line (at most five, each of up to three pages).
+- A pack is held for five seconds, so a page, its reload and a decision made from it do not each pay that again. It is dropped the moment anything is recorded through Rangefinder. A decision makes the pack once, not twice.
+
 ## Limits
 
 - At most 200 tickets of a release are read; past that the page says so and no decision can be recorded.
-- At most 30 slices of a release are read in full (their examples, evidence, flag and decisions): each is four reads of the tracker. Past that the rest are said to be unread.
-- A slice's evidence holds at most 400 combinations of example, environment and flag state.
-- A slice's flag record holds at most 40 steps.
-- Two things recorded on one slice in the same few seconds can lose one of the two: each note is read, added to and written back.
-- Where the tracker shows one slice from several stories (`tracker.platformStories`), writing is off, so nothing here can be recorded for such a slice.
+- At most 30 slices of a release are read in full. Past that the rest are said to be unread.
+- A note holds at most 30,000 characters. Each environment has its own proof note, holding at most 400 results in force (one for each example, flag state and kind), 60 superseded results as history, 40 records of the system and the last ten runs.
+- When a proof note is full, the **oldest superseded history is dropped first**, then older runs' counts. Results in force are never dropped. If it is still too big, the write is refused and the message says exactly what to do: delete Rangefinder's proof note for that environment on the ticket (its evidence then starts afresh from the next run), or split the slice.
+- A person's note on a result is at most 300 characters.
+- A slice's flag record holds at most 40 steps; the oldest are dropped first, and the page says how many.
+- The decision note holds the newest five decisions, one for each release and owner.
+- One evidence report reads at most 2,000 JUnit files, 200 MB in all, 20 MB a file and 50,000 test cases.
+- Where the tracker shows one slice from several stories (`tracker.platformStories`), nothing here can be recorded for such a slice yet.
 
 ## Not yet proved
 
 - The Jira requests for versions and for issues by fix version and label are written from memory of Jira Cloud's REST API and have only been run against a stand-in. See [jira-setup.md](jira-setup.md).
-- GitHub's comparison of two refs and its merge commit field likewise.
+- GitHub's comparison of two refs, its paging and its merge commit field likewise.
+- The second look after a write has been tried with two writers against the Jira stand-in, not against Jira Cloud, whose own delay between a write and its reading back is not known.
 - The JUnit reader has been tried on the shapes Vitest, Jest and Maven Surefire write as remembered, not on a collection of real reports.
 - No flag service has been connected: only the recorded adapter exists.

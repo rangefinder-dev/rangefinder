@@ -258,8 +258,9 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
         kind: 'automated',
         at: at('2026-11-07T15:10:00.000Z'),
         commit: '5f3a9c1',
-        tests: 412,
+        tests: 416,
         failed: 0,
+        skipped: 3,
       },
     ],
     runs: [
@@ -272,7 +273,10 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
         tagged: 4,
         untagged: 414,
         failedUntagged: 0,
+        skipped: 2,
+        wholeSuite: true,
         unknown: [],
+        oldWording: [],
       },
     ],
   };
@@ -295,61 +299,110 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
     ],
   };
 
+  // Trust in the evidence, shown: a run that passed and has failed since, and a run and a person
+  // who disagree. Neither is proved, whatever passed before.
+  const saved = slice('QUOTE-5');
+  const saved1 = saved.examples[0];
+  if (!saved1) throw new Error('the sample saved-quote slice has lost its example');
+  const savedProof: SliceEvidence = {
+    ...emptyEvidence('QUOTE-5'),
+    entries: [
+      run(saved1, 'test', '2026-11-19T07:00:00.000Z', { commit: '3d81f20', tests: 1 }),
+      run(saved1, 'pre-production', '2026-11-21T07:00:00.000Z', {
+        commit: 'a4c09e7',
+        tests: 1,
+        result: 'failed',
+        passedAt: at('2026-11-19T07:30:00.000Z'),
+      }),
+      run(saved1, 'production', '2026-11-21T08:00:00.000Z', {
+        commit: 'a4c09e7',
+        tests: 1,
+        result: 'failed',
+      }),
+      person(
+        saved1,
+        '2026-11-21T11:15:00.000Z',
+        'Priya Nair',
+        'Saved a quote and found it again the next morning, on the phone I saved it from.',
+      ),
+    ],
+  };
+
+  const proofNotes = (evidence: SliceEvidence, by: string): MemoryNote[] => {
+    const environments = [...new Set(evidence.entries.map((entry) => entry.environment))];
+    return environments.map((environment) => {
+      const of = <T extends { environment: string }>(list: T[]): T[] =>
+        list.filter((one) => one.environment === environment);
+      return note(
+        evidence.sliceKey,
+        `${PROOF_NOTE_MARKER}:${environment}`,
+        `Proof for ${evidence.sliceKey} in ${environment}.`,
+        {
+          version: 2,
+          sliceKey: evidence.sliceKey,
+          environment,
+          entries: of(evidence.entries),
+          system: of(evidence.system),
+          history: [],
+          runs: of(evidence.runs),
+        },
+        by,
+      );
+    });
+  };
+  const flagNote = (sliceKey: string, steps: FlagStep[]): MemoryNote =>
+    note(
+      sliceKey,
+      FLAG_NOTE_MARKER,
+      `Flag for ${sliceKey}.`,
+      { version: 1, sliceKey, steps, dropped: 0 },
+      'Tom Okafor',
+    );
+
   seed.notes = [
-    note('CLAIM-1', PROOF_NOTE_MARKER, 'Proof for CLAIM-1.', claimProof, 'Priya Nair'),
-    note('QUOTE-4', PROOF_NOTE_MARKER, 'Proof for QUOTE-4.', discountProof, 'Priya Nair'),
-    note(
-      'CLAIM-1',
-      FLAG_NOTE_MARKER,
-      'Flag for CLAIM-1.',
-      {
-        version: 1,
-        sliceKey: 'CLAIM-1',
-        steps: [
-          step({
-            rung: 'off',
-            at: at('2026-11-03T08:00:00.000Z'),
-            by: 'Tom Okafor',
-            note: 'Deployed dark with release 2026.10.',
-          }),
-          step({
-            rung: 'testers',
-            at: at('2026-11-10T09:00:00.000Z'),
-            by: 'Tom Okafor',
-            note: 'On for the test team in production.',
-          }),
-          step({
-            rung: 'group',
-            audience: 'Pilot: 200 policy holders in the north-west',
-            at: at('2026-11-17T09:30:00.000Z'),
-            by: 'Tom Okafor',
-            note: 'The claims team is watching the queue.',
-            rehearsed: true,
-            rehearsalNote:
-              'Turned off in pre-production on 14 November; claims already in the queue were kept.',
-          }),
-        ],
-      },
-      'Tom Okafor',
-    ),
-    note(
-      'QUOTE-3',
-      FLAG_NOTE_MARKER,
-      'Flag for QUOTE-3.',
-      {
-        version: 1,
-        sliceKey: 'QUOTE-3',
-        steps: [
-          step({
-            rung: 'off',
-            at: at('2026-11-19T08:00:00.000Z'),
-            by: 'Tom Okafor',
-            note: 'Both apps are in the stores with the breakdown screen switched off.',
-          }),
-        ],
-      },
-      'Tom Okafor',
-    ),
+    ...proofNotes(claimProof, 'Priya Nair'),
+    ...proofNotes(discountProof, 'Priya Nair'),
+    ...proofNotes(savedProof, 'Priya Nair'),
+    flagNote('CLAIM-1', [
+      step({
+        rung: 'off',
+        at: at('2026-11-03T08:00:00.000Z'),
+        by: 'Tom Okafor',
+        note: 'Deployed dark with release 2026.10.',
+      }),
+      step({
+        rung: 'testers',
+        at: at('2026-11-10T09:00:00.000Z'),
+        by: 'Tom Okafor',
+        note: 'On for the test team in production.',
+      }),
+      step({
+        rung: 'group',
+        audience: 'Pilot: 200 policy holders in the north-west',
+        at: at('2026-11-17T09:30:00.000Z'),
+        by: 'Tom Okafor',
+        note: 'The claims team is watching the queue.',
+        rehearsed: true,
+        rehearsalNote: 'Turned off in pre-production on 14 November; claims already in the queue were kept.',
+      }),
+    ]),
+    flagNote('QUOTE-3', [
+      step({
+        rung: 'off',
+        at: at('2026-11-19T08:00:00.000Z'),
+        by: 'Tom Okafor',
+        note: 'Both apps are in the stores with the breakdown screen switched off.',
+      }),
+    ]),
+    // The photo slice is still being built: its endpoint went out dark, with the flag off.
+    flagNote('CLAIM-3', [
+      step({
+        rung: 'off',
+        at: at('2026-11-20T08:00:00.000Z'),
+        by: 'Tom Okafor',
+        note: 'The attach-a-photo endpoint is deployed and switched off.',
+      }),
+    ]),
   ];
 }
 

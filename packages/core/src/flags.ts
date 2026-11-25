@@ -6,7 +6,8 @@ import { isReleased, type Stage } from './stage.js';
  * by a person in steps. How many steps depends on the kind of flag. Rangefinder flips nothing: it
  * holds what a person recorded, or what a flag service says, and points things out.
  */
-export const FLAG_LEVELS = ['all-or-nothing', 'targeted', 'gradual'] as const;
+/** `none`: slices here are released by deploying them, behind no flag at all. */
+export const FLAG_LEVELS = ['none', 'all-or-nothing', 'targeted', 'gradual'] as const;
 export const FlagLevelSchema = z.enum(FLAG_LEVELS);
 export type FlagLevel = z.infer<typeof FlagLevelSchema>;
 
@@ -24,6 +25,7 @@ export const RUNG_WORDS: Record<Rung, string> = {
 
 /** The rungs a flag of this level has, lowest first. */
 export function rungsFor(level: FlagLevel): Rung[] {
+  if (level === 'none') return [];
   if (level === 'all-or-nothing') return ['off', 'everyone'];
   if (level === 'targeted') return ['off', 'testers', 'everyone'];
   return ['off', 'testers', 'group', 'everyone'];
@@ -67,6 +69,8 @@ export const FlagRecordSchema = z.strictObject({
   version: z.literal(1),
   sliceKey: z.string().min(1).max(100),
   steps: z.array(FlagStepSchema).max(MAX_FLAG_STEPS),
+  /** How many of the oldest steps were dropped to keep room for turning the flag off. */
+  dropped: z.number().int().min(0).max(1_000_000).default(0),
 });
 export type FlagRecord = z.infer<typeof FlagRecordSchema>;
 
@@ -97,11 +101,12 @@ export function flagAdvice(input: FlagAdviceInput): string[] {
   if (!facesCustomers(to)) return [];
   const advice: string[] = [];
   const rungs = rungsFor(level);
-  const from = flagState(steps)?.rung ?? 'off';
+  const recorded = flagState(steps)?.rung;
+  const from = recorded ?? 'off';
   const skipped = rungs.slice(rungs.indexOf(from) + 1, rungs.indexOf(to));
   if (rungs.indexOf(to) > rungs.indexOf(from) && skipped.length > 0) {
     advice.push(
-      `This skips ${skipped.map((rung) => `"${RUNG_WORDS[rung]}"`).join(' and ')}: the flag is recorded as ${RUNG_WORDS[from]}.`,
+      `This skips ${skipped.map((rung) => `"${RUNG_WORDS[rung]}"`).join(' and ')}: ${recorded === undefined ? 'no flag step is recorded' : `the flag is recorded as ${RUNG_WORDS[from]}`}.`,
     );
   }
   if (rehearsed !== true) {
@@ -127,7 +132,7 @@ export function flagStageMismatch(stage: Stage, state: Pick<FlagStep, 'rung'> | 
     return 'The flag is recorded as on for everyone, but the stage is not Released.';
   }
   if (state.rung !== 'everyone' && isReleased(stage)) {
-    return `The stage is Released, but the flag is recorded as ${RUNG_WORDS[state.rung]}.`;
+    return `The stage is ${stage === 'closed' ? 'Closed' : 'Released'}, but the flag is recorded as ${RUNG_WORDS[state.rung]}.`;
   }
   return null;
 }

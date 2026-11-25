@@ -1,18 +1,24 @@
 import { expect, test } from 'vitest';
 import type { Proved } from './proof.js';
-import { placeInRelease, ReleaseDecisionSchema, ReleaseVersionSchema } from './release.js';
+import {
+  placeInRelease,
+  RELEASE_GROUP_WORDS,
+  ReleaseDecisionSchema,
+  ReleaseVersionSchema,
+} from './release.js';
 
 const proved = (over: Partial<Proved> = {}): Proved => ({
   environment: 'pre-production',
   state: 'proved',
-  counts: { total: 2, passed: 2, failed: 0, none: 0, void: 0, flagUnknown: 0 },
+  counts: { total: 2, passed: 2, overridden: 0, failed: 0, none: 0, void: 0, flagUnknown: 0, unconfirmed: 0 },
   flagOff: 'passed',
   reasons: [],
+  pointedOut: [],
   ...over,
 });
 const notProved = proved({
   state: 'not-proved',
-  counts: { total: 2, passed: 1, failed: 0, none: 1, void: 0, flagUnknown: 0 },
+  counts: { total: 2, passed: 1, overridden: 0, failed: 0, none: 1, void: 0, flagUnknown: 0, unconfirmed: 0 },
   reasons: ['No passing evidence in pre-production with the flag on: CLAIM-1-E2.'],
 });
 const base = {
@@ -21,6 +27,7 @@ const base = {
   dark: false,
   rung: null,
   sliceKey: null,
+  merged: { state: 'merged' as const, why: '' },
 };
 
 test('proved and not dark is proved and ready', () => {
@@ -29,18 +36,53 @@ test('proved and not dark is proved and ready', () => {
   expect(placed.reason).toMatch(/2 of 2 examples/);
 });
 
-test('dark, flag not on, and (all-or-nothing) the system passing with it off is dark and safe', () => {
+test('dark and safe: the label, a flag that is not on for customers, and what the flag level asks besides', () => {
+  // All-or-nothing: the system passing with the flag off, by a run or by a person's override.
   expect(placeInRelease({ ...base, dark: true, proved: notProved }).group).toBe('dark');
-  expect(placeInRelease({ ...base, dark: true, rung: 'off', proved: notProved }).group).toBe('dark');
-  // A targeted flag is proved by its testers in production: no flag-off pass is asked of it.
   expect(
-    placeInRelease({
-      ...base,
-      level: 'targeted',
-      dark: true,
-      proved: proved({ flagOff: 'not-needed', state: 'not-proved' }),
-    }).group,
+    placeInRelease({ ...base, dark: true, rung: 'off', proved: proved({ flagOff: 'overridden' }) }).group,
   ).toBe('dark');
+  // Targeted or gradual: a RECORDED flag state, off or on for testers only.
+  const targeted = {
+    ...base,
+    level: 'targeted' as const,
+    dark: true,
+    proved: proved({ flagOff: 'not-needed', state: 'not-proved' }),
+  };
+  expect(placeInRelease({ ...targeted, rung: 'off' }).group).toBe('dark');
+  expect(placeInRelease({ ...targeted, rung: 'testers' }).group).toBe('dark');
+  const unrecorded = placeInRelease(targeted);
+  expect(unrecorded.group).toBe('attention');
+  expect(unrecorded.reason).toMatch(/dark label.*flag.*not recorded/);
+  expect(placeInRelease({ ...targeted, level: 'gradual', rung: 'group' }).group).toBe('attention');
+  // With no flag at all there is nothing to keep it inactive.
+  const none = placeInRelease({ ...targeted, level: 'none' });
+  expect(none.group).toBe('attention');
+  expect(none.reason).toMatch(/no flag/);
+});
+
+test('work that is not merged needs attention whatever else is true, and merge state that is not known is said', () => {
+  const open = placeInRelease({
+    ...base,
+    proved: proved(),
+    merged: { state: 'open', why: 'insurer/ios-app #17 is open' },
+  });
+  expect(open.group).toBe('attention');
+  expect(open.reason).toMatch(/^Not merged: insurer\/ios-app #17 is open\./);
+  const dark = placeInRelease({
+    ...base,
+    dark: true,
+    proved: proved(),
+    merged: { state: 'open', why: 'insurer/ios-app #17 is open' },
+  });
+  expect(dark.group).toBe('attention');
+  const unknown = placeInRelease({
+    ...base,
+    proved: proved(),
+    merged: { state: 'unknown', why: 'no pull request mentions it' },
+  });
+  expect(unknown.group).toBe('proved');
+  expect(unknown.reason).toMatch(/Whether it is merged is not known: no pull request mentions it\./);
 });
 
 test('everything else needs attention, and says why', () => {
@@ -48,9 +90,9 @@ test('everything else needs attention, and says why', () => {
   expect(neither.group).toBe('attention');
   expect(neither.reason).toMatch(/CLAIM-1-E2/);
 
-  const darkButOn = placeInRelease({ ...base, dark: true, rung: 'testers', proved: proved() });
+  const darkButOn = placeInRelease({ ...base, dark: true, rung: 'everyone', proved: proved() });
   expect(darkButOn.group).toBe('attention');
-  expect(darkButOn.reason).toMatch(/dark label.*on for testers/);
+  expect(darkButOn.reason).toMatch(/dark label.*on for everyone/);
 
   const darkNoOff = placeInRelease({
     ...base,
@@ -76,13 +118,24 @@ test('everything else needs attention, and says why', () => {
 
 test('a task on its own in a release is safe only when it is dark', () => {
   const task = { ...base, kind: 'task' as const, sliceKey: 'CLAIM-1' };
-  expect(placeInRelease({ ...task, dark: true, level: 'targeted', proved: null }).group).toBe('dark');
+  expect(placeInRelease({ ...task, dark: true, level: 'targeted', rung: 'off', proved: null }).group).toBe(
+    'dark',
+  );
+  expect(placeInRelease({ ...task, dark: true, level: 'targeted', proved: null }).group).toBe('attention');
   const bare = placeInRelease({ ...task, proved: null });
   expect(bare.group).toBe('attention');
   expect(bare.reason).toMatch(/CLAIM-1/);
   expect(
     placeInRelease({ ...task, dark: true, level: 'targeted', rung: 'everyone', proved: null }).group,
   ).toBe('attention');
+});
+
+test('the third group is named for what it holds', () => {
+  expect(RELEASE_GROUP_WORDS).toEqual({
+    proved: 'Proved and ready',
+    dark: 'Dark and safe to ship',
+    attention: 'Needs attention',
+  });
 });
 
 test('a version and a decision are strict about what they hold', () => {

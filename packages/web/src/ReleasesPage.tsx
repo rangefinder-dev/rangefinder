@@ -33,6 +33,7 @@ function Item({ item }: { item: ReleaseItem }) {
         {item.kind === 'task' ? 'task' : 'slice'}
         {item.stage ? `, ${stageLabel(item.stage).toLowerCase()}` : ''}
       </span>
+      {/* The reason says where it stands, and for anything not merged or not known, that too. */}
       <p className="release-item-reason">{item.reason}</p>
       {item.darkTasks.length > 0 && (
         <p className="release-item-reason">Dark tasks in this release: {item.darkTasks.join(', ')}.</p>
@@ -151,6 +152,15 @@ function Document({
       setSaid('It could not be copied: select the text and copy it by hand.');
     }
   };
+  // A Blob handed to the browser: a data: address is refused by some browsers and cut short by others.
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = file;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
   return (
     <details className="group">
       <summary>{title}</summary>
@@ -165,14 +175,9 @@ function Document({
           >
             Copy
           </button>
-          <a
-            className="button"
-            aria-label={`Download the ${lower}`}
-            download={file}
-            href={`data:text/markdown;charset=utf-8,${encodeURIComponent(text)}`}
-          >
+          <button type="button" className="button" aria-label={`Download the ${lower}`} onClick={download}>
             Download
-          </a>
+          </button>
           <span role="status">{said}</span>
         </div>
         {/* Shown as the text it is: Markdown to copy, never drawn as markup. */}
@@ -195,7 +200,7 @@ function Decision({
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { decision } = pack;
+  const { decisions } = pack;
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
@@ -219,22 +224,37 @@ function Decision({
   return (
     <section className="release-decision">
       <h2>Decision</h2>
-      {decision ? (
+      {decisions.length === 0 ? (
+        <p>No decision is recorded for this release.</p>
+      ) : (
         <>
-          <p>
-            Decision: {decision.decision === 'release' ? 'release' : 'do not release'}, by {decision.by} on{' '}
-            {decision.at.slice(0, 10)}. <span className="muted">{decision.reason}</span>
-          </p>
-          {!decision.current && (
+          <ul className="plain-list" aria-label="Decisions recorded">
+            {decisions.map((decision) => (
+              <li key={`${decision.email}:${decision.at}:${decision.packHash}`}>
+                {decision.decision === 'release' ? 'Release' : 'Do not release'}, by {decision.by} on{' '}
+                {decision.at.slice(0, 10)}. <span className="muted">{decision.reason}</span>{' '}
+                {decision.current
+                  ? 'Recorded on every slice of the release, on this pack.'
+                  : `${
+                      decision.slices < decision.of
+                        ? `Recorded on ${decision.slices} of ${decision.of} slices`
+                        : `Recorded on all ${decision.of} slices`
+                    }${
+                      decision.samePack
+                        ? ', on this pack'
+                        : `, and made on an older pack (${decision.packHash.slice(0, 12)}): a ticket has joined or left the release since, or what the documents say has changed`
+                    }.`}
+              </li>
+            ))}
+          </ul>
+          {/* Only the newest decision can stand, and only whole: anything less is said to be less. */}
+          {decisions[0]?.current !== true && (
             <p className="notice notice-warning">
-              That decision was made on an older pack ({decision.packHash.slice(0, 12)}): a ticket has joined
-              or left the release since, or what the documents say has changed. It does not cover the release
-              as it is now.
+              No decision covers the release as it is now: the newest is on some of its slices only, or was
+              made on an older pack.
             </p>
           )}
         </>
-      ) : (
-        <p>No decision is recorded for this release.</p>
       )}
       {pack.canDecide ? (
         <form onSubmit={submit}>
@@ -290,7 +310,7 @@ function Pack({
       </p>
       <p>
         {plural(count('proved'), 'ticket')} proved and ready, {count('dark')} dark and safe to ship,{' '}
-        {count('attention')} merged but neither. Only the last group needs attention.
+        {count('attention')} {count('attention') === 1 ? 'needs' : 'need'} attention.
       </p>
       <div className="release-groups">
         {RELEASE_GROUPS.map((group) => (

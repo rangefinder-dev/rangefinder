@@ -1,26 +1,34 @@
-import { constants, mkdirSync } from 'node:fs';
+import { constants, type Dirent, globSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { join } from 'node:path';
 import { ConfigError, type Deps, releaseSettings } from '@rangefinder-dev/compose';
 import {
   brief,
+  EvidenceFullError,
   type FlagAt,
+  FUTURE_SKEW_MS,
   flagState,
   isLinkUrl,
+  type ProofState,
   RELEASE_GROUP_WORDS,
   RELEASE_GROUPS,
   type ReleasePackResponse,
   RUNG_WORDS,
   type SliceProofResponse,
+  shortHash,
   type User,
 } from '@rangefinder-dev/core';
+import { NOTE_UNREADABLE, NoteNotKeptError, NoteUnreadableError } from '@rangefinder-dev/ports';
 import {
   addEvidence,
+  EvidenceNoteFullError,
   evidenceFromRun,
   type JUnitCase,
   JUnitError,
   MAX_JUNIT_BYTES,
   MAX_JUNIT_CASES,
   parseJUnit,
+  readEvidence,
 } from '@rangefinder-dev/release';
 import {
   buildReleasePack,
@@ -32,8 +40,14 @@ import {
 import { outDirRefusal, settled, writeFresh } from './audit-command.js';
 import { AUTOMATION, InputError, type Lines } from './plan-commands.js';
 
-/** A run reports at most this many files at once. A build with more wants them joined first. */
-const MAX_JUNIT_FILES = 50;
+/** The most JUnit files one report reads. Surefire and Gradle write one file per test class. */
+export const MAX_JUNIT_FILES = 2_000;
+/** The most bytes one report reads in all, across its files. */
+export const MAX_JUNIT_TOTAL_BYTES = 200_000_000;
+/** How deep a directory given to --junit is looked into. */
+const MAX_JUNIT_DEPTH = 8;
+/** How long a build waits before looking a second time that its evidence stayed written. */
+const DEFAULT_SETTLE_MS = 1_500;
 
 function moduleOrFail(deps: Deps): void {
   if (deps.config.modules.release !== true) {
@@ -68,13 +82,82 @@ async function readReport(path: string): Promise<Uint8Array> {
   }
 }
 
+/** The .xml files under a directory, by name, links never followed, no deeper than a report tree goes. */
+function xmlUnder(dir: string, depth: number, found: string[], limit: number): void {
+  if (depth > MAX_JUNIT_DEPTH || found.length > limit) return;
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    throw new InputError(`The directory ${dir} could not be read.`);
+  }
+  for (const entry of entries.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0))) {
+    if (found.length > limit) return;
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) xmlUnder(path, depth + 1, found, limit);
+    else if (entry.isFile() && entry.name.toLowerCase().endsWith('.xml')) found.push(path);
+  }
+}
+
+/**
+ * The files `--junit` names: a file as it is, a directory as every .xml file under it, and a
+ * pattern with `*` as what it matches (for a shell that did not expand it). More files than the
+ * bound is an error that says so, never a silent cut.
+ */
+function junitFiles(given: readonly string[], maxFiles: number): string[] {
+  const files: string[] = [];
+  for (const one of given) {
+    let kind: 'file' | 'dir' | 'none' = 'none';
+    try {
+      const info = statSync(one);
+      kind = info.isDirectory() ? 'dir' : 'file';
+    } catch {
+      kind = 'none';
+    }
+    if (kind === 'dir') {
+      const before = files.length;
+      xmlUnder(one, 0, files, maxFiles);
+      if (files.length === before) throw new InputError(`The directory ${one} holds no .xml file.`);
+    } else if (kind === 'file') files.push(one);
+    else if (/[*?[]/.test(one)) {
+      const matched = globSync(one)
+        .filter((path) => {
+          try {
+            return statSync(path).isFile();
+          } catch {
+            return false;
+          }
+        })
+        .sort();
+      if (matched.length === 0) throw new InputError(`The pattern ${one} matched no file.`);
+      files.push(...matched);
+    } else files.push(one);
+    if (files.length > maxFiles) {
+      throw new InputError(
+        `--junit names more than ${maxFiles.toLocaleString('en')} JUnit files, which is more than one report reads. Nothing was recorded. Report a narrower set, or join the files in the build first.`,
+      );
+    }
+  }
+  return [...new Set(files)];
+}
+
 export interface EvidenceReportOptions {
   slice: string;
+  /** Files, directories or patterns. */
   junit: string[];
   environment: string;
-  flag?: 'on' | 'off' | undefined;
+  /** Always said: `n/a` is for a slice that has no flag. It is never assumed. */
+  flag: FlagAt;
   commit?: string | undefined;
   runUrl?: string | undefined;
+  /** The build says these files are the whole suite. */
+  wholeSuite: boolean;
+  /** When the tests ran, if not now. Never in the future. */
+  at?: string | undefined;
+  /** How long to wait before looking a second time that the evidence stayed. Tests pass 0. */
+  settleMs?: number | undefined;
+  maxFiles?: number | undefined;
+  maxTotalBytes?: number | undefined;
 }
 
 const count = (n: number, one: string, many = `${one}s`): string =>
@@ -82,10 +165,12 @@ const count = (n: number, one: string, many = `${one}s`): string =>
 
 /**
  * What a build calls after its tests: reads the JUnit files, finds the tests that name an example
- * of the slice, and keeps what they show as the slice's evidence, in the tracker, as the service
- * account. It is the only way a run's evidence is ever written. It writes that one note and its
- * line in the gate log, and nothing else: it moves nothing and decides nothing, and a failing test
- * does not fail this command, because the evidence of a failure is evidence too.
+ * of the slice, and keeps what they show as the slice's evidence for that environment, in the
+ * tracker, as the service account. It is the only way a run's evidence is ever written. It writes
+ * that one note and its line in the gate log, and nothing else: it moves nothing and decides
+ * nothing, and a failing test does not fail this command, because the evidence of a failure is
+ * evidence too. What it wrote is read back, so that a second job reporting at the same moment
+ * cannot lose it in silence.
  */
 export async function evidenceReportCommand(deps: Deps, options: EvidenceReportOptions): Promise<Lines> {
   moduleOrFail(deps);
@@ -108,14 +193,33 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
   if (options.runUrl !== undefined && !isLinkUrl(options.runUrl)) {
     throw new InputError('--run-url must be an absolute https address.');
   }
-  if (options.junit.length === 0) throw new InputError('Give at least one JUnit file with --junit.');
-  if (options.junit.length > MAX_JUNIT_FILES) {
-    throw new InputError(`At most ${MAX_JUNIT_FILES} JUnit files are read in one report.`);
+  const now = deps.clock.now();
+  let at = now.toISOString();
+  if (options.at !== undefined) {
+    const said = new Date(options.at);
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(options.at) || Number.isNaN(said.getTime())) {
+      throw new InputError('--at must be a time such as 2026-11-20T10:00:00Z.');
+    }
+    // A result dated ahead of the clock would win every merge from then on.
+    if (said.getTime() > now.getTime() + FUTURE_SKEW_MS) {
+      throw new InputError('--at is in the future. Nothing was recorded.');
+    }
+    at = said.toISOString();
   }
+  if (options.junit.length === 0) throw new InputError('Give at least one JUnit file with --junit.');
+  const files = junitFiles(options.junit, options.maxFiles ?? MAX_JUNIT_FILES);
+  const maxBytes = options.maxTotalBytes ?? MAX_JUNIT_TOTAL_BYTES;
   // Every file is read and understood before the tracker is asked for anything.
   const cases: JUnitCase[] = [];
-  for (const path of options.junit) {
+  let bytesRead = 0;
+  for (const path of files) {
     const bytes = await readReport(path);
+    bytesRead += bytes.byteLength;
+    if (bytesRead > maxBytes) {
+      throw new InputError(
+        `The JUnit files hold more than ${maxBytes.toLocaleString('en')} bytes between them, which is more than one report reads. Nothing was recorded. Report a narrower set of files.`,
+      );
+    }
     try {
       cases.push(...parseJUnit(bytes).cases);
     } catch (error) {
@@ -133,50 +237,86 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
 
   const slice = await deps.tracker.getSlice(options.slice);
   if (!slice) throw new InputError(`Slice ${brief(options.slice, 60)} was not found.`);
-  const flag: FlagAt = options.flag ?? 'n/a';
-  const read = evidenceFromRun(slice, cases, {
-    environment: options.environment,
-    flag,
-    at: deps.clock.now().toISOString(),
-    commit,
-    runUrl: options.runUrl,
-  });
+  // What runs have shown before, in every environment: it says whether a test has kept up with its example's wording.
+  const before = await readEvidence(deps.tracker, slice.key, settings.environments, now);
+  const read = evidenceFromRun(
+    slice,
+    cases,
+    {
+      environment: options.environment,
+      flag: options.flag,
+      at,
+      commit,
+      runUrl: options.runUrl,
+      wholeSuite: options.wholeSuite,
+    },
+    (before.evidence?.entries ?? []).filter((entry) => entry.kind === 'automated'),
+  );
   let kept: Awaited<ReturnType<typeof addEvidence>>;
   try {
-    kept = await addEvidence({ tracker: deps.tracker, writer }, slice.key, read, AUTOMATION);
+    kept = await addEvidence(
+      { tracker: deps.tracker, writer },
+      slice.key,
+      options.environment,
+      read,
+      AUTOMATION,
+      {
+        settleMs: options.settleMs ?? DEFAULT_SETTLE_MS,
+      },
+    );
   } catch (error) {
-    if (error instanceof Error && /TooLong|Full/.test(error.name)) {
-      throw new InputError(`There is no room left on ${slice.key} for this evidence. Nothing was recorded.`);
+    // Each of these says what happened and what to do, in fixed words.
+    if (error instanceof NoteUnreadableError) {
+      throw new InputError(
+        `${slice.key}, ${options.environment}: ${NOTE_UNREADABLE} Remove or repair Rangefinder's proof note for ${options.environment} on the ticket, then report again.`,
+      );
     }
+    if (error instanceof EvidenceNoteFullError || error instanceof NoteNotKeptError)
+      throw new InputError(error.message);
+    if (error instanceof EvidenceFullError) throw new InputError(`${error.message}.`);
     throw error;
   }
   if (!kept) throw new InputError(`Slice ${brief(options.slice, 60)} could not be written to.`);
 
-  const flagWords = flag === 'n/a' ? 'flag state not said' : `with the flag ${flag}`;
+  const flagWords = options.flag === 'n/a' ? 'with no flag state (n/a)' : `with the flag ${options.flag}`;
   const out = [
-    `${slice.key}: evidence recorded for ${options.environment}, ${flagWords}, from ${count(options.junit.length, 'file')} (${count(cases.length, 'test')}).`,
+    `${slice.key}: evidence recorded for ${options.environment}, ${flagWords}, from ${count(files.length, 'file')} (${count(cases.length, 'test')}).`,
   ];
   const width = Math.max(0, ...slice.examples.map((example) => example.id.length));
+  const err: string[] = [];
   for (const example of slice.examples) {
     const entry = read.entries.find((one) => one.exampleId === example.id);
     out.push(
       entry
-        ? `  ${example.id.padEnd(width)}  ${entry.result.padEnd(7)}  (${count(entry.tests ?? 0, 'test')})`
-        : `  ${example.id.padEnd(width)}  no test names it`,
+        ? `  ${example.id.padEnd(width)}  ${entry.result.padEnd(7)}  (${count(entry.tests ?? 0, 'test')})${entry.tagged ? ", the tag carries this wording's hash" : ''}${entry.unconfirmed && !entry.confirmedBy ? ', recorded but not proving: see below' : ''}`
+        : `  ${example.id.padEnd(width)}  no test proves it`,
+    );
+    if (read.unconfirmed.includes(example.id)) {
+      err.push(
+        `Warning: ${example.id} was reworded after its test last proved it, and the test's tag carries no hash, so the test is not shown to have changed with the wording. The result is recorded and proves nothing until a person confirms it on the slice's page, or the tag carries the new hash: [${example.id}@${shortHash(example.hash)}].`,
+      );
+    }
+  }
+  for (const id of read.run.oldWording) {
+    const example = slice.examples.find((one) => one.id === id);
+    err.push(
+      `Warning: a test names the old wording of ${id}: its tag carries a hash the example no longer has. Nothing was recorded for it.${example ? ` The wording now is [${id}@${shortHash(example.hash)}].` : ''}`,
     );
   }
   out.push(
     `${count(read.run.untagged, 'test')} name${read.run.untagged === 1 ? 's' : ''} no example of the slice (${read.run.failedUntagged.toLocaleString('en')} of them failed). They are counted; nothing more is read into them.`,
   );
   const system = read.system[0];
-  if (flag === 'off') {
+  if (system) {
     out.push(
-      system
-        ? `With the flag off, the tests naming no example of the slice ${system.result}: recorded as a ${system.result === 'passed' ? 'pass' : 'failure'} of the system with the flag off.`
-        : "With the flag off, no test outside the slice's examples ran, so no pass of the system with the flag off was recorded.",
+      `With the flag off, the whole suite ${system.result} outside the slice's examples: ${count(system.tests ?? 0, 'test')}, ${(system.failed ?? 0).toLocaleString('en')} failed there, ${(system.skipped ?? 0).toLocaleString('en')} skipped. Recorded as a ${system.result === 'passed' ? 'pass' : 'failure'} of the system with the flag off.`,
+    );
+  } else if (read.noSystem !== null) out.push(read.noSystem);
+  if (options.flag === 'n/a' && settings.flagLevel !== 'none') {
+    err.push(
+      `Warning: --flag n/a says the slice has no flag, and release.flagLevel is ${settings.flagLevel}: a pass recorded this way proves nothing here (a failure still counts). Say --flag on or --flag off.`,
     );
   }
-  const err: string[] = [];
   if (read.run.unknown.length > 0) {
     err.push(
       `Warning: a test names an example the slice does not have: ${read.run.unknown.join(', ')}. Nothing was recorded for it.`,
@@ -193,7 +333,7 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
   await recordGate(
     deps,
     slice.key,
-    `Evidence from a run in ${options.environment}${flag === 'n/a' ? '' : ` with the flag ${flag}`}${commit ? `, commit ${commit.slice(0, 7)}` : ''}: ${parts.join(', ')}`,
+    `Evidence from a run in ${options.environment}${options.flag === 'n/a' ? '' : ` with the flag ${options.flag}`}${commit ? `, commit ${commit.slice(0, 7)}` : ''}: ${parts.join(', ')}`,
     AUTOMATION,
   );
   return { out, err };
@@ -207,21 +347,40 @@ const refusal = (error: unknown, what: string): never => {
   throw error;
 };
 
+const STATE_WORDS: Record<ProofState, string> = {
+  passed: 'passed',
+  overridden: 'overridden',
+  failed: 'failed',
+  'failed-since-passed': 'failed since it passed',
+  disagree: 'run and person disagree',
+  unconfirmed: 'unconfirmed wording',
+  'flag-unknown': 'flag not said',
+  'not-run': 'not run',
+  none: 'none',
+  void: 'void',
+};
+
 /** Every line is fixed words and text made printable, so a ticket cannot forge a line. */
 export function formatProof(sliceKey: string, proof: SliceProofResponse): string[] {
   const lines = [`Proof for ${brief(sliceKey, 60)}`, ''];
   if (proof.grid.length === 0) lines.push('The slice has no acceptance examples.');
   else {
-    const width = Math.max(7, ...proof.grid.map((row) => row.exampleId.length));
-    const cell = Math.max(8, ...proof.environments.map((name) => name.length));
-    lines.push(
-      `${'Example'.padEnd(width)}  ${proof.environments.map((name) => name.padEnd(cell)).join('  ')}`,
+    // The short hash beside each example is what a test's tag may carry: [ID@hash].
+    const named = proof.grid.map((row) => `${brief(row.exampleId, 100)} (${shortHash(row.hash)})`);
+    const width = Math.max(7, ...named.map((name) => name.length));
+    const cell = Math.max(
+      8,
+      ...proof.environments.map((name) => name.length),
+      ...Object.values(STATE_WORDS).map((w) => w.length),
     );
-    for (const row of proof.grid) {
+    lines.push(
+      `${'Example'.padEnd(width)}  ${proof.environments.map((name) => name.padEnd(cell)).join('  ')}`.trimEnd(),
+    );
+    proof.grid.forEach((row, index) => {
       lines.push(
-        `${brief(row.exampleId, 100).padEnd(width)}  ${row.cells.map((one) => one.state.padEnd(cell)).join('  ')}`.trimEnd(),
+        `${(named[index] ?? '').padEnd(width)}  ${row.cells.map((one) => STATE_WORDS[one.state].padEnd(cell)).join('  ')}`.trimEnd(),
       );
-    }
+    });
   }
   lines.push('');
   lines.push(
@@ -232,15 +391,23 @@ export function formatProof(sliceKey: string, proof: SliceProofResponse): string
         : `Not proved in ${proof.proved.environment}.`,
   );
   for (const reason of proof.proved.reasons) lines.push(`  ${brief(reason, 600)}`);
+  for (const note of proof.proved.pointedOut) lines.push(`  Worth a look: ${brief(note, 600)}`);
   for (const system of proof.system) {
+    const numbers =
+      system.kind === 'automated' && system.tests !== undefined
+        ? ` (${system.tests} tests, ${system.failed ?? 0} failed outside the slice's examples, ${system.skipped ?? 0} skipped${system.commit ? `, commit ${system.commit.slice(0, 7)}` : ''})`
+        : '';
     lines.push(
-      `The system with the flag ${system.flag} in ${system.environment}: ${system.result}, ${system.kind === 'person' ? `recorded by ${brief(system.by ?? '', 80)}` : 'by a run'} on ${system.at.slice(0, 10)}.`,
+      `The system with the flag ${system.flag} in ${system.environment}: ${system.result}${system.override ? ', as an override of the failing run' : ''}, ${system.kind === 'person' ? `recorded by ${brief(system.by ?? '', 80)}` : 'by a run'} on ${system.at.slice(0, 10)}${numbers}.`,
     );
   }
-  const state = flagState(proof.flag.steps);
-  lines.push(
-    `Flag (${proof.flag.level}, ${brief(proof.flag.source, 60)}): ${state ? `${RUNG_WORDS[state.rung]}${state.audience ? ` (${brief(state.audience, 100)})` : ''}, since ${state.at.slice(0, 10)}, by ${brief(state.by, 80)}` : 'nothing is recorded'}.`,
-  );
+  if (proof.flag.level === 'none') lines.push('Flag: slices here are released behind no flag.');
+  else {
+    const state = flagState(proof.flag.steps);
+    lines.push(
+      `Flag (${proof.flag.level}, ${brief(proof.flag.source, 60)}): ${state ? `${RUNG_WORDS[state.rung]}${state.audience ? ` (${brief(state.audience, 100)})` : ''}, since ${state.at.slice(0, 10)}, by ${brief(state.by, 80)}` : 'nothing is recorded'}.`,
+    );
+  }
   if (proof.flag.mismatch) lines.push(`  ${proof.flag.mismatch}`);
   const dark = [...(proof.dark.slice ? [sliceKey] : []), ...proof.dark.tasks];
   lines.push(
@@ -308,12 +475,16 @@ export function formatRelease(pack: ReleasePackResponse): string[] {
     );
   }
   lines.push(`Pack ${pack.hash.slice(0, 12)}, ${count(pack.tickets.length, 'ticket')}.`);
-  const decision = pack.decision;
-  lines.push(
-    decision
-      ? `Decision: ${decision.decision === 'release' ? 'release' : 'do not release'}, by ${brief(decision.by, 80)} on ${decision.at.slice(0, 10)}${decision.current ? '' : ', made on an older pack'}. ${brief(decision.reason, 600)}`
-      : 'No decision is recorded.',
-  );
+  if (pack.decisions.length === 0) lines.push('No decision is recorded.');
+  for (const decision of pack.decisions) {
+    // Never called current while it is on some of the slices only, or of an older pack.
+    const standing = decision.current
+      ? 'on this pack, on every slice'
+      : `${decision.slices < decision.of ? `recorded on ${decision.slices} of ${decision.of} slices` : `on all ${decision.of} slices`}${decision.samePack ? '' : ', made on an older pack'}`;
+    lines.push(
+      `Decision: ${decision.decision === 'release' ? 'release' : 'do not release'}, by ${brief(decision.by, 80)} on ${decision.at.slice(0, 10)} (${standing}). ${brief(decision.reason, 600)}`,
+    );
+  }
   for (const note of pack.notes) lines.push(`Note: ${brief(note, 600)}`);
   return lines;
 }

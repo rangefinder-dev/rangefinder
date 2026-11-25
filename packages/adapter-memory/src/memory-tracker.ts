@@ -120,6 +120,15 @@ export class InMemoryTracker implements Tracker {
     };
   }
 
+  /** Each marker's note as `getNote` gives it: there is no ticket to read, so nothing to read once. */
+  async getNotes(sliceKey: string, markers: readonly string[]): Promise<Record<string, TrackerNote | null>> {
+    const wanted = markers.map((marker) => NoteMarkerSchema.parse(marker));
+    this.#maybeFail();
+    const found: Record<string, TrackerNote | null> = {};
+    for (const marker of wanted) found[marker] = await this.getNote(sliceKey, marker);
+    return found;
+  }
+
   #maybeFail(): void {
     if (this.#failNext) {
       this.#failNext = false;

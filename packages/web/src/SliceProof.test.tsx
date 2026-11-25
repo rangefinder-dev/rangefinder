@@ -26,6 +26,16 @@ const step = {
   by: 'Tom Okafor',
   note: '',
 };
+const counts = {
+  total: 2,
+  passed: 1,
+  overridden: 0,
+  failed: 0,
+  none: 1,
+  void: 0,
+  flagUnknown: 0,
+  unconfirmed: 0,
+};
 const proof: SliceProofResponse = {
   canWrite: true,
   environments: ['test', 'pre-production', 'production'],
@@ -33,35 +43,45 @@ const proof: SliceProofResponse = {
   grid: [
     {
       exampleId: 'CLAIM-1-E1',
+      hash: '0123456789ab',
       cells: [
-        { environment: 'test', state: 'none', shown: null, others: [] },
-        { environment: 'pre-production', state: 'passed', shown: ev, others: [] },
+        { environment: 'test', state: 'none', results: [] },
+        { environment: 'pre-production', state: 'passed', results: [ev] },
         {
           environment: 'production',
           state: 'passed',
-          shown: {
-            ...ev,
-            kind: 'person',
-            commit: undefined,
-            by: 'Priya <b>Nair</b>',
-            environment: 'production',
-            note: 'A kettle.',
-          },
-          others: [],
+          results: [
+            {
+              ...ev,
+              kind: 'person',
+              commit: undefined,
+              by: 'Priya <b>Nair</b>',
+              environment: 'production',
+              note: 'A kettle.',
+            },
+          ],
         },
       ],
     },
     {
       exampleId: 'CLAIM-1-E2',
+      hash: 'ba9876543210',
       cells: [
         {
           environment: 'test',
           state: 'failed',
-          shown: { ...ev, exampleId: 'CLAIM-1-E2', result: 'failed', environment: 'test' },
-          others: [],
+          results: [
+            {
+              ...ev,
+              exampleId: 'CLAIM-1-E2',
+              exampleHash: 'ba9876543210',
+              result: 'failed',
+              environment: 'test',
+            },
+          ],
         },
-        { environment: 'pre-production', state: 'void', shown: null, others: [] },
-        { environment: 'production', state: 'none', shown: null, others: [] },
+        { environment: 'pre-production', state: 'void', results: [] },
+        { environment: 'production', state: 'none', results: [] },
       ],
     },
   ],
@@ -69,21 +89,28 @@ const proof: SliceProofResponse = {
   proved: {
     environment: 'production',
     state: 'not-proved',
-    counts: { total: 2, passed: 1, failed: 0, none: 1, void: 0, flagUnknown: 0 },
+    counts,
     flagOff: 'not-needed',
     reasons: ['No passing evidence in production with the flag on: CLAIM-1-E2.'],
+    pointedOut: [],
   },
-  lastRun: {
-    at: ev.at,
-    environment: 'pre-production',
-    flag: 'on',
-    commit: '5f3a9c1',
-    tests: 418,
-    tagged: 4,
-    untagged: 414,
-    failedUntagged: 0,
-    unknown: ['CLAIM-1-E9'],
-  },
+  runs: [
+    {
+      at: ev.at,
+      environment: 'pre-production',
+      flag: 'on',
+      commit: '5f3a9c1',
+      tests: 418,
+      tagged: 4,
+      untagged: 414,
+      failedUntagged: 0,
+      skipped: 2,
+      wholeSuite: false,
+      unknown: ['CLAIM-1-E9'],
+      oldWording: [],
+    },
+  ],
+  grouped: false,
   flag: {
     level: 'gradual',
     rungs: ['off', 'testers', 'group', 'everyone'],
@@ -101,6 +128,7 @@ const proof: SliceProofResponse = {
     ],
     recordable: true,
     mismatch: null,
+    dropped: 0,
   },
   dark: { label: 'dark', slice: false, tasks: ['CLAIM-13', 'CLAIM-14'], known: true },
   notes: [],
@@ -111,12 +139,103 @@ const empty: SliceProofResponse = {
   proved: {
     ...proof.proved,
     state: 'n/a',
-    counts: { total: 0, passed: 0, failed: 0, none: 0, void: 0, flagUnknown: 0 },
+    counts: { ...counts, total: 0, passed: 0, none: 0 },
     reasons: ['n/a: the slice has no acceptance examples, so there is nothing to prove it against.'],
   },
-  lastRun: null,
+  runs: [],
   flag: { ...proof.flag, steps: [] },
   dark: { label: 'dark', slice: false, tasks: [], known: true },
+};
+
+/** A pass, then a failure of the run; and a run and a person who disagree. */
+const e2 = { ...ev, exampleId: 'CLAIM-1-E2', exampleHash: 'ba9876543210' } as const;
+const troubled: SliceProofResponse = {
+  ...proof,
+  grid: [
+    {
+      exampleId: 'CLAIM-1-E1',
+      hash: '0123456789ab',
+      cells: [
+        { environment: 'test', state: 'none', results: [] },
+        {
+          environment: 'pre-production',
+          state: 'failed-since-passed',
+          results: [
+            { ...ev, result: 'failed', at: '2026-11-09T10:00:00.000Z', passedAt: ev.at, commit: 'c0ffee1' },
+          ],
+        },
+        {
+          environment: 'production',
+          state: 'disagree',
+          results: [
+            {
+              ...ev,
+              kind: 'person',
+              commit: undefined,
+              by: 'Priya Nair',
+              environment: 'production',
+              note: 'Checked by hand.',
+              at: '2026-11-10T10:00:00.000Z',
+            },
+            { ...ev, result: 'failed', environment: 'production', at: '2026-11-09T10:00:00.000Z' },
+          ],
+        },
+      ],
+    },
+    {
+      exampleId: 'CLAIM-1-E2',
+      hash: 'ba9876543210',
+      cells: [
+        { environment: 'test', state: 'none', results: [] },
+        { environment: 'pre-production', state: 'unconfirmed', results: [{ ...e2, unconfirmed: true }] },
+        {
+          environment: 'production',
+          state: 'overridden',
+          results: [
+            {
+              ...e2,
+              kind: 'person',
+              commit: undefined,
+              by: 'Sam Lee',
+              environment: 'production',
+              override: true,
+              note: 'The run fails on a broken fixture.',
+              at: '2026-11-10T10:00:00.000Z',
+            },
+            { ...e2, result: 'failed', environment: 'production' },
+          ],
+        },
+      ],
+    },
+  ],
+  system: [
+    {
+      environment: 'production',
+      flag: 'off',
+      result: 'passed',
+      kind: 'automated',
+      at: ev.at,
+      commit: '5f3a9c1',
+      tests: 410,
+      failed: 0,
+      skipped: 3,
+    },
+  ],
+  proved: {
+    ...proof.proved,
+    counts: { ...counts, passed: 1, overridden: 1, failed: 1, none: 0 },
+    reasons: ['A run and a person disagree in production: CLAIM-1-E1.'],
+    pointedOut: [
+      'The run with the flag off was of commit 5f3a9c1; the newest run with the flag on was of c0ffee1.',
+    ],
+  },
+  flag: {
+    ...proof.flag,
+    level: 'all-or-nothing',
+    rungs: ['off', 'everyone'],
+    steps: [proof.flag.steps[0] as never],
+    dropped: 3,
+  },
 };
 
 const on = { plan: false, review: false, boardSummary: true, release: true };
@@ -154,9 +273,13 @@ describe('the Proof section of a slice', () => {
         .map((cell) => cell.textContent),
     ).toEqual([
       'None',
-      'Passedrun 5f3a9c1, 2026-11-07, flag on',
-      'PassedPriya <b>Nair</b>, 2026-11-07, flag on',
+      'PassedPassed: run 5f3a9c1, 2026-11-07, flag on',
+      // A person's note is on the page as text, where a phone can read it: never a tooltip.
+      'PassedPassed: Priya <b>Nair</b>, 2026-11-07, flag on“A kettle.”',
     ]);
+    expect(document.querySelector('[title]')).toBeNull();
+    // The short hash of each example's wording is beside it, to copy into a test's tag.
+    expect(within(first).getByRole('rowheader')).toHaveTextContent('CLAIM-1-E1@012345');
     const second = within(grid).getByRole('row', { name: /CLAIM-1-E2/ });
     expect(within(second).getByText('Void')).toBeVisible();
     expect(within(second).getByText('Failed')).toBeVisible();
@@ -164,9 +287,10 @@ describe('the Proof section of a slice', () => {
     expect(document.querySelector('b')).toBeNull();
     expect(screen.getByText(/Not proved in production/)).toBeVisible();
     expect(screen.getByText(/No passing evidence in production with the flag on: CLAIM-1-E2/)).toBeVisible();
-    expect(
-      screen.getByText(/418 tests, 4 naming an example of this slice, 414 naming none \(0 of those failed\)/),
-    ).toBeVisible();
+    const runs = screen.getByRole('list', { name: 'Runs reported' });
+    expect(within(runs).getByRole('listitem')).toHaveTextContent(
+      /2026-11-07 in pre-production, flag on, run 5f3a9c1: 418 tests, 4 naming an example of this slice, 414 naming none \(0 of those failed\), 2 skipped/,
+    );
     expect(screen.getByText(/CLAIM-1-E9/)).toBeVisible();
   });
 
@@ -241,6 +365,7 @@ describe('the Proof section of a slice', () => {
       result: 'passed',
       flag: 'on',
       note: 'Blurred receipt refused.',
+      override: false,
     });
     expect(await screen.findByText('Recorded.')).toBeVisible();
     expect(recorded).toBe(1);
@@ -278,6 +403,112 @@ describe('the Proof section of a slice', () => {
       reason: 'The regulator set the date.',
     });
     expect(await screen.findByText('Recorded.')).toBeVisible();
+  });
+
+  it('draws every result a cell holds: a failure after a pass, and a run and a person who disagree', async () => {
+    mockFetch(jsonResponse(200, troubled));
+    show();
+    const grid = await screen.findByRole('region', { name: 'Examples against environments' });
+    const first = within(grid).getAllByRole('row')[1] as HTMLElement;
+    const cells = within(first).getAllByRole('cell');
+    expect(cells[1]).toHaveTextContent('Failed since it passed');
+    expect(cells[1]).toHaveTextContent('Failed: run c0ffee1, 2026-11-09, flag on (it passed on 2026-11-07)');
+    expect(cells[2]).toHaveTextContent('Run and person disagree');
+    // Both results are drawn: neither hides the other.
+    expect(cells[2]).toHaveTextContent('Passed: Priya Nair, 2026-11-10, flag on');
+    expect(cells[2]).toHaveTextContent('Failed: run 5f3a9c1, 2026-11-09, flag on');
+    const second = within(grid).getAllByRole('row')[2] as HTMLElement;
+    const others = within(second).getAllByRole('cell');
+    expect(others[1]).toHaveTextContent('Unconfirmed wording');
+    expect(others[2]).toHaveTextContent('Overridden');
+    expect(others[2]).toHaveTextContent('Passed, as an override of the failing run: Sam Lee');
+    expect(others[2]).toHaveTextContent('The run fails on a broken fixture.');
+    // The system with the flag off carries the run's numbers, and what is worth a look is said.
+    expect(
+      screen.getByText(
+        /The system with the flag off in production: passed, run 5f3a9c1, 2026-11-07 \(410 tests, 0 failed outside the slice's examples, 3 skipped\)/,
+      ),
+    ).toBeVisible();
+    expect(screen.getByText(/Worth a look: The run with the flag off was of commit 5f3a9c1/)).toBeVisible();
+    expect(screen.getByText(/3 older steps are no longer kept/)).toBeVisible();
+  });
+
+  it('a person confirms that a test still fits reworded wording, only by pressing the button', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch(jsonResponse(200, troubled), jsonResponse(200, troubled));
+    show();
+    const button = await screen.findByRole('button', {
+      name: 'Confirm the test still fits CLAIM-1-E2 in pre-production',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await user.click(button);
+    const [url, init] = fetchMock.mock.calls[1] ?? [];
+    expect(url).toBe('/api/slices/CLAIM-1/proof/confirm');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      exampleId: 'CLAIM-1-E2',
+      environment: 'pre-production',
+    });
+  });
+
+  it('an override of a failing run is its own named choice, and needs its reason', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch(jsonResponse(200, troubled), jsonResponse(200, troubled));
+    show();
+    await user.click(await screen.findByText('Record a proof of your own'));
+    await user.click(screen.getByLabelText('Passed'));
+    await user.click(screen.getByLabelText('Flag on'));
+    await user.click(screen.getByLabelText(/This overrides a failing run: I have proved/));
+    await user.click(screen.getByRole('button', { name: 'Record my proof' }));
+    expect(screen.getByText('An override needs its reason in the note.')).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await user.type(screen.getByLabelText('Note'), 'Broken fixture.');
+    await user.click(screen.getByRole('button', { name: 'Record my proof' }));
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
+      override: true,
+      note: 'Broken fixture.',
+    });
+  });
+
+  it('a slice shown from several platform stories says nothing can be recorded, and offers no form', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...proof,
+        grouped: true,
+        notes: [
+          'This slice is shown from several platform stories. Nothing can be recorded for such a slice in this deployment yet.',
+        ],
+      }),
+    );
+    show();
+    expect(await screen.findByText(/shown from several platform stories/)).toBeVisible();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('shows no ladder where slices are released behind no flag', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...proof,
+        flag: { ...proof.flag, level: 'none', rungs: [], steps: [], recordable: false },
+      }),
+    );
+    show();
+    expect(await screen.findByText(/Slices here are released behind no flag/)).toBeVisible();
+    expect(screen.queryByRole('list', { name: 'Flag ladder' })).toBeNull();
+    expect(screen.queryByText('Record a step of the flag')).toBeNull();
+  });
+
+  it('explains a note Rangefinder cannot read in the fixed phrase', async () => {
+    const user = userEvent.setup();
+    mockFetch(
+      jsonResponse(200, proof),
+      jsonResponse(409, { error: 'note_unreadable', reason: 'It was not read, so it was not changed.' }),
+    );
+    show();
+    await user.click(await screen.findByText('Record a proof of your own'));
+    await user.click(screen.getByLabelText('Passed'));
+    await user.click(screen.getByLabelText('Flag on'));
+    await user.click(screen.getByRole('button', { name: 'Record my proof' }));
+    expect(await screen.findByText('It was not read, so it was not changed.')).toBeVisible();
   });
 
   it('a failure to read it leaves its own message and a way to try again', async () => {

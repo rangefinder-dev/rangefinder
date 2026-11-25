@@ -81,6 +81,9 @@ const GhPull = z.object({
   base: z.object({ ref: z.string().min(1) }),
   head: z.object({ ref: z.string().min(1), sha: z.string().regex(/^[0-9a-f]{40,64}$/) }),
 });
+/** A page of a comparison's commits: the most GitHub gives. */
+const COMPARE_PAGE_SIZE = 100;
+const COMPARE_PAGES = Math.ceil(MAX_COMPARED_COMMITS / COMPARE_PAGE_SIZE);
 const GhCompare = z.object({
   total_commits: z.number().int().min(0).nullish(),
   commits: z
@@ -463,18 +466,31 @@ export class GitHubSourceControl implements SourceControl {
     if (!allowed || !isRef(base) || !isRef(head)) return null;
     // A ref may hold a slash, which stays one; nothing else in a ref needs encoding (see isRef), and
     // "..", which would end the comparison early, is refused by it.
-    const reply = await this.#json(
-      'GET',
-      `/repos/${allowed}/compare/${base.split('/').map(encodeURIComponent).join('/')}...${head.split('/').map(encodeURIComponent).join('/')}?per_page=${MAX_COMPARED_COMMITS}`,
-    );
-    if (!reply) return null;
-    const answer = parse(GhCompare, reply.value);
-    const commits = answer.commits.slice(0, MAX_COMPARED_COMMITS).map((commit) => ({
-      sha: commit.sha,
-      title: oneLine(commit.commit?.message ?? '', MAX_COMMIT_TITLE),
-      author: oneLine(commit.commit?.author?.name ?? '', 100),
-    }));
-    const total = Math.max(answer.total_commits ?? commits.length, commits.length);
+    const path = `/repos/${allowed}/compare/${base.split('/').map(encodeURIComponent).join('/')}...${head.split('/').map(encodeURIComponent).join('/')}`;
+    const commits: CommitComparison['commits'] = [];
+    let total = 0;
+    // GitHub gives at most a hundred commits to a page. The page is counted here, never taken
+    // from an address in the answer. Three pages reach the most that is ever listed.
+    for (let page = 1; commits.length < MAX_COMPARED_COMMITS && page <= COMPARE_PAGES; page += 1) {
+      const reply = await this.#json('GET', `${path}?per_page=${COMPARE_PAGE_SIZE}&page=${page}`);
+      if (!reply) {
+        if (page === 1) return null;
+        throw unavailable('GitHub lost the comparison part way through');
+      }
+      const answer = parse(GhCompare, reply.value);
+      total = Math.max(total, answer.total_commits ?? 0);
+      for (const commit of answer.commits) {
+        if (commits.length === MAX_COMPARED_COMMITS) break;
+        commits.push({
+          sha: commit.sha,
+          title: oneLine(commit.commit?.message ?? '', MAX_COMMIT_TITLE),
+          author: oneLine(commit.commit?.author?.name ?? '', 100),
+        });
+      }
+      if (answer.commits.length < COMPARE_PAGE_SIZE || commits.length >= total) break;
+    }
+    total = Math.max(total, commits.length);
+    // When there are more than were listed, that is said: the count is whole, the list is not.
     return { commits, total, truncated: total > commits.length };
   }
 
