@@ -29,6 +29,7 @@ import {
   ReleaseDefectLane,
   repoLaneKey,
 } from './ReleaseDefects';
+import { DarkOn, ReleaseMarksProvider, ReleaseModuleNotes } from './ReleaseMarks';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
@@ -217,7 +218,10 @@ function Card({ slice, lane }: { slice: ReleaseSlice; lane?: string | null }) {
         </Link>
         <span className="board-feature">{slice.feature?.title ?? slice.featureKey ?? 'No feature'}</span>
       </div>
-      <div className="release-card-title">{slice.title}</div>
+      <div className="release-card-title">
+        {slice.title}
+        <DarkOn ticket={slice.key} />
+      </div>
       {/* Released and since reviewed: said in words, in the column it went out in. */}
       {slice.stage === 'closed' && <div className="board-card-stage">{stageLabel('closed')}</div>}
       {blocked && <div className="board-flagged">{blocked}</div>}
@@ -250,7 +254,10 @@ function Card({ slice, lane }: { slice: ReleaseSlice; lane?: string | null }) {
                     {task.key}
                   </TrackerLink>
                 </span>
-                <span className="release-task-title">{task.title}</span>
+                <span className="release-task-title">
+                  {task.title}
+                  <DarkOn ticket={task.key} />
+                </span>
                 <span className="board-stage">{stageLabel(task.stage)}</span>
               </li>
             ))}
@@ -606,6 +613,7 @@ function Release({ data }: { data: ReleaseResponse }) {
     // A closed slice is drawn in Released: this board has no column of its own for it.
     <MovesBoard board="release" data={data} columnOf={(stage) => (stage === 'closed' ? 'released' : stage)}>
       <p className="board-lede">{releaseLine(data)}</p>
+      <ReleaseModuleNotes />
       {data.comingNext.inTesting > 0 && (
         <p className="board-note">
           Coming next: {plural(data.comingNext.inTesting, 'slice')} in testing, on{' '}
@@ -744,7 +752,11 @@ export function ReleasePage() {
       <h1>Release</h1>
       {state.status === 'loading' && <Loading>Loading the release board</Loading>}
       {state.status === 'failed' && <BoardLoadError error={state.error} onRetry={retry} />}
-      {state.status === 'loaded' && <Release data={state.data} />}
+      {state.status === 'loaded' && (
+        <ReleaseMarksProvider teamQuery={query}>
+          <Release data={state.data} />
+        </ReleaseMarksProvider>
+      )}
     </section>
   );
 }

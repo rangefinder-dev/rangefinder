@@ -1,0 +1,205 @@
+import type { ReleasePackResponse } from '@rangefinder-dev/core/model';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { forgetEverything } from './cache';
+import { ModulesContext } from './modules';
+import { ReleasesPage } from './ReleasesPage';
+import { jsonResponse, mockFetch } from './test/fixtures';
+
+const versions = {
+  versions: [
+    { id: 'rel-2026-11', name: '2026.11', released: false, releaseDate: '2026-11-28', description: '' },
+    { id: 'rel-2026-10', name: '2026.10 <i>x</i>', released: true, releaseDate: '2026-11-02', description: '' },
+  ],
+  notes: [],
+};
+const item = {
+  kind: 'slice' as const,
+  url: null,
+  stage: 'ready-for-release' as const,
+  sliceKey: null,
+  feature: 'Make a claim',
+  dark: false,
+  darkTasks: [],
+  proved: null,
+  rung: null,
+  mismatch: null,
+};
+const pack: ReleasePackResponse = {
+  version: versions.versions[0] as ReleasePackResponse['version'],
+  flagLevel: 'gradual',
+  proveIn: 'production',
+  darkLabel: 'dark',
+  items: [
+    { ...item, key: 'CLAIM-1', title: 'Claim for one item', group: 'proved', reason: 'Proved in production: 2 of 2 examples with the flag on.', darkTasks: ['CLAIM-13'], rung: 'group' },
+    { ...item, key: 'CLAIM-6', kind: 'task', sliceKey: 'CLAIM-3', title: 'Attach a photo <script>alert(1)</script>', group: 'dark', dark: true, reason: 'Carries the dark label, and no step of its flag is recorded.' },
+    { ...item, key: 'QUOTE-4', title: 'Apply a discount code', group: 'attention', reason: 'Not dark, and not proved in production. The example changed after it was proved, so its evidence is void: QUOTE-4-E1.', mismatch: 'The flag is recorded as on for everyone, but the stage is not Released.' },
+  ],
+  defects: {
+    fixed: [{ key: 'QUOTE-71', title: 'Postcode refused', url: null, stage: 'ready-for-release', priority: 'Medium', urgent: false }],
+    open: [],
+    deferred: [{ key: 'CLAIM-70', title: 'Upload fails', url: null, stage: 'in-build', priority: 'Highest', urgent: true }],
+    deferredNotListed: 2,
+    known: true,
+  },
+  changedAfterProof: [{ key: 'QUOTE-4', title: 'Apply a discount code', examples: ['QUOTE-4-E1'] }],
+  documents: {
+    changeLog: '# Technical change log: 2026.11\n\n- #17 CLAIM-13 \\<b\\>\n',
+    releaseNotes: '# Release notes: 2026.11\n\n- **Claim for one item**\n',
+    testSummary: '# Test summary: 2026.11\n',
+  },
+  hash: 'ab'.repeat(32),
+  tickets: ['CLAIM-1', 'CLAIM-6', 'QUOTE-4'],
+  decision: null,
+  canDecide: true,
+  whyNot: null,
+  notes: ['2 tickets are of a type Rangefinder reads as neither a slice, a task nor a defect.'],
+};
+
+const on = { plan: false, review: false, boardSummary: true, release: true };
+function show(path = '/releases/rel-2026-11', modules: Record<string, boolean> | null = on) {
+  return render(
+    <ModulesContext.Provider value={modules as never}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/releases" element={<ReleasesPage />} />
+          <Route path="/releases/:id" element={<ReleasesPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ModulesContext.Provider>,
+  );
+}
+function answering(packAnswer: () => Response) {
+  const fetchMock = mockFetch();
+  fetchMock.mockImplementation(async (url, init) => {
+    if (String(url) === '/api/releases') return jsonResponse(200, versions);
+    if (init?.method === 'POST') return packAnswer();
+    return packAnswer();
+  });
+  return fetchMock;
+}
+
+afterEach(() => forgetEverything());
+
+describe('the release page', () => {
+  it('with the module off says so and asks for nothing', () => {
+    const fetchMock = mockFetch();
+    show('/releases/rel-2026-11', { plan: false, review: false, boardSummary: true });
+    expect(screen.getByText(/Proof and release are switched off/)).toBeVisible();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('lists the releases to choose between, the unreleased and those released lately', async () => {
+    answering(() => jsonResponse(200, pack));
+    show('/releases');
+    const list = await screen.findByRole('list', { name: 'Releases' });
+    const links = within(list).getAllByRole('link');
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['2026.11', '/releases/rel-2026-11'],
+      ['2026.10 <i>x</i>', '/releases/rel-2026-10'],
+    ]);
+    expect(within(list).getByText(/released 2026-11-02/)).toBeVisible();
+    expect(document.querySelector('i')).toBeNull();
+  });
+
+  it('shows the three groups at a glance, each ticket with its reason', async () => {
+    answering(() => jsonResponse(200, pack));
+    show();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' })).toBeVisible();
+    const group = (name: string) => screen.getByRole('region', { name });
+    expect(within(group('Proved and ready (1)')).getByRole('link', { name: 'CLAIM-1' })).toHaveAttribute('href', '/slices/CLAIM-1');
+    expect(within(group('Proved and ready (1)')).getByText(/Proved in production: 2 of 2 examples/)).toBeVisible();
+    expect(within(group('Proved and ready (1)')).getByText(/Dark tasks in this release: CLAIM-13/)).toBeVisible();
+    const dark = group('Dark and safe to ship (1)');
+    // A task opens its slice's page; its title is text, whatever it holds.
+    expect(within(dark).getByRole('link', { name: 'CLAIM-6' })).toHaveAttribute('href', '/slices/CLAIM-3');
+    expect(within(dark).getByText('Attach a photo <script>alert(1)</script>')).toBeVisible();
+    expect(within(dark).getByText('Dark')).toBeVisible();
+    const attention = group('Merged but neither (1)');
+    expect(within(attention).getByText(/The example changed after it was proved/)).toBeVisible();
+    expect(within(attention).getByText(/The flag is recorded as on for everyone, but the stage is not Released/)).toBeVisible();
+    expect(document.querySelector('script')).toBeNull();
+    expect(screen.getByText(/Only the last group needs attention/)).toBeVisible();
+    expect(screen.getByText(/QUOTE-71/)).toBeVisible();
+    expect(screen.getByText(/and 2 more/)).toBeVisible();
+    expect(screen.getByText(/neither a slice, a task nor a defect/)).toBeVisible();
+  });
+
+  it('shows each document as text, to copy or to download', async () => {
+    const user = userEvent.setup();
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
+    answering(() => jsonResponse(200, pack));
+    show();
+    await user.click(await screen.findByText('Technical change log'));
+    const region = screen.getByRole('region', { name: 'Technical change log' });
+    expect(region.textContent).toContain('- #17 CLAIM-13 \\<b\\>');
+    expect(region.querySelector('b')).toBeNull();
+    await user.click(within(region.parentElement as HTMLElement).getByRole('button', { name: 'Copy the technical change log' }));
+    expect(copied).toEqual([pack.documents.changeLog]);
+    expect(await screen.findByText('Copied.')).toBeVisible();
+    const download = within(region.parentElement as HTMLElement).getByRole('link', { name: 'Download the technical change log' });
+    expect(download).toHaveAttribute('download', '2026.11-change-log.md');
+    expect(download.getAttribute('href')).toMatch(/^data:text\/markdown;charset=utf-8,/);
+    expect(decodeURIComponent((download.getAttribute('href') ?? '').split(',')[1] ?? '')).toBe(pack.documents.changeLog);
+  });
+
+  it('the owner records a decision bound to the pack they were shown, only on pressing the button', async () => {
+    const user = userEvent.setup();
+    const decided = { ...pack, decision: { release: '2026.11', versionId: 'rel-2026-11', decision: 'release' as const, reason: 'Proved.', by: 'Ana Lima', email: 'ana@example.test', at: '2026-11-24T10:00:00.000Z', packHash: pack.hash, tickets: pack.tickets, current: true } };
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) === '/api/releases') return jsonResponse(200, versions);
+      return jsonResponse(200, init?.method === 'POST' ? decided : pack);
+    });
+    show();
+    expect(await screen.findByText('No decision is recorded for this release.')).toBeVisible();
+    await user.click(screen.getByLabelText('Do not release'));
+    await user.click(screen.getByLabelText('Release'));
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+    // A decision needs a reason.
+    await user.click(screen.getByRole('button', { name: 'Record my decision' }));
+    expect(screen.getByText('Give your reason.')).toBeVisible();
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+    await user.type(screen.getByLabelText('Your reason'), 'Proved.');
+    await user.click(screen.getByRole('button', { name: 'Record my decision' }));
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
+    expect(post?.[0]).toBe('/api/releases/rel-2026-11/decision');
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ decision: 'release', reason: 'Proved.', packHash: pack.hash });
+    expect(await screen.findByText(/Decision: release, by Ana Lima on 2026-11-24/)).toBeVisible();
+    expect(screen.getByText(/It releases nothing/)).toBeVisible();
+  });
+
+  it('a decision made on an older pack says so; someone who is no owner is told why they cannot decide', async () => {
+    const stale = { ...pack, canDecide: false, whyNot: 'Only a release owner records the decision: the addresses in release.owners in the config file.', decision: { release: '2026.11', versionId: 'rel-2026-11', decision: 'do-not-release' as const, reason: 'A defect.', by: 'Ana Lima', email: 'ana@example.test', at: '2026-11-24T10:00:00.000Z', packHash: 'cd'.repeat(32), tickets: ['CLAIM-1'], current: false } };
+    answering(() => jsonResponse(200, stale));
+    show();
+    expect(await screen.findByText(/Decision: do not release, by Ana Lima/)).toBeVisible();
+    expect(screen.getByText(/made on an older pack/)).toBeVisible();
+    expect(screen.getByText(/Only a release owner records the decision/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Record my decision' })).toBeNull();
+  });
+
+  it('when the pack changed under the person, the refusal says to read it again', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) === '/api/releases') return jsonResponse(200, versions);
+      return init?.method === 'POST' ? jsonResponse(409, { error: 'pack_changed' }) : jsonResponse(200, pack);
+    });
+    show();
+    await user.click(await screen.findByLabelText('Release'));
+    await user.type(screen.getByLabelText('Your reason'), 'Go.');
+    await user.click(screen.getByRole('button', { name: 'Record my decision' }));
+    expect(await screen.findByText(/The release has changed since you opened it/)).toBeVisible();
+  });
+
+  it('a release that is not there says so', async () => {
+    answering(() => jsonResponse(404, { error: 'release_not_found' }));
+    show('/releases/nope');
+    expect(await screen.findByText(/That release was not found/)).toBeVisible();
+    vi.restoreAllMocks();
+  });
+});

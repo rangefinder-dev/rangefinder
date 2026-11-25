@@ -63,6 +63,10 @@ const BoardResponseSchema = z.object({
       )
       .default([]),
     blockedMore: z.number().default(0),
+    /** Absent when no flag was looked at (the release module is off); empty when all agrees. */
+    flagDisagrees: z
+      .array(z.object({ key: z.string(), title: z.string(), stage: StageSchema, message: z.string() }))
+      .optional(),
     /** Absent when source control was not looked at; empty when it was and all agrees. */
     statusDisagrees: z
       .array(
@@ -309,6 +313,24 @@ function Board({ summary, problems, level }: BoardResponse & { level: Level }) {
             </ul>
           )}
           <p className="muted">The ticket is probably just behind the work. Whoever owns it moves it.</p>
+        </section>
+      )}
+
+      {/* Only where there is something to point out: with every flag in step the section is not there. */}
+      {summary.flagDisagrees !== undefined && summary.flagDisagrees.length > 0 && (
+        <section>
+          <Heading level={level}>Status disagrees with the flag</Heading>
+          <ul className="plain-list">
+            {summary.flagDisagrees.map((slice) => (
+              <li key={slice.key}>
+                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link> {slice.message}{' '}
+                <span className="muted">
+                  <LinkedText text={slice.title} />
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="muted">Whichever is behind is for its owner to put right. Nothing is moved.</p>
         </section>
       )}
     </>

@@ -7,6 +7,7 @@ import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageT
 import { SliceGateLog } from './SliceGateLog';
 import { SliceIntent } from './SliceIntent';
 import { SlicePlan } from './SlicePlan';
+import { SliceProof } from './SliceProof';
 import { SlicePullRequests } from './SlicePullRequests';
 import { TrackerLink } from './TrackerLink';
 
@@ -145,6 +146,9 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
               </ul>
             )}
           </section>
+
+          {/* Proof, the flag and the dark marker. Not there unless the release module is on. */}
+          <SliceProof sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
 
           <SliceGateLog sliceKey={slice.key} version={recorded} />
         </div>
