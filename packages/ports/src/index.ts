@@ -7,6 +7,7 @@ export * from './identity.js';
 export * from './notifier.js';
 export * from './releases.js';
 export * from './source-control.js';
+export * from './structured-note.js';
 export * from './tracker.js';
 export * from './tracker-moves.js';
 export * from './tracker-writer.js';

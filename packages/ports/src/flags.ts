@@ -34,11 +34,11 @@ export interface FlagStepInput {
  *
  * Nothing here switches a flag. There is no method for it, and an adapter must not have one.
  *
- * `read` resolves to null when the slice is not there to be seen, and rejects with
- * PortUnavailableError when the source cannot be reached.
+ * `read` answers with no steps when nothing is known of the slice's flag (and for a slice that is
+ * not there to be seen), and rejects with PortUnavailableError when the source cannot be reached.
  */
 export interface Flags {
-  read(sliceKey: string): Promise<FlagReading | null>;
+  read(sliceKey: string): Promise<FlagReading>;
   /**
    * Adds a step a person made, in their name, and answers with the ladder as it then stands. Null
    * when the slice is not there. Present only where a person's record is the source of truth.

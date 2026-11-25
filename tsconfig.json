@@ -10,6 +10,8 @@
     { "path": "packages/adapter-agent-api" },
     { "path": "packages/adapter-identity-proxy" },
     { "path": "packages/plan" },
+    { "path": "packages/release" },
+    { "path": "packages/adapter-flags-recorded" },
     { "path": "packages/board-summary" },
     { "path": "packages/adapter-notifier-webhook" },
     { "path": "packages/adapter-notifier-teams" },
