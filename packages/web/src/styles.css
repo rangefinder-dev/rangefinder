@@ -959,6 +959,11 @@ td.key {
   padding-left: 0;
 }
 
+/* The reason sits under the condition it answers, so the two do not run together. */
+.spec-conditions > li > .muted {
+  display: block;
+}
+
 /* Something to look at twice that is not a failure: said in words, and set apart by a rule. */
 .spec-note {
   display: block;
@@ -1035,9 +1040,5 @@ td.key {
     min-height: var(--control);
     padding: 4px 12px;
     font-size: inherit;
-  }
-
-  .spec-actions .button {
-    flex: 1 1 100%;
   }
 }
