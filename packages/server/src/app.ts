@@ -55,6 +55,7 @@ import {
   type ServerDraftOptions,
 } from './plan-server-draft.js';
 import { listSlicePullRequests } from './pull-requests.js';
+import { registerReleaseRoutes } from './release-routes.js';
 import { buildReleaseView } from './release-view.js';
 import { ReviewInputError } from './review-run.js';
 import {
@@ -611,6 +612,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/issues/:key/priorities', async (c) =>
     c.json<PrioritiesResponse>(await moves.priorities(c.get('deps'), c.get('user'), c.req.param('key'))),
   );
+
+  // --- proof and release: see ./release-routes.ts. Not there at all unless modules.release is on ---
+  registerReleaseRoutes(app, config.modules.release === true, { jsonBody });
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));
 

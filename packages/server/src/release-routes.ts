@@ -1,0 +1,137 @@
+import { chooseTeam, type Deps } from '@rangefinder-dev/compose';
+import {
+  type ErrorResponse,
+  isTeamDone,
+  type ReleasePackResponse,
+  type ReleaseVersionsResponse,
+  type SliceProofResponse,
+  type User,
+} from '@rangefinder-dev/core';
+import type { Context, Hono } from 'hono';
+import type { z } from 'zod';
+import {
+  FlagStepRequestSchema,
+  PersonProofSchema,
+  ReleaseRequestError,
+  readSliceProof,
+  recordFlagStep,
+  recordPersonProof,
+  recordSystemProof,
+  SystemProofRequestSchema,
+} from './proof.js';
+import {
+  buildReleasePack,
+  listReleaseVersions,
+  type ReleaseMarks,
+  ReleaseDecisionRequestSchema,
+  readReleaseMarks,
+  recordReleaseDecision,
+} from './release-pack.js';
+import { readFlightWithReleased } from './slices.js';
+
+/** The app's own: see ./app.ts. */
+type Env = {
+  Variables: { user: User; deps: Deps };
+  Bindings: { incoming?: { socket?: { remoteAddress?: string } } };
+};
+type Sent = { status: 200; body: unknown } | { status: 400 | 415 };
+
+export interface ReleaseRouteOptions {
+  /** The app's own rule for a write: JSON sent as JSON, which a form on another site cannot send. */
+  jsonBody(c: { req: { header(name: string): string | undefined; json(): Promise<unknown> } }): Promise<Sent>;
+}
+
+/**
+ * The routes of proof and release. With `modules.release` off none of them is there: every one
+ * answers as any address the app does not have. Every write is a signed-in person's own act, made
+ * by a POST of JSON; there is no route here that takes a run's evidence, and none that is called
+ * by anything but a person's request.
+ */
+export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: ReleaseRouteOptions): void {
+  const notThere = (c: Context<Env>) => c.json<ErrorResponse>({ error: 'not_found' }, 404);
+  /** Runs a handler, and answers a refusal with its word, its reason and, for a flag, what was pointed out. */
+  const answering =
+    <T>(run: (c: Context<Env>) => Promise<T>) =>
+    async (c: Context<Env>) => {
+      if (!on) return notThere(c);
+      try {
+        return c.json(await run(c));
+      } catch (error) {
+        if (!(error instanceof ReleaseRequestError)) throw error;
+        return c.json(
+          {
+            error: error.code,
+            ...(error.reason ? { reason: error.reason } : {}),
+            ...(error.advice ? { advice: error.advice } : {}),
+          },
+          error.status,
+        );
+      }
+    };
+  /** A write: the body must be JSON sent as JSON and fit its schema, before anything is read or done. */
+  const writing =
+    <S extends z.ZodType, T>(schema: S, run: (c: Context<Env>, request: z.infer<S>) => Promise<T>) =>
+    async (c: Context<Env>) => {
+      if (!on) return notThere(c);
+      const sent = await options.jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      const request = schema.safeParse(sent.status === 200 ? sent.body : undefined);
+      if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      return answering((inner) => run(inner, request.data))(c);
+    };
+  const key = (c: Context<Env>): string => c.req.param('key') ?? '';
+  const id = (c: Context<Env>): string => c.req.param('id') ?? '';
+
+  app.get(
+    '/api/slices/:key/proof',
+    answering<SliceProofResponse>((c) => readSliceProof(c.get('deps'), key(c))),
+  );
+  app.post(
+    '/api/slices/:key/proof/evidence',
+    writing(PersonProofSchema, (c, request) => recordPersonProof(c.get('deps'), key(c), request, c.get('user'))),
+  );
+  app.post(
+    '/api/slices/:key/proof/system',
+    writing(SystemProofRequestSchema, (c, request) =>
+      recordSystemProof(c.get('deps'), key(c), request, c.get('user')),
+    ),
+  );
+  app.post(
+    '/api/slices/:key/proof/flag',
+    writing(FlagStepRequestSchema, (c, request) => recordFlagStep(c.get('deps'), key(c), request, c.get('user'))),
+  );
+
+  app.get(
+    '/api/releases',
+    answering<ReleaseVersionsResponse>((c) => listReleaseVersions(c.get('deps'))),
+  );
+  app.get(
+    '/api/releases/:id',
+    answering<ReleasePackResponse>((c) => buildReleasePack(c.get('deps'), id(c), c.get('user'))),
+  );
+  app.post(
+    '/api/releases/:id/decision',
+    writing(ReleaseDecisionRequestSchema, (c, request) =>
+      recordReleaseDecision(c.get('deps'), id(c), request, c.get('user')),
+    ),
+  );
+
+  // What the Release board adds to its cards: the dark label, and status against flag. Reads only.
+  app.get(
+    '/api/release/marks',
+    answering<ReleaseMarks>(async (c) => {
+      const deps = c.get('deps');
+      const flight = await readFlightWithReleased(deps, chooseTeam(deps.config, c.req.query('team')));
+      return readReleaseMarks(
+        deps,
+        flight.slices
+          .filter((slice) => isTeamDone(slice.stage))
+          .map((slice) => ({
+            key: slice.key,
+            stage: slice.stage,
+            tasks: (flight.tasksBySlice.get(slice.key) ?? []).map((task) => task.key),
+          })),
+      );
+    }),
+  );
+}

@@ -163,6 +163,9 @@ importers:
       '@rangefinder-dev/ports':
         specifier: workspace:*
         version: link:../ports
+      '@rangefinder-dev/release':
+        specifier: workspace:*
+        version: link:../release
       '@rangefinder-dev/review':
         specifier: workspace:*
         version: link:../review
@@ -191,6 +194,9 @@ importers:
       '@rangefinder-dev/adapter-agent-command':
         specifier: workspace:*
         version: link:../adapter-agent-command
+      '@rangefinder-dev/adapter-flags-recorded':
+        specifier: workspace:*
+        version: link:../adapter-flags-recorded
       '@rangefinder-dev/adapter-github':
         specifier: workspace:*
         version: link:../adapter-github
@@ -308,6 +314,9 @@ importers:
       '@rangefinder-dev/ports':
         specifier: workspace:*
         version: link:../ports
+      '@rangefinder-dev/release':
+        specifier: workspace:*
+        version: link:../release
       '@rangefinder-dev/review':
         specifier: workspace:*
         version: link:../review

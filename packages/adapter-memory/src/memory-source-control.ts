@@ -353,7 +353,44 @@ const sha = (digit: string): string => digit.repeat(40);
  * Source control for the insurer example in sample-data.ts: one pull request per task of CLAIM-1, in the
  * repos those tasks name. Invented, like the tracker data. The addresses use a reserved example domain.
  */
-export function sampleSourceControl(): SourceControlSeed {
+export function sampleSourceControl(options: { release?: boolean } = {}): SourceControlSeed {
+  const seed = writtenSourceControl();
+  if (options.release === true) addReleaseSample(seed);
+  return seed;
+}
+
+/**
+ * What the release module's demo adds, to go with the tracker's release sample: the two app
+ * changes of the first claims slice are merged, each with the commit its merge made, and the
+ * claims service can say which commits lie between the last release's tag and this one's. Only
+ * added when asked for, so the sample is otherwise exactly what it was.
+ */
+function addReleaseSample(seed: SourceControlSeed): void {
+  const merged: Record<string, string> = { 'insurer/ios-app#17': sha('d'), 'insurer/android-app#9': sha('e') };
+  for (const repo of seed.repos) {
+    for (const pr of repo.pullRequests) {
+      const commit = merged[`${repo.repo}#${pr.number}`];
+      if (commit === undefined) continue;
+      pr.state = 'merged';
+      pr.mergeCommitSha = commit;
+    }
+    if (repo.repo === 'insurer/claims-service') {
+      repo.comparisons = [
+        {
+          base: 'v2026.10',
+          head: 'v2026.11',
+          commits: [
+            { sha: `5f3a9c1${'0'.repeat(33)}`, title: 'CLAIM-12 Submit claim endpoint behind the claims.submit flag', author: 'Sam Reyes' },
+            { sha: `7c21e4b${'0'.repeat(33)}`, title: 'CLAIM-6 Attach a photo to a claim, switched off', author: 'Sam Reyes' },
+            { sha: `9be2d07${'0'.repeat(33)}`, title: 'Raise the upload size limit for receipts', author: 'Mina Okoye' },
+          ],
+        },
+      ];
+    }
+  }
+}
+
+function writtenSourceControl(): SourceControlSeed {
   const pull = (
     repo: string,
     number: number,

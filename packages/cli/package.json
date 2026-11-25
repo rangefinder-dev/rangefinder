@@ -19,7 +19,8 @@
     "@rangefinder-dev/review": "workspace:*",
     "zod": "^4.6.7",
     "@rangefinder-dev/store": "workspace:*",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "@rangefinder-dev/release": "workspace:*"
   },
   "bin": {
     "rangefinder": "dist/bin.js",

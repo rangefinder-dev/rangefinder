@@ -155,6 +155,8 @@ export function composeLive(
     trackerWriter: base.trackerWriter,
     trackerMoves: base.trackerMoves ?? null,
     configuredAccount: base.configuredAccount ?? null,
+    releases: base.releases ?? null,
+    flags: base.flags ?? null,
   };
   let problem: string | null = null;
   let askAgainAt = 0;

@@ -21,6 +21,7 @@ import { AuditConfigSchema, ModulesSchema, UserSchema } from '@rangefinder-dev/c
 import { TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
 import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
+import { ReleaseConfigSchema } from './release.js';
 
 /** Start-up configuration. Unknown keys are rejected so a typo never becomes a silent default. */
 /** A team name as a person could have typed it: one bounded line. */
@@ -411,6 +412,8 @@ export const RangefinderConfigSchema = z
       .default([]),
     /** Left out, there is no store: nothing can be changed from the app, and nothing else changes. */
     store: StoreConfigSchema.optional(),
+    /** Proof and release (docs/release.md). Only read when modules.release is on. */
+    release: z.lazy(() => ReleaseConfigSchema).optional(),
   })
   .superRefine((config, ctx) => {
     if (config.demo && config.store) {
