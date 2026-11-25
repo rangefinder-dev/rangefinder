@@ -12,6 +12,7 @@ export * from './platform-title.js';
 export * from './proof.js';
 export * from './rank.js';
 export * from './release.js';
+export * from './report.js';
 export * from './slice.js';
 export * from './specification.js';
 export * from './specify-contract.js';
