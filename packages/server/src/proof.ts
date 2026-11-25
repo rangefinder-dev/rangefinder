@@ -186,9 +186,6 @@ export function evidenceNotes(read: { unreadable: readonly string[]; ignored: nu
   return notes;
 }
 
-export const GROUPED_LINE =
-  'This slice is shown from several platform stories. Nothing can be recorded for such a slice in this deployment yet.';
-
 async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
   const settings = releaseSettings(deps.config);
   const notesReader = releaseNotesOnce(deps);
@@ -199,7 +196,6 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
   ]);
   const { evidence } = read;
   const notes = evidenceNotes(read);
-  if (slice.grouped) notes.unshift(GROUPED_LINE);
   if (flag.unreadable === true) {
     notes.push(
       'There is a record of the flag on the ticket that Rangefinder could not read, so where the flag stands is not known, and no step can be recorded until it is removed or repaired.',

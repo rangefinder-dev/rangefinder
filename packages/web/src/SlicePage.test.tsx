@@ -110,6 +110,35 @@ describe('SlicePage', () => {
       );
     });
 
+    it('says where its notes are kept when the server has something to say of it, as text', async () => {
+      const lines = [
+        'This slice holds notes on more than one of its stories. Its plan is on CLAIM-1, and an older one on CLAIM-7.',
+        'This slice was CLAIM-7 when its plan was approved. <b>It is shown under CLAIM-1 now.</b>',
+      ];
+      mockFetch(
+        jsonResponse(200, {
+          ...sliceDetail,
+          slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },
+          storyNotes: lines,
+        }),
+      );
+      renderPage();
+      for (const line of lines) expect(await screen.findByText(line)).toBeVisible();
+    });
+
+    it('with nothing to say of its notes, says nothing of them', async () => {
+      mockFetch(
+        jsonResponse(200, {
+          ...sliceDetail,
+          slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },
+          storyNotes: [],
+        }),
+      );
+      renderPage();
+      await screen.findByText(/^Shown as one slice by Rangefinder/);
+      expect(screen.queryByText(/^This slice/)).not.toBeInTheDocument();
+    });
+
     it('says nothing for a slice that is one ticket', async () => {
       mockFetch(jsonResponse(200, sliceDetail));
       renderPage();

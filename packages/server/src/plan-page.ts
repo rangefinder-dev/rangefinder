@@ -15,10 +15,14 @@ import { parsePlanText } from '@rangefinder-dev/plan';
 import {
   MAX_NOTE_CHARS,
   MAX_TASKS_PER_CALL,
+  GROUPED_TASKS_REFUSED,
   type NewTask,
   NewTasksSchema,
   plainText,
+  recordedFor,
+  SliceStoriesRefusedError,
   type TaskRefKey,
+  wasKeptAs,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { recordGate } from './gate-log.js';
@@ -102,14 +106,34 @@ function writerOrFail(deps: Deps) {
 export async function storedPlan(
   deps: Pick<Deps, 'tracker'>,
   slice: Pick<Slice, 'key'>,
-): Promise<{ plan: Plan; by: string | null } | null> {
+): Promise<{ plan: Plan; by: string | null; was: string | null } | null> {
   const note = await deps.tracker.getNote(slice.key, PLAN_MARKER);
   if (!note) return null;
   const read = parsePlanText(note.text);
   // A note someone has edited by hand into something else is no plan. It is not a failure of the page.
-  if (!read.ok || read.plan.sliceKey !== slice.key) return null;
-  return { plan: read.plan, by: note.by };
+  // A plan for this slice names its key, or the key of another of the stories it is shown from:
+  // the slice was shown under that story when the plan was kept.
+  if (!read.ok || !recordedFor(note, slice.key, read.plan.sliceKey)) return null;
+  return { plan: read.plan, by: note.by, was: wasKeptAs(note, slice.key, read.plan.sliceKey) };
 }
+
+/**
+ * The slice as a plan kept for it knows it: under the key the plan names, when that is one of the
+ * stories the slice is shown from. The rules then check the plan against the slice's examples as
+ * they are now, and do not refuse it for a key that has changed under it.
+ */
+function asPlanned(slice: Slice, plan: Pick<Plan, 'sliceKey'>): Slice {
+  return plan.sliceKey !== slice.key && slice.grouped?.from.includes(plan.sliceKey) === true
+    ? { ...slice, key: plan.sliceKey }
+    : slice;
+}
+
+/** Whether the tracker shows this slice from more than one story: then no task is created for it. */
+const fromSeveralStories = (slice: Pick<Slice, 'grouped'>): boolean => (slice.grouped?.from.length ?? 0) > 1;
+
+/** Said on the page when the slice is no longer shown under the key something was kept under. */
+const wasLine = (was: string, now: string, what: string, still: string): string =>
+  `This slice was ${brief(was, 60)} when ${what}. It is shown under ${brief(now, 60)} now; ${still}.`;
 
 async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Promise<PlanPageResponse> {
   const canWrite = deps.trackerWriter !== null;
@@ -122,12 +146,23 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
   if (!stored) return { canWrite, notices: [], draft, plan: null };
   const hash = planHash(stored.plan);
   // Worked out now, not when the plan was written: the slice's examples may have changed since.
-  const { findings, routes } = checkPlanRules(slice, stored.plan);
+  const { findings, routes } = checkPlanRules(asPlanned(slice, stored.plan), stored.plan);
   const approvalNote = await deps.tracker.getNote(slice.key, PLAN_APPROVAL_MARKER);
   const approved = approvalNote?.text.match(/^Plan ([0-9a-f]{64}) approved\b/)?.[1];
+  const notices: string[] = [];
+  if (stored.was !== null) {
+    notices.push(wasLine(stored.was, slice.key, 'this plan was kept', 'the plan is still its plan'));
+  }
+  // An approval names no slice: the story it is on says which key the slice had when it was given.
+  const approvedAs = approved ? wasKeptAs(approvalNote, slice.key, null) : null;
+  if (approvedAs !== null) {
+    notices.push(
+      wasLine(approvedAs, slice.key, 'its plan was approved', 'the approval covers the plan it names and no other'),
+    );
+  }
   return {
     canWrite,
-    notices: [],
+    notices,
     draft,
     plan: {
       plan: stored.plan,
@@ -299,6 +334,8 @@ export interface ApprovalResult {
   existing: TaskRefKey[];
   /** False when the tasks were created but the approval note could not be written. */
   recorded: boolean;
+  /** True when no task was created because the slice is shown from several stories. */
+  noTasks?: boolean;
 }
 
 /**
@@ -314,7 +351,7 @@ export async function approvePlan(
   person: User,
 ): Promise<ApprovalResult> {
   const writer = writerOrFail(deps);
-  const blocking = checkPlanRules(slice, plan).findings.filter(
+  const blocking = checkPlanRules(asPlanned(slice, plan), plan).findings.filter(
     (finding) => finding.code === 'wrong_slice' || finding.code === 'stale_plan',
   );
   if (blocking.length > 0) {
@@ -328,7 +365,22 @@ export async function approvePlan(
     );
   }
   const hash = planHash(plan);
-  const result = await writer.createTasks(slice.key, tasksOrFail(plan, hash), person);
+  const wanted = tasksOrFail(plan, hash);
+  // For a slice shown from several stories no task is created: which story should own each is a
+  // person's to decide. The tracker's writer refuses too, should the stories have changed since.
+  let result: Awaited<ReturnType<typeof writer.createTasks>>;
+  let noTasks = fromSeveralStories(slice);
+  if (noTasks) {
+    result = { created: [], existing: [] };
+  } else {
+    try {
+      result = await writer.createTasks(slice.key, wanted, person);
+    } catch (error) {
+      if (!(error instanceof SliceStoriesRefusedError) || error.code !== 'grouped_tasks') throw error;
+      noTasks = true;
+      result = { created: [], existing: [] };
+    }
+  }
   if (!result) throw new PlanRequestError('slice_not_found', 404);
 
   const approval = await writer.upsertNote(slice.key, {
@@ -339,8 +391,9 @@ export async function approvePlan(
         `Plan ${hash} approved by ${brief(person.name, 80)} on ${deps.clock.now().toISOString().slice(0, 10)}.`,
         'If the plan changes, this approval no longer covers it.',
         '',
-        'Tasks:',
-        ...[...result.created, ...result.existing].map((task) => `  ${task.key} (${task.ref})`),
+        ...(noTasks
+          ? [GROUPED_TASKS_REFUSED]
+          : ['Tasks:', ...[...result.created, ...result.existing].map((task) => `  ${task.key} (${task.ref})`)]),
       ].join('\n'),
     ),
   });
@@ -349,11 +402,19 @@ export async function approvePlan(
     await recordGate(
       deps,
       slice.key,
-      `Plan ${hash.slice(0, 12)} approved: ${plural(result.created.length)} created, ${result.existing.length} already there`,
+      noTasks
+        ? `Plan ${hash.slice(0, 12)} approved: no task created (the slice is shown from several stories)`
+        : `Plan ${hash.slice(0, 12)} approved: ${plural(result.created.length)} created, ${result.existing.length} already there`,
       person,
     );
   }
-  return { hash, created: result.created, existing: result.existing, recorded: approval !== null };
+  return {
+    hash,
+    created: result.created,
+    existing: result.existing,
+    recorded: approval !== null,
+    ...(noTasks ? { noTasks: true } : {}),
+  };
 }
 
 const plural = (n: number): string => `${n} task${n === 1 ? '' : 's'}`;
@@ -362,6 +423,7 @@ const plural = (n: number): string => `${n} task${n === 1 ? '' : 's'}`;
 export function approvalNotices(result: ApprovalResult): string[] {
   const keys = (tasks: TaskRefKey[]) => tasks.map((task) => `${task.key} (${task.ref})`).join(', ');
   const lines: string[] = [];
+  if (result.noTasks === true) return [GROUPED_TASKS_REFUSED];
   if (result.created.length > 0)
     lines.push(`Created ${plural(result.created.length)}: ${keys(result.created)}.`);
   if (result.existing.length > 0) {
@@ -391,8 +453,11 @@ export async function approveStoredPlan(
     throw new PlanRequestError(
       'approval_not_recorded',
       502,
-      'The tasks were created, but the approval could not be recorded on the ticket. Approve again.',
+      result.noTasks === true
+        ? 'The approval could not be recorded on the ticket. Approve again.'
+        : 'The tasks were created, but the approval could not be recorded on the ticket. Approve again.',
     );
   }
-  return { ...(await pageOf(deps, slice, { ...options, user: actor })), notices: approvalNotices(result) };
+  const page = await pageOf(deps, slice, { ...options, user: actor });
+  return { ...page, notices: [...approvalNotices(result), ...page.notices] };
 }

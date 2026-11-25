@@ -61,7 +61,7 @@ function GroupedFrom({ from, tasks }: { from: string[]; tasks: SliceDetailRespon
   );
 }
 
-function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
+function SliceDetail({ slice, feature, tasks, problems, storyNotes }: SliceDetailResponse) {
   /** How many times something has been recorded for the slice from this page: the gate log reads again. */
   const [recorded, setRecorded] = useState(0);
   const noteRecorded = useCallback(() => setRecorded((count) => count + 1), []);
@@ -80,6 +80,12 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
         </span>
       </h1>
       {slice.grouped && <GroupedFrom from={slice.grouped.from} tasks={tasks} />}
+      {/* Where its notes are kept, when they are not all on the story it is shown under. */}
+      {(storyNotes ?? []).map((line) => (
+        <p className="notice" key={line}>
+          {line}
+        </p>
+      ))}
 
       <dl className="facts">
         <div>

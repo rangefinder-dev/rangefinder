@@ -373,8 +373,8 @@ export const SliceProofResponseSchema = z.object({
   /** The runs reported, newest first, for their counts. */
   runs: z.array(EvidenceRunSchema).max(10),
   /**
-   * True where the tracker shows this slice from several stories: nothing can be recorded for
-   * such a slice in this deployment yet.
+   * True where the tracker shows this slice from several stories. What is recorded for it is
+   * kept on the story it is shown under.
    */
   grouped: z.boolean(),
   flag: SliceFlagSchema,

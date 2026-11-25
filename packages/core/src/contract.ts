@@ -111,6 +111,12 @@ export const SliceDetailResponseSchema = z.object({
   feature: FeatureSchema.nullable(),
   tasks: z.array(TaskSchema),
   problems: z.array(TrackerProblemSchema),
+  /**
+   * Only for a slice the tracker shows from several stories: what there is to say about where its
+   * notes are kept (on more than one of its stories; kept when it was shown under another key).
+   * Empty when there is nothing to say; left out for any other slice.
+   */
+  storyNotes: z.array(z.string().max(1500)).max(10).optional(),
 });
 export type SliceDetailResponse = z.infer<typeof SliceDetailResponseSchema>;
 

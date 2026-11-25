@@ -36,7 +36,7 @@ import {
   SpecifyGatherRequestSchema,
   SpecifyTryRequestSchema,
 } from '@rangefinder-dev/core';
-import { isPullNumber, isRepo, PortUnavailableError } from '@rangefinder-dev/ports';
+import { isPullNumber, isRepo, PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -62,6 +62,7 @@ import {
   type ServerDraftOptions,
 } from './plan-server-draft.js';
 import { listSlicePullRequests } from './pull-requests.js';
+import { storyNotes } from './story-notes.js';
 import type { PackOptions } from './release-pack.js';
 import { registerReleaseRoutes } from './release-routes.js';
 import { buildReleaseView } from './release-view.js';
@@ -173,6 +174,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // A move or a connection that was refused: a word and its fixed phrase. Never logged from
     // here: the body that was sent may hold a person's token.
     if (error instanceof MovesRequestError) return c.json(error.body, error.status);
+    // Something not written for a slice shown from several stories: a word and its fixed phrase.
+    if (error instanceof SliceStoriesRefusedError) {
+      return c.json<ErrorResponse>({ error: error.code, reason: error.reason }, 409);
+    }
     // The response says nothing about why; the log is where an operator finds out.
     logError(error);
     if (error instanceof PortUnavailableError) {
@@ -277,15 +282,19 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (!slice) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
-    const [taskList, feature] = await Promise.all([
+    const several = (slice.grouped?.from.length ?? 0) > 1;
+    const [taskList, feature, notes] = await Promise.all([
       c.get('deps').tracker.listTasks(slice.key),
       slice.featureKey ? c.get('deps').tracker.getFeature(slice.featureKey) : null,
+      // Only a slice shown from several stories has anything to say of where its notes are.
+      several ? storyNotes(c.get('deps'), slice) : null,
     ]);
     return c.json<SliceDetailResponse>({
       slice,
       feature,
       tasks: taskList.tasks,
       problems: taskList.problems,
+      ...(notes === null ? {} : { storyNotes: notes }),
     });
   });
 

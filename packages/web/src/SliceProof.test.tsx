@@ -469,19 +469,11 @@ describe('the Proof section of a slice', () => {
     });
   });
 
-  it('a slice shown from several platform stories says nothing can be recorded, and offers no form', async () => {
-    mockFetch(
-      jsonResponse(200, {
-        ...proof,
-        grouped: true,
-        notes: [
-          'This slice is shown from several platform stories. Nothing can be recorded for such a slice in this deployment yet.',
-        ],
-      }),
-    );
+  it('a slice shown from several platform stories is recorded for like any other: the forms are offered', async () => {
+    mockFetch(jsonResponse(200, { ...proof, grouped: true }));
     show();
-    expect(await screen.findByText(/shown from several platform stories/)).toBeVisible();
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(await screen.findByText('Record a proof of your own')).toBeVisible();
+    expect(screen.queryByText(/Nothing can be recorded/)).toBeNull();
   });
 
   it('shows no ladder where slices are released behind no flag', async () => {
