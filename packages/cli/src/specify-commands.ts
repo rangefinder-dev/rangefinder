@@ -115,10 +115,14 @@ export async function specifyShowCommand(
       ];
   return {
     out: [...head, '', 'Ready to build?', ...conditionLines(conditions)],
-    err:
-      kept.state === 'kept' && kept.logUnreadable
-        ? ['Note: the decision log and sessions kept on the ticket could not be read, so none are shown.']
-        : [],
+    err: [
+      ...(kept.state === 'newer'
+        ? [
+            'Note: the specification on this ticket was kept by a newer version of Rangefinder, so it is not shown here.',
+          ]
+        : []),
+      ...(kept.state === 'kept' ? kept.problems.map((problem) => `Note: ${shown(problem)}`) : []),
+    ],
   };
 }
 

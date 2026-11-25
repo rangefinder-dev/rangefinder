@@ -92,6 +92,13 @@ import { buildUpstream } from './upstream.js';
 
 /** The largest thing sent is a pasted plan; this leaves room for one and no more. */
 const MAX_BODY_BYTES = 1_000_000;
+/**
+ * "Gather from sources" alone takes more: five files of 150,000 bytes arrive as a million
+ * characters of base64 before anything is pasted. This holds the most its own bounds allow, so
+ * that what is too much is refused in that route's own words and not as an oversize request.
+ */
+const MAX_GATHER_BODY_BYTES = 3_000_000;
+const GATHER_PATH = /^\/api\/slices\/[^/]+\/specify\/gather$/;
 
 const RunRequestSchema = z.strictObject({ model: z.boolean() });
 /** Drafting takes no input but the slice in the address. */
@@ -231,12 +238,15 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   });
 
   // Nothing this API takes is large. A body past this is refused before it is read.
-  app.use(
-    '/api/*',
-    bodyLimit({
-      maxSize: MAX_BODY_BYTES,
-      onError: (c) => c.json<ErrorResponse>({ error: 'too_large' }, 413),
-    }),
+  const tooLarge = (c: { json: (body: ErrorResponse, status: 413) => Response }) =>
+    c.json({ error: 'too_large' }, 413);
+  const usualLimit = bodyLimit({ maxSize: MAX_BODY_BYTES, onError: tooLarge });
+  const gatherLimit = bodyLimit({ maxSize: MAX_GATHER_BODY_BYTES, onError: tooLarge });
+  // One route has a larger limit of its own, and only where its module is on.
+  app.use('/api/*', (c, next) =>
+    config.modules.specify === true && GATHER_PATH.test(c.req.path)
+      ? gatherLimit(c, next)
+      : usualLimit(c, next),
   );
 
   // Whether moves are on is the file's alone to say, and is said only when they are: with
@@ -472,8 +482,13 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // --- the specification: kept on the slice's ticket; see ./specify.ts ---
 
   // A module that is switched off is simply not there.
+  // And what writes, or spends, is refused when a browser says the request came from another
+  // site: the same check the routes that write as a person have. Reading is not held to it.
   const specifyOn: MiddlewareHandler<Env> = async (c, next) => {
     if (config.modules.specify !== true) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    if (c.req.method !== 'GET' && fromAnotherSite(c)) {
+      return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    }
     await next();
   };
   app.all('/api/slices/:key/specify', specifyOn);

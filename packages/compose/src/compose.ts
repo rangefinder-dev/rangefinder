@@ -33,7 +33,7 @@ import type {
   TrackerWriter,
 } from '@rangefinder-dev/ports';
 import { noteAttribution, plainText } from '@rangefinder-dev/ports';
-import { SPEC_LOG_MARKER, SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
+import { SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 import { movesOf } from './moves.js';
@@ -112,16 +112,15 @@ export function makeTracker(
     : made;
 }
 
-/** The sample data's one specification, as the two notes it is kept as, for a demo to open on. */
+/** The sample data's one specification, as the note it is kept as, for a demo to open on. */
 function sampleSpecificationNotes(seed: ReturnType<typeof sampleData>, today: Date) {
   const slice = seed.slices.find((s) => s.key === SAMPLE_SPECIFIED_SLICE);
   if (!slice) return [];
-  const notes = specNotes(sampleSpecification(slice, today));
+  // Small enough for one note, always: were it not, the demo would simply open without it.
+  const { single } = specNotes(sampleSpecification(slice, today), null);
+  if (single === null) return [];
   const attribution = noteAttribution({ id: 'sample', name: 'Priya Nair', email: 'priya@example.com' });
-  return [
-    { sliceKey: slice.key, marker: SPEC_MARKER, text: plainText(notes.main), attribution },
-    { sliceKey: slice.key, marker: SPEC_LOG_MARKER, text: plainText(notes.log), attribution },
-  ];
+  return [{ sliceKey: slice.key, marker: SPEC_MARKER, text: plainText(single), attribution }];
 }
 
 function makeBareTracker(

@@ -1,9 +1,9 @@
 import {
   applySpecOperation,
-  startSpecification,
   type Slice,
   type Specification,
   type SpecOperation,
+  startSpecification,
 } from '@rangefinder-dev/core';
 
 /** The slice of the sample data that carries a specification. */

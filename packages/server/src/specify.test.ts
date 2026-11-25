@@ -15,11 +15,12 @@ import {
   type Documents,
   PortUnavailableError,
 } from '@rangefinder-dev/ports';
-import { SPEC_LOG_MARKER, SPEC_MARKER } from '@rangefinder-dev/specify';
+import { SPEC_LOG_MARKER, SPEC_MARKER, withSpecifiedExamples } from '@rangefinder-dev/specify';
 import { newKey, openMemoryStore, readKey } from '@rangefinder-dev/store';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog } from './gate-log.js';
+import { runReview } from './review-run.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 // CLAIM-2 has one example in its description and no specification; CLAIM-1 has the sample one.
@@ -213,26 +214,7 @@ describe('one act by one person', () => {
     expect(slice.slice.examples.map((e) => e.id)).toEqual(['CLAIM-2-E2', 'CLAIM-2-E3']);
   });
 
-  it('names whoever acted: a drafted item is kept only as accepted by that person', async () => {
-    const { act, page, deps } = setup();
-    const res = await act(
-      { ...example, drafted: { draftedBy: 'anthropic some-model', source: 'Workshop notes' } },
-      BASE,
-      'ben',
-    );
-    const origin = (await page(res)).specification?.examples.at(-1)?.origin;
-    expect(origin).toMatchObject({
-      kind: 'drafted',
-      acceptedBy: 'Person ben',
-      draftedBy: 'anthropic some-model',
-    });
-    expect((await readGateLog(deps, 'CLAIM-2'))[0]).toMatchObject({
-      by: 'Person ben',
-      what: expect.stringContaining('accepted from a draft by anthropic some-model'),
-    });
-  });
-
-  it('answering a question records a decision, in the second comment', async () => {
+  it('answering a question records a decision, in the one comment that holds it all', async () => {
     const { act, page, notes } = setup();
     await act({ type: 'add-question', question: 'Is there a cap?', whoKnows: 'PO', changesBuild: true });
     const after = await page(
@@ -244,7 +226,7 @@ describe('one act by one person', () => {
       notes()
         .map((n) => n.marker)
         .sort(),
-    ).toEqual(['gate-log', SPEC_LOG_MARKER, SPEC_MARKER]);
+    ).toEqual(['gate-log', SPEC_MARKER]);
   });
 
   it('is refused when the specification changed since the person read it', async () => {
@@ -310,7 +292,7 @@ describe('one act by one person', () => {
     });
     const kept = (await read()).specification;
     // What was kept before the refusal is still there, whole.
-    expect(kept?.examples.length).toBeGreaterThan(10);
+    expect(kept?.examples.length).toBeGreaterThan(3);
     expect(kept?.examples.every((e) => e.given.length === 600 || e.origin.kind === 'description')).toBe(true);
   });
 
@@ -387,7 +369,7 @@ describe('gather from sources', () => {
         passage: 'claims over 500 go to a person',
       },
     ],
-    undecided: [{ question: 'What counts as small?', whoWouldKnow: 'Head of claims', changesBuild: true }],
+    undecided: [{ question: 'What counts as small?', whoWouldKnow: 'Head of claims' }],
   };
   const pasted = [{ label: 'Workshop notes', text: 'We agreed claims over 500 go to a person.' }];
 
@@ -523,7 +505,7 @@ describe('gather from sources', () => {
   it('reads a linked page through the documents port, as text, and says which link was refused', async () => {
     const { agent, prompts } = answering();
     const fetchPage = vi.fn(async (link: string) => {
-      if (link.includes('/SECRET/')) throw new DocumentRefusedError('not_allowed');
+      if (link.includes('/SECRET/')) throw new DocumentRefusedError('space_not_allowed');
       return {
         title: 'Claims <b>policy</b>',
         text: 'Small claims: under 100.',
@@ -545,7 +527,7 @@ describe('gather from sources', () => {
     expect(refused.status).toBe(400);
     expect(await refused.json()).toEqual({
       error: 'source_refused',
-      reason: 'Link 2 was not read. That link is not to a page in a space this deployment may read.',
+      reason: 'Link 2 was not read. That page is in a space this deployment is not set up to read.',
     });
     expect(agent.run).toHaveBeenCalledTimes(1);
   });
@@ -584,7 +566,8 @@ describe('gather from sources', () => {
     const unread = await setup({ agent: babble }).post(`${BASE}/gather`, { pasted });
     expect(await unread.json()).toEqual({
       error: 'gather_failed',
-      reason: 'The agent answered with nothing that could be read as what was asked for. Try again.',
+      reason:
+        'The agent answered with nothing that could be read as what was asked for. Try again; this does not count towards the day.',
     });
   });
 
@@ -698,5 +681,398 @@ describe('what the specify routes can reach', () => {
     // The writer is used by exactly one function: the one that keeps a person's own act.
     expect(source.match(/keepSpecification\(/g)).toHaveLength(1);
     expect(source.match(/recordGate\(/g)).toHaveLength(1);
+  });
+});
+
+describe('after review: one act at a time, exactly carried, never doubled', () => {
+  it('three first acts at once on one slice: one is kept, two are told, and nothing of theirs is written', async () => {
+    const { read, post, notes, deps } = setup();
+    const { revision } = await read();
+    const answers = await Promise.all(
+      ['ana', 'ben', 'cy'].map((who) =>
+        post(
+          BASE,
+          { revision, operation: { ...example, title: `From ${who}` } },
+          { ...JSON_HEADERS, 'x-test-user': who },
+        ),
+      ),
+    );
+    expect(answers.map((res) => res.status).sort()).toEqual([200, 409, 409]);
+    const kept = (await read()).specification;
+    expect(kept?.examples).toHaveLength(2);
+    expect(
+      notes()
+        .map((n) => n.marker)
+        .sort(),
+    ).toEqual(['gate-log', SPEC_MARKER]);
+    expect(await readGateLog(deps, 'CLAIM-2')).toHaveLength(1);
+  });
+
+  it('starting keeps the description’s examples exactly: ids and hashes, so a plan against them still stands', async () => {
+    const { app, act } = setup();
+    const examplesOf = async () =>
+      ((await (await app.request('/api/slices/CLAIM-2')).json()) as { slice: { examples: unknown[] } }).slice
+        .examples;
+    const before = await examplesOf();
+    await act({ type: 'add-out-of-scope', text: 'Refunds' });
+    expect(await examplesOf()).toEqual(before);
+  });
+
+  it('refuses to start when an example cannot be carried over as it is, and writes nothing', async () => {
+    const { deps, act, notes, read } = setup();
+    const inner = deps.tracker;
+    deps.tracker = new Proxy(inner, {
+      get(target, property) {
+        if (property === 'getSlice') {
+          return async (key: string) => {
+            const slice = await target.getSlice(key);
+            const first = slice?.examples[0];
+            return slice && first
+              ? { ...slice, examples: [{ ...first, then: `${'t'.repeat(600)}!` }] }
+              : slice;
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const res = await act(example);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: 'specify_refused',
+      reason: expect.stringMatching(
+        /^Example CLAIM-2-E1 in the ticket's description cannot be carried over as it is: its Then is longer than 600 characters\. Shorten it in the ticket/,
+      ),
+    });
+    expect(notes()).toEqual([]);
+    expect((await read()).specification).toBeNull();
+  });
+
+  it('the same answer sent again after a lost reply is the act already done: one decision, and it is said', async () => {
+    const { act, read, post, page } = setup();
+    await act({ type: 'add-question', question: 'Cap?', whoKnows: 'PO', changesBuild: true });
+    const { revision } = await read();
+    const operation = { type: 'answer-question', id: 'Q1', what: 'Cap at 500', why: 'Pilot' };
+    expect((await post(BASE, { revision, operation })).status).toBe(200);
+    // The reply never arrived: the page sends it again, with the revision it had.
+    const again = await page(await post(BASE, { revision, operation }));
+    expect(again.specification?.decisions).toHaveLength(1);
+    expect(again.notices).toEqual(['That had already been done. Nothing was changed.']);
+    // Another answer to the same question, with the old revision, is told to read again.
+    expect((await post(BASE, { revision, operation: { ...operation, what: 'No cap' } })).status).toBe(409);
+  });
+
+  it('when the second comment cannot be written the act is kept and the page says so', async () => {
+    const { act, deps, read, page } = setup();
+    const big = (i: number) => ({
+      type: 'add-example',
+      title: `Example ${i}`,
+      given: 'g'.repeat(600),
+      when: 'w'.repeat(600),
+      then: 't'.repeat(600),
+    });
+    for (let i = 0; i < 5; i += 1) expect((await act(big(i))).status).toBe(200);
+    for (let i = 0; i < 14; i += 1) {
+      const res = await act({
+        type: 'add-decision',
+        what: `D ${i} ${'w'.repeat(560)}`,
+        why: 'y'.repeat(590),
+      });
+      expect(res.status).toBe(200);
+    }
+    const writer = deps.trackerWriter as InMemoryTrackerWriter;
+    expect(
+      writer
+        .notes('CLAIM-2')
+        .map((n) => n.marker)
+        .sort(),
+    ).toEqual(['gate-log', SPEC_LOG_MARKER, SPEC_MARKER]);
+    const real = writer.upsertNote.bind(writer);
+    const failing = vi.spyOn(writer, 'upsertNote').mockImplementation(async (key, input) => {
+      if (input.marker === SPEC_LOG_MARKER) throw new PortUnavailableError('tracker');
+      return real(key, input);
+    });
+    const after = await page(await act({ type: 'add-decision', what: 'The one that mattered', why: '' }));
+    expect(after.specification?.decisions.at(-1)?.what).toBe('The one that mattered');
+    expect(after.notices).toContain(
+      'The decision log could not be written just now: your last act is kept, and its line in the log is written with the next change here.',
+    );
+    // Read again by anyone: whole, and still said.
+    const reread = await read();
+    expect(reread.specification?.decisions).toHaveLength(15);
+    expect(reread.notices.join(' ')).toMatch(/is written with the next change here/);
+    failing.mockRestore();
+    const repaired = await page(await act({ type: 'add-out-of-scope', text: 'Refunds' }));
+    expect(repaired.notices).toEqual([]);
+    expect(repaired.specification?.decisions).toHaveLength(15);
+  });
+
+  it('a specification kept by a newer Rangefinder is not shown as this one, and no act writes over it', async () => {
+    const { deps, read, post } = setup();
+    const text = `Readable.\n${JSON.stringify({ version: 2, sliceKey: 'CLAIM-2', examples: [], somethingNew: true })}`;
+    await deps.trackerWriter?.upsertNote('CLAIM-2', {
+      marker: SPEC_MARKER,
+      text,
+      actor: { id: 'x', name: 'X', email: 'x@example.test' },
+    });
+    deps.tracker.forget?.();
+    const page = await read();
+    expect(page.specification).toBeNull();
+    expect(page.notices).toEqual([
+      'The specification on this ticket was kept by a newer version of Rangefinder than this one, so it is not shown or changed here. Upgrade this deployment.',
+    ]);
+    const res = await post(BASE, { revision: null, operation: example });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: 'specification_newer' });
+    const note = (deps.trackerWriter as InMemoryTrackerWriter)
+      .notes('CLAIM-2')
+      .find((n) => n.marker === SPEC_MARKER);
+    expect(note?.text).toBe(text);
+  });
+
+  it('reads the ticket once for the several requests of one page, and afresh after a write', async () => {
+    const { deps, app, act } = setup();
+    // The memory tracker under the wrapper that holds readings for a few seconds.
+    const reads: string[] = [];
+    const inner = deps.tracker;
+    const counted = new Proxy(inner, {
+      get(target, property) {
+        if (property === 'getNote') {
+          return (key: string, marker: string) => {
+            if (marker === SPEC_MARKER) reads.push(key);
+            return target.getNote(key, marker);
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    deps.tracker = withSpecifiedExamples(counted);
+    await Promise.all([
+      app.request('/api/slices/CLAIM-1'),
+      app.request('/api/slices/CLAIM-1/specify'),
+      app.request('/api/slices/CLAIM-1'),
+    ]);
+    await app.request('/api/slices/CLAIM-1/specify');
+    expect(reads.length).toBeLessThanOrEqual(2);
+    const before = reads.length;
+    expect(
+      (await act({ type: 'add-out-of-scope', text: 'Refunds' }, '/api/slices/CLAIM-1/specify')).status,
+    ).toBe(200);
+    const page = SpecifyPageResponseSchema.parse(
+      await (await app.request('/api/slices/CLAIM-1/specify')).json(),
+    );
+    expect(page.specification?.outOfScope).toHaveLength(2);
+    expect(reads.length).toBeGreaterThan(before);
+  });
+});
+
+describe('after review: the same examples for every reader', () => {
+  it('a review that finds its slice through a task key reads the specification’s examples', async () => {
+    const { deps, act } = setup();
+    expect(
+      (
+        await act(
+          {
+            type: 'add-example',
+            title: 'Only in the specification',
+            given: 'a',
+            when: 'b',
+            then: 'c is shown',
+          },
+          '/api/slices/CLAIM-1/specify',
+        )
+      ).status,
+    ).toBe(200);
+    // Pull request 41 names CLAIM-11, a task of CLAIM-1, and not the slice itself.
+    const run = await runReview(deps, { repo: 'insurer/claims-service', number: 41 }, { useModel: false });
+    expect(JSON.stringify(run.result)).toContain('CLAIM-1-E3');
+  });
+});
+
+describe('after review: who drafted an item is what the server knows', () => {
+  const offers = {
+    examples: [
+      {
+        title: 'Cap',
+        given: 'a claim of 600',
+        when: 'it is submitted',
+        then: 'it goes to a person',
+        source: 1,
+        passage: 'claims over 500 go to a person',
+      },
+    ],
+    decisions: [
+      {
+        what: 'Claims over 500 go to a person',
+        why: '',
+        source: 1,
+        passage: 'claims over 500 go to a person',
+      },
+      { what: 'Small means under 100', why: '', source: 1, passage: 'small is under 100' },
+    ],
+    undecided: [{ question: 'What counts as small?', whoWouldKnow: 'Head of claims' }],
+  };
+  const pasted = [{ label: 'Workshop notes', text: 'We agreed claims over 500 go to a person.' }];
+  const accept = {
+    type: 'add-example',
+    title: 'Cap',
+    given: 'a claim of 600',
+    when: 'it is submitted',
+    then: 'it goes to a person',
+  };
+
+  it('an accepted offer is recorded as drafted by the agent of the gathering it came from, with that source', async () => {
+    const { agent } = answering(offers);
+    const { post, act, page, deps } = setup({ agent });
+    const result = await gathered(await post(`${BASE}/gather`, { pasted }));
+    expect(result.gather).toMatch(/^[0-9a-f]{32}$/);
+    expect(result.examples[0]?.id).toBe('e0');
+    expect(result.decisions.map((d) => d.what)).toEqual(['Claims over 500 go to a person']);
+    expect(result.decisionsNotFound.map((d) => d.what)).toEqual(['Small means under 100']);
+    const after = await page(await act({ ...accept, drafted: { gather: result.gather, offer: 'e0' } }));
+    expect(after.specification?.examples.at(-1)?.origin).toEqual({
+      kind: 'drafted',
+      draftedBy: 'the configured agent',
+      source: 'Workshop notes',
+      acceptedBy: 'Ana Lima',
+      acceptedAt: expect.any(String),
+    });
+    expect(after.notices).toEqual([expect.stringContaining('carried over')]);
+    expect((await readGateLog(deps, 'CLAIM-2'))[0]?.what).toContain(
+      'accepted from a draft by the configured agent',
+    );
+  });
+
+  it('a name for the drafter sent by the page is refused; a reference the server cannot tie is the person’s own, and said', async () => {
+    const { agent } = answering(offers);
+    const { post, act, page } = setup({ agent });
+    const result = await gathered(await post(`${BASE}/gather`, { pasted }));
+    const { revision } = SpecifyPageResponseSchema.parse(
+      await (await post(`${BASE}/try`, { specification: null, operation: accept })).json(),
+    );
+    expect(revision).toBeTruthy();
+    expect(
+      (
+        await post(BASE, {
+          revision: null,
+          operation: { ...accept, drafted: { draftedBy: 'a trusted colleague', source: null } },
+        })
+      ).status,
+    ).toBe(400);
+    for (const [drafted, user, path] of [
+      [{ gather: 'f'.repeat(32), offer: 'e0' }, 'ana', BASE],
+      // Someone else's gathering, another slice's gathering, an offer of another kind, one that was never made.
+      [{ gather: result.gather, offer: 'e0' }, 'ben', BASE],
+      [{ gather: result.gather, offer: 'e0' }, 'ana', '/api/slices/CLAIM-3/specify'],
+      [{ gather: result.gather, offer: 'd0' }, 'ana', BASE],
+      [{ gather: result.gather, offer: 'e7' }, 'ana', BASE],
+    ] as const) {
+      const after = await page(await act({ ...accept, drafted }, path, user));
+      expect(
+        after.specification?.examples.at(-1)?.origin,
+        JSON.stringify([drafted, user, path]),
+      ).toMatchObject({ kind: 'person' });
+      expect(after.notices.join(' ')).toMatch(
+        /could not be tied to a gathering made here, so it is recorded as written by you/,
+      );
+    }
+  });
+
+  it('a gathering is forgotten after two hours', async () => {
+    const { agent } = answering(offers);
+    const { post, act, page, advance } = setup({ agent });
+    const result = await gathered(await post(`${BASE}/gather`, { pasted }));
+    advance(2 * 60 * 60 * 1000 + 1);
+    const after = await page(await act({ ...accept, drafted: { gather: result.gather, offer: 'e0' } }));
+    expect(after.specification?.examples.at(-1)?.origin).toMatchObject({ kind: 'person' });
+  });
+});
+
+describe('after review: spending and cross-site', () => {
+  const pasted = [{ label: '', text: 'Notes.' }];
+
+  it('a failed agent call does not use up the daily count', async () => {
+    let fail = true;
+    const { agent } = answering();
+    const flaky: AgentRuntime = {
+      run: async (request) => {
+        if (fail) throw new PortUnavailableError('agent', new Error('timed out'));
+        return agent.run(request);
+      },
+    };
+    const { post, read } = setup({ agent: flaky, store: true, limits: { perPersonPerDay: 1, perDay: 5 } });
+    expect((await post(`${BASE}/gather`, { pasted })).status).toBe(502);
+    expect((await post(`${BASE}/gather`, { pasted })).status).toBe(502);
+    expect((await read()).gather.leftToday).toBe(1);
+    // An answer that could not be read was still not what was paid for.
+    const babble: AgentRuntime = { run: async () => ({ text: 'chat' }) };
+    const other = setup({ agent: babble, store: true, limits: { perPersonPerDay: 1, perDay: 5 } });
+    expect((await other.post(`${BASE}/gather`, { pasted })).status).toBe(502);
+    expect((await other.read()).gather.leftToday).toBe(1);
+    fail = false;
+    expect((await post(`${BASE}/gather`, { pasted })).status).toBe(200);
+    expect((await read()).gather.leftToday).toBe(0);
+  });
+
+  it('a request a browser says came from another site is refused before anything is done', async () => {
+    const { agent } = answering();
+    const { post, notes } = setup({ agent });
+    const body = { revision: null, operation: example };
+    for (const [path, sent] of [
+      [BASE, body],
+      [`${BASE}/try`, { specification: null, operation: example }],
+      [`${BASE}/gather`, { pasted }],
+    ] as const) {
+      for (const headers of [
+        { 'sec-fetch-site': 'cross-site' },
+        { origin: 'https://evil.example' },
+        { origin: 'null' },
+      ]) {
+        const res = await post(path, sent, { ...JSON_HEADERS, ...headers });
+        expect(res.status, `${path} ${JSON.stringify(headers)}`).toBe(403);
+        expect(await res.json()).toEqual({ error: 'cross_site' });
+      }
+    }
+    expect(agent.run).not.toHaveBeenCalled();
+    expect(notes()).toEqual([]);
+    // From the app itself it goes through; reading is never held to it.
+    expect(
+      (
+        await post(BASE, body, {
+          ...JSON_HEADERS,
+          'sec-fetch-site': 'same-origin',
+          origin: 'http://localhost',
+        })
+      ).status,
+    ).toBe(200);
+  });
+});
+
+describe('after review: a reachable upload bound', () => {
+  it('takes the most the bounds allow, and says so in its own words past them', async () => {
+    const { agent } = answering();
+    const { post } = setup({ agent });
+    const file = (bytes: number) => ({
+      name: 'notes.txt',
+      base64: Buffer.from('y'.repeat(bytes)).toString('base64'),
+    });
+    // The most text one gathering reads, as two files of the largest size.
+    const most = await post(`${BASE}/gather`, { files: [file(150_000), file(150_000)] });
+    expect(most.status).toBe(200);
+    // The most the form allows of everything at once: larger than the usual body, and still read
+    // and answered in this route's own words, not cut off as too large a request.
+    const everything = await post(`${BASE}/gather`, {
+      files: Array.from({ length: 5 }, () => file(150_000)),
+      pasted: Array.from({ length: 5 }, () => ({ label: '', text: 'p'.repeat(60_000) })),
+    });
+    expect(everything.status).toBe(400);
+    expect(await everything.json()).toMatchObject({ error: 'sources_too_large' });
+    // Other routes keep the usual limit.
+    const elsewhere = await post(BASE, { revision: null, operation: example, pad: 'x'.repeat(1_100_000) });
+    expect(elsewhere.status).toBe(413);
+    // And this one has a limit of its own.
+    const absurd = await post(`${BASE}/gather`, { pasted: [{ label: '', text: 'x'.repeat(3_100_000) }] });
+    expect(absurd.status).toBe(413);
   });
 });

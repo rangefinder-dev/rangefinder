@@ -105,7 +105,9 @@ async function findSlice(deps: Deps, pullRequest: PullRequest): Promise<Slice | 
   const { tasks } = await deps.tracker.listTasksFor(slices.map((s) => s.key));
   const wanted = new Set(keys);
   const task = tasks.find((t) => wanted.has(t.key.toUpperCase()));
-  return task ? (slices.find((s) => s.key === task.sliceKey) ?? null) : null;
+  // Read by its key, not taken from the list: a slice read on its own carries the examples of its
+  // specification where it has one, and a list is as the tracker gives it.
+  return task && slices.some((s) => s.key === task.sliceKey) ? deps.tracker.getSlice(task.sliceKey) : null;
 }
 
 /** Reads one pull request and reviews it. Writes nothing. */
