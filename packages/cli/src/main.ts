@@ -42,6 +42,7 @@ import {
   planTasksCommand,
 } from './plan-commands.js';
 import { reviewCommand } from './review-command.js';
+import { specifyCheckCommand, specifyShowCommand } from './specify-commands.js';
 
 export interface Io {
   out(line: string): void;
@@ -62,6 +63,9 @@ Commands:
                                started from the slice's page). Keeps, checks and approves nothing
   plan check <slice> --file F  Check a plan against the slice. Advises; changes nothing
   plan tasks <slice> --file F  Show the tasks a plan would create; --apply creates them and records your approval
+  specify show <slice>         Print the slice's specification and the five ready conditions
+  specify check <slice>        Say which of the five ready conditions the slice meets, and why.
+                               Advises; changes nothing
   review <owner/name#N>        Review a pull request. Advises; --publish leaves comments, nothing more
   board                        Print the walk-the-board summary; --send posts it to the team's chat
   audit                        Point out tickets that may not need to be open. Reads only; changes nothing
@@ -91,7 +95,8 @@ Options:
   --color, --no-color  With "check": colour the report, or do not, whatever the terminal and the
                      environment say. Otherwise: coloured for a terminal, plain when piped,
                      and NO_COLOR, FORCE_COLOR and TERM=dumb are honoured
-  --json             With "slices", "check", "board", "audit", "plan check" and "review": print JSON
+  --json             With "slices", "check", "board", "audit", "plan check", "specify" and "review":
+                     print JSON
   --help             Show this help
   --version          Show the version`;
 
@@ -186,6 +191,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
           record: values.record,
         }),
       );
+    }
+    if (command === 'specify') {
+      const [sub, sliceKey, ...extra] = rest;
+      if (sub !== 'show' && sub !== 'check')
+        return usage(sub ? `Unknown specify command: ${sub}` : 'specify needs a sub-command: show or check.');
+      if (!sliceKey || extra.length > 0) return usage(`specify ${sub} needs exactly one slice key.`);
+      const command_ = sub === 'show' ? specifyShowCommand : specifyCheckCommand;
+      return emit(await command_(demoDeps(), sliceKey, { json: values.json }));
     }
     if (command === 'review') {
       const [target, ...extra] = rest;
@@ -347,10 +360,12 @@ function checkParts(config: RangefinderConfig, configPath: string, env: Io['env'
     sourceControl: { kind: 'none' },
     notifier: { kind: 'none' },
     agent: { kind: 'none' },
+    documents: undefined,
   };
   return {
     config,
     configPath,
+    documents: () => compose({ ...bare, documents: config.documents }, env).documents ?? null,
     tracker: () => compose({ ...bare, tracker: config.tracker }, env),
     sourceControl: () => compose({ ...bare, sourceControl: config.sourceControl }, env).sourceControl,
     notifier: () => compose({ ...bare, notifier: config.notifier }, env).notifier,
@@ -367,6 +382,7 @@ function secretsOf(config: RangefinderConfig, env: Io['env']): string[] {
     names.push(config.sourceControl.tokenEnv);
   }
   if (config.notifier.kind !== 'none') names.push(config.notifier.urlEnv);
+  if (config.documents) names.push(config.documents.emailEnv, config.documents.tokenEnv);
   if (config.agent.kind === 'api') names.push(config.agent.apiKeyEnv);
   // The store's key is never printed by anything; this is the second lock, as for the others.
   if (config.store) names.push(config.store.keyEnv);

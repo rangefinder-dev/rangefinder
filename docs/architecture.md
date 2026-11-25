@@ -7,10 +7,11 @@ packages/
   core/      the model (feature, slice, task, example, plan) and pure rules. No I/O.
              `core/model` is the part that is safe to load in a browser.
   ports/     interfaces to outside systems, and nothing else:
-             Tracker, SourceControl, AgentRuntime, Notifier, Identity, Clock
+             Tracker, SourceControl, AgentRuntime, Notifier, Identity, Clock, Documents
 
   plan/            the context pack and the plan check
   review/          the review engine: diff classifier, test matrix, lenses, findings, rendering
+  specify/         the specification: keeping it on the ticket, and gathering offers from sources
   board-summary/   the walk-the-board summary
              (modules: depend on core and ports, never on an adapter)
 
@@ -21,6 +22,7 @@ packages/
   adapter-agent-api/         AgentRuntime that asks a model over its HTTPS API
   adapter-notifier-webhook/  Notifier over an incoming webhook
   adapter-identity-proxy/    Identity from an identity-aware proxy's signed assertion
+  adapter-confluence/        Documents over Confluence Cloud: one page by link, read-only
 
   store/     what Rangefinder keeps of its own: settings changed from the app, the vault of
              secrets and the history of both, in one SQLite file. Depends on nothing else here.
@@ -35,7 +37,7 @@ packages/
 ## The rules
 
 - `core` depends on nothing else here.
-- A module depends on `core` and `ports` only. It can be used alone.
+- A module depends on `core` and `ports` only (and `specify` on `plan`, for the fence and the reading of a model's answer). It can be used alone.
 - `server`, `cli` and `web` never import an adapter. Only `compose` does.
 - Every adapter passes the same contract tests as the in-memory one.
 - There is no code path that approves or merges: the ports have no method for it. A ticket is moved only through the `TrackerMoves` port, which is called from one place, inside a request a signed-in person made, with that person's own credential ([moves.md](moves.md)). Nothing scheduled and nothing a model says can reach it, and a test reads the source to keep it so.
@@ -47,6 +49,8 @@ packages/
 - Every failure of an outside system becomes `PortUnavailableError(port, cause)` with a short cause that contains no secret.
 - Text from a ticket, a diff or a file is fenced with a per-run marker before it reaches a model. What the model returns is validated, bounded and only ever advice.
 - Every port method that writes takes the signed-in person as `actor`, and the adapter names them in what it writes.
+- What a person hands over for one request (text pasted or uploaded for a model to read) is held in memory for that request and kept nowhere.
+- Nothing a model returns is kept by itself. It is offered, and a named person accepts one item at a time ([specify.md](specify.md)).
 - Nothing belonging to a client (hosts, project keys, repo names, data) goes in this repository.
 
 ## What the web app keeps while you move around
@@ -55,9 +59,9 @@ The web app keeps what it has read from the server in memory, for that browser t
 
 - A page already read is shown at once. The header says "As of" the time the oldest thing on the page was read.
 - **Refresh** in the header reads everything on the page again; what is shown stays in view until the new answer arrives.
-- What is held is dropped when it is five minutes old, when anything is written from that tab (a plan approved, a review decision recorded), and when the tab is reloaded.
+- What is held is dropped when it is five minutes old, when anything is written from that tab (a plan approved, a review decision recorded, a specification changed), and when the tab is reloaded.
 - Failures are never kept, and a Retry always asks the server.
-- Kept: the slice list, a slice, its pull requests and gate log, the boards, the morning summary and the release view. Not kept: who is signed in, the teams menu, the plan and review pages, which each ask every time.
+- Kept: the slice list, a slice, its pull requests and gate log, the boards, the morning summary and the release view. Not kept: who is signed in, the teams menu, the plan, specification and review pages, which each ask every time.
 
 The server keeps nothing of its own beyond what each adapter documents (the Jira adapter holds its story scan for ten seconds when platform stories are grouped).
 
@@ -67,7 +71,7 @@ Say, Trello as a tracker or GitLab for source control.
 
 1. Create `packages/adapter-<name>/` implementing the port from `@rangefinder-dev/ports`. Take `fetch` as an option so tests can stand in for the real system.
 2. Give it a strict config schema with a `kind` literal. Name secrets by environment variable.
-3. Write a stand-in for the system's API under `src/test-support/`, and run the port's contract from `@rangefinder-dev/testing` against your adapter (`trackerContract`, `sourceControlContract`). Passing it is the definition of done.
+3. Write a stand-in for the system's API under `src/test-support/`, and run the port's contract from `@rangefinder-dev/testing` against your adapter (`trackerContract`, `sourceControlContract`, `documentsContract`). Passing it is the definition of done.
 4. Add the config schema to the union in `packages/compose/src/config.ts` and a case to the factory in `compose.ts`. Nothing else changes: the server, CLI and web app do not know which adapter is in use.
 5. Add the package to the root `tsconfig.json` references and the alias list in `vitest.config.ts`.
 

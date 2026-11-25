@@ -22,7 +22,7 @@ These need no judgement and always run:
 
 - Every example is served by a task, and every task serves an example. A task that serves none may be something nobody asked for.
 - Anything new (a dependency, a screen, an endpoint, a pattern) serves an example.
-- The plan was written against the current wording of the examples. If an example has been reworded since, the plan is stale.
+- The plan was written against the current wording of the examples. If an example has been reworded since, the plan is stale. With the Specify module on, the examples are those of the slice's specification where it has one, and the description's otherwise ([specify.md](specify.md)).
 - A flag is named, so the slice stays dark until it is released, and each task says whether it can merge dark.
 - Open questions are surfaced as decisions for the product owner.
 - **Who reviews what.** A task that touches a public contract, stored data, security or money needs a second reviewer. Everything else needs only the driver.

@@ -1,6 +1,14 @@
 import { BoardSummarySchema, findStatusMismatches, summariseBoard } from '@rangefinder-dev/board-summary';
 import type { Deps } from '@rangefinder-dev/compose';
-import { stageIndex, type Task, type TrackerProblem, TrackerProblemSchema } from '@rangefinder-dev/core';
+import {
+  type BoardSpecify,
+  BoardSpecifySchema,
+  type Slice,
+  stageIndex,
+  type Task,
+  type TrackerProblem,
+  TrackerProblemSchema,
+} from '@rangefinder-dev/core';
 import { isRepo, PortUnavailableError, type SourceControl } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { type ReadDefectsOptions, readBoardDefects } from './defects.js';
@@ -10,6 +18,11 @@ export const BoardResponseSchema = z.object({
   summary: BoardSummarySchema,
   /** What the tracker hid or cut short: a summary of an incomplete board must say so. */
   problems: z.array(TrackerProblemSchema),
+  /**
+   * Present only where the Specify module is on: the slices in Ready or later whose specification
+   * does not meet the ready conditions. Advice, like the rest of the walk.
+   */
+  specify: BoardSpecifySchema.optional(),
 });
 export type BoardResponse = z.infer<typeof BoardResponseSchema>;
 
@@ -112,7 +125,10 @@ async function mergedWork(
 export async function buildBoard(
   { tracker, config, clock, sourceControl }: Pick<Deps, 'tracker' | 'config' | 'clock' | 'sourceControl'>,
   team: string | null = config.defaultTeam,
-  options: ReadDefectsOptions = {},
+  options: ReadDefectsOptions & {
+    /** What the Specify module says of the slices listed. Left out, the walk says nothing of it. */
+    specify?: (slices: readonly Slice[]) => Promise<BoardSpecify>;
+  } = {},
 ): Promise<BoardResponse> {
   const flight = async () => {
     const list = await tracker.listSlices(team === null ? {} : { owningTeam: team });
@@ -126,7 +142,9 @@ export async function buildBoard(
   const notes: TrackerProblem[] = [];
   // Source control being down costs this one reading, never the board.
   const merged = sourceControl ? await mergedWork(sourceControl, taskList.tasks, notes) : null;
+  const specify = options.specify ? await options.specify(list.slices) : undefined;
   return {
+    ...(specify ? { specify } : {}),
     summary: summariseBoard({
       slices: list.slices,
       tasks: taskList.tasks,

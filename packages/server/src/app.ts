@@ -25,9 +25,16 @@ import type {
   SliceDetailResponse,
   SlicePullRequestsResponse,
   SlicesResponse,
+  SpecifyGatherResponse,
+  SpecifyPageResponse,
   TeamsResponse,
   UpstreamResponse,
   User,
+} from '@rangefinder-dev/core';
+import {
+  SpecifyChangeRequestSchema,
+  SpecifyGatherRequestSchema,
+  SpecifyTryRequestSchema,
 } from '@rangefinder-dev/core';
 import { isPullNumber, isRepo, PortUnavailableError } from '@rangefinder-dev/ports';
 import { Hono, type MiddlewareHandler } from 'hono';
@@ -80,10 +87,18 @@ import {
   type SettingsResponse,
 } from './settings.js';
 import { listSliceSummaries, listTeams } from './slices.js';
+import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
 import { buildUpstream } from './upstream.js';
 
 /** The largest thing sent is a pasted plan; this leaves room for one and no more. */
 const MAX_BODY_BYTES = 1_000_000;
+/**
+ * "Gather from sources" alone takes more: five files of 150,000 bytes arrive as a million
+ * characters of base64 before anything is pasted. This holds the most its own bounds allow, so
+ * that what is too much is refused in that route's own words and not as an oversize request.
+ */
+const MAX_GATHER_BODY_BYTES = 3_000_000;
+const GATHER_PATH = /^\/api\/slices\/[^/]+\/specify\/gather$/;
 
 const RunRequestSchema = z.strictObject({ model: z.boolean() });
 /** Drafting takes no input but the slice in the address. */
@@ -107,6 +122,8 @@ export interface AppOptions {
   serverDraft?: ServerDraftOptions;
   /** For moving work from the boards: the clock its bound on how often is held by. Tests pass one. */
   moves?: Pick<MovesOptions, 'now'>;
+  /** For the Specify module: the clock its daily counts go by. Tests pass one. */
+  specify?: Pick<SpecifyOptions, 'now'>;
 }
 
 export const DEV_VERSION = '0.0.0-dev';
@@ -131,6 +148,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (error instanceof ReviewRequestError)
       return c.json<ErrorResponse>({ error: error.code }, error.status);
     if (error instanceof PlanRequestError) {
+      return c.json<ErrorResponse>(
+        { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
+        error.status,
+      );
+    }
+    if (error instanceof SpecifyRequestError) {
       return c.json<ErrorResponse>(
         { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
         error.status,
@@ -215,12 +238,15 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   });
 
   // Nothing this API takes is large. A body past this is refused before it is read.
-  app.use(
-    '/api/*',
-    bodyLimit({
-      maxSize: MAX_BODY_BYTES,
-      onError: (c) => c.json<ErrorResponse>({ error: 'too_large' }, 413),
-    }),
+  const tooLarge = (c: { json: (body: ErrorResponse, status: 413) => Response }) =>
+    c.json({ error: 'too_large' }, 413);
+  const usualLimit = bodyLimit({ maxSize: MAX_BODY_BYTES, onError: tooLarge });
+  const gatherLimit = bodyLimit({ maxSize: MAX_GATHER_BODY_BYTES, onError: tooLarge });
+  // One route has a larger limit of its own, and only where its module is on.
+  app.use('/api/*', (c, next) =>
+    config.modules.specify === true && GATHER_PATH.test(c.req.path)
+      ? gatherLimit(c, next)
+      : usualLimit(c, next),
   );
 
   // Whether moves are on is the file's alone to say, and is said only when they are: with
@@ -282,8 +308,14 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/board', async (c) => {
     // A module that is switched off is simply not there.
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    const deps = c.get('deps');
     return c.json<BoardResponse>(
-      await buildBoard(c.get('deps'), chooseTeam(config, c.req.query('team')), { logError }),
+      await buildBoard(deps, chooseTeam(config, c.req.query('team')), {
+        logError,
+        // With the Specify module on, the walk also says which slices in Ready or later are not
+        // ready by their specification. With it off the answer is exactly what it always was.
+        ...(config.modules.specify === true ? { specify: (slices) => boardSpecify(deps, slices) } : {}),
+      }),
     );
   });
 
@@ -444,6 +476,56 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<PlanPageResponse>(
       await approveStoredPlan(c.get('deps'), c.req.param('key'), request.data.hash, c.get('user'), page(c)),
+    );
+  });
+
+  // --- the specification: kept on the slice's ticket; see ./specify.ts ---
+
+  // A module that is switched off is simply not there.
+  // And what writes, or spends, is refused when a browser says the request came from another
+  // site: the same check the routes that write as a person have. Reading is not held to it.
+  const specifyOn: MiddlewareHandler<Env> = async (c, next) => {
+    if (config.modules.specify !== true) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    if (c.req.method !== 'GET' && fromAnotherSite(c)) {
+      return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    }
+    await next();
+  };
+  app.all('/api/slices/:key/specify', specifyOn);
+  app.all('/api/slices/:key/specify/*', specifyOn);
+  const specifying = new Specifying(live, { ...options.specify, logError });
+
+  app.get('/api/slices/:key/specify', async (c) =>
+    c.json<SpecifyPageResponse>(await specifying.page(c.get('deps'), c.req.param('key'), c.get('user'))),
+  );
+  // One act by one person on what is kept. JSON sent as JSON, like every other write.
+  app.post('/api/slices/:key/specify', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = SpecifyChangeRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<SpecifyPageResponse>(
+      await specifying.change(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
+    );
+  });
+  // The same act on a draft the page holds, where nothing can be kept. Writes nothing.
+  app.post('/api/slices/:key/specify/try', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = SpecifyTryRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<SpecifyPageResponse>(
+      await specifying.attempt(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
+    );
+  });
+  // Sources are sent to the configured agent for this one request. Offers come back; nothing is kept.
+  app.post('/api/slices/:key/specify/gather', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = SpecifyGatherRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<SpecifyGatherResponse>(
+      await specifying.gather(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
     );
   });
 

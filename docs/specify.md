@@ -1,0 +1,278 @@
+# Specify
+
+Before a slice is built, it is specified: by behaviour, as concrete examples someone could run; with what it will not do written down; and with three perspectives (business, technical, testing, and design when a screen is involved) having challenged the draft together. Rangefinder keeps that specification on the slice's ticket, says which of five conditions for "ready to build" it meets and why, and can have a model gather material for it from sources you give it.
+
+It advises only. It never approves a specification, never blocks a slice and never moves one. Nothing a model drafts is added unless a signed-in person accepts that one item. "AI gathers, people decide", and whoever puts their name to a specification is responsible for it, whoever or whatever drafted it.
+
+Off unless the config says `modules.specify: true`. With it off nothing here exists: no section on the page, no routes, and every slice is read exactly as before.
+
+## What a specification holds
+
+| Part               | What it is                                                                                                                                                                                              |
+| :----------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Examples           | Each with an id that never changes, a title, and Given / When / Then. Each says where it came from: the ticket's description, a person, or drafted by a model and accepted by a named person on a date. |
+| Out of scope       | What this slice will not do, each line with the later slice it belongs to when someone has said.                                                                                                        |
+| Open questions     | What has not been decided, who would know, and whether the answer would change what gets built. Answering one records a decision.                                                                       |
+| Decision log       | What was decided, when, why, and who put their name to it.                                                                                                                                              |
+| Sessions           | Each three-perspectives session: when, who was named for the business, technical and testing view (and design, if any), who recorded it, and what changed in the specification while it was open.       |
+| Tester's statement | The tester's own word that test scenarios are drafted from the examples: who and when. It speaks for the examples as they were then, and lapses when they change.                                       |
+
+Every text is one line of plain text, at most 600 characters (a title 120, a name 80). There are at most 40 examples, 30 out-of-scope lines, 40 questions and 60 decisions. One more than fits is refused, never dropped.
+
+### What is left out or dropped, said in one place
+
+Nothing a person wrote in a specification is ever cut to make it fit: it is refused whole, with the reason. These things are left out or dropped, and each is deliberate:
+
+- **Sessions:** the newest 12 are kept. A thirteenth drops the oldest. It is a history, and no rule reads further back than the last one.
+- **A removed question** is gone from the list. If it was open and its answer would have changed the build, a line stays in the decision log: "Question removed without an answer", with who removed it.
+- **Transcripts:** an uploaded VTT or SRT file is read as who said what. Cue numbers, timings and styling are left out.
+- **Confluence pages:** macros are left out with everything inside them, as are images, attachments, scripts and styles. A tag that never ends takes the rest of the page with it.
+- **What a model returns:** an item that is not in the form asked for, or is past the number taken (12 examples, 12 decisions, 12 undecided, 8 questions), is left out, and the page says how many were.
+- **The readable part of the note on the ticket** lists the latest 5 decisions and 3 sessions. The line Rangefinder reads holds them all.
+
+## Which examples win
+
+**Where a slice has a specification, a reading of that slice carries the specification's examples. Otherwise it carries the ones in the ticket's description, as before.**
+
+- That holds wherever one slice is read by its key: its page, the context pack, the plan check, and the review (including a review that finds its slice through one of its tasks).
+- **A list of slices is not changed.** The slice list, the boards and `rangefinder slices` are as the tracker gives them, and a slice in a list carries the description's examples. Nothing in Rangefinder reads examples from a list; anything of your own that reads `/api/slices` for examples should ask for the slice by its key.
+- Starting a specification carries the description's examples over **exactly**: the same ids and the same words, so their wording hashes are unchanged and a plan or evidence recorded against them still stands. If one cannot be carried over as it is (longer than 600 characters, a line break in it, more than 40 of them), starting is refused, the reason names the example and what to change in the ticket, and nothing is written.
+- From then on the description's examples are not read for that slice: change them in the specification.
+- An example is identified by its wording, exactly as before (a hash of its Given, When and Then). Reword one and a plan written against the old wording is stale, the session that went through it no longer covers it, and the tester's statement lapses. A title is a label: changing it invalidates nothing.
+- A specification comment that cannot be read (someone edited it into something else, or two different examples share an id) is not used: the description's examples stand, and the page says so.
+
+## The five ready conditions
+
+Each is answered "Met" or "Not met" with the reason in plain words, on the slice's page, by `rangefinder specify check` and, for slices in Ready or later, in the walk of the board. They advise. Nothing is blocked by them.
+
+| Condition                                                     | Met when                                                                                                                                                                                                                                                                                                                                        |
+| :------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. The three perspectives have been through it together       | A session has ended, none is still open, and the examples are worded as they were when the last one ended. The reason says who was named and who recorded it. A session in which nothing at all changed still meets it, with a note: "be suspicious". When one person is named for every view, it is still met, and the reason says so plainly. |
+| 2. Every acceptance criterion is an example someone could run | There is at least one example, each has a Given, a When and a Then, and no vague wording was found in a Then ("works as expected", "is handled", "the right thing happens", "an appropriate message", "TBD" and the like). A rule about wording only: it does not know whether a Then can really be seen, or whether an example is true.        |
+| 3. What is out of scope is written down                       | There is at least one out-of-scope line. If nothing is out of scope, write that down.                                                                                                                                                                                                                                                           |
+| 4. No open question remains that would change what gets built | No question is open whose answer a person said would change the build.                                                                                                                                                                                                                                                                          |
+| 5. The tester has test scenarios drafted from the examples    | Someone has said so, and the examples have not changed since. When that person is not the one named as the testing view in the last session, the reason says so.                                                                                                                                                                                |
+
+With no specification none is met.
+
+**What a session records, honestly.** The names of the views are free text, typed by whoever starts the session, and are shown as typed. What Rangefinder knows is who was signed in when the session was started and ended, and it shows that beside the names ("recorded by ..."). It cannot know who was in the room.
+
+**What counts as a change in a session:** examples added, reworded and removed; out-of-scope lines added and removed; questions raised and answered; decisions recorded. "No changes to the draft" means none of those.
+
+## On the slice's page
+
+A "Specification" section. While a specification is shown there, the page's own "Examples" list is left out, so the examples appear once. With no specification yet, or if the section cannot be read, the page's own list stays: examples never disappear from the page.
+
+- Everything is one act by one person: add, edit or remove an example; add or remove an out-of-scope line; add, answer or remove a question; record a decision; start and end a session; state that test scenarios are drafted. Nothing happens as you type; a form does one thing when its button is pressed.
+- Who may change it: any signed-in person, where writing to the tracker is on. The same rule as the plan.
+- An act is made against the specification you were shown. If someone changed it meanwhile, yours is refused, nothing of yours is written, and the page offers to read it again.
+- Acts on one slice are taken one at a time. Of several sent at the same moment, one is kept and the others are told to read again. That holds within one server process; see "Not yet proved" for two.
+- The same answer to a question sent twice (a reply that got lost, a double press) is one decision: the second is told it had already been done.
+- A part that is empty is not shown. The decision log shows its newest five lines, the rest a press away; the newest three sessions are listed.
+- What you have typed into an open form, and the offers of your last gathering, are held in the tab's memory: they are still there after Refresh and after a request fails. They are never put in the browser's storage, and closing the tab loses them.
+
+### With writing to the tracker off
+
+Everything can still be drafted, checked and copied, and the page says that it cannot be kept. Each act is applied to a draft held in that tab only (`POST /api/slices/:key/specify/try`, which writes nothing); the ready conditions are worked out for the draft; "Copy the draft as text" puts it on the clipboard.
+
+## Gather from sources
+
+"Gather from sources" asks the configured `agent` to read what you give it and draft four things:
+
+- **examples**, each citing the source it came from and quoting the passage;
+- **decisions the sources say were already made**, each with its passage, as candidates for the decision log;
+- **what has not been decided, and who would know**;
+- **what a sceptical tester would ask** of the draft as it stands.
+
+What comes back is shown as offers. Each is accepted, changed and then accepted, or dismissed, one at a time. There is no "accept all", and Accept does one thing however often it is pressed.
+
+### What is and is not guaranteed about answers
+
+The model is told to list gaps and not to fill them. That is a request to a model. What the code does:
+
+- **An undecided item has two fields, the question and who would know.** An item that carries anything else (an answer, a suggestion, a view on urgency) is left out whole.
+- **Whether an answer would change what gets built is never the model's to say.** The model is not asked, and an offered question cannot be accepted until you choose Yes or No yourself. Nothing is chosen for you.
+- **A decision is offered only when the words it quotes are found in the source it names** (letter case, spacing and quote marks aside). The rest are under "Not found in your sources", folded away, with why: a model can dress its own answer as something already decided.
+- **An example whose quoted passage is not found** is still offered, with a warning on it.
+- **Only what is shown is sent.** Accepting an offer sends the words on the screen and nothing else of the model's.
+
+What it does not do: read the meaning of a question's own words. A model can still phrase a guess as a question ("Is the cap 500? It should be."), and can quote a real passage beside a decision the passage does not support. Such an offer is shown to you like any other. A person reading each item before accepting it is the check, and the only one.
+
+### Who drafted it
+
+An accepted item is recorded as "drafted by (the configured agent's name), accepted by (you), on (date)", with the source it cited. **The drafter's name is not taken from the page.** The server remembers each gathering it issued (for two hours, in memory, for the person who asked and the slice it was for), an accepted item points back at its offer, and the server records what it knows. If it cannot tie the item to a gathering it issued (a restart, another server process, someone else's gathering, more than two hours ago), the item is recorded as written by you, and the page says so.
+
+### What you can give it
+
+| Source         | Bounds                                                                                                                                                                                                                                                                                                                                          |
+| :------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pasted text    | Up to 5 items of 60,000 characters each through the API; the page offers one box.                                                                                                                                                                                                                                                               |
+| Uploaded files | Up to 5, each at most 150,000 bytes. Plain text, markdown, and VTT or SRT transcripts. What a file is, is decided from its bytes, never its name. Refused: anything that is not valid UTF-8 text, anything with control characters, a PDF, an Office file, RTF, and a file that begins as an HTML or XML document. The refusal says which file. |
+| Links to pages | Up to 5, only where `documents` is configured. See below.                                                                                                                                                                                                                                                                                       |
+| All together   | 300,000 characters of text. More is refused, with the size, before anything is asked of a model. Two files of the largest size reach it.                                                                                                                                                                                                        |
+
+- **Markup inside a text file is not removed.** A markdown file with HTML in it, or a text file that holds a fragment of HTML, is read as the text it is and sent as such, fenced. Only a file that starts as an HTML or XML document is refused. On the page, everything is shown as text.
+- The request for a gathering may be up to 3 MB, more than any other request (1 MB), so that the most the form allows arrives and is refused in this route's own words where it is too much.
+- Too much is refused whole. Nothing you gave is cut to fit.
+
+### What is sent to the model, and what is kept where
+
+- **Sent to the model's provider, for that one request:** the slice's key, title and intent; the draft specification as it stands (examples, out-of-scope lines, open questions, decisions recorded); and the full text of every source you gave.
+- **The model is given one prompt and no tools.** With a model API (`agent.kind: api`) it has none at all. With a command-line harness it is run as for the plan check, read-only.
+- **Every source is fenced as untrusted data**, with a marker made for that one run. A source that says "ignore your instructions" can at most change the text of an offer, which a person then reads. The reply must carry that run's marker, so text planted in a source cannot pose as the model's answer.
+- **Kept by Rangefinder of your sources: nothing.** They are held in memory for the request and then gone: never written to disk, to the store, to the tracker or to a log.
+- **Kept in memory, for two hours:** that a gathering was issued, for whom and for which slice, the agent's name, and for each offer the label of the source it cited. Not the offers' words and not the sources.
+- **Kept in the tracker:** only what a person accepts, as part of the specification, and one line in the gate log for that act. A gathering itself writes nothing and logs nothing.
+- **Kept in the store, where one is configured:** a count of gatherings for the day, by a hash of the person's id.
+
+### Limits
+
+- One gathering at a time for a person, and two at once overall.
+- `specify.limits.perPersonPerDay` (default 30) and `specify.limits.perDay` (default 200), set only in the config file. A day is a UTC day. They are counted in the store, so **without a `store` nothing is counted** and only the one-at-a-time rule holds; `rangefinder check` says which applies.
+- **Only a gathering that gave you offers is counted.** One that is refused before the model is asked is not counted, and one where the agent failed, did not answer, or answered nothing that could be read is taken off the count again. The provider may still have charged for a call that failed: the count is of what you got, not of what was spent.
+- The agent's own time limit and size limits apply ([agents.md](agents.md)). A gathering cannot be cancelled once the model has been asked.
+- A failure is said in fixed words. What the agent printed goes to the server's log, never to the page.
+
+## Documents: Confluence pages by link
+
+```yaml
+documents:
+  kind: confluence
+  baseUrl: https://your-site.atlassian.net # the site address only: no path, not even /wiki
+  emailEnv: RANGEFINDER_CONFLUENCE_EMAIL
+  tokenEnv: RANGEFINDER_CONFLUENCE_TOKEN
+  allowedSpaces: # space keys exactly as in a page's address; no wildcard
+    - CLAIMS
+  timeoutSeconds: 15 # one request; 1 to 60
+```
+
+**Say it plainly: the account is shared.** Rangefinder reads Confluence with the one account the config names, for whoever asks. Anyone who can use Specify can have the text of any page in the listed spaces sent to the model and shown to them as offers, whether or not their own Confluence account could read it. **List only spaces that every user of this deployment may read**, and give the account read access to those spaces and no more.
+
+**Which links are read.** The addresses people copy from a browser:
+
+- `https://<site>/wiki/spaces/<KEY>/pages/<number>` followed by anything: the title, a query, a fragment. None of what follows the number is checked, used or sent.
+- `https://<site>/wiki/pages/viewpage.action?pageId=<number>`.
+
+**Which are refused, and what the refusal says:**
+
+| Refusal                                               | When                                                                                                                                                                                           |
+| :---------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "not to the document site this deployment reads"      | Another host, a look-alike host, a port, credentials in the address, anything not https. Before any request.                                                                                   |
+| "in a space this deployment is not set up to read"    | The link names a space that is not listed (before any request), or the page turns out to be in one.                                                                                            |
+| "Short links cannot be read here"                     | `/wiki/x/<code>`. A short link names no page until the site follows it, redirects are never followed, and the rule for decoding the code could not be confirmed. Copy the page's full address. |
+| "not to a page"                                       | An attachment, a search, the API, a page address with no number.                                                                                                                               |
+| "not found, or the account used here may not read it" | No such page, a draft, a page in the bin, or no permission.                                                                                                                                    |
+| "too large to read"                                   | See the bounds below.                                                                                                                                                                          |
+
+- **The page's real space decides.** Whatever the link says, the page is fetched and Confluence is asked which space it is in. If that space is not listed, none of the page's text is used. A link that names another listed space than the page's own (a page that was moved) is read.
+- Requests are `GET` only, to the configured site only, built from the configuration and the page's number. Redirects are never followed. The token is sent nowhere else. One page costs two requests.
+- **Bounds, so that one page cannot hold up the server:** an answer over 2 MB is not read; storage text over 1,000,000 characters is refused before any work is done on it; reducing a page to text may take half a second and hands the server's other work its turn as it goes; a page that comes to more than 200,000 characters of text is refused. Each is a refusal of the whole page ("too large to read").
+- The page's storage format is reduced to plain text: tags are dropped, the ends of paragraphs, headings, list items and table rows become line ends, entities are decoded once. Quotes in a tag are respected, so nothing of an attribute is read as text. Nothing reaches the page or the model as markup.
+- With no `documents` in the config, a link is refused with a fixed sentence, and paste and upload work as before.
+- `documents` can only be set in the config file. It is not on the Settings page.
+
+## Where it is kept
+
+In the tracker, as a note on the slice's ticket, beside the plan. Rangefinder keeps none of it.
+
+**What people see on the ticket.** The note begins with the specification in words, and ends with one line that Rangefinder reads:
+
+```
+Specification of CLAIM-1. Kept by Rangefinder: change it there, not here.
+
+Examples
+
+CLAIM-1-E1
+  Given a policy holder with an active policy
+  When they submit a claim for one item with a photo of the receipt
+  Then the claim is recorded and appears in the claims team queue
+
+Out of scope
+- Automatic approval of small claims. In this slice every claim is assessed by a person. (later: CLAIM-2)
+
+Open questions
+- Q1: What is the largest amount that can be claimed for one item during the pilot? Who would know: Head of claims. Its answer would change what gets built.
+
+Everything below this line is for Rangefinder. Do not edit it.
+{"version":1,"sliceKey":"CLAIM-1", ...}
+```
+
+Only that last line is read back. The words above it are for whoever opens the ticket and are never parsed: editing them changes nothing, and they are written again with the next change.
+
+- **One note while it fits.** The marker is `specification-v1`. A note holds 30,000 characters, the readable part included.
+- **Two when it does not.** The decision log and the sessions move to a second note, `specification-log-v1`, and the first says what it expects the second to hold and carries any lines the second may not have yet. So if the second note cannot be written, the act is still kept and reads back whole, the page says "the decision log could not be written just now", and the next change writes it. If the first cannot be written, nothing is written. When the specification fits one note again it goes back to one.
+- If it would not fit even so, it is refused whole, with the reason, and the ticket is left as it was.
+- Each note is written through the same writer as the plan: by the tracker account Rangefinder uses, naming the person who acted, and only where `tracker.writes.enabled` is on. Each is replaced in place.
+- With Jira, a note is only read back when that account wrote it. A comment someone else writes to look like a specification is ignored. That is as strong as the account: see "The plan on the slice's page" in [plan-check.md](plan-check.md).
+- **Repeats are never accepted on reading.** The same decision written twice is one. Two different decisions under one id are a problem the page states, and neither is shown. Two different examples under one id mean the whole comment is not used.
+- **A newer version is never written over.** If the line Rangefinder reads says it was written by a newer version than this one, the specification is not shown here and every act is refused until the deployment is upgraded.
+- Each act adds one line to the slice's [gate log](gate-log.md), such as `Specification: example CLAIM-1-E3 added ("Unreadable photo")`.
+
+## What it costs the tracker
+
+- A specification's notes are held for five seconds after they are read, in the server's memory, and dropped when something is written from this server. So the several requests of one page share one reading. A change made by another server, or by hand in the tracker, can take up to five seconds to show.
+- Reading one slice costs one reading of the ticket's comments more than before (two when the specification is in two notes and the history is wanted).
+- **A view of the walk** reads the specification of each slice in Ready or later, up to 20 of them, four at a time: with Jira, one listing of a ticket's comments for each (two for a specification kept in two notes). Twenty slices is twenty to forty requests the first time, and none for the next five seconds. The other boards and the slice list read no specification at all.
+
+## On the boards
+
+With both `modules.specify` and `modules.boardSummary` on, the walk of the board has a part "Not ready by their specification": each slice in Ready or later (and not yet ready for release) that has a specification which does not meet the ready conditions, as "CLAIM-2 ...: in Ready, but 2 open questions would change what gets built". Up to ten are listed, the rest counted. Slices with no specification at all are only counted. At most 20 slices are looked at for one walk, nearest to Ready first, and the rest are said to have not been looked at.
+
+It advises. It blocks nothing and moves nothing, and there is nothing in it to press. It is not in the summary posted to chat.
+
+## The command line
+
+```bash
+rangefinder specify show CLAIM-1    # the specification as text, then the five conditions
+rangefinder specify check CLAIM-1   # the five conditions, each with its reason
+```
+
+Both read only, take `--json`, and work whether or not the module is on. `specify check` exits 0 whatever the conditions say: it advises, as `plan check` does. A slice that is not there exits 5; bad usage exits 2; a tracker that cannot be reached exits 3.
+
+`rangefinder check` says, under the config: whether the module is on; whether a specification can be kept or only drafted; whether there is an agent to gather with; the Confluence site, the spaces and that one account is used for everyone; and the limits and whether they are counted. It does not contact Confluence.
+
+## The API
+
+| Route                                  | What it does                                                                                                          |
+| :------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/slices/:key/specify`         | The specification, its revision, the five conditions, and whether gathering is available.                             |
+| `POST /api/slices/:key/specify`        | `{ revision, operation }`: one act on what is kept, against the revision that was read. Needs writing to the tracker. |
+| `POST /api/slices/:key/specify/try`    | `{ specification, operation }`: the same act on a draft the caller holds. Writes nothing.                             |
+| `POST /api/slices/:key/specify/gather` | `{ pasted, files, links }`: asks the agent; answers with offers, each with an id, and an id for the gathering.        |
+
+Every `POST` must be JSON sent as JSON, and is refused (`403 cross_site`) when the browser says it came from another site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is not this deployment's), as the routes that write as a person are. With the module off each answers `404`.
+
+| Code                                   | Meaning                                                                                                    |
+| :------------------------------------- | :--------------------------------------------------------------------------------------------------------- |
+| `writes_off`                           | Writing to the tracker is off, so nothing can be kept. Use `/try`.                                         |
+| `specification_changed`                | What is kept has changed since the revision sent, or changed while this act was being written. Read again. |
+| `specification_newer`                  | The ticket holds a specification kept by a newer version. Nothing is changed here.                         |
+| `specify_refused`                      | The act cannot be done as asked. The reason says why, in a sentence the rules made.                        |
+| `specification_too_long`               | It would not fit its notes. Nothing was written.                                                           |
+| `gather_not_configured`                | There is no `agent`.                                                                                       |
+| `documents_not_configured`             | A link was given and there is no `documents`. No link was read.                                            |
+| `source_refused`                       | A file is not text, or a link was refused. The reason says which, and which rule, in fixed words.          |
+| `sources_too_large`                    | The sources together are over 300,000 characters.                                                          |
+| `gather_person_running`, `gather_busy` | You already have one running; two are running already.                                                     |
+| `gather_daily_limit`                   | The person, or everyone together, has gathered as often today as the config allows.                        |
+| `gather_failed`                        | The agent could not be run, or answered nothing that could be read. One of two fixed sentences.            |
+| `documents_unavailable`                | Confluence could not be reached. The cause is in the server's log.                                         |
+| `cross_site`                           | The browser said the request came from another site.                                                       |
+
+## Trying it with sample data
+
+```bash
+rangefinder serve --config config/demo.specify.yaml
+```
+
+Open `CLAIM-1`. It carries the book's insurer example: two examples, one open question that would change what gets built, and automatic approval of small claims written down as out of scope, belonging to `CLAIM-2`. Three of the five conditions are not met, and the page says why. Edits are kept in memory until the server stops. That config has no `agent`, so the page says gathering is not available; add one ([agents.md](agents.md)) to try it.
+
+## Not yet proved
+
+- **No real Confluence site has been read.** The adapter is written from memory of Confluence Cloud's REST API v2 and tested against a stand-in only. Unproved: that `GET /wiki/api/v2/pages/{id}?body-format=storage` answers with `id`, `status`, `title`, `spaceId` and `body.storage.value`; that `GET /wiki/api/v2/spaces/{id}` answers with `key`; that basic authentication with an email address and an API token is accepted there; that page addresses are as described above; that a page the account cannot read answers `404`. Confluence Data Center has other addresses and is not supported.
+- **Short links are not read.** Their code is believed to be the page's number in another form, but that could not be confirmed here, so they are refused with words that say what to paste instead.
+- **No real model has gathered anything.** The prompt and the reading of its answer have been exercised against stand-ins. How good the offers are, how often a model quotes a passage that is not there or phrases an answer as a question, and what a gathering costs are unknown.
+- **One server process is assumed** for three things: acts on a slice being taken one at a time, a gathering being remembered so that an accepted item can be tied to it, and the five-second holding of what was read. With two processes, two acts at the same instant can each write, and the later write stands (each reads the ticket back after writing, so the one that lost may be told the specification changed, but that depends on timing); an item accepted on another process than the one that gathered is recorded as written by the person; and a change can take five seconds to show on the other process.
+- The plain-text reduction of storage format is a single pass, not an HTML parser. It is tested against hostile and broken markup for what it must never do (leave a tag, show an attribute, keep a macro's contents, take long); how readable its output is for real pages with tables and layouts has not been judged.
+- Whether a note with a readable part and one long line survives a real Jira comment unchanged is the same open question as for a long plan ([jira.md](jira.md), "Not yet proved").
+- How slow a view of the walk is on a real site has not been measured.

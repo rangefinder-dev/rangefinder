@@ -9,7 +9,7 @@ Four rules hold everywhere:
 - **The file is the guard.** A few settings can also be changed while Rangefinder runs, by admins, from its Settings page ([settings.md](settings.md)); the file still gives their defaults. Everything that decides who people are, what Rangefinder connects to or whether it may write can only be set here.
 - **Nothing is guessed.** A tracker status with no mapping is hidden and reported, not put in a likely stage.
 
-Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine), `config/example.server-draft.yaml` (drafting a plan on a shared server).
+Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine), `config/example.server-draft.yaml` (drafting a plan on a shared server), `config/demo.specify.yaml` (sample data with the Specify module on) and `config/example.specify.yaml` (Specify on a shared server, with Confluence).
 
 The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder starts: each sample slice was last updated as long before then as it was written to be. So the demo shows the same stale slices, and one released slice and one closed slice inside the default `board.releasedWithinDays` and one released slice outside it, whatever the real date is. Left running for days, it ages like any tracker nobody touches; start it again for the sample as written. The sample pull requests keep the dates they were written with.
 
@@ -18,7 +18,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | Setting         | Required | Meaning                                                                                                                                                |
 | :-------------- | :------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `server`        | no       | `host` (default `127.0.0.1`), `port` (default `4400`) and `publicUrl`: the https address people reach it at, used only for links in messages it posts. |
-| `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`. See below.                                                                                   |
+| `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`; and `specify`, which may be left out and is then off. See below.                             |
 | `tracker`       | yes      | Where features, slices and tasks live.                                                                                                                 |
 | `identity`      | yes      | How people are signed in.                                                                                                                              |
 | `defaultTeam`   | no       | The team shown until a person chooses another. Leave out, or `null`, for every team. See below.                                                        |
@@ -32,14 +32,17 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.                                                                              |
 | `admins`        | no       | Who may change settings and secrets from the app, by email address. Default: nobody. See below.                                                        |
 | `store`         | no       | Where what is changed from the app is kept: `path` and `keyEnv`. Default: no store, and nothing can be changed from the app. See below.                |
+| `documents`     | no       | Where pages may be read from by link, for the Specify module: a Confluence site and the spaces allowed. Default: none, and no link is read. See below. |
+| `specify`       | no       | The Specify module's daily limits on gathering from sources. See below.                                                                                |
 
 ## `modules`
 
-| Module         | What it switches                                                                                                   |
-| :------------- | :----------------------------------------------------------------------------------------------------------------- |
-| `boardSummary` | The Walk the board page and `/api/board`.                                                                          |
-| `plan`         | The plan on a slice's page and `/api/slices/:key/plan`. The `context` and `plan` commands work regardless.         |
-| `review`       | The review screen in the web app and `/api/reviews`. Needs `sourceControl`. The `review` command works regardless. |
+| Module         | What it switches                                                                                                                                                                                                                                                           |
+| :------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `boardSummary` | The Walk the board page and `/api/board`.                                                                                                                                                                                                                                  |
+| `plan`         | The plan on a slice's page and `/api/slices/:key/plan`. The `context` and `plan` commands work regardless.                                                                                                                                                                 |
+| `review`       | The review screen in the web app and `/api/reviews`. Needs `sourceControl`. The `review` command works regardless.                                                                                                                                                         |
+| `specify`      | The Specification section on a slice's page and `/api/slices/:key/specify`; and, with it on, a slice is read with the examples of its specification where it has one. May be left out, which is off. The `specify` commands work regardless. See [specify.md](specify.md). |
 
 ## `tracker`
 
@@ -233,6 +236,34 @@ store:
 | `store.path`                       | An absolute path to the store's file, a small SQLite database. Made on first start, for its owner alone; its directory must already exist.                                                                                                                                       |
 | `store.keyEnv`                     | The **name** of the environment variable holding the master key: 32 bytes in base64, as `rangefinder store new-key` prints. With `store` set, the server refuses to start when the key is missing, the wrong length, or not the store's own; it never echoes it.                 |
 
+## `documents` and `specify`
+
+Both belong to the Specify module, and both can only be set in this file. [specify.md](specify.md) has the whole of it.
+
+```yaml
+documents:
+  kind: confluence
+  baseUrl: https://your-site.atlassian.net
+  emailEnv: RANGEFINDER_CONFLUENCE_EMAIL
+  tokenEnv: RANGEFINDER_CONFLUENCE_TOKEN
+  allowedSpaces:
+    - CLAIMS
+specify:
+  limits:
+    perPersonPerDay: 20
+    perDay: 100
+```
+
+| Setting                          | Meaning                                                                                                                                                                                                                               |
+| :------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `documents.kind`                 | `confluence`: Confluence Cloud, read-only. There is no other kind yet.                                                                                                                                                                |
+| `documents.baseUrl`              | The site address only, https, with no path (not even `/wiki`). A link is read only when its host is exactly this one.                                                                                                                 |
+| `documents.emailEnv`, `tokenEnv` | The **names** of the environment variables holding the account's email address and API token. With `documents` set, the server refuses to start when either is not set.                                                               |
+| `documents.allowedSpaces`        | 1 to 50 space keys, exactly as they stand in a page's address. No wildcard. **The one account is used for whoever asks**, so anyone who can use Specify can have text pulled from these spaces: list only spaces every user may read. |
+| `documents.timeoutSeconds`       | How long one request to Confluence may take: 1 to 60, default 15.                                                                                                                                                                     |
+| `specify.limits.perPersonPerDay` | How many times one person may gather from sources in a UTC day: 1 to 1000, default 30.                                                                                                                                                |
+| `specify.limits.perDay`          | The same for everyone together: 1 to 10,000, default 200. Both are counted in the `store`; with no store nothing is counted, and `rangefinder check` says so.                                                                         |
+
 ## `audit`
 
 The thresholds [`rangefinder audit`](audit.md) uses. Every setting is optional, a whole number of days from 1 to 3650, and any other setting is refused.
@@ -250,13 +281,13 @@ audit:
 
 ## Environment variables
 
-| Variable                   | Meaning                                                                                                                                  |
-| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
-| `RANGEFINDER_CONFIG`       | Path of the config file.                                                                                                                 |
-| `RANGEFINDER_CONFIG_YAML`  | The config itself, as YAML text, in place of a file. Wins over `RANGEFINDER_CONFIG`; `--config` wins over both.                          |
-| `RANGEFINDER_STATIC_DIR`   | Where the built web app is. Set in the image.                                                                                            |
-| `RANGEFINDER_VERSION`      | Set at build time. Shown by `/healthz` and `--version`.                                                                                  |
-| whatever your config names | The secrets: tracker credentials, source control token, webhook address, anything the agent needs, and the store's key (`store.keyEnv`). |
+| Variable                   | Meaning                                                                                                                                                                        |
+| :------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RANGEFINDER_CONFIG`       | Path of the config file.                                                                                                                                                       |
+| `RANGEFINDER_CONFIG_YAML`  | The config itself, as YAML text, in place of a file. Wins over `RANGEFINDER_CONFIG`; `--config` wins over both.                                                                |
+| `RANGEFINDER_STATIC_DIR`   | Where the built web app is. Set in the image.                                                                                                                                  |
+| `RANGEFINDER_VERSION`      | Set at build time. Shown by `/healthz` and `--version`.                                                                                                                        |
+| whatever your config names | The secrets: tracker credentials, source control token, webhook address, anything the agent needs, the Confluence account (`documents`), and the store's key (`store.keyEnv`). |
 
 A person's own Jira token, where moves are on, is never an environment variable and never in this file: each person pastes their own on the Settings page, and it is kept sealed in the store ([moves.md](moves.md)).
 

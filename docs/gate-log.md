@@ -6,12 +6,13 @@ Each slice has a gate log: a running list of what passed through Rangefinder's g
 
 One line for each of these, once it has succeeded:
 
-| Act                                             | Line                                                                                                      |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| A plan is submitted on the slice's page         | `Plan <hash> submitted (2 tasks)`                                                                         |
-| A plan is approved, in the app or by command    | `Plan <hash> approved: 2 tasks created, 0 already there`                                                  |
-| A review is left on a pull request of the slice | `Review of owner/repo#42 at <commit>: 3 findings (1 high)`                                                |
-| A reviewer decides on a finding                 | `owner/repo#42: finding "<title>" marked must fix`, `kept as a comment`, `dismissed` or `decision undone` |
+| Act                                             | Line                                                                                                                                                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A plan is submitted on the slice's page         | `Plan <hash> submitted (2 tasks)`                                                                                                                                                                                  |
+| A plan is approved, in the app or by command    | `Plan <hash> approved: 2 tasks created, 0 already there`                                                                                                                                                           |
+| A review is left on a pull request of the slice | `Review of owner/repo#42 at <commit>: 3 findings (1 high)`                                                                                                                                                         |
+| A reviewer decides on a finding                 | `owner/repo#42: finding "<title>" marked must fix`, `kept as a comment`, `dismissed` or `decision undone`                                                                                                          |
+| A person changes the slice's specification      | `Specification: example CLAIM-1-E3 added ("<title>")`, `question Q1 answered: "<decision>"`, `three-perspectives session ended (2 examples added)`, and the like: one line for each act ([specify.md](specify.md)) |
 
 The plan's hash is cut to its first 12 characters and the commit to its first 7. A review is logged only when it found which slice the pull request belongs to, and only when the pull request is in a repo one of that slice's tasks names: a pull request can mention any key, and that alone does not let it write to that slice's ticket. The counts on a review line are what that run found; when the model did not run the line ends `(rules only)`, and earlier findings may still stand on the pull request. The same thing by the same person twice running is one line.
 

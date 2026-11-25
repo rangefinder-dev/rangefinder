@@ -39,6 +39,22 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/adapter-confluence:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@rangefinder-dev/testing':
+        specifier: workspace:*
+        version: link:../testing
+
   packages/adapter-github:
     dependencies:
       '@rangefinder-dev/core':
@@ -157,6 +173,9 @@ importers:
       '@rangefinder-dev/server':
         specifier: workspace:*
         version: link:../server
+      '@rangefinder-dev/specify':
+        specifier: workspace:*
+        version: link:../specify
       '@rangefinder-dev/store':
         specifier: workspace:*
         version: link:../store
@@ -179,6 +198,9 @@ importers:
       '@rangefinder-dev/adapter-agent-command':
         specifier: workspace:*
         version: link:../adapter-agent-command
+      '@rangefinder-dev/adapter-confluence':
+        specifier: workspace:*
+        version: link:../adapter-confluence
       '@rangefinder-dev/adapter-github':
         specifier: workspace:*
         version: link:../adapter-github
@@ -209,6 +231,9 @@ importers:
       '@rangefinder-dev/ports':
         specifier: workspace:*
         version: link:../ports
+      '@rangefinder-dev/specify':
+        specifier: workspace:*
+        version: link:../specify
       '@rangefinder-dev/store':
         specifier: workspace:*
         version: link:../store
@@ -287,6 +312,9 @@ importers:
       '@rangefinder-dev/review':
         specifier: workspace:*
         version: link:../review
+      '@rangefinder-dev/specify':
+        specifier: workspace:*
+        version: link:../specify
       '@rangefinder-dev/store':
         specifier: workspace:*
         version: link:../store
@@ -300,6 +328,25 @@ importers:
       '@rangefinder-dev/adapter-jira':
         specifier: workspace:*
         version: link:../adapter-jira
+      '@rangefinder-dev/adapter-memory':
+        specifier: workspace:*
+        version: link:../adapter-memory
+
+  packages/specify:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/plan':
+        specifier: workspace:*
+        version: link:../plan
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
       '@rangefinder-dev/adapter-memory':
         specifier: workspace:*
         version: link:../adapter-memory

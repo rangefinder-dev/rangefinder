@@ -13,6 +13,8 @@ export const ModulesSchema = z.object({
   plan: z.boolean(),
   review: z.boolean(),
   boardSummary: z.boolean(),
+  /** The Specify module. Left out, it is off, and an answer that names the modules is as it always was. */
+  specify: z.boolean().optional(),
 });
 export type Modules = z.infer<typeof ModulesSchema>;
 
