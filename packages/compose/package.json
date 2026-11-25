@@ -24,6 +24,8 @@
     "zod": "^4.6.7",
     "@rangefinder-dev/adapter-notifier-teams": "workspace:*",
     "@rangefinder-dev/store": "workspace:*",
-    "@rangefinder-dev/checkouts": "workspace:*"
+    "@rangefinder-dev/checkouts": "workspace:*",
+    "@rangefinder-dev/adapter-confluence": "workspace:*",
+    "@rangefinder-dev/specify": "workspace:*"
   }
 }

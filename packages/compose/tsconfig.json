@@ -45,6 +45,12 @@
     },
     {
       "path": "../checkouts"
+    },
+    {
+      "path": "../adapter-confluence"
+    },
+    {
+      "path": "../specify"
     }
   ]
 }

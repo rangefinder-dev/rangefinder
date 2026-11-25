@@ -1,0 +1,26 @@
+# Sample data with the Specify module on, to try it safely: an in-memory tracker, nothing real is
+# read or written. "demo: true" switches safety checks off. Never use it with a real tracker.
+#
+# Open CLAIM-1: it carries the book's example specification (two examples, one open question, and
+# automatic approval written down as out of scope). Edits are kept in memory until the server stops.
+# "Gather from sources" needs an `agent`; this config has none, so the page says so and everything
+# else still works. See docs/specify.md.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: true
+  review: false
+  boardSummary: true
+  specify: true
+tracker:
+  kind: memory
+identity:
+  kind: local
+  user:
+    id: demo
+    name: Demo User
+    email: demo@example.com
+defaultTeam: null
+demo: true

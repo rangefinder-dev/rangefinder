@@ -1,5 +1,6 @@
 import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
+import { ConfluenceDocuments } from '@rangefinder-dev/adapter-confluence';
 import {
   GitHubConfigError,
   GitHubSourceControl,
@@ -12,14 +13,17 @@ import {
   InMemoryTracker,
   InMemoryTrackerMoves,
   InMemoryTrackerWriter,
+  SAMPLE_SPECIFIED_SLICE,
   sampleData,
   sampleSourceControl,
+  sampleSpecification,
 } from '@rangefinder-dev/adapter-memory';
 import { TeamsConfigError, TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
 import type {
   AgentRuntime,
   Clock,
+  Documents,
   Identity,
   Notifier,
   PersonCredential,
@@ -28,6 +32,8 @@ import type {
   TrackerMoves,
   TrackerWriter,
 } from '@rangefinder-dev/ports';
+import { noteAttribution, plainText } from '@rangefinder-dev/ports';
+import { SPEC_LOG_MARKER, SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 import { movesOf } from './moves.js';
@@ -61,6 +67,8 @@ export interface Deps {
   sourceControl: SourceControl | null;
   /** Null when nowhere is configured to post to. */
   notifier: Notifier | null;
+  /** Null (or absent) unless `documents` is set in the config file: no link to a page is then read. */
+  documents?: Documents | null;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -80,6 +88,7 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
     agent: makeAgent(config, env),
     sourceControl: makeSourceControl(config, env),
     notifier: makeNotifier(config, env),
+    documents: makeDocuments(config, env),
     identity: makeIdentity(config),
     clock: { now: () => new Date() },
   };
@@ -87,6 +96,35 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
 
 /** The tracker and its writer alone: also what is rebuilt when a tracker setting is changed in the app. */
 export function makeTracker(
+  config: RangefinderConfig,
+  env: Env,
+): {
+  tracker: Tracker;
+  trackerWriter: TrackerWriter | null;
+  trackerMoves: TrackerMoves | null;
+  configuredAccount: PersonCredential | null;
+} {
+  const made = makeBareTracker(config, env);
+  // With the Specify module on, a slice is read with the examples of its specification where it
+  // has one. With it off the tracker is handed on untouched, exactly as it always was.
+  return config.modules.specify === true && config.tracker.kind !== 'none'
+    ? { ...made, tracker: withSpecifiedExamples(made.tracker) }
+    : made;
+}
+
+/** The sample data's one specification, as the two notes it is kept as, for a demo to open on. */
+function sampleSpecificationNotes(seed: ReturnType<typeof sampleData>, today: Date) {
+  const slice = seed.slices.find((s) => s.key === SAMPLE_SPECIFIED_SLICE);
+  if (!slice) return [];
+  const notes = specNotes(sampleSpecification(slice, today));
+  const attribution = noteAttribution({ id: 'sample', name: 'Priya Nair', email: 'priya@example.com' });
+  return [
+    { sliceKey: slice.key, marker: SPEC_MARKER, text: plainText(notes.main), attribution },
+    { sliceKey: slice.key, marker: SPEC_LOG_MARKER, text: plainText(notes.log), attribution },
+  ];
+}
+
+function makeBareTracker(
   config: RangefinderConfig,
   env: Env,
 ): {
@@ -104,9 +142,10 @@ export function makeTracker(
     case 'none':
       return { tracker: new NoTracker(), trackerWriter: null, trackerMoves: null, configuredAccount: null };
     case 'memory': {
-      const memory = new InMemoryTracker(
-        sampleData(new Date(), { groupedSlice: tracker.groupedSlice === true }),
-      );
+      const today = new Date();
+      const seed = sampleData(today, { groupedSlice: tracker.groupedSlice === true });
+      if (config.modules.specify === true) seed.notes = sampleSpecificationNotes(seed, today);
+      const memory = new InMemoryTracker(seed);
       return {
         tracker: memory,
         trackerWriter: new InMemoryTrackerWriter(memory),
@@ -164,6 +203,15 @@ function makeSourceControl(config: RangefinderConfig, env: Env): SourceControl |
         throw error;
       }
   }
+}
+
+function makeDocuments(config: RangefinderConfig, env: Env): Documents | null {
+  const documents = config.documents;
+  if (!documents) return null;
+  return new ConfluenceDocuments(documents, {
+    email: secret(env, documents.emailEnv, 'documents.emailEnv'),
+    token: secret(env, documents.tokenEnv, 'documents.tokenEnv'),
+  });
 }
 
 function makeAgent(config: RangefinderConfig, env: Env): AgentRuntime | null {

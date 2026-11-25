@@ -195,6 +195,9 @@ importers:
       '@rangefinder-dev/adapter-agent-command':
         specifier: workspace:*
         version: link:../adapter-agent-command
+      '@rangefinder-dev/adapter-confluence':
+        specifier: workspace:*
+        version: link:../adapter-confluence
       '@rangefinder-dev/adapter-github':
         specifier: workspace:*
         version: link:../adapter-github
@@ -225,6 +228,9 @@ importers:
       '@rangefinder-dev/ports':
         specifier: workspace:*
         version: link:../ports
+      '@rangefinder-dev/specify':
+        specifier: workspace:*
+        version: link:../specify
       '@rangefinder-dev/store':
         specifier: workspace:*
         version: link:../store

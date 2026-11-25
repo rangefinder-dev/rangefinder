@@ -1,4 +1,5 @@
 import { type Defect, type Feature, makeExample, type Slice, type Task } from '@rangefinder-dev/core';
+import type { MemoryNote } from './memory-store.js';
 
 export interface TrackerSeed {
   features: Feature[];
@@ -6,6 +7,11 @@ export interface TrackerSeed {
   tasks: Task[];
   /** Absent, the tracker has no defects. */
   defects?: Defect[];
+  /**
+   * Notes already on tickets when the tracker starts, as the writer would have left them. Absent,
+   * there are none: the sample data has none unless whoever composes it adds some.
+   */
+  notes?: MemoryNote[];
 }
 
 /**
