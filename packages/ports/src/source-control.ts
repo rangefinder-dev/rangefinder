@@ -58,6 +58,8 @@ export const PullRequestSchema = z.strictObject({
   /** Where a person can open it. Empty when the system gave nothing usable. */
   url: z.string(),
   updatedAt: z.iso.datetime(),
+  /** The commit the merge made, when it was merged and the system says which. A change log names it. */
+  mergeCommitSha: Sha.optional(),
 });
 export type PullRequest = z.infer<typeof PullRequestSchema>;
 
@@ -114,6 +116,29 @@ export const PullRequestMatchListSchema = z.strictObject({
   truncated: z.boolean(),
 });
 export type PullRequestMatchList = z.infer<typeof PullRequestMatchListSchema>;
+
+/** The most commits one comparison lists. More, and `truncated` is set: the count is still whole. */
+export const MAX_COMPARED_COMMITS = 250;
+export const MAX_COMMIT_TITLE = 200;
+
+/** The commits that are in `head` and not in `base`, oldest first. */
+export const CommitComparisonSchema = z.strictObject({
+  commits: z
+    .array(
+      z.strictObject({
+        sha: Sha,
+        /** The first line of the commit's message, cut. Untrusted text. */
+        title: z.string().max(MAX_COMMIT_TITLE),
+        /** As the commit names its author, cut. Untrusted text; empty when it names none. */
+        author: z.string().max(100),
+      }),
+    )
+    .max(MAX_COMPARED_COMMITS),
+  /** How many commits there are in all, listed or not. */
+  total: z.number().int().min(0),
+  truncated: z.boolean(),
+});
+export type CommitComparison = z.infer<typeof CommitComparisonSchema>;
 
 /** What one cheap read says about a repo: that it can be seen, and what it saw of its pull requests. */
 export const RepoCheckSchema = z.strictObject({
@@ -245,6 +270,12 @@ export interface SourceControl {
    * are skipped and reported, never fatal.
    */
   publishReview(repo: string, number: number, input: ReviewInput): Promise<ReviewResult | null>;
+  /**
+   * The commits in `head` that are not in `base` (two branches, tags or commit ids). Null when the
+   * repo or either ref is not found or is malformed. An adapter that cannot compare leaves this
+   * out, and a caller then says that it could not be done.
+   */
+  compareRefs?(repo: string, base: string, head: string): Promise<CommitComparison | null>;
 }
 
 /**

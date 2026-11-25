@@ -1,6 +1,7 @@
 import {
   type ChangedFile,
   type ChangedFileList,
+  type CommitComparison,
   type Comment,
   commentableLines,
   type Diff,
@@ -52,6 +53,8 @@ export interface SeedRepo {
   /** Path to text. The same files are seen at every ref the repo knows: enough for a demo and for tests. */
   files: Record<string, string>;
   pullRequests: SeedPullRequest[];
+  /** What comparing two refs answers, for the pairs a test or the demo names. Any other pair is not found. */
+  comparisons?: Array<{ base: string; head: string; commits: CommitComparison['commits'] }>;
 }
 
 export interface SourceControlSeed {
@@ -215,6 +218,14 @@ export class InMemorySourceControl implements SourceControl {
   async whoAmI(): Promise<string | null> {
     this.#maybeFail();
     return this.#seed.account;
+  }
+
+  async compareRefs(repo: string, base: string, head: string): Promise<CommitComparison | null> {
+    this.#maybeFail();
+    if (!isRef(base) || !isRef(head)) return null;
+    const found = (this.#repo(repo)?.comparisons ?? []).find((c) => c.base === base && c.head === head);
+    if (!found) return null;
+    return { commits: structuredClone(found.commits), total: found.commits.length, truncated: false };
   }
 
   async listReviewComments(repo: string, number: number): Promise<Comment[] | null> {
