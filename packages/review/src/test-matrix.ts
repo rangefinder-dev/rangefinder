@@ -1,3 +1,4 @@
+import { namesExampleId } from '@rangefinder-dev/core';
 import type { DiffHunk } from './diff.js';
 
 /**
@@ -272,7 +273,7 @@ export function matchExampleCoverage(
     for (const c of suite.cases) {
       const text = `${suite.suite} ${c.behaviour}`.toLowerCase();
       for (const { id, lower } of needles) {
-        if (!namesId(text, lower)) continue;
+        if (!namesExampleId(text, lower)) continue;
         const hits = found.get(id) ?? [];
         hits.push(c.hollow);
         found.set(id, hits);
@@ -289,15 +290,4 @@ export function matchExampleCoverage(
     else uncovered.push({ id, reason: hits.length ? 'hollow-only' : 'no-test' });
   }
   return { total: ids.length, covered, uncovered, testCounts };
-}
-
-/** True when `text` holds `id` as a whole token: "E1" must not match inside "E12" or "CLAIM-1-E1". */
-function namesId(text: string, id: string): boolean {
-  for (let at = text.indexOf(id); at !== -1; at = text.indexOf(id, at + 1)) {
-    const before = text[at - 1];
-    const after = text[at + id.length];
-    const joined = (ch: string | undefined) => ch !== undefined && /[a-z0-9_-]/.test(ch);
-    if (!joined(before) && !joined(after)) return true;
-  }
-  return false;
 }

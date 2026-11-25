@@ -55,6 +55,18 @@ importers:
         specifier: workspace:*
         version: link:../testing
 
+  packages/adapter-flags-recorded:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/adapter-github:
     dependencies:
       '@rangefinder-dev/core':
@@ -167,6 +179,9 @@ importers:
       '@rangefinder-dev/ports':
         specifier: workspace:*
         version: link:../ports
+      '@rangefinder-dev/release':
+        specifier: workspace:*
+        version: link:../release
       '@rangefinder-dev/review':
         specifier: workspace:*
         version: link:../review
@@ -201,6 +216,9 @@ importers:
       '@rangefinder-dev/adapter-confluence':
         specifier: workspace:*
         version: link:../adapter-confluence
+      '@rangefinder-dev/adapter-flags-recorded':
+        specifier: workspace:*
+        version: link:../adapter-flags-recorded
       '@rangefinder-dev/adapter-github':
         specifier: workspace:*
         version: link:../adapter-github
@@ -271,6 +289,18 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/release:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/review:
     dependencies:
       '@rangefinder-dev/core':
@@ -309,6 +339,9 @@ importers:
       '@rangefinder-dev/ports':
         specifier: workspace:*
         version: link:../ports
+      '@rangefinder-dev/release':
+        specifier: workspace:*
+        version: link:../release
       '@rangefinder-dev/review':
         specifier: workspace:*
         version: link:../review

@@ -51,7 +51,7 @@ For web development with hot reload, run `serve` as above and, in another termin
 
 ## Layout
 
-Ports and adapters: `core` (the model and pure rules), `ports` (interfaces), modules (`plan`, `review`, `board-summary`), adapters (`adapter-*`), and `compose`, the one place that knows which adapters are in use. `server`, `cli` and `web` sit on top. See [docs/architecture.md](docs/architecture.md), including how to add an adapter for another system.
+Ports and adapters: `core` (the model and pure rules), `ports` (interfaces), modules (`plan`, `review`, `board-summary`, `release`), adapters (`adapter-*`), and `compose`, the one place that knows which adapters are in use. `server`, `cli` and `web` sit on top. See [docs/architecture.md](docs/architecture.md), including how to add an adapter for another system.
 
 ## Configuration
 

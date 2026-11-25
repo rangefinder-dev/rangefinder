@@ -106,6 +106,7 @@ function pullJson(pr: SeedPullRequest, single: boolean) {
     draft: pr.draft,
     merged_at: pr.state === 'merged' ? ghTime(pr.updatedAt) : null,
     ...(single ? { merged: pr.state === 'merged' } : {}),
+    ...(pr.mergeCommitSha !== undefined ? { merge_commit_sha: pr.mergeCommitSha } : {}),
     html_url: pr.url,
     updated_at: ghTime(pr.updatedAt),
     base: { ref: pr.baseRef },
@@ -291,6 +292,22 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
         return new Response(seedDiff(pr.files), { status: 200, headers: { 'content-type': 'text/plain' } });
       }
       return json(200, pullJson(pr, true));
+    }
+
+    m = rest.match(/^compare\/(.+)\.\.\.(.+)$/);
+    if (m && method === 'GET') {
+      const found = (repo.comparisons ?? []).find((c) => c.base === m?.[1] && c.head === m?.[2]);
+      if (!found) return notFound();
+      // GitHub pages the commits of a comparison, at most a hundred to a page.
+      const perPage = Math.min(100, Number(url.searchParams.get('per_page') ?? '30'));
+      const from = (Number(url.searchParams.get('page') ?? '1') - 1) * perPage;
+      return json(200, {
+        total_commits: found.commits.length,
+        commits: found.commits.slice(from, from + perPage).map((c) => ({
+          sha: c.sha,
+          commit: { message: c.title, author: { name: c.author } },
+        })),
+      });
     }
 
     m = rest.match(/^pulls\/(\d+)\/files$/);

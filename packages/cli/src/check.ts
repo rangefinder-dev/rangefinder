@@ -8,6 +8,7 @@ import {
   ConfigError,
   DEFAULT_SPECIFY_LIMITS,
   type RangefinderConfig,
+  releaseSettings,
   resolveCommand,
   UnconfiguredAgent,
 } from '@rangefinder-dev/compose';
@@ -15,6 +16,8 @@ import {
   defectOnReleaseBoard,
   defectOnTeamBoard,
   isReleased,
+  RUNG_WORDS,
+  rungsFor,
   STAGES,
   type Stage,
   type TrackerProblem,
@@ -28,6 +31,7 @@ import {
   type Notifier,
   PortUnavailableError,
   type RankSource,
+  type Releases,
   type SourceControl,
   shownLine,
   type Tracker,
@@ -53,7 +57,8 @@ export type CheckSectionName =
   | 'agent'
   | 'notifier'
   | 'identity'
-  | 'settings';
+  | 'settings'
+  | 'release';
 
 export interface CheckProblem {
   /** What went wrong, in words, with the adapter's own short cause where there is one. */
@@ -114,7 +119,11 @@ export interface CheckReport {
 export interface CheckParts {
   config: RangefinderConfig;
   configPath: string;
-  tracker(): { tracker: Tracker; trackerWriter: TrackerWriter | null };
+  tracker(): {
+    tracker: Tracker;
+    trackerWriter: TrackerWriter | null;
+    releases?: Releases | null | undefined;
+  };
   sourceControl(): SourceControl | null;
   agent(): AgentRuntime | null;
   notifier(): Notifier | null;
@@ -163,6 +172,7 @@ const TITLES: Record<CheckSectionName, string> = {
   notifier: 'Notifier',
   identity: 'Identity',
   settings: 'Settings and store',
+  release: 'Proof and release',
 };
 
 class GaveUp extends Error {}
@@ -1431,6 +1441,62 @@ function checkSettings(parts: CheckParts): CheckSection {
   return section('settings', found.lines, found.problems, found.configured);
 }
 
+/**
+ * How proof and release are set up, with the module on: what the file says, who may decide,
+ * whether anything can be kept, and one read of the releases to show the tracker gives them.
+ */
+async function checkRelease(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const settings = releaseSettings(config);
+  const rungs = rungsFor(settings.flagLevel).map((rung) => RUNG_WORDS[rung]);
+  const lines = [
+    settings.flagLevel === 'none'
+      ? `Slices are released behind no flag (release.flagLevel is none). A slice counts as proved in ${settings.proveIn}, with every example passing; a build reports with --flag n/a.`
+      : `Flags are ${settings.flagLevel}: ${rungs.join(', ')}. A slice counts as proved in ${settings.proveIn}${settings.flagLevel === 'all-or-nothing' ? ', with every example passing with the flag on and the whole suite passing with it off' : ', with every example passing with the flag on'}.`,
+    `Environments: ${settings.environments.join(', ')}.`,
+    `A ticket carrying the label "${settings.darkLabel}" is merged and inactive. Rangefinder reads the label; it never adds or removes it.`,
+    'The state of a flag is recorded by a person, a step at a time, on the slice (release.flags.kind: recorded). No flag service is asked, and no flag is switched.',
+    config.identity.kind === 'local'
+      ? 'Release decisions: identity is local, so the one local person may record them.'
+      : settings.owners.length > 0
+        ? `Release decisions: ${settings.owners.length} release owner${settings.owners.length === 1 ? '' : 's'} listed in release.owners may record them.`
+        : 'Nobody can record a release decision: release.owners is empty. List the release owners there by the address they sign in with.',
+  ];
+  const problems: CheckProblem[] = [];
+  const seconds = Math.round(timeoutMs / 1000);
+  try {
+    const made = parts.tracker();
+    lines.push(
+      made.trackerWriter
+        ? 'Evidence, flag steps and decisions can be kept: writing to the tracker is on.'
+        : 'Writing to the tracker is switched off: proof can be read, and nothing can be recorded (no evidence from a build, no proof by hand, no flag step, no decision).',
+    );
+    if (!made.releases)
+      lines.push('There is no tracker here that names releases, so no release can be shown.');
+    else {
+      try {
+        const { versions, notes } = await before(Date.now() + timeoutMs, made.releases.listVersions());
+        const open = versions.filter((version) => !version.released).length;
+        lines.push(
+          `Releases can be read: ${open} not yet released, ${versions.length - open} released lately.`,
+          ...notes,
+        );
+      } catch (error) {
+        problems.push(
+          otherFailure(error, 'Listing the releases', seconds) ?? {
+            message: `The releases could not be read: ${causeOf(error) || 'the tracker did not answer'}.`,
+            fix: 'The tracker account needs to browse the project and see its versions: docs/jira-setup.md says what that takes.',
+          },
+        );
+      }
+    }
+  } catch (error) {
+    const problem = otherFailure(error, 'Setting up the tracker', 0);
+    if (problem) problems.push(problem);
+  }
+  return section('release', lines, problems);
+}
+
 /** A section that failed in a way nobody planned for is still a section, so the others are still read. */
 async function guarded(
   name: CheckSectionName,
@@ -1456,6 +1522,10 @@ export async function checkSetup(parts: CheckParts): Promise<CheckReport> {
     guarded('notifier', () => checkNotifier(parts)),
     guarded('identity', () => checkIdentity(parts)),
     guarded('settings', () => checkSettings(parts)),
+    // Only with the module on: with it off the report is the seven sections it always was.
+    ...(parts.config.modules.release === true
+      ? [guarded('release', () => checkRelease(parts, timeoutMs))]
+      : []),
   ]);
   return { ok: sections.every((s) => s.status !== 'problem'), sections };
 }

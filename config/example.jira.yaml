@@ -9,6 +9,8 @@ modules:
   plan: false
   review: false
   boardSummary: false
+  # Proof and release (docs/release.md). Optional: left out, it is off.
+  # release: true
 tracker:
   kind: jira
   baseUrl: https://your-site.atlassian.net
@@ -143,3 +145,16 @@ defaultTeam: null
 # store:
 #   path: /data/rangefinder-store.db      # absolute; made on first start; its directory must exist
 #   keyEnv: RANGEFINDER_STORE_KEY         # a NAME: the key itself is "rangefinder store new-key"
+
+# Proof and release (docs/release.md), read only with modules.release on. Every setting is this
+# file's alone. Jira needs fix versions on the tickets and a label for work that is merged dark:
+# docs/jira-setup.md, "Fix versions and the dark label".
+# release:
+#   # The kind of flag slices are released behind: all-or-nothing, targeted or gradual.
+#   flagLevel: all-or-nothing   # or targeted, gradual, or none (no flag at all)
+#   # Where evidence is recorded. `rangefinder evidence report --environment` names one of these.
+#   environments: [test, pre-production, production]
+#   # The label on a ticket that is merged and inactive. Rangefinder reads it; it never changes it.
+#   darkLabel: dark
+#   # Who may record the decision to release, by the address they sign in with.
+#   owners: [product.owner@example.com]

@@ -1,14 +1,22 @@
 import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
 import { ConfluenceDocuments } from '@rangefinder-dev/adapter-confluence';
+import { RecordedFlags } from '@rangefinder-dev/adapter-flags-recorded';
 import {
   GitHubConfigError,
   GitHubSourceControl,
   readGitHubCredentials,
 } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
-import { apiTokenCredential, JiraMoves, JiraTracker, JiraTrackerWriter } from '@rangefinder-dev/adapter-jira';
 import {
+  apiTokenCredential,
+  JiraMoves,
+  JiraReleases,
+  JiraTracker,
+  JiraTrackerWriter,
+} from '@rangefinder-dev/adapter-jira';
+import {
+  InMemoryReleases,
   InMemorySourceControl,
   InMemoryTracker,
   InMemoryTrackerMoves,
@@ -24,9 +32,11 @@ import type {
   AgentRuntime,
   Clock,
   Documents,
+  Flags,
   Identity,
   Notifier,
   PersonCredential,
+  Releases,
   SourceControl,
   Tracker,
   TrackerMoves,
@@ -38,6 +48,7 @@ import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 import { movesOf } from './moves.js';
 import { NoTracker } from './no-tracker.js';
+import { releaseSettings } from './release.js';
 import { UnconfiguredAgent } from './unconfigured-agent.js';
 
 export interface Deps {
@@ -67,6 +78,13 @@ export interface Deps {
   sourceControl: SourceControl | null;
   /** Null when nowhere is configured to post to. */
   notifier: Notifier | null;
+  /**
+   * The releases the tracker names and the tickets carrying them. Null (or absent) unless
+   * `modules.release` is on and there is a tracker to ask.
+   */
+  releases?: Releases | null;
+  /** Where the state of a slice's flag comes from. Null (or absent) unless `modules.release` is on. */
+  flags?: Flags | null;
   /** Null (or absent) unless `documents` is set in the config file: no link to a page is then read. */
   documents?: Documents | null;
 }
@@ -78,13 +96,18 @@ export type Env = Record<string, string | undefined>;
  * Secrets come from the environment, by the names the config gives; they are never in the config itself.
  */
 export function compose(config: RangefinderConfig, env: Env = process.env): Deps {
-  const { tracker, trackerWriter, trackerMoves, configuredAccount } = makeTracker(config, env);
+  const { tracker, trackerWriter, trackerMoves, configuredAccount, releases, flags } = makeTracker(
+    config,
+    env,
+  );
   return {
     config,
     tracker,
     trackerWriter,
     trackerMoves,
     configuredAccount,
+    // Only where the module is on: with it off these are not there at all, as before.
+    ...(config.modules.release === true ? { releases, flags } : {}),
     agent: makeAgent(config, env),
     sourceControl: makeSourceControl(config, env),
     notifier: makeNotifier(config, env),
@@ -103,6 +126,25 @@ export function makeTracker(
   trackerWriter: TrackerWriter | null;
   trackerMoves: TrackerMoves | null;
   configuredAccount: PersonCredential | null;
+  releases: Releases | null;
+  flags: Flags | null;
+} {
+  const made = makeTrackerAlone(config, env);
+  if (config.modules.release !== true) return { ...made, releases: null, flags: null };
+  // The one adapter there is: a person's record on the slice, kept through the same tracker and
+  // its writer. A flag service would be another case here, and nothing else would change.
+  return { ...made, flags: new RecordedFlags(made.tracker, made.trackerWriter) };
+}
+
+function makeTrackerAlone(
+  config: RangefinderConfig,
+  env: Env,
+): {
+  tracker: Tracker;
+  trackerWriter: TrackerWriter | null;
+  trackerMoves: TrackerMoves | null;
+  configuredAccount: PersonCredential | null;
+  releases: Releases | null;
 } {
   const made = makeBareTracker(config, env);
   // With the Specify module on, a slice is read with the examples of its specification where it
@@ -131,22 +173,37 @@ function makeBareTracker(
   trackerWriter: TrackerWriter | null;
   trackerMoves: TrackerMoves | null;
   configuredAccount: PersonCredential | null;
+  releases: Releases | null;
 } {
   const tracker = config.tracker;
+  const release = config.modules.release === true ? releaseSettings(config) : null;
   const moves = movesOf(config);
   // Asked here as well as when the config is read: the account everyone shares is never a
   // credential for a move unless there is one person and the machine is theirs.
   const own = moves?.useConfiguredAccount === true && config.identity.kind === 'local';
   switch (tracker.kind) {
     case 'none':
-      return { tracker: new NoTracker(), trackerWriter: null, trackerMoves: null, configuredAccount: null };
+      return {
+        tracker: new NoTracker(),
+        trackerWriter: null,
+        trackerMoves: null,
+        configuredAccount: null,
+        releases: null,
+      };
     case 'memory': {
       const today = new Date();
-      const seed = sampleData(today, { groupedSlice: tracker.groupedSlice === true });
-      if (config.modules.specify === true) seed.notes = sampleSpecificationNotes(seed, today);
+      // The book's release, with its proof and its flag, only where the release module is on.
+      const seed = sampleData(today, {
+        groupedSlice: tracker.groupedSlice === true,
+        release: release !== null,
+      });
+      if (config.modules.specify === true) {
+        seed.notes = [...(seed.notes ?? []), ...sampleSpecificationNotes(seed, today)];
+      }
       const memory = new InMemoryTracker(seed);
       return {
         tracker: memory,
+        releases: release ? new InMemoryReleases(memory, { darkLabel: release.darkLabel }) : null,
         trackerWriter: new InMemoryTrackerWriter(memory),
         trackerMoves: moves && own ? new InMemoryTrackerMoves(memory) : null,
         // The sample data has no accounts: this stands for "the one local person" and is sent nowhere.
@@ -161,6 +218,8 @@ function makeBareTracker(
       const reader = new JiraTracker(tracker, credentials);
       return {
         tracker: reader,
+        // The same site and the same account as the reader, and it only reads.
+        releases: release ? new JiraReleases(tracker, credentials, { darkLabel: release.darkLabel }) : null,
         trackerWriter: tracker.writes.enabled ? new JiraTrackerWriter(tracker, credentials) : null,
         // Given the reader's word on rank, the site's own names and ids as the reader reads
         // them, and which stories a slice is shown from, and nothing else: no credential is
@@ -184,7 +243,8 @@ function makeSourceControl(config: RangefinderConfig, env: Env): SourceControl |
     case 'none':
       return null;
     case 'memory':
-      return new InMemorySourceControl(sampleSourceControl());
+      // With the release module on, the sample has the merges and the tags its release reads.
+      return new InMemorySourceControl(sampleSourceControl({ release: config.modules.release === true }));
     case 'github':
       // A ready-made token keeps the wording every other secret has.
       if (sourceControl.tokenEnv !== undefined) {

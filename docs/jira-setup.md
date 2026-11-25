@@ -101,7 +101,22 @@ With a Proposed status, an existing "Backlog" status can stay mapped to `backlog
 | Feature           | The story's parent epic.                                                                                                       | none                                                             | The slice shows under "No feature".                                                                           |
 | Priority          | Jira's Priority field on every defect. Decide which priority names mean "fix first".                                           | `tracker.defects.urgentPriorities` (default Highest, High)       | With no priority on a defect it is never urgent: it shows under "Other defects".                              |
 
+| Release | Jira's **Fix version** on every story, sub-task and defect that goes out in a release. Versions belong to the project. | none; `modules.release` turns the reading on | No release can be shown: the release pages are empty. |
+| Dark | A label on a ticket whose change is merged and inactive: on a sub-task, or on the story when the whole slice is behind a flag. | `release.darkLabel` (default `dark`) | Nothing is shown as dark, and such work is listed under "Needs attention" in a release. |
+
 Rangefinder still takes order from Rank, not Priority. Priority is read on defects only, and only to decide which of the two defect rows a defect is in: the names in `tracker.defects.urgentPriorities` are urgent, whatever their letter case. Use the names your site shows in the Priority field; a site that has renamed them (P1, Blocker) lists its own.
+
+## Fix versions and the dark label
+
+Only with `modules.release` on ([release.md](release.md)).
+
+- **A release is a fix version** of the configured project. Create the version in Jira (Project settings, Releases) and set **Fix version** on each ticket that goes out in it: the story when the slice completes in that release, a sub-task when that change ships in that build, a defect when it is fixed there. Sub-tasks of one story can carry different versions: that is how the parts of a slice ship dark on different schedules.
+- Give the version a **release date**. Rangefinder lists the versions not yet released, and those released in the last 90 days by that date; a released version with no date is not listed. Archived versions are never listed.
+- To have the technical change log list the commits between two tags, put a line in the version's **description**: `compare: owner/name v1.2.0...v1.3.0`. One line per repo, at most five.
+- **The dark label** is added by whoever merges a change that is inactive, and taken off by whoever switches it on. Rangefinder reads it and never changes it. Labels are matched without regard to letter case.
+- Rangefinder never marks a version released, and never changes a ticket's fix version. Those stay Jira's.
+
+It makes three kinds of request for this, all reads: the project's versions (`GET /rest/api/3/project/{key}/version`), the issues carrying a version (`fixVersion = <id>`), and which of some issues carry the label. A version is only ever searched for after it has been found among this project's own.
 
 ## Sprints and boards
 
@@ -112,7 +127,7 @@ Rangefinder does not need sprints. If the team keeps them, the list can be narro
 
 ## Permissions
 
-The account Rangefinder signs in as needs to browse the project and, for `tracker.scope.sprints`, to see the board. It needs to add comments and create sub-tasks only if `tracker.writes.enabled` is on. A dedicated account is best. It is never used to move a ticket, so it needs no permission to.
+The account Rangefinder signs in as needs to browse the project (which is also what lets it see the project's versions) and, for `tracker.scope.sprints`, to see the board. It needs to add comments and create sub-tasks only if `tracker.writes.enabled` is on. A dedicated account is best. It is never used to move a ticket, so it needs no permission to.
 
 ## For moving work
 
@@ -155,7 +170,8 @@ A person without one of these is told "Jira did not allow it: your account does 
 
 These are Jira's to do, not Rangefinder's. They keep the board honest with no one remembering:
 
-- When a release is marked released, move its tickets to the released status.
+- When a release is marked released, move its tickets to the released status, and take the dark label off what it switched on.
+- When a sub-task is merged behind a flag that is off, add the dark label, so nobody has to remember to.
 - When a defect is created with no owning team, flag it so someone routes it the same day. Rangefinder shows such a defect on every team's board as "No team: needs routing" until it has one, whatever its sprint.
 - When a ticket enters a done status, set its resolution, so Jira's reports count it.
 
@@ -169,6 +185,8 @@ Run `rangefinder check` after any change. Under the tracker it says:
 - which sprints are in scope, when the scope is by sprints;
 - how many slices were read in flight and released lately;
 - how many defects were read and how many are urgent, or that defects are not read because `tracker.defects` is not set.
+
+With `modules.release` on, under "Proof and release" it says the flag level and where a slice is proved, the dark label, who may record a decision, whether anything can be kept, and how many releases it could read.
 
 Under "Settings and store" it says whether moving work is on, how people connect and how many have. It does not check the workflow's transitions: those are not known until a person tries a move.
 

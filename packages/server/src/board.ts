@@ -3,6 +3,9 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   type BoardSpecify,
   BoardSpecifySchema,
+  flagStageMismatch,
+  flagState,
+  isReleased,
   type Slice,
   stageIndex,
   type Task,
@@ -12,7 +15,7 @@ import {
 import { isRepo, PortUnavailableError, type SourceControl } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { type ReadDefectsOptions, readBoardDefects } from './defects.js';
-import { splitRankProblems, uniqueProblems } from './slices.js';
+import { inBatches, splitRankProblems, uniqueProblems } from './slices.js';
 
 export const BoardResponseSchema = z.object({
   summary: BoardSummarySchema,
@@ -121,9 +124,51 @@ async function mergedWork(
   return merged;
 }
 
+/** How many slices near release have their flag read for the summary. */
+const MAX_FLAG_READS = 30;
+
+/**
+ * The slices from in testing onward whose stage and flag disagree: on for everyone while the
+ * ticket is not Released, or Released (or Closed) while the flag is recorded as less. Only those
+ * near release or past it are asked about: a flag is not switched on before that, and each one
+ * asked is a read of the tracker. A tracker that cannot answer costs this one
+ * reading, never the board.
+ */
+async function flagMismatches(
+  flags: NonNullable<Deps['flags']>,
+  slices: readonly Slice[],
+  notes: TrackerProblem[],
+): Promise<Array<{ key: string; title: string; stage: Slice['stage']; message: string }> | null> {
+  const near = slices
+    .filter((slice) => stageIndex(slice.stage) >= stageIndex('in-testing'))
+    .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage))
+    .slice(0, MAX_FLAG_READS);
+  try {
+    const readings = await inBatches(near, 4, (slice) => flags.read(slice.key));
+    return near.flatMap((slice, index) => {
+      const message = flagStageMismatch(slice.stage, flagState(readings[index]?.steps ?? []));
+      return message ? [{ key: slice.key, title: slice.title, stage: slice.stage, message }] : [];
+    });
+  } catch (error) {
+    if (!(error instanceof PortUnavailableError)) throw error;
+    notes.push({
+      code: 'evidence_unavailable',
+      message:
+        'The flags of the slices near release could not be read, so status was not checked against them.',
+    });
+    return null;
+  }
+}
+
 /** The board as it stands now for one team (by default the configured one), or for all when `team` is null: what to walk through at the stand-up. */
 export async function buildBoard(
-  { tracker, config, clock, sourceControl }: Pick<Deps, 'tracker' | 'config' | 'clock' | 'sourceControl'>,
+  {
+    tracker,
+    config,
+    clock,
+    sourceControl,
+    flags,
+  }: Pick<Deps, 'tracker' | 'config' | 'clock' | 'sourceControl'> & Pick<Partial<Deps>, 'flags'>,
   team: string | null = config.defaultTeam,
   options: ReadDefectsOptions & {
     /** What the Specify module says of the slices listed. Left out, the walk says nothing of it. */
@@ -142,6 +187,27 @@ export async function buildBoard(
   const notes: TrackerProblem[] = [];
   // Source control being down costs this one reading, never the board.
   const merged = sourceControl ? await mergedWork(sourceControl, taskList.tasks, notes) : null;
+  // Only with the release module on: without it no flag is known, and the summary is as it was.
+  let flagged: Awaited<ReturnType<typeof flagMismatches>> = null;
+  if (config.modules.release === true && flags) {
+    // Both directions: on for everyone and not yet Released (work in flight), and Released while
+    // the flag is recorded as less (work released lately, which the walk does not otherwise read).
+    const lately = await tracker
+      .listSlices({
+        ...(team === null ? {} : { owningTeam: team }),
+        released: { withinDays: config.board.releasedWithinDays },
+      })
+      .then((found) => found.slices.filter((slice) => isReleased(slice.stage)))
+      .catch((error: unknown) => {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        notes.push({
+          code: 'evidence_unavailable',
+          message: 'The slices released lately could not be read, so their flags were not checked.',
+        });
+        return [];
+      });
+    flagged = await flagMismatches(flags, [...list.slices, ...lately], notes);
+  }
   const specify = options.specify ? await options.specify(list.slices) : undefined;
   return {
     ...(specify ? { specify } : {}),
@@ -151,6 +217,7 @@ export async function buildBoard(
       now: clock.now(),
       config: config.board,
       ...(merged ? { mismatches: findStatusMismatches({ tasks: taskList.tasks, merged }) } : {}),
+      ...(flagged ? { flagMismatches: flagged } : {}),
       // Counted and listed as the Team board counts and lists them: see `countAgainstLimits`.
       ...(defects.read
         ? {

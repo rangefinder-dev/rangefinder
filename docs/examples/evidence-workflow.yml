@@ -1,0 +1,145 @@
+# Record what a test run proved, on the slice it was for.
+#
+# A snippet, not a whole pipeline. It is a job for AFTER THE MERGE: the tests of the merged commit,
+# run in an environment, once with the slice's flag on and once with it off. Call it once for each
+# flag state (see "How to call it" below). Then:
+#   1. Commit a Rangefinder config file to the repo (the path is in CONFIG below). It holds no
+#      secrets. It needs "modules.release: true", your "tracker" with "writes.enabled: true", and
+#      the environment named below in "release.environments".
+#   2. Add the secrets named below. Their names must match the variable names your config gives.
+#   3. Pin the image to a version or sha tag you have tried; "main" moves.
+#   4. Tag the tests that prove an acceptance example with the example's id, in the test's name or
+#      its suite's: it('[CLAIM-1-E1] records the claim', ...), or claim_1_e1_records_the_claim
+#      where a name cannot hold a hyphen. The tag may carry the short hash of the example's wording,
+#      shown beside it on the slice's page: [CLAIM-1-E1@8b78ae]. Tests with no tag are counted, not read.
+#
+# What it does: reads the JUnit files and writes ONE note on the slice's ticket (its evidence for
+# that environment) and one line in its gate log, as the tracker account. It moves no ticket,
+# switches no flag and decides nothing. It passes whatever the tests did: failing the build is the
+# test step's job.
+#
+# Which slice? In this order:
+#   - the "slice" input, when the caller knows it;
+#   - the ticket the merge commit names: the first key in its first line, as GitHub writes it for a
+#     squash merge ("CLAIM-1 Show the claim's status (#42)") or a merge commit that carries the
+#     branch name ("Merge pull request #42 from team/CLAIM-1-status");
+#   - nothing: the job says so and records nothing. It never guesses.
+# A key is checked against the pattern below and nothing else is taken from the commit.
+#
+# The flag state is always said: "on", "off", or "n/a" for a slice with no flag at all (which
+# proves only where release.flagLevel is none). The job with the flag off declares the whole suite,
+# so that how the rest of the system did with the flag off is recorded. Only say whole-suite: true
+# when the JUnit files really are the whole suite.
+#
+# The two jobs may finish at the same moment. Each reads back what it wrote and merges again if
+# the other got in between, so both results are kept.
+#
+# How to call it, from the workflow that runs on a push to main:
+#
+#   evidence-on:
+#     needs: test-flag-on
+#     uses: ./.github/workflows/rangefinder-evidence.yml
+#     with: { environment: pre-production, flag: "on", junit-artifact: junit-flag-on }
+#     secrets: inherit
+#   evidence-off:
+#     needs: test-flag-off
+#     uses: ./.github/workflows/rangefinder-evidence.yml
+#     with: { environment: pre-production, flag: "off", whole-suite: true, junit-artifact: junit-flag-off }
+#     secrets: inherit
+#
+# The JUnit files are read as untrusted: see docs/release.md. The tracker secrets are given to this
+# job, so do not run it for pull requests from forks.
+#
+# Not yet proved against a real repository. Treat the first run as the test.
+
+name: Rangefinder evidence
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Where the tests ran. One of release.environments in the config.
+        required: true
+        type: string
+      flag:
+        description: The slice's flag during the run. "on", "off", or "n/a" for a slice with no flag. Always said.
+        required: true
+        type: string
+      whole-suite:
+        description: True when the JUnit files are the whole suite. With flag "off" it records how the system did.
+        required: false
+        type: boolean
+        default: false
+      slice:
+        description: The slice's key, when the caller knows it. Left empty, it is taken from the merge commit.
+        required: false
+        type: string
+        default: ""
+      junit-artifact:
+        description: The name of the artifact holding the JUnit XML files.
+        required: true
+        type: string
+    secrets:
+      RANGEFINDER_JIRA_EMAIL:
+        required: true
+      RANGEFINDER_JIRA_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CONFIG: .rangefinder/rangefinder.yaml
+      IMAGE: ghcr.io/rangefinder-dev/rangefinder:main
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .rangefinder
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.junit-artifact }}
+          path: junit
+      - name: Find the slice
+        id: slice
+        env:
+          GIVEN: ${{ inputs.slice }}
+          FLAG: ${{ inputs.flag }}
+        # The key is taken as letters, digits and a hyphen and nothing else, so neither an input
+        # nor a commit message can put anything into the command below.
+        run: |
+          case "$FLAG" in on|off|n/a) ;; *) echo "flag must be on, off or n/a"; exit 1 ;; esac
+          pattern='[A-Za-z][A-Za-z0-9_]*-[0-9]+'
+          key="$(printf '%s' "$GIVEN" | grep -oE "^$pattern\$" || true)"
+          if [ -z "$key" ]; then
+            subject="$(git log -1 --format=%s "$GITHUB_SHA")"
+            key="$(printf '%s' "$subject" | grep -oE "$pattern" | head -n 1 || true)"
+          fi
+          if [ -z "$key" ]; then echo "No slice key was given and the merge commit names none; nothing to record."; fi
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Record the evidence
+        if: steps.slice.outputs.key != ''
+        env:
+          RANGEFINDER_JIRA_EMAIL: ${{ secrets.RANGEFINDER_JIRA_EMAIL }}
+          RANGEFINDER_JIRA_TOKEN: ${{ secrets.RANGEFINDER_JIRA_TOKEN }}
+          SLICE: ${{ steps.slice.outputs.key }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          FLAG: ${{ inputs.flag }}
+          WHOLE_SUITE: ${{ inputs.whole-suite }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        # --junit takes the directory: every .xml file under it is read, within the bounds in
+        # docs/release.md.
+        run: |
+          set -- evidence report --slice "$SLICE" --environment "$ENVIRONMENT" --flag "$FLAG" \
+            --commit "$GITHUB_SHA" --run-url "$RUN_URL" --junit /junit
+          if [ "$WHOLE_SUITE" = "true" ]; then set -- "$@" --whole-suite; fi
+          docker run --rm \
+            -v "$PWD/$CONFIG:/config/rangefinder.yaml:ro" \
+            -v "$PWD/junit:/junit:ro" \
+            -e RANGEFINDER_CONFIG=/config/rangefinder.yaml \
+            -e RANGEFINDER_JIRA_EMAIL -e RANGEFINDER_JIRA_TOKEN \
+            "$IMAGE" "$@"

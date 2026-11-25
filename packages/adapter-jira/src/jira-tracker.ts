@@ -42,7 +42,7 @@ import { splitDescription } from './examples.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { type JiraNames, readNames } from './names.js';
-import { accountOf, findOwnNote, readNote } from './notes.js';
+import { accountOf, findOwnNote, findOwnNotes, readNote } from './notes.js';
 import { listed, type StoryGrouping, type StoryGroupingAnswer, sharedFeature } from './platform-stories.js';
 import { listFields, RankFinder, type RankReading } from './rank-field.js';
 import { type SprintCall, SprintScope } from './sprint-scope.js';
@@ -1595,6 +1595,27 @@ export class JiraTracker implements Tracker {
     );
     // No issue type is asked for: only the writer puts our notes anywhere, and it writes them on slices alone.
     return found === null || found === 'gone' ? null : readNote(found.body, wanted);
+  }
+
+  async getNotes(sliceKey: string, markers: readonly string[]): Promise<Record<string, TrackerNote | null>> {
+    const wanted = markers.map((marker) => NoteMarkerSchema.parse(marker));
+    const none = Object.fromEntries(wanted.map((marker) => [marker, null]));
+    const key = this.#ownKey(sliceKey);
+    if (!key || wanted.length === 0) return none;
+    const account = await this.#account();
+    const found = await findOwnNotes(
+      (path) => this.#request('GET', path, undefined, true),
+      key,
+      wanted,
+      account,
+    );
+    if (found === 'gone') return none;
+    return Object.fromEntries(
+      wanted.map((marker) => {
+        const note = found.get(marker);
+        return [marker, note ? readNote(note.body, marker) : null];
+      }),
+    );
   }
 
   #accountId: string | undefined;

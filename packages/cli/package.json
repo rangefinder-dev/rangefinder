@@ -10,17 +10,18 @@
     }
   },
   "dependencies": {
-    "@rangefinder-dev/core": "workspace:*",
-    "@rangefinder-dev/ports": "workspace:*",
-    "@rangefinder-dev/compose": "workspace:*",
-    "@rangefinder-dev/server": "workspace:*",
-    "@rangefinder-dev/plan": "workspace:*",
     "@rangefinder-dev/board-summary": "workspace:*",
+    "@rangefinder-dev/compose": "workspace:*",
+    "@rangefinder-dev/core": "workspace:*",
+    "@rangefinder-dev/plan": "workspace:*",
+    "@rangefinder-dev/ports": "workspace:*",
+    "@rangefinder-dev/release": "workspace:*",
     "@rangefinder-dev/review": "workspace:*",
-    "zod": "^4.6.7",
+    "@rangefinder-dev/server": "workspace:*",
+    "@rangefinder-dev/specify": "workspace:*",
     "@rangefinder-dev/store": "workspace:*",
     "yaml": "^2.9.1",
-    "@rangefinder-dev/specify": "workspace:*"
+    "zod": "^4.6.7"
   },
   "bin": {
     "rangefinder": "dist/bin.js",

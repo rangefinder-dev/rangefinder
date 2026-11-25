@@ -1,26 +1,74 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/core" },
-    { "path": "packages/ports" },
-    { "path": "packages/adapter-memory" },
-    { "path": "packages/adapter-jira" },
-    { "path": "packages/adapter-github" },
-    { "path": "packages/adapter-agent-command" },
-    { "path": "packages/adapter-agent-api" },
-    { "path": "packages/adapter-identity-proxy" },
-    { "path": "packages/adapter-confluence" },
-    { "path": "packages/plan" },
-    { "path": "packages/specify" },
-    { "path": "packages/board-summary" },
-    { "path": "packages/adapter-notifier-webhook" },
-    { "path": "packages/adapter-notifier-teams" },
-    { "path": "packages/review" },
-    { "path": "packages/testing" },
-    { "path": "packages/store" },
-    { "path": "packages/checkouts" },
-    { "path": "packages/compose" },
-    { "path": "packages/server" },
-    { "path": "packages/cli" }
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/ports"
+    },
+    {
+      "path": "packages/adapter-memory"
+    },
+    {
+      "path": "packages/adapter-jira"
+    },
+    {
+      "path": "packages/adapter-github"
+    },
+    {
+      "path": "packages/adapter-agent-command"
+    },
+    {
+      "path": "packages/adapter-agent-api"
+    },
+    {
+      "path": "packages/adapter-identity-proxy"
+    },
+    {
+      "path": "packages/adapter-confluence"
+    },
+    {
+      "path": "packages/plan"
+    },
+    {
+      "path": "packages/release"
+    },
+    {
+      "path": "packages/adapter-flags-recorded"
+    },
+    {
+      "path": "packages/specify"
+    },
+    {
+      "path": "packages/board-summary"
+    },
+    {
+      "path": "packages/adapter-notifier-webhook"
+    },
+    {
+      "path": "packages/adapter-notifier-teams"
+    },
+    {
+      "path": "packages/review"
+    },
+    {
+      "path": "packages/testing"
+    },
+    {
+      "path": "packages/store"
+    },
+    {
+      "path": "packages/checkouts"
+    },
+    {
+      "path": "packages/compose"
+    },
+    {
+      "path": "packages/server"
+    },
+    {
+      "path": "packages/cli"
+    }
   ]
 }

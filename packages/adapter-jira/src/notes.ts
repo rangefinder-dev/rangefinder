@@ -93,6 +93,42 @@ export async function findOwnNote(
 }
 
 /**
+ * As `findOwnNote`, for several markers in one pass over the issue's comments: the oldest own
+ * comment for each marker, and nothing for a marker with none. It stops as soon as every marker
+ * has been found. 'gone' when the issue is not there.
+ */
+export async function findOwnNotes(
+  get: (path: string) => Promise<unknown>,
+  issueKey: string,
+  markers: readonly string[],
+  account: string,
+): Promise<Map<string, OwnNote> | 'gone'> {
+  const wanted = new Map(markers.map((marker) => [noteMarkerLine(marker), marker]));
+  const found = new Map<string, OwnNote>();
+  const comments = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`;
+  let startAt = 0;
+  for (let page = 0; page < MAX_COMMENT_PAGES; page += 1) {
+    const body = await get(`${comments}?startAt=${startAt}&maxResults=${COMMENT_PAGE_SIZE}&orderBy=created`);
+    if (body === null) return 'gone';
+    const result = parseAnswer(CommentPageSchema, body);
+    for (const comment of result.comments) {
+      // The same two conditions as for one note, always both: our account, and the marker line last.
+      if (comment.author?.accountId !== account) continue;
+      const marker = wanted.get(adfToText(comment.body).split('\n').at(-1) ?? '');
+      if (marker !== undefined && !found.has(marker))
+        found.set(marker, { id: comment.id, body: comment.body });
+    }
+    if (found.size === wanted.size) return found;
+    startAt += result.comments.length;
+    if (result.comments.length === 0 || (result.total !== undefined && startAt >= result.total)) return found;
+  }
+  throw new PortUnavailableError(
+    'tracker',
+    new Error('the Jira issue has more comments than can be looked through'),
+  );
+}
+
+/**
  * A found note's words and who it was recorded for. Exactly what the writer added is taken off the
  * end, and no more: the marker line, the line saying who it was for, and the one blank line above
  * that. So words that themselves end with a line looking like either come back whole.

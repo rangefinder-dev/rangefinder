@@ -1,0 +1,321 @@
+import { InMemoryTracker, InMemoryTrackerWriter, sampleData } from '@rangefinder-dev/adapter-memory';
+import {
+  type Evidence,
+  type EvidenceRun,
+  MAX_EVIDENCE_HISTORY,
+  makeExample,
+  type ReleaseDecision,
+  type SystemProof,
+} from '@rangefinder-dev/core';
+import {
+  MAX_NOTE_CHARS,
+  NoteNotKeptError,
+  NoteUnreadableError,
+  structuredNoteText,
+} from '@rangefinder-dev/ports';
+import { expect, test } from 'vitest';
+import {
+  addEvidence,
+  confirmWording,
+  EvidenceNoteFullError,
+  keepDecision,
+  proofMarker,
+  RELEASE_DECISION_MARKER,
+  readDecisions,
+  readEvidence,
+} from './keeping.js';
+
+const actor = { id: 'u-1', name: 'Ana Lima', email: 'ana@example.test' };
+const NOW = new Date('2026-11-25T00:00:00.000Z');
+const ENVS = ['test', 'pre-production', 'production'];
+const e1 = makeExample('CLAIM-1-E1', 'a policy holder', 'they submit a claim', 'it is recorded');
+const entry = (over: Partial<Evidence> = {}): Evidence => ({
+  exampleId: e1.id,
+  exampleHash: e1.hash,
+  result: 'passed',
+  kind: 'person',
+  environment: 'pre-production',
+  flag: 'on',
+  at: '2026-11-20T10:00:00.000Z',
+  by: 'Zoë O’Neil <b>',
+  note: 'Checked by hand.\nSecond line \u0085 with "quotes" and a tab\t.',
+  ...over,
+});
+const run = (over: Partial<Evidence> = {}): Evidence =>
+  entry({ kind: 'automated', by: undefined, note: undefined, commit: 'abcdef1', ...over });
+const make = () => {
+  const tracker = new InMemoryTracker(sampleData(NOW));
+  return { tracker, writer: new InMemoryTrackerWriter(tracker), key: 'CLAIM-2' };
+};
+const read = async (tracker: InMemoryTracker, key: string) => readEvidence(tracker, key, ENVS, NOW);
+const add = (at: ReturnType<typeof make>, environment: string, incoming: Parameters<typeof addEvidence>[3]) =>
+  addEvidence({ tracker: at.tracker, writer: at.writer }, at.key, environment, incoming, actor);
+
+test('evidence is kept one note to an environment, and reads back exactly as it was kept', async () => {
+  const at = make();
+  const kept = await add(at, 'pre-production', { entries: [entry()] });
+  expect(kept?.entries).toEqual([entry()]);
+  await add(at, 'test', { entries: [run({ environment: 'test' })] });
+  const notes = at.writer
+    .notes(at.key)
+    .map((note) => note.marker)
+    .sort();
+  expect(notes).toEqual([proofMarker('pre-production'), proofMarker('test')]);
+  expect(at.writer.notes(at.key)[0]?.text.split('\n')[0]).toMatch(/^Proof for CLAIM-2 in pre-production/);
+  const all = await read(at.tracker, at.key);
+  expect(all.unreadable).toEqual([]);
+  // In the order of the environments.
+  expect(all.evidence?.entries).toEqual([run({ environment: 'test' }), entry()]);
+  // What is of another environment is never put in a note.
+  await expect(add(at, 'test', { entries: [entry()] })).rejects.toThrow(/environment/);
+});
+
+test('a slice that is not there keeps nothing, and reads as nothing', async () => {
+  const at = { ...make(), key: 'NOPE-1' };
+  expect(await add(at, 'test', { entries: [run({ environment: 'test' })] })).toBeNull();
+  expect((await read(at.tracker, 'NOPE-1')).evidence).toBeNull();
+});
+
+test('a note that cannot be read is never treated as empty, and never written over', async () => {
+  const at = make();
+  const marker = proofMarker('pre-production');
+  for (const text of [
+    'Somebody typed over this note.',
+    structuredNoteText('Proof', {
+      version: 3,
+      sliceKey: at.key,
+      environment: 'pre-production',
+      entries: [],
+      system: [],
+      history: [],
+      runs: [],
+      somethingNew: 1,
+    }),
+    structuredNoteText('Proof', {
+      version: 2,
+      sliceKey: 'OTHER-9',
+      environment: 'pre-production',
+      entries: [],
+      system: [],
+      history: [],
+      runs: [],
+    }),
+    structuredNoteText('Proof', {
+      version: 2,
+      sliceKey: at.key,
+      environment: 'test',
+      entries: [],
+      system: [],
+      history: [],
+      runs: [],
+    }),
+  ]) {
+    await at.writer.upsertNote(at.key, { marker, text, actor });
+    const all = await read(at.tracker, at.key);
+    expect(all.unreadable).toEqual(['pre-production']);
+    expect(all.evidence).toBeNull();
+    await expect(add(at, 'pre-production', { entries: [entry()] })).rejects.toBeInstanceOf(
+      NoteUnreadableError,
+    );
+    expect(at.writer.notes(at.key).find((note) => note.marker === marker)?.text).toBe(text);
+  }
+  // The other environments are not held up by it.
+  expect((await add(at, 'test', { entries: [run({ environment: 'test' })] }))?.entries).toHaveLength(1);
+});
+
+test('when a note nears full the oldest history goes first; results in force are never dropped', async () => {
+  const at = make();
+  const long = 'n'.repeat(280);
+  for (let i = 0; i < MAX_EVIDENCE_HISTORY + 60; i += 1) {
+    await add(at, 'pre-production', {
+      entries: [
+        entry({
+          note: `${long}${i}`,
+          result: i % 2 ? 'failed' : 'passed',
+          at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+        }),
+      ],
+    });
+  }
+  const kept = (await read(at.tracker, at.key)).evidence;
+  expect(kept?.entries).toHaveLength(1);
+  expect(kept?.history.length).toBeGreaterThan(0);
+  expect(kept?.history.length).toBeLessThan(MAX_EVIDENCE_HISTORY);
+  // The newest history is what stayed.
+  expect(kept?.history.at(-1)?.note).toBe(`${long}${MAX_EVIDENCE_HISTORY + 58}`);
+  const text =
+    at.writer.notes(at.key).find((note) => note.marker === proofMarker('pre-production'))?.text ?? '';
+  expect(text.length).toBeLessThanOrEqual(MAX_NOTE_CHARS);
+
+  // Results in force that cannot fit: refused, saying exactly what to do, and what was there stays.
+  const many = Array.from({ length: 120 }, (_, i) => entry({ exampleId: `CLAIM-1-E${i + 2}`, note: long }));
+  const refused = await add(at, 'pre-production', { entries: many }).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  expect(refused).toBeInstanceOf(EvidenceNoteFullError);
+  expect((refused as Error).message).toMatch(
+    /pre-production.*CLAIM-2.*Nothing was written.*delete Rangefinder's proof note for pre-production/s,
+  );
+  expect((await read(at.tracker, at.key)).evidence).toEqual(kept);
+});
+
+test('two writers at the same moment both end up kept: neither write is lost in silence', async () => {
+  const at = make();
+  const off: SystemProof = {
+    environment: 'pre-production',
+    flag: 'off',
+    result: 'passed',
+    kind: 'automated',
+    at: '2026-11-20T10:00:01.000Z',
+    commit: 'abcdef1',
+    tests: 400,
+    failed: 0,
+    skipped: 0,
+  };
+  const theRun = (flag: 'on' | 'off'): EvidenceRun => ({
+    at: `2026-11-20T10:00:0${flag === 'on' ? 0 : 1}.000Z`,
+    environment: 'pre-production',
+    flag,
+    commit: 'abcdef1',
+    tests: 400,
+    tagged: 1,
+    untagged: 399,
+    failedUntagged: 0,
+    skipped: 0,
+    wholeSuite: true,
+    unknown: [],
+    oldWording: [],
+  });
+  await Promise.all([
+    add(at, 'pre-production', { entries: [run()], run: theRun('on') }),
+    add(at, 'pre-production', {
+      entries: [run({ flag: 'off', result: 'failed', at: off.at })],
+      system: [off],
+      run: theRun('off'),
+    }),
+  ]);
+  const kept = (await read(at.tracker, at.key)).evidence;
+  expect(kept?.entries.map((e) => e.flag).sort()).toEqual(['off', 'on']);
+  expect(kept?.system).toEqual([off]);
+  expect(kept?.runs).toHaveLength(2);
+});
+
+test('a write that never stays written is an error, not a silent loss', async () => {
+  const at = make();
+  const upsert = at.writer.upsertNote.bind(at.writer);
+  // Another writer replaces the note the moment it is written, every time.
+  at.writer.upsertNote = async (key, input) => {
+    await upsert(key, input);
+    return upsert(key, {
+      ...input,
+      text: structuredNoteText('Proof', {
+        version: 2,
+        sliceKey: key,
+        environment: 'pre-production',
+        entries: [],
+        system: [],
+        history: [],
+        runs: [],
+      }),
+    });
+  };
+  await expect(add(at, 'pre-production', { entries: [entry()] })).rejects.toBeInstanceOf(NoteNotKeptError);
+});
+
+test("a person confirms that a run's test still fits the reworded example: their act, in their name", async () => {
+  const at = make();
+  await add(at, 'pre-production', {
+    entries: [run({ unconfirmed: true }), run({ flag: 'n/a', unconfirmed: true }), entry()],
+  });
+  const done = await confirmWording(
+    { tracker: at.tracker, writer: at.writer },
+    at.key,
+    'pre-production',
+    e1.id,
+    e1.hash,
+    actor,
+    NOW,
+  );
+  expect(done).toBe(2);
+  const kept = (await read(at.tracker, at.key)).evidence;
+  expect(
+    kept?.entries
+      .filter((e) => e.kind === 'automated')
+      .every((e) => e.confirmedBy === 'Ana Lima' && e.confirmedAt === NOW.toISOString()),
+  ).toBe(true);
+  expect(kept?.entries.find((e) => e.kind === 'person')?.confirmedBy).toBeUndefined();
+  // Nothing to confirm: nothing is written, and that is said by the count.
+  expect(
+    await confirmWording(
+      { tracker: at.tracker, writer: at.writer },
+      at.key,
+      'pre-production',
+      e1.id,
+      'ffffffffffff',
+      actor,
+      NOW,
+    ),
+  ).toBe(0);
+});
+
+test('a result dated in the future is left out of what is read, and counted', async () => {
+  const at = make();
+  await add(at, 'pre-production', { entries: [entry({ at: '2030-01-01T00:00:00.000Z' })] });
+  const all = await read(at.tracker, at.key);
+  expect(all.evidence?.entries).toEqual([]);
+  expect(all.ignored).toBe(1);
+});
+
+const decision = (over: Partial<ReleaseDecision> = {}): ReleaseDecision => ({
+  release: '2026.11 Claims',
+  versionId: 'v-2026-11',
+  decision: 'release',
+  reason: 'Proved, and the pilot ran clean.',
+  by: 'Ana Lima',
+  email: 'ana@example.test',
+  at: '2026-11-24T10:00:00.000Z',
+  packHash: 'a'.repeat(64),
+  tickets: ['CLAIM-1', 'CLAIM-2'],
+  ...over,
+});
+
+test('a decision is kept per release, the newest for each, and reads back as kept', async () => {
+  const { tracker, writer, key } = make();
+  const keep = (d: ReleaseDecision) => keepDecision({ tracker, writer }, key, d, actor);
+  expect(await readDecisions(tracker, key)).toEqual({ decisions: [], unreadable: false });
+  await keep(decision());
+  await keep(decision({ versionId: 'v-2026-12', release: '2026.12' }));
+  const second = decision({
+    decision: 'do-not-release',
+    at: '2026-11-25T10:00:00.000Z',
+    reason: 'A defect came in.',
+  });
+  await keep(second);
+  const kept = (await readDecisions(tracker, key)).decisions;
+  expect(kept).toHaveLength(2);
+  expect(kept.find((d) => d.versionId === 'v-2026-11')).toEqual(second);
+  expect(writer.notes(key).filter((note) => note.marker === RELEASE_DECISION_MARKER)).toHaveLength(1);
+  // Another owner decides differently on the same release: both are kept.
+  await keep(decision({ by: 'Bo Chen', email: 'bo@example.test', at: '2026-11-26T10:00:00.000Z' }));
+  expect(
+    (await readDecisions(tracker, key)).decisions.filter((d) => d.versionId === 'v-2026-11').map((d) => d.by),
+  ).toEqual(['Ana Lima', 'Bo Chen']);
+  for (let i = 0; i < 6; i += 1)
+    await keep(decision({ versionId: `v-${i}`, at: `2026-12-0${i + 1}T10:00:00.000Z` }));
+  expect((await readDecisions(tracker, key)).decisions).toHaveLength(5);
+});
+
+test('a decision note that cannot be read is said to be unreadable, and is not written over', async () => {
+  const { tracker, writer, key } = make();
+  await writer.upsertNote(key, {
+    marker: RELEASE_DECISION_MARKER,
+    text: 'Release approved by the CEO',
+    actor,
+  });
+  expect(await readDecisions(tracker, key)).toEqual({ decisions: [], unreadable: true });
+  await expect(keepDecision({ tracker, writer }, key, decision(), actor)).rejects.toBeInstanceOf(
+    NoteUnreadableError,
+  );
+  expect(writer.notes(key)[0]?.text).toBe('Release approved by the CEO');
+});

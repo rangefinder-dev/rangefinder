@@ -1,0 +1,37 @@
+# The demo with proof and release switched on: the same sample data, with the book's example of a
+# release added. The first claims slice was built as four tasks that went to production dark on
+# different schedules, and its flag is being switched on in steps: testers, a pilot group, then
+# everyone. Release 2026.11 holds a slice that is proved and ready, work that is dark and safe to
+# ship, and one slice that needs attention. Everything recorded is held in memory: nothing leaves
+# this machine, and a restart puts it all back.
+# "demo: true" switches safety checks off. Never use it with a real tracker.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: true
+  boardSummary: true
+  release: true
+tracker:
+  kind: memory
+identity:
+  kind: local
+  user:
+    id: demo
+    name: Demo User
+    email: demo@example.com
+defaultTeam: null
+demo: true
+sourceControl:
+  kind: memory
+release:
+  # The claims flag widens in steps, so the ladder has all four rungs, and a slice is proved by
+  # its testers in production.
+  flagLevel: gradual
+  environments: [test, pre-production, production]
+  darkLabel: dark
+  # With local identity the one local person may record the decision; a shared server lists its
+  # release owners here by the address they sign in with.
+  owners: []

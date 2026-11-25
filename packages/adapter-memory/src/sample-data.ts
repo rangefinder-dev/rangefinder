@@ -1,5 +1,28 @@
-import { type Defect, type Feature, makeExample, type Slice, type Task } from '@rangefinder-dev/core';
+import {
+  type Defect,
+  type Evidence,
+  emptyEvidence,
+  type Feature,
+  FLAG_NOTE_MARKER,
+  type FlagStep,
+  makeExample,
+  PROOF_NOTE_MARKER,
+  type ReleaseVersion,
+  type Slice,
+  type SliceEvidence,
+  type Task,
+} from '@rangefinder-dev/core';
+import { structuredNoteText } from '@rangefinder-dev/ports';
 import type { MemoryNote } from './memory-store.js';
+
+/** The releases a seeded tracker knows, which tickets carry each, and which carry the dark label. */
+export interface ReleaseSeed {
+  versions: ReleaseVersion[];
+  /** The keys of the tickets carrying each release, by the release's id. */
+  tickets: Record<string, string[]>;
+  /** The tickets that carry the dark label: merged, and inactive. */
+  dark: string[];
+}
 
 export interface TrackerSeed {
   features: Feature[];
@@ -7,10 +30,9 @@ export interface TrackerSeed {
   tasks: Task[];
   /** Absent, the tracker has no defects. */
   defects?: Defect[];
-  /**
-   * Notes already on tickets when the tracker starts, as the writer would have left them. Absent,
-   * there are none: the sample data has none unless whoever composes it adds some.
-   */
+  /** Absent, the tracker has no releases. */
+  releases?: ReleaseSeed;
+  /** Notes already on tickets when the tracker starts, as Rangefinder's writer would have left them. */
   notes?: MemoryNote[];
 }
 
@@ -31,10 +53,15 @@ export const SAMPLE_TODAY = Date.parse('2026-11-23T00:00:00.000Z');
  * Each slice carries a rank, written the way Jira writes its own, and the ranks do not follow the
  * keys: the order of commitment on the Upstream board is then plainly not the order of the keys.
  */
-export function sampleData(today?: Date, options: { groupedSlice?: boolean } = {}): TrackerSeed {
+export function sampleData(
+  today?: Date,
+  options: { groupedSlice?: boolean; release?: boolean } = {},
+): TrackerSeed {
   const seed = writtenSample();
   if (options.groupedSlice === true) addGroupedSlice(seed);
   const moved = today === undefined ? Number.NaN : today.getTime() - SAMPLE_TODAY;
+  // After the times are known: what is recorded in a note carries its own times.
+  if (options.release === true) addReleaseSample(seed, Number.isNaN(moved) ? 0 : moved);
   if (Number.isNaN(moved) || moved === 0) return seed;
   for (const dated of [...seed.slices, ...(seed.defects ?? [])]) {
     if (dated.updatedAt !== null) {
@@ -81,6 +108,302 @@ function addGroupedSlice(seed: TrackerSeed): void {
     // Ahead of the others: a move of the slice forward to a stage it has passed leaves it as it is.
     { ...story, key: 'CLAIM-32', title: `[Web] ${title}`, stage: 'in-review', repo: 'insurer/web-app' },
   );
+}
+
+/**
+ * The book's example of proof and release, added only when asked for (the release module's demo),
+ * so the sample is otherwise exactly what it was.
+ *
+ * The first claims slice was built as four tasks that went to production dark on different
+ * schedules: the data change and the endpoint with release 2026.10, the two apps with 2026.11.
+ * Its flag was then switched on in steps: for testers, then for a pilot group. Release 2026.11
+ * holds the three groups whoever assembles a release looks for: the claims slice, proved and
+ * ready; work that is dark and safe to ship; and one slice that is neither, because its example
+ * was reworded after it was proved.
+ */
+function addReleaseSample(seed: TrackerSeed, moved: number): void {
+  const at = (iso: string): string => new Date(Date.parse(iso) + moved).toISOString();
+  const day = (iso: string): string => at(`${iso}T12:00:00.000Z`).slice(0, 10);
+  const slice = (key: string): Slice => {
+    const found = seed.slices.find((one) => one.key === key);
+    if (!found) throw new Error(`the sample has no slice ${key}`);
+    return found;
+  };
+
+  // The claims slice is further along here: built, deployed dark, and being switched on.
+  slice('CLAIM-1').stage = 'in-release-testing';
+  for (const task of seed.tasks.filter((one) => one.sliceKey === 'CLAIM-1')) {
+    task.stage = task.key === 'CLAIM-11' || task.key === 'CLAIM-12' ? 'released' : 'ready-for-release';
+    task.blockers = [];
+  }
+
+  seed.releases = {
+    versions: [
+      {
+        id: 'rel-2026-11',
+        name: '2026.11',
+        released: false,
+        releaseDate: day('2026-11-28'),
+        description: 'The pilot release.\ncompare: insurer/claims-service v2026.10...v2026.11',
+      },
+      { id: 'rel-2026-12', name: '2026.12', released: false, releaseDate: null, description: '' },
+      { id: 'rel-2026-10', name: '2026.10', released: true, releaseDate: day('2026-11-02'), description: '' },
+      { id: 'rel-2026-06', name: '2026.06', released: true, releaseDate: day('2026-06-15'), description: '' },
+    ],
+    tickets: {
+      'rel-2026-11': [
+        'CLAIM-1',
+        'CLAIM-13',
+        'CLAIM-14',
+        'QUOTE-3',
+        'QUOTE-31',
+        'QUOTE-32',
+        'CLAIM-6',
+        'QUOTE-4',
+        'QUOTE-41',
+        'QUOTE-71',
+        'CLAIM-72',
+      ],
+      'rel-2026-12': ['QUOTE-5', 'QUOTE-51', 'QUOTE-52'],
+      'rel-2026-10': ['CLAIM-11', 'CLAIM-12', 'QUOTE-6', 'QUOTE-61'],
+      'rel-2026-06': ['QUOTE-1', 'QUOTE-11'],
+    },
+    dark: ['CLAIM-11', 'CLAIM-12', 'CLAIM-13', 'CLAIM-14', 'QUOTE-3', 'QUOTE-31', 'QUOTE-32', 'CLAIM-6'],
+  };
+
+  const note = (
+    sliceKey: string,
+    marker: string,
+    words: string,
+    value: Record<string, unknown>,
+    by: string,
+  ) => ({
+    sliceKey,
+    marker,
+    text: structuredNoteText(words, value),
+    attribution: `Recorded by Rangefinder on behalf of ${by}.`,
+  });
+  const step = (fields: Pick<FlagStep, 'rung' | 'at' | 'by' | 'note'> & Partial<FlagStep>): FlagStep => ({
+    audience: null,
+    rehearsed: null,
+    rehearsalNote: '',
+    advice: [],
+    reason: null,
+    ...fields,
+  });
+  const run = (
+    example: { id: string; hash: string },
+    environment: string,
+    when: string,
+    fields: Partial<Evidence> = {},
+  ): Evidence => ({
+    exampleId: example.id,
+    exampleHash: example.hash,
+    result: 'passed',
+    kind: 'automated',
+    environment,
+    flag: 'on',
+    at: at(when),
+    commit: '5f3a9c1',
+    tests: 2,
+    ...fields,
+  });
+  const person = (
+    example: { id: string; hash: string },
+    when: string,
+    by: string,
+    words: string,
+    fields: Partial<Evidence> = {},
+  ): Evidence => ({
+    exampleId: example.id,
+    exampleHash: example.hash,
+    result: 'passed',
+    kind: 'person',
+    environment: 'production',
+    flag: 'on',
+    at: at(when),
+    by,
+    note: words,
+    ...fields,
+  });
+
+  const claim = slice('CLAIM-1');
+  const [claim1, claim2] = claim.examples;
+  if (!claim1 || !claim2) throw new Error('the sample claims slice has lost its examples');
+  const claimProof: SliceEvidence = {
+    ...emptyEvidence('CLAIM-1'),
+    entries: [
+      run(claim1, 'test', '2026-11-05T09:10:00.000Z'),
+      run(claim2, 'test', '2026-11-05T09:10:00.000Z'),
+      run(claim1, 'pre-production', '2026-11-07T14:30:00.000Z'),
+      run(claim2, 'pre-production', '2026-11-07T14:30:00.000Z'),
+      person(
+        claim1,
+        '2026-11-11T10:05:00.000Z',
+        'Priya Nair',
+        'Claimed for a kettle with a clear receipt; it reached the claims queue in under a minute.',
+      ),
+      person(
+        claim2,
+        '2026-11-11T10:20:00.000Z',
+        'Priya Nair',
+        'A blurred receipt was refused and I was asked to take it again. Nothing reached the queue.',
+      ),
+    ],
+    system: [
+      {
+        environment: 'pre-production',
+        flag: 'off',
+        result: 'passed',
+        kind: 'automated',
+        at: at('2026-11-07T15:10:00.000Z'),
+        commit: '5f3a9c1',
+        tests: 416,
+        failed: 0,
+        skipped: 3,
+      },
+    ],
+    runs: [
+      {
+        at: at('2026-11-07T14:30:00.000Z'),
+        environment: 'pre-production',
+        flag: 'on',
+        commit: '5f3a9c1',
+        tests: 418,
+        tagged: 4,
+        untagged: 414,
+        failedUntagged: 0,
+        skipped: 2,
+        wholeSuite: true,
+        unknown: [],
+        oldWording: [],
+      },
+    ],
+  };
+
+  const discount = slice('QUOTE-4');
+  const discount1 = discount.examples[0];
+  if (!discount1) throw new Error('the sample discount slice has lost its example');
+  // Proved in production against the wording it had then; the example has been reworded since.
+  const earlier = makeExample(discount1.id, discount1.given, discount1.when, 'the price is reduced');
+  const discountProof: SliceEvidence = {
+    ...emptyEvidence('QUOTE-4'),
+    entries: [
+      run(discount1, 'test', '2026-11-18T08:00:00.000Z', { commit: '9be2d07', tests: 1 }),
+      person(
+        earlier,
+        '2026-11-12T16:40:00.000Z',
+        'Priya Nair',
+        'Code PILOT10 took ten per cent off at checkout.',
+      ),
+    ],
+  };
+
+  // Trust in the evidence, shown: a run that passed and has failed since, and a run and a person
+  // who disagree. Neither is proved, whatever passed before.
+  const saved = slice('QUOTE-5');
+  const saved1 = saved.examples[0];
+  if (!saved1) throw new Error('the sample saved-quote slice has lost its example');
+  const savedProof: SliceEvidence = {
+    ...emptyEvidence('QUOTE-5'),
+    entries: [
+      run(saved1, 'test', '2026-11-19T07:00:00.000Z', { commit: '3d81f20', tests: 1 }),
+      run(saved1, 'pre-production', '2026-11-21T07:00:00.000Z', {
+        commit: 'a4c09e7',
+        tests: 1,
+        result: 'failed',
+        passedAt: at('2026-11-19T07:30:00.000Z'),
+      }),
+      run(saved1, 'production', '2026-11-21T08:00:00.000Z', {
+        commit: 'a4c09e7',
+        tests: 1,
+        result: 'failed',
+      }),
+      person(
+        saved1,
+        '2026-11-21T11:15:00.000Z',
+        'Priya Nair',
+        'Saved a quote and found it again the next morning, on the phone I saved it from.',
+      ),
+    ],
+  };
+
+  const proofNotes = (evidence: SliceEvidence, by: string): MemoryNote[] => {
+    const environments = [...new Set(evidence.entries.map((entry) => entry.environment))];
+    return environments.map((environment) => {
+      const of = <T extends { environment: string }>(list: T[]): T[] =>
+        list.filter((one) => one.environment === environment);
+      return note(
+        evidence.sliceKey,
+        `${PROOF_NOTE_MARKER}:${environment}`,
+        `Proof for ${evidence.sliceKey} in ${environment}.`,
+        {
+          version: 2,
+          sliceKey: evidence.sliceKey,
+          environment,
+          entries: of(evidence.entries),
+          system: of(evidence.system),
+          history: [],
+          runs: of(evidence.runs),
+        },
+        by,
+      );
+    });
+  };
+  const flagNote = (sliceKey: string, steps: FlagStep[]): MemoryNote =>
+    note(
+      sliceKey,
+      FLAG_NOTE_MARKER,
+      `Flag for ${sliceKey}.`,
+      { version: 1, sliceKey, steps, dropped: 0 },
+      'Tom Okafor',
+    );
+
+  seed.notes = [
+    ...proofNotes(claimProof, 'Priya Nair'),
+    ...proofNotes(discountProof, 'Priya Nair'),
+    ...proofNotes(savedProof, 'Priya Nair'),
+    flagNote('CLAIM-1', [
+      step({
+        rung: 'off',
+        at: at('2026-11-03T08:00:00.000Z'),
+        by: 'Tom Okafor',
+        note: 'Deployed dark with release 2026.10.',
+      }),
+      step({
+        rung: 'testers',
+        at: at('2026-11-10T09:00:00.000Z'),
+        by: 'Tom Okafor',
+        note: 'On for the test team in production.',
+      }),
+      step({
+        rung: 'group',
+        audience: 'Pilot: 200 policy holders in the north-west',
+        at: at('2026-11-17T09:30:00.000Z'),
+        by: 'Tom Okafor',
+        note: 'The claims team is watching the queue.',
+        rehearsed: true,
+        rehearsalNote: 'Turned off in pre-production on 14 November; claims already in the queue were kept.',
+      }),
+    ]),
+    flagNote('QUOTE-3', [
+      step({
+        rung: 'off',
+        at: at('2026-11-19T08:00:00.000Z'),
+        by: 'Tom Okafor',
+        note: 'Both apps are in the stores with the breakdown screen switched off.',
+      }),
+    ]),
+    // The photo slice is still being built: its endpoint went out dark, with the flag off.
+    flagNote('CLAIM-3', [
+      step({
+        rung: 'off',
+        at: at('2026-11-20T08:00:00.000Z'),
+        by: 'Tom Okafor',
+        note: 'The attach-a-photo endpoint is deployed and switched off.',
+      }),
+    ]),
+  ];
 }
 
 function writtenSample(): TrackerSeed {

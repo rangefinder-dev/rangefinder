@@ -18,6 +18,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | Setting         | Required | Meaning                                                                                                                                                |
 | :-------------- | :------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `server`        | no       | `host` (default `127.0.0.1`), `port` (default `4400`) and `publicUrl`: the https address people reach it at, used only for links in messages it posts. |
+| `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`; and, optionally, `release`. See below.                                                       |
 | `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`; and `specify`, which may be left out and is then off. See below.                             |
 | `tracker`       | yes      | Where features, slices and tasks live.                                                                                                                 |
 | `identity`      | yes      | How people are signed in.                                                                                                                              |
@@ -32,8 +33,18 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.                                                                              |
 | `admins`        | no       | Who may change settings and secrets from the app, by email address. Default: nobody. See below.                                                        |
 | `store`         | no       | Where what is changed from the app is kept: `path` and `keyEnv`. Default: no store, and nothing can be changed from the app. See below.                |
-| `documents`     | no       | Where pages may be read from by link, for the Specify module: a Confluence site and the spaces allowed. Default: none, and no link is read. See below. |
-| `specify`       | no       | The Specify module's daily limits on gathering from sources. See below.                                                                                |
+| `release`       | no       | Proof and release: the flag level, the environments, the dark label and the release owners. Only read with `modules.release` on. See below.            |
+
+## `modules`
+
+| Module         | What it switches                                                                                                                                                               |
+| :------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `boardSummary` | The Walk the board page and `/api/board`.                                                                                                                                      |
+| `plan`         | The plan on a slice's page and `/api/slices/:key/plan`. The `context` and `plan` commands work regardless.                                                                     |
+| `review`       | The review screen in the web app and `/api/reviews`. Needs `sourceControl`. The `review` command works regardless.                                                             |
+| `release`      | Proof and release ([release.md](release.md)): the Proof section on a slice, a page for each release, and the `evidence` and `release` commands. Optional: left out, it is off. |
+| `documents`    | no                                                                                                                                                                             | Where pages may be read from by link, for the Specify module: a Confluence site and the spaces allowed. Default: none, and no link is read. See below. |
+| `specify`      | no                                                                                                                                                                             | The Specify module's daily limits on gathering from sources. See below.                                                                                |
 
 ## `modules`
 
@@ -235,6 +246,21 @@ store:
 | `store`                            | Left out, there is no store and Rangefinder behaves as it does without one. Cannot be set with `demo: true`.                                                                                                                                                                     |
 | `store.path`                       | An absolute path to the store's file, a small SQLite database. Made on first start, for its owner alone; its directory must already exist.                                                                                                                                       |
 | `store.keyEnv`                     | The **name** of the environment variable holding the master key: 32 bytes in base64, as `rangefinder store new-key` prints. With `store` set, the server refuses to start when the key is missing, the wrong length, or not the store's own; it never echoes it.                 |
+
+## `release`
+
+Proof and release: see [release.md](release.md). Only read when `modules.release` is `true`. Every setting is the file's alone: none can be changed from the app.
+
+| Setting        | Default                              | Meaning                                                                                                                                                                                                                                                                   |
+| :------------- | :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `flagLevel`    | `all-or-nothing`                     | The kind of flag slices are released behind: `all-or-nothing`, `targeted` (on for testers first), `gradual` (testers, then a group or percentage) or `none` (no flag at all: no ladder, and a run reported with `--flag n/a` proves). It decides the rungs of the ladder. |
+| `environments` | `[test, pre-production, production]` | Where evidence is recorded, in the order shown. One to ten names: lower case letters, digits and hyphens.                                                                                                                                                                 |
+| `proveIn`      | by `flagLevel`                       | The environment a slice must be proved in. Left out: `pre-production` for an all-or-nothing flag (when that is one of the environments), otherwise the last environment listed.                                                                                           |
+| `darkLabel`    | `dark`                               | The label on a ticket that says "merged, and inactive". Rangefinder reads it and never adds or removes it.                                                                                                                                                                |
+| `owners`       | `[]`                                 | Who may record the decision to release, by the address they sign in with. Letter case is ignored. Empty, nobody can; with local identity the one local person always can. At most 50.                                                                                     |
+| `flags`        | `{ kind: recorded }`                 | Where the state of a flag comes from. `recorded` is the only kind: a person records each step on the slice. A flag service will be another kind.                                                                                                                          |
+
+An address in `owners` counts only when the identity provider says it is verified, as for `admins` (and `identity.adminsNeedVerifiedEmail: false` relaxes both alike). With `tracker.writes.enabled` off, everything can be read and nothing can be recorded. `rangefinder check` says all of this under "Proof and release".
 
 ## `documents` and `specify`
 

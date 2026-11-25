@@ -62,6 +62,8 @@ import {
   type ServerDraftOptions,
 } from './plan-server-draft.js';
 import { listSlicePullRequests } from './pull-requests.js';
+import type { PackOptions } from './release-pack.js';
+import { registerReleaseRoutes } from './release-routes.js';
 import { buildReleaseView } from './release-view.js';
 import { ReviewInputError } from './review-run.js';
 import {
@@ -120,6 +122,8 @@ export interface AppOptions {
    * pass stand-ins; a real server passes nothing.
    */
   serverDraft?: ServerDraftOptions;
+  /** For a release's page: how long its pack is held between requests. Tests pass their own. */
+  releasePack?: PackOptions;
   /** For moving work from the boards: the clock its bound on how often is held by. Tests pass one. */
   moves?: Pick<MovesOptions, 'now'>;
   /** For the Specify module: the clock its daily counts go by. Tests pass one. */
@@ -693,6 +697,13 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/issues/:key/priorities', async (c) =>
     c.json<PrioritiesResponse>(await moves.priorities(c.get('deps'), c.get('user'), c.req.param('key'))),
   );
+
+  // --- proof and release: see ./release-routes.ts. Not there at all unless modules.release is on ---
+  registerReleaseRoutes(app, config.modules.release === true, {
+    jsonBody,
+    fromAnotherSite,
+    pack: options.releasePack,
+  });
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));
 

@@ -1208,3 +1208,79 @@ describe('checking that a repo can be read', () => {
     expect(await sourceControl.whoAmI()).toBeNull();
   });
 });
+
+describe('for a change log', () => {
+  const MERGE = 'c'.repeat(40);
+
+  test('a merged pull request says which commit the merge made, and an open one says nothing', async () => {
+    const seed = seedWith((pr) => {
+      pr.state = 'merged';
+      pr.mergeCommitSha = MERGE;
+    });
+    const { sourceControl } = make({}, {}, seed);
+    expect((await sourceControl.getPullRequest(REPO, 42))?.mergeCommitSha).toBe(MERGE);
+    const open = make().sourceControl;
+    expect(await open.getPullRequest(REPO, 42)).not.toHaveProperty('mergeCommitSha');
+  });
+
+  test('two refs are compared: the commits between, oldest first, titles cut to one line', async () => {
+    const seed = sampleSourceControl();
+    const repo = seed.repos[0];
+    if (!repo) throw new Error('no repo');
+    repo.comparisons = [
+      {
+        base: 'v1.2.0',
+        head: 'v1.3.0',
+        commits: [
+          { sha: 'a'.repeat(40), title: 'Record a claim\n\nLong body <script>', author: 'Ada' },
+          { sha: 'b'.repeat(40), title: 'x'.repeat(500), author: '' },
+        ],
+      },
+    ];
+    const { sourceControl, github } = make({}, {}, seed);
+    const compared = await sourceControl.compareRefs?.(REPO, 'v1.2.0', 'v1.3.0');
+    expect(compared?.total).toBe(2);
+    expect(compared?.truncated).toBe(false);
+    expect(compared?.commits[0]).toEqual({ sha: 'a'.repeat(40), title: 'Record a claim', author: 'Ada' });
+    expect(compared?.commits[1]?.title.length).toBeLessThanOrEqual(200);
+    expect(github.calls.at(-1)?.path).toBe(`/repos/${REPO}/compare/v1.2.0...v1.3.0?per_page=100&page=1`);
+  });
+
+  test('a long comparison is read a hundred commits at a time, and says how many it does not list', async () => {
+    const seed = sampleSourceControl();
+    const repo = seed.repos[0];
+    if (!repo) throw new Error('no repo');
+    const commit = (i: number) => ({
+      sha: i.toString(16).padStart(40, '0'),
+      title: `Commit ${i}`,
+      author: 'Ada',
+    });
+    repo.comparisons = [
+      { base: 'a', head: 'b', commits: Array.from({ length: 230 }, (_, i) => commit(i)) },
+      { base: 'a', head: 'c', commits: Array.from({ length: 300 }, (_, i) => commit(i)) },
+    ];
+    const { sourceControl, github } = make({ pageSize: 100 }, {}, seed);
+    const all = await sourceControl.compareRefs?.(REPO, 'a', 'b');
+    expect(all?.commits).toHaveLength(230);
+    expect(all).toMatchObject({ total: 230, truncated: false });
+    expect(all?.commits.at(-1)?.title).toBe('Commit 229');
+    const pages = github.calls
+      .filter((call) => call.path.includes('/compare/a...b'))
+      .map((call) => call.path.split('?')[1]);
+    expect(pages).toEqual(['per_page=100&page=1', 'per_page=100&page=2', 'per_page=100&page=3']);
+    // More than are ever listed: the count is whole, and it says they are not all there.
+    const cut = await sourceControl.compareRefs?.(REPO, 'a', 'c');
+    expect(cut?.commits).toHaveLength(250);
+    expect(cut).toMatchObject({ total: 300, truncated: true });
+  });
+
+  test('refs that are not there, or could never be refs, are null, and the second kind asks nothing', async () => {
+    const { sourceControl, github } = make();
+    expect(await sourceControl.compareRefs?.(REPO, 'v0', 'v9')).toBeNull();
+    const before = github.calls.length;
+    expect(await sourceControl.compareRefs?.(REPO, '../x', 'main')).toBeNull();
+    expect(await sourceControl.compareRefs?.(REPO, 'main', 'a..b')).toBeNull();
+    expect(await sourceControl.compareRefs?.('nobody/nothing', 'main', 'main')).toBeNull();
+    expect(github.calls.length).toBe(before);
+  });
+});

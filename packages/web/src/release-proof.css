@@ -1,0 +1,271 @@
+/* Proof, the flag ladder and the release page: the release module's own. */
+
+.dark-mark {
+  display: inline-block;
+  padding: 0 7px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--surface);
+  background: var(--text);
+  border-radius: 3px;
+}
+
+/* On a card the marker follows the title with no space of its own in the text. */
+.release-card-title .dark-mark,
+.release-task-title .dark-mark {
+  margin-left: 6px;
+}
+
+.proof-grid td,
+.proof-grid th {
+  vertical-align: top;
+}
+
+.proof-cell {
+  min-width: 96px;
+}
+
+.proof-state {
+  display: block;
+  font-weight: 600;
+}
+
+/* The word says the state; the rule beside it only repeats it for the eye. */
+.proof-cell {
+  border-left: 3px solid var(--border);
+}
+
+.proof-passed {
+  border-left-color: var(--accent);
+}
+
+.proof-failed,
+.proof-failed-since-passed,
+.proof-disagree {
+  border-left-color: var(--warn);
+}
+
+.proof-note {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.proof-hash {
+  display: block;
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  user-select: all;
+}
+
+.proof-confirm {
+  margin-top: 4px;
+}
+
+.proof-override {
+  font-weight: 400;
+}
+
+.proof-void .proof-state {
+  text-decoration: line-through;
+}
+
+.proof-none .proof-state,
+.proof-not-run .proof-state {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.proof-by {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.proof-by + .proof-by {
+  margin-top: 4px;
+}
+
+.proof-reasons {
+  margin-top: 0;
+}
+
+.proof-form form {
+  display: grid;
+  gap: 6px;
+  max-width: 520px;
+  margin: 6px 0 14px;
+}
+
+.proof-form label,
+.proof-form legend {
+  font-size: 14px;
+}
+
+.proof-form input[type="text"] {
+  min-height: var(--control);
+  padding: 4px 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.proof-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.proof-choice legend {
+  padding: 0;
+}
+
+.proof-choice label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control);
+}
+
+.proof-advice {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 0;
+}
+
+.proof-advice legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.proof-said {
+  margin: 0;
+  min-height: 0;
+}
+
+.proof-said:empty {
+  display: none;
+}
+
+.flag-ladder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.flag-ladder li {
+  padding: 2px 10px;
+  font-size: 13px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.flag-ladder li[aria-current="step"] {
+  font-weight: 600;
+  color: var(--surface);
+  background: var(--text);
+  border-color: var(--text);
+}
+
+/* The release page */
+
+.release-groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 12px 0 20px;
+}
+
+.release-group-box {
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.release-group-box h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.release-group-attention {
+  border-top: 3px solid var(--text);
+}
+
+.release-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.release-items li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.release-items li:first-child {
+  border-top: 0;
+}
+
+.release-item-reason {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.release-document {
+  max-height: 60vh;
+  margin: 8px 0;
+  padding: 10px 12px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.release-document pre {
+  margin: 0;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.release-document-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.release-decision form {
+  display: grid;
+  gap: 6px;
+  max-width: 560px;
+}
+
+.release-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+@media (max-width: 760px) {
+  .release-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

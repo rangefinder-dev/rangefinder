@@ -2,6 +2,7 @@ import {
   type ChangedFile,
   type ChangedFileList,
   type Comment,
+  type CommitComparison,
   commentableLines,
   type Diff,
   type DirectoryEntry,
@@ -13,6 +14,8 @@ import {
   isSafePath,
   isSameInlineComment,
   isTicketKey,
+  MAX_COMMIT_TITLE,
+  MAX_COMPARED_COMMITS,
   MAX_REVIEW_COMMENTS,
   type PullRequest,
   type PullRequestMatch,
@@ -72,11 +75,37 @@ const GhPull = z.object({
   draft: z.boolean().nullish(),
   merged: z.boolean().nullish(),
   merged_at: z.string().nullish(),
+  merge_commit_sha: z.string().nullish(),
   html_url: z.string().nullish(),
   updated_at: z.string().nullish(),
   base: z.object({ ref: z.string().min(1) }),
   head: z.object({ ref: z.string().min(1), sha: z.string().regex(/^[0-9a-f]{40,64}$/) }),
 });
+/** A page of a comparison's commits: the most GitHub gives. */
+const COMPARE_PAGE_SIZE = 100;
+const COMPARE_PAGES = Math.ceil(MAX_COMPARED_COMMITS / COMPARE_PAGE_SIZE);
+const GhCompare = z.object({
+  total_commits: z.number().int().min(0).nullish(),
+  commits: z
+    .array(
+      z.object({
+        sha: z.string().regex(/^[0-9a-f]{40,64}$/),
+        commit: z
+          .object({
+            message: z.string().nullish(),
+            author: z.object({ name: z.string().nullish() }).nullish(),
+          })
+          .nullish(),
+      }),
+    )
+    .max(1000),
+});
+/** The first line of a text, without control characters, cut between characters. */
+const oneLine = (text: string, max: number): string =>
+  Array.from((text.split(/\r?\n/)[0] ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim())
+    .slice(0, max)
+    .join('')
+    .slice(0, max);
 const GhFile = z.object({
   filename: z.string().min(1),
   status: z.string(),
@@ -427,6 +456,44 @@ export class GitHubSourceControl implements SourceControl {
     return { reviewId: String(parse(GhCreated, created.value).id), posted: comments.length, skipped };
   }
 
+  /**
+   * GET /repos/{repo}/compare/{base}...{head}: the commits in head that are not in base. GitHub
+   * lists at most 250 and says how many there are in all. The shape is from memory of GitHub's
+   * REST API and unverified against a live site.
+   */
+  async compareRefs(repo: string, base: string, head: string): Promise<CommitComparison | null> {
+    const allowed = this.#repo(repo);
+    if (!allowed || !isRef(base) || !isRef(head)) return null;
+    // A ref may hold a slash, which stays one; nothing else in a ref needs encoding (see isRef), and
+    // "..", which would end the comparison early, is refused by it.
+    const path = `/repos/${allowed}/compare/${base.split('/').map(encodeURIComponent).join('/')}...${head.split('/').map(encodeURIComponent).join('/')}`;
+    const commits: CommitComparison['commits'] = [];
+    let total = 0;
+    // GitHub gives at most a hundred commits to a page. The page is counted here, never taken
+    // from an address in the answer. Three pages reach the most that is ever listed.
+    for (let page = 1; commits.length < MAX_COMPARED_COMMITS && page <= COMPARE_PAGES; page += 1) {
+      const reply = await this.#json('GET', `${path}?per_page=${COMPARE_PAGE_SIZE}&page=${page}`);
+      if (!reply) {
+        if (page === 1) return null;
+        throw unavailable('GitHub lost the comparison part way through');
+      }
+      const answer = parse(GhCompare, reply.value);
+      total = Math.max(total, answer.total_commits ?? 0);
+      for (const commit of answer.commits) {
+        if (commits.length === MAX_COMPARED_COMMITS) break;
+        commits.push({
+          sha: commit.sha,
+          title: oneLine(commit.commit?.message ?? '', MAX_COMMIT_TITLE),
+          author: oneLine(commit.commit?.author?.name ?? '', 100),
+        });
+      }
+      if (answer.commits.length < COMPARE_PAGE_SIZE || commits.length >= total) break;
+    }
+    total = Math.max(total, commits.length);
+    // When there are more than were listed, that is said: the count is whole, the list is not.
+    return { commits, total, truncated: total > commits.length };
+  }
+
   /** The repo in its configured spelling, or null when it is malformed or not on the allow-list. */
   #repo(repo: string): string | null {
     return isRepo(repo) ? (this.#repos.get(repo.toLowerCase()) ?? null) : null;
@@ -614,6 +681,10 @@ function toPullRequest(repo: string, raw: z.infer<typeof GhPull>): PullRequest {
     // Shown to people as a link, so only a web address is passed on.
     url: raw.html_url?.startsWith('https://') ? raw.html_url : '',
     updatedAt: time(raw.updated_at),
+    // Before a merge GitHub puts a test merge here: only the commit of a merge that happened is passed on.
+    ...(merged && /^[0-9a-f]{40,64}$/.test(raw.merge_commit_sha ?? '')
+      ? { mergeCommitSha: raw.merge_commit_sha as string }
+      : {}),
   };
 }
 

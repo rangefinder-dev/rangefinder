@@ -8,34 +8,37 @@
   "exclude": ["src/**/*.test.ts"],
   "references": [
     {
-      "path": "../core"
-    },
-    {
-      "path": "../ports"
-    },
-    {
-      "path": "../compose"
+      "path": "../adapter-agent-api"
     },
     {
       "path": "../board-summary"
     },
     {
-      "path": "../review"
+      "path": "../checkouts"
+    },
+    {
+      "path": "../compose"
+    },
+    {
+      "path": "../core"
     },
     {
       "path": "../plan"
     },
     {
-      "path": "../store"
+      "path": "../ports"
     },
     {
-      "path": "../checkouts"
+      "path": "../release"
     },
     {
-      "path": "../adapter-agent-api"
+      "path": "../review"
     },
     {
       "path": "../specify"
+    },
+    {
+      "path": "../store"
     }
   ]
 }

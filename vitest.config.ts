@@ -20,6 +20,8 @@ export const alias = {
   '@rangefinder-dev/adapter-identity-proxy': pkg('adapter-identity-proxy'),
   '@rangefinder-dev/adapter-confluence': pkg('adapter-confluence'),
   '@rangefinder-dev/plan': pkg('plan'),
+  '@rangefinder-dev/release': pkg('release'),
+  '@rangefinder-dev/adapter-flags-recorded': pkg('adapter-flags-recorded'),
   '@rangefinder-dev/specify': pkg('specify'),
   '@rangefinder-dev/board-summary': pkg('board-summary'),
   '@rangefinder-dev/adapter-notifier-webhook': pkg('adapter-notifier-webhook'),

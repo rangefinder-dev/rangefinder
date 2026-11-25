@@ -8,6 +8,7 @@ import { newView, refreshEverything, useCacheStatus } from './cache';
 import { ModulesContext } from './modules';
 import { MovesEnabledContext } from './moves';
 import { ReleasePage } from './ReleasePage';
+import { ReleasesPage } from './ReleasesPage';
 import { ReviewPage } from './ReviewPage';
 import { SettingsPage } from './SettingsPage';
 import { SlicePage } from './SlicePage';
@@ -172,6 +173,9 @@ export function App() {
               {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
               <Route path="/features" element={<Navigate to="/upstream" replace />} />
               <Route path="/release" element={<ReleasePage />} />
+              {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
+              <Route path="/releases" element={<ReleasesPage />} />
+              <Route path="/releases/:id" element={<ReleasesPage />} />
               <Route path="/walk" element={<BoardPage />} />
               <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
               <Route path="/settings" element={<SettingsPage />} />

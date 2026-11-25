@@ -1,0 +1,457 @@
+import {
+  RELEASE_GROUP_WORDS,
+  RELEASE_GROUPS,
+  type ReleaseDefectLine,
+  type ReleaseGroup,
+  type ReleaseItem,
+  type ReleasePackResponse,
+} from '@rangefinder-dev/core/model';
+import { type FormEvent, useCallback, useId, useState } from 'react';
+import { Link, useParams } from 'react-router';
+import { ApiError } from './api';
+import { Loading, useLoad, usePageTitle } from './load';
+import { useModules } from './modules';
+import { ReleaseList } from './ReleaseMarks';
+import { explainRelease, releaseApi } from './release-api';
+import { DarkMark } from './SliceProof';
+import { stageLabel } from './stage-label';
+import { TrackerLink } from './TrackerLink';
+import './release-proof.css';
+
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+function Item({ item }: { item: ReleaseItem }) {
+  // A task has no page of its own: it opens its slice's.
+  const page = item.kind === 'slice' ? item.key : item.sliceKey;
+  return (
+    <li>
+      <span className="key">
+        {page ? <Link to={`/slices/${encodeURIComponent(page)}`}>{item.key}</Link> : item.key}
+      </span>{' '}
+      <span>{item.title}</span> {item.dark && <DarkMark />}{' '}
+      <span className="muted">
+        {item.kind === 'task' ? 'task' : 'slice'}
+        {item.stage ? `, ${stageLabel(item.stage).toLowerCase()}` : ''}
+      </span>
+      {/* The reason says where it stands, and for anything not merged or not known, that too. */}
+      <p className="release-item-reason">{item.reason}</p>
+      {item.darkTasks.length > 0 && (
+        <p className="release-item-reason">Dark tasks in this release: {item.darkTasks.join(', ')}.</p>
+      )}
+      {item.mismatch && <p className="release-item-reason">{item.mismatch}</p>}
+      {item.url !== null && (
+        <p className="release-item-reason">
+          <TrackerLink url={item.url} name={`Open ${item.key}`}>
+            open in tracker
+          </TrackerLink>
+        </p>
+      )}
+    </li>
+  );
+}
+
+function Group({ group, items }: { group: ReleaseGroup; items: ReleaseItem[] }) {
+  const headingId = useId();
+  return (
+    <section className={`release-group-box release-group-${group}`} aria-labelledby={headingId}>
+      <h2 id={headingId}>
+        {RELEASE_GROUP_WORDS[group]} ({items.length})
+      </h2>
+      {items.length === 0 ? (
+        <p className="muted">None</p>
+      ) : (
+        <ul className="release-items">
+          {items.map((item) => (
+            <Item key={item.key} item={item} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Defects({
+  title,
+  defects,
+  more = 0,
+}: {
+  title: string;
+  defects: ReleaseDefectLine[];
+  more?: number;
+}) {
+  if (defects.length === 0 && more === 0) return null;
+  return (
+    <>
+      <h3>
+        {title} ({defects.length + more})
+      </h3>
+      <ul className="plain-list">
+        {defects.map((defect) => (
+          <li key={defect.key}>
+            <span className="key">
+              <TrackerLink url={defect.url} name={defect.key}>
+                {defect.key}
+              </TrackerLink>
+            </span>{' '}
+            {defect.title}
+            {defect.priority && <span className="muted"> ({defect.priority})</span>}
+          </li>
+        ))}
+        {more > 0 && <li className="muted">and {more} more</li>}
+      </ul>
+    </>
+  );
+}
+
+const DOCUMENTS = [
+  [
+    'changeLog',
+    'Technical change log',
+    'change-log',
+    'Every change in the build, from source control. For audit and engineers.',
+  ],
+  [
+    'releaseNotes',
+    'Release notes',
+    'release-notes',
+    'What users can now do, from the proved tickets. For business, support and customers.',
+  ],
+  [
+    'testSummary',
+    'Test summary',
+    'test-summary',
+    'What was verified and what is known. For whoever approves.',
+  ],
+] as const;
+
+/** A name that is safe as a file name: letters, digits, dots and hyphens. */
+const fileStem = (name: string): string =>
+  name
+    .replace(/[^A-Za-z0-9.-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'release';
+
+function Document({
+  title,
+  about,
+  text,
+  file,
+}: {
+  title: string;
+  about: string;
+  text: string;
+  file: string;
+}) {
+  const [said, setSaid] = useState('');
+  const lower = title.toLowerCase();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setSaid('Copied.');
+    } catch {
+      setSaid('It could not be copied: select the text and copy it by hand.');
+    }
+  };
+  // A Blob handed to the browser: a data: address is refused by some browsers and cut short by others.
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = file;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  return (
+    <details className="group">
+      <summary>{title}</summary>
+      <div>
+        <p className="muted">{about}</p>
+        <div className="release-document-actions">
+          <button
+            type="button"
+            className="button"
+            aria-label={`Copy the ${lower}`}
+            onClick={() => void copy()}
+          >
+            Copy
+          </button>
+          <button type="button" className="button" aria-label={`Download the ${lower}`} onClick={download}>
+            Download
+          </button>
+          <span role="status">{said}</span>
+        </div>
+        {/* Shown as the text it is: Markdown to copy, never drawn as markup. */}
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable to be scrolled by keyboard */}
+        <section className="release-document" aria-label={title} tabIndex={0}>
+          <pre>{text}</pre>
+        </section>
+      </div>
+    </details>
+  );
+}
+
+function Decision({
+  pack,
+  onDecided,
+}: {
+  pack: ReleasePackResponse;
+  onDecided(next: ReleasePackResponse): void;
+}) {
+  const id = useId();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { decisions } = pack;
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const form = new FormData(event.currentTarget);
+    const chosen = form.get('decision');
+    const reason = String(form.get('reason') ?? '').trim();
+    if (chosen !== 'release' && chosen !== 'do-not-release')
+      return setError('Choose: release, or do not release.');
+    if (reason === '') return setError('Give your reason.');
+    setBusy(true);
+    setError(null);
+    try {
+      // Bound to the pack on this page: if the release has changed since, the server refuses.
+      onDecided(await releaseApi.decide(pack.version.id, { decision: chosen, reason, packHash: pack.hash }));
+    } catch (caught) {
+      setError(explainRelease(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="release-decision">
+      <h2>Decision</h2>
+      {decisions.length === 0 ? (
+        <p>No decision is recorded for this release.</p>
+      ) : (
+        <>
+          <ul className="plain-list" aria-label="Decisions recorded">
+            {decisions.map((decision) => (
+              <li key={`${decision.email}:${decision.at}:${decision.packHash}`}>
+                {decision.decision === 'release' ? 'Release' : 'Do not release'}, by {decision.by} on{' '}
+                {decision.at.slice(0, 10)}. <span className="muted">{decision.reason}</span>{' '}
+                {decision.current
+                  ? 'Recorded on every slice of the release, on this pack.'
+                  : `${
+                      decision.slices < decision.of
+                        ? `Recorded on ${decision.slices} of ${decision.of} slices`
+                        : `Recorded on all ${decision.of} slices`
+                    }${
+                      decision.samePack
+                        ? ', on this pack'
+                        : `, and made on an older pack (${decision.packHash.slice(0, 12)}): a ticket has joined or left the release since, or what the documents say has changed`
+                    }.`}
+              </li>
+            ))}
+          </ul>
+          {/* Only the newest decision can stand, and only whole: anything less is said to be less. */}
+          {decisions[0]?.current !== true && (
+            <p className="notice notice-warning">
+              No decision covers the release as it is now: the newest is on some of its slices only, or was
+              made on an older pack.
+            </p>
+          )}
+        </>
+      )}
+      {pack.canDecide ? (
+        <form onSubmit={submit}>
+          <fieldset className="proof-choice">
+            <legend>Your decision, as the release owner</legend>
+            <label>
+              <input type="radio" name="decision" value="release" /> Release
+            </label>
+            <label>
+              <input type="radio" name="decision" value="do-not-release" /> Do not release
+            </label>
+          </fieldset>
+          <label htmlFor={`${id}-reason`}>Your reason</label>
+          <textarea id={`${id}-reason`} name="reason" rows={2} maxLength={1000} />
+          <p className="muted">
+            Recorded in your name against pack {pack.hash.slice(0, 12)}, on each slice of the release and in
+            its gate log. It releases nothing: no version is marked released, no flag is switched and no
+            ticket is moved.
+          </p>
+          <button type="submit" className="button" aria-disabled={busy}>
+            Record my decision
+          </button>
+          {error && (
+            <p className="field-error" role="alert">
+              {error}
+            </p>
+          )}
+        </form>
+      ) : (
+        pack.whyNot && <p className="muted">{pack.whyNot}</p>
+      )}
+    </section>
+  );
+}
+
+function Pack({
+  pack,
+  onDecided,
+}: {
+  pack: ReleasePackResponse;
+  onDecided(next: ReleasePackResponse): void;
+}) {
+  const { version, defects } = pack;
+  const stem = fileStem(version.name);
+  const count = (group: ReleaseGroup) => pack.items.filter((item) => item.group === group).length;
+  return (
+    <>
+      <h1>Release {version.name}</h1>
+      <p className="muted">
+        {version.released ? 'Released' : 'Not yet released'}
+        {version.releaseDate ? `, ${version.releaseDate}` : ''}. A slice counts as proved in {pack.proveIn}.
+        The flag is {pack.flagLevel}, and "{pack.darkLabel}" is the dark label.
+      </p>
+      <p>
+        {plural(count('proved'), 'ticket')} proved and ready, {count('dark')} dark and safe to ship,{' '}
+        {count('attention')} {count('attention') === 1 ? 'needs' : 'need'} attention.
+      </p>
+      <div className="release-groups">
+        {RELEASE_GROUPS.map((group) => (
+          <Group key={group} group={group} items={pack.items.filter((item) => item.group === group)} />
+        ))}
+      </div>
+      {pack.notes.length > 0 && (
+        <ul className="notice notice-warning">
+          {pack.notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+      {pack.changedAfterProof.length > 0 && (
+        <>
+          <h2>Examples changed after they were proved</h2>
+          <ul className="plain-list">
+            {pack.changedAfterProof.map((slice) => (
+              <li key={slice.key}>
+                <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link> {slice.title}:{' '}
+                {slice.examples.join(', ')}.{' '}
+                <span className="muted">The evidence for the old wording is void.</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {defects.known ? (
+        (defects.fixed.length > 0 ||
+          defects.open.length > 0 ||
+          defects.deferred.length > 0 ||
+          defects.deferredNotListed > 0) && (
+          <>
+            <h2>Defects</h2>
+            <Defects title="Fixed in this release" defects={defects.fixed} />
+            <Defects title="In this release, still open" defects={defects.open} />
+            <Defects title="Known and deferred" defects={defects.deferred} more={defects.deferredNotListed} />
+          </>
+        )
+      ) : (
+        <p className="muted">Defects: n/a. The tracker is not set up to read defects.</p>
+      )}
+      <h2>Documents</h2>
+      <p className="muted">
+        Made from the tracker and source control each time this page is read. None is written by hand.
+      </p>
+      {DOCUMENTS.map(([field, title, name, about]) => (
+        <Document
+          key={field}
+          title={title}
+          about={about}
+          text={pack.documents[field]}
+          file={`${stem}-${name}.md`}
+        />
+      ))}
+      <Decision pack={pack} onDecided={onDecided} />
+    </>
+  );
+}
+
+function OneRelease({ id }: { id: string }) {
+  const load = useCallback(() => releaseApi.getRelease(id), [id]);
+  const { state, retry } = useLoad(load);
+  /** What recording a decision answered with: newer than what was loaded. */
+  const [decided, setDecided] = useState<{ id: string; pack: ReleasePackResponse } | null>(null);
+  const pack = decided?.id === id ? decided.pack : state.status === 'loaded' ? state.data : null;
+  usePageTitle(pack ? `Release ${pack.version.name}` : 'Release');
+  if (pack) return <Pack pack={pack} onDecided={(next) => setDecided({ id, pack: next })} />;
+  return (
+    <>
+      <h1>Release</h1>
+      {state.status === 'loading' && <Loading>Reading the release</Loading>}
+      {state.status === 'failed' && (
+        <div className="notice notice-error" role="alert">
+          <p>{state.error instanceof ApiError ? explainRelease(state.error) : 'Something went wrong'}</p>
+          {state.error.code !== 'release_not_found' && (
+            <button type="button" className="button" onClick={retry}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function AllReleases() {
+  const load = useCallback(() => releaseApi.listReleases(), []);
+  const { state, retry } = useLoad(load);
+  usePageTitle('Releases');
+  return (
+    <>
+      <h1>Releases</h1>
+      {state.status === 'loading' && <Loading>Reading the releases</Loading>}
+      {state.status === 'failed' && (
+        <div className="notice notice-error" role="alert">
+          <p>{explainRelease(state.error)}</p>
+          <button type="button" className="button" onClick={retry}>
+            Retry
+          </button>
+        </div>
+      )}
+      {state.status === 'loaded' && (
+        <>
+          {state.data.versions.length === 0 ? (
+            <p className="muted">
+              The tracker names no release that is not yet released or was released lately.
+            </p>
+          ) : (
+            <ReleaseList versions={state.data.versions} />
+          )}
+          {state.data.notes.map((note) => (
+            <p key={note} className="muted">
+              {note}
+            </p>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
+/** One release as the tracker names it, or the list to choose from. Only with the release module on. */
+export function ReleasesPage() {
+  const { id } = useParams();
+  const modules = useModules();
+  return (
+    <section>
+      <p className="back">
+        <Link to="/release">The Release board</Link>
+      </p>
+      {modules === null ? null : modules.release !== true ? (
+        <>
+          <h1>Releases</h1>
+          <p className="muted">Proof and release are switched off for this deployment (modules.release).</p>
+        </>
+      ) : id === undefined ? (
+        <AllReleases />
+      ) : (
+        <OneRelease id={id} />
+      )}
+    </section>
+  );
+}
