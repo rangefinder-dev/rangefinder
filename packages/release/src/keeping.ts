@@ -3,6 +3,7 @@ import {
   type EvidenceRun,
   MAX_DECISIONS_KEPT,
   mergeEvidence,
+  PROOF_NOTE_MARKER,
   type ReleaseDecision,
   ReleaseDecisionsNoteSchema,
   type SliceEvidence,
@@ -22,7 +23,7 @@ import {
  * Proof and release decisions are kept in the tracker, as notes on the slice, one of each, replaced
  * in place: the same way the plan is. Rangefinder keeps none of it anywhere else.
  */
-export const PROOF_MARKER = 'proof';
+export const PROOF_MARKER = PROOF_NOTE_MARKER;
 export const RELEASE_DECISION_MARKER = 'release-decision';
 
 type Reader = Pick<Tracker, 'getNote'>;

@@ -24,7 +24,8 @@ export interface MemoryStore {
 const stores = new WeakMap<object, MemoryStore>();
 
 export function shareStore(tracker: object, seed: TrackerSeed): MemoryStore {
-  const store: MemoryStore = { seed, notes: [], refs: new Map() };
+  // A seed may come with notes already on its tickets: they are the store's from then on.
+  const store: MemoryStore = { seed, notes: structuredClone(seed.notes ?? []), refs: new Map() };
   stores.set(tracker, store);
   return store;
 }

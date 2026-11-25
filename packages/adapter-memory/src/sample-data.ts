@@ -1,4 +1,28 @@
-import { type Defect, type Feature, makeExample, type Slice, type Task } from '@rangefinder-dev/core';
+import {
+  type Defect,
+  emptyEvidence,
+  type Evidence,
+  type Feature,
+  FLAG_NOTE_MARKER,
+  type FlagStep,
+  makeExample,
+  PROOF_NOTE_MARKER,
+  type ReleaseVersion,
+  type Slice,
+  type SliceEvidence,
+  type Task,
+} from '@rangefinder-dev/core';
+import { structuredNoteText } from '@rangefinder-dev/ports';
+import type { MemoryNote } from './memory-store.js';
+
+/** The releases a seeded tracker knows, which tickets carry each, and which carry the dark label. */
+export interface ReleaseSeed {
+  versions: ReleaseVersion[];
+  /** The keys of the tickets carrying each release, by the release's id. */
+  tickets: Record<string, string[]>;
+  /** The tickets that carry the dark label: merged, and inactive. */
+  dark: string[];
+}
 
 export interface TrackerSeed {
   features: Feature[];
@@ -6,6 +30,10 @@ export interface TrackerSeed {
   tasks: Task[];
   /** Absent, the tracker has no defects. */
   defects?: Defect[];
+  /** Absent, the tracker has no releases. */
+  releases?: ReleaseSeed;
+  /** Notes already on tickets when the tracker starts, as Rangefinder's writer would have left them. */
+  notes?: MemoryNote[];
 }
 
 /**
@@ -25,10 +53,15 @@ export const SAMPLE_TODAY = Date.parse('2026-11-23T00:00:00.000Z');
  * Each slice carries a rank, written the way Jira writes its own, and the ranks do not follow the
  * keys: the order of commitment on the Upstream board is then plainly not the order of the keys.
  */
-export function sampleData(today?: Date, options: { groupedSlice?: boolean } = {}): TrackerSeed {
+export function sampleData(
+  today?: Date,
+  options: { groupedSlice?: boolean; release?: boolean } = {},
+): TrackerSeed {
   const seed = writtenSample();
   if (options.groupedSlice === true) addGroupedSlice(seed);
   const moved = today === undefined ? Number.NaN : today.getTime() - SAMPLE_TODAY;
+  // After the times are known: what is recorded in a note carries its own times.
+  if (options.release === true) addReleaseSample(seed, Number.isNaN(moved) ? 0 : moved);
   if (Number.isNaN(moved) || moved === 0) return seed;
   for (const dated of [...seed.slices, ...(seed.defects ?? [])]) {
     if (dated.updatedAt !== null) {
@@ -75,6 +108,227 @@ function addGroupedSlice(seed: TrackerSeed): void {
     // Ahead of the others: a move of the slice forward to a stage it has passed leaves it as it is.
     { ...story, key: 'CLAIM-32', title: `[Web] ${title}`, stage: 'in-review', repo: 'insurer/web-app' },
   );
+}
+
+/**
+ * The book's example of proof and release, added only when asked for (the release module's demo),
+ * so the sample is otherwise exactly what it was.
+ *
+ * The first claims slice was built as four tasks that went to production dark on different
+ * schedules: the data change and the endpoint with release 2026.10, the two apps with 2026.11.
+ * Its flag was then switched on in steps: for testers, then for a pilot group. Release 2026.11
+ * holds the three groups whoever assembles a release looks for: the claims slice, proved and
+ * ready; work that is dark and safe to ship; and one slice that is neither, because its example
+ * was reworded after it was proved.
+ */
+function addReleaseSample(seed: TrackerSeed, moved: number): void {
+  const at = (iso: string): string => new Date(Date.parse(iso) + moved).toISOString();
+  const day = (iso: string): string => at(`${iso}T12:00:00.000Z`).slice(0, 10);
+  const slice = (key: string): Slice => {
+    const found = seed.slices.find((one) => one.key === key);
+    if (!found) throw new Error(`the sample has no slice ${key}`);
+    return found;
+  };
+
+  // The claims slice is further along here: built, deployed dark, and being switched on.
+  slice('CLAIM-1').stage = 'in-release-testing';
+  for (const task of seed.tasks.filter((one) => one.sliceKey === 'CLAIM-1')) {
+    task.stage = task.key === 'CLAIM-11' || task.key === 'CLAIM-12' ? 'released' : 'ready-for-release';
+    task.blockers = [];
+  }
+
+  seed.releases = {
+    versions: [
+      {
+        id: 'rel-2026-11',
+        name: '2026.11',
+        released: false,
+        releaseDate: day('2026-11-28'),
+        description: 'The pilot release.\ncompare: insurer/claims-service v2026.10...v2026.11',
+      },
+      { id: 'rel-2026-12', name: '2026.12', released: false, releaseDate: null, description: '' },
+      { id: 'rel-2026-10', name: '2026.10', released: true, releaseDate: day('2026-11-02'), description: '' },
+      { id: 'rel-2026-06', name: '2026.06', released: true, releaseDate: day('2026-06-15'), description: '' },
+    ],
+    tickets: {
+      'rel-2026-11': [
+        'CLAIM-1',
+        'CLAIM-13',
+        'CLAIM-14',
+        'QUOTE-3',
+        'QUOTE-31',
+        'QUOTE-32',
+        'CLAIM-6',
+        'QUOTE-4',
+        'QUOTE-41',
+        'QUOTE-71',
+        'CLAIM-72',
+      ],
+      'rel-2026-12': ['QUOTE-5', 'QUOTE-51', 'QUOTE-52'],
+      'rel-2026-10': ['CLAIM-11', 'CLAIM-12', 'QUOTE-6', 'QUOTE-61'],
+      'rel-2026-06': ['QUOTE-1', 'QUOTE-11'],
+    },
+    dark: ['CLAIM-11', 'CLAIM-12', 'CLAIM-13', 'CLAIM-14', 'QUOTE-3', 'QUOTE-31', 'QUOTE-32', 'CLAIM-6'],
+  };
+
+  const note = (sliceKey: string, marker: string, words: string, value: Record<string, unknown>, by: string) => ({
+    sliceKey,
+    marker,
+    text: structuredNoteText(words, value),
+    attribution: `Recorded by Rangefinder on behalf of ${by}.`,
+  });
+  const step = (fields: Pick<FlagStep, 'rung' | 'at' | 'by' | 'note'> & Partial<FlagStep>): FlagStep => ({
+    audience: null,
+    rehearsed: null,
+    rehearsalNote: '',
+    advice: [],
+    reason: null,
+    ...fields,
+  });
+  const run = (
+    example: { id: string; hash: string },
+    environment: string,
+    when: string,
+    fields: Partial<Evidence> = {},
+  ): Evidence => ({
+    exampleId: example.id,
+    exampleHash: example.hash,
+    result: 'passed',
+    kind: 'automated',
+    environment,
+    flag: 'on',
+    at: at(when),
+    commit: '5f3a9c1',
+    tests: 2,
+    ...fields,
+  });
+  const person = (
+    example: { id: string; hash: string },
+    when: string,
+    by: string,
+    words: string,
+    fields: Partial<Evidence> = {},
+  ): Evidence => ({
+    exampleId: example.id,
+    exampleHash: example.hash,
+    result: 'passed',
+    kind: 'person',
+    environment: 'production',
+    flag: 'on',
+    at: at(when),
+    by,
+    note: words,
+    ...fields,
+  });
+
+  const claim = slice('CLAIM-1');
+  const [claim1, claim2] = claim.examples;
+  if (!claim1 || !claim2) throw new Error('the sample claims slice has lost its examples');
+  const claimProof: SliceEvidence = {
+    ...emptyEvidence('CLAIM-1'),
+    entries: [
+      run(claim1, 'test', '2026-11-05T09:10:00.000Z'),
+      run(claim2, 'test', '2026-11-05T09:10:00.000Z'),
+      run(claim1, 'pre-production', '2026-11-07T14:30:00.000Z'),
+      run(claim2, 'pre-production', '2026-11-07T14:30:00.000Z'),
+      person(claim1, '2026-11-11T10:05:00.000Z', 'Priya Nair', 'Claimed for a kettle with a clear receipt; it reached the claims queue in under a minute.'),
+      person(claim2, '2026-11-11T10:20:00.000Z', 'Priya Nair', 'A blurred receipt was refused and I was asked to take it again. Nothing reached the queue.'),
+    ],
+    system: [
+      {
+        environment: 'pre-production',
+        flag: 'off',
+        result: 'passed',
+        kind: 'automated',
+        at: at('2026-11-07T15:10:00.000Z'),
+        commit: '5f3a9c1',
+        tests: 412,
+        failed: 0,
+      },
+    ],
+    runs: [
+      {
+        at: at('2026-11-07T14:30:00.000Z'),
+        environment: 'pre-production',
+        flag: 'on',
+        commit: '5f3a9c1',
+        tests: 418,
+        tagged: 4,
+        untagged: 414,
+        failedUntagged: 0,
+        unknown: [],
+      },
+    ],
+  };
+
+  const discount = slice('QUOTE-4');
+  const discount1 = discount.examples[0];
+  if (!discount1) throw new Error('the sample discount slice has lost its example');
+  // Proved in production against the wording it had then; the example has been reworded since.
+  const earlier = makeExample(discount1.id, discount1.given, discount1.when, 'the price is reduced');
+  const discountProof: SliceEvidence = {
+    ...emptyEvidence('QUOTE-4'),
+    entries: [
+      run(discount1, 'test', '2026-11-18T08:00:00.000Z', { commit: '9be2d07', tests: 1 }),
+      person(earlier, '2026-11-12T16:40:00.000Z', 'Priya Nair', 'Code PILOT10 took ten per cent off at checkout.'),
+    ],
+  };
+
+  seed.notes = [
+    note('CLAIM-1', PROOF_NOTE_MARKER, 'Proof for CLAIM-1.', claimProof, 'Priya Nair'),
+    note('QUOTE-4', PROOF_NOTE_MARKER, 'Proof for QUOTE-4.', discountProof, 'Priya Nair'),
+    note(
+      'CLAIM-1',
+      FLAG_NOTE_MARKER,
+      'Flag for CLAIM-1.',
+      {
+        version: 1,
+        sliceKey: 'CLAIM-1',
+        steps: [
+          step({
+            rung: 'off',
+            at: at('2026-11-03T08:00:00.000Z'),
+            by: 'Tom Okafor',
+            note: 'Deployed dark with release 2026.10.',
+          }),
+          step({
+            rung: 'testers',
+            at: at('2026-11-10T09:00:00.000Z'),
+            by: 'Tom Okafor',
+            note: 'On for the test team in production.',
+          }),
+          step({
+            rung: 'group',
+            audience: 'Pilot: 200 policy holders in the north-west',
+            at: at('2026-11-17T09:30:00.000Z'),
+            by: 'Tom Okafor',
+            note: 'The claims team is watching the queue.',
+            rehearsed: true,
+            rehearsalNote: 'Turned off in pre-production on 14 November; claims already in the queue were kept.',
+          }),
+        ],
+      },
+      'Tom Okafor',
+    ),
+    note(
+      'QUOTE-3',
+      FLAG_NOTE_MARKER,
+      'Flag for QUOTE-3.',
+      {
+        version: 1,
+        sliceKey: 'QUOTE-3',
+        steps: [
+          step({
+            rung: 'off',
+            at: at('2026-11-19T08:00:00.000Z'),
+            by: 'Tom Okafor',
+            note: 'Both apps are in the stores with the breakdown screen switched off.',
+          }),
+        ],
+      },
+      'Tom Okafor',
+    ),
+  ];
 }
 
 function writtenSample(): TrackerSeed {

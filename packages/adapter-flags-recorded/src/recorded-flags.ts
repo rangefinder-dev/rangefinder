@@ -1,4 +1,4 @@
-import { type FlagRecord, FlagRecordSchema, type FlagStep, MAX_FLAG_STEPS, RUNG_WORDS, type User } from '@rangefinder-dev/core';
+import { FLAG_NOTE_MARKER, type FlagRecord, FlagRecordSchema, type FlagStep, MAX_FLAG_STEPS, RUNG_WORDS, type User } from '@rangefinder-dev/core';
 import {
   FlagRecordFullError,
   type FlagReading,
@@ -12,7 +12,7 @@ import {
 } from '@rangefinder-dev/ports';
 
 /** The one note on a slice that holds the record of its flag. */
-export const FLAG_MARKER = 'flag';
+export const FLAG_MARKER = FLAG_NOTE_MARKER;
 const SOURCE = 'recorded';
 
 /**

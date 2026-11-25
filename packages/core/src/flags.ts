@@ -32,6 +32,9 @@ export function rungsFor(level: FlagLevel): Rung[] {
 /** A rung at which customers see the slice: before stepping onto one, turning it off is rehearsed. */
 export const facesCustomers = (rung: Rung): boolean => rung === 'group' || rung === 'everyone';
 
+/** The marker of the one note on a slice's ticket that holds a person's record of its flag. */
+export const FLAG_NOTE_MARKER = 'flag';
+
 export const MAX_FLAG_STEPS = 40;
 export const MAX_FLAG_NOTE = 500;
 export const MAX_FLAG_AUDIENCE = 100;

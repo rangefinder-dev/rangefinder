@@ -9,6 +9,9 @@ import { LinkUrlSchema } from './slice.js';
  * when the example's text changes. Nothing here decides anything: it says what has been shown.
  */
 
+/** The marker of the one note on a slice's ticket that holds its evidence. */
+export const PROOF_NOTE_MARKER = 'proof';
+
 /** An environment as the config names it: test, pre-production, production. */
 export const ENVIRONMENT_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const EnvironmentSchema = z

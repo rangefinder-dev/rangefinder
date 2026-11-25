@@ -40,5 +40,8 @@ export interface Releases {
   darkAmong(keys: readonly string[]): Promise<string[]>;
 }
 
+/** A release counts as released lately for this many days after the day the tracker says it was released. */
+export const RELEASED_VERSION_DAYS = 90;
+
 /** The most keys `darkAmong` asks about in one call. */
 export const MAX_DARK_KEYS = 500;
