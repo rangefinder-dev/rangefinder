@@ -14,7 +14,7 @@ import {
   type Tracker,
   type TrackerNote,
 } from '@rangefinder-dev/ports';
-import { type MemoryStore, shareStore } from './memory-store.js';
+import { type MemoryNote, type MemoryStore, shareStore, storiesOf } from './memory-store.js';
 import type { TrackerSeed } from './sample-data.js';
 
 /** The line `noteAttribution` writes, with the name it carries. */
@@ -74,7 +74,11 @@ export class InMemoryTracker implements Tracker {
 
   async getSlice(key: string): Promise<Slice | null> {
     this.#maybeFail();
-    return structuredClone(this.#seed.slices.find((s) => s.key === key) ?? null);
+    const own = this.#seed.slices.find((s) => s.key === key);
+    if (own) return structuredClone(own);
+    // Any story of a slice shown from several opens that slice, under the key it is shown under.
+    const lead = storiesOf(this.#seed, key)?.[0];
+    return structuredClone(this.#seed.slices.find((s) => s.key === lead) ?? null);
   }
 
   async getFeature(key: string): Promise<Feature | null> {
@@ -109,14 +113,40 @@ export class InMemoryTracker implements Tracker {
   async getNote(sliceKey: string, marker: string): Promise<TrackerNote | null> {
     const wanted = NoteMarkerSchema.parse(marker);
     this.#maybeFail();
-    if (!this.#seed.slices.some((slice) => slice.key === sliceKey)) return null;
-    // The writer keeps one note per marker and replaces it in place, so the first is the only one.
-    const note = this.#store.notes.find((n) => n.sliceKey === sliceKey && n.marker === wanted);
-    if (!note) return null;
-    const by = note.attribution.match(ATTRIBUTION)?.[1] ?? null;
+    const stories = storiesOf(this.#seed, sliceKey);
+    if (!stories && !this.#seed.slices.some((slice) => slice.key === sliceKey)) return null;
+    // The writer keeps one note per marker on a ticket and replaces it in place, so the first is the only one.
+    const on = (key: string) => this.#store.notes.find((n) => n.sliceKey === key && n.marker === wanted);
+    const read = (note: MemoryNote): TrackerNote => {
+      const by = note.attribution.match(ATTRIBUTION)?.[1] ?? null;
+      return {
+        text: note.text.slice(0, MAX_NOTE_CHARS),
+        by: by !== null && by.length <= MAX_NOTE_NAME_CHARS ? by : null,
+      };
+    };
+    if (!stories) {
+      const note = on(sliceKey);
+      return note ? read(note) : null;
+    }
+    // A slice shown from several stories: the note is looked for on each of them, and of two the
+    // one written last is the slice's; written at the same moment, the earlier story's.
+    const holders = stories.flatMap((story) => {
+      const note = on(story);
+      return note ? [{ story, note }] : [];
+    });
+    let best = holders[0];
+    for (const holder of holders) {
+      if (best && (holder.note.written ?? 0) > (best.note.written ?? 0)) best = holder;
+    }
+    if (!best) return null;
+    const winner = best.story;
     return {
-      text: note.text.slice(0, MAX_NOTE_CHARS),
-      by: by !== null && by.length <= MAX_NOTE_NAME_CHARS ? by : null,
+      ...read(best.note),
+      stories: {
+        on: winner,
+        members: stories,
+        also: holders.map((holder) => holder.story).filter((story) => story !== winner),
+      },
     };
   }
 

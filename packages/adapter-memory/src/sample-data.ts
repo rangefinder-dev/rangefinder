@@ -62,6 +62,12 @@ export function sampleData(
   const moved = today === undefined ? Number.NaN : today.getTime() - SAMPLE_TODAY;
   // After the times are known: what is recorded in a note carries its own times.
   if (options.release === true) addReleaseSample(seed, Number.isNaN(moved) ? 0 : moved);
+  // With both: two of the slice's three stories go out with the next release, one of them dark,
+  // so that a release shows such a slice as one item and says which of its stories it holds.
+  if (options.release === true && options.groupedSlice === true && seed.releases) {
+    seed.releases.tickets['rel-2026-12']?.push('CLAIM-30', 'CLAIM-31');
+    seed.releases.dark.push('CLAIM-31');
+  }
   if (Number.isNaN(moved) || moved === 0) return seed;
   for (const dated of [...seed.slices, ...(seed.defects ?? [])]) {
     if (dated.updatedAt !== null) {

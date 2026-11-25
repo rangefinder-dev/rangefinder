@@ -9,11 +9,12 @@ import {
   noteAttribution,
   PortUnavailableError,
   plainText,
+  SliceStoriesRefusedError,
   type TaskRefKey,
   type TrackerWriter,
   taskTitle,
 } from '@rangefinder-dev/ports';
-import { type MemoryNote, type MemoryStore, storeOf } from './memory-store.js';
+import { type MemoryNote, type MemoryStore, storeOf, storiesOf } from './memory-store.js';
 import type { InMemoryTracker } from './memory-tracker.js';
 
 export type { MemoryNote } from './memory-store.js';
@@ -50,12 +51,15 @@ export class InMemoryTrackerWriter implements TrackerWriter {
     if (!this.#hasSlice(sliceKey)) return null;
     const body = plainText(text);
     const note = this.#store.notes.find((n) => n.sliceKey === sliceKey && n.marker === marker);
+    this.#store.writes += 1;
+    const written = this.#store.writes;
     if (note) {
       note.text = body;
       note.attribution = noteAttribution(actor);
+      note.written = written;
       return { created: false, url: null };
     }
-    this.#store.notes.push({ sliceKey, marker, text: body, attribution: noteAttribution(actor) });
+    this.#store.notes.push({ sliceKey, marker, text: body, attribution: noteAttribution(actor), written });
     return { created: true, url: null };
   }
 
@@ -68,6 +72,9 @@ export class InMemoryTrackerWriter implements TrackerWriter {
     UserSchema.parse(actor);
     this.#maybeFail();
     if (!this.#hasSlice(sliceKey)) return null;
+    // As a tracker that shows platform stories as one slice: which story should own a task is not
+    // the writer's to decide.
+    if (storiesOf(this.#store.seed, sliceKey)) throw new SliceStoriesRefusedError('grouped_tasks');
     const created: TaskRefKey[] = [];
     const existing: TaskRefKey[] = [];
     for (const task of wanted) {

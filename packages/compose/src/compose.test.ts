@@ -438,3 +438,18 @@ test('a command agent whose named variable is unset is built all the same: the v
   });
   expect(compose(config, {}).agent).toBeInstanceOf(CommandAgent);
 });
+
+test('with stories shown together and writes on, a writer is built that goes by the reader’s grouping', async () => {
+  const base = jiraConfig();
+  const config = {
+    ...base,
+    tracker: {
+      ...base.tracker,
+      writes: { enabled: true },
+      platformStories: { platforms: { ios: { prefixes: ['[iOS]'] }, android: { prefixes: ['[And]'] } } },
+    },
+  };
+  const deps = compose(config, { JIRA_EMAIL: 'bot@example.com', JIRA_TOKEN: 'tok' });
+  // The two settings are no longer refused together.
+  expect(deps.trackerWriter).not.toBeNull();
+});

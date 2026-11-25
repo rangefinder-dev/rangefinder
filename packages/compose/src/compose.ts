@@ -14,6 +14,7 @@ import {
   JiraReleases,
   JiraTracker,
   JiraTrackerWriter,
+  StoryLocks,
 } from '@rangefinder-dev/adapter-jira';
 import {
   InMemoryReleases,
@@ -216,11 +217,21 @@ function makeBareTracker(
         token: secret(env, tracker.auth.tokenEnv, 'tracker.auth.tokenEnv'),
       };
       const reader = new JiraTracker(tracker, credentials);
+      // One act on a slice at a time: a move and the writing of a note hold the same stories.
+      const locks = new StoryLocks();
       return {
         tracker: reader,
         // The same site and the same account as the reader, and it only reads.
         releases: release ? new JiraReleases(tracker, credentials, { darkLabel: release.darkLabel }) : null,
-        trackerWriter: tracker.writes.enabled ? new JiraTrackerWriter(tracker, credentials) : null,
+        // With stories shown together, the writer learns which story a slice is kept on from the
+        // reader's grouping, as moves do, and from nowhere else.
+        trackerWriter: tracker.writes.enabled
+          ? new JiraTrackerWriter(tracker, credentials, {
+              ...(tracker.platformStories
+                ? { stories: { groupings: (keys, options) => reader.storyGroupings(keys, options), locks } }
+                : {}),
+            })
+          : null,
         // Given the reader's word on rank, the site's own names and ids as the reader reads
         // them, and which stories a slice is shown from, and nothing else: no credential is
         // passed to it.
@@ -229,6 +240,7 @@ function makeBareTracker(
               rank: () => reader.rankSource(),
               names: () => reader.names(),
               groupings: (keys, options) => reader.storyGroupings(keys, options),
+              locks,
             })
           : null,
         configuredAccount: moves && own ? apiTokenCredential(credentials.email, credentials.token) : null,

@@ -167,3 +167,19 @@ test('the record is read through a reader the caller has already filled, when on
   expect(asked).toBe(1);
   expect(reading.steps).toEqual([]);
 });
+
+test('a record kept when the slice was shown under another of its stories is still read; one for a key that is none of them is not', async () => {
+  const { tracker, flags, key } = await make();
+  await flags.record?.(key, step(), actor, at);
+  const under = (members: string[]) => ({
+    getNote: async (_key: string, marker: string) => {
+      const note = await tracker.getNote(key, marker);
+      return note ? { ...note, stories: { on: key, members, also: [] } } : null;
+    },
+  });
+  expect((await flags.read('CLAIM-900', under(['CLAIM-900', key]))).steps).toHaveLength(1);
+  expect(await flags.read('CLAIM-900', under(['CLAIM-900', 'CLAIM-901']))).toMatchObject({
+    steps: [],
+    unreadable: true,
+  });
+});

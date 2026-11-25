@@ -12,6 +12,7 @@ import {
   MAX_NOTE_CHARS,
   PortUnavailableError,
   plainText,
+  recordedFor,
   type Tracker,
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
@@ -304,14 +305,15 @@ export async function readSpecification(
 
   const whole = SpecificationSchema.safeParse(machine);
   if (whole.success) {
-    if (whole.data.sliceKey !== sliceKey) return { state: 'unreadable' };
+    // Kept for this slice: under its key, or under another of the stories it is shown from.
+    if (!recordedFor(kept, sliceKey, whole.data.sliceKey)) return { state: 'unreadable' };
     const spec = { ...definitionOf(whole.data), ...soundHistory(whole.data, problems) };
     // Two different examples under one id: which is meant cannot be known, so none of it is used.
     if (clashed) return { state: 'unreadable' };
     return { state: 'kept', spec, split: false, logged: null, problems };
   }
   const split = SplitSchema.safeParse(machine);
-  if (!split.success || split.data.sliceKey !== sliceKey) return { state: 'unreadable' };
+  if (!split.success || !recordedFor(kept, sliceKey, split.data.sliceKey)) return { state: 'unreadable' };
   const { history: expected, ...rest } = split.data;
   const definition = definitionOf(rest);
   if (clashed) return { state: 'unreadable' };
@@ -328,7 +330,10 @@ export async function readSpecification(
   const logNote = await tracker.getNote(sliceKey, SPEC_LOG_MARKER);
   const log = logNote ? LogSchema.safeParse(machineOf(logNote.text)) : null;
   const logged: History | null =
-    log?.success && log.data.sliceKey === sliceKey
+    // The log is the same specification's: it names the key the specification does.
+    log?.success &&
+    log.data.sliceKey === split.data.sliceKey &&
+    recordedFor(logNote, sliceKey, log.data.sliceKey)
       ? { decisions: log.data.decisions, sessions: log.data.sessions }
       : null;
   const empty: History = { decisions: [], sessions: [] };

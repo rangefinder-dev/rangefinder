@@ -319,3 +319,37 @@ test('a decision note that cannot be read is said to be unreadable, and is not w
   );
   expect(writer.notes(key)[0]?.text).toBe('Release approved by the CEO');
 });
+
+/** Answers for `sliceKey` with what is kept on the story `on`, as a tracker showing several stories as one slice does. */
+const asSlice = (tracker: InMemoryTracker, sliceKey: string, on: string, members: string[]) => ({
+  getNote: async (key: string, marker: string) => {
+    if (key !== sliceKey) return tracker.getNote(key, marker);
+    const note = await tracker.getNote(on, marker);
+    return note ? { ...note, stories: { on, members, also: [] } } : null;
+  },
+});
+
+test('evidence and a decision recorded when the slice was shown under another of its stories still count', async () => {
+  const at = make();
+  await add(at, 'test', { entries: [run({ environment: 'test' })] });
+  await keepDecision({ tracker: at.tracker, writer: at.writer }, at.key, decision(), actor);
+  // CLAIM-2 led when they were kept; a story with a lower number leads now.
+  const now = asSlice(at.tracker, 'CLAIM-1', 'CLAIM-2', ['CLAIM-1', 'CLAIM-2']);
+  const evidence = await readEvidence(now, 'CLAIM-1', ENVS, NOW);
+  expect(evidence.unreadable).toEqual([]);
+  expect(evidence.evidence?.entries).toEqual([run({ environment: 'test' })]);
+  expect(await readDecisions(now, 'CLAIM-1')).toMatchObject({ unreadable: false, decisions: [decision()] });
+});
+
+test('what was recorded for a key that is no story of the slice is unreadable, wherever it is found', async () => {
+  const at = make();
+  await add(at, 'test', { entries: [run({ environment: 'test' })] });
+  await keepDecision({ tracker: at.tracker, writer: at.writer }, at.key, decision(), actor);
+  // The note is on one of the slice's stories, but says it is CLAIM-2's, which is none of them.
+  const foreign = asSlice(at.tracker, 'CLAIM-1', 'CLAIM-2', ['CLAIM-1', 'CLAIM-3']);
+  expect(await readEvidence(foreign, 'CLAIM-1', ENVS, NOW)).toMatchObject({
+    evidence: null,
+    unreadable: ['test'],
+  });
+  expect(await readDecisions(foreign, 'CLAIM-1')).toEqual({ decisions: [], unreadable: true });
+});

@@ -13,7 +13,7 @@ import {
   type ReleaseTicketList,
   type ReleaseVersionList,
 } from '@rangefinder-dev/ports';
-import { type MemoryStore, storeOf } from './memory-store.js';
+import { type MemoryStore, storeOf, storiesOf } from './memory-store.js';
 import type { InMemoryTracker } from './memory-tracker.js';
 
 const DAY_MS = 86_400_000;
@@ -75,8 +75,24 @@ export class InMemoryReleases implements Releases {
     const dark = new Set(seed.releases?.dark ?? []);
     const keys = [...new Set(seed.releases?.tickets[versionId] ?? [])].sort(byKey);
     const tickets = keys.slice(0, MAX_RELEASE_TICKETS).map((key): ReleaseTicket => {
-      const slice = seed.slices.find((s) => s.key === key);
       const task = seed.tasks.find((t) => t.key === key);
+      // A story of a slice shown from several is a ticket of the slice type in its own right, with
+      // its own title and stage, as a tracker lists it: the slice is something Rangefinder shows.
+      const story = task && storiesOf(seed, key) ? task : undefined;
+      if (story) {
+        return {
+          key,
+          kind: 'slice',
+          title: story.title.slice(0, 300),
+          stage: story.stage,
+          url: null,
+          parentKey: null,
+          dark: dark.has(key),
+          priority: null,
+          urgent: false,
+        };
+      }
+      const slice = seed.slices.find((s) => s.key === key);
       const defect = (seed.defects ?? []).find((d) => d.key === key);
       const found = slice ?? task ?? defect;
       return {

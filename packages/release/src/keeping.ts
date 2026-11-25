@@ -20,8 +20,10 @@ import {
   type NoteReader,
   NoteUnreadableError,
   oneAtATime,
+  type ReadNote,
   readNotes,
   readStructuredNote,
+  recordedFor,
   StructuredNoteTooLongError,
   structuredNoteText,
   type TrackerWriter,
@@ -62,10 +64,13 @@ export interface EvidenceRead {
 type Parsed = { state: 'none' } | { state: 'unreadable' } | { state: 'read'; note: EvidenceNote };
 
 /** One environment's note. A note that is there and is not this slice's proof of this environment is unreadable. */
-function parseProof(text: string | undefined, sliceKey: string, environment: string): Parsed {
-  if (text === undefined) return { state: 'none' };
-  const read = EvidenceNoteSchema.safeParse(readStructuredNote(text));
-  return read.success && read.data.sliceKey === sliceKey && read.data.environment === environment
+function parseProof(note: ReadNote | null | undefined, sliceKey: string, environment: string): Parsed {
+  if (note === null || note === undefined) return { state: 'none' };
+  const read = EvidenceNoteSchema.safeParse(readStructuredNote(note.text));
+  // Recorded for this slice: under its key, or under another of the stories it is shown from.
+  return read.success &&
+    recordedFor(note, sliceKey, read.data.sliceKey) &&
+    read.data.environment === environment
     ? { state: 'read', note: read.data }
     : { state: 'unreadable' };
 }
@@ -86,7 +91,7 @@ export async function readEvidence(
   let all: SliceEvidence | null = null;
   const unreadable: string[] = [];
   for (const environment of environments) {
-    const parsed = parseProof(notes[proofMarker(environment)]?.text, sliceKey, environment);
+    const parsed = parseProof(notes[proofMarker(environment)], sliceKey, environment);
     if (parsed.state === 'unreadable') unreadable.push(environment);
     if (parsed.state !== 'read') continue;
     all ??= emptyEvidence(sliceKey);
@@ -155,7 +160,7 @@ async function proofForWrite(
   environment: string,
 ): Promise<EvidenceNote | null> {
   const marker = proofMarker(environment);
-  const parsed = parseProof((await tracker.getNote(sliceKey, marker))?.text, sliceKey, environment);
+  const parsed = parseProof(await tracker.getNote(sliceKey, marker), sliceKey, environment);
   if (parsed.state === 'unreadable') throw new NoteUnreadableError(marker);
   return parsed.state === 'read' ? parsed.note : null;
 }
@@ -267,7 +272,7 @@ export async function readDecisions(tracker: NoteReader, sliceKey: string): Prom
   const note = await tracker.getNote(sliceKey, RELEASE_DECISION_MARKER);
   if (!note) return { decisions: [], unreadable: false };
   const read = ReleaseDecisionsNoteSchema.safeParse(readStructuredNote(note.text));
-  return read.success && read.data.sliceKey === sliceKey
+  return read.success && recordedFor(note, sliceKey, read.data.sliceKey)
     ? { decisions: read.data.decisions, unreadable: false }
     : { decisions: [], unreadable: true };
 }

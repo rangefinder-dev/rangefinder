@@ -355,6 +355,26 @@ describe('what is never accepted on reading', () => {
     }
   });
 
+  it('a specification kept when the slice was shown under another of its stories is still the slice\u2019s, ids and all', async () => {
+    const w = world();
+    const spec = await specFor(w.tracker, scope);
+    await keepSpecification(w.writer, 'CLAIM-1', spec, { state: 'none' }, ana);
+    const under = (members: string[]) => ({
+      getNote: async (_key: string, marker: string) => {
+        const note = await w.tracker.getNote('CLAIM-1', marker);
+        return note ? { ...note, stories: { on: 'CLAIM-1', members, also: [] } } : null;
+      },
+    });
+    const read = await readSpecification(under(['CLAIM-0', 'CLAIM-1']), 'CLAIM-0');
+    expect(read.state).toBe('kept');
+    // It keeps the name it was made under: the ids of its examples do not change with the lead.
+    expect(read.state === 'kept' && read.spec.sliceKey).toBe('CLAIM-1');
+    // For a key that is no story of the slice it is still no specification.
+    expect(await readSpecification(under(['CLAIM-0', 'CLAIM-9']), 'CLAIM-0')).toEqual({
+      state: 'unreadable',
+    });
+  });
+
   it('a newer version under the marker is not read as this one, and is never written over', async () => {
     const w = world();
     const spec = await specFor(w.tracker, scope);

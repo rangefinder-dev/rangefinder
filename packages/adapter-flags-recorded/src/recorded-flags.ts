@@ -17,6 +17,7 @@ import {
   NoteUnreadableError,
   oneAtATime,
   readStructuredNote,
+  recordedFor,
   StructuredNoteTooLongError,
   structuredNoteText,
   type TrackerWriter,
@@ -61,7 +62,7 @@ export class RecordedFlags implements Flags {
     const note = await reader.getNote(sliceKey, FLAG_MARKER);
     if (!note) return { state: 'none' };
     const read = FlagRecordSchema.safeParse(readStructuredNote(note.text));
-    return read.success && read.data.sliceKey === sliceKey
+    return read.success && recordedFor(note, sliceKey, read.data.sliceKey)
       ? { state: 'read', record: read.data }
       : { state: 'unreadable' };
   }
