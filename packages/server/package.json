@@ -19,6 +19,7 @@
     "@rangefinder-dev/plan": "workspace:*",
     "@rangefinder-dev/ports": "workspace:*",
     "@rangefinder-dev/release": "workspace:*",
+    "@rangefinder-dev/reporting": "workspace:*",
     "@rangefinder-dev/review": "workspace:*",
     "@rangefinder-dev/specify": "workspace:*",
     "@rangefinder-dev/store": "workspace:*",

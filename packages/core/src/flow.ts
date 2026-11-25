@@ -762,6 +762,8 @@ export const ForecastSchema = z.strictObject({
   /** Null when there is a forecast; otherwise "n/a: ..." and the reason. */
   why: z.string().max(400).nullable(),
   weeksOfHistory: z.number().int().min(0),
+  /** How many slices were released in those weeks: what the rate is made of. */
+  released: z.number().int().min(0),
   trials: z.number().int().min(0),
   seed: z.number().int(),
   items: z
@@ -813,9 +815,11 @@ export function forecast(input: ForecastInput): Forecast {
   const trials = Math.min(20_000, Math.max(1, Math.floor(input.trials ?? FORECAST_TRIALS)));
   const horizon = Math.min(520, Math.max(1, Math.floor(input.horizonWeeks ?? FORECAST_HORIZON_WEEKS)));
   const weekly = [...input.weekly];
+  const released = weekly.reduce((sum, n) => sum + (Number.isInteger(n) && n > 0 ? n : 0), 0);
   const none = (why: string): Forecast => ({
     why,
     weeksOfHistory: weekly.length,
+    released,
     trials: 0,
     seed,
     items: [],
@@ -862,6 +866,7 @@ export function forecast(input: ForecastInput): Forecast {
   return {
     why: null,
     weeksOfHistory: weekly.length,
+    released,
     trials,
     seed,
     items: reachedIn.map((weeks, index) => {

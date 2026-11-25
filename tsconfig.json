@@ -44,6 +44,9 @@
       "path": "packages/board-summary"
     },
     {
+      "path": "packages/reporting"
+    },
+    {
       "path": "packages/adapter-notifier-webhook"
     },
     {
