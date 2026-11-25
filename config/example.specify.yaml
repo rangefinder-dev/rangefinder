@@ -2,8 +2,9 @@
 # "Gather from sources" through a model API, and Confluence pages read by link.
 #
 # What it means, plainly:
-# - The specification is kept as two comments on the slice's ticket, written by the account below
-#   and naming the person who acted. Rangefinder keeps none of it. That needs tracker.writes.enabled.
+# - The specification is kept as a comment on the slice's ticket (two when one will not hold it),
+#   readable by anyone who opens the ticket, written by the account below and naming the person
+#   who acted. Rangefinder keeps none of it. That needs tracker.writes.enabled.
 # - Where a slice has a specification, its examples are the specification's, not the description's,
 #   for everything Rangefinder does: the context pack, the plan check, the review.
 # - What a person gives to "Gather from sources" (pasted text, uploaded text files, the text of

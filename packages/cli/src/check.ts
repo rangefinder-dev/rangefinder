@@ -246,7 +246,7 @@ function specifyLines(parts: CheckParts): { lines: string[]; problems: CheckProb
     return { lines, problems };
   }
   lines.push(
-    "Specify: on. A specification is kept as two notes on the slice's ticket, and a slice is read with its examples where it has one.",
+    "Specify: on. A specification is kept as a note on the slice's ticket (two when one will not hold it), and a slice read on its own carries its examples where it has one.",
   );
   if (config.tracker.kind === 'none') {
     lines.push('Specify: there is no tracker, so there are no slices to specify.');

@@ -35,7 +35,7 @@ function originWords(origin: SpecOrigin): string {
 }
 
 /** The specification as a person reads it. A part that is empty is not printed. */
-function specLines(spec: Specification): string[] {
+export function specLines(spec: Specification): string[] {
   const lines: string[] = [];
   if (spec.examples.length > 0) {
     lines.push('', 'Examples');
@@ -79,7 +79,7 @@ function specLines(spec: Specification): string[] {
     for (const session of spec.sessions) {
       const views = session.views;
       lines.push(
-        `  ${day(session.endedAt)}  business ${shown(views.business, 80)}, technical ${shown(views.technical, 80)}, testing ${shown(views.testing, 80)}${views.design ? `, design ${shown(views.design, 80)}` : ''}: ${changesWords(session.changes) || 'no changes to the draft'}`,
+        `  ${day(session.endedAt)}  business ${shown(views.business, 80)}, technical ${shown(views.technical, 80)}, testing ${shown(views.testing, 80)}${views.design ? `, design ${shown(views.design, 80)}` : ''} (names as typed; recorded by ${[...new Set([session.startedBy, session.endedBy])].map((name) => shown(name, 80)).join(' and ')}): ${changesWords(session.changes) || 'no changes to the draft'}`,
         ...(session.sameReason
           ? [`    One person held more than one view: ${shown(session.sameReason, 300)}`]
           : []),

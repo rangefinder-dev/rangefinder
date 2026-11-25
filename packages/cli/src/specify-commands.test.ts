@@ -40,6 +40,30 @@ describe('rangefinder specify show', () => {
     expect(text).not.toMatch(/Decision log|Sessions/);
   });
 
+  test('a session says who was named for each view and who recorded it', async () => {
+    const { applySpecOperation, SpecOperationSchema, startSpecification } = await import(
+      '@rangefinder-dev/core'
+    );
+    const { specLines } = await import('./specify-commands.js');
+    const started = startSpecification({ key: 'CLAIM-9', examples: [] });
+    if (!started.ok) throw new Error(started.reason);
+    let spec = started.spec;
+    for (const op of [
+      { type: 'start-session', business: 'Ana', technical: 'Ben', testing: 'Cy' },
+      { type: 'end-session' },
+    ]) {
+      const done = applySpecOperation(spec, SpecOperationSchema.parse(op), {
+        actor: 'Dee',
+        now: new Date('2026-11-25T00:00:00Z'),
+      });
+      if (!done.ok) throw new Error(done.reason);
+      spec = done.spec;
+    }
+    expect(specLines(spec).join('\n')).toContain(
+      '2026-11-25  business Ana, technical Ben, testing Cy (names as typed; recorded by Dee): no changes to the draft',
+    );
+  });
+
   test('--json gives the specification and the conditions in the API’s shapes', async () => {
     const t = io();
     expect(await run(['specify', 'show', 'CLAIM-1', '--json'], t.value)).toBe(0);
@@ -142,7 +166,7 @@ describe('rangefinder check, of Specify', () => {
     const { lines, text } = await configLines(config());
     expect(text).toMatch(/Modules on: plan, boardSummary, specify\./);
     expect(lines).toContain(
-      "Specify: on. A specification is kept as two notes on the slice's ticket, and a slice is read with its examples where it has one.",
+      "Specify: on. A specification is kept as a note on the slice's ticket (two when one will not hold it), and a slice read on its own carries its examples where it has one.",
     );
     expect(lines).toContain(
       'Specify: no agent is configured, so "Gather from sources" is not offered. Everything else works.',
