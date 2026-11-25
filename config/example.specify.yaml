@@ -1,0 +1,75 @@
+# The Specify module on a shared deployment: a slice's specification kept on its Jira ticket,
+# "Gather from sources" through a model API, and Confluence pages read by link.
+#
+# What it means, plainly:
+# - The specification is kept as two comments on the slice's ticket, written by the account below
+#   and naming the person who acted. Rangefinder keeps none of it. That needs tracker.writes.enabled.
+# - Where a slice has a specification, its examples are the specification's, not the description's,
+#   for everything Rangefinder does: the context pack, the plan check, the review.
+# - What a person gives to "Gather from sources" (pasted text, uploaded text files, the text of
+#   linked pages) is sent to the model's provider for that one request, and is not kept.
+# - Confluence is read with ONE account, for whoever asks. Anyone who can use Specify can have text
+#   pulled from the spaces listed under documents.allowedSpaces: list only spaces every user may read.
+# - Each gathering costs money. specify.limits bounds how many there are in a day; they are counted
+#   in the store, so without a store nothing is counted.
+#
+# docs/specify.md describes it all. Every name and address below is a placeholder.
+
+server:
+  host: 0.0.0.0
+  port: 4400
+modules:
+  plan: true
+  review: false
+  boardSummary: true
+  specify: true
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  issueTypes:
+    feature: Epic
+    slice: Story
+    task: Sub-task
+  statusMap:
+    To Do: ready
+    In Dev: in-build
+    Done: released
+  writes:
+    enabled: true
+identity:
+  kind: trusted-proxy
+  header: cf-access-jwt-assertion
+  jwksUrl: https://your-team.cloudflareaccess.com/cdn-cgi/access/certs
+  issuer: https://your-team.cloudflareaccess.com
+  audience: your-application-audience-tag
+  allowedEmailDomains:
+    - your-domain.example
+admins:
+  - you@your-domain.example
+store:
+  path: /data/rangefinder-store.db
+  keyEnv: RANGEFINDER_STORE_KEY
+# What answers "Gather from sources". The model is given one prompt and no tools.
+agent:
+  kind: api
+  provider: anthropic
+  model: your-model-id
+  apiKeyEnv: RANGEFINDER_MODEL_KEY
+# Pages are read by link, read-only. Leave this out and links are refused; paste and upload still work.
+documents:
+  kind: confluence
+  # The site address only: no path, not even /wiki.
+  baseUrl: https://your-site.atlassian.net
+  emailEnv: RANGEFINDER_CONFLUENCE_EMAIL
+  tokenEnv: RANGEFINDER_CONFLUENCE_TOKEN
+  # Space keys exactly as they stand in a page's address (/wiki/spaces/<KEY>/pages/...). No wildcard.
+  allowedSpaces:
+    - CLAIMS
+specify:
+  limits:
+    perPersonPerDay: 20
+    perDay: 100

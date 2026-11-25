@@ -15,6 +15,8 @@ modules:
 
 With the module off, `/api/board` does not exist, the boards are not in the navigation and the page says it is switched off if opened directly. The `board` command works regardless of this switch.
 
+With the Specify module on as well, the walk also names the slices in Ready or later whose specification does not meet the ready conditions ("in Ready, but 2 open questions would change what gets built"). It advises, in the app only: it is not in the chat message, and it blocks and moves nothing ([specify.md](specify.md)).
+
 The same switch turns on three views to look across the work, described under [The three board views](#the-three-board-views). In the app the morning summary opens from the "Walk the board" button on the Team board (`/board`), as a panel beside it; it is also a page of its own at `/walk`.
 
 ## What it says

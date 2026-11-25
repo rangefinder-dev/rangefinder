@@ -63,6 +63,18 @@ describe('the config for Specify', () => {
   it('the sample config for it loads, with the module on', () => {
     expect(loadConfig(SPECIFY_DEMO).modules.specify).toBe(true);
   });
+
+  it('the example config for a real deployment loads: Confluence, limits, a store', () => {
+    const example = loadConfig(
+      fileURLToPath(new URL('../../../config/example.specify.yaml', import.meta.url)),
+    );
+    expect(example.modules.specify).toBe(true);
+    expect(example.documents).toMatchObject({ kind: 'confluence', emailEnv: 'RANGEFINDER_CONFLUENCE_EMAIL' });
+    expect(example.documents?.allowedSpaces.length).toBeGreaterThan(0);
+    expect(example.specify?.limits).toEqual({ perPersonPerDay: 20, perDay: 100 });
+    expect(example.store).toBeDefined();
+    expect(example.demo).toBe(false);
+  });
 });
 
 describe('compose with Specify', () => {
