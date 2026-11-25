@@ -5,10 +5,12 @@ import { brief } from './plan-check.js';
 import type { Slice } from './slice.js';
 import {
   changesWords,
+  type DraftedFrom,
   MAX_SPEC_DECISIONS,
   MAX_SPEC_EXAMPLES,
   MAX_SPEC_NAME,
   MAX_SPEC_OUT_OF_SCOPE,
+  MAX_SPEC_PART,
   MAX_SPEC_QUESTIONS,
   MAX_SPEC_SESSIONS,
   type ReadyCondition,
@@ -62,6 +64,13 @@ export function specExamplesHash(spec: Pick<Specification, 'examples'>): string 
   return createHash('sha256').update(parts.join('\u0002')).digest('hex');
 }
 
+/** Identifies any plain value by its content, whatever order its keys were written in. */
+export function contentHash(value: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify(canonical(value)))
+    .digest('hex');
+}
+
 /** Identifies exactly this specification. A change is made against the one a person was shown. */
 export function specRevision(spec: Specification): string {
   return createHash('sha256')
@@ -69,37 +78,82 @@ export function specRevision(spec: Specification): string {
     .digest('hex');
 }
 
+export type StartedSpecification =
+  | { ok: true; spec: Specification }
+  | {
+      ok: false /** One plain sentence naming what cannot be carried over, and what to do. */;
+      reason: string;
+    };
+
+const NOT_PLAIN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const EXAMPLE_ID = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]{1,100}$/u;
+
 /**
  * A specification for a slice that has none. The examples already in the ticket's description are
- * carried over with their ids, so a plan written against them still points at the same examples.
+ * carried over exactly, with their ids and their words, so their wording hashes are what they
+ * were and a plan or evidence recorded against them still stands. Nothing is cut and no character
+ * is changed: when an example cannot be carried over as it is, starting is refused and the reason
+ * names it.
  */
-export function newSpecification(slice: Pick<Slice, 'key' | 'examples'>): Specification {
-  const examples: SpecExample[] = slice.examples.slice(0, MAX_SPEC_EXAMPLES).map((e) => ({
+export function startSpecification(slice: Pick<Slice, 'key' | 'examples'>): StartedSpecification {
+  if (slice.examples.length > MAX_SPEC_EXAMPLES) {
+    return {
+      ok: false,
+      reason: `The ticket's description holds ${slice.examples.length} examples, and a specification holds at most ${MAX_SPEC_EXAMPLES}. Nothing was carried over: a slice with this many wants splitting, or remove some from the ticket first.`,
+    };
+  }
+  const seen = new Set<string>();
+  for (const example of slice.examples) {
+    const name = brief(example.id, 60);
+    const cannot = (what: string, todo: string): StartedSpecification => ({
+      ok: false,
+      reason: `Example ${name} in the ticket's description cannot be carried over as it is: ${what}. ${todo} in the ticket, then start the specification. Nothing was carried over.`,
+    });
+    if (!EXAMPLE_ID.test(example.id)) return cannot('its id cannot be used', 'Put it right');
+    if (seen.has(example.id)) return cannot('another example has the same id', 'Put it right');
+    seen.add(example.id);
+    for (const [part, words] of [
+      ['Given', example.given],
+      ['When', example.when],
+      ['Then', example.then],
+    ] as const) {
+      if (words.length > MAX_SPEC_PART) {
+        return cannot(`its ${part} is longer than ${MAX_SPEC_PART} characters`, 'Shorten it');
+      }
+      if (NOT_PLAIN.test(words)) {
+        return cannot(
+          `its ${part} holds a line break or a character that is not plain text`,
+          'Put it on one line',
+        );
+      }
+    }
+  }
+  const examples: SpecExample[] = slice.examples.map((e) => ({
     id: e.id,
     title: '',
-    given: oneLine(e.given),
-    when: oneLine(e.when),
-    then: oneLine(e.then),
+    given: e.given,
+    when: e.when,
+    then: e.then,
     origin: { kind: 'description' },
   }));
   // New ids follow the highest number already in use, so none collides with one carried over.
   const highest = Math.max(0, ...examples.map((e) => Number(/-E(\d{1,6})$/.exec(e.id)?.[1] ?? 0)));
   return {
-    version: SPEC_VERSION,
-    sliceKey: slice.key,
-    examples,
-    outOfScope: [],
-    openQuestions: [],
-    decisions: [],
-    sessions: [],
-    activeSession: null,
-    scenariosDrafted: null,
-    counters: { example: highest, outOfScope: 0, question: 0, decision: 0 },
+    ok: true,
+    spec: {
+      version: SPEC_VERSION,
+      sliceKey: slice.key,
+      examples,
+      outOfScope: [],
+      openQuestions: [],
+      decisions: [],
+      sessions: [],
+      activeSession: null,
+      scenariosDrafted: null,
+      counters: { example: highest, outOfScope: 0, question: 0, decision: 0 },
+    },
   };
 }
-
-/** Text from a description made to fit one part of an example: one line, bounded. */
-const oneLine = (text: string): string => brief(text.replace(/[\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), 600);
 
 const VAGUE: readonly RegExp[] = [
   /\b(?:works?|behaves?|functions?|runs?|is handled|are handled|is processed|responds?)\s+(?:as expected|as intended|as designed|correctly|properly|fine|well|ok|okay|gracefully|appropriately)\b/i,
@@ -107,6 +161,13 @@ const VAGUE: readonly RegExp[] = [
   /^(?:it |this |that |everything )?(?:just |should |still )*(?:works?|is fine|is ok|is okay|succeeds|passes)[.!]?$/i,
   /^no (?:errors?|problems?|issues?)(?: occur| happen| are shown)?[.!]?$/i,
   /^(?:tbd|tbc|todo|to be (?:decided|confirmed|defined)|\?+|\.+|n\/?a)[.!]?$/i,
+  /\b(?:handles?|processes|deals with|manages|copes with) (?:it|this|that|them|the (?:request|case|error|input|situation))[.!]?$/i,
+  /\b(?:is|are|be|stays?|remains?) (?:happy|satisfied|successful|fine|ok|okay|good|valid|correct|right|stable|secure|fast)[.!]?$/i,
+  /\bthe (?:right|correct|expected|appropriate|proper|desired) (?:thing|outcome|result|behaviou?r|response|output|action)\b/i,
+  /\b(?:succeeds|is successful|completes successfully|goes through)[.!]?$/i,
+  /\b(?:an?|the) (?:appropriate|suitable|relevant|proper|helpful|meaningful|sensible|friendly) \w+/i,
+  /\bdoes what it (?:should|is supposed to|is meant to)\b/i,
+  /\b(?:is|are|gets?) (?:validated|verified|checked|handled|processed|dealt with|taken care of|supported)[.!]?$/i,
 ];
 
 /**
@@ -135,6 +196,8 @@ function sessionChanges(baseline: SpecActiveSession['baseline'], spec: Specifica
   const nowIds = new Set(now.map((e) => e.id));
   const had = (list: readonly string[]) => new Set(list);
   const scope = had(baseline.outOfScope);
+  const scopeNow = had(spec.outOfScope.map((o) => o.id));
+  const questions = had(baseline.questions);
   const answered = had(baseline.answered);
   const decisions = had(baseline.decisions);
   return {
@@ -142,6 +205,8 @@ function sessionChanges(baseline: SpecActiveSession['baseline'], spec: Specifica
     examplesChanged: now.filter((e) => before.has(e.id) && before.get(e.id) !== e.hash).length,
     examplesRemoved: baseline.examples.filter((e) => !nowIds.has(e.id)).length,
     outOfScopeAdded: spec.outOfScope.filter((o) => !scope.has(o.id)).length,
+    outOfScopeRemoved: baseline.outOfScope.filter((o) => !scopeNow.has(o)).length,
+    questionsRaised: spec.openQuestions.filter((q) => !questions.has(q.id)).length,
     questionsAnswered: spec.openQuestions.filter((q) => q.state === 'answered' && !answered.has(q.id)).length,
     decisions: spec.decisions.filter((d) => !decisions.has(d.id)).length,
   };
@@ -151,7 +216,12 @@ const changedNothing = (changes: SpecSessionChanges): boolean =>
   Object.values(changes).every((count) => count === 0);
 
 export type SpecOperationResult =
-  | { ok: true; spec: Specification /** One short sentence for the gate log. */; did: string }
+  | {
+      ok: true;
+      spec: Specification;
+      /** One short sentence for the gate log. Null when the act had already been done: nothing changed. */
+      did: string | null;
+    }
   | { ok: false /** One plain sentence saying why not. */; reason: string };
 
 export interface SpecActor {
@@ -180,6 +250,12 @@ export function applySpecOperation(
   current: Specification,
   op: SpecOperation,
   { actor, now }: SpecActor,
+  /**
+   * What drafted the item and from which source, as the server recorded it for the gathering the
+   * operation points at. Left out (the reference could not be found, or there is none), the item
+   * is the person's own.
+   */
+  drafted?: DraftedFrom | null,
 ): SpecOperationResult {
   const spec = structuredClone(current);
   const by = brief(actor.replace(/[\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), MAX_SPEC_NAME) || 'a signed-in person';
@@ -201,13 +277,13 @@ export function applySpecOperation(
         given: op.given.trim(),
         when: op.when.trim(),
         then: op.then.trim(),
-        origin: op.drafted
-          ? { kind: 'drafted', ...op.drafted, acceptedBy: by, acceptedAt: at }
+        origin: drafted
+          ? { kind: 'drafted', ...drafted, acceptedBy: by, acceptedAt: at }
           : { kind: 'person', by, at },
       });
       const label = op.title.trim() || op.when.trim();
       return done(
-        `example ${brief(id, 60)} ${op.drafted ? `accepted from a draft by ${brief(op.drafted.draftedBy, 60)}` : 'added'} (${said(label)})`,
+        `example ${brief(id, 60)} ${drafted ? `accepted from a draft by ${brief(drafted.draftedBy, 60)}` : 'added'} (${said(label)})`,
       );
     }
     case 'edit-example': {
@@ -264,16 +340,23 @@ export function applySpecOperation(
         decisionId: null,
         by,
         at,
-        drafted: op.drafted ?? null,
+        drafted: drafted ?? null,
       });
       return done(
-        `open question ${op.drafted ? `accepted from a draft by ${brief(op.drafted.draftedBy, 60)}` : 'added'} (${said(op.question)})`,
+        `open question ${drafted ? `accepted from a draft by ${brief(drafted.draftedBy, 60)}` : 'added'} (${said(op.question)})`,
       );
     }
     case 'answer-question': {
       const question = spec.openQuestions.find((q) => q.id === op.id);
       if (!question) return no('That question is no longer in the specification.');
-      if (question.state === 'answered') return no('That question has already been answered.');
+      if (question.state === 'answered') {
+        // The same answer sent again (a retry after a lost reply) is the act already done: one decision, not two.
+        const decision = spec.decisions.find((d) => d.id === question.decisionId);
+        if (decision && decision.what === op.what.trim() && decision.why === op.why.trim()) {
+          return { ok: true, spec: current, did: null };
+        }
+        return no('That question has already been answered.');
+      }
       if (spec.decisions.length >= MAX_SPEC_DECISIONS) {
         return no(`The decision log holds at most ${MAX_SPEC_DECISIONS} decisions.`);
       }
@@ -295,6 +378,23 @@ export function applySpecOperation(
       const index = spec.openQuestions.findIndex((q) => q.id === op.id);
       if (index === -1) return no('That question is no longer in the specification.');
       const [removed] = spec.openQuestions.splice(index, 1);
+      // A question that would have changed the build does not vanish: that it went unanswered is on the record.
+      if (removed && removed.state === 'open' && removed.changesBuild) {
+        if (spec.decisions.length >= MAX_SPEC_DECISIONS) {
+          return no(
+            `The decision log holds at most ${MAX_SPEC_DECISIONS} decisions, and removing this question adds a line to it.`,
+          );
+        }
+        spec.counters.decision += 1;
+        spec.decisions.push({
+          id: `D${spec.counters.decision}`,
+          what: `Question removed without an answer: "${brief(removed.question, 500)}"`,
+          why: '',
+          by,
+          at,
+          drafted: null,
+        });
+      }
       return done(`question removed (${said(removed?.question ?? '')})`);
     }
     case 'add-decision': {
@@ -308,10 +408,10 @@ export function applySpecOperation(
         why: op.why.trim(),
         by,
         at,
-        drafted: op.drafted ?? null,
+        drafted: drafted ?? null,
       });
       return done(
-        `decision ${op.drafted ? `accepted from a draft by ${brief(op.drafted.draftedBy, 60)}` : 'recorded'}: ${said(op.what)}`,
+        `decision ${drafted ? `accepted from a draft by ${brief(drafted.draftedBy, 60)}` : 'recorded'}: ${said(op.what)}`,
       );
     }
     case 'start-session': {
@@ -335,6 +435,7 @@ export function applySpecOperation(
         baseline: {
           examples: specExamples(spec).map((e) => ({ id: e.id, hash: e.hash })),
           outOfScope: spec.outOfScope.map((o) => o.id),
+          questions: spec.openQuestions.map((q) => q.id),
           answered: spec.openQuestions.filter((q) => q.state === 'answered').map((q) => q.id),
           decisions: spec.decisions.map((d) => d.id),
         },
@@ -371,6 +472,8 @@ export function applySpecOperation(
 }
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+/** A name as compared: letter case and outer spaces do not make two people. */
+const same = (name: string): string => name.trim().toLowerCase();
 
 function viewsWords(views: SpecViews): string {
   const names = [views.business, views.technical, views.testing, ...(views.design ? [views.design] : [])].map(
@@ -419,10 +522,20 @@ export function readyConditions(spec: Specification | null): ReadyCondition[] {
       reason: `The examples have changed since the session on ${day(last.endedAt)}, so the three perspectives have not been through them as they are now.`,
     };
   } else {
+    const names = [last.views.business, last.views.technical, last.views.testing, last.views.design]
+      .filter((n): n is string => n !== null)
+      .map((n) => n.trim());
+    const one = new Set(names.map(same)).size === 1 ? (names[0] ?? '') : null;
+    const recorders = [...new Map([last.startedBy, last.endedBy].map((n) => [same(n), n])).values()];
+    const recorded = recorders.map((n) => brief(n, MAX_SPEC_NAME)).join(' and ');
     perspectives = {
       id: 'perspectives',
       met: true,
-      reason: `${viewsWords(last.views)} went through it on ${day(last.endedAt)}.`,
+      // The views are names someone typed. Who entered them is what is known, so that is said too.
+      reason:
+        one !== null
+          ? `${brief(one, MAX_SPEC_NAME)} is named for every view, ${recorders.every((n) => same(n) === same(one)) ? 'and recorded the session' : `as recorded by ${recorded}`}: one person went through it on ${day(last.endedAt)}, not three perspectives together.`
+          : `${viewsWords(last.views)} went through it on ${day(last.endedAt)}, as recorded by ${recorded}.`,
       ...(changedNothing(last.changes)
         ? {
             note: 'The session ended with no changes to the draft. Be suspicious: a draft nobody changed may not have been challenged.',
@@ -450,7 +563,10 @@ export function readyConditions(spec: Specification | null): ReadyCondition[] {
     examples = {
       id: 'examples',
       met: true,
-      reason: `${count(spec.examples.length, 'example has', 'examples each have')} a Given, a When and a Then that says what would be seen. Whether they are the right examples is for people to say.`,
+      reason:
+        spec.examples.length === 1
+          ? '1 example has a Given, a When and a Then, and no vague wording was found. Whether it is the right example, and whether its Then can really be seen, is for people to say.'
+          : `${spec.examples.length} examples each have a Given, a When and a Then, and no vague wording was found. Whether they are the right examples, and whether each Then can really be seen, is for people to say.`,
     };
   }
 
@@ -506,7 +622,11 @@ export function readyConditions(spec: Specification | null): ReadyCondition[] {
     scenarios = {
       id: 'scenarios',
       met: true,
-      reason: `${brief(stated.by, MAX_SPEC_NAME)} said on ${day(stated.at)} that test scenarios are drafted from these examples.`,
+      reason: `${brief(stated.by, MAX_SPEC_NAME)} said on ${day(stated.at)} that test scenarios are drafted from these examples.${
+        last && same(last.views.testing) !== same(stated.by)
+          ? ` ${brief(stated.by, MAX_SPEC_NAME)} is not the person named as the testing view (${brief(last.views.testing, MAX_SPEC_NAME)}) in the last session.`
+          : ''
+      }`,
     };
   }
 

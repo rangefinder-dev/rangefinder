@@ -41,7 +41,11 @@ const cited = {
   verbatim: z.boolean(),
 };
 
+/** Which offer of its gathering this is: a letter for the kind and a number. Given by the server. */
+const offerId = z.string().regex(/^[edgc][0-9]{1,2}$/);
+
 export const OfferedExampleSchema = z.strictObject({
+  id: offerId,
   title: line(MAX_SPEC_TITLE),
   given: line(MAX_SPEC_PART),
   when: line(MAX_SPEC_PART),
@@ -50,27 +54,35 @@ export const OfferedExampleSchema = z.strictObject({
 });
 export type OfferedExample = z.infer<typeof OfferedExampleSchema>;
 
-/** Something a source says was already decided: a candidate for the decision log, no more. */
+/**
+ * Something a source says was already decided: a candidate for the decision log, no more. Whether
+ * its passage is in its source is not carried here: it decides which list the offer is in.
+ */
 export const OfferedDecisionSchema = z.strictObject({
+  id: offerId,
   what: line(MAX_SPEC_LINE),
   why: line(MAX_SPEC_LINE),
-  ...cited,
+  source: cited.source,
+  passage: cited.passage,
 });
 export type OfferedDecision = z.infer<typeof OfferedDecisionSchema>;
 
 /**
- * Something the sources leave undecided, and who would know. There is no field for an answer:
- * a model that offers one has nowhere to put it, and the item is left out.
+ * Something the sources leave undecided, and who would know. There is no field for an answer, and
+ * none for whether the answer would change what gets built: that is the person's to say when they
+ * accept it. An item that carries anything else is left out. What this does not do is read the
+ * question's own words: a model can still phrase a guess as a question, and a person reads it.
  */
 export const OfferedGapSchema = z.strictObject({
+  id: offerId,
   question: line(MAX_SPEC_LINE),
   whoWouldKnow: line(200),
-  changesBuild: z.boolean(),
 });
 export type OfferedGap = z.infer<typeof OfferedGapSchema>;
 
 /** A question a sceptical tester would ask of the draft as it stands. */
 export const OfferedChallengeSchema = z.strictObject({
+  id: offerId,
   question: line(MAX_SPEC_LINE),
   /** The example it is about, when it is about one. */
   about: z.string().max(100).nullable(),
@@ -82,6 +94,11 @@ export type OfferedChallenge = z.infer<typeof OfferedChallengeSchema>;
  * enters it only when a person accepts that one item.
  */
 export const SpecifyGatherResponseSchema = z.object({
+  /**
+   * Names this gathering. An accepted item points back at it, and the server records what drafted
+   * the item from what it knows of the gathering, never from what the page says.
+   */
+  gather: z.string().regex(/^[0-9a-f]{32}$/),
   /** What drafted it, for the page to name. */
   draftedBy: z.string().max(80),
   /** The sources as they were numbered, with where each came from. Labels are untrusted text. */
@@ -96,7 +113,13 @@ export const SpecifyGatherResponseSchema = z.object({
     )
     .max(20),
   examples: z.array(OfferedExampleSchema).max(MAX_OFFERS.examples),
+  /** Decisions whose quoted passage was found in the source they name. */
   decisions: z.array(OfferedDecisionSchema).max(MAX_OFFERS.decisions),
+  /**
+   * Decisions whose passage was not found in the source they name. A model can dress its own
+   * answer as something already decided: these are set apart, and a page shows them folded away.
+   */
+  decisionsNotFound: z.array(OfferedDecisionSchema).max(MAX_OFFERS.decisions).default([]),
   undecided: z.array(OfferedGapSchema).max(MAX_OFFERS.undecided),
   challenges: z.array(OfferedChallengeSchema).max(MAX_OFFERS.challenges),
   /** What the person should know: items left out because they were not in the form asked for, say. */

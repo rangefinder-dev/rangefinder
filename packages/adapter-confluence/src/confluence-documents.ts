@@ -10,7 +10,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { type ConfluenceConfig, SPACE_KEY } from './config.js';
-import { storageToText } from './storage-text.js';
+import { MAX_STORAGE_CHARS, StorageRefusedError, storageToTextYielding } from './storage-text.js';
 
 /*
  * Pages of Confluence Cloud, read by link. Read-only: every request is a GET.
@@ -56,32 +56,54 @@ function describeFailure(error: unknown): string {
   return 'the request failed';
 }
 
-/** The page a link names: its space key and number. Null when the link is not to a page of this site. */
+/** What a link names: a page by number, with the space the link says it is in when it says. */
+export type NamedPage = { id: string; space: string | null };
+
+/**
+ * The page a link names, or why it names none. Nothing is asked of anyone here: the link is read
+ * as written. Accepted are the addresses people copy from a browser:
+ *
+ * - `/wiki/spaces/<KEY>/pages/<number>`, followed by anything at all (the title, a query, a
+ *   fragment), none of which is validated, used or sent;
+ * - `/wiki/pages/viewpage.action?pageId=<number>`, which names no space.
+ *
+ * A short link (`/wiki/x/<code>`) is refused as such: its code would have to be decoded by a rule
+ * this adapter could not confirm, or followed, and redirects are never followed.
+ */
 export function pageOfLink(
   link: unknown,
   baseUrl: string,
-): { space: string; id: string } | 'not_allowed' | 'not_a_page' {
-  if (typeof link !== 'string' || link.length > MAX_DOCUMENT_LINK_CHARS) return 'not_allowed';
+): NamedPage | 'other_site' | 'space_not_allowed' | 'short_link' | 'not_a_page' {
+  if (typeof link !== 'string' || link.length > MAX_DOCUMENT_LINK_CHARS) return 'other_site';
   // Absolute https, with a host that is exactly what is written: nothing a parser had to repair.
-  if (!isLinkUrl(link) || link.includes('\\')) return 'not_allowed';
+  if (!isLinkUrl(link) || link.includes('\\')) return 'other_site';
   let url: URL;
   try {
     url = new URL(link);
   } catch {
-    return 'not_allowed';
+    return 'other_site';
   }
-  if (url.origin !== baseUrl) return 'not_allowed';
-  // The path exactly as written, not as a parser would tidy it: ".." and encoded slashes are not
-  // resolved, they are refused.
-  const written = link.slice(baseUrl.length).split(/[?#]/)[0] ?? '';
-  if (written !== url.pathname || written.includes('%') || written.includes('..')) {
-    return written.startsWith('/wiki/spaces/') ? 'not_allowed' : 'not_a_page';
+  if (url.origin !== baseUrl || !link.startsWith(baseUrl)) return 'other_site';
+  // The path exactly as written, not as a parser would tidy it: ".." is never resolved.
+  const written = link.slice(baseUrl.length);
+  const page = /^\/wiki\/spaces\/([^/?#]+)\/pages\/(\d{1,20})(?:[/?#]|$)/.exec(written);
+  if (page) {
+    const [, space, id] = page as unknown as [string, string, string];
+    // A key that is not a key as written (encoded, or with dots that climb) names no space here.
+    if (!SPACE_KEY.test(space) || space.includes('..')) return 'space_not_allowed';
+    return { space, id };
   }
-  const page = /^\/wiki\/spaces\/([^/]+)\/pages\/(\d{1,20})(?:\/[^/]*)?$/.exec(written);
-  if (!page) return 'not_a_page';
-  const [, space, id] = page as unknown as [string, string, string];
-  if (!SPACE_KEY.test(space)) return 'not_allowed';
-  return { space, id };
+  if (/^\/wiki\/pages\/viewpage\.action\?/.test(written)) {
+    const id = new URLSearchParams((written.split('#')[0] ?? '').slice(written.indexOf('?') + 1)).getAll(
+      'pageId',
+    );
+    const [only] = id;
+    return id.length === 1 && only !== undefined && /^\d{1,20}$/.test(only)
+      ? { space: null, id: only }
+      : 'not_a_page';
+  }
+  if (/^\/wiki\/x\/[^/?#]+/.test(written) || /^\/x\/[^/?#]+/.test(written)) return 'short_link';
+  return 'not_a_page';
 }
 
 export class ConfluenceDocuments implements Documents {
@@ -99,8 +121,10 @@ export class ConfluenceDocuments implements Documents {
     const { baseUrl, allowedSpaces } = this.#config;
     const named = pageOfLink(link, baseUrl);
     if (typeof named === 'string') throw new DocumentRefusedError(named);
-    // Before anything is asked: a link to a space that is not listed is never looked up at all.
-    if (!allowedSpaces.includes(named.space)) throw new DocumentRefusedError('not_allowed');
+    // Before anything is asked: a link that names a space which is not listed is never looked up.
+    if (named.space !== null && !allowedSpaces.includes(named.space)) {
+      throw new DocumentRefusedError('space_not_allowed');
+    }
 
     const raw = await this.#get(`/wiki/api/v2/pages/${named.id}?body-format=storage`, MAX_PAGE_BYTES);
     if (raw === null) throw new DocumentRefusedError('not_found');
@@ -111,21 +135,31 @@ export class ConfluenceDocuments implements Documents {
       throw new DocumentRefusedError('not_found');
     }
 
-    // Where the page really is, asked of the site: the space in a link is only what the link says.
+    // Where the page really is, asked of the site, decides: the space in a link is only what the
+    // link says (a page may have moved, and a link by number says nothing at all).
     const spaceRaw = await this.#get(`/wiki/api/v2/spaces/${page.data.spaceId}`, MAX_SPACE_BYTES);
     const space = SpaceSchema.safeParse(spaceRaw);
-    if (spaceRaw === null || !space.success) throw new DocumentRefusedError('not_allowed');
-    if (space.data.key !== named.space || !allowedSpaces.includes(space.data.key)) {
-      throw new DocumentRefusedError('not_allowed');
+    if (spaceRaw === null || !space.success || !allowedSpaces.includes(space.data.key)) {
+      throw new DocumentRefusedError('space_not_allowed');
     }
 
-    const text = storageToText(page.data.body.storage.value);
+    // Refused on its length before any work is done on it, and reduced with a time limit, giving
+    // the event loop its turn: one page must not hold up everyone else's requests.
+    const storage = page.data.body.storage.value;
+    if (storage.length > MAX_STORAGE_CHARS) throw new DocumentRefusedError('too_large');
+    let text: string;
+    try {
+      text = await storageToTextYielding(storage, { maxOutputChars: MAX_DOCUMENT_TEXT_CHARS });
+    } catch (error) {
+      if (error instanceof StorageRefusedError) throw new DocumentRefusedError('too_large');
+      throw error;
+    }
     if (text.length > MAX_DOCUMENT_TEXT_CHARS) throw new DocumentRefusedError('too_large');
     return {
       title: oneLine(page.data.title, MAX_DOCUMENT_TITLE_CHARS) || 'Untitled page',
       text,
-      // Built here from the configuration and the two checked parts, never the link as given.
-      url: `${baseUrl}/wiki/spaces/${named.space}/pages/${named.id}`,
+      // Built here from the configuration, the page's true space and its number: never the link as given.
+      url: `${baseUrl}/wiki/spaces/${space.data.key}/pages/${named.id}`,
     };
   }
 

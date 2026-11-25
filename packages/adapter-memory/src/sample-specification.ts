@@ -1,6 +1,6 @@
 import {
   applySpecOperation,
-  newSpecification,
+  startSpecification,
   type Slice,
   type Specification,
   type SpecOperation,
@@ -31,7 +31,10 @@ export function sampleSpecification(slice: Pick<Slice, 'key' | 'examples'>, toda
       changesBuild: true,
     },
   ];
-  let spec = newSpecification(slice);
+  const started = startSpecification(slice);
+  // The sample slice's examples are short plain lines: they always carry over.
+  if (!started.ok) throw new Error(started.reason);
+  let spec = started.spec;
   for (const operation of operations) {
     const done = applySpecOperation(spec, operation, { actor: 'Priya Nair', now });
     // The operations above are fixed and always fit; one that did not would be left out.

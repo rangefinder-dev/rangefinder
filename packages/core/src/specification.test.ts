@@ -5,12 +5,12 @@ import { SpecificationSchema, SpecOperationSchema } from './specification.js';
 import {
   applySpecOperation,
   exampleShapeProblems,
-  newSpecification,
   notReadyWords,
   readyConditions,
   specExamples,
   specExamplesHash,
   specRevision,
+  startSpecification,
 } from './specification-rules.js';
 
 const slice: Slice = {
@@ -28,14 +28,22 @@ const slice: Slice = {
   rank: null,
   grouped: null,
 };
+/** A specification started for the slice; the sample slice can always be carried over. */
+function newSpecification(of: Pick<Slice, 'key' | 'examples'>) {
+  const started = startSpecification(of);
+  if (!started.ok) throw new Error(started.reason);
+  return started.spec;
+}
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 25, 9, minute));
 const ana = { actor: 'Ana Lima', now: at(0) };
 
 /** Applies operations in turn; any refusal fails the test that asked. */
-function after(...ops: Array<[unknown, { actor: string; now: Date }?]>) {
+function after(
+  ...ops: Array<[unknown, { actor: string; now: Date }?, { draftedBy: string; source: string | null }?]>
+) {
   let spec = newSpecification(slice);
-  for (const [op, by] of ops) {
-    const done = applySpecOperation(spec, SpecOperationSchema.parse(op), by ?? ana);
+  for (const [op, by, drafted] of ops) {
+    const done = applySpecOperation(spec, SpecOperationSchema.parse(op), by ?? ana, drafted);
     if (!done.ok) throw new Error(done.reason);
     spec = done.spec;
   }
@@ -66,8 +74,9 @@ describe('examples', () => {
     const spec = after(
       [example],
       [
-        { ...example, drafted: { draftedBy: 'anthropic some-model', source: 'Workshop notes' } },
+        { ...example, drafted: { gather: 'a'.repeat(32), offer: 'e0' } },
         { actor: 'Ben', now: at(5) },
+        { draftedBy: 'anthropic some-model', source: 'Workshop notes' },
       ],
     );
     expect(spec.examples[1]?.origin).toEqual({ kind: 'person', by: 'Ana Lima', at: at(0).toISOString() });
@@ -190,6 +199,8 @@ describe('a three-perspectives session', () => {
           examplesChanged: 1,
           examplesRemoved: 0,
           outOfScopeAdded: 1,
+          outOfScopeRemoved: 0,
+          questionsRaised: 0,
           questionsAnswered: 1,
           decisions: 1,
         },
@@ -343,5 +354,197 @@ describe('what an operation is said to have done', () => {
     }
     expect(last).toMatchObject({ ok: false, reason: expect.stringMatching(/at most 40 examples/) });
     expect(spec.examples).toHaveLength(40);
+  });
+});
+
+describe('starting a specification from the description', () => {
+  const withExamples = (examples: Slice['examples']) => startSpecification({ key: 'CLAIM-1', examples });
+  const ok = makeExample('CLAIM-1-E1', 'a', 'b', 'c');
+
+  it('carries every example over exactly: the same ids and the same wording hashes', () => {
+    const odd = makeExample('CLAIM-1-E2', '  two  spaces and "quotes" ', 'café 中', 'x'.repeat(600));
+    const started = withExamples([ok, odd]);
+    if (!started.ok) throw new Error(started.reason);
+    expect(specExamples(started.spec)).toEqual([ok, odd]);
+  });
+
+  it('refuses, naming the example and what to do, when one cannot be carried over as it is', () => {
+    const cases: Array<[Slice['examples'][number], RegExp]> = [
+      [
+        makeExample('CLAIM-1-E2', 'a', 'b', 'x'.repeat(601)),
+        /^Example CLAIM-1-E2 in the ticket's description cannot be carried over as it is: its Then is longer than 600 characters\. Shorten it in the ticket/,
+      ],
+      [
+        makeExample('CLAIM-1-E2', 'line one\nline two', 'b', 'c'),
+        /its Given holds a line break or a character that is not plain text\. Put it on one line/,
+      ],
+      [
+        makeExample('CLAIM-1-E2', 'a', 'b\u202e', 'c'),
+        /its When holds a line break or a character that is not plain text/,
+      ],
+      [makeExample('bad id with spaces', 'a', 'b', 'c'), /its id cannot be used/],
+    ];
+    for (const [example, reason] of cases) {
+      const started = withExamples([ok, example]);
+      expect(started.ok).toBe(false);
+      if (!started.ok) expect(started.reason).toMatch(reason);
+    }
+    const many = withExamples(
+      Array.from({ length: 41 }, (_, i) => makeExample(`CLAIM-1-E${i + 1}`, 'a', 'b', 'c')),
+    );
+    expect(many).toEqual({
+      ok: false,
+      reason:
+        "The ticket's description holds 41 examples, and a specification holds at most 40. Nothing was carried over: a slice with this many wants splitting, or remove some from the ticket first.",
+    });
+    expect(withExamples([ok, ok]).ok).toBe(false);
+  });
+});
+
+describe('after review', () => {
+  const question = { type: 'add-question', question: 'Cap?', whoKnows: 'PO', changesBuild: true };
+
+  it('answering the same question again with the same words changes nothing; other words are refused', () => {
+    const spec = after([question], [{ type: 'answer-question', id: 'Q1', what: 'Cap at 500', why: 'Pilot' }]);
+    const again = applySpecOperation(
+      spec,
+      SpecOperationSchema.parse({ type: 'answer-question', id: 'Q1', what: 'Cap at 500', why: 'Pilot' }),
+      ana,
+    );
+    expect(again).toEqual({ ok: true, spec, did: null });
+    const other = SpecOperationSchema.parse({ type: 'answer-question', id: 'Q1', what: 'No cap', why: '' });
+    expect(applySpecOperation(spec, other, ana)).toMatchObject({ ok: false });
+  });
+
+  it('removing an open question that would change the build leaves a line in the decision log', () => {
+    const spec = after(
+      [question],
+      [
+        { type: 'remove-question', id: 'Q1' },
+        { actor: 'Ben', now: at(7) },
+      ],
+    );
+    expect(spec.openQuestions).toEqual([]);
+    expect(spec.decisions).toEqual([
+      {
+        id: 'D1',
+        what: 'Question removed without an answer: "Cap?"',
+        why: '',
+        by: 'Ben',
+        at: at(7).toISOString(),
+        drafted: null,
+      },
+    ]);
+    // One that would not change the build goes quietly.
+    const quiet = after([{ ...question, changesBuild: false }], [{ type: 'remove-question', id: 'Q1' }]);
+    expect(quiet.decisions).toEqual([]);
+  });
+
+  it('a session that raised a question, or removed an out-of-scope line, did not change nothing', () => {
+    const raised = after([session], [question], [{ type: 'end-session' }]);
+    expect(raised.sessions[0]?.changes).toMatchObject({ questionsRaised: 1, questionsAnswered: 0 });
+    expect(readyConditions(raised)[0]?.note).toBeUndefined();
+    const removed = after(
+      [{ type: 'add-out-of-scope', text: 'Refunds' }],
+      [session],
+      [{ type: 'remove-out-of-scope', id: 'O1' }],
+      [{ type: 'end-session' }],
+    );
+    expect(removed.sessions[0]?.changes).toMatchObject({ outOfScopeAdded: 0, outOfScopeRemoved: 1 });
+    expect(readyConditions(removed)[0]?.note).toBeUndefined();
+  });
+
+  it('says so when one person is named for every view, and who recorded the session', () => {
+    const alone = after(
+      [
+        {
+          ...session,
+          business: 'Ana Lima',
+          technical: 'ana lima',
+          testing: 'Ana Lima ',
+          sameReason: 'Nobody else was in',
+        },
+      ],
+      [example],
+      [{ type: 'end-session' }],
+    );
+    expect(readyConditions(alone)[0]).toMatchObject({
+      met: true,
+      reason:
+        'Ana Lima is named for every view, and recorded the session: one person went through it on 2026-11-25, not three perspectives together.',
+    });
+    const three = after([session], [example], [{ type: 'end-session' }, { actor: 'Ben', now: at(30) }]);
+    expect(readyConditions(three)[0]?.reason).toBe(
+      'Ana, Ben and Cy went through it on 2026-11-25, as recorded by Ana Lima and Ben.',
+    );
+  });
+
+  it('says so when the tester’s statement is made by someone not named as the testing view', () => {
+    const base: Array<[unknown, { actor: string; now: Date }?]> = [
+      [session],
+      [example],
+      [{ type: 'add-out-of-scope', text: 'Refunds' }],
+      [{ type: 'end-session' }],
+    ];
+    const byOther = after(...base, [{ type: 'declare-scenarios' }, { actor: 'Ana Lima', now: at(50) }]);
+    expect(readyConditions(byOther)[4]).toMatchObject({
+      met: true,
+      reason:
+        'Ana Lima said on 2026-11-25 that test scenarios are drafted from these examples. Ana Lima is not the person named as the testing view (Cy) in the last session.',
+    });
+    const byTester = after(...base, [{ type: 'declare-scenarios' }, { actor: 'cy', now: at(50) }]);
+    expect(readyConditions(byTester)[4]?.reason).toBe(
+      'cy said on 2026-11-25 that test scenarios are drafted from these examples.',
+    );
+  });
+
+  it('points out more vague Thens, and does not claim that the rest can be seen', () => {
+    for (const vague of [
+      'the system handles it',
+      'the user is happy',
+      'it is successful',
+      'the right thing happens',
+      'everything is fine',
+      'the request succeeds',
+      'an appropriate message is shown',
+      'the correct result is returned',
+      'it does what it should',
+      'the claim is validated',
+    ]) {
+      expect(exampleShapeProblems({ given: 'a', when: 'b', then: vague }), vague).toHaveLength(1);
+    }
+    expect(
+      exampleShapeProblems({ given: 'a', when: 'b', then: 'the message "Photo unreadable" is shown' }),
+    ).toEqual([]);
+    expect(readyConditions(after())[1]?.reason).toBe(
+      '1 example has a Given, a When and a Then, and no vague wording was found. Whether it is the right example, and whether its Then can really be seen, is for people to say.',
+    );
+  });
+
+  it('a drafted origin comes from what the server knows, never from the operation', () => {
+    const op = SpecOperationSchema.parse({ ...example, drafted: { gather: 'a'.repeat(32), offer: 'e0' } });
+    const known = applySpecOperation(newSpecification(slice), op, ana, {
+      draftedBy: 'some-model',
+      source: 'Notes',
+    });
+    if (!known.ok) throw new Error(known.reason);
+    expect(known.spec.examples.at(-1)?.origin).toMatchObject({
+      kind: 'drafted',
+      draftedBy: 'some-model',
+      source: 'Notes',
+      acceptedBy: 'Ana Lima',
+    });
+    // With nothing to tie it to, it is the person's own.
+    const unknown = applySpecOperation(newSpecification(slice), op, ana);
+    if (!unknown.ok) throw new Error(unknown.reason);
+    expect(unknown.spec.examples.at(-1)?.origin).toEqual({
+      kind: 'person',
+      by: 'Ana Lima',
+      at: at(0).toISOString(),
+    });
+    // A name for the drafter sent by the caller has no place in an operation.
+    expect(
+      SpecOperationSchema.safeParse({ ...example, drafted: { draftedBy: 'trust me', source: null } }).success,
+    ).toBe(false);
   });
 });

@@ -64,9 +64,10 @@ documentsContract('Confluence', () => {
       `${BASE}/wiki/spaces/SECRET/pages/202?space=CLAIMS`,
       // Not a page: an attachment, a short link, a page by number alone, the API itself.
       `${BASE}/wiki/download/attachments/101/secret.pdf`,
-      `${BASE}/wiki/spaces/CLAIMS/pages/101/attachments/secret.pdf/extra`,
       `${BASE}/wiki/x/AbCd`,
-      `${BASE}/wiki/pages/viewpage.action?pageId=101`,
+      `${BASE}/wiki/pages/viewpage.action?pageId=abc`,
+      `${BASE}/wiki/pages/viewpage.action?spaceKey=CLAIMS&title=Notes`,
+      `${BASE}/wiki/pages/editpage.action?pageId=101`,
       `${BASE}/wiki/api/v2/pages/101`,
       `${BASE}/wiki/spaces/CLAIMS/pages/101x`,
       `${BASE}/wiki/spaces/CLAIMS/pages/`,
@@ -107,15 +108,90 @@ describe('ConfluenceDocuments', () => {
     expect(page.text).toBe('Decisions\nClaims over 500 go to a person.');
   });
 
-  it('refuses a page that turns out to be in another space than the link says', async () => {
+  it('goes by the space the page is really in, asked of Confluence, whatever the link says', async () => {
     const { documents } = world();
     // The link claims an allowed space; the page itself lives in one that is not.
     await expect(documents.fetchPage(link('CLAIMS', '202'))).rejects.toMatchObject({
       name: 'DocumentRefusedError',
-      code: 'not_allowed',
+      code: 'space_not_allowed',
     });
-    // Allowed, but not the one the link names: the link is wrong, and is not followed on trust.
-    await expect(documents.fetchPage(link('ARCH', '101'))).rejects.toMatchObject({ code: 'not_allowed' });
+    // The link names another allowed space than the page's own (a page that was moved): it is read,
+    // and the address handed back is the true one.
+    const moved = await documents.fetchPage(link('ARCH', '101'));
+    expect(moved.url).toBe(`${BASE}/wiki/spaces/CLAIMS/pages/101`);
+  });
+
+  it('reads the links people copy: any title after the number, and a page by number alone', async () => {
+    const { fake, documents } = world();
+    for (const copied of [
+      link('CLAIMS', '101', '/Claims+workshop+notes'),
+      link('CLAIMS', '101', '/Caf%C3%A9+%26+notes%3F'),
+      link('CLAIMS', '101', '/Title/with/slashes?focusedCommentId=5#comment-5'),
+      link('CLAIMS', '101', '?atlOrigin=abc'),
+      `${BASE}/wiki/pages/viewpage.action?pageId=101`,
+      `${BASE}/wiki/pages/viewpage.action?spaceKey=CLAIMS&pageId=101&x=1#top`,
+    ]) {
+      const page = await documents.fetchPage(copied);
+      expect(page.title, copied).toBe('Claims workshop notes');
+      expect(page.url).toBe(`${BASE}/wiki/spaces/CLAIMS/pages/101`);
+    }
+    // Nothing of the title, the query or the fragment is ever sent.
+    expect(new Set(fake.requests.map((r) => r.url))).toEqual(
+      new Set([`${BASE}/wiki/api/v2/pages/101?body-format=storage`, `${BASE}/wiki/api/v2/spaces/1000`]),
+    );
+    // A page by number alone names no space, so the space is only known once Confluence is asked.
+    await expect(documents.fetchPage(`${BASE}/wiki/pages/viewpage.action?pageId=202`)).rejects.toMatchObject({
+      code: 'space_not_allowed',
+    });
+  });
+
+  it('each refusal says which rule failed, in fixed words', async () => {
+    const { fake, documents } = world();
+    const refusal = async (given: string) => {
+      const error = (await documents.fetchPage(given).catch((e: unknown) => e)) as Error & { code: string };
+      return [error.code, error.message];
+    };
+    expect(await refusal('https://evil.example/wiki/spaces/CLAIMS/pages/101')).toEqual([
+      'other_site',
+      'That link is not to the document site this deployment reads.',
+    ]);
+    expect(await refusal(link('SECRET', '202'))).toEqual([
+      'space_not_allowed',
+      'That page is in a space this deployment is not set up to read.',
+    ]);
+    expect(await refusal(`${BASE}/wiki/x/AbCd`)).toEqual([
+      'short_link',
+      'Short links cannot be read here. Open the page and copy its full address from the browser.',
+    ]);
+    expect(await refusal(`${BASE}/wiki/download/attachments/101/a.pdf`)).toEqual([
+      'not_a_page',
+      'That link is not to a page. Open the page itself and copy its address from the browser.',
+    ]);
+    expect(fake.requests).toEqual([]);
+    expect(await refusal(link('CLAIMS', '999'))).toEqual([
+      'not_found',
+      'That page was not found, or the account used here may not read it.',
+    ]);
+  });
+
+  it('refuses storage that is too long before reducing it, and a reduction that takes too long', async () => {
+    const { fake, documents } = world();
+    const body = (value: string) =>
+      new Response(
+        JSON.stringify({
+          id: '101',
+          status: 'current',
+          title: 'T',
+          spaceId: '1000',
+          body: { storage: { value } },
+        }),
+        { status: 200 },
+      );
+    // The reviewer's page: about 215,000 empty table cells.
+    fake.pageAnswer = () => body('<td></td>'.repeat(215_000));
+    const started = Date.now();
+    await expect(documents.fetchPage(link('CLAIMS', '101'))).rejects.toMatchObject({ code: 'too_large' });
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   it('does not read a draft or a page in the bin', async () => {
@@ -175,7 +251,7 @@ describe('ConfluenceDocuments', () => {
       .fetchPage('https://evil.example/wiki/spaces/CLAIMS/pages/101')
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(DocumentRefusedError);
-    expect((error as Error).message).toBe('That link is not to a page in a space this deployment may read.');
+    expect((error as Error).message).toBe('That link is not to the document site this deployment reads.');
   });
 });
 

@@ -15,18 +15,29 @@ export interface DocumentPage {
 }
 
 /**
- * Why a link was not read. Each is the asker's to put right, not an outage.
+ * Why a link was not read. Each is the asker's to put right, not an outage, and each names the
+ * rule that failed.
  *
- * - `not_allowed`: the link is not to the configured site, or not to a space the config allows.
- * - `not_a_page`: it is to the site, but not to a page (an attachment, a short link, a search).
+ * - `other_site`: the link is not to the configured site.
+ * - `space_not_allowed`: the page is in a space the config does not list.
+ * - `short_link`: a short link, which names no page until the site is asked to follow it.
+ * - `not_a_page`: it is to the site, but not to a page (an attachment, a search, the API).
  * - `not_found`: there is no such page, or the account may not read it.
  * - `too_large`: the page holds more than is ever read.
  */
-export type DocumentRefusal = 'not_allowed' | 'not_a_page' | 'not_found' | 'too_large';
+export type DocumentRefusal =
+  | 'other_site'
+  | 'space_not_allowed'
+  | 'short_link'
+  | 'not_a_page'
+  | 'not_found'
+  | 'too_large';
 
 const PHRASES: Record<DocumentRefusal, string> = {
-  not_allowed: 'That link is not to a page in a space this deployment may read.',
-  not_a_page: 'That link is not to a page: only a link to a page itself can be read.',
+  other_site: 'That link is not to the document site this deployment reads.',
+  space_not_allowed: 'That page is in a space this deployment is not set up to read.',
+  short_link: 'Short links cannot be read here. Open the page and copy its full address from the browser.',
+  not_a_page: 'That link is not to a page. Open the page itself and copy its address from the browser.',
   not_found: 'That page was not found, or the account used here may not read it.',
   too_large: 'That page is too large to read.',
 };

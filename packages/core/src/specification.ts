@@ -131,6 +131,9 @@ export const SpecSessionChangesSchema = z.strictObject({
   examplesChanged: z.number().int().min(0),
   examplesRemoved: z.number().int().min(0),
   outOfScopeAdded: z.number().int().min(0),
+  outOfScopeRemoved: z.number().int().min(0),
+  /** Questions that were not there when the session began: raising one is a change to the draft. */
+  questionsRaised: z.number().int().min(0),
   questionsAnswered: z.number().int().min(0),
   decisions: z.number().int().min(0),
 });
@@ -162,6 +165,7 @@ export const SpecActiveSessionSchema = z.strictObject({
       .array(z.strictObject({ id: exampleId, hash: z.string().regex(/^[0-9a-f]{12}$/) }))
       .max(MAX_SPEC_EXAMPLES),
     outOfScope: z.array(id('O')).max(MAX_SPEC_OUT_OF_SCOPE),
+    questions: z.array(id('Q')).max(MAX_SPEC_QUESTIONS),
     answered: z.array(id('Q')).max(MAX_SPEC_QUESTIONS),
     decisions: z.array(id('D')).max(MAX_SPEC_DECISIONS),
   }),
@@ -192,6 +196,18 @@ export const SpecificationSchema = z.strictObject({
 });
 export type Specification = z.infer<typeof SpecificationSchema>;
 
+/**
+ * Which offer of which gathering an accepted item came from. A reference and nothing more: what
+ * drafted it, and from which source, is what the server recorded when it issued the gathering.
+ * Nothing the caller says about the drafter is taken; a reference the server cannot find means
+ * the item is recorded as the person's own.
+ */
+export const DraftedRefSchema = z.strictObject({
+  gather: z.string().regex(/^[0-9a-f]{32}$/),
+  offer: z.string().regex(/^[edgc][0-9]{1,2}$/),
+});
+export type DraftedRef = z.infer<typeof DraftedRefSchema>;
+
 const exampleWords = {
   title: line(MAX_SPEC_TITLE).default(''),
   given: line(MAX_SPEC_PART),
@@ -209,7 +225,7 @@ export const SpecOperationSchema = z.discriminatedUnion('type', [
     type: z.literal('add-example'),
     ...exampleWords,
     /** Present when the person is accepting one item a model drafted. */
-    drafted: DraftedFromSchema.optional(),
+    drafted: DraftedRefSchema.optional(),
   }),
   z.strictObject({ type: z.literal('edit-example'), id: exampleId, ...exampleWords }),
   z.strictObject({ type: z.literal('remove-example'), id: exampleId }),
@@ -224,7 +240,7 @@ export const SpecOperationSchema = z.discriminatedUnion('type', [
     question: text(MAX_SPEC_LINE),
     whoKnows: line(200).default(''),
     changesBuild: z.boolean(),
-    drafted: DraftedFromSchema.optional(),
+    drafted: DraftedRefSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('answer-question'),
@@ -237,7 +253,7 @@ export const SpecOperationSchema = z.discriminatedUnion('type', [
     type: z.literal('add-decision'),
     what: text(MAX_SPEC_LINE),
     why: line(MAX_SPEC_LINE).default(''),
-    drafted: DraftedFromSchema.optional(),
+    drafted: DraftedRefSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('start-session'),
@@ -282,6 +298,10 @@ export function changesWords(changes: SpecSessionChanges): string {
   if (changes.examplesRemoved) parts.push(`${count(changes.examplesRemoved, 'example', 'examples')} removed`);
   if (changes.outOfScopeAdded)
     parts.push(`${count(changes.outOfScopeAdded, 'out-of-scope line', 'out-of-scope lines')} added`);
+  if (changes.outOfScopeRemoved)
+    parts.push(`${count(changes.outOfScopeRemoved, 'out-of-scope line', 'out-of-scope lines')} removed`);
+  if (changes.questionsRaised)
+    parts.push(`${count(changes.questionsRaised, 'question', 'questions')} raised`);
   if (changes.questionsAnswered)
     parts.push(`${count(changes.questionsAnswered, 'question', 'questions')} answered`);
   if (changes.decisions) parts.push(`${count(changes.decisions, 'decision', 'decisions')} recorded`);

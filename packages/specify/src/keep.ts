@@ -1,23 +1,50 @@
-import { type Specification, SpecificationSchema, specRevision, type User } from '@rangefinder-dev/core';
-import { MAX_NOTE_CHARS, plainText, type Tracker, type TrackerWriter } from '@rangefinder-dev/ports';
+import {
+  changesWords,
+  contentHash,
+  MAX_SPEC_SESSIONS,
+  SPEC_VERSION,
+  type Specification,
+  SpecificationSchema,
+  specRevision,
+  type User,
+} from '@rangefinder-dev/core';
+import {
+  MAX_NOTE_CHARS,
+  PortUnavailableError,
+  plainText,
+  type Tracker,
+  type TrackerWriter,
+} from '@rangefinder-dev/ports';
+import { z } from 'zod';
 
 /*
- * Where a specification is kept: on the slice's own ticket, as two of Rangefinder's notes, each
- * under a marker that carries the version of its shape. Rangefinder keeps none of it itself.
+ * Where a specification is kept: on the slice's own ticket, as one of Rangefinder's notes.
+ * Rangefinder keeps none of it itself.
  *
- * - the definition: the examples, what is out of scope, the questions, the tester's statement and
- *   any session now open;
- * - the history: the decision log and the sessions held.
+ * A note begins with the specification as people read it, and ends with one line that Rangefinder
+ * reads. Only that last line is ever read back: the words above it are for whoever opens the
+ * ticket, and are never parsed.
  *
- * Two notes and not one so that a long history does not use up the room of the definition. A note
- * is read back only through `Tracker.getNote`, which hands back only what the writer wrote: words
- * anyone else leaves on the ticket are never read as a specification, whatever they look like.
+ * One note holds everything while everything fits. When it does not, the decision log and the
+ * sessions move to a second note, and the first says what it expects the second to hold (a hash)
+ * and carries the lines the second may not have yet, so that a write of the second that fails
+ * loses nothing and doubles nothing: it is seen on the next read and put right by the next write.
+ *
+ * A note is read back only through `Tracker.getNote`, which hands back only what the writer
+ * wrote: words anyone else leaves on the ticket are never read as a specification.
  */
 
 export const SPEC_MARKER = 'specification-v1';
 export const SPEC_LOG_MARKER = 'specification-log-v1';
 
-/** A specification that would not fit its note. It is refused whole: half a specification misleads. */
+const MACHINE_HEADING = 'Everything below this line is for Rangefinder. Do not edit it.';
+const HISTORY_MISMATCH =
+  'The decision log and sessions kept on the ticket do not match what the specification expects (the comment may have been edited by hand, or a write was lost). What can be read is shown.';
+/** How many of the latest decisions and sessions the readable part lists. The line below it holds them all. */
+const READABLE_DECISIONS = 5;
+const READABLE_SESSIONS = 3;
+
+/** A specification that would not fit its notes. It is refused whole: half a specification misleads. */
 export class SpecTooLargeError extends Error {
   readonly part: 'definition' | 'history';
   constructor(part: 'definition' | 'history') {
@@ -31,36 +58,199 @@ export class SpecTooLargeError extends Error {
   }
 }
 
+/** The ticket holds a specification written by a newer Rangefinder. It is never written over. */
+export class NewerSpecificationError extends Error {
+  constructor() {
+    super(
+      'The specification on this ticket was kept by a newer version of Rangefinder than this one, so it is not changed here. Upgrade this deployment.',
+    );
+    this.name = 'NewerSpecificationError';
+  }
+}
+
+type History = Pick<Specification, 'decisions' | 'sessions'>;
+
+const day = (at: string): string => at.slice(0, 10);
+
+function historyLines(history: History): string[] {
+  const lines: string[] = [];
+  if (history.decisions.length > 0) {
+    const shown = history.decisions.slice(-READABLE_DECISIONS);
+    lines.push('', 'Latest decisions');
+    for (const decision of shown) {
+      lines.push(
+        `- ${day(decision.at)}: ${decision.what}${decision.why ? ` Why: ${decision.why}` : ''} (${decision.by})`,
+      );
+    }
+    const earlier = history.decisions.length - shown.length;
+    if (earlier > 0) lines.push(`(and ${earlier} earlier, in Rangefinder)`);
+  }
+  if (history.sessions.length > 0) {
+    lines.push('', 'Three-perspectives sessions');
+    for (const session of history.sessions.slice(-READABLE_SESSIONS)) {
+      const { business, technical, testing, design } = session.views;
+      lines.push(
+        `- ${day(session.endedAt)}: business ${business}, technical ${technical}, testing ${testing}${design ? `, design ${design}` : ''}. ${changesWords(session.changes) || 'No changes to the draft'}. Recorded by ${session.endedBy}.`,
+      );
+    }
+  }
+  return lines;
+}
+
+/**
+ * The specification as people read it on the ticket. For readers only: nothing ever parses it.
+ * `history` says whether the decision log and the sessions are in this note.
+ */
+export function readableSpecification(spec: Specification, part: 'all' | 'definition' | 'history'): string {
+  if (part === 'history') {
+    return [
+      `Decision log and sessions of the specification of ${spec.sliceKey}. Kept by Rangefinder: change it there, not here.`,
+      ...historyLines(spec),
+    ].join('\n');
+  }
+  const lines = [`Specification of ${spec.sliceKey}. Kept by Rangefinder: change it there, not here.`];
+  if (spec.examples.length > 0) {
+    lines.push('', 'Examples');
+    for (const example of spec.examples) {
+      lines.push(
+        '',
+        `${example.id}${example.title ? `: ${example.title}` : ''}`,
+        `  Given ${example.given}`,
+        `  When ${example.when}`,
+        `  Then ${example.then}`,
+      );
+    }
+  }
+  if (spec.outOfScope.length > 0) {
+    lines.push('', 'Out of scope');
+    for (const item of spec.outOfScope) {
+      lines.push(`- ${item.text}${item.laterSlice ? ` (later: ${item.laterSlice})` : ''}`);
+    }
+  }
+  const open = spec.openQuestions.filter((question) => question.state === 'open');
+  if (open.length > 0) {
+    lines.push('', 'Open questions');
+    for (const question of open) {
+      lines.push(
+        `- ${question.id}: ${question.question} Who would know: ${question.whoKnows || 'not said'}. Its answer ${question.changesBuild ? 'would' : 'would not'} change what gets built.`,
+      );
+    }
+  }
+  if (part === 'all') lines.push(...historyLines(spec));
+  else lines.push('', 'The decision log and the sessions are in the next comment from Rangefinder.');
+  return lines.join('\n');
+}
+
 /** Compact, and with every character a tracker would tidy away written as an escape, as a plan is kept. */
-const noteText = (value: unknown): string =>
+const machineLine = (value: unknown): string =>
   JSON.stringify(value).replace(
     /[\u007f-\u009f\u2028\u2029]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
   );
+const note = (readable: string, machine: unknown): string =>
+  `${readable}\n\n${MACHINE_HEADING}\n${machineLine(machine)}`;
 
-/** The two notes' words for a specification. */
-export function specNotes(spec: Specification): { main: string; log: string } {
-  const { decisions, sessions, ...definition } = spec;
+const historyOf = (spec: Specification): History => ({ decisions: spec.decisions, sessions: spec.sessions });
+const same = (a: unknown, b: unknown): boolean => contentHash(a) === contentHash(b);
+
+/** What of `history` the second note, as last read, does not hold. */
+function pendingOf(history: History, logged: History | null): History {
+  const decisions = logged?.decisions ?? [];
+  const sessions = logged?.sessions ?? [];
   return {
-    main: noteText(definition),
-    log: noteText({ version: spec.version, sliceKey: spec.sliceKey, decisions, sessions }),
+    decisions: history.decisions.filter((d) => !decisions.some((held) => same(held, d))),
+    sessions: history.sessions.filter((s) => !sessions.some((held) => same(held, s))),
   };
 }
 
-const DefinitionSchema = SpecificationSchema.omit({ decisions: true, sessions: true });
-const HistorySchema = SpecificationSchema.pick({
+/**
+ * The words of the notes for a specification: `single` when everything fits one note, else null,
+ * and then `main` (the definition, with what it expects of the history) and `log`. `logged` is
+ * what the second note held when it was last read.
+ */
+export function specNotes(
+  spec: Specification,
+  logged: History | null,
+): { single: string | null; main: string; log: string } {
+  const single = note(readableSpecification(spec, 'all'), spec);
+  const { decisions, sessions, ...definition } = spec;
+  const history = { decisions, sessions };
+  return {
+    single: single.length <= MAX_NOTE_CHARS ? single : null,
+    main: note(readableSpecification(spec, 'definition'), {
+      ...definition,
+      history: { hash: contentHash(history), pending: pendingOf(history, logged) },
+    }),
+    log: note(readableSpecification(spec, 'history'), {
+      version: spec.version,
+      sliceKey: spec.sliceKey,
+      ...history,
+    }),
+  };
+}
+
+const HistorySchema = SpecificationSchema.pick({ decisions: true, sessions: true });
+const SplitSchema = SpecificationSchema.omit({ decisions: true, sessions: true }).extend({
+  history: z.strictObject({
+    hash: z.string().regex(/^[0-9a-f]{64}$/),
+    pending: HistorySchema,
+  }),
+});
+const LogSchema = SpecificationSchema.pick({
   version: true,
   sliceKey: true,
   decisions: true,
   sessions: true,
 });
 
-function parse(text: string): unknown {
+/** The one line Rangefinder reads: the last line of the note that is not blank. Everything above is for people. */
+function machineOf(text: string): unknown {
+  const lines = text.split('\n');
+  let last = lines.length - 1;
+  while (last >= 0 && (lines[last] ?? '').trim() === '') last -= 1;
+  if (last < 0) return undefined;
   try {
-    return JSON.parse(text);
+    return JSON.parse(lines[last] ?? '');
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A list with identical repeats made one. `clash` is called for each id that two different things
+ * share; those are left out of what is returned.
+ */
+function withoutRepeats<T>(items: readonly T[], idOf: (item: T) => string, clash: (id: string) => void): T[] {
+  const first = new Map<string, T>();
+  const clashing = new Set<string>();
+  for (const item of items) {
+    const id = idOf(item);
+    const held = first.get(id);
+    if (held === undefined) first.set(id, item);
+    else if (!same(held, item)) clashing.add(id);
+  }
+  for (const id of clashing) clash(id);
+  return [...first].filter(([id]) => !clashing.has(id)).map(([, item]) => item);
+}
+
+/** A history with no id used twice. Two different decisions under one id are a problem, and neither is kept. */
+function soundHistory(history: History, problems: string[]): History {
+  return {
+    decisions: withoutRepeats(
+      history.decisions,
+      (d) => d.id,
+      (id) =>
+        problems.push(
+          `The ticket holds two different decisions with the id ${id}. Neither is shown: put the comment right in the tracker.`,
+        ),
+    ),
+    // A session has no id: the same session written twice is one, and two that differ are two.
+    sessions: withoutRepeats(
+      history.sessions,
+      (s) => contentHash(s),
+      () => undefined,
+    ),
+  };
 }
 
 export type KeptSpecification =
@@ -68,11 +258,19 @@ export type KeptSpecification =
   | { state: 'none' }
   /** There is a note under the marker, and it does not read as a specification for this slice. */
   | { state: 'unreadable' }
+  /** There is a note under the marker written by a newer Rangefinder. It is not read, and never written over. */
+  | { state: 'newer' }
   | {
       state: 'kept';
       spec: Specification;
-      /** Set when the history could not be read: the definition stands, with an empty history. */
-      logUnreadable?: true;
+      /** True when the history is in a second note. */
+      split: boolean;
+      /** What the second note held, when there is one and it could be read. For the next write. */
+      logged: History | null;
+      /** Set when the second note lacks lines the first one carried: nothing is lost, and the next write puts it right. */
+      historyUnwritten?: true;
+      /** What is wrong with what the ticket holds, as sentences a page can show. */
+      problems: string[];
     };
 
 /**
@@ -84,63 +282,171 @@ export async function readSpecification(
   sliceKey: string,
   options: { history?: boolean } = {},
 ): Promise<KeptSpecification> {
-  const note = await tracker.getNote(sliceKey, SPEC_MARKER);
-  if (!note) return { state: 'none' };
-  const definition = DefinitionSchema.safeParse(parse(note.text));
-  if (!definition.success || definition.data.sliceKey !== sliceKey) return { state: 'unreadable' };
-  const empty: Specification = { ...definition.data, decisions: [], sessions: [] };
-  // Whoever only wants the examples does not pay for a second reading of the ticket.
-  if (options.history === false) return { state: 'kept', spec: empty };
-  const logNote = await tracker.getNote(sliceKey, SPEC_LOG_MARKER);
-  if (!logNote) return { state: 'kept', spec: empty };
-  const history = HistorySchema.safeParse(parse(logNote.text));
-  if (!history.success || history.data.sliceKey !== sliceKey) {
-    return { state: 'kept', spec: empty, logUnreadable: true };
+  const kept = await tracker.getNote(sliceKey, SPEC_MARKER);
+  if (!kept) return { state: 'none' };
+  const machine = machineOf(kept.text);
+  const version = (machine as { version?: unknown } | undefined)?.version;
+  if (typeof version === 'number' && version > SPEC_VERSION) return { state: 'newer' };
+
+  const problems: string[] = [];
+  let clashed = false;
+  const noClash = () => {
+    clashed = true;
+  };
+  const definitionOf = <T extends Pick<Specification, 'examples' | 'outOfScope' | 'openQuestions'>>(
+    read: T,
+  ): T => ({
+    ...read,
+    examples: withoutRepeats(read.examples, (e) => e.id, noClash),
+    outOfScope: withoutRepeats(read.outOfScope, (o) => o.id, noClash),
+    openQuestions: withoutRepeats(read.openQuestions, (q) => q.id, noClash),
+  });
+
+  const whole = SpecificationSchema.safeParse(machine);
+  if (whole.success) {
+    if (whole.data.sliceKey !== sliceKey) return { state: 'unreadable' };
+    const spec = { ...definitionOf(whole.data), ...soundHistory(whole.data, problems) };
+    // Two different examples under one id: which is meant cannot be known, so none of it is used.
+    if (clashed) return { state: 'unreadable' };
+    return { state: 'kept', spec, split: false, logged: null, problems };
   }
+  const split = SplitSchema.safeParse(machine);
+  if (!split.success || split.data.sliceKey !== sliceKey) return { state: 'unreadable' };
+  const { history: expected, ...rest } = split.data;
+  const definition = definitionOf(rest);
+  if (clashed) return { state: 'unreadable' };
+  // Whoever only wants the examples does not pay for a second reading of the ticket.
+  if (options.history === false) {
+    return {
+      state: 'kept',
+      spec: { ...definition, decisions: [], sessions: [] },
+      split: true,
+      logged: null,
+      problems,
+    };
+  }
+  const logNote = await tracker.getNote(sliceKey, SPEC_LOG_MARKER);
+  const log = logNote ? LogSchema.safeParse(machineOf(logNote.text)) : null;
+  const logged: History | null =
+    log?.success && log.data.sliceKey === sliceKey
+      ? { decisions: log.data.decisions, sessions: log.data.sessions }
+      : null;
+  const empty: History = { decisions: [], sessions: [] };
+  if (logged && contentHash(logged) === expected.hash) {
+    return {
+      state: 'kept',
+      spec: { ...definition, ...soundHistory(logged, problems) },
+      split: true,
+      logged,
+      problems,
+    };
+  }
+  // The second note is behind, or missing. The first carried what it lacked: together they are whole.
+  const base = logged ?? empty;
+  const pending = pendingOf(expected.pending, base);
+  const merged: History = {
+    decisions: [...base.decisions, ...pending.decisions],
+    sessions: [...base.sessions, ...pending.sessions].slice(-MAX_SPEC_SESSIONS),
+  };
+  if (contentHash(merged) === expected.hash && HistorySchema.safeParse(merged).success) {
+    return {
+      state: 'kept',
+      spec: { ...definition, ...soundHistory(merged, problems) },
+      split: true,
+      logged,
+      historyUnwritten: true,
+      problems,
+    };
+  }
+  // Neither as it stands nor with what was carried: said, and what can be read is shown.
+  const readable = HistorySchema.safeParse(merged).success ? merged : empty;
+  problems.push(HISTORY_MISMATCH);
   return {
     state: 'kept',
-    spec: { ...definition.data, decisions: history.data.decisions, sessions: history.data.sessions },
+    spec: { ...definition, ...soundHistory(readable, problems) },
+    split: true,
+    logged,
+    problems,
   };
 }
 
+/** What the tracker's own tidying would leave must still be exactly this. */
+function survives(text: string, machine: unknown): boolean {
+  return same(machineOf(plainText(text)), machine) || text.length === 0;
+}
+
+export interface KeptResult {
+  /** False when the slice is not there to be written to: nothing was written. */
+  written: boolean;
+  /**
+   * False when the definition was written and the second note could not be: the act is kept and
+   * reads back whole, and the next write puts the second note right.
+   */
+  historyWritten: boolean;
+}
+
 /**
- * Writes the specification to the slice's ticket, for the person who acted. Only the note that
- * differs from `previous` is written (both, when there is no `previous` or `all` is set). Checked
- * before anything is written: one that would not fit, or would not read back as itself, is refused
- * and the ticket is left as it was. False when the slice is not there to be written to.
+ * Writes the specification to the slice's ticket, for the person who acted. `before` is what was
+ * read from the ticket just now (null when it had none). Checked before anything is written: one
+ * that would not fit, or would not read back as itself, is refused and the ticket is left as it was.
+ *
+ * In one note when it fits. Otherwise in two, the definition first; except on the very write that
+ * goes from one note to two, where the history goes first, because until the definition says the
+ * history is elsewhere nobody reads the second note, so a failure in between loses nothing.
  */
 export async function keepSpecification(
   writer: Pick<TrackerWriter, 'upsertNote'>,
   sliceKey: string,
   spec: Specification,
-  previous: Specification | null,
+  before: KeptSpecification | null,
   actor: User,
-  options: { all?: boolean } = {},
-): Promise<boolean> {
+  options: {
+    /** To look for a newer specification when the caller has not read the ticket itself. */ tracker?: Pick<
+      Tracker,
+      'getNote'
+    >;
+  } = {},
+): Promise<KeptResult> {
+  const found =
+    before ??
+    (options.tracker ? await readSpecification(options.tracker, sliceKey, { history: false }) : null);
+  if (found?.state === 'newer') throw new NewerSpecificationError();
   const checked = SpecificationSchema.parse(spec);
-  const notes = specNotes(checked);
+  const wasSplit = found?.state === 'kept' && found.split;
+  const logged = found?.state === 'kept' && found.split ? found.logged : null;
+  const history = historyOf(checked);
+  // Going from one note to two, the second is written whole first, so the first has nothing to carry.
+  const notes = specNotes(checked, wasSplit ? logged : history);
+  const write = async (marker: string, text: string): Promise<boolean> =>
+    (await writer.upsertNote(sliceKey, { marker, text, actor })) !== null;
+
+  if (notes.single !== null) {
+    if (!survives(notes.single, JSON.parse(machineLine(checked)))) throw new SpecTooLargeError('definition');
+    if (!(await write(SPEC_MARKER, notes.single))) return { written: false, historyWritten: false };
+    // Back to one note: the second is no longer read. It is brought up to date all the same, so
+    // that whoever reads the ticket does not find an old log beside a new specification.
+    if (wasSplit) await write(SPEC_LOG_MARKER, notes.log).catch(() => false);
+    return { written: true, historyWritten: true };
+  }
   if (notes.main.length > MAX_NOTE_CHARS) throw new SpecTooLargeError('definition');
   if (notes.log.length > MAX_NOTE_CHARS) throw new SpecTooLargeError('history');
-  // What the tracker's own tidying would leave must still be this specification.
-  const back = {
-    ...(parse(plainText(notes.main)) as object),
-    ...(parse(plainText(notes.log)) as object),
-  };
-  const read = SpecificationSchema.safeParse(back);
-  if (!read.success || specRevision(read.data) !== specRevision(checked)) {
+  if (specRevision(SpecificationSchema.parse({ ...checked })) !== specRevision(checked)) {
     throw new SpecTooLargeError('definition');
   }
-  const before = previous && !options.all ? specNotes(previous) : null;
-  const hasHistory = checked.decisions.length > 0 || checked.sessions.length > 0;
-  // The history first: a decision that is recorded while its question still reads as open is put
-  // right by doing the act again; a question that reads as answered by a decision nobody can find is not.
-  if (before ? before.log !== notes.log : hasHistory || options.all === true) {
-    const kept = await writer.upsertNote(sliceKey, { marker: SPEC_LOG_MARKER, text: notes.log, actor });
-    if (!kept) return false;
+  if (!wasSplit) {
+    // From one note to two. The history first: it is not read until the definition points at it.
+    if (!(await write(SPEC_LOG_MARKER, notes.log))) return { written: false, historyWritten: false };
+    if (!(await write(SPEC_MARKER, notes.main))) return { written: false, historyWritten: true };
+    return { written: true, historyWritten: true };
   }
-  if (!before || before.main !== notes.main) {
-    const kept = await writer.upsertNote(sliceKey, { marker: SPEC_MARKER, text: notes.main, actor });
-    if (!kept) return false;
+  if (!(await write(SPEC_MARKER, notes.main))) return { written: false, historyWritten: false };
+  // Nothing new for the second note: it is left alone.
+  if (logged && same(logged, history)) return { written: true, historyWritten: true };
+  try {
+    return { written: true, historyWritten: await write(SPEC_LOG_MARKER, notes.log) };
+  } catch (error) {
+    // The act is kept: the definition carries the lines the second note lacks. Said, not thrown.
+    if (error instanceof PortUnavailableError) return { written: true, historyWritten: false };
+    throw error;
   }
-  return true;
 }

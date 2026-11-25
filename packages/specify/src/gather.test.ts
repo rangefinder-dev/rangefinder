@@ -1,8 +1,8 @@
 import {
   makeExample,
-  newSpecification,
   type Slice,
   SpecifyGatherResponseSchema,
+  startSpecification,
 } from '@rangefinder-dev/core';
 import { type AgentRuntime, PortUnavailableError } from '@rangefinder-dev/ports';
 import { describe, expect, it, vi } from 'vitest';
@@ -32,7 +32,9 @@ const sources: GatherSource[] = [
   },
   { kind: 'page', label: 'Claims policy', text: 'Small claims may one day be approved automatically.' },
 ];
-const spec = newSpecification(slice);
+const started = startSpecification(slice);
+if (!started.ok) throw new Error(started.reason);
+const spec = started.spec;
 
 /** An agent that answers with `answer`, carrying the marker it was given in the prompt. */
 function answering(answer: Record<string, unknown> | string) {
@@ -61,9 +63,7 @@ const full = {
   decisions: [
     { what: 'Claims over 500 go to a person', why: '', source: 1, passage: 'claims over 500 go to a person' },
   ],
-  undecided: [
-    { question: 'What counts as a small claim?', whoWouldKnow: 'Head of claims', changesBuild: true },
-  ],
+  undecided: [{ question: 'What counts as a small claim?', whoWouldKnow: 'Head of claims' }],
   challenges: [{ question: 'What if the same receipt is submitted twice?', about: 'CLAIM-1-E1' }],
 };
 
@@ -119,7 +119,11 @@ describe('the prompt', () => {
 
   it('describes the reply in words and has no field for an answer to an undecided question', () => {
     expect(prompt).toContain('"marker": "abc123abc123abc123abc123"');
-    expect(prompt).toMatch(/"undecided": .*"question", "whoWouldKnow" and "changesBuild"/);
+    expect(prompt).toMatch(
+      /"undecided": .*"question" and "whoWouldKnow"\. Those two properties and no others/,
+    );
+    // Whether an answer would change the build is a person's to say: the model is not asked.
+    expect(prompt).not.toMatch(/changesBuild/);
     expect(prompt).not.toMatch(/"answer"/);
   });
 });
@@ -144,8 +148,9 @@ describe('gatherFromSources', () => {
     expect(result).toEqual({
       ok: true,
       examples: [
-        { ...full.examples[0], verbatim: true },
+        { id: 'e0', ...full.examples[0], verbatim: true },
         {
+          id: 'e1',
           title: 'Made up',
           given: 'a',
           when: 'b',
@@ -156,9 +161,10 @@ describe('gatherFromSources', () => {
         },
       ],
       // Letter case and spacing aside, the words are in the source.
-      decisions: [{ ...full.decisions[0], verbatim: true }],
-      undecided: full.undecided,
-      challenges: full.challenges,
+      decisions: [{ id: 'd0', ...full.decisions[0] }],
+      decisionsNotFound: [],
+      undecided: [{ id: 'g0', ...full.undecided[0] }],
+      challenges: [{ id: 'c0', ...full.challenges[0] }],
       leftOut: 0,
     });
     expect(agent.run).toHaveBeenCalledTimes(1);
@@ -166,9 +172,14 @@ describe('gatherFromSources', () => {
     expect(Object.keys(agent.run.mock.calls[0]?.[0] ?? {})).toEqual(['prompt']);
     if (result.ok) {
       const { ok: _ok, leftOut: _left, ...offers } = result;
-      expect(SpecifyGatherResponseSchema.safeParse({ draftedBy: 'x', sources: [], ...offers }).success).toBe(
-        true,
-      );
+      expect(
+        SpecifyGatherResponseSchema.safeParse({
+          gather: 'a'.repeat(32),
+          draftedBy: 'x',
+          sources: [],
+          ...offers,
+        }).success,
+      ).toBe(true);
     }
   });
 
@@ -180,21 +191,18 @@ describe('gatherFromSources', () => {
       agent: answering({
         ...full,
         undecided: [
-          {
-            question: 'What counts as small?',
-            whoWouldKnow: 'Head of claims',
-            changesBuild: true,
-            answer: 'Under 100.',
-          },
-          { question: 'Is there a cap?', whoWouldKnow: 'PO', changesBuild: true, suggestedAnswer: '500' },
-          { question: 'Who pays?', whoWouldKnow: 'Finance', changesBuild: false },
+          { question: 'What counts as small?', whoWouldKnow: 'Head of claims', answer: 'Under 100.' },
+          { question: 'Is there a cap?', whoWouldKnow: 'PO', suggestedAnswer: '500' },
+          // The model is not asked whether an answer would change the build, and may not say.
+          { question: 'Is it urgent?', whoWouldKnow: 'PO', changesBuild: true },
+          { question: 'Who pays?', whoWouldKnow: 'Finance' },
         ],
       }),
     });
     expect(result).toMatchObject({
       ok: true,
-      undecided: [{ question: 'Who pays?', whoWouldKnow: 'Finance', changesBuild: false }],
-      leftOut: 2,
+      undecided: [{ id: 'g0', question: 'Who pays?', whoWouldKnow: 'Finance' }],
+      leftOut: 3,
     });
     expect(JSON.stringify(result)).not.toMatch(/Under 100|"500"/);
   });
@@ -230,7 +238,7 @@ describe('gatherFromSources', () => {
           })),
         ],
         decisions: 'nope',
-        undecided: [{ question: '', whoWouldKnow: 'PO', changesBuild: true }],
+        undecided: [{ question: '', whoWouldKnow: 'PO' }],
         challenges: [{ question: 'Q?', about: 'NOT-AN-EXAMPLE' }, { question: 'R?' }],
       }),
     });
@@ -244,8 +252,8 @@ describe('gatherFromSources', () => {
     expect(result.undecided).toEqual([]);
     // An example that is not in the draft is not named.
     expect(result.challenges).toEqual([
-      { question: 'Q?', about: null },
-      { question: 'R?', about: null },
+      { id: 'c0', question: 'Q?', about: null },
+      { id: 'c1', question: 'R?', about: null },
     ]);
     expect(result.leftOut).toBeGreaterThan(20);
     expect(result).not.toHaveProperty('approved');
@@ -283,6 +291,7 @@ describe('gatherFromSources', () => {
     expect(Object.keys(result).sort()).toEqual([
       'challenges',
       'decisions',
+      'decisionsNotFound',
       'examples',
       'leftOut',
       'ok',
@@ -345,9 +354,59 @@ describe('gatherFromSources', () => {
     ]) {
       expect(await gatherFromSources({ slice, spec, sources, agent: answering(text) })).toMatchObject({
         ok: true,
-        challenges: [{ question: 'Q?', about: null }],
+        challenges: [{ id: 'c0', question: 'Q?', about: null }],
       });
     }
+  });
+});
+
+describe('answers through other doors', () => {
+  it('a decision is offered only when its passage is in its source; the rest are set apart', async () => {
+    const result = await gatherFromSources({
+      slice,
+      spec,
+      sources,
+      agent: answering({
+        ...full,
+        decisions: [
+          full.decisions[0],
+          // An answer to the open question, dressed as something already decided.
+          {
+            what: 'A small claim is one under 100',
+            why: 'Obvious',
+            source: 1,
+            passage: 'small claims are under 100',
+          },
+          { what: 'No passage at all', why: '', source: 2, passage: '' },
+        ],
+      }),
+    });
+    if (!result.ok) throw new Error('expected offers');
+    expect(result.decisions).toEqual([{ id: 'd0', ...full.decisions[0] }]);
+    expect(result.decisionsNotFound).toEqual([
+      {
+        id: 'd1',
+        what: 'A small claim is one under 100',
+        why: 'Obvious',
+        source: 1,
+        passage: 'small claims are under 100',
+      },
+      { id: 'd2', what: 'No passage at all', why: '', source: 2, passage: '' },
+    ]);
+  });
+
+  it('a question whose words hold an answer is still only a question offered to a person', async () => {
+    const result = await gatherFromSources({
+      slice,
+      spec,
+      sources,
+      agent: answering({
+        ...full,
+        undecided: [{ question: 'Is the cap 500? (It should be.)', whoWouldKnow: 'PO' }],
+      }),
+    });
+    // Not caught, and not claimed to be: it is text for a person to read before accepting.
+    expect(result).toMatchObject({ ok: true, undecided: [{ question: 'Is the cap 500? (It should be.)' }] });
   });
 });
 
