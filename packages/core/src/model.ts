@@ -5,6 +5,7 @@ export * from './defect-count.js';
 export * from './example.js';
 export * from './example-tag.js';
 export * from './flags.js';
+export * from './flow.js';
 export * from './moves.js';
 export * from './plan.js';
 export * from './platform-title.js';
