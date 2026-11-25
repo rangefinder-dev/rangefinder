@@ -16,7 +16,7 @@ import {
   ProvedSchema,
   SystemProofSchema,
 } from './proof.js';
-import { LinkUrlSchema } from './slice.js';
+import { LinkUrlSchema, MAX_GROUPED_FROM } from './slice.js';
 import { StageSchema } from './stage.js';
 
 /**
@@ -232,6 +232,23 @@ export const ReleaseItemSchema = z.strictObject({
   /** Status against flag, when they disagree. */
   mismatch: z.string().max(300).nullable(),
   merged: MergeStateSchema,
+  /**
+   * Only for a slice the tracker shows from several stories: each of them, whether it carries
+   * the release, and whether it carries the dark label (null for a story that is not in the
+   * release: its labels were not read). The item is the slice, under the key it is shown under.
+   */
+  stories: z
+    .array(
+      z.strictObject({
+        key: z.string().min(1).max(100),
+        title: z.string().max(MAX_RELEASE_TITLE),
+        url: LinkUrlSchema.nullable(),
+        inRelease: z.boolean(),
+        dark: z.boolean().nullable(),
+      }),
+    )
+    .max(MAX_GROUPED_FROM)
+    .optional(),
 });
 export type ReleaseItem = z.infer<typeof ReleaseItemSchema>;
 

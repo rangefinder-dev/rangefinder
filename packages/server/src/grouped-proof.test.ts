@@ -101,7 +101,9 @@ test('a specification is kept for the slice, on the story it is shown under, and
   const note = await deps.tracker.getNote('CLAIM-31', SPEC_MARKER);
   expect(note?.stories?.on).toBe('CLAIM-30');
   // Read from any of its stories' keys, the same specification.
-  const fromAStory = SpecifyPageResponseSchema.parse(await (await app.request('/api/slices/CLAIM-32/specify')).json());
+  const fromAStory = SpecifyPageResponseSchema.parse(
+    await (await app.request('/api/slices/CLAIM-32/specify')).json(),
+  );
   expect(fromAStory.revision).toBe(kept.revision);
   expect(fromAStory.specification?.examples.map((example) => example.id)).toEqual(['CLAIM-30-E1']);
 });

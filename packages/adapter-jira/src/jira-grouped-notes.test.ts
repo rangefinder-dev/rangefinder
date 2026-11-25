@@ -1,4 +1,6 @@
-import { PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
+import type { Evidence } from '@rangefinder-dev/core';
+import { PortUnavailableError, SliceStoriesRefusedError, structuredNoteText } from '@rangefinder-dev/ports';
+import { addEvidence, proofMarker, readEvidence } from '@rangefinder-dev/release';
 import { CONTRACT_ACTOR as ACTOR } from '@rangefinder-dev/testing';
 import { describe, expect, test } from 'vitest';
 import { textToAdf } from './adf.js';
@@ -484,5 +486,75 @@ describe('the tasks of a plan', () => {
     const { writer } = make();
     expect((await writer.createTasks('CLAIM-20', [task], ACTOR))?.created).toHaveLength(1);
     expect((await writer.createTasks('CLAIM-21', [task], ACTOR))?.created).toHaveLength(1);
+  });
+});
+
+describe('evidence kept through Jira on a slice shown from several stories', () => {
+  const ENVS = ['test'];
+  const NOW = new Date('2026-11-25T00:00:00.000Z');
+  const entry = (exampleId: string, at: string): Evidence => ({
+    exampleId,
+    exampleHash: '0123456789ab',
+    result: 'passed',
+    kind: 'automated',
+    environment: 'test',
+    flag: 'on',
+    at,
+    commit: 'abcdef1',
+  });
+  const first = entry('CLAIM-12-E1', '2026-11-20T10:00:00.000Z');
+  const second = entry('CLAIM-12-E2', '2026-11-21T10:00:00.000Z');
+
+  test('it is written on the lead, read back as it was kept (the write is checked), and read from any story', async () => {
+    const { fake, tracker, writer } = make();
+    const kept = await addEvidence({ tracker, writer }, 'CLAIM-12', 'test', { entries: [first] }, ACTOR);
+    expect(kept?.entries).toEqual([first]);
+    expect(fake.comments('CLAIM-12')).toHaveLength(1);
+    expect(fake.comments('CLAIM-13')).toEqual([]);
+    expect((await readEvidence(tracker, 'CLAIM-13', ENVS, NOW)).evidence?.entries).toEqual([first]);
+  });
+
+  test('after the lead changes it still counts, and the next result is merged with it on the new lead; nothing is moved', async () => {
+    const { fake, tracker, writer } = make();
+    await addEvidence({ tracker, writer }, 'CLAIM-12', 'test', { entries: [first] }, ACTOR);
+    const before = JSON.stringify(fake.comments('CLAIM-12'));
+    (fake.issue('CLAIM-20') as JiraIssue).fields.summary = '[And] Status polling';
+    (fake.issue('CLAIM-20') as JiraIssue).key = 'CLAIM-4';
+    tracker.forget();
+    const read = await readEvidence(tracker, 'CLAIM-4', ENVS, NOW);
+    expect(read.unreadable).toEqual([]);
+    expect(read.evidence?.entries).toEqual([first]);
+    const kept = await addEvidence({ tracker, writer }, 'CLAIM-4', 'test', { entries: [second] }, ACTOR);
+    expect(kept?.entries).toEqual(expect.arrayContaining([first, second]));
+    expect(fake.comments('CLAIM-4')).toHaveLength(1);
+    // The older note is exactly what and where it was: carried forward by this act, never moved.
+    expect(JSON.stringify(fake.comments('CLAIM-12'))).toBe(before);
+    expect((await readEvidence(tracker, 'CLAIM-13', ENVS, NOW)).evidence?.entries).toHaveLength(2);
+    expect((await tracker.getNote('CLAIM-4', proofMarker('test')))?.stories).toEqual({
+      on: 'CLAIM-4',
+      members: ['CLAIM-4', 'CLAIM-12', 'CLAIM-13'],
+      also: ['CLAIM-12'],
+    });
+  });
+
+  test('a note of our own on a story of the slice that says it is another slice\u2019s is not the slice\u2019s evidence: it is unreadable, never empty and never used', async () => {
+    const { fake, tracker, writer } = make();
+    const foreign = structuredNoteText('Proof for CLAIM-30 in test.', {
+      version: 1,
+      sliceKey: 'CLAIM-30',
+      environment: 'test',
+      entries: [entry('CLAIM-30-E1', '2026-11-20T10:00:00.000Z')],
+      system: [],
+      history: [],
+      runs: [],
+    });
+    fake.addComment('CLAIM-13', noteBody(foreign, proofMarker('test')), FAKE_ACCOUNT);
+    const read = await readEvidence(tracker, 'CLAIM-12', ENVS, NOW);
+    expect(read.evidence).toBeNull();
+    expect(read.unreadable).toEqual(['test']);
+    await expect(
+      addEvidence({ tracker, writer }, 'CLAIM-12', 'test', { entries: [first] }, ACTOR),
+    ).rejects.toThrow(/could not read/);
+    expect(fake.comments('CLAIM-12')).toEqual([]);
   });
 });

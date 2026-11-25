@@ -33,6 +33,7 @@ import {
   NoteUnreadableError,
   PortUnavailableError,
   type ReleaseTicketList,
+  SliceStoriesRefusedError,
 } from '@rangefinder-dev/ports';
 import {
   buildDocuments,
@@ -117,6 +118,8 @@ async function changesOf(
   deps: Pick<Deps, 'sourceControl'>,
   list: ReleaseTicketList,
   tasks: readonly Task[],
+  /** The slices carrying the release, by the key each is shown under: not always a ticket of it. */
+  releaseSlices: ReadonlySet<string>,
 ): Promise<Changes> {
   const pulls: Changes['pulls'] = new Map();
   const sourceControl = deps.sourceControl;
@@ -125,9 +128,10 @@ async function changesOf(
   }
   const notes: string[] = [];
   const inRelease = new Set(list.tickets.map((ticket) => ticket.key));
-  const sliceKeys = new Set(
-    list.tickets.filter((ticket) => ticket.kind === 'slice').map((ticket) => ticket.key),
-  );
+  const sliceKeys = new Set([
+    ...list.tickets.filter((ticket) => ticket.kind === 'slice').map((ticket) => ticket.key),
+    ...releaseSlices,
+  ]);
   // The repos the release's work is in: those of its tasks, and of the tasks of its slices.
   const named = [
     ...new Set(
@@ -262,6 +266,34 @@ const defectLine = (
   urgent: ticket.urgent,
 });
 
+const listOf = (keys: readonly string[]): string =>
+  keys.length <= 1 ? (keys[0] ?? '') : `${keys.slice(0, -1).join(', ')} and ${keys.at(-1)}`;
+
+/**
+ * What a slice shown from several stories is to a release, in a sentence or two: which of its
+ * stories carry the release and which do not, and where the dark label is on some of them only.
+ */
+function storiesSaid(
+  stories: ReadonlyArray<{ key: string; inRelease: boolean; dark: boolean | null }>,
+): string {
+  const inIt = stories.filter((story) => story.inRelease);
+  const notIn = stories.filter((story) => !story.inRelease).map((story) => story.key);
+  const said: string[] = [];
+  said.push(
+    notIn.length === 0
+      ? `All ${stories.length} of its stories carry this release (${listOf(inIt.map((story) => story.key))}).`
+      : `Of its ${stories.length} stories, ${listOf(inIt.map((story) => story.key))} ${inIt.length === 1 ? 'carries' : 'carry'} this release; ${listOf(notIn)} ${notIn.length === 1 ? 'does' : 'do'} not.`,
+  );
+  const dark = inIt.filter((story) => story.dark === true).map((story) => story.key);
+  const notDark = inIt.filter((story) => story.dark !== true).map((story) => story.key);
+  if (dark.length > 0 && notDark.length > 0) {
+    said.push(
+      `${listOf(dark)} ${dark.length === 1 ? 'carries' : 'carry'} the dark label and ${listOf(notDark)} ${notDark.length === 1 ? 'does' : 'do'} not: the slice is counted as dark only when every one of its stories in the release is.`,
+    );
+  }
+  return said.join(' ');
+}
+
 /** A pack as it is for everyone: what the person asking may do is added per person. */
 interface Pack {
   response: Omit<ReleasePackResponse, 'canDecide' | 'whyNot'>;
@@ -315,16 +347,16 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     notes.push(
       `The release holds more tickets than are read: only the first ${list.tickets.length} are here.`,
     );
-  if (config.tracker.kind === 'jira' && config.tracker.platformStories) {
-    notes.push(
-      'Slices shown from several platform stories are listed here story by story, each on its own, and nothing can be recorded for them in this deployment yet.',
-    );
-  }
 
   const sliceTickets = list.tickets.filter((ticket) => ticket.kind === 'slice');
-  const sliceKeys = sliceTickets.map((ticket) => ticket.key);
-  const inRelease = new Set(sliceKeys);
-  const loneTasks = list.tickets.filter(
+  // The tickets of the slice type carrying the release. Where the tracker shows several stories
+  // as one slice, more than one of them may be one slice: they are folded together below, once
+  // each has been read and says which slice it is.
+  const storyKeys = sliceTickets.map((ticket) => ticket.key);
+  const inRelease = new Set(storyKeys);
+  // Tasks whose own parent does not carry the release. Whether their slice does is known once
+  // the parent has been read: it may be a story of a slice another of whose stories is here.
+  const strayTasks = list.tickets.filter(
     (ticket) => ticket.kind === 'task' && (ticket.parentKey === null || !inRelease.has(ticket.parentKey)),
   );
   const others = list.tickets.filter((ticket) => ticket.kind === 'other');
@@ -337,7 +369,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
 
   // The slices to read in full: those of the release first, then the slices of its lone tasks.
   const wanted = [
-    ...new Set([...sliceKeys, ...loneTasks.flatMap((task) => (task.parentKey ? [task.parentKey] : []))]),
+    ...new Set([...storyKeys, ...strayTasks.flatMap((task) => (task.parentKey ? [task.parentKey] : []))]),
   ];
   const toRead = wanted.slice(0, MAX_RELEASE_PACK_SLICES);
   if (wanted.length > toRead.length) {
@@ -348,14 +380,32 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
   // Each slice's ticket is read once for all of its notes: its proof, its flag and its decisions.
   const notesReader = releaseNotesOnce(deps);
   const now = deps.clock.now();
-  const read = new Map<string, ReadSlice>();
+  // Each ticket is read as the slice it is: itself, or the slice it is one of the stories of.
+  const sliceOfTicket = new Map<string, Slice>();
   await inBatches(toRead, READS_AT_ONCE, async (key) => {
     const slice = await tracker.getSlice(key);
-    if (!slice) return;
+    if (slice) sliceOfTicket.set(key, slice);
+  });
+  /** The key of the slice a ticket of the slice type is, or is a story of. Itself when it could not be read. */
+  const sliceKeyOf = (ticketKey: string): string => sliceOfTicket.get(ticketKey)?.key ?? ticketKey;
+  // The slices carrying the release, each once, in the order of their first ticket: where a
+  // decision is written, and what the pack's documents are made from.
+  const sliceKeys = [...new Set(storyKeys.map(sliceKeyOf))];
+  const releaseSlices = new Set(sliceKeys);
+  // A task is on its own only when no story of its slice carries the release.
+  const loneTasks = strayTasks.filter(
+    (ticket) => ticket.parentKey === null || !releaseSlices.has(sliceKeyOf(ticket.parentKey)),
+  );
+  const slicesToRead = new Map<string, Slice>();
+  for (const slice of sliceOfTicket.values())
+    if (!slicesToRead.has(slice.key)) slicesToRead.set(slice.key, slice);
+  const read = new Map<string, ReadSlice>();
+  // The notes of a slice are read once, however many of its stories carry the release.
+  await inBatches([...slicesToRead], READS_AT_ONCE, async ([key, slice]) => {
     const [evidence, reading, decisions] = await Promise.all([
       readEvidence(notesReader, key, settings.environments, now),
       flags ? flags.read(key, notesReader) : null,
-      inRelease.has(key) ? readDecisions(notesReader, key) : { decisions: [], unreadable: false },
+      releaseSlices.has(key) ? readDecisions(notesReader, key) : { decisions: [], unreadable: false },
     ]);
     for (const note of evidenceNotes(evidence)) notes.push(`${key}: ${note}`);
     if (reading?.unreadable === true) {
@@ -389,13 +439,13 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
   );
   const featureOf = new Map(features.filter((f): f is Feature => f !== null).map((f) => [f.key, f.title]));
 
-  const { changes, pulls, unknownWhy } = await changesOf(deps, list, taskList.tasks);
-  /** Whether a ticket's work is merged: its own pull requests and, for a slice, its tasks' in this release. */
-  const mergedOf = (ticket: ReleaseTicket): MergeState => {
+  const { changes, pulls, unknownWhy } = await changesOf(deps, list, taskList.tasks, releaseSlices);
+  /** Whether the work of these tickets is merged: their own pull requests and their tasks' in this release. */
+  const mergedOf = (own: readonly string[]): MergeState => {
     const keys = [
-      ticket.key,
+      ...own,
       ...list.tickets
-        .filter((one) => one.kind === 'task' && one.parentKey === ticket.key)
+        .filter((one) => one.kind === 'task' && one.parentKey !== null && own.includes(one.parentKey))
         .map((one) => one.key),
     ];
     const open = keys.flatMap((key) => pulls.get(key)?.open ?? []);
@@ -414,45 +464,81 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       : { state: 'unknown', why: unknownWhy };
   };
 
+  // One item for each slice carrying the release, and one for each task that is in it alone.
+  const ticketsOfSlice = new Map<string, ReleaseTicket[]>();
+  for (const ticket of sliceTickets) {
+    const key = sliceKeyOf(ticket.key);
+    ticketsOfSlice.set(key, [...(ticketsOfSlice.get(key) ?? []), ticket]);
+  }
+  const entries: Array<{ key: string; slice: ReleaseTicket[] | null; task: ReleaseTicket | null }> = [
+    ...[...ticketsOfSlice].map(([key, tickets]) => ({ key, slice: tickets, task: null })),
+    ...loneTasks.map((task) => ({ key: task.key, slice: null, task })),
+  ].sort((a, b) => compareSliceKeys(a.key, b.key));
   const items: ReleaseItem[] = [];
-  for (const ticket of [...sliceTickets, ...loneTasks].sort((a, b) => compareSliceKeys(a.key, b.key))) {
-    const isSlice = ticket.kind === 'slice';
-    const held = read.get(isSlice ? ticket.key : (ticket.parentKey ?? ''));
-    const merged = mergedOf(ticket);
+  for (const entry of entries) {
+    const isSlice = entry.slice !== null;
+    const tickets = entry.slice ?? (entry.task ? [entry.task] : []);
+    const ticket = tickets[0] as ReleaseTicket;
+    const parentSlice = !isSlice && ticket.parentKey ? sliceKeyOf(ticket.parentKey) : null;
+    const held = read.get(isSlice ? entry.key : (parentSlice ?? ''));
+    // Shown from several stories: the item is the slice, and says what each of its stories is to the release.
+    const from = isSlice ? (held?.slice.grouped?.from ?? []) : [];
+    const several = from.length > 1 && held !== undefined;
+    const stories = several
+      ? from.slice(0, 50).map((key) => {
+          const own = tickets.find((one) => one.key === key);
+          const task = taskList.tasks.find((one) => one.key === key);
+          return {
+            key,
+            title: (own?.title ?? task?.title ?? '').slice(0, 300),
+            url: own?.url ?? task?.url ?? null,
+            inRelease: own !== undefined,
+            dark: own ? own.dark : null,
+          };
+        })
+      : null;
+    // The safest reading: a slice is dark only when every one of its stories in the release is.
+    const dark = tickets.every((one) => one.dark);
+    const stage = several ? held.slice.stage : ticket.stage;
+    const ownKeys = several ? [...new Set([...from, ...tickets.map((one) => one.key)])] : [ticket.key];
+    const merged = mergedOf(ownKeys);
     const placed = placeInRelease({
       kind: isSlice ? 'slice' : 'task',
       level: settings.flagLevel,
-      dark: ticket.dark,
+      dark,
       rung: held?.rung ?? null,
       proved: held?.proved ?? null,
-      sliceKey: isSlice ? null : ticket.parentKey,
+      sliceKey: isSlice ? null : parentSlice,
       merged,
     });
+    const reason = stories ? `${placed.reason} ${storiesSaid(stories)}` : placed.reason;
     items.push({
-      key: ticket.key,
+      key: several ? held.slice.key : ticket.key,
       kind: isSlice ? 'slice' : 'task',
-      title: ticket.title.slice(0, 300),
-      url: ticket.url,
-      stage: ticket.stage,
-      sliceKey: isSlice ? null : ticket.parentKey,
+      title: (several ? held.slice.title : ticket.title).slice(0, 300),
+      url: several ? held.slice.url : ticket.url,
+      stage,
+      sliceKey: isSlice ? null : parentSlice,
       feature: held?.slice.featureKey ? (featureOf.get(held.slice.featureKey)?.slice(0, 300) ?? null) : null,
-      dark: ticket.dark,
+      dark,
       darkTasks: isSlice
         ? list.tickets
-            .filter((one) => one.kind === 'task' && one.parentKey === ticket.key && one.dark)
+            .filter(
+              (one) =>
+                one.kind === 'task' && one.parentKey !== null && ownKeys.includes(one.parentKey) && one.dark,
+            )
             .map((one) => one.key)
             .slice(0, 100)
         : [],
       group: placed.group,
-      reason: placed.reason.slice(0, 1200),
+      reason: reason.slice(0, 1200),
       proved: isSlice ? (held?.proved ?? null) : null,
       rung: held?.rung ?? null,
       audience: held?.audience?.slice(0, 100) ?? null,
       mismatch:
-        isSlice && held && ticket.stage
-          ? flagStageMismatch(ticket.stage, held.rung ? { rung: held.rung } : null)
-          : null,
+        isSlice && held && stage ? flagStageMismatch(stage, held.rung ? { rung: held.rung } : null) : null,
       merged,
+      ...(stories ? { stories } : {}),
     });
   }
 
@@ -667,7 +753,10 @@ export async function recordReleaseDecision(
         if (
           error instanceof PortUnavailableError ||
           error instanceof NoteUnreadableError ||
-          error instanceof NoteNotKeptError
+          error instanceof NoteNotKeptError ||
+          // Refused for a slice shown from several stories (its stories could not be read, or
+          // changed under the decision): it is not on that slice.
+          error instanceof SliceStoriesRefusedError
         ) {
           return false;
         }

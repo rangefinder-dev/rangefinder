@@ -1,5 +1,5 @@
-import { releaseSettings } from '@rangefinder-dev/compose';
 import type { Deps } from '@rangefinder-dev/compose';
+import { releaseSettings } from '@rangefinder-dev/compose';
 import { brief, FLAG_NOTE_MARKER, type Slice } from '@rangefinder-dev/core';
 import { parsePlanText } from '@rangefinder-dev/plan';
 import {

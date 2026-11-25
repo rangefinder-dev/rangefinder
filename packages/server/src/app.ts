@@ -62,7 +62,6 @@ import {
   type ServerDraftOptions,
 } from './plan-server-draft.js';
 import { listSlicePullRequests } from './pull-requests.js';
-import { storyNotes } from './story-notes.js';
 import type { PackOptions } from './release-pack.js';
 import { registerReleaseRoutes } from './release-routes.js';
 import { buildReleaseView } from './release-view.js';
@@ -91,6 +90,7 @@ import {
 } from './settings.js';
 import { listSliceSummaries, listTeams } from './slices.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
+import { storyNotes } from './story-notes.js';
 import { buildUpstream } from './upstream.js';
 
 /** The largest thing sent is a pasted plan; this leaves room for one and no more. */

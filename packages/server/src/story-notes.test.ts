@@ -69,7 +69,12 @@ test('a note kept when the slice was shown under another of its stories: the pag
     {
       sliceKey: 'CLAIM-31',
       marker: 'flag',
-      text: structuredNoteText('Flag for CLAIM-31.', { version: 1, sliceKey: 'CLAIM-31', steps: [], dropped: 0 }),
+      text: structuredNoteText('Flag for CLAIM-31.', {
+        version: 1,
+        sliceKey: 'CLAIM-31',
+        steps: [],
+        dropped: 0,
+      }),
     },
   ]);
   expect(await storyNotes(deps, slice)).toEqual([
@@ -97,13 +102,23 @@ test('when the notes cannot be read the page says that it does not know, in one 
     'Whether this slice holds notes on more than one of its stories could not be read just now.',
   ]);
   // Anything else that goes wrong is not swallowed.
-  const broken = { ...deps, tracker: Object.assign(Object.create(tracker), { getNotes: async () => { throw new TypeError('x'); } }) };
+  const broken = {
+    ...deps,
+    tracker: Object.assign(Object.create(tracker), {
+      getNotes: async () => {
+        throw new TypeError('x');
+      },
+    }),
+  };
   await expect(storyNotes(broken, slice)).rejects.toBeInstanceOf(TypeError);
   void PortUnavailableError;
 });
 
 test('the slice’s page carries the lines, and a slice of one story carries none', async () => {
-  const deps = compose(RangefinderConfigSchema.parse({ ...config, tracker: { kind: 'memory', groupedSlice: true } }), {});
+  const deps = compose(
+    RangefinderConfigSchema.parse({ ...config, tracker: { kind: 'memory', groupedSlice: true } }),
+    {},
+  );
   const app = createApp(deps, { logError: () => undefined });
   const grouped = SliceDetailResponseSchema.parse(await (await app.request('/api/slices/CLAIM-31')).json());
   expect(grouped.slice.key).toBe('CLAIM-30');

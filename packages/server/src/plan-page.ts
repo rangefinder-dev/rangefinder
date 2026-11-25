@@ -13,9 +13,9 @@ import {
 } from '@rangefinder-dev/core';
 import { parsePlanText } from '@rangefinder-dev/plan';
 import {
+  GROUPED_TASKS_REFUSED,
   MAX_NOTE_CHARS,
   MAX_TASKS_PER_CALL,
-  GROUPED_TASKS_REFUSED,
   type NewTask,
   NewTasksSchema,
   plainText,
@@ -157,7 +157,12 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
   const approvedAs = approved ? wasKeptAs(approvalNote, slice.key, null) : null;
   if (approvedAs !== null) {
     notices.push(
-      wasLine(approvedAs, slice.key, 'its plan was approved', 'the approval covers the plan it names and no other'),
+      wasLine(
+        approvedAs,
+        slice.key,
+        'its plan was approved',
+        'the approval covers the plan it names and no other',
+      ),
     );
   }
   return {
@@ -393,7 +398,10 @@ export async function approvePlan(
         '',
         ...(noTasks
           ? [GROUPED_TASKS_REFUSED]
-          : ['Tasks:', ...[...result.created, ...result.existing].map((task) => `  ${task.key} (${task.ref})`)]),
+          : [
+              'Tasks:',
+              ...[...result.created, ...result.existing].map((task) => `  ${task.key} (${task.ref})`),
+            ]),
       ].join('\n'),
     ),
   });
