@@ -19,7 +19,7 @@ export interface AuditCommandOptions {
 const IGNORED = ['config', 'local'];
 
 /** The path with every link on the way resolved, as far as the path exists yet. */
-function settled(path: string): string {
+export function settled(path: string): string {
   const missing: string[] = [];
   let at = resolve(path);
   // Bounded by the depth of the path: each turn removes one part of it.
@@ -39,7 +39,7 @@ function settled(path: string): string {
  * tickets, so it is kept out of any git checkout (this one, or the team's own), where one `git add`
  * would publish it. `config/local/` is the exception: it is ignored, and real configs live there.
  */
-export function outDirRefusal(dir: string): string | null {
+export function outDirRefusal(dir: string, what = 'the audit'): string | null {
   const target = settled(dir);
   let root: string | null = null;
   for (let at = target; ; at = dirname(at)) {
@@ -54,7 +54,7 @@ export function outDirRefusal(dir: string): string | null {
   const within = relative(join(root, ...IGNORED), target);
   if (within === '' || (!within.startsWith('..') && !isAbsolute(within))) return null;
   return (
-    `Not writing the audit to ${target}: it is inside the repository at ${root}, and the audit names real tickets that could then be committed. ` +
+    `Not writing ${what} to ${target}: it is inside the repository at ${root}, and ${what === 'the audit' ? 'the audit names' : `${what} name`} real tickets that could then be committed. ` +
     `Give --out a directory outside the repository (for example ${join(dirname(root), 'rangefinder-audit')}), or one under config/local/, which git ignores.`
   );
 }
@@ -65,7 +65,7 @@ export function outDirRefusal(dir: string): string | null {
  * A link at `name` is replaced by the file; what it pointed at is not touched. Readable by the owner
  * only: the files name real tickets.
  */
-function writeFresh(dir: string, name: string, text: string): void {
+export function writeFresh(dir: string, name: string, text: string): void {
   const temp = join(dir, `.${name}.${randomBytes(8).toString('hex')}.tmp`);
   try {
     writeFileSync(temp, text, { flag: 'wx', mode: 0o600 });

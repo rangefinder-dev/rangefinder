@@ -41,6 +41,12 @@ import {
   planDraftCommand,
   planTasksCommand,
 } from './plan-commands.js';
+import {
+  evidenceReportCommand,
+  evidenceShowCommand,
+  releasePackCommand,
+  releaseShowCommand,
+} from './release-commands.js';
 import { reviewCommand } from './review-command.js';
 
 export interface Io {
@@ -65,6 +71,13 @@ Commands:
   review <owner/name#N>        Review a pull request. Advises; --publish leaves comments, nothing more
   board                        Print the walk-the-board summary; --send posts it to the team's chat
   audit                        Point out tickets that may not need to be open. Reads only; changes nothing
+  evidence report --slice K --junit F... --environment E
+                               For a build: read JUnit files and keep, on the slice, what the tests
+                               tagged with its examples show. Writes evidence and nothing else
+  evidence show <slice>        Print a slice's proof: examples against environments, flag, dark label
+  release show <version>       Print a release (a fix version): proved and ready, dark and safe, neither
+  release pack <version>       Print the release's three documents; --out writes them as files.
+                               Decides nothing: the decision is the release owner's, in the app
   settings export              Print the settings that can be changed in the app, as in use now, as YAML
                                that could be pasted into the config file. Never a secret
   store new-key                Print a fresh key for the store (docs/settings.md). Keep it somewhere safe:
@@ -79,12 +92,19 @@ Options:
   --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
   --team <name>      With "slices", "board" and "audit": the team to show; "*" for every team.
                      Default: defaultTeam from the config
-  --slice <key>      With "review": the slice the change belongs to, when it cannot be found
+  --slice <key>      With "review": the slice the change belongs to, when it cannot be found.
+                     With "evidence report": the slice the evidence is for
+  --junit <file>     With "evidence report": a JUnit XML file. Repeatable, or several after one
+  --environment <e>  With "evidence report": where the tests ran, one of release.environments
+  --flag on|off      With "evidence report": the slice's flag during the run. Left out: not said
+  --commit <sha>     With "evidence report": the commit that was tested
+  --run-url <url>    With "evidence report": an https link to the run
   --publish          With "review": leave the summary and inline findings on the pull request
   --record           With "plan check": leave the report as a note on the slice's ticket
   --apply            With "plan tasks": create the tasks
   --no-model         With "plan check" and "review": run the rules only
-  --out <dir>        With "audit": also write audit.csv and audit.md there. Not inside a repository
+  --out <dir>        With "audit": also write audit.csv and audit.md there. Not inside a repository.
+                     With "release pack": write the three documents there instead of printing them
   --no-source-control  With "audit": read the tracker only, not pull requests
   --send             With "board": post the summary through the configured notifier
   --agent            With "check": send the agent one small prompt. Costs a little money and time
@@ -200,6 +220,46 @@ export async function run(argv: string[], io: Io): Promise<number> {
           json: values.json,
         }),
       );
+    }
+    if (command === 'evidence') {
+      const [sub, ...more] = rest;
+      if (sub === 'show') {
+        const [sliceKey, ...extra] = more;
+        if (!sliceKey || extra.length > 0) return usage('evidence show needs exactly one slice key.');
+        return emit(await evidenceShowCommand(demoDeps(), sliceKey, { json: values.json }));
+      }
+      if (sub !== 'report') {
+        return usage(sub ? `Unknown evidence command: ${sub}` : 'evidence needs a sub-command: report or show.');
+      }
+      // A shell glob after one --junit gives the first file to the option and the rest as arguments.
+      const junit = [...(values.junit ?? []), ...more];
+      if (!values.slice) return usage('evidence report needs --slice <key>.');
+      if (junit.length === 0) return usage('evidence report needs --junit <file>.');
+      if (!values.environment) return usage('evidence report needs --environment <name>.');
+      if (values.flag !== undefined && values.flag !== 'on' && values.flag !== 'off') {
+        return usage('--flag is "on" or "off". Leave it out when the run does not know.');
+      }
+      return emit(
+        await evidenceReportCommand(demoDeps(), {
+          slice: values.slice,
+          junit,
+          environment: values.environment,
+          flag: values.flag,
+          commit: values.commit,
+          runUrl: values['run-url'],
+        }),
+      );
+    }
+    if (command === 'release') {
+      const [sub, version, ...extra] = rest;
+      if (sub !== 'show' && sub !== 'pack') {
+        return usage(sub ? `Unknown release command: ${sub}` : 'release needs a sub-command: show or pack.');
+      }
+      if (!version || extra.length > 0) return usage(`release ${sub} needs exactly one release, by name or id.`);
+      if (sub === 'show') return emit(await releaseShowCommand(demoDeps(), version, { json: values.json }));
+      const lines = await releasePackCommand(demoDeps(), version, { out: values.out });
+      emit(lines);
+      return lines.writeFailed ? EXIT.input : EXIT.ok;
     }
     if (command === 'check') {
       if (rest.length > 0) return usage('check takes no arguments.');
@@ -446,6 +506,11 @@ function parse(argv: string[]) {
       record: { type: 'boolean', default: false },
       apply: { type: 'boolean', default: false },
       slice: { type: 'string' },
+      junit: { type: 'string', multiple: true },
+      environment: { type: 'string' },
+      flag: { type: 'string' },
+      commit: { type: 'string' },
+      'run-url': { type: 'string' },
       team: { type: 'string' },
       out: { type: 'string' },
       'no-source-control': { type: 'boolean', default: false },
