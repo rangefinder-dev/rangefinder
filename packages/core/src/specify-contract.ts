@@ -7,6 +7,7 @@ import {
   SpecificationSchema,
   SpecOperationSchema,
 } from './specification.js';
+import { StageSchema } from './stage.js';
 
 /** The HTTP contract of the Specify module, and the bounds on what may be sent to a model. */
 
@@ -199,6 +200,7 @@ export const NotReadySliceSchema = z.object({
   key: z.string().min(1),
   /** As the tracker gave it: untrusted text. */
   title: z.string(),
+  stage: StageSchema,
   /** A few words to follow "but": the condition that matters most, and how many more are not met. */
   why: z.string().min(1).max(700),
 });

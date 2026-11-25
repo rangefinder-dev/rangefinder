@@ -309,6 +309,9 @@ importers:
       '@rangefinder-dev/review':
         specifier: workspace:*
         version: link:../review
+      '@rangefinder-dev/specify':
+        specifier: workspace:*
+        version: link:../specify
       '@rangefinder-dev/store':
         specifier: workspace:*
         version: link:../store

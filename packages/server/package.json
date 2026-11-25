@@ -21,7 +21,8 @@
     "@rangefinder-dev/plan": "workspace:*",
     "@rangefinder-dev/store": "workspace:*",
     "@rangefinder-dev/checkouts": "workspace:*",
-    "@rangefinder-dev/adapter-agent-api": "workspace:*"
+    "@rangefinder-dev/adapter-agent-api": "workspace:*",
+    "@rangefinder-dev/specify": "workspace:*"
   },
   "devDependencies": {
     "@rangefinder-dev/adapter-jira": "workspace:*",
