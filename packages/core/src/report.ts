@@ -1,6 +1,16 @@
 import { z } from 'zod';
-import { FLOW_COLUMNS, historySince, MAX_HISTORY_WEEKS, weekStart } from './flow.js';
+import {
+  DoraMeasureSchema,
+  FLOW_COLUMNS,
+  FlowMeasuresSchema,
+  ForecastSchema,
+  historySince,
+  MAX_FORECAST_ITEMS,
+  MAX_HISTORY_WEEKS,
+  weekStart,
+} from './flow.js';
 import { isLinkUrl, LinkUrlSchema } from './slice.js';
+import { StageSchema } from './stage.js';
 
 /**
  * The five-part report (the book's chapter 17): delivered, in progress, forecast, decisions needed,
@@ -184,6 +194,17 @@ export const REPORT_EMPTY = {
 } as const;
 
 /**
+ * What part 1 says when it lists no slice as delivered, or null when it should say nothing: where
+ * a note already says why the list is short, "nothing was released" would be a guess.
+ */
+export function deliveredEmpty(report: Report): string | null {
+  if (report.delivered.groups.length > 0 || report.delivered.notes.length > 0) return null;
+  return (report.delivered.notSwitchedOn?.length ?? 0) > 0
+    ? 'Nothing released in the period is recorded as switched on for users.'
+    : REPORT_EMPTY.delivered;
+}
+
+/**
  * The report as Markdown. `own`, when given, holds parts 4 and 5 as the person preparing it left
  * them (lines removed, changed or added in their page): those take the place of the lines made.
  */
@@ -210,7 +231,8 @@ export function reportMarkdown(
   };
 
   part('delivered');
-  if (report.delivered.groups.length === 0) out.push(REPORT_EMPTY.delivered, '');
+  const empty = deliveredEmpty(report);
+  if (empty !== null) out.push(empty, '');
   for (const group of report.delivered.groups) {
     out.push(`### ${group.feature === null ? 'No feature' : mdText(group.feature, 200)}`, '');
     lines(group.lines, REPORT_EMPTY.delivered);
@@ -253,3 +275,49 @@ export function reportMarkdown(
 
 /** The columns of the Team board, for a report's part 2: the same five the flow measures use. */
 export const REPORT_COLUMNS = FLOW_COLUMNS;
+
+// --- the HTTP contract ---
+
+/** One column of the Team board as it stands now, counted by the board's own rule. */
+export const FlowColumnNowSchema = z.strictObject({
+  stage: z.enum(FLOW_COLUMNS),
+  count: z.number().int().min(0),
+  limit: z.number().int().min(1).nullable(),
+  state: z.enum(['under', 'at', 'over']),
+  defects: z.number().int().min(1).optional(),
+});
+export type FlowColumnNow = z.infer<typeof FlowColumnNowSchema>;
+
+/** The flow measures for one team, or for every team. Nothing in it names a person. */
+export const FlowResponseSchema = z.strictObject({
+  team: z.string().max(200).nullable(),
+  generatedAt: When,
+  /** Null when the history could not be read: `missing` then says so. */
+  flow: FlowMeasuresSchema.nullable(),
+  /** The Team board's counts now. Null when they could not be read. */
+  columns: z.array(FlowColumnNowSchema).max(FLOW_COLUMNS.length).nullable(),
+  /** What the board's limits count. */
+  countBy: z.enum(['task', 'slice']),
+  dora: z.array(DoraMeasureSchema).max(5),
+  /** Null when there is no history to forecast from. */
+  forecast: ForecastSchema.nullable(),
+  /** The slices the forecast is for, in the order it takes them. Titles are untrusted. */
+  queue: z
+    .array(
+      z.strictObject({
+        key: z.string().min(1).max(100),
+        title: z.string().max(300),
+        stage: StageSchema,
+        url: LinkUrlSchema.nullable(),
+      }),
+    )
+    .max(MAX_FORECAST_ITEMS),
+  /** What makes the measures less than whole. They may quote the tracker: untrusted. */
+  notes: Notes,
+  /** What could not be read at all. */
+  missing: Notes,
+});
+export type FlowResponse = z.infer<typeof FlowResponseSchema>;
+
+export const ReportResponseSchema = z.strictObject({ report: ReportSchema });
+export type ReportResponse = z.infer<typeof ReportResponseSchema>;

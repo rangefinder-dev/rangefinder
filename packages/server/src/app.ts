@@ -14,6 +14,7 @@ import type {
   BoardColumnsResponse,
   ConnectionResponse,
   ErrorResponse,
+  FlowResponse,
   GateLogResponse,
   MeResponse,
   PlanCheckResponse,
@@ -22,6 +23,7 @@ import type {
   PlanPageResponse,
   PrioritiesResponse,
   ReleaseResponse,
+  ReportResponse,
   SliceDetailResponse,
   SlicePullRequestsResponse,
   SlicesResponse,
@@ -65,6 +67,7 @@ import { listSlicePullRequests } from './pull-requests.js';
 import type { PackOptions } from './release-pack.js';
 import { registerReleaseRoutes } from './release-routes.js';
 import { buildReleaseView } from './release-view.js';
+import { Reporting, type ReportingOptions, ReportingRequestError } from './reporting.js';
 import { ReviewInputError } from './review-run.js';
 import {
   DecisionRequestSchema,
@@ -128,6 +131,8 @@ export interface AppOptions {
   moves?: Pick<MovesOptions, 'now'>;
   /** For the Specify module: the clock its daily counts go by. Tests pass one. */
   specify?: Pick<SpecifyOptions, 'now'>;
+  /** For the reporting module: how long its readings are held, and by which clock. Tests pass their own. */
+  reporting?: Pick<ReportingOptions, 'now' | 'keptMs'>;
 }
 
 export const DEV_VERSION = '0.0.0-dev';
@@ -165,6 +170,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     }
     if (error instanceof ReviewInputError)
       return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
+    // A period that could not be one: the caller's mistake.
+    if (error instanceof ReportingRequestError) return c.json<ErrorResponse>({ error: error.code }, 400);
     // A refused change to a setting or a secret: a code, and for a value that does not fit, where
     // and why. Never logged and never with what was sent: that could be a secret.
     if (error instanceof SettingsRequestError) {
@@ -704,6 +711,20 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     fromAnotherSite,
     pack: options.releasePack,
   });
+
+  // --- flow measures and the five-part report: see ./reporting.ts. Read-only, and not there at
+  // all unless modules.reporting is on ---
+  if (config.modules.reporting === true) {
+    const reporting = new Reporting({ ...options.reporting, logError });
+    app.get('/api/reporting/flow', async (c) =>
+      c.json<FlowResponse>(await reporting.flow(c.get('deps'), chooseTeam(config, c.req.query('team')))),
+    );
+    app.get('/api/reporting/report', async (c) =>
+      c.json<ReportResponse>(
+        await reporting.report(c.get('deps'), chooseTeam(config, c.req.query('team')), c.req.query('since')),
+      ),
+    );
+  }
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));
 

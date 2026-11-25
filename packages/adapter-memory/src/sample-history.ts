@@ -8,8 +8,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * longer list. Invented, like the rest of the sample. Every time is so many days before the day the
  * sample was written as of, so the story is the same whatever day a demo is run on.
  *
- * The story it tells is an ordinary one: one or two slices out most weeks, one week with none, two
- * slices that went back from review to build, and more defects raised lately than before.
+ * The story it tells is an ordinary one: one or two slices out most weeks, two weeks with none,
+ * two slices that went back from review to build, and more defects raised lately than before.
+ * The slices known to the history alone were all released more than two weeks before, so a report
+ * for the last week or two is of slices the sample lists.
  */
 
 type Steps = ReadonlyArray<readonly [Stage, number]>;
@@ -66,8 +68,8 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
   ['CLAIM-84', 'claims', through(31, [7, 4, 8, 3, 3, 1, 2])],
   ['QUOTE-85', 'sales', through(26, [4, 2, 5, 2, 2, 2, 1])],
   ['CLAIM-85', 'claims', through(17, [5, 5, 9, 3, 4, 2, 2])],
-  ['QUOTE-86', 'sales', through(12, [3, 3, 6, 2, 2, 1, 1])],
-  ['CLAIM-86', 'claims', through(3, [6, 4, 7, 4, 3, 2, 1])],
+  ['QUOTE-86', 'sales', through(23, [3, 3, 6, 2, 2, 1, 1])],
+  ['CLAIM-86', 'claims', through(22.5, [6, 4, 7, 4, 3, 2, 1])],
   // The slices of the sample itself: each ends where the sample says it stands.
   ['QUOTE-1', 'sales', through(20.87, [4, 4, 8, 3, 3, 2, 2])],
   ['QUOTE-6', 'sales', through(5.83, [3, 3, 6, 2, 3, 1, 2])],
