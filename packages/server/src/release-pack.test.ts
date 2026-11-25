@@ -252,3 +252,17 @@ test('the Release board\'s marks: what is dark, and where status and flag disagr
   const after = (await (await app.request('/api/release/marks')).json()) as { mismatches: Array<{ key: string; message: string }> };
   expect(after.mismatches).toEqual([{ key: 'QUOTE-6', message: 'The stage is Released, but the flag is recorded as on for testers.' }]);
 });
+
+test('the walk summary points out a slice whose flag is on for everyone while its stage is not Released', async () => {
+  const { app, post } = setup();
+  const before = (await (await app.request('/api/board')).json()) as { summary: { flagDisagrees?: unknown[] } };
+  expect(before.summary.flagDisagrees).toEqual([]);
+  // QUOTE-5 is in release testing; its flag is recorded on for everyone, with a reason.
+  await post('/api/slices/QUOTE-5/proof/flag', { rung: 'everyone', audience: null, note: '', rehearsed: true, rehearsalNote: '', reason: 'Switched on early for the campaign.' });
+  const after = (await (await app.request('/api/board')).json()) as { summary: { flagDisagrees?: Array<{ key: string; message: string }> } };
+  expect(after.summary.flagDisagrees).toEqual([
+    expect.objectContaining({ key: 'QUOTE-5', message: 'The flag is recorded as on for everyone, but the stage is not Released.' }),
+  ]);
+  // It moved nothing.
+  expect(((await (await app.request('/api/slices/QUOTE-5')).json()) as { slice: { stage: string } }).slice.stage).toBe('in-release-testing');
+});

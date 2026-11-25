@@ -84,7 +84,7 @@ test('text from a ticket is escaped: nothing in it can start markup where the do
   for (const text of Object.values(docs)) {
     // Every angle bracket that came from a ticket is escaped: none opens a tag.
     expect(text).not.toMatch(/(?<!\\)</);
-    expect(text).not.toContain('—');
+    expect(text).not.toContain('\u2014');
   }
 });
 

@@ -135,6 +135,20 @@ export const StatusMismatchSchema = z.object({
 });
 export type StatusMismatch = z.infer<typeof StatusMismatchSchema>;
 
+/** The most slices listed whose status and flag disagree. */
+export const MAX_FLAG_MISMATCHES = 20;
+
+/** A slice whose stage says one thing and whose flag says another. */
+export const FlagMismatchSchema = z.object({
+  key: z.string().min(1),
+  /** As the tracker gave it: untrusted until it has been through `safeText`. */
+  title: z.string(),
+  stage: StageSchema,
+  /** One sentence, written by Rangefinder's own rule. */
+  message: z.string().min(1).max(300),
+});
+export type FlagMismatch = z.infer<typeof FlagMismatchSchema>;
+
 /**
  * What the stand-up needs to walk the board. It is about the work, never about who holds it:
  * there is no person's name in here and nothing that ranks people.
@@ -168,6 +182,11 @@ export const BoardSummarySchema = z.object({
    * Absent when source control was not looked at: that is not the same as none found.
    */
   statusDisagrees: z.array(StatusMismatchSchema).max(MAX_MISMATCHES).optional(),
+  /**
+   * Slices whose stage and flag disagree: on for everyone and not Released. Absent when no flag
+   * was looked at (the release module is off): that is not the same as none found.
+   */
+  flagDisagrees: z.array(FlagMismatchSchema).max(MAX_FLAG_MISMATCHES).optional(),
 });
 export type BoardSummary = z.infer<typeof BoardSummarySchema>;
 
@@ -182,6 +201,11 @@ export interface SummariseBoardInput {
    * Leave it out when it has not: the summary then says nothing about evidence at all.
    */
   mismatches?: readonly StatusMismatch[];
+  /**
+   * Slices whose stage and flag disagree, when the caller has looked at their flags. Left out,
+   * the summary says nothing about flags at all.
+   */
+  flagMismatches?: readonly FlagMismatch[];
   /**
    * The defects on the team's board, from a tracker that reads them. Left out, or with none, the
    * summary is exactly what it is without defects.
@@ -382,6 +406,9 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
     blockedMore: blockedAll.length - blocked.length,
     // The key is left out entirely, not set to nothing: absent means nobody looked.
     ...(statusDisagrees === undefined ? {} : { statusDisagrees }),
+    ...(input.flagMismatches === undefined
+      ? {}
+      : { flagDisagrees: z.array(FlagMismatchSchema).parse(input.flagMismatches.slice(0, MAX_FLAG_MISMATCHES)) }),
   };
 }
 

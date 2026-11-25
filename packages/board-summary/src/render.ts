@@ -90,6 +90,14 @@ export function renderBoardSummary(summary: BoardSummary, options: RenderBoardSu
     disagrees.length,
   );
 
+  // As above: absent, or looked at and clear, is left unsaid in a message.
+  const flags = summary.flagDisagrees ?? [];
+  section(
+    'Status disagrees with the flag',
+    flags.slice(0, MAX_ITEMS).map((slice) => `${named(slice)}: ${safeText(slice.message, 300)}`),
+    flags.length,
+  );
+
   return lines.join('\n');
 }
 
