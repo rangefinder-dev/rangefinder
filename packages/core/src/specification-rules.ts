@@ -1,0 +1,544 @@
+import { createHash } from 'node:crypto';
+import type { Example } from './example.js';
+import { exampleHash } from './example-hash.js';
+import { brief } from './plan-check.js';
+import type { Slice } from './slice.js';
+import {
+  MAX_SPEC_DECISIONS,
+  MAX_SPEC_EXAMPLES,
+  MAX_SPEC_NAME,
+  MAX_SPEC_OUT_OF_SCOPE,
+  MAX_SPEC_QUESTIONS,
+  MAX_SPEC_SESSIONS,
+  type ReadyCondition,
+  SPEC_VERSION,
+  type SpecActiveSession,
+  type SpecExample,
+  type Specification,
+  type SpecOperation,
+  type SpecSessionChanges,
+  type SpecViews,
+} from './specification.js';
+
+/*
+ * The rules of a specification. Pure: the same specification, operation, person and time always
+ * give the same answer. Nothing here reads a clock, a tracker or a model.
+ */
+
+/** Sorted keys at every level, so the same specification always serialises the same way. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([key, inner]) => [key, canonical(inner)]),
+    );
+  }
+  return value;
+}
+
+/** The specification's examples as the rest of Rangefinder knows an example: id, words and wording hash. */
+export function specExamples(spec: Pick<Specification, 'examples'>): Example[] {
+  return spec.examples.map((e) => ({
+    id: e.id,
+    given: e.given,
+    when: e.when,
+    then: e.then,
+    hash: exampleHash(e.given, e.when, e.then),
+  }));
+}
+
+/**
+ * Identifies the examples as they are worded now: each one's id and wording hash, whatever order
+ * they are listed in. What is recorded against the examples as a set (a session, the tester's
+ * statement) is keyed by this and lapses when one is added, removed or reworded.
+ */
+export function specExamplesHash(spec: Pick<Specification, 'examples'>): string {
+  const parts = specExamples(spec)
+    .map((e) => `${e.id}\u0001${e.hash}`)
+    .sort();
+  return createHash('sha256').update(parts.join('\u0002')).digest('hex');
+}
+
+/** Identifies exactly this specification. A change is made against the one a person was shown. */
+export function specRevision(spec: Specification): string {
+  return createHash('sha256')
+    .update(JSON.stringify(canonical(spec)))
+    .digest('hex');
+}
+
+/**
+ * A specification for a slice that has none. The examples already in the ticket's description are
+ * carried over with their ids, so a plan written against them still points at the same examples.
+ */
+export function newSpecification(slice: Pick<Slice, 'key' | 'examples'>): Specification {
+  const examples: SpecExample[] = slice.examples.slice(0, MAX_SPEC_EXAMPLES).map((e) => ({
+    id: e.id,
+    title: '',
+    given: oneLine(e.given),
+    when: oneLine(e.when),
+    then: oneLine(e.then),
+    origin: { kind: 'description' },
+  }));
+  // New ids follow the highest number already in use, so none collides with one carried over.
+  const highest = Math.max(0, ...examples.map((e) => Number(/-E(\d{1,6})$/.exec(e.id)?.[1] ?? 0)));
+  return {
+    version: SPEC_VERSION,
+    sliceKey: slice.key,
+    examples,
+    outOfScope: [],
+    openQuestions: [],
+    decisions: [],
+    sessions: [],
+    activeSession: null,
+    scenariosDrafted: null,
+    counters: { example: highest, outOfScope: 0, question: 0, decision: 0 },
+  };
+}
+
+/** Text from a description made to fit one part of an example: one line, bounded. */
+const oneLine = (text: string): string => brief(text.replace(/[\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), 600);
+
+const VAGUE: readonly RegExp[] = [
+  /\b(?:works?|behaves?|functions?|runs?|is handled|are handled|is processed|responds?)\s+(?:as expected|as intended|as designed|correctly|properly|fine|well|ok|okay|gracefully|appropriately)\b/i,
+  /\bas expected\b/i,
+  /^(?:it |this |that |everything )?(?:just |should |still )*(?:works?|is fine|is ok|is okay|succeeds|passes)[.!]?$/i,
+  /^no (?:errors?|problems?|issues?)(?: occur| happen| are shown)?[.!]?$/i,
+  /^(?:tbd|tbc|todo|to be (?:decided|confirmed|defined)|\?+|\.+|n\/?a)[.!]?$/i,
+];
+
+/**
+ * What stops an example from being one someone could run, as short phrases; none when nothing
+ * does. A rule about shape only: a Given, a When, and a Then that says what would be seen. It
+ * cannot tell a true example from a false one.
+ */
+export function exampleShapeProblems(example: Pick<Example, 'given' | 'when' | 'then'>): string[] {
+  const problems: string[] = [];
+  if (example.given.trim() === '') problems.push('it has no Given');
+  if (example.when.trim() === '') problems.push('it has no When');
+  const then = example.then.trim();
+  if (then === '') problems.push('it has no Then');
+  else if (VAGUE.some((pattern) => pattern.test(then))) {
+    problems.push(
+      'its Then does not say what would be seen ("works as expected" and the like cannot be run)',
+    );
+  }
+  return problems;
+}
+
+/** What changed in a specification since a session began. */
+function sessionChanges(baseline: SpecActiveSession['baseline'], spec: Specification): SpecSessionChanges {
+  const before = new Map(baseline.examples.map((e) => [e.id, e.hash]));
+  const now = specExamples(spec);
+  const nowIds = new Set(now.map((e) => e.id));
+  const had = (list: readonly string[]) => new Set(list);
+  const scope = had(baseline.outOfScope);
+  const answered = had(baseline.answered);
+  const decisions = had(baseline.decisions);
+  return {
+    examplesAdded: now.filter((e) => !before.has(e.id)).length,
+    examplesChanged: now.filter((e) => before.has(e.id) && before.get(e.id) !== e.hash).length,
+    examplesRemoved: baseline.examples.filter((e) => !nowIds.has(e.id)).length,
+    outOfScopeAdded: spec.outOfScope.filter((o) => !scope.has(o.id)).length,
+    questionsAnswered: spec.openQuestions.filter((q) => q.state === 'answered' && !answered.has(q.id)).length,
+    decisions: spec.decisions.filter((d) => !decisions.has(d.id)).length,
+  };
+}
+
+const changedNothing = (changes: SpecSessionChanges): boolean =>
+  Object.values(changes).every((count) => count === 0);
+
+export type SpecOperationResult =
+  | { ok: true; spec: Specification /** One short sentence for the gate log. */; did: string }
+  | { ok: false /** One plain sentence saying why not. */; reason: string };
+
+export interface SpecActor {
+  /** The signed-in person's name. Untrusted: it is cut to one short line here. */
+  actor: string;
+  now: Date;
+}
+
+const said = (text: string, max = 80): string => `"${brief(text, max)}"`;
+const no = (reason: string): SpecOperationResult => ({ ok: false, reason });
+
+/** The people holding the views, by name as compared: letter case and outer spaces do not make two people. */
+function sharedViews(views: SpecViews): boolean {
+  const names = [views.business, views.technical, views.testing, ...(views.design ? [views.design] : [])].map(
+    (n) => n.trim().toLowerCase(),
+  );
+  return new Set(names).size !== names.length;
+}
+
+/**
+ * Applies one person's one act to a specification and says what it did. The specification given is
+ * not changed. Refused, with the reason, when the act cannot be carried out as asked: nothing is
+ * ever cut or dropped to make it fit.
+ */
+export function applySpecOperation(
+  current: Specification,
+  op: SpecOperation,
+  { actor, now }: SpecActor,
+): SpecOperationResult {
+  const spec = structuredClone(current);
+  const by = brief(actor.replace(/[\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), MAX_SPEC_NAME) || 'a signed-in person';
+  const at = now.toISOString();
+  const done = (did: string): SpecOperationResult => ({ ok: true, spec, did: `Specification: ${did}` });
+
+  switch (op.type) {
+    case 'add-example': {
+      if (spec.examples.length >= MAX_SPEC_EXAMPLES) {
+        return no(
+          `A specification holds at most ${MAX_SPEC_EXAMPLES} examples. A slice with more wants splitting.`,
+        );
+      }
+      spec.counters.example += 1;
+      const id = `${spec.sliceKey}-E${spec.counters.example}`;
+      spec.examples.push({
+        id,
+        title: op.title.trim(),
+        given: op.given.trim(),
+        when: op.when.trim(),
+        then: op.then.trim(),
+        origin: op.drafted
+          ? { kind: 'drafted', ...op.drafted, acceptedBy: by, acceptedAt: at }
+          : { kind: 'person', by, at },
+      });
+      const label = op.title.trim() || op.when.trim();
+      return done(
+        `example ${brief(id, 60)} ${op.drafted ? `accepted from a draft by ${brief(op.drafted.draftedBy, 60)}` : 'added'} (${said(label)})`,
+      );
+    }
+    case 'edit-example': {
+      const example = spec.examples.find((e) => e.id === op.id);
+      if (!example) return no('That example is no longer in the specification.');
+      const reworded =
+        exampleHash(example.given, example.when, example.then) !==
+        exampleHash(op.given.trim(), op.when.trim(), op.then.trim());
+      Object.assign(example, {
+        title: op.title.trim(),
+        given: op.given.trim(),
+        when: op.when.trim(),
+        then: op.then.trim(),
+      });
+      return done(`example ${brief(op.id, 60)} ${reworded ? 'reworded' : 'retitled'}`);
+    }
+    case 'remove-example': {
+      const index = spec.examples.findIndex((e) => e.id === op.id);
+      if (index === -1) return no('That example is no longer in the specification.');
+      spec.examples.splice(index, 1);
+      return done(`example ${brief(op.id, 60)} removed`);
+    }
+    case 'add-out-of-scope': {
+      if (spec.outOfScope.length >= MAX_SPEC_OUT_OF_SCOPE) {
+        return no(`A specification holds at most ${MAX_SPEC_OUT_OF_SCOPE} out-of-scope lines.`);
+      }
+      spec.counters.outOfScope += 1;
+      spec.outOfScope.push({
+        id: `O${spec.counters.outOfScope}`,
+        text: op.text.trim(),
+        laterSlice: op.laterSlice?.trim() || null,
+        by,
+        at,
+      });
+      return done(`out of scope: ${said(op.text)}`);
+    }
+    case 'remove-out-of-scope': {
+      const index = spec.outOfScope.findIndex((o) => o.id === op.id);
+      if (index === -1) return no('That out-of-scope line is no longer in the specification.');
+      const [removed] = spec.outOfScope.splice(index, 1);
+      return done(`out-of-scope line removed (${said(removed?.text ?? '')})`);
+    }
+    case 'add-question': {
+      if (spec.openQuestions.length >= MAX_SPEC_QUESTIONS) {
+        return no(`A specification holds at most ${MAX_SPEC_QUESTIONS} questions.`);
+      }
+      spec.counters.question += 1;
+      spec.openQuestions.push({
+        id: `Q${spec.counters.question}`,
+        question: op.question.trim(),
+        whoKnows: op.whoKnows.trim(),
+        changesBuild: op.changesBuild,
+        state: 'open',
+        decisionId: null,
+        by,
+        at,
+        drafted: op.drafted ?? null,
+      });
+      return done(
+        `open question ${op.drafted ? `accepted from a draft by ${brief(op.drafted.draftedBy, 60)}` : 'added'} (${said(op.question)})`,
+      );
+    }
+    case 'answer-question': {
+      const question = spec.openQuestions.find((q) => q.id === op.id);
+      if (!question) return no('That question is no longer in the specification.');
+      if (question.state === 'answered') return no('That question has already been answered.');
+      if (spec.decisions.length >= MAX_SPEC_DECISIONS) {
+        return no(`The decision log holds at most ${MAX_SPEC_DECISIONS} decisions.`);
+      }
+      spec.counters.decision += 1;
+      const decisionId = `D${spec.counters.decision}`;
+      spec.decisions.push({
+        id: decisionId,
+        what: op.what.trim(),
+        why: op.why.trim(),
+        by,
+        at,
+        drafted: null,
+      });
+      question.state = 'answered';
+      question.decisionId = decisionId;
+      return done(`question ${op.id} answered: ${said(op.what)}`);
+    }
+    case 'remove-question': {
+      const index = spec.openQuestions.findIndex((q) => q.id === op.id);
+      if (index === -1) return no('That question is no longer in the specification.');
+      const [removed] = spec.openQuestions.splice(index, 1);
+      return done(`question removed (${said(removed?.question ?? '')})`);
+    }
+    case 'add-decision': {
+      if (spec.decisions.length >= MAX_SPEC_DECISIONS) {
+        return no(`The decision log holds at most ${MAX_SPEC_DECISIONS} decisions.`);
+      }
+      spec.counters.decision += 1;
+      spec.decisions.push({
+        id: `D${spec.counters.decision}`,
+        what: op.what.trim(),
+        why: op.why.trim(),
+        by,
+        at,
+        drafted: op.drafted ?? null,
+      });
+      return done(
+        `decision ${op.drafted ? `accepted from a draft by ${brief(op.drafted.draftedBy, 60)}` : 'recorded'}: ${said(op.what)}`,
+      );
+    }
+    case 'start-session': {
+      if (spec.activeSession) return no('A three-perspectives session is already open. End it first.');
+      const views: SpecViews = {
+        business: op.business.trim(),
+        technical: op.technical.trim(),
+        testing: op.testing.trim(),
+        design: op.design?.trim() || null,
+      };
+      const sameReason = op.sameReason?.trim() || null;
+      if (sharedViews(views) && sameReason === null) {
+        return no('One person holds more than one view. Say why, or name someone else for each view.');
+      }
+      spec.activeSession = {
+        startedAt: at,
+        startedBy: by,
+        views,
+        // A reason is only kept where there is something to explain.
+        sameReason: sharedViews(views) ? sameReason : null,
+        baseline: {
+          examples: specExamples(spec).map((e) => ({ id: e.id, hash: e.hash })),
+          outOfScope: spec.outOfScope.map((o) => o.id),
+          answered: spec.openQuestions.filter((q) => q.state === 'answered').map((q) => q.id),
+          decisions: spec.decisions.map((d) => d.id),
+        },
+      };
+      return done('three-perspectives session started');
+    }
+    case 'end-session': {
+      const open = spec.activeSession;
+      if (!open) return no('No three-perspectives session is open.');
+      const changes = sessionChanges(open.baseline, spec);
+      spec.sessions.push({
+        startedAt: open.startedAt,
+        endedAt: at,
+        startedBy: open.startedBy,
+        endedBy: by,
+        views: open.views,
+        sameReason: open.sameReason,
+        changes,
+        examplesHash: specExamplesHash(spec),
+      });
+      // A history, not a rule: the oldest goes when there is no more room, and only the oldest.
+      while (spec.sessions.length > MAX_SPEC_SESSIONS) spec.sessions.shift();
+      spec.activeSession = null;
+      return done(
+        `three-perspectives session ended (${changedNothing(changes) ? 'no changes to the draft' : changesWords(changes)})`,
+      );
+    }
+    case 'declare-scenarios': {
+      if (spec.examples.length === 0) return no('There are no examples to draft test scenarios from.');
+      spec.scenariosDrafted = { by, at, examplesHash: specExamplesHash(spec) };
+      return done('test scenarios stated as drafted from the examples');
+    }
+  }
+}
+
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** What a session changed, in a few words. Empty when it changed nothing. */
+export function changesWords(changes: SpecSessionChanges): string {
+  const parts: string[] = [];
+  if (changes.examplesAdded) parts.push(`${count(changes.examplesAdded, 'example', 'examples')} added`);
+  if (changes.examplesChanged)
+    parts.push(`${count(changes.examplesChanged, 'example', 'examples')} reworded`);
+  if (changes.examplesRemoved) parts.push(`${count(changes.examplesRemoved, 'example', 'examples')} removed`);
+  if (changes.outOfScopeAdded)
+    parts.push(`${count(changes.outOfScopeAdded, 'out-of-scope line', 'out-of-scope lines')} added`);
+  if (changes.questionsAnswered)
+    parts.push(`${count(changes.questionsAnswered, 'question', 'questions')} answered`);
+  if (changes.decisions) parts.push(`${count(changes.decisions, 'decision', 'decisions')} recorded`);
+  return parts.join(', ');
+}
+
+function viewsWords(views: SpecViews): string {
+  const names = [views.business, views.technical, views.testing, ...(views.design ? [views.design] : [])].map(
+    (n) => brief(n, MAX_SPEC_NAME),
+  );
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+/**
+ * The book's five conditions for a slice to be ready to build, each answered met or not met with
+ * the reason in plain words, always in the same order. With no specification none is met. It
+ * advises: nothing is blocked or moved by it.
+ */
+export function readyConditions(spec: Specification | null): ReadyCondition[] {
+  if (spec === null) {
+    return [
+      { id: 'perspectives', met: false, reason: 'No three-perspectives session has been held.' },
+      { id: 'examples', met: false, reason: 'There is no specification yet.' },
+      { id: 'out-of-scope', met: false, reason: 'Nothing is written down as out of scope.' },
+      {
+        id: 'open-questions',
+        met: false,
+        reason: 'Nobody has yet listed what is not decided, so it cannot be said that nothing is open.',
+      },
+      { id: 'scenarios', met: false, reason: 'The tester has not said that test scenarios are drafted.' },
+    ];
+  }
+  const day = (at: string) => at.slice(0, 10);
+  const examplesHash = specExamplesHash(spec);
+
+  // 1. The three perspectives have been through it together.
+  const last = spec.sessions.at(-1);
+  let perspectives: ReadyCondition;
+  if (spec.activeSession) {
+    perspectives = {
+      id: 'perspectives',
+      met: false,
+      reason: `The three-perspectives session started on ${day(spec.activeSession.startedAt)} is still open.`,
+    };
+  } else if (!last) {
+    perspectives = { id: 'perspectives', met: false, reason: 'No three-perspectives session has been held.' };
+  } else if (last.examplesHash !== examplesHash) {
+    perspectives = {
+      id: 'perspectives',
+      met: false,
+      reason: `The examples have changed since the session on ${day(last.endedAt)}, so the three perspectives have not been through them as they are now.`,
+    };
+  } else {
+    perspectives = {
+      id: 'perspectives',
+      met: true,
+      reason: `${viewsWords(last.views)} went through it on ${day(last.endedAt)}.`,
+      ...(changedNothing(last.changes)
+        ? {
+            note: 'The session ended with no changes to the draft. Be suspicious: a draft nobody changed may not have been challenged.',
+          }
+        : {}),
+    };
+  }
+
+  // 2. Every acceptance criterion is an example someone could run.
+  let examples: ReadyCondition;
+  const unrunnable = spec.examples
+    .map((e) => ({ id: e.id, problems: exampleShapeProblems(e) }))
+    .filter((e) => e.problems.length > 0);
+  const first = unrunnable[0];
+  if (spec.examples.length === 0) {
+    examples = { id: 'examples', met: false, reason: 'There are no examples yet.' };
+  } else if (first) {
+    const more = unrunnable.length - 1;
+    examples = {
+      id: 'examples',
+      met: false,
+      reason: `${brief(first.id, 60)} could not be run as written: ${first.problems.join('; ')}.${more > 0 ? ` So could ${count(more, 'other', 'others')} not.` : ''}`,
+    };
+  } else {
+    examples = {
+      id: 'examples',
+      met: true,
+      reason: `${count(spec.examples.length, 'example has', 'examples each have')} a Given, a When and a Then that says what would be seen. Whether they are the right examples is for people to say.`,
+    };
+  }
+
+  // 3. What is out of scope is written down.
+  const outOfScope: ReadyCondition =
+    spec.outOfScope.length === 0
+      ? {
+          id: 'out-of-scope',
+          met: false,
+          reason: 'Nothing is written down as out of scope. If nothing is, write that down.',
+        }
+      : {
+          id: 'out-of-scope',
+          met: true,
+          reason: `${count(spec.outOfScope.length, 'line says', 'lines say')} what this slice will not do.`,
+        };
+
+  // 4. No open question remains that would change what gets built.
+  const open = spec.openQuestions.filter((q) => q.state === 'open');
+  const blocking = open.filter((q) => q.changesBuild).length;
+  const openQuestions: ReadyCondition =
+    blocking > 0
+      ? {
+          id: 'open-questions',
+          met: false,
+          reason: `${count(blocking, 'open question', 'open questions')} would change what gets built.`,
+        }
+      : {
+          id: 'open-questions',
+          met: true,
+          reason:
+            open.length > 0
+              ? `${count(open.length, 'question is', 'questions are')} open, and none would change what gets built.`
+              : 'No question is open.',
+        };
+
+  // 5. The tester has test scenarios drafted from the examples.
+  const stated = spec.scenariosDrafted;
+  let scenarios: ReadyCondition;
+  if (!stated) {
+    scenarios = {
+      id: 'scenarios',
+      met: false,
+      reason: 'The tester has not said that test scenarios are drafted from the examples.',
+    };
+  } else if (stated.examplesHash !== examplesHash) {
+    scenarios = {
+      id: 'scenarios',
+      met: false,
+      reason: `The examples have changed since ${brief(stated.by, MAX_SPEC_NAME)} said on ${day(stated.at)} that test scenarios were drafted from them.`,
+    };
+  } else {
+    scenarios = {
+      id: 'scenarios',
+      met: true,
+      reason: `${brief(stated.by, MAX_SPEC_NAME)} said on ${day(stated.at)} that test scenarios are drafted from these examples.`,
+    };
+  }
+
+  return [perspectives, examples, outOfScope, openQuestions, scenarios];
+}
+
+/**
+ * Why a slice does not meet the ready conditions, as a few words to follow "in Ready, but": the
+ * first condition not met in the order that matters most on a board, and how many more. Null when
+ * all are met.
+ */
+export function notReadyWords(conditions: readonly ReadyCondition[]): string | null {
+  const unmet = conditions.filter((c) => !c.met);
+  if (unmet.length === 0) return null;
+  // What would change the build comes first: that is the one that costs most to find out late.
+  const order = ['open-questions', 'examples', 'perspectives', 'out-of-scope', 'scenarios'];
+  unmet.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  const lead = (unmet[0]?.reason ?? '').replace(/\.$/, '');
+  const more = unmet.length - 1;
+  return `${lead}${more > 0 ? `, and ${count(more, 'other ready condition is', 'other ready conditions are')} not met` : ''}`;
+}

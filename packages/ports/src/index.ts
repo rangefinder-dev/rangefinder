@@ -1,6 +1,7 @@
 export * from './agent.js';
 export * from './agent-failure.js';
 export * from './clock.js';
+export * from './documents.js';
 export * from './errors.js';
 export * from './identity.js';
 export * from './notifier.js';
