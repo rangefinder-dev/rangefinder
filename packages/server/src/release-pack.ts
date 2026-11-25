@@ -318,6 +318,7 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
         title: held.slice.title,
         intent: held.slice.intent,
         examples: held.slice.examples.length,
+        hashes: Object.fromEntries(held.slice.examples.map((example) => [example.id, example.hash])),
         evidence: held.evidence,
         grid: proofGrid(held.slice.examples.slice(0, 200), held.evidence, settings.environments),
       },

@@ -32,6 +32,8 @@ export interface PackSlice {
   intent: string;
   /** How many acceptance examples the slice has. */
   examples: number;
+  /** Each example's wording as it is now, by its id: evidence for any other wording is void. */
+  hashes: Readonly<Record<string, string>>;
   /** Null when there is none, or it could not be read. */
   evidence: SliceEvidence | null;
   grid: ProofRow[];
@@ -258,8 +260,13 @@ function testSummary(input: PackInput): string {
     for (const entry of slice.evidence?.entries ?? []) {
       if (entry.kind !== 'person') continue;
       people += 1;
+      // A proof of wording the example no longer has is said as that, never as a pass or a failure.
+      const result =
+        slice.hashes[entry.exampleId] === entry.exampleHash
+          ? entry.result
+          : `void: the example has changed since (it was recorded as ${entry.result})`;
       lines.push(
-        `- ${md(entry.exampleId, 100)} in ${md(entry.environment)}${entry.flag === 'n/a' ? '' : ` (flag ${entry.flag})`}: ${entry.result}, by ${md(entry.by ?? '', 80)} on ${day(entry.at)}${entry.note ? `. ${md(entry.note, 500)}` : ''}`,
+        `- ${md(entry.exampleId, 100)} in ${md(entry.environment)}${entry.flag === 'n/a' ? '' : ` (flag ${entry.flag})`}: ${result}, by ${md(entry.by ?? '', 80)} on ${day(entry.at)}${entry.note ? `. ${md(entry.note, 500)}` : ''}`,
       );
     }
   }

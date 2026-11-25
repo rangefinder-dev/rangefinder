@@ -109,6 +109,7 @@ const input = (over: Partial<PackInput> = {}): PackInput => ({
       title: 'Claim for one item',
       intent: 'A policy holder can claim for one lost item online. More detail follows here.',
       examples: 2,
+      hashes: { [e1.id]: e1.hash, [e2.id]: e2.hash },
       evidence,
       grid: proofGrid([e1, e2], evidence, environments),
     },
@@ -117,6 +118,7 @@ const input = (over: Partial<PackInput> = {}): PackInput => ({
       title: 'Claim <script>alert(1)</script> | for *several* items',
       intent: '',
       examples: 0,
+      hashes: {},
       evidence: null,
       grid: [],
     },
@@ -236,6 +238,21 @@ test('the test summary: scope by environment, runs, people by name, defects, and
     input({ defects: { fixed: [], open: [], deferred: [], deferredNotListed: 0, known: false } }),
   ).testSummary;
   expect(unknown).toMatch(/n\/a: the tracker is not set up to read defects/);
+});
+
+test('a proof made against wording an example no longer has is listed as void, never as a pass', () => {
+  const base = input();
+  const first = base.slices[0] as PackInput['slices'][number];
+  // E2 has been reworded since Ana proved it by hand.
+  const reworded = {
+    ...first,
+    hashes: { [e1.id]: e1.hash, [e2.id]: 'ffffffffffff' },
+    grid: proofGrid([e1, { id: e2.id, hash: 'ffffffffffff' }], evidence, environments),
+  };
+  const { testSummary } = buildDocuments(input({ slices: [reworded] }));
+  expect(testSummary).toMatch(/CLAIM-1-E2 in pre-production.*void: the example has changed since.*Ana/);
+  expect(testSummary).not.toMatch(/CLAIM-1-E2 in pre-production \(flag on\): passed/);
+  expect(testSummary).toMatch(/\| CLAIM-1 .*\| 0 of 2 \| 1 of 2 \|/);
 });
 
 test('the hash is of the documents and the tickets: the same pack hashes the same, and any change changes it', () => {

@@ -91,3 +91,13 @@ describe('who may decide a release', () => {
     expect(isReleaseOwner(nobody, ana)).toBe(false);
   });
 });
+
+test('the demo with the module on loads, and so does the example with its release section left commented', async () => {
+  const { loadConfig } = await import('./config.js');
+  const { fileURLToPath } = await import('node:url');
+  const at = (name: string) => fileURLToPath(new URL(`../../../config/${name}`, import.meta.url));
+  const demo = loadConfig(at('demo.release.yaml'));
+  expect(demo.modules.release).toBe(true);
+  expect(releaseSettings(demo)).toMatchObject({ flagLevel: 'gradual', proveIn: 'production' });
+  expect(loadConfig(at('example.jira.yaml')).modules.release).toBeUndefined();
+});

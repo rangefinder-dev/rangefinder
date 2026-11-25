@@ -109,6 +109,10 @@ test('the three documents are made from what was read, and the pack has a hash o
   expect(page.documents.testSummary).toMatch(/\| CLAIM-1 .* \| 2 of 2 \| 2 of 2 \| 2 of 2 \|/);
   expect(page.documents.testSummary).toMatch(/by Priya Nair/);
   expect(page.documents.testSummary).toMatch(/QUOTE-4 .*Not dark, and not proved/);
+  // QUOTE-4 was proved by hand against wording it no longer has: listed, and as void.
+  expect(page.documents.testSummary).toMatch(
+    /QUOTE-4-E1 in production \(flag on\): void: the example has changed since/,
+  );
   expect(page.hash).toMatch(/^[0-9a-f]{64}$/);
   expect((await pack()).hash).toBe(page.hash);
 });
