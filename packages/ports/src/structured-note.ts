@@ -1,3 +1,4 @@
+import type { NoteStories } from './slice-stories.js';
 import { MAX_NOTE_CHARS } from './tracker-writer.js';
 
 /**
@@ -87,11 +88,15 @@ export class NoteNotKeptError extends Error {
 
 /** Reads one note of a slice. The part of a tracker a reader of notes needs. */
 export interface NoteReader {
-  getNote(sliceKey: string, marker: string): Promise<{ text: string; by: string | null } | null>;
-  getNotes?(
-    sliceKey: string,
-    markers: readonly string[],
-  ): Promise<Record<string, { text: string; by: string | null } | null>>;
+  getNote(sliceKey: string, marker: string): Promise<ReadNote | null>;
+  getNotes?(sliceKey: string, markers: readonly string[]): Promise<Record<string, ReadNote | null>>;
+}
+
+/** A note as a reader gives it. `stories` only for a slice shown from several stories. */
+export interface ReadNote {
+  text: string;
+  by: string | null;
+  stories?: NoteStories | undefined;
 }
 
 /** Several notes of one slice, in one reading of the ticket where the tracker can do that. */
@@ -99,9 +104,9 @@ export async function readNotes(
   reader: NoteReader,
   sliceKey: string,
   markers: readonly string[],
-): Promise<Record<string, { text: string; by: string | null } | null>> {
+): Promise<Record<string, ReadNote | null>> {
   if (reader.getNotes) return reader.getNotes(sliceKey, markers);
-  const found: Record<string, { text: string; by: string | null } | null> = {};
+  const found: Record<string, ReadNote | null> = {};
   for (const marker of markers) found[marker] = await reader.getNote(sliceKey, marker);
   return found;
 }
@@ -112,7 +117,7 @@ export async function readNotes(
  * write, since what it holds is then out of date.
  */
 export function notesOnce(reader: NoteReader, markers: readonly string[]): NoteReader {
-  const read = new Map<string, Promise<Record<string, { text: string; by: string | null } | null>>>();
+  const read = new Map<string, Promise<Record<string, ReadNote | null>>>();
   const known = new Set(markers);
   return {
     async getNote(sliceKey, marker) {

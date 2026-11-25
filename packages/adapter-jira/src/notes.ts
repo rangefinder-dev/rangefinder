@@ -39,6 +39,9 @@ const CommentPageSchema = z.object({
         id: z.string().regex(COMMENT_ID),
         body: z.unknown(),
         author: z.object({ accountId: z.string().optional() }).optional(),
+        // When it was last written, as Jira says it. Only ever compared, between our own notes.
+        updated: z.unknown().optional(),
+        created: z.unknown().optional(),
       }),
     )
     .max(MAX_PAGE),
@@ -53,6 +56,20 @@ export interface OwnNote {
   id: string;
   /** The comment's body as Jira holds it. */
   body: unknown;
+  /**
+   * When Jira says the comment was last written, in milliseconds, and 0 when it does not say or
+   * what it says is no time: a note with no time is taken for the oldest.
+   */
+  at: number;
+}
+
+/** A comment's time of last writing: when it was updated, failing that when it was made. */
+function writtenAt(comment: { updated?: unknown; created?: unknown }): number {
+  for (const said of [comment.updated, comment.created]) {
+    const at = typeof said === 'string' ? Date.parse(said) : typeof said === 'number' ? said : Number.NaN;
+    if (Number.isFinite(at) && at > 0) return at;
+  }
+  return 0;
 }
 
 /**
@@ -80,7 +97,7 @@ export async function findOwnNote(
       // Both conditions, always: the marker alone is text anybody can type, and their comment is not our note.
       if (comment.author?.accountId !== account) continue;
       if (adfToText(comment.body).split('\n').at(-1) === wanted)
-        return { id: comment.id, body: comment.body };
+        return { id: comment.id, body: comment.body, at: writtenAt(comment) };
     }
     startAt += result.comments.length;
     if (result.comments.length === 0 || (result.total !== undefined && startAt >= result.total)) return null;
@@ -116,7 +133,7 @@ export async function findOwnNotes(
       if (comment.author?.accountId !== account) continue;
       const marker = wanted.get(adfToText(comment.body).split('\n').at(-1) ?? '');
       if (marker !== undefined && !found.has(marker))
-        found.set(marker, { id: comment.id, body: comment.body });
+        found.set(marker, { id: comment.id, body: comment.body, at: writtenAt(comment) });
     }
     if (found.size === wanted.size) return found;
     startAt += result.comments.length;
@@ -159,4 +176,47 @@ function cut(value: string, max: number): string {
   const end = value.charCodeAt(max - 1);
   // A high surrogate left last would be half a character.
   return value.slice(0, end >= 0xd800 && end <= 0xdbff ? max - 1 : max);
+}
+
+/** How many stories' comments are listed at once for one slice shown from several stories. */
+const STORIES_AT_A_TIME = 4;
+
+/**
+ * The notes of a slice shown from several stories: each story's own note for each marker (as
+ * `findOwnNotes` finds it on one issue), and of those the one written last. Two written at the
+ * same moment, or with no time, are told apart by the order of `stories`, the first winning: so
+ * the answer never depends on which listing came back first. `stories` is the slice's own, the
+ * one it is shown under first; no other issue is ever looked at. A story that has gone since the
+ * stories were read holds nothing.
+ */
+export async function findStoriesNotes(
+  get: (path: string) => Promise<unknown>,
+  stories: readonly string[],
+  markers: readonly string[],
+  account: string,
+): Promise<Map<string, { on: string; note: OwnNote; also: string[] }>> {
+  const each: Array<Map<string, OwnNote> | 'gone'> = [];
+  for (let at = 0; at < stories.length; at += STORIES_AT_A_TIME) {
+    const batch = stories.slice(at, at + STORIES_AT_A_TIME);
+    each.push(...(await Promise.all(batch.map((story) => findOwnNotes(get, story, markers, account)))));
+  }
+  const chosen = new Map<string, { on: string; note: OwnNote; also: string[] }>();
+  for (const marker of markers) {
+    const holders: Array<{ on: string; note: OwnNote }> = [];
+    stories.forEach((story, index) => {
+      const found = each[index];
+      const note = found === undefined || found === 'gone' ? undefined : found.get(marker);
+      if (note) holders.push({ on: story, note });
+    });
+    // The first of the latest: `holders` is in the order of the stories, so a tie goes to the earlier.
+    let best: { on: string; note: OwnNote } | undefined;
+    for (const holder of holders) if (best === undefined || holder.note.at > best.note.at) best = holder;
+    if (best === undefined) continue;
+    const winner = best;
+    chosen.set(marker, {
+      ...winner,
+      also: holders.filter((holder) => holder.on !== winner.on).map((holder) => holder.on),
+    });
+  }
+  return chosen;
 }

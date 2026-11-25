@@ -42,7 +42,7 @@ import { splitDescription } from './examples.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { type JiraNames, readNames } from './names.js';
-import { accountOf, findOwnNote, findOwnNotes, readNote } from './notes.js';
+import { accountOf, findOwnNote, findOwnNotes, findStoriesNotes, readNote } from './notes.js';
 import { listed, type StoryGrouping, type StoryGroupingAnswer, sharedFeature } from './platform-stories.js';
 import { listFields, RankFinder, type RankReading } from './rank-field.js';
 import { type SprintCall, SprintScope } from './sprint-scope.js';
@@ -1003,6 +1003,12 @@ export class JiraTracker implements Tracker {
    * Not `fresh`: from the reading the boards already share, made only if there is none, exactly
    * as a board would make it.
    *
+   * `fresh` and `recent`: for the writing of a note. From the reading the boards share when one
+   * is held that was finished within the few seconds a board keeps it, and otherwise from a
+   * fresh one, bounded as above. So the several notes of one act (a specification, its log, a
+   * line of the gate log) go by one reading, and a note is never written by a grouping older
+   * than a board would show.
+   *
    * It never rejects: a reading that cannot be had, or that was cut short so that a group might
    * lack stories, is said as `unavailable`. `requests` is what the reading this answer came from
    * took of Jira, and nothing when it was already held. With the setting off every key is a
@@ -1010,7 +1016,7 @@ export class JiraTracker implements Tracker {
    */
   async storyGroupings(
     keys: readonly string[],
-    options: { fresh?: boolean } = {},
+    options: { fresh?: boolean; recent?: boolean } = {},
   ): Promise<StoryGroupingAnswer> {
     const all = (grouping: StoryGrouping, requests = 0): StoryGroupingAnswer => ({
       groupings: keys.map(() => grouping),
@@ -1020,7 +1026,11 @@ export class JiraTracker implements Tracker {
     let scan: Scan | 'busy';
     let requests: number;
     try {
-      if (options.fresh !== false) {
+      const held = this.#scanned;
+      if (options.fresh !== false && options.recent === true && held && this.#isKept(held)) {
+        scan = await held.reading;
+        requests = 0;
+      } else if (options.fresh !== false) {
         scan = await this.#freshScan();
         requests = scan === 'busy' ? 0 : (scan.requests ?? 0);
       } else {
@@ -1127,6 +1137,11 @@ export class JiraTracker implements Tracker {
     );
     this.#scanned = entry;
     return entry.reading;
+  }
+
+  /** Whether a reading that is held was finished, and so lately that a board would still be shown it. */
+  #isKept(held: { until: number | null }): boolean {
+    return held.until !== null && this.#now() < held.until;
   }
 
   /** The reading, or null when there is none to go by: Jira could not be read, or took too long. */
@@ -1586,6 +1601,8 @@ export class JiraTracker implements Tracker {
     const wanted = NoteMarkerSchema.parse(marker);
     const key = this.#ownKey(sliceKey);
     if (!key) return null;
+    const stories = await this.#noteStories(key);
+    if (stories) return (await this.#storiesNotes(stories, [wanted]))[wanted] ?? null;
     const account = await this.#account();
     const found = await findOwnNote(
       (path) => this.#request('GET', path, undefined, true),
@@ -1602,6 +1619,8 @@ export class JiraTracker implements Tracker {
     const none = Object.fromEntries(wanted.map((marker) => [marker, null]));
     const key = this.#ownKey(sliceKey);
     if (!key || wanted.length === 0) return none;
+    const stories = await this.#noteStories(key);
+    if (stories) return this.#storiesNotes(stories, wanted);
     const account = await this.#account();
     const found = await findOwnNotes(
       (path) => this.#request('GET', path, undefined, true),
@@ -1616,6 +1635,74 @@ export class JiraTracker implements Tracker {
         return [marker, note ? readNote(note.body, marker) : null];
       }),
     );
+  }
+
+  /**
+   * The stories whose notes are this key's slice's: the stories the slice it is one of is shown
+   * from, the one it is shown under first; null when the key is one story and no more (the setting is off,
+   * its title names no platform, no other story shares its title, or the stories read do not
+   * hold it), which is then read exactly as it always was. Taken from the reading every answer
+   * about platform stories is made from, so the notes and the page cannot disagree about which
+   * stories a slice is. When that reading cannot be had it rejects: which tickets hold the
+   * slice's notes is then not known, and a note is never answered for from a guess.
+   */
+  async #noteStories(key: string): Promise<string[] | null> {
+    if (!this.#platforms) return null;
+    const scan = await this.#scan();
+    if (scan.degraded) {
+      throw new PortUnavailableError(
+        'tracker',
+        new Error(
+          'Jira took too long to list the stories, so which of them hold the notes of a slice is not known',
+        ),
+      );
+    }
+    const group = scan.groupOf.get(key);
+    if (!group || group.all.length < 2) return null;
+    // The stories the slice is shown from, and no more: past those a slice's stories are not tasks either.
+    return group.members.map((member) => member.issue.key);
+  }
+
+  /** Readings of a slice's notes being made now, so that askers who come together share one. */
+  readonly #readingNotes = new Map<string, Promise<Record<string, TrackerNote | null>>>();
+
+  /**
+   * The notes of a slice shown from several stories: looked for on each of its stories, one
+   * listing of comments for each, and of two of a kind the one written last. Nothing is kept
+   * once it is answered: a note is read back straight after it is written, and must be what the
+   * ticket then holds.
+   */
+  #storiesNotes(
+    stories: readonly string[],
+    markers: readonly string[],
+  ): Promise<Record<string, TrackerNote | null>> {
+    const name = `${stories.join(' ')}\u0001${markers.join(' ')}`;
+    const being = this.#readingNotes.get(name);
+    if (being) return being;
+    const reading = (async () => {
+      const account = await this.#account();
+      const found = await findStoriesNotes(
+        (path) => this.#request('GET', path, undefined, true),
+        stories,
+        markers,
+        account,
+      );
+      return Object.fromEntries(
+        markers.map((marker): [string, TrackerNote | null] => {
+          const held = found.get(marker);
+          if (!held) return [marker, null];
+          return [
+            marker,
+            {
+              ...readNote(held.note.body, marker),
+              stories: { on: held.on, members: [...stories], also: held.also },
+            },
+          ];
+        }),
+      );
+    })().finally(() => this.#readingNotes.delete(name));
+    this.#readingNotes.set(name, reading);
+    return reading;
   }
 
   #accountId: string | undefined;

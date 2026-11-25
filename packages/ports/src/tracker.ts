@@ -89,6 +89,17 @@ export const TrackerNoteSchema = z.strictObject({
   text: z.string().max(MAX_NOTE_CHARS),
   /** The name the note says it was recorded on behalf of, or null when it does not say. */
   by: z.string().min(1).max(MAX_NOTE_NAME_CHARS).nullable(),
+  /**
+   * Only for a slice the tracker shows from several stories: which of them the note is on, every
+   * story of the slice, and which others hold a note of the same kind. See `NoteStories`.
+   */
+  stories: z
+    .strictObject({
+      on: z.string().min(1).max(100),
+      members: z.array(z.string().min(1).max(100)).min(1).max(100),
+      also: z.array(z.string().min(1).max(100)).max(100),
+    })
+    .optional(),
 });
 export type TrackerNote = z.infer<typeof TrackerNoteSchema>;
 
@@ -121,6 +132,10 @@ export interface Tracker {
    * null when the slice is not there to be seen (as `getSlice`) or holds no such note. Only a note the
    * writer wrote counts: words anyone else left on the ticket are never returned, whatever they look
    * like. Where there are several, the oldest, which is the one the writer would replace.
+   *
+   * A tracker that shows several stories as one slice answers for the slice from any of its
+   * stories' keys: the note is looked for on every one of them, and where more than one holds it,
+   * the one written last is answered, with `stories` saying where it was found and where else.
    *
    * Rejects with a ZodError, before anything is requested, for a marker that could never be one.
    */

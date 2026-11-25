@@ -40,6 +40,7 @@ import { apiTokenCredential } from './person-credential.js';
 import { listed, type StoryGrouping, type StoryGroupingAnswer } from './platform-stories.js';
 import { RANK_FIELD_ID } from './rank-field.js';
 import { LABEL_STAGES, type LabelStage, refineStage } from './stage-labels.js';
+import { StoryLocks } from './story-locks.js';
 
 /*
  * The request and response shapes in this file are written from memory of Jira Cloud's REST API v3
@@ -222,6 +223,12 @@ export interface JiraMovesOptions {
    * config shows stories together, no story is moved or ranked at all.
    */
   groupings?: (keys: readonly string[], options: { fresh: boolean }) => Promise<StoryGroupingAnswer>;
+  /**
+   * The stories being changed at this moment. Given, it is the one the writer of notes holds
+   * too, so that a note is never written on a slice while it is being moved. Left out, moves
+   * keep their own.
+   */
+  locks?: StoryLocks;
 }
 
 /**
@@ -252,7 +259,7 @@ export class JiraMoves implements TrackerMoves {
    * The stories being moved or reordered at this moment, by key: one move of a slice at a time.
    * In this process only; a deployment is one process.
    */
-  readonly #moving = new Set<string>();
+  readonly #moving: StoryLocks;
 
   /** Refuses to be built unless the config switches moves on. */
   constructor(config: JiraTrackerConfig, options: JiraMovesOptions) {
@@ -264,6 +271,7 @@ export class JiraMoves implements TrackerMoves {
     this.#rank = options.rank;
     this.#names = options.names;
     this.#groupingsOf = options.groupings;
+    this.#moving = options.locks ?? new StoryLocks();
     this.#platforms = config.platformStories
       ? Object.entries(config.platformStories.platforms).map(([platform, { prefixes }]) => ({
           platform,
@@ -278,16 +286,11 @@ export class JiraMoves implements TrackerMoves {
    * act (`mine`) are passed over. What was taken is added to `mine`, for `#free` to give up.
    */
   #take(keys: readonly string[], mine: string[]): void {
-    const wanted = keys.filter((key) => !mine.includes(key));
-    if (wanted.some((key) => this.#moving.has(key))) throw new MoveRefusedError('slice_busy');
-    for (const key of wanted) {
-      this.#moving.add(key);
-      mine.push(key);
-    }
+    if (!this.#moving.take(keys, mine)) throw new MoveRefusedError('slice_busy');
   }
 
   #free(mine: readonly string[]): void {
-    for (const key of mine) this.#moving.delete(key);
+    this.#moving.free(mine);
   }
 
   /**

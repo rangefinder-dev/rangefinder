@@ -177,27 +177,14 @@ describe('the platformStories setting', () => {
 });
 
 describe('the platformStories setting and writes', () => {
-  test('are refused together: a slice shown from several stories is read-only for now', () => {
-    const result = JiraTrackerConfigSchema.safeParse({
-      ...base,
-      platformStories: { platforms },
-      writes: { enabled: true },
-    });
-    expect(result.success).toBe(false);
-    const said = result.error?.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('\n');
-    expect(said).toContain('platformStories: ');
-    expect(said).toContain('tracker.writes.enabled');
-    expect(said).toContain('read-only');
-    expect(said).toContain('twice');
-    // Either one alone is fine.
+  test('may be on together: notes are kept on the story a slice is shown under', () => {
+    for (const enabled of [true, false]) {
+      expect(
+        JiraTrackerConfigSchema.safeParse({ ...base, platformStories: { platforms }, writes: { enabled } })
+          .success,
+      ).toBe(true);
+    }
     expect(JiraTrackerConfigSchema.safeParse({ ...base, writes: { enabled: true } }).success).toBe(true);
-    expect(
-      JiraTrackerConfigSchema.safeParse({
-        ...base,
-        platformStories: { platforms },
-        writes: { enabled: false },
-      }).success,
-    ).toBe(true);
   });
 });
 
