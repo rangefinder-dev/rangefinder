@@ -14,9 +14,9 @@ export const SITE = 'https://example.atlassian.net';
 export function singleProjectReleaseSeed(seed: TrackerSeed, project = 'CLAIM'): TrackerSeed {
   const moved = singleProjectSeed(seed, project);
   const to = new Map<string, string>();
-  seed.slices.forEach((s, i) => to.set(s.key, moved.slices[i]?.key ?? s.key));
-  seed.tasks.forEach((t, i) => to.set(t.key, moved.tasks[i]?.key ?? t.key));
-  (seed.defects ?? []).forEach((d, i) => to.set(d.key, moved.defects?.[i]?.key ?? d.key));
+  for (const [i, s] of seed.slices.entries()) to.set(s.key, moved.slices[i]?.key ?? s.key);
+  for (const [i, t] of seed.tasks.entries()) to.set(t.key, moved.tasks[i]?.key ?? t.key);
+  for (const [i, d] of (seed.defects ?? []).entries()) to.set(d.key, moved.defects?.[i]?.key ?? d.key);
   const held = seed.releases ?? { versions: [], tickets: {}, dark: [] };
   // Jira's version ids are numbers.
   const ids = new Map(held.versions.map((version, i) => [version.id, String(10_001 + i)]));
@@ -25,7 +25,10 @@ export function singleProjectReleaseSeed(seed: TrackerSeed, project = 'CLAIM'): 
     releases: {
       versions: held.versions.map((version) => ({ ...version, id: ids.get(version.id) ?? version.id })),
       tickets: Object.fromEntries(
-        Object.entries(held.tickets).map(([id, keys]) => [ids.get(id) ?? id, keys.map((key) => to.get(key) ?? key)]),
+        Object.entries(held.tickets).map(([id, keys]) => [
+          ids.get(id) ?? id,
+          keys.map((key) => to.get(key) ?? key),
+        ]),
       ),
       dark: held.dark.map((key) => to.get(key) ?? key),
     },
@@ -34,7 +37,13 @@ export function singleProjectReleaseSeed(seed: TrackerSeed, project = 'CLAIM'): 
 
 export interface FakeJiraReleases {
   fetch: typeof fetch;
-  calls: Array<{ method: string; path: string; body: unknown; headers: Record<string, string>; redirect: unknown }>;
+  calls: Array<{
+    method: string;
+    path: string;
+    body: unknown;
+    headers: Record<string, string>;
+    redirect: unknown;
+  }>;
   failNext(with_?: number | 'network' | 'redirect'): void;
   /** Issues as the fake holds them, to change before a request. */
   issues: JiraIssue[];
@@ -102,14 +111,22 @@ export function fakeJiraReleases(seed: TrackerSeed, options: FakeJiraReleasesOpt
         ...(options.extraVersions ?? []),
       ];
       const values = all.slice(startAt, startAt + pageSize);
-      return json(200, { startAt, maxResults: pageSize, total: all.length, isLast: startAt + pageSize >= all.length, values });
+      return json(200, {
+        startAt,
+        maxResults: pageSize,
+        total: all.length,
+        isLast: startAt + pageSize >= all.length,
+        values,
+      });
     }
 
     if (method === 'POST' && url.pathname === '/rest/api/3/search/jql') {
       const jql = String((body as { jql?: unknown }).jql ?? '');
       let matching: JiraIssue[];
       const byVersion = jql.match(/^project = "([A-Z][A-Z0-9_]*)" AND fixVersion = (\d+) ORDER BY key ASC$/);
-      const byLabel = jql.match(/^project = "([A-Z][A-Z0-9_]*)" AND key IN \(([A-Z0-9_, -]+)\) AND labels = "((?:[^"\\]|\\.)*)"$/);
+      const byLabel = jql.match(
+        /^project = "([A-Z][A-Z0-9_]*)" AND key IN \(([A-Z0-9_, -]+)\) AND labels = "((?:[^"\\]|\\.)*)"$/,
+      );
       if (byVersion) {
         if (byVersion[1] !== project) throw new Error('fake Jira: another project was searched');
         if ((options.foreignVersionIds ?? []).includes(byVersion[2] ?? '')) {

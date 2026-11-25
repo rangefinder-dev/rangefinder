@@ -1,4 +1,9 @@
-import { MAX_RELEASE_TICKETS, MAX_RELEASE_VERSIONS, type ReleaseTicket, VERSION_ID } from '@rangefinder-dev/core';
+import {
+  MAX_RELEASE_TICKETS,
+  MAX_RELEASE_VERSIONS,
+  type ReleaseTicket,
+  VERSION_ID,
+} from '@rangefinder-dev/core';
 import {
   isTicketKey,
   MAX_DARK_KEYS,
@@ -54,7 +59,9 @@ export class InMemoryReleases implements Releases {
       versions,
       notes:
         all.length > versions.length
-          ? [`Only ${MAX_RELEASE_VERSIONS} releases are listed: ${all.length - versions.length} more are not.`]
+          ? [
+              `Only ${MAX_RELEASE_VERSIONS} releases are listed: ${all.length - versions.length} more are not.`,
+            ]
           : [],
     };
   }

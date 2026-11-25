@@ -1,8 +1,8 @@
 import {
   type ChangedFile,
   type ChangedFileList,
-  type CommitComparison,
   type Comment,
+  type CommitComparison,
   commentableLines,
   type Diff,
   type DirectoryEntry,
@@ -366,7 +366,10 @@ export function sampleSourceControl(options: { release?: boolean } = {}): Source
  * added when asked for, so the sample is otherwise exactly what it was.
  */
 function addReleaseSample(seed: SourceControlSeed): void {
-  const merged: Record<string, string> = { 'insurer/ios-app#17': sha('d'), 'insurer/android-app#9': sha('e') };
+  const merged: Record<string, string> = {
+    'insurer/ios-app#17': sha('d'),
+    'insurer/android-app#9': sha('e'),
+  };
   for (const repo of seed.repos) {
     for (const pr of repo.pullRequests) {
       const commit = merged[`${repo.repo}#${pr.number}`];
@@ -380,9 +383,21 @@ function addReleaseSample(seed: SourceControlSeed): void {
           base: 'v2026.10',
           head: 'v2026.11',
           commits: [
-            { sha: `5f3a9c1${'0'.repeat(33)}`, title: 'CLAIM-12 Submit claim endpoint behind the claims.submit flag', author: 'Sam Reyes' },
-            { sha: `7c21e4b${'0'.repeat(33)}`, title: 'CLAIM-6 Attach a photo to a claim, switched off', author: 'Sam Reyes' },
-            { sha: `9be2d07${'0'.repeat(33)}`, title: 'Raise the upload size limit for receipts', author: 'Mina Okoye' },
+            {
+              sha: `5f3a9c1${'0'.repeat(33)}`,
+              title: 'CLAIM-12 Submit claim endpoint behind the claims.submit flag',
+              author: 'Sam Reyes',
+            },
+            {
+              sha: `7c21e4b${'0'.repeat(33)}`,
+              title: 'CLAIM-6 Attach a photo to a claim, switched off',
+              author: 'Sam Reyes',
+            },
+            {
+              sha: `9be2d07${'0'.repeat(33)}`,
+              title: 'Raise the upload size limit for receipts',
+              author: 'Mina Okoye',
+            },
           ],
         },
       ];

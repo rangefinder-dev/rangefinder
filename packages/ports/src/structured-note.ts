@@ -10,7 +10,8 @@ import { MAX_NOTE_CHARS } from './tracker-writer.js';
  * `unknown`, and is to be put through a schema before it is believed.
  */
 
-export const STRUCTURED_NOTE_LINE = 'Kept by Rangefinder. It reads the next line, so please leave it as it is.';
+export const STRUCTURED_NOTE_LINE =
+  'Kept by Rangefinder. It reads the next line, so please leave it as it is.';
 
 /** The note would not fit in one comment. It is refused whole: half of a record would mislead. */
 export class StructuredNoteTooLongError extends Error {

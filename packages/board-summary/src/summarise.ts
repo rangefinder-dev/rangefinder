@@ -408,7 +408,11 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
     ...(statusDisagrees === undefined ? {} : { statusDisagrees }),
     ...(input.flagMismatches === undefined
       ? {}
-      : { flagDisagrees: z.array(FlagMismatchSchema).parse(input.flagMismatches.slice(0, MAX_FLAG_MISMATCHES)) }),
+      : {
+          flagDisagrees: z
+            .array(FlagMismatchSchema)
+            .parse(input.flagMismatches.slice(0, MAX_FLAG_MISMATCHES)),
+        }),
   };
 }
 

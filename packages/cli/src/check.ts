@@ -117,7 +117,11 @@ export interface CheckReport {
 export interface CheckParts {
   config: RangefinderConfig;
   configPath: string;
-  tracker(): { tracker: Tracker; trackerWriter: TrackerWriter | null; releases?: Releases | null | undefined };
+  tracker(): {
+    tracker: Tracker;
+    trackerWriter: TrackerWriter | null;
+    releases?: Releases | null | undefined;
+  };
   sourceControl(): SourceControl | null;
   agent(): AgentRuntime | null;
   notifier(): Notifier | null;
@@ -1393,12 +1397,16 @@ async function checkRelease(parts: CheckParts, timeoutMs: number): Promise<Check
         ? 'Evidence, flag steps and decisions can be kept: writing to the tracker is on.'
         : 'Writing to the tracker is switched off: proof can be read, and nothing can be recorded (no evidence from a build, no proof by hand, no flag step, no decision).',
     );
-    if (!made.releases) lines.push('There is no tracker here that names releases, so no release can be shown.');
+    if (!made.releases)
+      lines.push('There is no tracker here that names releases, so no release can be shown.');
     else {
       try {
         const { versions, notes } = await before(Date.now() + timeoutMs, made.releases.listVersions());
         const open = versions.filter((version) => !version.released).length;
-        lines.push(`Releases can be read: ${open} not yet released, ${versions.length - open} released lately.`, ...notes);
+        lines.push(
+          `Releases can be read: ${open} not yet released, ${versions.length - open} released lately.`,
+          ...notes,
+        );
       } catch (error) {
         problems.push(
           otherFailure(error, 'Listing the releases', seconds) ?? {
@@ -1441,7 +1449,9 @@ export async function checkSetup(parts: CheckParts): Promise<CheckReport> {
     guarded('identity', () => checkIdentity(parts)),
     guarded('settings', () => checkSettings(parts)),
     // Only with the module on: with it off the report is the seven sections it always was.
-    ...(parts.config.modules.release === true ? [guarded('release', () => checkRelease(parts, timeoutMs))] : []),
+    ...(parts.config.modules.release === true
+      ? [guarded('release', () => checkRelease(parts, timeoutMs))]
+      : []),
   ]);
   return { ok: sections.every((s) => s.status !== 'problem'), sections };
 }

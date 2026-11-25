@@ -1,0 +1,97 @@
+# Record what a test run proved, on the slice it was for.
+#
+# A snippet, not a whole pipeline: add the job to the workflow that runs your tests in an
+# environment, after the tests, with the JUnit files they wrote. Then:
+#   1. Commit a Rangefinder config file to the repo (the path is in CONFIG below). It holds no
+#      secrets. It needs "modules.release: true", your "tracker" with "writes.enabled: true", and
+#      the environment named below in "release.environments".
+#   2. Add the secrets named below. Their names must match the variable names your config gives.
+#   3. Pin the image to a version or sha tag you have tried; "main" moves.
+#   4. Tag the tests that prove an acceptance example with the example's id, in the test's name or
+#      its suite's: it('[CLAIM-1-E1] records the claim', ...). Tests with no tag are counted, not read.
+#
+# What it does: reads the JUnit files and writes ONE note on the slice's ticket (its evidence) and
+# one line in its gate log, as the tracker account. It moves no ticket, switches no flag and decides
+# nothing. It passes whatever the tests did: failing the build is the test step's job.
+#
+# Which slice? That is yours to say: here it is taken from the branch name (CLAIM-1-...). A build
+# of main after a merge can take it from the merged pull request's branch or title instead.
+#
+# The JUnit files are read as untrusted: see docs/release.md. The tracker secrets are given to this
+# job, so do not run it for pull requests from forks.
+#
+# Not yet proved against a real repository. Treat the first run as the test.
+
+name: Rangefinder evidence
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Where the tests ran. One of release.environments in the config.
+        required: true
+        type: string
+      flag:
+        description: The slice's flag during the run, "on" or "off". Leave empty when the run does not know.
+        required: false
+        type: string
+        default: ""
+      junit-artifact:
+        description: The name of the artifact holding the JUnit XML files.
+        required: true
+        type: string
+    secrets:
+      RANGEFINDER_JIRA_EMAIL:
+        required: true
+      RANGEFINDER_JIRA_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CONFIG: .rangefinder/rangefinder.yaml
+      IMAGE: ghcr.io/rangefinder-dev/rangefinder:main
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .rangefinder
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.junit-artifact }}
+          path: junit
+      - name: Find the slice
+        id: slice
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        # The key is taken as letters, digits and a hyphen and nothing else, so a branch name
+        # cannot put anything into the command below.
+        run: |
+          key="$(printf '%s' "$BRANCH" | grep -oE '^[A-Za-z][A-Za-z0-9_]*-[0-9]+' | head -n 1 || true)"
+          if [ -z "$key" ]; then echo "No slice key at the start of the branch name; nothing to record."; fi
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Record the evidence
+        if: steps.slice.outputs.key != ''
+        env:
+          RANGEFINDER_JIRA_EMAIL: ${{ secrets.RANGEFINDER_JIRA_EMAIL }}
+          RANGEFINDER_JIRA_TOKEN: ${{ secrets.RANGEFINDER_JIRA_TOKEN }}
+          SLICE: ${{ steps.slice.outputs.key }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          FLAG: ${{ inputs.flag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -- evidence report --slice "$SLICE" --environment "$ENVIRONMENT" \
+            --commit "$GITHUB_SHA" --run-url "$RUN_URL"
+          if [ -n "$FLAG" ]; then set -- "$@" --flag "$FLAG"; fi
+          for file in junit/*.xml; do set -- "$@" --junit "/junit/$(basename "$file")"; done
+          docker run --rm \
+            -v "$PWD/$CONFIG:/config/rangefinder.yaml:ro" \
+            -v "$PWD/junit:/junit:ro" \
+            -e RANGEFINDER_CONFIG=/config/rangefinder.yaml \
+            -e RANGEFINDER_JIRA_EMAIL -e RANGEFINDER_JIRA_TOKEN \
+            "$IMAGE" "$@"

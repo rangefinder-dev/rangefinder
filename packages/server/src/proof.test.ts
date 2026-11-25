@@ -33,7 +33,12 @@ function setup(options: { release?: Record<string, unknown>; writes?: boolean; m
 
 test('with the module off none of it is there, and what the app is told of the modules is as it was', async () => {
   const { app, post } = setup({ module: false });
-  for (const path of ['/api/slices/CLAIM-1/proof', '/api/releases', '/api/releases/rel-2026-11', '/api/release/marks']) {
+  for (const path of [
+    '/api/slices/CLAIM-1/proof',
+    '/api/releases',
+    '/api/releases/rel-2026-11',
+    '/api/release/marks',
+  ]) {
     const res = await app.request(path);
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: 'not_found' });
@@ -58,9 +63,20 @@ test('the proof of a slice: examples against environments, the ladder with its h
   ]);
   expect(page.grid[0]?.cells[2]?.shown).toMatchObject({ kind: 'person', by: 'Priya Nair' });
   expect(page.proved.state).toBe('proved');
-  expect(page.flag).toMatchObject({ level: 'gradual', rungs: ['off', 'testers', 'group', 'everyone'], source: 'recorded', recordable: true, mismatch: null });
+  expect(page.flag).toMatchObject({
+    level: 'gradual',
+    rungs: ['off', 'testers', 'group', 'everyone'],
+    source: 'recorded',
+    recordable: true,
+    mismatch: null,
+  });
   expect(page.flag.steps.map((step) => step.rung)).toEqual(['off', 'testers', 'group']);
-  expect(page.dark).toEqual({ label: 'dark', slice: false, tasks: ['CLAIM-11', 'CLAIM-12', 'CLAIM-13', 'CLAIM-14'], known: true });
+  expect(page.dark).toEqual({
+    label: 'dark',
+    slice: false,
+    tasks: ['CLAIM-11', 'CLAIM-12', 'CLAIM-13', 'CLAIM-14'],
+    known: true,
+  });
   expect(page.lastRun?.tests).toBe(418);
 });
 
@@ -76,7 +92,7 @@ test('a slice with nothing recorded says nothing is, and a slice that is not the
   expect(await none.json()).toMatchObject({ error: 'slice_not_found' });
 });
 
-test('a person records their own proof: named from their sign-in, marked as a person\'s, and logged', async () => {
+test("a person records their own proof: named from their sign-in, marked as a person's, and logged", async () => {
   const { post, deps, proof } = setup();
   const res = await post('/api/slices/CLAIM-2/proof/evidence', {
     exampleId: 'CLAIM-2-E1',
@@ -89,14 +105,22 @@ test('a person records their own proof: named from their sign-in, marked as a pe
   const page = SliceProofResponseSchema.parse(await res.json());
   const cell = page.grid[0]?.cells.find((one) => one.environment === 'pre-production');
   expect(cell?.state).toBe('passed');
-  expect(cell?.shown).toMatchObject({ kind: 'person', by: 'Demo User', flag: 'on', note: 'Tried <b>three</b> claims.' });
+  expect(cell?.shown).toMatchObject({
+    kind: 'person',
+    by: 'Demo User',
+    flag: 'on',
+    note: 'Tried <b>three</b> claims.',
+  });
   expect(cell?.shown).not.toHaveProperty('commit');
   expect((await proof('CLAIM-2')).grid[0]?.cells[1]?.state).toBe('passed');
   const log = await readGateLog(deps, 'CLAIM-2');
-  expect(log[0]).toMatchObject({ by: 'Demo User', what: 'Proof by hand: CLAIM-2-E1 passed in pre-production with the flag on' });
+  expect(log[0]).toMatchObject({
+    by: 'Demo User',
+    what: 'Proof by hand: CLAIM-2-E1 passed in pre-production with the flag on',
+  });
 });
 
-test('evidence cannot be forged from the browser: not as a run\'s, and not in another person\'s name', async () => {
+test("evidence cannot be forged from the browser: not as a run's, and not in another person's name", async () => {
   const { post, deps } = setup();
   const good = { exampleId: 'CLAIM-2-E1', environment: 'test', result: 'passed', flag: 'on', note: '' };
   for (const extra of [
@@ -159,7 +183,13 @@ test('a changed example voids its evidence: the cell is void and the slice is no
     const slice = await getSlice(key);
     const first = slice?.examples[0];
     if (!slice || !first) return slice;
-    return { ...slice, examples: [makeExample(first.id, first.given, first.when, 'the claim is recorded and the holder is told'), ...slice.examples.slice(1)] };
+    return {
+      ...slice,
+      examples: [
+        makeExample(first.id, first.given, first.when, 'the claim is recorded and the holder is told'),
+        ...slice.examples.slice(1),
+      ],
+    };
   };
   const page = await proof();
   expect(page.grid[0]?.cells.map((cell) => cell.state)).toEqual(['void', 'void', 'void']);
@@ -173,20 +203,48 @@ test('all-or-nothing: a person records that the system passed with the flag off,
   const before = await proof('CLAIM-2');
   expect(before.proveIn).toBe('pre-production');
   for (const exampleId of before.grid.map((row) => row.exampleId)) {
-    await post('/api/slices/CLAIM-2/proof/evidence', { exampleId, environment: 'pre-production', result: 'passed', flag: 'on', note: '' });
+    await post('/api/slices/CLAIM-2/proof/evidence', {
+      exampleId,
+      environment: 'pre-production',
+      result: 'passed',
+      flag: 'on',
+      note: '',
+    });
   }
   expect((await proof('CLAIM-2')).proved).toMatchObject({ state: 'not-proved', flagOff: 'none' });
-  const res = await post('/api/slices/CLAIM-2/proof/system', { environment: 'pre-production', result: 'passed', note: 'Regression pack, flag off.' });
+  const res = await post('/api/slices/CLAIM-2/proof/system', {
+    environment: 'pre-production',
+    result: 'passed',
+    note: 'Regression pack, flag off.',
+  });
   expect(res.status).toBe(200);
   const page = SliceProofResponseSchema.parse(await res.json());
   expect(page.proved).toMatchObject({ state: 'proved', flagOff: 'passed' });
-  expect(page.system).toEqual([expect.objectContaining({ kind: 'person', by: 'Demo User', flag: 'off', result: 'passed' })]);
-  expect((await post('/api/slices/CLAIM-2/proof/system', { environment: 'pre-production', result: 'passed', note: '', flag: 'on' })).status).toBe(400);
+  expect(page.system).toEqual([
+    expect.objectContaining({ kind: 'person', by: 'Demo User', flag: 'off', result: 'passed' }),
+  ]);
+  expect(
+    (
+      await post('/api/slices/CLAIM-2/proof/system', {
+        environment: 'pre-production',
+        result: 'passed',
+        note: '',
+        flag: 'on',
+      })
+    ).status,
+  ).toBe(400);
 });
 
 test('a step up the ladder that draws advice is pointed out first, and recorded all the same once the person gives a reason', async () => {
   const { post, deps, proof } = setup();
-  const step = { rung: 'everyone', audience: null, note: 'Switching on.', rehearsed: false, rehearsalNote: '', reason: null };
+  const step = {
+    rung: 'everyone',
+    audience: null,
+    note: 'Switching on.',
+    rehearsed: false,
+    rehearsalNote: '',
+    reason: null,
+  };
   // CLAIM-2 has no evidence and no rehearsal: both are said, and nothing is recorded yet.
   const first = await post('/api/slices/CLAIM-2/proof/flag', step);
   expect(first.status).toBe(409);
@@ -197,30 +255,94 @@ test('a step up the ladder that draws advice is pointed out first, and recorded 
   expect(said.advice.join(' ')).toMatch(/not proved in production/);
   expect((await proof('CLAIM-2')).flag.steps).toEqual([]);
 
-  const second = await post('/api/slices/CLAIM-2/proof/flag', { ...step, reason: 'The regulator set the date.' });
+  const second = await post('/api/slices/CLAIM-2/proof/flag', {
+    ...step,
+    reason: 'The regulator set the date.',
+  });
   expect(second.status).toBe(200);
   const page = SliceProofResponseSchema.parse(await second.json());
   expect(page.flag.steps).toEqual([
-    expect.objectContaining({ rung: 'everyone', by: 'Demo User', rehearsed: false, reason: 'The regulator set the date.', advice: said.advice }),
+    expect.objectContaining({
+      rung: 'everyone',
+      by: 'Demo User',
+      rehearsed: false,
+      reason: 'The regulator set the date.',
+      advice: said.advice,
+    }),
   ]);
   // Status against flag: on for everyone, and the ticket is not Released. Pointed out; nothing is moved.
   expect(page.flag.mismatch).toMatch(/on for everyone/);
   expect((await deps.tracker.getSlice('CLAIM-2'))?.stage).toBe('ready');
-  expect((await readGateLog(deps, 'CLAIM-2'))[0]?.what).toMatch(/^Flag recorded as on for everyone, with 3 things pointed out first: The regulator set the date\.$/);
+  expect((await readGateLog(deps, 'CLAIM-2'))[0]?.what).toMatch(
+    /^Flag recorded as on for everyone, with 3 things pointed out first: The regulator set the date\.$/,
+  );
 });
 
 test('a step that draws no advice is simply recorded; a step the ladder does not have is refused', async () => {
   const { post, proof } = setup();
-  const ok = await post('/api/slices/CLAIM-2/proof/flag', { rung: 'testers', audience: null, note: '', rehearsed: null, rehearsalNote: '', reason: null });
+  const ok = await post('/api/slices/CLAIM-2/proof/flag', {
+    rung: 'testers',
+    audience: null,
+    note: '',
+    rehearsed: null,
+    rehearsalNote: '',
+    reason: null,
+  });
   expect(ok.status).toBe(200);
-  expect((await proof('CLAIM-2')).flag.steps[0]).toMatchObject({ rung: 'testers', advice: [], reason: null, rehearsed: null });
+  expect((await proof('CLAIM-2')).flag.steps[0]).toMatchObject({
+    rung: 'testers',
+    advice: [],
+    reason: null,
+    rehearsed: null,
+  });
   // A group is named; and whoever records a step customers see says whether turning it off was rehearsed.
-  expect((await post('/api/slices/CLAIM-2/proof/flag', { rung: 'group', audience: null, note: '', rehearsed: true, rehearsalNote: '', reason: null })).status).toBe(400);
-  expect((await post('/api/slices/CLAIM-2/proof/flag', { rung: 'everyone', audience: null, note: '', rehearsed: null, rehearsalNote: '', reason: null })).status).toBe(400);
-  expect((await post('/api/slices/CLAIM-2/proof/flag', { rung: 'testers', audience: null, note: '', rehearsed: null, rehearsalNote: '', reason: null, by: 'Mallory' })).status).toBe(400);
+  expect(
+    (
+      await post('/api/slices/CLAIM-2/proof/flag', {
+        rung: 'group',
+        audience: null,
+        note: '',
+        rehearsed: true,
+        rehearsalNote: '',
+        reason: null,
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await post('/api/slices/CLAIM-2/proof/flag', {
+        rung: 'everyone',
+        audience: null,
+        note: '',
+        rehearsed: null,
+        rehearsalNote: '',
+        reason: null,
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await post('/api/slices/CLAIM-2/proof/flag', {
+        rung: 'testers',
+        audience: null,
+        note: '',
+        rehearsed: null,
+        rehearsalNote: '',
+        reason: null,
+        by: 'Mallory',
+      })
+    ).status,
+  ).toBe(400);
 
   const allOrNothing = setup({ release: { flagLevel: 'all-or-nothing' } });
-  const refused = await allOrNothing.post('/api/slices/CLAIM-2/proof/flag', { rung: 'testers', audience: null, note: '', rehearsed: null, rehearsalNote: '', reason: null });
+  const refused = await allOrNothing.post('/api/slices/CLAIM-2/proof/flag', {
+    rung: 'testers',
+    audience: null,
+    note: '',
+    rehearsed: null,
+    rehearsalNote: '',
+    reason: null,
+  });
   expect(refused.status).toBe(400);
   expect(await refused.json()).toMatchObject({ error: 'no_such_rung' });
 });

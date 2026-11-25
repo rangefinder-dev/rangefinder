@@ -1,5 +1,10 @@
 import { fileURLToPath } from 'node:url';
-import { compose, loadConfig, type RangefinderConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
+import {
+  compose,
+  loadConfig,
+  type RangefinderConfig,
+  RangefinderConfigSchema,
+} from '@rangefinder-dev/compose';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { type CheckParts, checkSetup } from './check.js';
@@ -19,7 +24,12 @@ function parts(config: RangefinderConfig): CheckParts {
 }
 const withRelease = (release: Record<string, unknown> = {}, over: Record<string, unknown> = {}) => {
   const base = loadConfig(DEMO);
-  return RangefinderConfigSchema.parse({ ...base, modules: { ...base.modules, release: true }, release, ...over });
+  return RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, release: true },
+    release,
+    ...over,
+  });
 };
 
 test('with the module off, the check has no release section and is otherwise as it was', async () => {

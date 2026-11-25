@@ -12,7 +12,9 @@ const versions = {
 };
 const marks = {
   dark: ['QUOTE-3', 'QUOTE-31'],
-  mismatches: [{ key: 'QUOTE-6', message: 'The stage is Released, but the flag is recorded as on for testers.' }],
+  mismatches: [
+    { key: 'QUOTE-6', message: 'The stage is Released, but the flag is recorded as on for testers.' },
+  ],
   notes: [],
 };
 
@@ -52,10 +54,18 @@ describe('what the release module adds to the Release board', () => {
     show({ plan: false, review: false, boardSummary: true, release: true });
     expect(await screen.findByText('Dark')).toBeVisible();
     expect(screen.getAllByText('Dark')).toHaveLength(1);
-    expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual(['/api/release/marks?team=sales', '/api/releases']);
+    expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual([
+      '/api/release/marks?team=sales',
+      '/api/releases',
+    ]);
     const list = await screen.findByRole('list', { name: 'Releases' });
-    expect(within(list).getByRole('link', { name: '2026.11' })).toHaveAttribute('href', '/releases/rel-2026-11');
-    expect(await screen.findByText(/The stage is Released, but the flag is recorded as on for testers/)).toBeVisible();
+    expect(within(list).getByRole('link', { name: '2026.11' })).toHaveAttribute(
+      'href',
+      '/releases/rel-2026-11',
+    );
+    expect(
+      await screen.findByText(/The stage is Released, but the flag is recorded as on for testers/),
+    ).toBeVisible();
     expect(screen.getByRole('link', { name: 'QUOTE-6' })).toHaveAttribute('href', '/slices/QUOTE-6');
   });
 

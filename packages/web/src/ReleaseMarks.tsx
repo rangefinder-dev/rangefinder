@@ -27,7 +27,12 @@ function Loaded({ teamQuery, children }: { teamQuery: string; children: ReactNod
   const marks = useMemo<Marks>(() => {
     if (state.status === 'failed') return { ...NONE, failed: true };
     if (state.status !== 'loaded') return NONE;
-    return { dark: new Set(state.data.dark), mismatches: state.data.mismatches, notes: state.data.notes, failed: false };
+    return {
+      dark: new Set(state.data.dark),
+      mismatches: state.data.mismatches,
+      notes: state.data.notes,
+      failed: false,
+    };
   }, [state]);
   return <MarksContext.Provider value={marks}>{children}</MarksContext.Provider>;
 }
@@ -44,7 +49,11 @@ export function DarkOn({ ticket }: { ticket: string }) {
 }
 
 const when = (version: ReleaseVersion): string =>
-  version.releaseDate === null ? '' : version.released ? `released ${version.releaseDate}` : `for ${version.releaseDate}`;
+  version.releaseDate === null
+    ? ''
+    : version.released
+      ? `released ${version.releaseDate}`
+      : `for ${version.releaseDate}`;
 
 /** The releases to choose between, as links: the unreleased first, then those released lately. */
 export function ReleaseList({ versions }: { versions: readonly ReleaseVersion[] }) {
@@ -79,7 +88,9 @@ export function ReleaseModuleNotes() {
   return (
     <>
       <Versions />
-      {marks.failed && <p className="board-note">The dark labels and flags could not be read, so no card shows them.</p>}
+      {marks.failed && (
+        <p className="board-note">The dark labels and flags could not be read, so no card shows them.</p>
+      )}
       {marks.notes.map((note) => (
         <p key={note} className="board-note">
           {note}
@@ -89,7 +100,8 @@ export function ReleaseModuleNotes() {
         <ul className="board-flagged plain-list" aria-label="Status against flag">
           {marks.mismatches.map((mismatch) => (
             <li key={mismatch.key}>
-              <Link to={`/slices/${encodeURIComponent(mismatch.key)}`}>{mismatch.key}</Link>: {mismatch.message}
+              <Link to={`/slices/${encodeURIComponent(mismatch.key)}`}>{mismatch.key}</Link>:{' '}
+              {mismatch.message}
             </li>
           ))}
         </ul>

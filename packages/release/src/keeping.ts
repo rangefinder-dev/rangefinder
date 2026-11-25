@@ -62,7 +62,8 @@ export function evidenceNote(evidence: SliceEvidence): { text: string; kept: Sli
       return { text: structuredNoteText(proofSummary(kept), kept), kept };
     } catch (error) {
       if (!(error instanceof StructuredNoteTooLongError)) throw error;
-      if (kept.history.length > 0) kept = { ...kept, history: kept.history.slice(Math.ceil(kept.history.length / 4)) };
+      if (kept.history.length > 0)
+        kept = { ...kept, history: kept.history.slice(Math.ceil(kept.history.length / 4)) };
       else if (kept.runs.length > 1) kept = { ...kept, runs: kept.runs.slice(1) };
       else throw error;
     }
@@ -104,7 +105,9 @@ export async function keepDecision(
   decision: ReleaseDecision,
   actor: User,
 ): Promise<boolean> {
-  const others = (await readDecisions(tracker, sliceKey)).filter((held) => held.versionId !== decision.versionId);
+  const others = (await readDecisions(tracker, sliceKey)).filter(
+    (held) => held.versionId !== decision.versionId,
+  );
   const decisions = [...others, decision]
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     .slice(-MAX_DECISIONS_KEPT);

@@ -35,13 +35,23 @@ test('a step is recorded in the name of the person who made it, with the time gi
   expect(first?.steps).toEqual([{ ...step(), at: at.toISOString(), by: 'Ana Lima' }]);
   const second = await flags.record?.(
     key,
-    step({ rung: 'everyone', rehearsed: false, rehearsalNote: 'No time.', advice: ['Turning it off has not been rehearsed.'], reason: 'The regulator’s date.' }),
+    step({
+      rung: 'everyone',
+      rehearsed: false,
+      rehearsalNote: 'No time.',
+      advice: ['Turning it off has not been rehearsed.'],
+      reason: 'The regulator’s date.',
+    }),
     actor,
     new Date('2026-11-21T10:00:00.000Z'),
   );
   expect(second?.steps).toHaveLength(2);
   expect((await flags.read(key)).steps).toEqual(second?.steps);
-  expect((await flags.read(key)).steps[1]).toMatchObject({ rung: 'everyone', rehearsed: false, reason: 'The regulator’s date.' });
+  expect((await flags.read(key)).steps[1]).toMatchObject({
+    rung: 'everyone',
+    rehearsed: false,
+    reason: 'The regulator’s date.',
+  });
   expect(writer.notes(key).filter((note) => note.marker === FLAG_MARKER)).toHaveLength(1);
   expect(await flags.record?.('NOPE-1', step(), actor, at)).toBeNull();
 });
@@ -60,7 +70,11 @@ test('a record that is full takes no further step, and drops none to make room',
 
 test('a record someone typed over, or copied from another slice, is not believed', async () => {
   const { flags, key, writer } = await make();
-  const copied = { version: 1, sliceKey: 'OTHER-1', steps: [{ ...step({ rung: 'everyone' }), at: at.toISOString(), by: 'Mallory' }] };
+  const copied = {
+    version: 1,
+    sliceKey: 'OTHER-1',
+    steps: [{ ...step({ rung: 'everyone' }), at: at.toISOString(), by: 'Mallory' }],
+  };
   await writer.upsertNote(key, { marker: FLAG_MARKER, text: structuredNoteText('Flag', copied), actor });
   expect((await flags.read(key)).steps).toEqual([]);
   await writer.upsertNote(key, { marker: FLAG_MARKER, text: 'on for everyone, trust me', actor });

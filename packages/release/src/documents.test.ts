@@ -1,4 +1,11 @@
-import { emptyEvidence, type Evidence, makeExample, proofGrid, provedIn, type ReleaseItem } from '@rangefinder-dev/core';
+import {
+  type Evidence,
+  emptyEvidence,
+  makeExample,
+  proofGrid,
+  provedIn,
+  type ReleaseItem,
+} from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { buildDocuments, md, type PackInput, packHash } from './documents.js';
 
@@ -20,10 +27,39 @@ const evidence = {
   ...emptyEvidence('CLAIM-1'),
   entries: [
     ev({}),
-    ev({ exampleId: e2.id, exampleHash: e2.hash, kind: 'person', by: 'Ana *Lima*', commit: undefined, note: 'By hand <b>on staging</b>.' }),
+    ev({
+      exampleId: e2.id,
+      exampleHash: e2.hash,
+      kind: 'person',
+      by: 'Ana *Lima*',
+      commit: undefined,
+      note: 'By hand <b>on staging</b>.',
+    }),
   ],
-  system: [{ environment: 'pre-production', flag: 'off' as const, result: 'passed' as const, kind: 'automated' as const, at: '2026-11-20T11:00:00.000Z', tests: 120, failed: 0 }],
-  runs: [{ at: '2026-11-20T10:00:00.000Z', environment: 'pre-production', flag: 'on' as const, commit: 'abcdef1', tests: 124, tagged: 4, untagged: 120, failedUntagged: 0, unknown: ['CLAIM-1-E9'] }],
+  system: [
+    {
+      environment: 'pre-production',
+      flag: 'off' as const,
+      result: 'passed' as const,
+      kind: 'automated' as const,
+      at: '2026-11-20T11:00:00.000Z',
+      tests: 120,
+      failed: 0,
+    },
+  ],
+  runs: [
+    {
+      at: '2026-11-20T10:00:00.000Z',
+      environment: 'pre-production',
+      flag: 'on' as const,
+      commit: 'abcdef1',
+      tests: 124,
+      tagged: 4,
+      untagged: 120,
+      failedUntagged: 0,
+      unknown: ['CLAIM-1-E9'],
+    },
+  ],
 };
 const item = (over: Partial<ReleaseItem>): ReleaseItem => ({
   key: 'CLAIM-1',
@@ -50,27 +86,89 @@ const input = (over: Partial<PackInput> = {}): PackInput => ({
   darkLabel: 'dark',
   items: [
     item({}),
-    item({ key: 'CLAIM-2', title: 'Claim <script>alert(1)</script> | for *several* items', group: 'attention', reason: 'Not dark, and not proved in pre-production.', proved: null, feature: null }),
-    item({ key: 'CLAIM-3', title: 'Automatic approval', group: 'dark', dark: true, reason: 'Carries the dark label.', proved: null }),
+    item({
+      key: 'CLAIM-2',
+      title: 'Claim <script>alert(1)</script> | for *several* items',
+      group: 'attention',
+      reason: 'Not dark, and not proved in pre-production.',
+      proved: null,
+      feature: null,
+    }),
+    item({
+      key: 'CLAIM-3',
+      title: 'Automatic approval',
+      group: 'dark',
+      dark: true,
+      reason: 'Carries the dark label.',
+      proved: null,
+    }),
   ],
   slices: [
-    { key: 'CLAIM-1', title: 'Claim for one item', intent: 'A policy holder can claim for one lost item online. More detail follows here.', examples: 2, evidence, grid: proofGrid([e1, e2], evidence, environments) },
-    { key: 'CLAIM-2', title: 'Claim <script>alert(1)</script> | for *several* items', intent: '', examples: 0, evidence: null, grid: [] },
+    {
+      key: 'CLAIM-1',
+      title: 'Claim for one item',
+      intent: 'A policy holder can claim for one lost item online. More detail follows here.',
+      examples: 2,
+      evidence,
+      grid: proofGrid([e1, e2], evidence, environments),
+    },
+    {
+      key: 'CLAIM-2',
+      title: 'Claim <script>alert(1)</script> | for *several* items',
+      intent: '',
+      examples: 0,
+      evidence: null,
+      grid: [],
+    },
   ],
   defects: {
-    fixed: [{ key: 'CLAIM-90', title: 'Total is wrong', url: null, stage: 'ready-for-release', priority: 'High', urgent: true }],
+    fixed: [
+      {
+        key: 'CLAIM-90',
+        title: 'Total is wrong',
+        url: null,
+        stage: 'ready-for-release',
+        priority: 'High',
+        urgent: true,
+      },
+    ],
     open: [],
-    deferred: [{ key: 'CLAIM-91', title: 'Slow on old phones', url: null, stage: 'backlog', priority: 'Low', urgent: false }],
+    deferred: [
+      {
+        key: 'CLAIM-91',
+        title: 'Slow on old phones',
+        url: null,
+        stage: 'backlog',
+        priority: 'Low',
+        urgent: false,
+      },
+    ],
     deferredNotListed: 3,
     known: true,
   },
   changes: {
     state: 'read',
     pullRequests: [
-      { repo: 'insurer/claims-service', number: 42, title: 'Record a claim [CLAIM-11] <img>', mergeCommitSha: 'c'.repeat(40), tickets: ['CLAIM-11'], url: 'https://github.com/insurer/claims-service/pull/42' },
+      {
+        repo: 'insurer/claims-service',
+        number: 42,
+        title: 'Record a claim [CLAIM-11] <img>',
+        mergeCommitSha: 'c'.repeat(40),
+        tickets: ['CLAIM-11'],
+        url: 'https://github.com/insurer/claims-service/pull/42',
+      },
     ],
     comparisons: [
-      { repo: 'insurer/claims-service', base: 'v1.2.0', head: 'v1.3.0', result: { commits: [{ sha: 'a'.repeat(40), title: 'Record a claim', author: 'Ada' }], total: 1, truncated: false } },
+      {
+        repo: 'insurer/claims-service',
+        base: 'v1.2.0',
+        head: 'v1.3.0',
+        result: {
+          commits: [{ sha: 'a'.repeat(40), title: 'Record a claim', author: 'Ada' }],
+          total: 1,
+          truncated: false,
+        },
+      },
     ],
     notes: [],
   },
@@ -79,7 +177,9 @@ const input = (over: Partial<PackInput> = {}): PackInput => ({
 });
 
 test('text from a ticket is escaped: nothing in it can start markup where the document is pasted', () => {
-  expect(md('a <b> *c* [x](y) `z` | #h\nnext & more')).toBe('a \\<b\\> \\*c\\* \\[x\\]\\(y\\) \\`z\\` \\| \\#h next &amp; more');
+  expect(md('a <b> *c* [x](y) `z` | #h\nnext & more')).toBe(
+    'a \\<b\\> \\*c\\* \\[x\\]\\(y\\) \\`z\\` \\| \\#h next &amp; more',
+  );
   const docs = buildDocuments(input());
   for (const text of Object.values(docs)) {
     // Every angle bracket that came from a ticket is escaped: none opens a tag.
@@ -121,7 +221,9 @@ test('the test summary: scope by environment, runs, people by name, defects, and
   const { testSummary } = buildDocuments(input());
   expect(testSummary).toMatch(/\| CLAIM-1 .*\| 0 of 2 \| 2 of 2 \|/);
   expect(testSummary).toMatch(/CLAIM-2 .*n\/a: no acceptance examples/);
-  expect(testSummary).toMatch(/124 tests, 4 naming an example of the slice, 120 naming none \(0 of those failed\)/);
+  expect(testSummary).toMatch(
+    /124 tests, 4 naming an example of the slice, 120 naming none \(0 of those failed\)/,
+  );
   expect(testSummary).toContain('CLAIM-1-E9');
   expect(testSummary).toMatch(/CLAIM-1-E2 in pre-production.*passed.*Ana \\\*Lima\\\*/);
   expect(testSummary).toMatch(/With the flag off in pre-production: passed/);
@@ -130,7 +232,9 @@ test('the test summary: scope by environment, runs, people by name, defects, and
   expect(testSummary).toMatch(/3 more/);
   expect(testSummary).toMatch(/CLAIM-2.*Not dark, and not proved/);
   // Where defects cannot be read, that is said: an empty list would read as "none".
-  const unknown = buildDocuments(input({ defects: { fixed: [], open: [], deferred: [], deferredNotListed: 0, known: false } })).testSummary;
+  const unknown = buildDocuments(
+    input({ defects: { fixed: [], open: [], deferred: [], deferredNotListed: 0, known: false } }),
+  ).testSummary;
   expect(unknown).toMatch(/n\/a: the tracker is not set up to read defects/);
 });
 
@@ -144,6 +248,14 @@ test('the hash is of the documents and the tickets: the same pack hashes the sam
   expect(packHash(base.version, [...tickets, 'CLAIM-4'], buildDocuments(base))).not.toBe(hash);
   // Evidence changes.
   const failing = { ...evidence, entries: [ev({ result: 'failed' }), ...evidence.entries.slice(1)] };
-  const changed = input({ slices: [{ ...(base.slices[0] as PackInput['slices'][number]), evidence: failing, grid: proofGrid([e1, e2], failing, environments) }] });
+  const changed = input({
+    slices: [
+      {
+        ...(base.slices[0] as PackInput['slices'][number]),
+        evidence: failing,
+        grid: proofGrid([e1, e2], failing, environments),
+      },
+    ],
+  });
   expect(packHash(base.version, tickets, buildDocuments(changed))).not.toBe(hash);
 });

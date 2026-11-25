@@ -12,7 +12,12 @@ const slice = {
   owningTeam: null,
   updatedAt: '2026-11-21T23:00:00.000Z',
 };
-const mismatch = { key: 'CLAIM-1', title: slice.title, stage: slice.stage, message: 'The flag is recorded as on for everyone, but the stage is not Released.' };
+const mismatch = {
+  key: 'CLAIM-1',
+  title: slice.title,
+  stage: slice.stage,
+  message: 'The flag is recorded as on for everyone, but the stage is not Released.',
+};
 
 test('with no flag looked at, the summary and its message are exactly what they were', () => {
   const summary = summariseBoard({ slices: [slice], tasks: [], now: NOW });
@@ -25,7 +30,9 @@ test('where status and flag disagree it is pointed out, in the summary and in th
   expect(BoardSummarySchema.parse(summary).flagDisagrees).toEqual([mismatch]);
   const text = renderBoardSummary(summary, { format: 'text' });
   expect(text).toContain('Status disagrees with the flag:');
-  expect(text).toMatch(/- CLAIM-1 Claim for one item.*: The flag is recorded as on for everyone, but the stage is not Released\./);
+  expect(text).toMatch(
+    /- CLAIM-1 Claim for one item.*: The flag is recorded as on for everyone, but the stage is not Released\./,
+  );
   // The title is the tracker's, and is made safe like every other.
   expect(text).not.toContain('\u202e');
   // Looked at, and all agrees: the summary says so by an empty list; the message stays quiet.

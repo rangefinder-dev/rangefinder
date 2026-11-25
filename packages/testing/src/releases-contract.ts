@@ -48,9 +48,12 @@ export function releasesContract(
       for (const version of versions) expect(ReleaseVersionSchema.safeParse(version).success).toBe(true);
       const ninetyDaysAgo = new Date(now() - 90 * 86_400_000).toISOString().slice(0, 10);
       const expected = held.versions.filter(
-        (version) => !version.released || (version.releaseDate !== null && version.releaseDate >= ninetyDaysAgo),
+        (version) =>
+          !version.released || (version.releaseDate !== null && version.releaseDate >= ninetyDaysAgo),
       );
-      expect(versions.map((version) => version.id).sort()).toEqual(expected.map((version) => version.id).sort());
+      expect(versions.map((version) => version.id).sort()).toEqual(
+        expected.map((version) => version.id).sort(),
+      );
       expect(versions.some((version) => version.released)).toBe(true);
       expect(versions.length).toBeLessThan(held.versions.length);
       // Not yet released first.
@@ -92,7 +95,10 @@ export function releasesContract(
 
     test('says which of the tickets asked about carry the dark label, and passes over the rest', async () => {
       const { releases, requests } = await up();
-      const some = [...held.dark.slice(0, 2), seed.slices.find((slice) => !held.dark.includes(slice.key))?.key ?? ''];
+      const some = [
+        ...held.dark.slice(0, 2),
+        seed.slices.find((slice) => !held.dark.includes(slice.key))?.key ?? '',
+      ];
       const dark = await releases.darkAmong([...some, 'not a key', 'NOPE-99999']);
       expect([...dark].sort()).toEqual(held.dark.slice(0, 2).sort());
       const before = requests();

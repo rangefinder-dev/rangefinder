@@ -300,7 +300,10 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
       if (!found) return notFound();
       return json(200, {
         total_commits: found.commits.length,
-        commits: found.commits.map((c) => ({ sha: c.sha, commit: { message: c.title, author: { name: c.author } } })),
+        commits: found.commits.map((c) => ({
+          sha: c.sha,
+          commit: { message: c.title, author: { name: c.author } },
+        })),
       });
     }
 

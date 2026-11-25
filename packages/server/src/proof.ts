@@ -22,8 +22,8 @@ import {
   type User,
 } from '@rangefinder-dev/core';
 import {
-  FlagRecordFullError,
   type FlagReading,
+  FlagRecordFullError,
   PortUnavailableError,
   StructuredNoteTooLongError,
 } from '@rangefinder-dev/ports';
@@ -181,14 +181,22 @@ function refuseWhenFull(error: unknown): never {
     error instanceof FlagRecordFullError ||
     error instanceof EvidenceFullError
   ) {
-    throw new ReleaseRequestError('record_full', 409, 'There is no room left on the ticket for this record. Nothing was written.');
+    throw new ReleaseRequestError(
+      'record_full',
+      409,
+      'There is no room left on the ticket for this record. Nothing was written.',
+    );
   }
   throw error;
 }
 
 function environmentOrFail(deps: Deps, environment: string): string {
   if (!releaseSettings(deps.config).environments.includes(environment)) {
-    throw new ReleaseRequestError('no_such_environment', 400, 'That is not one of the environments in release.environments.');
+    throw new ReleaseRequestError(
+      'no_such_environment',
+      400,
+      'That is not one of the environments in release.environments.',
+    );
   }
   return environment;
 }
@@ -219,7 +227,12 @@ export async function recordPersonProof(
     by: who(actor),
     ...(request.note.trim() !== '' ? { note: request.note.trim() } : {}),
   };
-  const kept = await addEvidence({ tracker: deps.tracker, writer }, slice.key, { entries: [entry] }, actor).catch(refuseWhenFull);
+  const kept = await addEvidence(
+    { tracker: deps.tracker, writer },
+    slice.key,
+    { entries: [entry] },
+    actor,
+  ).catch(refuseWhenFull);
   if (!kept) throw new ReleaseRequestError('slice_not_found', 404);
   await recordGate(
     deps,
@@ -249,9 +262,19 @@ export async function recordSystemProof(
     by: who(actor),
     ...(request.note.trim() !== '' ? { note: request.note.trim() } : {}),
   };
-  const kept = await addEvidence({ tracker: deps.tracker, writer }, slice.key, { system: [proof] }, actor).catch(refuseWhenFull);
+  const kept = await addEvidence(
+    { tracker: deps.tracker, writer },
+    slice.key,
+    { system: [proof] },
+    actor,
+  ).catch(refuseWhenFull);
   if (!kept) throw new ReleaseRequestError('slice_not_found', 404);
-  await recordGate(deps, slice.key, `Proof by hand: the system ${request.result} in ${environment} with the flag off`, actor);
+  await recordGate(
+    deps,
+    slice.key,
+    `Proof by hand: the system ${request.result} in ${environment} with the flag off`,
+    actor,
+  );
   return pageOf(deps, slice);
 }
 
@@ -271,11 +294,19 @@ export async function recordFlagStep(
   writerOrFail(deps);
   const flags = deps.flags;
   if (!flags?.record) {
-    throw new ReleaseRequestError('flag_not_recorded_here', 409, 'The state of the flag is not recorded here.');
+    throw new ReleaseRequestError(
+      'flag_not_recorded_here',
+      409,
+      'The state of the flag is not recorded here.',
+    );
   }
   const settings = releaseSettings(deps.config);
   if (!rungsFor(settings.flagLevel).includes(request.rung)) {
-    throw new ReleaseRequestError('no_such_rung', 400, `A flag that is ${settings.flagLevel} has no such rung.`);
+    throw new ReleaseRequestError(
+      'no_such_rung',
+      400,
+      `A flag that is ${settings.flagLevel} has no such rung.`,
+    );
   }
   const customers = facesCustomers(request.rung);
   if (request.rung === 'group' && request.audience === null) {
@@ -284,7 +315,10 @@ export async function recordFlagStep(
   if (customers && request.rehearsed === null) {
     throw new ReleaseRequestError('bad_request', 400, 'Say whether turning it off was rehearsed.');
   }
-  const [reading, evidence] = await Promise.all([flags.read(slice.key), readEvidence(deps.tracker, slice.key)]);
+  const [reading, evidence] = await Promise.all([
+    flags.read(slice.key),
+    readEvidence(deps.tracker, slice.key),
+  ]);
   const advice = flagAdvice({
     level: settings.flagLevel,
     steps: reading.steps,

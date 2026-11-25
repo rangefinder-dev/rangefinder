@@ -47,7 +47,12 @@ const origin = {
   note: z.string().max(MAX_EVIDENCE_NOTE).optional(),
 };
 /** A person's evidence names the person; a run's names nobody. Neither can pass for the other. */
-const namedRight = (value: { kind: 'automated' | 'person'; by?: string | undefined; commit?: string | undefined; runUrl?: string | undefined }) =>
+const namedRight = (value: {
+  kind: 'automated' | 'person';
+  by?: string | undefined;
+  commit?: string | undefined;
+  runUrl?: string | undefined;
+}) =>
   value.kind === 'person'
     ? value.by !== undefined && value.commit === undefined && value.runUrl === undefined
     : value.by === undefined;
@@ -222,7 +227,8 @@ export function proofGrid(
         .filter((e) => e.exampleHash === example.hash)
         .sort((a, b) => FLAG_ORDER.indexOf(a.flag) - FLAG_ORDER.indexOf(b.flag));
       const [shown, ...others] = current;
-      if (shown === undefined) return { environment, state: here.length > 0 ? 'void' : 'none', shown: null, others: [] };
+      if (shown === undefined)
+        return { environment, state: here.length > 0 ? 'void' : 'none', shown: null, others: [] };
       return { environment, state: shown.result, shown, others: others.slice(0, 2) };
     }),
   }));
@@ -279,7 +285,12 @@ export function provedIn(
       reasons: ['n/a: the slice has no acceptance examples, so there is nothing to prove it against.'],
     };
   }
-  const by = { failed: [] as string[], none: [] as string[], void: [] as string[], flagUnknown: [] as string[] };
+  const by = {
+    failed: [] as string[],
+    none: [] as string[],
+    void: [] as string[],
+    flagUnknown: [] as string[],
+  };
   const entries = (evidence?.entries ?? []).filter((e) => e.environment === environment);
   for (const example of examples) {
     const here = entries.filter((e) => e.exampleId === example.id);
@@ -300,11 +311,10 @@ export function provedIn(
   const reasons: string[] = [];
   if (by.failed.length > 0) reasons.push(`Failing in ${environment}: ${listed(by.failed)}.`);
   if (by.void.length > 0) {
-    reasons.push(
-      `The example changed after it was proved, so its evidence is void: ${listed(by.void)}.`,
-    );
+    reasons.push(`The example changed after it was proved, so its evidence is void: ${listed(by.void)}.`);
   }
-  if (by.none.length > 0) reasons.push(`No passing evidence in ${environment} with the flag on: ${listed(by.none)}.`);
+  if (by.none.length > 0)
+    reasons.push(`No passing evidence in ${environment} with the flag on: ${listed(by.none)}.`);
   if (by.flagUnknown.length > 0) {
     reasons.push(
       `Passing in ${environment}, but whether the flag was on was not recorded: ${listed(by.flagUnknown)}.`,

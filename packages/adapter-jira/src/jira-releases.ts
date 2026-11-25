@@ -118,7 +118,9 @@ export class JiraReleases implements Releases {
     this.#fetch = options.fetch ?? fetch;
     this.#now = options.now ?? Date.now;
     this.#authorization = `Basic ${Buffer.from(`${credentials.email}:${credentials.token}`).toString('base64')}`;
-    this.#stages = new Map(Object.entries(config.statusMap).map(([name, stage]) => [name.toLowerCase(), stage]));
+    this.#stages = new Map(
+      Object.entries(config.statusMap).map(([name, stage]) => [name.toLowerCase(), stage]),
+    );
     this.#blocked = new Set(config.blockedStatuses.map((name) => name.toLowerCase()));
     this.#urgent = new Set((config.defects?.urgentPriorities ?? []).map((name) => name.toLowerCase()));
   }
@@ -132,7 +134,9 @@ export class JiraReleases implements Releases {
     const versions = wanted.slice(0, MAX_RELEASE_VERSIONS);
     const notes: string[] = [];
     if (wanted.length > versions.length) {
-      notes.push(`Only ${MAX_RELEASE_VERSIONS} releases are listed: ${wanted.length - versions.length} more are not.`);
+      notes.push(
+        `Only ${MAX_RELEASE_VERSIONS} releases are listed: ${wanted.length - versions.length} more are not.`,
+      );
     }
     if (more) notes.push('The project has more versions than were read: some releases may be missing.');
     return { versions, notes };
@@ -181,11 +185,16 @@ export class JiraReleases implements Releases {
   }
 
   #isDark(labels: unknown): boolean {
-    return Array.isArray(labels) && labels.some((label) => typeof label === 'string' && same(label, this.darkLabel));
+    return (
+      Array.isArray(labels) &&
+      labels.some((label) => typeof label === 'string' && same(label, this.darkLabel))
+    );
   }
 
   /** The project's versions that are not archived, newest first, read until `enough` or the end. */
-  async #versions(enough: (version: ReleaseVersion) => boolean): Promise<{ versions: ReleaseVersion[]; more: boolean }> {
+  async #versions(
+    enough: (version: ReleaseVersion) => boolean,
+  ): Promise<{ versions: ReleaseVersion[]; more: boolean }> {
     const versions: ReleaseVersion[] = [];
     // Counted here, by what came back: Jira may send fewer on a page than were asked for.
     let read = 0;
@@ -230,9 +239,13 @@ export class JiraReleases implements Releases {
           ? 'defect'
           : 'other';
     const status = text(record(issue.fields.status)?.name).toLowerCase();
-    const mapped = this.#stages.get(status) ?? (this.#blocked.has(status) ? this.#config.blockedStage : undefined);
+    const mapped =
+      this.#stages.get(status) ?? (this.#blocked.has(status) ? this.#config.blockedStage : undefined);
     // A story's stage is refined by a label where the config says so; nothing else's is.
-    const stage = mapped && kind === 'slice' ? refineStage(mapped, issue.fields.labels, this.#config.stageLabels) : mapped;
+    const stage =
+      mapped && kind === 'slice'
+        ? refineStage(mapped, issue.fields.labels, this.#config.stageLabels)
+        : mapped;
     const priority = line(text(record(issue.fields.priority)?.name), MAX_PRIORITY_NAME);
     const parent = text(record(issue.fields.parent)?.key).toUpperCase();
     return {

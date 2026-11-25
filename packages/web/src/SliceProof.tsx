@@ -1,7 +1,7 @@
 import {
   type Evidence,
-  facesCustomers,
   type FlagStep,
+  facesCustomers,
   type ProofCell,
   RUNG_WORDS,
   type Rung,
@@ -28,7 +28,12 @@ const STATE_WORDS: Record<ProofCell['state'], string> = {
 
 /** Who, or which run, and when: all of it text. */
 function from(evidence: Evidence): string {
-  const who = evidence.kind === 'person' ? (evidence.by ?? 'a person') : evidence.commit ? `run ${evidence.commit.slice(0, 7)}` : 'a run';
+  const who =
+    evidence.kind === 'person'
+      ? (evidence.by ?? 'a person')
+      : evidence.commit
+        ? `run ${evidence.commit.slice(0, 7)}`
+        : 'a run';
   return `${who}, ${day(evidence.at)}${evidence.flag === 'n/a' ? '' : `, flag ${evidence.flag}`}`;
 }
 
@@ -41,7 +46,9 @@ function Cell({ cell }: { cell: ProofCell }) {
           {from(cell.shown)}
         </span>
       )}
-      {cell.state === 'void' && <span className="visually-hidden">: the example changed after it was proved</span>}
+      {cell.state === 'void' && (
+        <span className="visually-hidden">: the example changed after it was proved</span>
+      )}
     </td>
   );
 }
@@ -353,7 +360,10 @@ function FlagForm({ sliceKey, proof, onDone }: FormProps) {
                 <li key={line}>{line}</li>
               ))}
             </ul>
-            <p>This is advice. You may go ahead: what was pointed out and your reason are recorded with the step.</p>
+            <p>
+              This is advice. You may go ahead: what was pointed out and your reason are recorded with the
+              step.
+            </p>
             <label htmlFor={`${id}-reason`}>Why you are going ahead</label>
             <input id={`${id}-reason`} name="reason" type="text" maxLength={500} />
             {reasonNeeded && (
@@ -375,9 +385,14 @@ function FlagForm({ sliceKey, proof, onDone }: FormProps) {
 function stepDetail(step: FlagStep): string {
   const parts: string[] = [];
   if (step.note) parts.push(step.note);
-  if (step.rehearsed === true) parts.push(`Turning it off was rehearsed${step.rehearsalNote ? `: ${step.rehearsalNote}` : '.'}`);
-  if (step.rehearsed === false) parts.push(`Turning it off was not rehearsed${step.rehearsalNote ? `: ${step.rehearsalNote}` : '.'}`);
-  if (step.advice.length > 0) parts.push(`Pointed out first: ${step.advice.join(' ')} Went ahead because: ${step.reason ?? 'no reason given'}`);
+  if (step.rehearsed === true)
+    parts.push(`Turning it off was rehearsed${step.rehearsalNote ? `: ${step.rehearsalNote}` : '.'}`);
+  if (step.rehearsed === false)
+    parts.push(`Turning it off was not rehearsed${step.rehearsalNote ? `: ${step.rehearsalNote}` : '.'}`);
+  if (step.advice.length > 0)
+    parts.push(
+      `Pointed out first: ${step.advice.join(' ')} Went ahead because: ${step.reason ?? 'no reason given'}`,
+    );
   return parts.join(' ');
 }
 
@@ -400,12 +415,15 @@ function Flag({ flag }: { flag: SliceProofResponse['flag'] }) {
           ? `${capital(RUNG_WORDS[now.rung])}${now.audience ? ` (${now.audience})` : ''} since ${day(now.at)}, recorded by ${now.by}.`
           : 'No step of the flag is recorded, so where it stands is not known.'}{' '}
         <span className="muted">
-          {flag.source === 'recorded' ? 'As people have recorded it here: no flag service is asked.' : `According to ${flag.source}.`}
+          {flag.source === 'recorded'
+            ? 'As people have recorded it here: no flag service is asked.'
+            : `According to ${flag.source}.`}
         </span>
       </p>
       {flag.mismatch && (
         <p className="notice notice-warning">
-          {flag.mismatch} <span className="muted">Whichever is behind is for its owner to put right: nothing is moved.</span>
+          {flag.mismatch}{' '}
+          <span className="muted">Whichever is behind is for its owner to put right: nothing is moved.</span>
         </p>
       )}
       {rows.length > 0 && (
@@ -479,7 +497,8 @@ function Proof({
           {dark.slice
             ? `This slice carries the "${dark.label}" label: merged, and inactive.`
             : `Merged and inactive, by the "${dark.label}" label:`}{' '}
-          {dark.tasks.length > 0 && (dark.slice ? `So do its tasks ${darkTasks}.` : `its tasks ${darkTasks}.`)}
+          {dark.tasks.length > 0 &&
+            (dark.slice ? `So do its tasks ${darkTasks}.` : `its tasks ${darkTasks}.`)}
         </p>
       )}
       {proof.grid.length > 0 && (
@@ -515,18 +534,24 @@ function Proof({
           {proof.system.map((system) => (
             <li key={`${system.environment}:${system.flag}`}>
               The system with the flag {system.flag} in {system.environment}: {system.result},{' '}
-              {system.kind === 'person' ? (system.by ?? 'a person') : system.commit ? `run ${system.commit.slice(0, 7)}` : 'a run'},{' '}
-              {day(system.at)}.
+              {system.kind === 'person'
+                ? (system.by ?? 'a person')
+                : system.commit
+                  ? `run ${system.commit.slice(0, 7)}`
+                  : 'a run'}
+              , {day(system.at)}.
             </li>
           ))}
         </ul>
       )}
       {lastRun && (
         <p className="muted">
-          Last run reported, {day(lastRun.at)} in {lastRun.environment}: {lastRun.tests.toLocaleString('en')} tests,{' '}
-          {lastRun.tagged.toLocaleString('en')} naming an example of this slice, {lastRun.untagged.toLocaleString('en')} naming
-          none ({lastRun.failedUntagged.toLocaleString('en')} of those failed).
-          {lastRun.unknown.length > 0 && ` Tests named examples this slice does not have: ${lastRun.unknown.join(', ')}.`}
+          Last run reported, {day(lastRun.at)} in {lastRun.environment}: {lastRun.tests.toLocaleString('en')}{' '}
+          tests, {lastRun.tagged.toLocaleString('en')} naming an example of this slice,{' '}
+          {lastRun.untagged.toLocaleString('en')} naming none ({lastRun.failedUntagged.toLocaleString('en')}{' '}
+          of those failed).
+          {lastRun.unknown.length > 0 &&
+            ` Tests named examples this slice does not have: ${lastRun.unknown.join(', ')}.`}
         </p>
       )}
       {proof.notes.map((note) => (
@@ -534,14 +559,20 @@ function Proof({
           {note}
         </p>
       ))}
-      {proof.canWrite && proof.grid.length > 0 && <ProofForm sliceKey={sliceKey} proof={proof} onDone={onDone} />}
+      {proof.canWrite && proof.grid.length > 0 && (
+        <ProofForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
+      )}
       {proof.canWrite && proof.flag.level === 'all-or-nothing' && (
         <SystemForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
       )}
       <Flag flag={proof.flag} />
-      {proof.canWrite && proof.flag.recordable && <FlagForm sliceKey={sliceKey} proof={proof} onDone={onDone} />}
+      {proof.canWrite && proof.flag.recordable && (
+        <FlagForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
+      )}
       {!proof.canWrite && (
-        <p className="muted">Writing to the tracker is switched off for this deployment, so nothing can be recorded here.</p>
+        <p className="muted">
+          Writing to the tracker is switched off for this deployment, so nothing can be recorded here.
+        </p>
       )}
     </>
   );
@@ -565,7 +596,8 @@ function Loaded({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: (() =
   const [recorded, setRecorded] = useState<{ sliceKey: string; proof: SliceProofResponse } | null>(null);
   // Nothing until the answer is in, so the section does not flash a state it is about to leave.
   if (state.status === 'loading') return null;
-  const proof = recorded?.sliceKey === sliceKey ? recorded.proof : state.status === 'loaded' ? state.data : null;
+  const proof =
+    recorded?.sliceKey === sliceKey ? recorded.proof : state.status === 'loaded' ? state.data : null;
   return (
     <section className="slice-proof">
       <h2>Proof</h2>

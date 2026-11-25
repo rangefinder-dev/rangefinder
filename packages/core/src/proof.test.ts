@@ -39,7 +39,7 @@ const offPass = {
   at: '2026-11-20T11:00:00.000Z',
 };
 
-test('evidence says whose it is: a person\'s names them, a run\'s names nobody', () => {
+test("evidence says whose it is: a person's names them, a run's names nobody", () => {
   expect(EvidenceSchema.safeParse(auto()).success).toBe(true);
   expect(EvidenceSchema.safeParse(auto({ by: 'Ana' })).success).toBe(false);
   expect(EvidenceSchema.safeParse(auto({ kind: 'person', commit: undefined })).success).toBe(false);
@@ -49,7 +49,9 @@ test('evidence says whose it is: a person\'s names them, a run\'s names nobody',
 });
 
 test('runs merge by example, environment and flag: the newest wins and the older goes to history', () => {
-  const first = mergeEvidence(null, 'CLAIM-1', { entries: [auto(), auto({ exampleId: e2.id, exampleHash: e2.hash })] });
+  const first = mergeEvidence(null, 'CLAIM-1', {
+    entries: [auto(), auto({ exampleId: e2.id, exampleHash: e2.hash })],
+  });
   const second = mergeEvidence(first, 'CLAIM-1', {
     entries: [auto({ result: 'failed', at: '2026-11-21T10:00:00.000Z' })],
   });
@@ -120,7 +122,10 @@ test('with the flag on and off both recorded, the cell shows the flag-on proof',
 });
 
 test('all-or-nothing: proved needs every example passing with the flag on, and the system passing with it off', () => {
-  const both = [auto(), auto({ exampleId: e2.id, exampleHash: e2.hash, kind: 'person', by: 'Ana', commit: undefined })];
+  const both = [
+    auto(),
+    auto({ exampleId: e2.id, exampleHash: e2.hash, kind: 'person', by: 'Ana', commit: undefined }),
+  ];
   expect(provedIn(examples, held(both, [offPass]), 'pre-production', 'all-or-nothing').state).toBe('proved');
 
   const noOff = provedIn(examples, held(both), 'pre-production', 'all-or-nothing');

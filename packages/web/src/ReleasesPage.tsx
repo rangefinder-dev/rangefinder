@@ -25,7 +25,9 @@ function Item({ item }: { item: ReleaseItem }) {
   const page = item.kind === 'slice' ? item.key : item.sliceKey;
   return (
     <li>
-      <span className="key">{page ? <Link to={`/slices/${encodeURIComponent(page)}`}>{item.key}</Link> : item.key}</span>{' '}
+      <span className="key">
+        {page ? <Link to={`/slices/${encodeURIComponent(page)}`}>{item.key}</Link> : item.key}
+      </span>{' '}
       <span>{item.title}</span> {item.dark && <DarkMark />}{' '}
       <span className="muted">
         {item.kind === 'task' ? 'task' : 'slice'}
@@ -67,7 +69,15 @@ function Group({ group, items }: { group: ReleaseGroup; items: ReleaseItem[] }) 
   );
 }
 
-function Defects({ title, defects, more = 0 }: { title: string; defects: ReleaseDefectLine[]; more?: number }) {
+function Defects({
+  title,
+  defects,
+  more = 0,
+}: {
+  title: string;
+  defects: ReleaseDefectLine[];
+  more?: number;
+}) {
   if (defects.length === 0 && more === 0) return null;
   return (
     <>
@@ -93,15 +103,44 @@ function Defects({ title, defects, more = 0 }: { title: string; defects: Release
 }
 
 const DOCUMENTS = [
-  ['changeLog', 'Technical change log', 'change-log', 'Every change in the build, from source control. For audit and engineers.'],
-  ['releaseNotes', 'Release notes', 'release-notes', 'What users can now do, from the proved tickets. For business, support and customers.'],
-  ['testSummary', 'Test summary', 'test-summary', 'What was verified and what is known. For whoever approves.'],
+  [
+    'changeLog',
+    'Technical change log',
+    'change-log',
+    'Every change in the build, from source control. For audit and engineers.',
+  ],
+  [
+    'releaseNotes',
+    'Release notes',
+    'release-notes',
+    'What users can now do, from the proved tickets. For business, support and customers.',
+  ],
+  [
+    'testSummary',
+    'Test summary',
+    'test-summary',
+    'What was verified and what is known. For whoever approves.',
+  ],
 ] as const;
 
 /** A name that is safe as a file name: letters, digits, dots and hyphens. */
-const fileStem = (name: string): string => name.replace(/[^A-Za-z0-9.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'release';
+const fileStem = (name: string): string =>
+  name
+    .replace(/[^A-Za-z0-9.-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'release';
 
-function Document({ title, about, text, file }: { title: string; about: string; text: string; file: string }) {
+function Document({
+  title,
+  about,
+  text,
+  file,
+}: {
+  title: string;
+  about: string;
+  text: string;
+  file: string;
+}) {
   const [said, setSaid] = useState('');
   const lower = title.toLowerCase();
   const copy = async () => {
@@ -118,7 +157,12 @@ function Document({ title, about, text, file }: { title: string; about: string; 
       <div>
         <p className="muted">{about}</p>
         <div className="release-document-actions">
-          <button type="button" className="button" aria-label={`Copy the ${lower}`} onClick={() => void copy()}>
+          <button
+            type="button"
+            className="button"
+            aria-label={`Copy the ${lower}`}
+            onClick={() => void copy()}
+          >
             Copy
           </button>
           <a
@@ -133,15 +177,21 @@ function Document({ title, about, text, file }: { title: string; about: string; 
         </div>
         {/* Shown as the text it is: Markdown to copy, never drawn as markup. */}
         {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable to be scrolled by keyboard */}
-        <pre className="release-document" role="region" aria-label={title} tabIndex={0}>
-          {text}
-        </pre>
+        <section className="release-document" aria-label={title} tabIndex={0}>
+          <pre>{text}</pre>
+        </section>
       </div>
     </details>
   );
 }
 
-function Decision({ pack, onDecided }: { pack: ReleasePackResponse; onDecided(next: ReleasePackResponse): void }) {
+function Decision({
+  pack,
+  onDecided,
+}: {
+  pack: ReleasePackResponse;
+  onDecided(next: ReleasePackResponse): void;
+}) {
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -152,7 +202,8 @@ function Decision({ pack, onDecided }: { pack: ReleasePackResponse; onDecided(ne
     const form = new FormData(event.currentTarget);
     const chosen = form.get('decision');
     const reason = String(form.get('reason') ?? '').trim();
-    if (chosen !== 'release' && chosen !== 'do-not-release') return setError('Choose: release, or do not release.');
+    if (chosen !== 'release' && chosen !== 'do-not-release')
+      return setError('Choose: release, or do not release.');
     if (reason === '') return setError('Give your reason.');
     setBusy(true);
     setError(null);
@@ -176,8 +227,9 @@ function Decision({ pack, onDecided }: { pack: ReleasePackResponse; onDecided(ne
           </p>
           {!decision.current && (
             <p className="notice notice-warning">
-              That decision was made on an older pack ({decision.packHash.slice(0, 12)}): a ticket has joined or left the
-              release since, or what the documents say has changed. It does not cover the release as it is now.
+              That decision was made on an older pack ({decision.packHash.slice(0, 12)}): a ticket has joined
+              or left the release since, or what the documents say has changed. It does not cover the release
+              as it is now.
             </p>
           )}
         </>
@@ -198,8 +250,9 @@ function Decision({ pack, onDecided }: { pack: ReleasePackResponse; onDecided(ne
           <label htmlFor={`${id}-reason`}>Your reason</label>
           <textarea id={`${id}-reason`} name="reason" rows={2} maxLength={1000} />
           <p className="muted">
-            Recorded in your name against pack {pack.hash.slice(0, 12)}, on each slice of the release and in its gate
-            log. It releases nothing: no version is marked released, no flag is switched and no ticket is moved.
+            Recorded in your name against pack {pack.hash.slice(0, 12)}, on each slice of the release and in
+            its gate log. It releases nothing: no version is marked released, no flag is switched and no
+            ticket is moved.
           </p>
           <button type="submit" className="button" aria-disabled={busy}>
             Record my decision
@@ -217,7 +270,13 @@ function Decision({ pack, onDecided }: { pack: ReleasePackResponse; onDecided(ne
   );
 }
 
-function Pack({ pack, onDecided }: { pack: ReleasePackResponse; onDecided(next: ReleasePackResponse): void }) {
+function Pack({
+  pack,
+  onDecided,
+}: {
+  pack: ReleasePackResponse;
+  onDecided(next: ReleasePackResponse): void;
+}) {
   const { version, defects } = pack;
   const stem = fileStem(version.name);
   const count = (group: ReleaseGroup) => pack.items.filter((item) => item.group === group).length;
@@ -226,12 +285,12 @@ function Pack({ pack, onDecided }: { pack: ReleasePackResponse; onDecided(next: 
       <h1>Release {version.name}</h1>
       <p className="muted">
         {version.released ? 'Released' : 'Not yet released'}
-        {version.releaseDate ? `, ${version.releaseDate}` : ''}. A slice counts as proved in {pack.proveIn}; the flag is{' '}
-        {pack.flagLevel}; "{pack.darkLabel}" is the dark label.
+        {version.releaseDate ? `, ${version.releaseDate}` : ''}. A slice counts as proved in {pack.proveIn}.
+        The flag is {pack.flagLevel}, and "{pack.darkLabel}" is the dark label.
       </p>
       <p>
-        {plural(count('proved'), 'ticket')} proved and ready, {count('dark')} dark and safe to ship, {count('attention')}{' '}
-        merged but neither. Only the last group needs attention.
+        {plural(count('proved'), 'ticket')} proved and ready, {count('dark')} dark and safe to ship,{' '}
+        {count('attention')} merged but neither. Only the last group needs attention.
       </p>
       <div className="release-groups">
         {RELEASE_GROUPS.map((group) => (
@@ -252,14 +311,18 @@ function Pack({ pack, onDecided }: { pack: ReleasePackResponse; onDecided(next: 
             {pack.changedAfterProof.map((slice) => (
               <li key={slice.key}>
                 <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link> {slice.title}:{' '}
-                {slice.examples.join(', ')}. <span className="muted">The evidence for the old wording is void.</span>
+                {slice.examples.join(', ')}.{' '}
+                <span className="muted">The evidence for the old wording is void.</span>
               </li>
             ))}
           </ul>
         </>
       )}
       {defects.known ? (
-        (defects.fixed.length > 0 || defects.open.length > 0 || defects.deferred.length > 0 || defects.deferredNotListed > 0) && (
+        (defects.fixed.length > 0 ||
+          defects.open.length > 0 ||
+          defects.deferred.length > 0 ||
+          defects.deferredNotListed > 0) && (
           <>
             <h2>Defects</h2>
             <Defects title="Fixed in this release" defects={defects.fixed} />
@@ -271,9 +334,17 @@ function Pack({ pack, onDecided }: { pack: ReleasePackResponse; onDecided(next: 
         <p className="muted">Defects: n/a. The tracker is not set up to read defects.</p>
       )}
       <h2>Documents</h2>
-      <p className="muted">Made from the tracker and source control each time this page is read. None is written by hand.</p>
+      <p className="muted">
+        Made from the tracker and source control each time this page is read. None is written by hand.
+      </p>
       {DOCUMENTS.map(([field, title, name, about]) => (
-        <Document key={field} title={title} about={about} text={pack.documents[field]} file={`${stem}-${name}.md`} />
+        <Document
+          key={field}
+          title={title}
+          about={about}
+          text={pack.documents[field]}
+          file={`${stem}-${name}.md`}
+        />
       ))}
       <Decision pack={pack} onDecided={onDecided} />
     </>
@@ -325,7 +396,9 @@ function AllReleases() {
       {state.status === 'loaded' && (
         <>
           {state.data.versions.length === 0 ? (
-            <p className="muted">The tracker names no release that is not yet released or was released lately.</p>
+            <p className="muted">
+              The tracker names no release that is not yet released or was released lately.
+            </p>
           ) : (
             <ReleaseList versions={state.data.versions} />
           )}

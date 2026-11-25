@@ -232,6 +232,7 @@ The exit code is 0 when no section is a problem and 1 otherwise. `--json` prints
    - walk the board: [board.md](board.md)
    - plan check: [plan-check.md](plan-check.md)
    - review: [review.md](review.md)
+   - proof and release: [release.md](release.md). Try it with sample data first: `--config config/demo.release.yaml`
 6. **Deploy it** for the team behind your identity proxy: [deploy.md](deploy.md) and [sign-in.md](sign-in.md).
 
 What each slice's page keeps of the plans, reviews and decisions that went through Rangefinder: [gate-log.md](gate-log.md).

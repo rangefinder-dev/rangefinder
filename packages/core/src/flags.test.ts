@@ -1,11 +1,5 @@
 import { expect, test } from 'vitest';
-import {
-  type FlagStep,
-  flagAdvice,
-  flagStageMismatch,
-  flagState,
-  rungsFor,
-} from './flags.js';
+import { type FlagStep, flagAdvice, flagStageMismatch, flagState, rungsFor } from './flags.js';
 
 const step = (over: Partial<FlagStep> = {}): FlagStep => ({
   rung: 'testers',
@@ -34,11 +28,25 @@ test('where the flag stands is the last step recorded, and nothing when none is'
 });
 
 test('stepping to everyone without a rehearsal is pointed out', () => {
-  const advice = flagAdvice({ level: 'targeted', steps: [step()], to: 'everyone', rehearsed: false, proved: 'proved', proveIn: 'production' });
+  const advice = flagAdvice({
+    level: 'targeted',
+    steps: [step()],
+    to: 'everyone',
+    rehearsed: false,
+    proved: 'proved',
+    proveIn: 'production',
+  });
   expect(advice).toHaveLength(1);
   expect(advice[0]).toMatch(/rehears/);
   expect(
-    flagAdvice({ level: 'targeted', steps: [step()], to: 'everyone', rehearsed: true, proved: 'proved', proveIn: 'production' }),
+    flagAdvice({
+      level: 'targeted',
+      steps: [step()],
+      to: 'everyone',
+      rehearsed: true,
+      proved: 'proved',
+      proveIn: 'production',
+    }),
   ).toEqual([]);
 });
 
@@ -54,18 +62,57 @@ test('stepping to everyone before the slice is proved where its level says is po
   expect(advice.join(' ')).toMatch(/not proved in pre-production/);
   // What cannot be known is said as that, not as a failure.
   expect(
-    flagAdvice({ level: 'all-or-nothing', steps: [], to: 'everyone', rehearsed: true, proved: 'n/a', proveIn: 'pre-production' }).join(' '),
+    flagAdvice({
+      level: 'all-or-nothing',
+      steps: [],
+      to: 'everyone',
+      rehearsed: true,
+      proved: 'n/a',
+      proveIn: 'pre-production',
+    }).join(' '),
   ).toMatch(/cannot be known/);
 });
 
 test('a step to testers or back to off draws no advice, and a rung the level lacks is said', () => {
-  expect(flagAdvice({ level: 'targeted', steps: [], to: 'testers', rehearsed: null, proved: 'not-proved', proveIn: 'production' })).toEqual([]);
-  expect(flagAdvice({ level: 'targeted', steps: [step({ rung: 'everyone' })], to: 'off', rehearsed: null, proved: 'not-proved', proveIn: 'production' })).toEqual([]);
   expect(
-    flagAdvice({ level: 'gradual', steps: [], to: 'group', rehearsed: false, proved: 'proved', proveIn: 'production' }).join(' '),
+    flagAdvice({
+      level: 'targeted',
+      steps: [],
+      to: 'testers',
+      rehearsed: null,
+      proved: 'not-proved',
+      proveIn: 'production',
+    }),
+  ).toEqual([]);
+  expect(
+    flagAdvice({
+      level: 'targeted',
+      steps: [step({ rung: 'everyone' })],
+      to: 'off',
+      rehearsed: null,
+      proved: 'not-proved',
+      proveIn: 'production',
+    }),
+  ).toEqual([]);
+  expect(
+    flagAdvice({
+      level: 'gradual',
+      steps: [],
+      to: 'group',
+      rehearsed: false,
+      proved: 'proved',
+      proveIn: 'production',
+    }).join(' '),
   ).toMatch(/rehears/);
   expect(
-    flagAdvice({ level: 'targeted', steps: [], to: 'everyone', rehearsed: true, proved: 'proved', proveIn: 'production' }).join(' '),
+    flagAdvice({
+      level: 'targeted',
+      steps: [],
+      to: 'everyone',
+      rehearsed: true,
+      proved: 'proved',
+      proveIn: 'production',
+    }).join(' '),
   ).toMatch(/skips/);
 });
 

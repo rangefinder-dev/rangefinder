@@ -20,21 +20,27 @@ test('the sample is as it always was unless the release sample is asked for', ()
   expect(withRelease.tasks.map((task) => task.key)).toEqual(plain.tasks.map((task) => task.key));
 });
 
-test('the release sample is the book\'s example: four tasks shipped dark, a flag widened in steps, one ticket needing attention', async () => {
+test("the release sample is the book's example: four tasks shipped dark, a flag widened in steps, one ticket needing attention", async () => {
   const seed = sampleData(undefined, { release: true });
   const tasks = seed.tasks.filter((task) => task.sliceKey === 'CLAIM-1');
   expect(tasks).toHaveLength(4);
   expect(tasks.every((task) => seed.releases?.dark.includes(task.key))).toBe(true);
   // On different schedules: not all four in the same release.
   const carrying = (key: string) =>
-    Object.entries(seed.releases?.tickets ?? {}).filter(([, keys]) => keys.includes(key)).map(([id]) => id);
+    Object.entries(seed.releases?.tickets ?? {})
+      .filter(([, keys]) => keys.includes(key))
+      .map(([id]) => id);
   expect(new Set(tasks.flatMap((task) => carrying(task.key))).size).toBeGreaterThan(1);
 
   const tracker = new InMemoryTracker(seed);
-  const flag = FlagRecordSchema.parse(readStructuredNote((await tracker.getNote('CLAIM-1', 'flag'))?.text ?? ''));
+  const flag = FlagRecordSchema.parse(
+    readStructuredNote((await tracker.getNote('CLAIM-1', 'flag'))?.text ?? ''),
+  );
   expect(flag.steps.map((step) => step.rung)).toEqual(['off', 'testers', 'group']);
   expect(flag.steps.at(-1)?.audience).toMatch(/pilot/i);
-  const proof = SliceEvidenceSchema.parse(readStructuredNote((await tracker.getNote('CLAIM-1', 'proof'))?.text ?? ''));
+  const proof = SliceEvidenceSchema.parse(
+    readStructuredNote((await tracker.getNote('CLAIM-1', 'proof'))?.text ?? ''),
+  );
   expect(proof.entries.some((entry) => entry.kind === 'person')).toBe(true);
   expect(proof.entries.some((entry) => entry.kind === 'automated')).toBe(true);
   expect(JSON.stringify(seed)).not.toMatch(/https?:\/\//);
@@ -46,5 +52,8 @@ test('a ticket of no kind Rangefinder reads is still listed, as other', async ()
   seed.releases?.tickets[open?.id ?? '']?.push('OPS-999');
   const releases = new InMemoryReleases(new InMemoryTracker(seed), { darkLabel: 'dark' });
   const list = await releases.listTickets(open?.id ?? '');
-  expect(list?.tickets.find((ticket) => ticket.key === 'OPS-999')).toMatchObject({ kind: 'other', stage: null });
+  expect(list?.tickets.find((ticket) => ticket.key === 'OPS-999')).toMatchObject({
+    kind: 'other',
+    stage: null,
+  });
 });

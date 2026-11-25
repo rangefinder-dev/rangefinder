@@ -229,7 +229,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
         return emit(await evidenceShowCommand(demoDeps(), sliceKey, { json: values.json }));
       }
       if (sub !== 'report') {
-        return usage(sub ? `Unknown evidence command: ${sub}` : 'evidence needs a sub-command: report or show.');
+        return usage(
+          sub ? `Unknown evidence command: ${sub}` : 'evidence needs a sub-command: report or show.',
+        );
       }
       // A shell glob after one --junit gives the first file to the option and the rest as arguments.
       const junit = [...(values.junit ?? []), ...more];
@@ -255,7 +257,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (sub !== 'show' && sub !== 'pack') {
         return usage(sub ? `Unknown release command: ${sub}` : 'release needs a sub-command: show or pack.');
       }
-      if (!version || extra.length > 0) return usage(`release ${sub} needs exactly one release, by name or id.`);
+      if (!version || extra.length > 0)
+        return usage(`release ${sub} needs exactly one release, by name or id.`);
       if (sub === 'show') return emit(await releaseShowCommand(demoDeps(), version, { json: values.json }));
       const lines = await releasePackCommand(demoDeps(), version, { out: values.out });
       emit(lines);

@@ -9,7 +9,7 @@ test('an example id is named only as a whole token, whatever the letter case', (
   expect(namesExampleId('anything', '')).toBe(false);
 });
 
-test('a tag shaped like one of the slice\'s examples that is not one is reported, once', () => {
+test("a tag shaped like one of the slice's examples that is not one is reported, once", () => {
   expect(
     unknownExampleTags('[CLAIM-1-E1] a [CLAIM-1-E9] b claim-1-e9 CLAIM-12-E1', 'CLAIM-1', ['CLAIM-1-E1']),
   ).toEqual(['CLAIM-1-E9']);

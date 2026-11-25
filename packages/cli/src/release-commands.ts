@@ -54,7 +54,8 @@ async function readReport(path: string): Promise<Uint8Array> {
     // Non-blocking, so opening a pipe with no writer returns at once instead of waiting for one.
     handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
     const info = await handle.stat();
-    if (!info.isFile()) throw new InputError(`The JUnit file ${path} could not be read: it is not a regular file.`);
+    if (!info.isFile())
+      throw new InputError(`The JUnit file ${path} could not be read: it is not a regular file.`);
     if (info.size > MAX_JUNIT_BYTES) throw new InputError(`The JUnit file ${path} is too large to read.`);
     const buffer = Buffer.allocUnsafe(info.size);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
@@ -76,7 +77,8 @@ export interface EvidenceReportOptions {
   runUrl?: string | undefined;
 }
 
-const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+const count = (n: number, one: string, many = `${one}s`): string =>
+  `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 
 /**
  * What a build calls after its tests: reads the JUnit files, finds the tests that name an example
@@ -122,7 +124,9 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
       throw new InputError(`The JUnit file ${path} ${error.message}. Nothing was recorded.`);
     }
     if (cases.length > MAX_JUNIT_CASES) {
-      throw new InputError(`The JUnit files hold more than ${MAX_JUNIT_CASES.toLocaleString('en')} test cases. Nothing was recorded.`);
+      throw new InputError(
+        `The JUnit files hold more than ${MAX_JUNIT_CASES.toLocaleString('en')} test cases. Nothing was recorded.`,
+      );
     }
   }
   if (cases.length === 0) throw new InputError('The JUnit files hold no test case. Nothing was recorded.');
@@ -169,7 +173,7 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
     out.push(
       system
         ? `With the flag off, the tests naming no example of the slice ${system.result}: recorded as a ${system.result === 'passed' ? 'pass' : 'failure'} of the system with the flag off.`
-        : 'With the flag off, no test outside the slice\'s examples ran, so no pass of the system with the flag off was recorded.',
+        : "With the flag off, no test outside the slice's examples ran, so no pass of the system with the flag off was recorded.",
     );
   }
   const err: string[] = [];
@@ -178,7 +182,8 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
       `Warning: a test names an example the slice does not have: ${read.run.unknown.join(', ')}. Nothing was recorded for it.`,
     );
   }
-  if (slice.examples.length === 0) err.push('Warning: the slice has no acceptance examples, so no test can prove one.');
+  if (slice.examples.length === 0)
+    err.push('Warning: the slice has no acceptance examples, so no test can prove one.');
   const tally = (result: string) => read.entries.filter((entry) => entry.result === result).length;
   const parts = [
     tally('passed') > 0 || read.entries.length === 0 ? `${count(tally('passed'), 'example')} passed` : null,
@@ -209,7 +214,9 @@ export function formatProof(sliceKey: string, proof: SliceProofResponse): string
   else {
     const width = Math.max(7, ...proof.grid.map((row) => row.exampleId.length));
     const cell = Math.max(8, ...proof.environments.map((name) => name.length));
-    lines.push(`${'Example'.padEnd(width)}  ${proof.environments.map((name) => name.padEnd(cell)).join('  ')}`);
+    lines.push(
+      `${'Example'.padEnd(width)}  ${proof.environments.map((name) => name.padEnd(cell)).join('  ')}`,
+    );
     for (const row of proof.grid) {
       lines.push(
         `${brief(row.exampleId, 100).padEnd(width)}  ${row.cells.map((one) => one.state.padEnd(cell)).join('  ')}`.trimEnd(),
@@ -245,9 +252,15 @@ export function formatProof(sliceKey: string, proof: SliceProofResponse): string
   return lines;
 }
 
-export async function evidenceShowCommand(deps: Deps, sliceKey: string, options: { json: boolean }): Promise<Lines> {
+export async function evidenceShowCommand(
+  deps: Deps,
+  sliceKey: string,
+  options: { json: boolean },
+): Promise<Lines> {
   moduleOrFail(deps);
-  const proof = await readSliceProof(deps, sliceKey).catch((error: unknown) => refusal(error, brief(sliceKey, 60)));
+  const proof = await readSliceProof(deps, sliceKey).catch((error: unknown) =>
+    refusal(error, brief(sliceKey, 60)),
+  );
   return { out: options.json ? [JSON.stringify(proof, null, 2)] : formatProof(sliceKey, proof), err: [] };
 }
 
@@ -261,7 +274,9 @@ async function packFor(deps: Deps, version: string): Promise<ReleasePackResponse
       `Release ${brief(version, 60)} was not found among the releases not yet released and those released lately.`,
     );
   }
-  return buildReleasePack(deps, found.id, person(deps)).catch((error: unknown) => refusal(error, brief(version, 60)));
+  return buildReleasePack(deps, found.id, person(deps)).catch((error: unknown) =>
+    refusal(error, brief(version, 60)),
+  );
 }
 
 export function formatRelease(pack: ReleasePackResponse): string[] {
@@ -288,7 +303,9 @@ export function formatRelease(pack: ReleasePackResponse): string[] {
       : 'Defects: n/a, the tracker is not set up to read defects.',
   );
   for (const changed of pack.changedAfterProof) {
-    lines.push(`Changed after it was proved: ${brief(changed.key, 60)} (${changed.examples.map((id) => brief(id, 60)).join(', ')})`);
+    lines.push(
+      `Changed after it was proved: ${brief(changed.key, 60)} (${changed.examples.map((id) => brief(id, 60)).join(', ')})`,
+    );
   }
   lines.push(`Pack ${pack.hash.slice(0, 12)}, ${count(pack.tickets.length, 'ticket')}.`);
   const decision = pack.decision;
@@ -301,7 +318,11 @@ export function formatRelease(pack: ReleasePackResponse): string[] {
   return lines;
 }
 
-export async function releaseShowCommand(deps: Deps, version: string, options: { json: boolean }): Promise<Lines> {
+export async function releaseShowCommand(
+  deps: Deps,
+  version: string,
+  options: { json: boolean },
+): Promise<Lines> {
   const pack = await packFor(deps, version);
   return { out: options.json ? [JSON.stringify(pack, null, 2)] : formatRelease(pack), err: [] };
 }
@@ -325,7 +346,11 @@ export async function releasePackCommand(
   const pack = await packFor(deps, version);
   const said = `Pack ${pack.hash.slice(0, 12)} of release ${brief(pack.version.name, 100)}.`;
   if (options.out === undefined) {
-    return { out: DOCUMENTS.map(([, field]) => pack.documents[field].trimEnd()).flatMap((text) => [text, '']), err: [said], writeFailed: false };
+    return {
+      out: DOCUMENTS.map(([, field]) => pack.documents[field].trimEnd()).flatMap((text) => [text, '']),
+      err: [said],
+      writeFailed: false,
+    };
   }
   const refused = outDirRefusal(options.out, 'the release documents');
   if (refused !== null) return { out: [], err: [refused], writeFailed: true };
@@ -336,5 +361,9 @@ export async function releasePackCommand(
   } catch {
     return { out: [], err: [`The release documents could not be written to ${dir}.`], writeFailed: true };
   }
-  return { out: [], err: [said, `Wrote ${DOCUMENTS.map(([name]) => name).join(', ')} to ${dir}.`], writeFailed: false };
+  return {
+    out: [],
+    err: [said, `Wrote ${DOCUMENTS.map(([name]) => name).join(', ')} to ${dir}.`],
+    writeFailed: false,
+  };
 }

@@ -7,11 +7,14 @@ packages/
   core/      the model (feature, slice, task, example, plan) and pure rules. No I/O.
              `core/model` is the part that is safe to load in a browser.
   ports/     interfaces to outside systems, and nothing else:
-             Tracker, SourceControl, AgentRuntime, Notifier, Identity, Clock
+             Tracker, SourceControl, AgentRuntime, Notifier, Identity, Clock,
+             Releases, Flags
 
   plan/            the context pack and the plan check
   review/          the review engine: diff classifier, test matrix, lenses, findings, rendering
   board-summary/   the walk-the-board summary
+  release/         proof and release: the JUnit reader, evidence from a run, the three documents,
+                   and how proof and decisions are kept as notes on a slice
              (modules: depend on core and ports, never on an adapter)
 
   adapter-memory/            tracker and source control held in memory, with sample data
@@ -21,6 +24,7 @@ packages/
   adapter-agent-api/         AgentRuntime that asks a model over its HTTPS API
   adapter-notifier-webhook/  Notifier over an incoming webhook
   adapter-identity-proxy/    Identity from an identity-aware proxy's signed assertion
+  adapter-flags-recorded/    Flags as people record them, a step at a time, on the slice
 
   store/     what Rangefinder keeps of its own: settings changed from the app, the vault of
              secrets and the history of both, in one SQLite file. Depends on nothing else here.
@@ -38,6 +42,7 @@ packages/
 - A module depends on `core` and `ports` only. It can be used alone.
 - `server`, `cli` and `web` never import an adapter. Only `compose` does.
 - Every adapter passes the same contract tests as the in-memory one.
+- Proof and release ([release.md](release.md)) keep their state in the tracker, as notes on the slice, and hold none of their own. Nothing in them moves a ticket, marks a release released or switches a flag: the `Releases` port only reads, the `Flags` port has no method that switches anything, and a test reads the server's source to keep it so. A run's evidence is written by the `evidence report` command alone; the server has no route for it.
 - There is no code path that approves or merges: the ports have no method for it. A ticket is moved only through the `TrackerMoves` port, which is called from one place, inside a request a signed-in person made, with that person's own credential ([moves.md](moves.md)). Nothing scheduled and nothing a model says can reach it, and a test reads the source to keep it so.
 
 ## House rules for anything that touches the outside
@@ -57,7 +62,7 @@ The web app keeps what it has read from the server in memory, for that browser t
 - **Refresh** in the header reads everything on the page again; what is shown stays in view until the new answer arrives.
 - What is held is dropped when it is five minutes old, when anything is written from that tab (a plan approved, a review decision recorded), and when the tab is reloaded.
 - Failures are never kept, and a Retry always asks the server.
-- Kept: the slice list, a slice, its pull requests and gate log, the boards, the morning summary and the release view. Not kept: who is signed in, the teams menu, the plan and review pages, which each ask every time.
+- Kept: the slice list, a slice, its pull requests, gate log and proof, the boards, the morning summary, the release view, the list of releases and each release's page. Not kept: who is signed in, the teams menu, the plan and review pages, which each ask every time.
 
 The server keeps nothing of its own beyond what each adapter documents (the Jira adapter holds its story scan for ten seconds when platform stories are grouped).
 

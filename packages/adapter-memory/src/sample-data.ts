@@ -1,7 +1,7 @@
 import {
   type Defect,
-  emptyEvidence,
   type Evidence,
+  emptyEvidence,
   type Feature,
   FLAG_NOTE_MARKER,
   type FlagStep,
@@ -171,7 +171,13 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
     dark: ['CLAIM-11', 'CLAIM-12', 'CLAIM-13', 'CLAIM-14', 'QUOTE-3', 'QUOTE-31', 'QUOTE-32', 'CLAIM-6'],
   };
 
-  const note = (sliceKey: string, marker: string, words: string, value: Record<string, unknown>, by: string) => ({
+  const note = (
+    sliceKey: string,
+    marker: string,
+    words: string,
+    value: Record<string, unknown>,
+    by: string,
+  ) => ({
     sliceKey,
     marker,
     text: structuredNoteText(words, value),
@@ -231,8 +237,18 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
       run(claim2, 'test', '2026-11-05T09:10:00.000Z'),
       run(claim1, 'pre-production', '2026-11-07T14:30:00.000Z'),
       run(claim2, 'pre-production', '2026-11-07T14:30:00.000Z'),
-      person(claim1, '2026-11-11T10:05:00.000Z', 'Priya Nair', 'Claimed for a kettle with a clear receipt; it reached the claims queue in under a minute.'),
-      person(claim2, '2026-11-11T10:20:00.000Z', 'Priya Nair', 'A blurred receipt was refused and I was asked to take it again. Nothing reached the queue.'),
+      person(
+        claim1,
+        '2026-11-11T10:05:00.000Z',
+        'Priya Nair',
+        'Claimed for a kettle with a clear receipt; it reached the claims queue in under a minute.',
+      ),
+      person(
+        claim2,
+        '2026-11-11T10:20:00.000Z',
+        'Priya Nair',
+        'A blurred receipt was refused and I was asked to take it again. Nothing reached the queue.',
+      ),
     ],
     system: [
       {
@@ -270,7 +286,12 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
     ...emptyEvidence('QUOTE-4'),
     entries: [
       run(discount1, 'test', '2026-11-18T08:00:00.000Z', { commit: '9be2d07', tests: 1 }),
-      person(earlier, '2026-11-12T16:40:00.000Z', 'Priya Nair', 'Code PILOT10 took ten per cent off at checkout.'),
+      person(
+        earlier,
+        '2026-11-12T16:40:00.000Z',
+        'Priya Nair',
+        'Code PILOT10 took ten per cent off at checkout.',
+      ),
     ],
   };
 
@@ -304,7 +325,8 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
             by: 'Tom Okafor',
             note: 'The claims team is watching the queue.',
             rehearsed: true,
-            rehearsalNote: 'Turned off in pre-production on 14 November; claims already in the queue were kept.',
+            rehearsalNote:
+              'Turned off in pre-production on 14 November; claims already in the queue were kept.',
           }),
         ],
       },

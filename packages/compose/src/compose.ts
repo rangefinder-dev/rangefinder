@@ -1,12 +1,12 @@
 import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
+import { RecordedFlags } from '@rangefinder-dev/adapter-flags-recorded';
 import {
   GitHubConfigError,
   GitHubSourceControl,
   readGitHubCredentials,
 } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
-import { RecordedFlags } from '@rangefinder-dev/adapter-flags-recorded';
 import {
   apiTokenCredential,
   JiraMoves,
@@ -88,7 +88,10 @@ export type Env = Record<string, string | undefined>;
  * Secrets come from the environment, by the names the config gives; they are never in the config itself.
  */
 export function compose(config: RangefinderConfig, env: Env = process.env): Deps {
-  const { tracker, trackerWriter, trackerMoves, configuredAccount, releases, flags } = makeTracker(config, env);
+  const { tracker, trackerWriter, trackerMoves, configuredAccount, releases, flags } = makeTracker(
+    config,
+    env,
+  );
   return {
     config,
     tracker,

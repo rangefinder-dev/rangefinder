@@ -1,5 +1,11 @@
 import { InMemoryTracker, InMemoryTrackerWriter, sampleData } from '@rangefinder-dev/adapter-memory';
-import { type Evidence, makeExample, MAX_EVIDENCE_HISTORY, mergeEvidence, type ReleaseDecision } from '@rangefinder-dev/core';
+import {
+  type Evidence,
+  MAX_EVIDENCE_HISTORY,
+  makeExample,
+  mergeEvidence,
+  type ReleaseDecision,
+} from '@rangefinder-dev/core';
 import { MAX_NOTE_CHARS, StructuredNoteTooLongError, structuredNoteText } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import {
@@ -58,9 +64,31 @@ test('a note that is not evidence, or is evidence for another slice, is ignored'
   for (const text of [
     'Somebody typed over this note.',
     structuredNoteText('Proof', other),
-    structuredNoteText('Proof', { version: 2, sliceKey: key, entries: [], system: [], history: [], runs: [] }),
-    structuredNoteText('Proof', { version: 1, sliceKey: key, entries: [{ ...entry(), kind: 'automated' }], system: [], history: [], runs: [] }),
-    structuredNoteText('Proof', { version: 1, sliceKey: key, entries: [], system: [], history: [], runs: [], extra: true }),
+    structuredNoteText('Proof', {
+      version: 2,
+      sliceKey: key,
+      entries: [],
+      system: [],
+      history: [],
+      runs: [],
+    }),
+    structuredNoteText('Proof', {
+      version: 1,
+      sliceKey: key,
+      entries: [{ ...entry(), kind: 'automated' }],
+      system: [],
+      history: [],
+      runs: [],
+    }),
+    structuredNoteText('Proof', {
+      version: 1,
+      sliceKey: key,
+      entries: [],
+      system: [],
+      history: [],
+      runs: [],
+      extra: true,
+    }),
   ]) {
     await writer.upsertNote(key, { marker: PROOF_MARKER, text, actor });
     expect(await readEvidence(tracker, key)).toBeNull();
@@ -113,8 +141,17 @@ test('a decision is kept per release, the newest for each, and reads back as kep
   const key = await sliceKey(tracker);
   expect(await readDecisions(tracker, key)).toEqual([]);
   await keepDecision({ tracker, writer }, key, decision(), actor);
-  await keepDecision({ tracker, writer }, key, decision({ versionId: 'v-2026-12', release: '2026.12' }), actor);
-  const second = decision({ decision: 'do-not-release', at: '2026-11-25T10:00:00.000Z', reason: 'A defect came in.' });
+  await keepDecision(
+    { tracker, writer },
+    key,
+    decision({ versionId: 'v-2026-12', release: '2026.12' }),
+    actor,
+  );
+  const second = decision({
+    decision: 'do-not-release',
+    at: '2026-11-25T10:00:00.000Z',
+    reason: 'A defect came in.',
+  });
   await keepDecision({ tracker, writer }, key, second, actor);
   const kept = await readDecisions(tracker, key);
   expect(kept).toHaveLength(2);
@@ -122,7 +159,12 @@ test('a decision is kept per release, the newest for each, and reads back as kep
   expect(writer.notes(key).filter((note) => note.marker === RELEASE_DECISION_MARKER)).toHaveLength(1);
   // Only the last few releases are kept: the oldest decision goes.
   for (let i = 0; i < 6; i += 1) {
-    await keepDecision({ tracker, writer }, key, decision({ versionId: `v-${i}`, at: `2026-12-0${i + 1}T10:00:00.000Z` }), actor);
+    await keepDecision(
+      { tracker, writer },
+      key,
+      decision({ versionId: `v-${i}`, at: `2026-12-0${i + 1}T10:00:00.000Z` }),
+      actor,
+    );
   }
   expect(await readDecisions(tracker, key)).toHaveLength(5);
   expect((await readDecisions(tracker, key)).some((d) => d.versionId === 'v-2026-12')).toBe(false);
@@ -137,6 +179,10 @@ test('a decision note someone has typed over, or for another slice, holds no dec
     actor,
   });
   expect(await readDecisions(tracker, key)).toEqual([]);
-  await writer.upsertNote(key, { marker: RELEASE_DECISION_MARKER, text: 'Release approved by the CEO', actor });
+  await writer.upsertNote(key, {
+    marker: RELEASE_DECISION_MARKER,
+    text: 'Release approved by the CEO',
+    actor,
+  });
   expect(await readDecisions(tracker, key)).toEqual([]);
 });

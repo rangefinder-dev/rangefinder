@@ -1,7 +1,15 @@
-import { FLAG_NOTE_MARKER, type FlagRecord, FlagRecordSchema, type FlagStep, MAX_FLAG_STEPS, RUNG_WORDS, type User } from '@rangefinder-dev/core';
 import {
-  FlagRecordFullError,
+  FLAG_NOTE_MARKER,
+  type FlagRecord,
+  FlagRecordSchema,
+  type FlagStep,
+  MAX_FLAG_STEPS,
+  RUNG_WORDS,
+  type User,
+} from '@rangefinder-dev/core';
+import {
   type FlagReading,
+  FlagRecordFullError,
   type FlagStepInput,
   type Flags,
   readStructuredNote,

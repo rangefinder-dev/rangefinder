@@ -15,7 +15,13 @@ const notProved = proved({
   counts: { total: 2, passed: 1, failed: 0, none: 1, void: 0, flagUnknown: 0 },
   reasons: ['No passing evidence in pre-production with the flag on: CLAIM-1-E2.'],
 });
-const base = { kind: 'slice' as const, level: 'all-or-nothing' as const, dark: false, rung: null, sliceKey: null };
+const base = {
+  kind: 'slice' as const,
+  level: 'all-or-nothing' as const,
+  dark: false,
+  rung: null,
+  sliceKey: null,
+};
 
 test('proved and not dark is proved and ready', () => {
   const placed = placeInRelease({ ...base, proved: proved() });
@@ -28,8 +34,12 @@ test('dark, flag not on, and (all-or-nothing) the system passing with it off is 
   expect(placeInRelease({ ...base, dark: true, rung: 'off', proved: notProved }).group).toBe('dark');
   // A targeted flag is proved by its testers in production: no flag-off pass is asked of it.
   expect(
-    placeInRelease({ ...base, level: 'targeted', dark: true, proved: proved({ flagOff: 'not-needed', state: 'not-proved' }) })
-      .group,
+    placeInRelease({
+      ...base,
+      level: 'targeted',
+      dark: true,
+      proved: proved({ flagOff: 'not-needed', state: 'not-proved' }),
+    }).group,
   ).toBe('dark');
 });
 
@@ -42,11 +52,21 @@ test('everything else needs attention, and says why', () => {
   expect(darkButOn.group).toBe('attention');
   expect(darkButOn.reason).toMatch(/dark label.*on for testers/);
 
-  const darkNoOff = placeInRelease({ ...base, dark: true, proved: proved({ flagOff: 'none', state: 'not-proved' }) });
+  const darkNoOff = placeInRelease({
+    ...base,
+    dark: true,
+    proved: proved({ flagOff: 'none', state: 'not-proved' }),
+  });
   expect(darkNoOff.group).toBe('attention');
   expect(darkNoOff.reason).toMatch(/flag off/);
 
-  const unknown = placeInRelease({ ...base, proved: proved({ state: 'n/a', reasons: ['n/a: the slice has no acceptance examples, so there is nothing to prove it against.'] }) });
+  const unknown = placeInRelease({
+    ...base,
+    proved: proved({
+      state: 'n/a',
+      reasons: ['n/a: the slice has no acceptance examples, so there is nothing to prove it against.'],
+    }),
+  });
   expect(unknown.group).toBe('attention');
   expect(unknown.reason).toMatch(/n\/a/);
 
@@ -60,19 +80,29 @@ test('a task on its own in a release is safe only when it is dark', () => {
   const bare = placeInRelease({ ...task, proved: null });
   expect(bare.group).toBe('attention');
   expect(bare.reason).toMatch(/CLAIM-1/);
-  expect(placeInRelease({ ...task, dark: true, level: 'targeted', rung: 'everyone', proved: null }).group).toBe(
-    'attention',
-  );
+  expect(
+    placeInRelease({ ...task, dark: true, level: 'targeted', rung: 'everyone', proved: null }).group,
+  ).toBe('attention');
 });
 
 test('a version and a decision are strict about what they hold', () => {
   expect(
-    ReleaseVersionSchema.safeParse({ id: '10001', name: '2026.11', released: false, releaseDate: null, description: '' })
-      .success,
+    ReleaseVersionSchema.safeParse({
+      id: '10001',
+      name: '2026.11',
+      released: false,
+      releaseDate: null,
+      description: '',
+    }).success,
   ).toBe(true);
   expect(
-    ReleaseVersionSchema.safeParse({ id: '../x', name: '2026.11', released: false, releaseDate: null, description: '' })
-      .success,
+    ReleaseVersionSchema.safeParse({
+      id: '../x',
+      name: '2026.11',
+      released: false,
+      releaseDate: null,
+      description: '',
+    }).success,
   ).toBe(false);
   const decision = {
     release: '2026.11',

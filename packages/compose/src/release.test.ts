@@ -22,7 +22,7 @@ describe('the release settings', () => {
     expect(deps.flags ?? null).toBeNull();
   });
 
-  test('the defaults are the book\'s: a dark label, an all-or-nothing flag proved in pre-production', () => {
+  test("the defaults are the book's: a dark label, an all-or-nothing flag proved in pre-production", () => {
     expect(releaseSettings(config(on))).toEqual({
       darkLabel: 'dark',
       flagLevel: 'all-or-nothing',
@@ -33,8 +33,12 @@ describe('the release settings', () => {
     });
     // A flag switched on for testers in production first is proved there.
     expect(releaseSettings(config({ ...on, release: { flagLevel: 'targeted' } })).proveIn).toBe('production');
-    expect(releaseSettings(config({ ...on, release: { flagLevel: 'gradual', proveIn: 'test' } })).proveIn).toBe('test');
-    expect(releaseSettings(config({ ...on, release: { environments: ['staging'] } })).proveIn).toBe('staging');
+    expect(
+      releaseSettings(config({ ...on, release: { flagLevel: 'gradual', proveIn: 'test' } })).proveIn,
+    ).toBe('test');
+    expect(releaseSettings(config({ ...on, release: { environments: ['staging'] } })).proveIn).toBe(
+      'staging',
+    );
   });
 
   test('anything it does not know, or that could not be meant, is refused', () => {
@@ -74,7 +78,10 @@ describe('who may decide a release', () => {
     expect(isReleaseOwner(config(on), ana)).toBe(true);
   });
   test('otherwise only a listed address, whatever its letter case, and only when it is verified', () => {
-    const listed = { ...config({ ...on, release: { owners: ['ANA@example.test'] } }), identity: proxy } as never;
+    const listed = {
+      ...config({ ...on, release: { owners: ['ANA@example.test'] } }),
+      identity: proxy,
+    } as never;
     expect(isReleaseOwner(listed, ana)).toBe(true);
     expect(isReleaseOwner(listed, { ...ana, email: 'bo@example.test' })).toBe(false);
     expect(isReleaseOwner(listed, { ...ana, emailVerified: false })).toBe(false);

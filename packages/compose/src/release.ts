@@ -1,4 +1,4 @@
-import { type FlagLevel, FlagLevelSchema, EnvironmentSchema } from '@rangefinder-dev/core';
+import { EnvironmentSchema, type FlagLevel, FlagLevelSchema } from '@rangefinder-dev/core';
 import { z } from 'zod';
 import { asciiLower, type RangefinderConfig } from './config.js';
 
@@ -43,7 +43,9 @@ export const ReleaseConfigSchema = z
      * Where the state of a flag comes from. `recorded`: a person records each step on the slice.
      * A flag service will be another kind here.
      */
-    flags: z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('recorded') })]).default({ kind: 'recorded' }),
+    flags: z
+      .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('recorded') })])
+      .default({ kind: 'recorded' }),
   })
   .superRefine((release, ctx) => {
     if (release.proveIn !== undefined && !release.environments.includes(release.proveIn)) {

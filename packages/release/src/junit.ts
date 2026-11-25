@@ -79,7 +79,7 @@ function decode(bytes: Uint8Array): string {
 const NAMED: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 
 /** The five entities of XML and numbered characters. Anything else is left exactly as written. */
-function unescape(text: string): string {
+function decodeEntities(text: string): string {
   if (!text.includes('&')) return text;
   return text.replace(/&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|lt|gt|amp|quot|apos);/g, (whole, body: string) => {
     if (!body.startsWith('#')) return NAMED[body] ?? whole;
@@ -91,12 +91,16 @@ function unescape(text: string): string {
 
 /** One bounded line of plain text: no control characters, line ends or invisible formatting. */
 function plain(text: string): string {
-  const line = unescape(text.slice(0, MAX_JUNIT_NAME * 8))
+  const line = decodeEntities(text.slice(0, MAX_JUNIT_NAME * 8))
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   // Cut between characters, never through one made of two halves.
-  return Array.from(line).slice(0, MAX_JUNIT_NAME).join('').slice(0, MAX_JUNIT_NAME).replace(/[\uD800-\uDBFF]$/, '');
+  return Array.from(line)
+    .slice(0, MAX_JUNIT_NAME)
+    .join('')
+    .slice(0, MAX_JUNIT_NAME)
+    .replace(/[\uD800-\uDBFF]$/, '');
 }
 
 interface Open {
@@ -159,7 +163,9 @@ export function parseJUnit(bytes: Uint8Array): JUnitReport {
     if (text.startsWith('<!', lt)) {
       // A document type is where entities are defined and where a parser is told to fetch things.
       throw new JUnitError(
-        /^<!doctype/i.test(text.slice(lt, lt + 9)) ? 'has a document type, which is never read' : NOT_WELL_FORMED,
+        /^<!doctype/i.test(text.slice(lt, lt + 9))
+          ? 'has a document type, which is never read'
+          : NOT_WELL_FORMED,
       );
     }
     if (text.startsWith('</', lt)) {
@@ -193,7 +199,8 @@ export function parseJUnit(bytes: Uint8Array): JUnitReport {
       }
       if (count >= MAX_ATTRIBUTES) throw new JUnitError(NOT_WELL_FORMED);
       const start = at;
-      while (at < n && text[at] !== '=' && !isSpace(text[at]) && text[at] !== '>' && text[at] !== '/') at += 1;
+      while (at < n && text[at] !== '=' && !isSpace(text[at]) && text[at] !== '>' && text[at] !== '/')
+        at += 1;
       const attribute = text.slice(start, at);
       while (isSpace(text[at])) at += 1;
       if (text[at] !== '=') throw new JUnitError(NOT_WELL_FORMED);
@@ -224,7 +231,10 @@ export function parseJUnit(bytes: Uint8Array): JUnitReport {
       }
     } else if (tag === 'testcase') {
       const suite = [...stack.map((open) => open.suite), classname].filter((part) => part !== '').join(' ');
-      current = { at: stack.length, value: { suite: suite.slice(0, MAX_JUNIT_NAME * 2), name, status: 'passed' } };
+      current = {
+        at: stack.length,
+        value: { suite: suite.slice(0, MAX_JUNIT_NAME * 2), name, status: 'passed' },
+      };
     }
     stack.push({ tag, suite: tag === 'testsuite' || tag === 'testsuites' ? name : '' });
     if (selfClosing) close(tag);

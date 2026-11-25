@@ -22,8 +22,8 @@ import {
 import {
   buildReleasePack,
   listReleaseVersions,
-  type ReleaseMarks,
   ReleaseDecisionRequestSchema,
+  type ReleaseMarks,
   readReleaseMarks,
   recordReleaseDecision,
 } from './release-pack.js';
@@ -88,7 +88,9 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
   );
   app.post(
     '/api/slices/:key/proof/evidence',
-    writing(PersonProofSchema, (c, request) => recordPersonProof(c.get('deps'), key(c), request, c.get('user'))),
+    writing(PersonProofSchema, (c, request) =>
+      recordPersonProof(c.get('deps'), key(c), request, c.get('user')),
+    ),
   );
   app.post(
     '/api/slices/:key/proof/system',
@@ -98,7 +100,9 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
   );
   app.post(
     '/api/slices/:key/proof/flag',
-    writing(FlagStepRequestSchema, (c, request) => recordFlagStep(c.get('deps'), key(c), request, c.get('user'))),
+    writing(FlagStepRequestSchema, (c, request) =>
+      recordFlagStep(c.get('deps'), key(c), request, c.get('user')),
+    ),
   );
 
   app.get(

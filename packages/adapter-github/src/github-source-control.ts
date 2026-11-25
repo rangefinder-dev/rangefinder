@@ -1,8 +1,8 @@
 import {
   type ChangedFile,
   type ChangedFileList,
-  type CommitComparison,
   type Comment,
+  type CommitComparison,
   commentableLines,
   type Diff,
   type DirectoryEntry,

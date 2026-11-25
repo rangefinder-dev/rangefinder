@@ -43,13 +43,20 @@ async function request<T>(path: string, schema: Parser<T>, body?: unknown): Prom
   // Something may have been written: what other pages hold about this slice may now be wrong.
   if (body !== undefined) forgetAfterWrite();
   if (!response.ok) {
-    const { error, reason, advice } = (answer ?? {}) as { error?: unknown; reason?: unknown; advice?: unknown };
+    const { error, reason, advice } = (answer ?? {}) as {
+      error?: unknown;
+      reason?: unknown;
+      advice?: unknown;
+    };
     throw new ReleaseApiError(
       response.status,
       typeof error === 'string' ? error : 'unknown',
       typeof reason === 'string' ? reason.slice(0, 1200) : null,
       Array.isArray(advice)
-        ? advice.filter((line): line is string => typeof line === 'string').slice(0, 5).map((line) => line.slice(0, 600))
+        ? advice
+            .filter((line): line is string => typeof line === 'string')
+            .slice(0, 5)
+            .map((line) => line.slice(0, 600))
         : [],
     );
   }
@@ -103,9 +110,12 @@ export const releaseApi = {
   decide: (
     id: string,
     decision: { decision: 'release' | 'do-not-release'; reason: string; packHash: string },
-  ): Promise<ReleasePackResponse> => request(`${releasePath(id)}/decision`, ReleasePackResponseSchema, decision),
+  ): Promise<ReleasePackResponse> =>
+    request(`${releasePath(id)}/decision`, ReleasePackResponseSchema, decision),
   getMarks: (teamQuery = ''): Promise<ReleaseMarks> =>
-    remembered(`/api/release/marks${teamQuery}`, () => request(`/api/release/marks${teamQuery}`, ReleaseMarksSchema)),
+    remembered(`/api/release/marks${teamQuery}`, () =>
+      request(`/api/release/marks${teamQuery}`, ReleaseMarksSchema),
+    ),
 };
 
 /** A refusal in words a person can act on. */

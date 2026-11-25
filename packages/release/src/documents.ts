@@ -105,7 +105,8 @@ export function md(text: string, max = MAX_MD): string {
 }
 
 const day = (at: string): string => at.slice(0, 10);
-const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many = `${one}s`): string =>
+  `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 const sha7 = (sha: string): string => sha.slice(0, 7);
 
 function clip(lines: string[]): string {
@@ -126,11 +127,15 @@ function changeLog(input: PackInput): string {
   const { changes, version } = input;
   const lines = [`# Technical change log: ${md(version.name)}`, ''];
   if (changes.state === 'not-configured') {
-    lines.push('Source control is not configured, so no change is listed here. Nothing has been invented in its place.');
+    lines.push(
+      'Source control is not configured, so no change is listed here. Nothing has been invented in its place.',
+    );
     return clip(lines);
   }
   if (changes.state === 'unavailable') {
-    lines.push('Source control could not be reached, so no change is listed here. Nothing has been invented in its place.');
+    lines.push(
+      'Source control could not be reached, so no change is listed here. Nothing has been invented in its place.',
+    );
     return clip(lines);
   }
   lines.push(
@@ -141,21 +146,30 @@ function changeLog(input: PackInput): string {
   if (repos.length === 0) lines.push('No merged pull request mentions a ticket of this release.', '');
   for (const repo of repos) {
     lines.push(`## ${md(repo)}`, '');
-    for (const pr of changes.pullRequests.filter((one) => one.repo === repo).sort((a, b) => a.number - b.number)) {
+    for (const pr of changes.pullRequests
+      .filter((one) => one.repo === repo)
+      .sort((a, b) => a.number - b.number)) {
       const merge = pr.mergeCommitSha ? `merge commit ${sha7(pr.mergeCommitSha)}` : 'merge commit not given';
-      lines.push(`- #${pr.number} ${md(pr.title)} (${merge}): ${pr.tickets.map((key) => md(key, 100)).join(', ')}`);
+      lines.push(
+        `- #${pr.number} ${md(pr.title)} (${merge}): ${pr.tickets.map((key) => md(key, 100)).join(', ')}`,
+      );
     }
     lines.push('');
   }
   for (const { repo, base, head, result } of changes.comparisons) {
     lines.push(`## Commits in ${md(repo)} between ${md(base)} and ${md(head)}`, '');
-    if (result === 'not-found') lines.push('One of the two could not be found in the repo, so no commit is listed.');
-    else if (result === 'cannot-compare') lines.push('This source control cannot compare two refs, so no commit is listed.');
+    if (result === 'not-found')
+      lines.push('One of the two could not be found in the repo, so no commit is listed.');
+    else if (result === 'cannot-compare')
+      lines.push('This source control cannot compare two refs, so no commit is listed.');
     else {
       for (const commit of result.commits) {
-        lines.push(`- ${sha7(commit.sha)} ${md(commit.title)}${commit.author ? ` (${md(commit.author, 100)})` : ''}`);
+        lines.push(
+          `- ${sha7(commit.sha)} ${md(commit.title)}${commit.author ? ` (${md(commit.author, 100)})` : ''}`,
+        );
       }
-      if (result.truncated) lines.push(`- and ${plural(result.total - result.commits.length, 'more commit')} not listed`);
+      if (result.truncated)
+        lines.push(`- and ${plural(result.total - result.commits.length, 'more commit')} not listed`);
       if (result.total === 0) lines.push('No commit lies between them.');
     }
     lines.push('');
@@ -251,7 +265,12 @@ function testSummary(input: PackInput): string {
   }
   if (people === 0) lines.push('- Nobody has recorded a proof of their own for a slice of this release.');
   if (!defects.known) {
-    lines.push('', '## Defects', '', 'n/a: the tracker is not set up to read defects, so none can be listed, fixed or deferred.');
+    lines.push(
+      '',
+      '## Defects',
+      '',
+      'n/a: the tracker is not set up to read defects, so none can be listed, fixed or deferred.',
+    );
   } else {
     lines.push('', '## Defects fixed', '');
     if (defects.fixed.length === 0) lines.push('- No defect carrying this release is done.');
@@ -263,15 +282,24 @@ function testSummary(input: PackInput): string {
     lines.push('', '## Known defects deferred', '', 'Open, and not carrying this release.', '');
     if (defects.deferred.length === 0 && defects.deferredNotListed === 0) lines.push('- None is known.');
     for (const defect of defects.deferred) lines.push(defectLine(defect));
-    if (defects.deferredNotListed > 0) lines.push(`- and ${plural(defects.deferredNotListed, 'more', 'more')} not listed here`);
+    if (defects.deferredNotListed > 0)
+      lines.push(`- and ${plural(defects.deferredNotListed, 'more', 'more')} not listed here`);
   }
   lines.push('', '## Not proved, and why', '');
   const attention = input.items.filter((item) => item.group === 'attention');
-  if (attention.length === 0) lines.push('- Every ticket of this release is proved, or dark and safe to ship.');
-  for (const item of attention) lines.push(`- ${md(item.key, 100)} ${md(item.title)}: ${md(item.reason, 1200)}`);
+  if (attention.length === 0)
+    lines.push('- Every ticket of this release is proved, or dark and safe to ship.');
+  for (const item of attention)
+    lines.push(`- ${md(item.key, 100)} ${md(item.title)}: ${md(item.reason, 1200)}`);
   const dark = input.items.filter((item) => item.group === 'dark');
   if (dark.length > 0) {
-    lines.push('', `## Shipping dark`, '', `Merged and inactive (the "${md(input.darkLabel, 100)}" label). Not in the release notes.`, '');
+    lines.push(
+      '',
+      `## Shipping dark`,
+      '',
+      `Merged and inactive (the "${md(input.darkLabel, 100)}" label). Not in the release notes.`,
+      '',
+    );
     for (const item of dark) lines.push(`- ${md(item.key, 100)} ${md(item.title)}: ${md(item.reason, 1200)}`);
   }
   if (input.notes.length > 0) {

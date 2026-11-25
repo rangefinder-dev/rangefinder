@@ -7,8 +7,8 @@ import {
   isTeamDone,
   MAX_DECISION_REASON,
   MAX_RELEASE_PACK_SLICES,
-  placeInRelease,
   type Proved,
+  placeInRelease,
   proofGrid,
   provedIn,
   type ReleaseDecision,
@@ -92,7 +92,9 @@ async function changesOf(
   if (!sourceControl) return { state: 'not-configured' };
   const notes: string[] = [];
   const inRelease = new Set(list.tickets.map((ticket) => ticket.key));
-  const sliceKeys = new Set(list.tickets.filter((ticket) => ticket.kind === 'slice').map((ticket) => ticket.key));
+  const sliceKeys = new Set(
+    list.tickets.filter((ticket) => ticket.kind === 'slice').map((ticket) => ticket.key),
+  );
   // The repos the release's work is in: those of its tasks, and of the tasks of its slices.
   const named = [
     ...new Set(
@@ -104,7 +106,9 @@ async function changesOf(
   ];
   const repos = named.filter(isRepo).sort();
   if (repos.length < named.length) {
-    notes.push(`${named.length - repos.length} repo name(s) on tasks are not of the form owner/name and were not searched.`);
+    notes.push(
+      `${named.length - repos.length} repo name(s) on tasks are not of the form owner/name and were not searched.`,
+    );
   }
   if (repos.length > MAX_REPOS) {
     notes.push(`The release's tasks name ${repos.length} repos; only the first ${MAX_REPOS} were searched.`);
@@ -116,14 +120,19 @@ async function changesOf(
   try {
     for (let i = 0; i < repos.length; i += REPOS_AT_ONCE) {
       const batch = repos.slice(i, i + REPOS_AT_ONCE);
-      const found = await Promise.all(batch.map((repo) => sourceControl.findPullRequests(repo, { mentions: keys })));
+      const found = await Promise.all(
+        batch.map((repo) => sourceControl.findPullRequests(repo, { mentions: keys })),
+      );
       found.forEach((matches, index) => {
         const repo = batch[index] as string;
         if (matches === null) {
-          notes.push(`${repo} is not a repo Rangefinder is set up to read, so its pull requests are not listed.`);
+          notes.push(
+            `${repo} is not a repo Rangefinder is set up to read, so its pull requests are not listed.`,
+          );
           return;
         }
-        if (matches.truncated) notes.push(`${repo} has more pull requests than were searched; older ones may be missing.`);
+        if (matches.truncated)
+          notes.push(`${repo} has more pull requests than were searched; older ones may be missing.`);
         for (const { pullRequest, mentions } of matches.matches) {
           if (pullRequest.state !== 'merged') continue;
           pullRequests.push({
@@ -144,18 +153,28 @@ async function changesOf(
       const [, repo = '', base = '', head = ''] = match;
       // What a release names is untrusted text: only a repo and refs that could be ones are asked about.
       if (!isRepo(repo) || !isRef(base) || !isRef(head)) continue;
-      const result = sourceControl.compareRefs ? await sourceControl.compareRefs(repo, base, head) : undefined;
-      comparisons.push({ repo, base, head, result: result === undefined ? 'cannot-compare' : (result ?? 'not-found') });
+      const result = sourceControl.compareRefs
+        ? await sourceControl.compareRefs(repo, base, head)
+        : undefined;
+      comparisons.push({
+        repo,
+        base,
+        head,
+        result: result === undefined ? 'cannot-compare' : (result ?? 'not-found'),
+      });
     }
     return { state: 'read', pullRequests, comparisons, notes };
   } catch (error) {
     // Source control being down costs the change log, and the change log says so.
-    if (error instanceof PortUnavailableError && error.port === 'source-control') return { state: 'unavailable' };
+    if (error instanceof PortUnavailableError && error.port === 'source-control')
+      return { state: 'unavailable' };
     throw error;
   }
 }
 
-const defectLine = (ticket: Pick<ReleaseTicket, 'key' | 'title' | 'url' | 'stage' | 'priority' | 'urgent'>): ReleaseDefectLine => ({
+const defectLine = (
+  ticket: Pick<ReleaseTicket, 'key' | 'title' | 'url' | 'stage' | 'priority' | 'urgent'>,
+): ReleaseDefectLine => ({
   key: ticket.key,
   title: ticket.title.slice(0, 300),
   url: ticket.url,
@@ -178,7 +197,10 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
   if (!list) throw new ReleaseRequestError('release_not_found', 404);
   const settings = releaseSettings(config);
   const notes: string[] = [];
-  if (list.cut) notes.push(`The release holds more tickets than are read: only the first ${list.tickets.length} are here.`);
+  if (list.cut)
+    notes.push(
+      `The release holds more tickets than are read: only the first ${list.tickets.length} are here.`,
+    );
 
   const sliceTickets = list.tickets.filter((ticket) => ticket.kind === 'slice');
   const sliceKeys = sliceTickets.map((ticket) => ticket.key);
@@ -195,7 +217,9 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
   }
 
   // The slices to read in full: those of the release first, then the slices of its lone tasks.
-  const wanted = [...new Set([...sliceKeys, ...loneTasks.flatMap((task) => (task.parentKey ? [task.parentKey] : []))])];
+  const wanted = [
+    ...new Set([...sliceKeys, ...loneTasks.flatMap((task) => (task.parentKey ? [task.parentKey] : []))]),
+  ];
   const toRead = wanted.slice(0, MAX_RELEASE_PACK_SLICES);
   if (wanted.length > toRead.length) {
     notes.push(
@@ -220,7 +244,9 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
     });
   });
   const taskList = await tracker.listTasksFor([...read.keys()]);
-  const featureKeys = [...new Set([...read.values()].flatMap(({ slice }) => (slice.featureKey ? [slice.featureKey] : [])))];
+  const featureKeys = [
+    ...new Set([...read.values()].flatMap(({ slice }) => (slice.featureKey ? [slice.featureKey] : []))),
+  ];
   // A feature's title only groups the release notes: one that cannot be read costs the grouping.
   const features = await inBatches(featureKeys.slice(0, MAX_FEATURES), READS_AT_ONCE, (key) =>
     tracker.getFeature(key).catch(() => null),
@@ -258,7 +284,10 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
       reason: placed.reason.slice(0, 1200),
       proved: isSlice ? (held?.proved ?? null) : null,
       rung: held?.rung ?? null,
-      mismatch: isSlice && held && ticket.stage ? flagStageMismatch(ticket.stage, held.rung ? { rung: held.rung } : null) : null,
+      mismatch:
+        isSlice && held && ticket.stage
+          ? flagStageMismatch(ticket.stage, held.rung ? { rung: held.rung } : null)
+          : null,
     });
   }
 
@@ -305,7 +334,9 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
           .map((entry) => entry.exampleId),
       ),
     ];
-    return examples.length > 0 ? [{ key, title: held.slice.title.slice(0, 300), examples: examples.slice(0, 200) }] : [];
+    return examples.length > 0
+      ? [{ key, title: held.slice.title.slice(0, 300), examples: examples.slice(0, 200) }]
+      : [];
   });
 
   const changes = await changesOf(deps, list, taskList.tasks);
@@ -366,7 +397,11 @@ async function packOf(deps: Deps, versionId: string, user: User): Promise<Pack> 
 }
 
 /** The release as it stands now. Reads only. */
-export async function buildReleasePack(deps: Deps, versionId: string, user: User): Promise<ReleasePackResponse> {
+export async function buildReleasePack(
+  deps: Deps,
+  versionId: string,
+  user: User,
+): Promise<ReleasePackResponse> {
   return (await packOf(deps, versionId, user)).response;
 }
 
@@ -386,7 +421,8 @@ export async function recordReleaseDecision(
   const writer = deps.trackerWriter;
   if (!writer) throw new ReleaseRequestError('writes_off', 409);
   const pack = await packOf(deps, versionId, actor);
-  if (pack.response.whyNot !== null) throw new ReleaseRequestError('release_too_big', 409, pack.response.whyNot);
+  if (pack.response.whyNot !== null)
+    throw new ReleaseRequestError('release_too_big', 409, pack.response.whyNot);
   if (pack.response.hash !== request.packHash) throw new ReleaseRequestError('pack_changed', 409);
   const decision: ReleaseDecision = {
     release: pack.response.version.name,
@@ -401,10 +437,12 @@ export async function recordReleaseDecision(
   };
   const words = `Release ${brief(decision.release, 80)}: decided ${request.decision === 'release' ? 'to release' : 'not to release'}, on pack ${decision.packHash.slice(0, 12)}`;
   const written = await inBatches(pack.sliceKeys, READS_AT_ONCE, async (key) => {
-    const kept = await keepDecision({ tracker: deps.tracker, writer }, key, decision, actor).catch((error: unknown) => {
-      if (error instanceof PortUnavailableError) return false;
-      throw error;
-    });
+    const kept = await keepDecision({ tracker: deps.tracker, writer }, key, decision, actor).catch(
+      (error: unknown) => {
+        if (error instanceof PortUnavailableError) return false;
+        throw error;
+      },
+    );
     if (kept) await recordGate(deps, key, words, actor);
     return kept;
   });
@@ -443,11 +481,13 @@ export async function readReleaseMarks(
   let dark: string[] = [];
   const mismatches: ReleaseMarks['mismatches'] = [];
   try {
-    if (deps.releases) dark = await deps.releases.darkAmong(slices.flatMap((slice) => [slice.key, ...slice.tasks]));
+    if (deps.releases)
+      dark = await deps.releases.darkAmong(slices.flatMap((slice) => [slice.key, ...slice.tasks]));
     const flags = deps.flags;
     if (flags) {
       const asked = slices.slice(0, MAX_MARK_READS);
-      if (slices.length > asked.length) notes.push(`The flags of ${slices.length - asked.length} slices were not read.`);
+      if (slices.length > asked.length)
+        notes.push(`The flags of ${slices.length - asked.length} slices were not read.`);
       const readings = await inBatches(asked, READS_AT_ONCE, (slice) => flags.read(slice.key));
       asked.forEach((slice, index) => {
         const message = flagStageMismatch(slice.stage, flagState(readings[index]?.steps ?? []));

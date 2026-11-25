@@ -26,8 +26,16 @@ test('reads test cases with their suites, and whether each passed, failed or was
 </testsuites>`),
   );
   expect(report.cases).toEqual([
-    { suite: 'vitest tests claims > submit src/claim.test.ts', name: '[CLAIM-1-E1] records the claim', status: 'passed' },
-    { suite: 'vitest tests claims > submit src/claim.test.ts', name: '[CLAIM-1-E2] asks again', status: 'failed' },
+    {
+      suite: 'vitest tests claims > submit src/claim.test.ts',
+      name: '[CLAIM-1-E1] records the claim',
+      status: 'passed',
+    },
+    {
+      suite: 'vitest tests claims > submit src/claim.test.ts',
+      name: '[CLAIM-1-E2] asks again',
+      status: 'failed',
+    },
     { suite: 'vitest tests claims > submit inner', name: 'errors', status: 'failed' },
     { suite: 'vitest tests claims > submit', name: 'later', status: 'not-run' },
   ]);
@@ -46,7 +54,11 @@ test('a document type is refused outright: no entity is ever defined, expanded o
 });
 
 test('an entity nobody defined stays the text it was, and the five of XML are read', () => {
-  const report = parseJUnit(bytes('<testsuite><testcase name="&xxe; &lt;b&gt; &amp; &quot;q&quot; &#65;&#x42; &#0; &#xD800; &#99999999;"/></testsuite>'));
+  const report = parseJUnit(
+    bytes(
+      '<testsuite><testcase name="&xxe; &lt;b&gt; &amp; &quot;q&quot; &#65;&#x42; &#0; &#xD800; &#99999999;"/></testsuite>',
+    ),
+  );
   expect(report.cases[0]?.name).toBe('&xxe; <b> & "q" AB &#0; &#xD800; &#99999999;');
 });
 
@@ -79,7 +91,9 @@ test('what is not well-formed is refused with a short reason that quotes none of
 
 test('odd encodings: a byte order mark and UTF-16 are read; an encoding it does not know is refused', () => {
   const xml = '<testsuite><testcase name="café [CLAIM-1-E1]"/></testsuite>';
-  expect(parseJUnit(new Uint8Array([0xef, 0xbb, 0xbf, ...bytes(xml)])).cases[0]?.name).toBe('café [CLAIM-1-E1]');
+  expect(parseJUnit(new Uint8Array([0xef, 0xbb, 0xbf, ...bytes(xml)])).cases[0]?.name).toBe(
+    'café [CLAIM-1-E1]',
+  );
   const utf16 = new Uint8Array(2 + xml.length * 2);
   utf16.set([0xff, 0xfe]);
   for (let i = 0; i < xml.length; i += 1) {
@@ -87,16 +101,26 @@ test('odd encodings: a byte order mark and UTF-16 are read; an encoding it does 
     utf16[3 + i * 2] = xml.charCodeAt(i) >> 8;
   }
   expect(parseJUnit(utf16).cases[0]?.name).toBe('café [CLAIM-1-E1]');
-  const latin = new Uint8Array([...bytes('<?xml version="1.0" encoding="ISO-8859-1"?><testsuite><testcase name="caf'), 0xe9, ...bytes('"/></testsuite>')]);
+  const latin = new Uint8Array([
+    ...bytes('<?xml version="1.0" encoding="ISO-8859-1"?><testsuite><testcase name="caf'),
+    0xe9,
+    ...bytes('"/></testsuite>'),
+  ]);
   expect(parseJUnit(latin).cases[0]?.name).toBe('café');
   expect(reasonOf('<?xml version="1.0" encoding="UTF-7"?><testsuite/>')).toMatch(/encoding/);
   // Bytes that are not the encoding they claim to be are refused, not guessed at.
-  expect(reasonOf(new Uint8Array([...bytes('<testsuite><testcase name="'), 0xff, 0xfe, ...bytes('"/></testsuite>')]))).toMatch(/encoding/);
+  expect(
+    reasonOf(
+      new Uint8Array([...bytes('<testsuite><testcase name="'), 0xff, 0xfe, ...bytes('"/></testsuite>')]),
+    ),
+  ).toMatch(/encoding/);
 });
 
 test('a test name is made one bounded line of plain text: no control or invisible characters', () => {
   const report = parseJUnit(
-    bytes(`<testsuite name="s\u202eevil"><testcase name="a&#10;b\u0007c\u200b &lt;script&gt;alert(1)&lt;/script&gt; ${'x'.repeat(5000)}"/></testsuite>`),
+    bytes(
+      `<testsuite name="s\u202eevil"><testcase name="a&#10;b\u0007c\u200b &lt;script&gt;alert(1)&lt;/script&gt; ${'x'.repeat(5000)}"/></testsuite>`,
+    ),
   );
   const one = report.cases[0];
   expect(one?.name.startsWith('a b c <script>alert(1)</script>')).toBe(true);

@@ -144,7 +144,8 @@ async function flagMismatches(
     if (!(error instanceof PortUnavailableError)) throw error;
     notes.push({
       code: 'evidence_unavailable',
-      message: 'The flags of the slices near release could not be read, so status was not checked against them.',
+      message:
+        'The flags of the slices near release could not be read, so status was not checked against them.',
     });
     return null;
   }
@@ -175,7 +176,8 @@ export async function buildBoard(
   // Source control being down costs this one reading, never the board.
   const merged = sourceControl ? await mergedWork(sourceControl, taskList.tasks, notes) : null;
   // Only with the release module on: without it no flag is known, and the summary is as it was.
-  const flagged = config.modules.release === true && flags ? await flagMismatches(flags, list.slices, notes) : null;
+  const flagged =
+    config.modules.release === true && flags ? await flagMismatches(flags, list.slices, notes) : null;
   return {
     summary: summariseBoard({
       slices: list.slices,

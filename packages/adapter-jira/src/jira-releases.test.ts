@@ -13,7 +13,9 @@ import {
 } from './test-support/fake-jira-releases.js';
 
 const NOW = () => Date.parse('2026-11-23T00:00:00.000Z');
-const statusMap = Object.fromEntries(Object.entries(STAGE_TO_STATUS).map(([stage, status]) => [status, stage]));
+const statusMap = Object.fromEntries(
+  Object.entries(STAGE_TO_STATUS).map(([stage, status]) => [status, stage]),
+);
 const config = (over: Record<string, unknown> = {}) =>
   JiraTrackerConfigSchema.parse({
     kind: 'jira',
@@ -54,24 +56,32 @@ test('every request goes to the configured site, with the credentials, a timeout
   expect(jira.calls.length).toBeGreaterThan(3);
   for (const call of jira.calls) {
     expect(call.redirect).toBe('error');
-    expect(call.headers.authorization).toBe(`Basic ${Buffer.from('bot@example.test:SECRET-token-value').toString('base64')}`);
+    expect(call.headers.authorization).toBe(
+      `Basic ${Buffer.from('bot@example.test:SECRET-token-value').toString('base64')}`,
+    );
     expect(['GET', 'POST']).toContain(call.method);
   }
   // It reads, and nothing else: no request that could change a version or a ticket.
-  expect(jira.calls.filter((call) => call.method === 'POST').every((call) => call.path === '/rest/api/3/search/jql')).toBe(true);
+  expect(
+    jira.calls
+      .filter((call) => call.method === 'POST')
+      .every((call) => call.path === '/rest/api/3/search/jql'),
+  ).toBe(true);
 });
 
-test('the searches are for the configured project only, by the release\'s id, and the label is quoted', async () => {
+test("the searches are for the configured project only, by the release's id, and the label is quoted", async () => {
   const { jira, releases } = make({}, {}, 'da"rk');
   await releases.listTickets(open);
   await releases.darkAmong(['CLAIM-1', 'OTHER-5', 'claim-2']);
-  const jql = jira.calls.filter((call) => call.method === 'POST').map((call) => (call.body as { jql: string }).jql);
+  const jql = jira.calls
+    .filter((call) => call.method === 'POST')
+    .map((call) => (call.body as { jql: string }).jql);
   expect(jql[0]).toBe(`project = "CLAIM" AND fixVersion = ${open} ORDER BY key ASC`);
   // A key of another project is never asked about; the label cannot end its own quotes.
   expect(jql.at(-1)).toBe('project = "CLAIM" AND key IN (CLAIM-1, CLAIM-2) AND labels = "da\\"rk"');
 });
 
-test('a release of another project is not there: it is looked for among this project\'s releases first', async () => {
+test("a release of another project is not there: it is looked for among this project's releases first", async () => {
   const { jira, releases } = make({ foreignVersionIds: ['99999'] });
   expect(await releases.listTickets('99999')).toBeNull();
   expect(jira.calls.every((call) => call.method === 'GET')).toBe(true);
@@ -82,7 +92,12 @@ test('an archived release is left out, and odd shapes from Jira do not fail the 
     pageSize: 50,
     extraVersions: [
       { id: '20001', name: 'Old and archived', released: false, archived: true },
-      { id: '20002', name: `  A name\u0007 with <b>markup</b>\n${'x'.repeat(400)}`, released: false, description: 'd'.repeat(5000) },
+      {
+        id: '20002',
+        name: `  A name\u0007 with <b>markup</b>\n${'x'.repeat(400)}`,
+        released: false,
+        description: 'd'.repeat(5000),
+      },
       { id: 'not a number', name: 'Bad id', released: false },
       { id: '20003', name: 'Bad date', released: true, releaseDate: 'yesterday' },
       { name: 'No id at all' },
@@ -111,7 +126,11 @@ test('more tickets than are read is said as a cut, never passed over in silence'
     many.releases.tickets[id]?.push(`CLAIM-${5000 + i}`);
   }
   const jira = fakeJiraReleases(many, { pageSize: 100 });
-  const releases = new JiraReleases(config(), credentials, { fetch: jira.fetch, now: NOW, darkLabel: 'dark' });
+  const releases = new JiraReleases(config(), credentials, {
+    fetch: jira.fetch,
+    now: NOW,
+    darkLabel: 'dark',
+  });
   const list = await releases.listTickets(id);
   expect(list?.tickets).toHaveLength(200);
   expect(list?.cut).toBe(true);
@@ -123,7 +142,11 @@ test('a status that is not mapped has no stage; a type that is none of ours is o
   if (!first) throw new Error('no issue');
   first.fields.status = { name: 'Somewhere odd' };
   first.fields.issuetype = { name: 'Spike' };
-  const releases = new JiraReleases(config(), credentials, { fetch: jira.fetch, now: NOW, darkLabel: 'dark' });
+  const releases = new JiraReleases(config(), credentials, {
+    fetch: jira.fetch,
+    now: NOW,
+    darkLabel: 'dark',
+  });
   const ticket = (await releases.listTickets(open))?.tickets.find((one) => one.key === first.key);
   expect(ticket).toMatchObject({ kind: 'other', stage: null });
 });

@@ -1,6 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
-import { makeExample, ReleasePackResponseSchema, ReleaseVersionsResponseSchema, type User } from '@rangefinder-dev/core';
+import {
+  makeExample,
+  ReleasePackResponseSchema,
+  ReleaseVersionsResponseSchema,
+  type User,
+} from '@rangefinder-dev/core';
 import type { Identity } from '@rangefinder-dev/ports';
 import { readDecisions } from '@rangefinder-dev/release';
 import { expect, test } from 'vitest';
@@ -18,7 +23,9 @@ function setup(options: { release?: Record<string, unknown>; as?: User; sourceCo
     ...base,
     modules: { ...base.modules, release: true },
     release: { flagLevel: 'gradual', ...options.release },
-    ...(options.sourceControl === false ? { sourceControl: { kind: 'none' }, modules: { ...base.modules, review: false, release: true } } : {}),
+    ...(options.sourceControl === false
+      ? { sourceControl: { kind: 'none' }, modules: { ...base.modules, review: false, release: true } }
+      : {}),
   });
   let deps: Deps = compose(config, {});
   if (options.as) {
@@ -30,7 +37,8 @@ function setup(options: { release?: Record<string, unknown>; as?: User; sourceCo
   const app = createApp(deps, quiet);
   const post = (path: string, body: unknown, headers: Record<string, string> = JSON_TYPE) =>
     app.request(path, { method: 'POST', headers, body: JSON.stringify(body) });
-  const pack = async (path = RELEASE) => ReleasePackResponseSchema.parse(await (await app.request(path)).json());
+  const pack = async (path = RELEASE) =>
+    ReleasePackResponseSchema.parse(await (await app.request(path)).json());
   return { deps, app, post, pack };
 }
 
@@ -56,14 +64,27 @@ test('a release at a glance: proved and ready, dark and safe, and the one that i
   );
   expect(groups).toEqual({ proved: ['CLAIM-1'], dark: ['CLAIM-6', 'QUOTE-3'], attention: ['QUOTE-4'] });
   const claim = page.items.find((item) => item.key === 'CLAIM-1');
-  expect(claim).toMatchObject({ kind: 'slice', rung: 'group', dark: false, darkTasks: ['CLAIM-13', 'CLAIM-14'], feature: 'Make a claim', mismatch: null });
+  expect(claim).toMatchObject({
+    kind: 'slice',
+    rung: 'group',
+    dark: false,
+    darkTasks: ['CLAIM-13', 'CLAIM-14'],
+    feature: 'Make a claim',
+    mismatch: null,
+  });
   expect(claim?.reason).toMatch(/Proved in production: 2 of 2 examples/);
-  expect(page.items.find((item) => item.key === 'CLAIM-6')).toMatchObject({ kind: 'task', sliceKey: 'CLAIM-3', dark: true });
+  expect(page.items.find((item) => item.key === 'CLAIM-6')).toMatchObject({
+    kind: 'task',
+    sliceKey: 'CLAIM-3',
+    dark: true,
+  });
   const attention = page.items.find((item) => item.key === 'QUOTE-4');
   expect(attention?.reason).toMatch(/Not dark, and not proved in production/);
   expect(attention?.reason).toMatch(/changed after it was proved/);
   // Slices whose examples changed after they were proved.
-  expect(page.changedAfterProof).toEqual([{ key: 'QUOTE-4', title: expect.any(String), examples: ['QUOTE-4-E1'] }]);
+  expect(page.changedAfterProof).toEqual([
+    { key: 'QUOTE-4', title: expect.any(String), examples: ['QUOTE-4-E1'] },
+  ]);
   expect(page.defects.fixed.map((defect) => defect.key)).toEqual(['CLAIM-72', 'QUOTE-71']);
   expect(page.defects.deferred.map((defect) => defect.key)).toEqual(['CLAIM-70', 'CLAIM-71', 'QUOTE-70']);
   expect(page.tickets).toHaveLength(11);
@@ -74,11 +95,15 @@ test('a release at a glance: proved and ready, dark and safe, and the one that i
 test('the three documents are made from what was read, and the pack has a hash over them', async () => {
   const { pack } = setup();
   const page = await pack();
-  expect(page.documents.changeLog).toMatch(/## insurer\/ios-app\n\n- #17 CLAIM-13 iOS change: claim form and photo \(merge commit ddddddd\): CLAIM-13/);
+  expect(page.documents.changeLog).toMatch(
+    /## insurer\/ios-app\n\n- #17 CLAIM-13 iOS change: claim form and photo \(merge commit ddddddd\): CLAIM-13/,
+  );
   // A pull request for a ticket of another release is not in this one's log.
   expect(page.documents.changeLog).not.toMatch(/CLAIM-11/);
   expect(page.documents.changeLog).toMatch(/between v2026\.10 and v2026\.11/);
-  expect(page.documents.releaseNotes).toMatch(/## Make a claim\n\n- \*\*Claim for one item with a photo of the receipt\*\* \(CLAIM-1\): A policy holder can claim/);
+  expect(page.documents.releaseNotes).toMatch(
+    /## Make a claim\n\n- \*\*Claim for one item with a photo of the receipt\*\* \(CLAIM-1\): A policy holder can claim/,
+  );
   // Only what completes in this release: nothing dark, and nothing that is not proved.
   expect(page.documents.releaseNotes).not.toMatch(/QUOTE-3|QUOTE-4|CLAIM-6/);
   expect(page.documents.testSummary).toMatch(/\| CLAIM-1 .* \| 2 of 2 \| 2 of 2 \| 2 of 2 \|/);
@@ -107,7 +132,11 @@ test('a release that is not there is not found, and an id that could not be one 
 test('the owner records the decision, bound to the pack they were shown, on every slice of the release and in the gate log', async () => {
   const { post, pack, deps } = setup();
   const shown = await pack();
-  const res = await post(`${RELEASE}/decision`, { decision: 'release', reason: 'Proved, and the pilot ran clean.', packHash: shown.hash });
+  const res = await post(`${RELEASE}/decision`, {
+    decision: 'release',
+    reason: 'Proved, and the pilot ran clean.',
+    packHash: shown.hash,
+  });
   expect(res.status).toBe(200);
   const after = ReleasePackResponseSchema.parse(await res.json());
   expect(after.decision).toMatchObject({
@@ -120,21 +149,37 @@ test('the owner records the decision, bound to the pack they were shown, on ever
     current: true,
   });
   for (const key of ['CLAIM-1', 'QUOTE-3', 'QUOTE-4']) {
-    expect(await readDecisions(deps.tracker, key)).toEqual([expect.objectContaining({ versionId: 'rel-2026-11', packHash: shown.hash })]);
-    expect((await readGateLog(deps, key))[0]?.what).toBe(`Release 2026.11: decided to release, on pack ${shown.hash.slice(0, 12)}`);
+    expect(await readDecisions(deps.tracker, key)).toEqual([
+      expect.objectContaining({ versionId: 'rel-2026-11', packHash: shown.hash }),
+    ]);
+    expect((await readGateLog(deps, key))[0]?.what).toBe(
+      `Release 2026.11: decided to release, on pack ${shown.hash.slice(0, 12)}`,
+    );
   }
   // It decides nothing else: no ticket moved, no version marked released, no flag stepped.
   expect((await deps.tracker.getSlice('CLAIM-1'))?.stage).toBe('in-release-testing');
-  expect((await deps.releases?.listVersions())?.versions.find((version) => version.id === 'rel-2026-11')?.released).toBe(false);
+  expect(
+    (await deps.releases?.listVersions())?.versions.find((version) => version.id === 'rel-2026-11')?.released,
+  ).toBe(false);
   expect((await deps.flags?.read('CLAIM-1'))?.steps).toHaveLength(3);
 });
 
 test('when the pack changes afterwards, the decision is shown as made on an older pack', async () => {
   const { post, pack } = setup();
   const shown = await pack();
-  await post(`${RELEASE}/decision`, { decision: 'do-not-release', reason: 'QUOTE-4 is not proved.', packHash: shown.hash });
+  await post(`${RELEASE}/decision`, {
+    decision: 'do-not-release',
+    reason: 'QUOTE-4 is not proved.',
+    packHash: shown.hash,
+  });
   // Evidence changes: someone proves QUOTE-4 in production.
-  await post('/api/slices/QUOTE-4/proof/evidence', { exampleId: 'QUOTE-4-E1', environment: 'production', result: 'passed', flag: 'on', note: '' });
+  await post('/api/slices/QUOTE-4/proof/evidence', {
+    exampleId: 'QUOTE-4-E1',
+    environment: 'production',
+    result: 'passed',
+    flag: 'on',
+    note: '',
+  });
   const after = await pack();
   expect(after.hash).not.toBe(shown.hash);
   expect(after.decision).toMatchObject({ decision: 'do-not-release', current: false, packHash: shown.hash });
@@ -150,8 +195,16 @@ test('nobody can decide on a pack they were not shown', async () => {
     expect(await res.json()).toMatchObject({ error: 'pack_changed' });
   }
   // The pack moves between their reading it and their deciding: the decision is refused.
-  await post('/api/slices/QUOTE-4/proof/evidence', { exampleId: 'QUOTE-4-E1', environment: 'production', result: 'failed', flag: 'on', note: '' });
-  expect((await post(`${RELEASE}/decision`, { decision: 'release', reason: 'Go.', packHash: shown.hash })).status).toBe(409);
+  await post('/api/slices/QUOTE-4/proof/evidence', {
+    exampleId: 'QUOTE-4-E1',
+    environment: 'production',
+    result: 'failed',
+    flag: 'on',
+    note: '',
+  });
+  expect(
+    (await post(`${RELEASE}/decision`, { decision: 'release', reason: 'Go.', packHash: shown.hash })).status,
+  ).toBe(409);
   expect(await readDecisions(deps.tracker, 'CLAIM-1')).toEqual([]);
   // A request without a hash, a reason or a decision is no decision; nor is one that names its own decider.
   for (const body of [
@@ -163,7 +216,15 @@ test('nobody can decide on a pack they were not shown', async () => {
   ]) {
     expect((await post(`${RELEASE}/decision`, body)).status).toBe(400);
   }
-  expect((await post(`${RELEASE}/decision`, { decision: 'release', reason: 'Go.', packHash: shown.hash }, { 'content-type': 'text/plain' })).status).toBe(415);
+  expect(
+    (
+      await post(
+        `${RELEASE}/decision`,
+        { decision: 'release', reason: 'Go.', packHash: shown.hash },
+        { 'content-type': 'text/plain' },
+      )
+    ).status,
+  ).toBe(415);
 });
 
 test('only a listed release owner can record a decision', async () => {
@@ -175,21 +236,40 @@ test('only a listed release owner can record a decision', async () => {
   const shown = await other.pack();
   expect(shown.canDecide).toBe(false);
   expect(shown.whyNot).toMatch(/release\.owners/);
-  const refused = await other.post(`${RELEASE}/decision`, { decision: 'release', reason: 'Go.', packHash: shown.hash });
+  const refused = await other.post(`${RELEASE}/decision`, {
+    decision: 'release',
+    reason: 'Go.',
+    packHash: shown.hash,
+  });
   expect(refused.status).toBe(403);
   expect(await refused.json()).toMatchObject({ error: 'not_release_owner' });
   expect(await readDecisions(other.deps.tracker, 'CLAIM-1')).toEqual([]);
 
   // An address nobody vouched for is not the owner's, whatever it says.
   const unverified = setup({ release: owners, as: { ...ana, emailVerified: false } });
-  expect((await unverified.post(`${RELEASE}/decision`, { decision: 'release', reason: 'Go.', packHash: shown.hash })).status).toBe(403);
+  expect(
+    (
+      await unverified.post(`${RELEASE}/decision`, {
+        decision: 'release',
+        reason: 'Go.',
+        packHash: shown.hash,
+      })
+    ).status,
+  ).toBe(403);
 
   const owner = setup({ release: owners, as: ana });
   const mine = await owner.pack();
   expect(mine.canDecide).toBe(true);
-  const ok = await owner.post(`${RELEASE}/decision`, { decision: 'release', reason: 'Go.', packHash: mine.hash });
+  const ok = await owner.post(`${RELEASE}/decision`, {
+    decision: 'release',
+    reason: 'Go.',
+    packHash: mine.hash,
+  });
   expect(ok.status).toBe(200);
-  expect(ReleasePackResponseSchema.parse(await ok.json()).decision).toMatchObject({ by: 'Ana Lima', email: 'ana@example.test' });
+  expect(ReleasePackResponseSchema.parse(await ok.json()).decision).toMatchObject({
+    by: 'Ana Lima',
+    email: 'ana@example.test',
+  });
 });
 
 test('with writing switched off the pack is shown and no decision can be recorded', async () => {
@@ -198,7 +278,11 @@ test('with writing switched off the pack is shown and no decision can be recorde
   const page = ReleasePackResponseSchema.parse(await (await app.request(RELEASE)).json());
   expect(page.canDecide).toBe(false);
   expect(page.whyNot).toMatch(/Writing to the tracker is switched off/);
-  const res = await app.request(`${RELEASE}/decision`, { method: 'POST', headers: JSON_TYPE, body: JSON.stringify({ decision: 'release', reason: 'Go.', packHash: page.hash }) });
+  const res = await app.request(`${RELEASE}/decision`, {
+    method: 'POST',
+    headers: JSON_TYPE,
+    body: JSON.stringify({ decision: 'release', reason: 'Go.', packHash: page.hash }),
+  });
   expect(res.status).toBe(409);
 });
 
@@ -210,7 +294,12 @@ test('a release with more slices than a decision is written on is refused a deci
   releases.listTickets = async (id) => {
     const list = await listTickets(id);
     if (!list) return list;
-    const extra = Array.from({ length: 31 }, (_, i) => ({ ...(list.tickets[0] as (typeof list.tickets)[number]), key: `CLAIM-${900 + i}`, kind: 'slice' as const, parentKey: null }));
+    const extra = Array.from({ length: 31 }, (_, i) => ({
+      ...(list.tickets[0] as (typeof list.tickets)[number]),
+      key: `CLAIM-${900 + i}`,
+      kind: 'slice' as const,
+      parentKey: null,
+    }));
     return { ...list, tickets: [...list.tickets, ...extra] };
   };
   const page = await pack();
@@ -231,7 +320,13 @@ test('a changed example voids its proof in the groups, the pack and the decision
     const slice = await getSlice(key);
     const first = slice?.examples[0];
     if (!slice || !first || key !== 'CLAIM-1') return slice;
-    return { ...slice, examples: [makeExample(first.id, first.given, first.when, 'the claim is recorded and the holder is told'), ...slice.examples.slice(1)] };
+    return {
+      ...slice,
+      examples: [
+        makeExample(first.id, first.given, first.when, 'the claim is recorded and the holder is told'),
+        ...slice.examples.slice(1),
+      ],
+    };
   };
   const after = await pack();
   expect(after.items.find((item) => item.key === 'CLAIM-1')?.group).toBe('attention');
@@ -242,27 +337,57 @@ test('a changed example voids its proof in the groups, the pack and the decision
   expect(after.decision?.current).toBe(false);
 });
 
-test('the Release board\'s marks: what is dark, and where status and flag disagree', async () => {
+test("the Release board's marks: what is dark, and where status and flag disagree", async () => {
   const { app, post } = setup();
-  const marks = (await (await app.request('/api/release/marks')).json()) as { dark: string[]; mismatches: Array<{ key: string; message: string }> };
+  const marks = (await (await app.request('/api/release/marks')).json()) as {
+    dark: string[];
+    mismatches: Array<{ key: string; message: string }>;
+  };
   expect(marks.dark).toEqual(expect.arrayContaining(['QUOTE-3', 'QUOTE-31', 'QUOTE-32', 'CLAIM-13']));
   expect(marks.mismatches).toEqual([]);
   // QUOTE-6 is Released, and its flag is then recorded as on for testers only.
-  await post('/api/slices/QUOTE-6/proof/flag', { rung: 'testers', audience: null, note: '', rehearsed: null, rehearsalNote: '', reason: null });
-  const after = (await (await app.request('/api/release/marks')).json()) as { mismatches: Array<{ key: string; message: string }> };
-  expect(after.mismatches).toEqual([{ key: 'QUOTE-6', message: 'The stage is Released, but the flag is recorded as on for testers.' }]);
+  await post('/api/slices/QUOTE-6/proof/flag', {
+    rung: 'testers',
+    audience: null,
+    note: '',
+    rehearsed: null,
+    rehearsalNote: '',
+    reason: null,
+  });
+  const after = (await (await app.request('/api/release/marks')).json()) as {
+    mismatches: Array<{ key: string; message: string }>;
+  };
+  expect(after.mismatches).toEqual([
+    { key: 'QUOTE-6', message: 'The stage is Released, but the flag is recorded as on for testers.' },
+  ]);
 });
 
 test('the walk summary points out a slice whose flag is on for everyone while its stage is not Released', async () => {
   const { app, post } = setup();
-  const before = (await (await app.request('/api/board')).json()) as { summary: { flagDisagrees?: unknown[] } };
+  const before = (await (await app.request('/api/board')).json()) as {
+    summary: { flagDisagrees?: unknown[] };
+  };
   expect(before.summary.flagDisagrees).toEqual([]);
   // QUOTE-5 is in release testing; its flag is recorded on for everyone, with a reason.
-  await post('/api/slices/QUOTE-5/proof/flag', { rung: 'everyone', audience: null, note: '', rehearsed: true, rehearsalNote: '', reason: 'Switched on early for the campaign.' });
-  const after = (await (await app.request('/api/board')).json()) as { summary: { flagDisagrees?: Array<{ key: string; message: string }> } };
+  await post('/api/slices/QUOTE-5/proof/flag', {
+    rung: 'everyone',
+    audience: null,
+    note: '',
+    rehearsed: true,
+    rehearsalNote: '',
+    reason: 'Switched on early for the campaign.',
+  });
+  const after = (await (await app.request('/api/board')).json()) as {
+    summary: { flagDisagrees?: Array<{ key: string; message: string }> };
+  };
   expect(after.summary.flagDisagrees).toEqual([
-    expect.objectContaining({ key: 'QUOTE-5', message: 'The flag is recorded as on for everyone, but the stage is not Released.' }),
+    expect.objectContaining({
+      key: 'QUOTE-5',
+      message: 'The flag is recorded as on for everyone, but the stage is not Released.',
+    }),
   ]);
   // It moved nothing.
-  expect(((await (await app.request('/api/slices/QUOTE-5')).json()) as { slice: { stage: string } }).slice.stage).toBe('in-release-testing');
+  expect(
+    ((await (await app.request('/api/slices/QUOTE-5')).json()) as { slice: { stage: string } }).slice.stage,
+  ).toBe('in-release-testing');
 });

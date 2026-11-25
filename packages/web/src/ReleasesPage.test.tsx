@@ -11,7 +11,13 @@ import { jsonResponse, mockFetch } from './test/fixtures';
 const versions = {
   versions: [
     { id: 'rel-2026-11', name: '2026.11', released: false, releaseDate: '2026-11-28', description: '' },
-    { id: 'rel-2026-10', name: '2026.10 <i>x</i>', released: true, releaseDate: '2026-11-02', description: '' },
+    {
+      id: 'rel-2026-10',
+      name: '2026.10 <i>x</i>',
+      released: true,
+      releaseDate: '2026-11-02',
+      description: '',
+    },
   ],
   notes: [],
 };
@@ -33,14 +39,57 @@ const pack: ReleasePackResponse = {
   proveIn: 'production',
   darkLabel: 'dark',
   items: [
-    { ...item, key: 'CLAIM-1', title: 'Claim for one item', group: 'proved', reason: 'Proved in production: 2 of 2 examples with the flag on.', darkTasks: ['CLAIM-13'], rung: 'group' },
-    { ...item, key: 'CLAIM-6', kind: 'task', sliceKey: 'CLAIM-3', title: 'Attach a photo <script>alert(1)</script>', group: 'dark', dark: true, reason: 'Carries the dark label, and no step of its flag is recorded.' },
-    { ...item, key: 'QUOTE-4', title: 'Apply a discount code', group: 'attention', reason: 'Not dark, and not proved in production. The example changed after it was proved, so its evidence is void: QUOTE-4-E1.', mismatch: 'The flag is recorded as on for everyone, but the stage is not Released.' },
+    {
+      ...item,
+      key: 'CLAIM-1',
+      title: 'Claim for one item',
+      group: 'proved',
+      reason: 'Proved in production: 2 of 2 examples with the flag on.',
+      darkTasks: ['CLAIM-13'],
+      rung: 'group',
+    },
+    {
+      ...item,
+      key: 'CLAIM-6',
+      kind: 'task',
+      sliceKey: 'CLAIM-3',
+      title: 'Attach a photo <script>alert(1)</script>',
+      group: 'dark',
+      dark: true,
+      reason: 'Carries the dark label, and no step of its flag is recorded.',
+    },
+    {
+      ...item,
+      key: 'QUOTE-4',
+      title: 'Apply a discount code',
+      group: 'attention',
+      reason:
+        'Not dark, and not proved in production. The example changed after it was proved, so its evidence is void: QUOTE-4-E1.',
+      mismatch: 'The flag is recorded as on for everyone, but the stage is not Released.',
+    },
   ],
   defects: {
-    fixed: [{ key: 'QUOTE-71', title: 'Postcode refused', url: null, stage: 'ready-for-release', priority: 'Medium', urgent: false }],
+    fixed: [
+      {
+        key: 'QUOTE-71',
+        title: 'Postcode refused',
+        url: null,
+        stage: 'ready-for-release',
+        priority: 'Medium',
+        urgent: false,
+      },
+    ],
     open: [],
-    deferred: [{ key: 'CLAIM-70', title: 'Upload fails', url: null, stage: 'in-build', priority: 'Highest', urgent: true }],
+    deferred: [
+      {
+        key: 'CLAIM-70',
+        title: 'Upload fails',
+        url: null,
+        stage: 'in-build',
+        priority: 'Highest',
+        urgent: true,
+      },
+    ],
     deferredNotListed: 2,
     known: true,
   },
@@ -109,9 +158,16 @@ describe('the release page', () => {
     show();
     expect(await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' })).toBeVisible();
     const group = (name: string) => screen.getByRole('region', { name });
-    expect(within(group('Proved and ready (1)')).getByRole('link', { name: 'CLAIM-1' })).toHaveAttribute('href', '/slices/CLAIM-1');
-    expect(within(group('Proved and ready (1)')).getByText(/Proved in production: 2 of 2 examples/)).toBeVisible();
-    expect(within(group('Proved and ready (1)')).getByText(/Dark tasks in this release: CLAIM-13/)).toBeVisible();
+    expect(within(group('Proved and ready (1)')).getByRole('link', { name: 'CLAIM-1' })).toHaveAttribute(
+      'href',
+      '/slices/CLAIM-1',
+    );
+    expect(
+      within(group('Proved and ready (1)')).getByText(/Proved in production: 2 of 2 examples/),
+    ).toBeVisible();
+    expect(
+      within(group('Proved and ready (1)')).getByText(/Dark tasks in this release: CLAIM-13/),
+    ).toBeVisible();
     const dark = group('Dark and safe to ship (1)');
     // A task opens its slice's page; its title is text, whatever it holds.
     expect(within(dark).getByRole('link', { name: 'CLAIM-6' })).toHaveAttribute('href', '/slices/CLAIM-3');
@@ -119,7 +175,9 @@ describe('the release page', () => {
     expect(within(dark).getByText('Dark')).toBeVisible();
     const attention = group('Merged but neither (1)');
     expect(within(attention).getByText(/The example changed after it was proved/)).toBeVisible();
-    expect(within(attention).getByText(/The flag is recorded as on for everyone, but the stage is not Released/)).toBeVisible();
+    expect(
+      within(attention).getByText(/The flag is recorded as on for everyone, but the stage is not Released/),
+    ).toBeVisible();
     expect(document.querySelector('script')).toBeNull();
     expect(screen.getByText(/Only the last group needs attention/)).toBeVisible();
     expect(screen.getByText(/QUOTE-71/)).toBeVisible();
@@ -130,25 +188,50 @@ describe('the release page', () => {
   it('shows each document as text, to copy or to download', async () => {
     const user = userEvent.setup();
     const copied: string[] = [];
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
     answering(() => jsonResponse(200, pack));
     show();
     await user.click(await screen.findByText('Technical change log'));
     const region = screen.getByRole('region', { name: 'Technical change log' });
     expect(region.textContent).toContain('- #17 CLAIM-13 \\<b\\>');
     expect(region.querySelector('b')).toBeNull();
-    await user.click(within(region.parentElement as HTMLElement).getByRole('button', { name: 'Copy the technical change log' }));
+    await user.click(
+      within(region.parentElement as HTMLElement).getByRole('button', {
+        name: 'Copy the technical change log',
+      }),
+    );
     expect(copied).toEqual([pack.documents.changeLog]);
     expect(await screen.findByText('Copied.')).toBeVisible();
-    const download = within(region.parentElement as HTMLElement).getByRole('link', { name: 'Download the technical change log' });
+    const download = within(region.parentElement as HTMLElement).getByRole('link', {
+      name: 'Download the technical change log',
+    });
     expect(download).toHaveAttribute('download', '2026.11-change-log.md');
     expect(download.getAttribute('href')).toMatch(/^data:text\/markdown;charset=utf-8,/);
-    expect(decodeURIComponent((download.getAttribute('href') ?? '').split(',')[1] ?? '')).toBe(pack.documents.changeLog);
+    expect(decodeURIComponent((download.getAttribute('href') ?? '').split(',')[1] ?? '')).toBe(
+      pack.documents.changeLog,
+    );
   });
 
   it('the owner records a decision bound to the pack they were shown, only on pressing the button', async () => {
     const user = userEvent.setup();
-    const decided = { ...pack, decision: { release: '2026.11', versionId: 'rel-2026-11', decision: 'release' as const, reason: 'Proved.', by: 'Ana Lima', email: 'ana@example.test', at: '2026-11-24T10:00:00.000Z', packHash: pack.hash, tickets: pack.tickets, current: true } };
+    const decided = {
+      ...pack,
+      decision: {
+        release: '2026.11',
+        versionId: 'rel-2026-11',
+        decision: 'release' as const,
+        reason: 'Proved.',
+        by: 'Ana Lima',
+        email: 'ana@example.test',
+        at: '2026-11-24T10:00:00.000Z',
+        packHash: pack.hash,
+        tickets: pack.tickets,
+        current: true,
+      },
+    };
     const fetchMock = mockFetch();
     fetchMock.mockImplementation(async (url, init) => {
       if (String(url) === '/api/releases') return jsonResponse(200, versions);
@@ -167,13 +250,34 @@ describe('the release page', () => {
     await user.click(screen.getByRole('button', { name: 'Record my decision' }));
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
     expect(post?.[0]).toBe('/api/releases/rel-2026-11/decision');
-    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ decision: 'release', reason: 'Proved.', packHash: pack.hash });
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      decision: 'release',
+      reason: 'Proved.',
+      packHash: pack.hash,
+    });
     expect(await screen.findByText(/Decision: release, by Ana Lima on 2026-11-24/)).toBeVisible();
     expect(screen.getByText(/It releases nothing/)).toBeVisible();
   });
 
   it('a decision made on an older pack says so; someone who is no owner is told why they cannot decide', async () => {
-    const stale = { ...pack, canDecide: false, whyNot: 'Only a release owner records the decision: the addresses in release.owners in the config file.', decision: { release: '2026.11', versionId: 'rel-2026-11', decision: 'do-not-release' as const, reason: 'A defect.', by: 'Ana Lima', email: 'ana@example.test', at: '2026-11-24T10:00:00.000Z', packHash: 'cd'.repeat(32), tickets: ['CLAIM-1'], current: false } };
+    const stale = {
+      ...pack,
+      canDecide: false,
+      whyNot:
+        'Only a release owner records the decision: the addresses in release.owners in the config file.',
+      decision: {
+        release: '2026.11',
+        versionId: 'rel-2026-11',
+        decision: 'do-not-release' as const,
+        reason: 'A defect.',
+        by: 'Ana Lima',
+        email: 'ana@example.test',
+        at: '2026-11-24T10:00:00.000Z',
+        packHash: 'cd'.repeat(32),
+        tickets: ['CLAIM-1'],
+        current: false,
+      },
+    };
     answering(() => jsonResponse(200, stale));
     show();
     expect(await screen.findByText(/Decision: do not release, by Ana Lima/)).toBeVisible();

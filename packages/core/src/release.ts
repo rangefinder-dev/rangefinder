@@ -1,11 +1,18 @@
 import { z } from 'zod';
 import { MAX_PRIORITY_NAME } from './defect.js';
-import { FlagLevelSchema, type FlagLevel, FlagStepSchema, RUNG_WORDS, type Rung, RungSchema } from './flags.js';
+import {
+  type FlagLevel,
+  FlagLevelSchema,
+  FlagStepSchema,
+  RUNG_WORDS,
+  type Rung,
+  RungSchema,
+} from './flags.js';
 import {
   EnvironmentSchema,
   EvidenceRunSchema,
-  type Proved,
   ProofRowSchema,
+  type Proved,
   ProvedSchema,
   SystemProofSchema,
 } from './proof.js';
@@ -144,7 +151,8 @@ export function placeInRelease(input: PlaceInput): { group: ReleaseGroup; reason
   }
   return {
     group: 'attention',
-    reason: `Not dark, and ${proved.state === 'n/a' ? 'whether it is proved cannot be known' : `not proved in ${where}`}. ${proved.reasons.slice(0, 3).join(' ')}`.trim(),
+    reason:
+      `Not dark, and ${proved.state === 'n/a' ? 'whether it is proved cannot be known' : `not proved in ${where}`}. ${proved.reasons.slice(0, 3).join(' ')}`.trim(),
   };
 }
 

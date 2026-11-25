@@ -39,7 +39,14 @@ const proof: SliceProofResponse = {
         {
           environment: 'production',
           state: 'passed',
-          shown: { ...ev, kind: 'person', commit: undefined, by: 'Priya <b>Nair</b>', environment: 'production', note: 'A kettle.' },
+          shown: {
+            ...ev,
+            kind: 'person',
+            commit: undefined,
+            by: 'Priya <b>Nair</b>',
+            environment: 'production',
+            note: 'A kettle.',
+          },
           others: [],
         },
       ],
@@ -47,7 +54,12 @@ const proof: SliceProofResponse = {
     {
       exampleId: 'CLAIM-1-E2',
       cells: [
-        { environment: 'test', state: 'failed', shown: { ...ev, exampleId: 'CLAIM-1-E2', result: 'failed', environment: 'test' }, others: [] },
+        {
+          environment: 'test',
+          state: 'failed',
+          shown: { ...ev, exampleId: 'CLAIM-1-E2', result: 'failed', environment: 'test' },
+          others: [],
+        },
         { environment: 'pre-production', state: 'void', shown: null, others: [] },
         { environment: 'production', state: 'none', shown: null, others: [] },
       ],
@@ -61,14 +73,31 @@ const proof: SliceProofResponse = {
     flagOff: 'not-needed',
     reasons: ['No passing evidence in production with the flag on: CLAIM-1-E2.'],
   },
-  lastRun: { at: ev.at, environment: 'pre-production', flag: 'on', commit: '5f3a9c1', tests: 418, tagged: 4, untagged: 414, failedUntagged: 0, unknown: ['CLAIM-1-E9'] },
+  lastRun: {
+    at: ev.at,
+    environment: 'pre-production',
+    flag: 'on',
+    commit: '5f3a9c1',
+    tests: 418,
+    tagged: 4,
+    untagged: 414,
+    failedUntagged: 0,
+    unknown: ['CLAIM-1-E9'],
+  },
   flag: {
     level: 'gradual',
     rungs: ['off', 'testers', 'group', 'everyone'],
     source: 'recorded',
     steps: [
       { ...step, rung: 'off', at: '2026-11-03T08:00:00.000Z', note: 'Deployed dark.' },
-      { ...step, rung: 'group', audience: 'Pilot: 200 policy holders', at: '2026-11-17T09:30:00.000Z', rehearsed: true, rehearsalNote: 'Turned off in pre-production.' },
+      {
+        ...step,
+        rung: 'group',
+        audience: 'Pilot: 200 policy holders',
+        at: '2026-11-17T09:30:00.000Z',
+        rehearsed: true,
+        rehearsalNote: 'Turned off in pre-production.',
+      },
     ],
     recordable: true,
     mismatch: null,
@@ -79,7 +108,12 @@ const proof: SliceProofResponse = {
 const empty: SliceProofResponse = {
   ...proof,
   grid: [],
-  proved: { ...proof.proved, state: 'n/a', counts: { total: 0, passed: 0, failed: 0, none: 0, void: 0, flagUnknown: 0 }, reasons: ['n/a: the slice has no acceptance examples, so there is nothing to prove it against.'] },
+  proved: {
+    ...proof.proved,
+    state: 'n/a',
+    counts: { total: 0, passed: 0, failed: 0, none: 0, void: 0, flagUnknown: 0 },
+    reasons: ['n/a: the slice has no acceptance examples, so there is nothing to prove it against.'],
+  },
   lastRun: null,
   flag: { ...proof.flag, steps: [] },
   dark: { label: 'dark', slice: false, tasks: [], known: true },
@@ -114,7 +148,11 @@ describe('the Proof section of a slice', () => {
       expect(within(grid).getByRole('columnheader', { name })).toBeVisible();
     }
     const first = within(grid).getByRole('row', { name: /CLAIM-1-E1/ });
-    expect(within(first).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
+    expect(
+      within(first)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    ).toEqual([
       'None',
       'Passedrun 5f3a9c1, 2026-11-07, flag on',
       'PassedPriya <b>Nair</b>, 2026-11-07, flag on',
@@ -126,7 +164,9 @@ describe('the Proof section of a slice', () => {
     expect(document.querySelector('b')).toBeNull();
     expect(screen.getByText(/Not proved in production/)).toBeVisible();
     expect(screen.getByText(/No passing evidence in production with the flag on: CLAIM-1-E2/)).toBeVisible();
-    expect(screen.getByText(/418 tests, 4 naming an example of this slice, 414 naming none \(0 of those failed\)/)).toBeVisible();
+    expect(
+      screen.getByText(/418 tests, 4 naming an example of this slice, 414 naming none \(0 of those failed\)/),
+    ).toBeVisible();
     expect(screen.getByText(/CLAIM-1-E9/)).toBeVisible();
   });
 
@@ -135,12 +175,23 @@ describe('the Proof section of a slice', () => {
     show();
     const ladder = await screen.findByRole('list', { name: 'Flag ladder' });
     const rungs = within(ladder).getAllByRole('listitem');
-    expect(rungs.map((rung) => rung.textContent)).toEqual(['Off', 'On for testers', 'On for a group', 'On for everyone']);
+    expect(rungs.map((rung) => rung.textContent)).toEqual([
+      'Off',
+      'On for testers',
+      'On for a group',
+      'On for everyone',
+    ]);
     expect(rungs[2]).toHaveAttribute('aria-current', 'step');
-    expect(screen.getByText(/On for a group \(Pilot: 200 policy holders\) since 2026-11-17, recorded by Tom Okafor/)).toBeVisible();
+    expect(
+      screen.getByText(
+        /On for a group \(Pilot: 200 policy holders\) since 2026-11-17, recorded by Tom Okafor/,
+      ),
+    ).toBeVisible();
     const history = screen.getByRole('region', { name: 'Flag history' });
     expect(within(history).getAllByRole('row')).toHaveLength(3);
-    expect(within(history).getByText(/Turning it off was rehearsed: Turned off in pre-production\./)).toBeVisible();
+    expect(
+      within(history).getByText(/Turning it off was rehearsed: Turned off in pre-production\./),
+    ).toBeVisible();
     expect(screen.getByText(/CLAIM-13, CLAIM-14/)).toBeVisible();
     expect(screen.getByText('Dark')).toBeVisible();
   });
@@ -162,7 +213,7 @@ describe('the Proof section of a slice', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('records a person\'s proof only when they press the button, and says nothing of who they are', async () => {
+  it("records a person's proof only when they press the button, and says nothing of who they are", async () => {
     const user = userEvent.setup();
     const after = structuredClone(proof);
     const fetchMock = mockFetch(jsonResponse(200, proof), jsonResponse(200, after));
@@ -210,7 +261,11 @@ describe('the Proof section of a slice', () => {
     await user.click(screen.getByRole('button', { name: 'Record this step' }));
     const pointed = await screen.findByRole('group', { name: 'Before you confirm' });
     for (const line of advice) expect(within(pointed).getByText(line)).toBeVisible();
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({ rung: 'everyone', rehearsed: false, reason: null });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
+      rung: 'everyone',
+      rehearsed: false,
+      reason: null,
+    });
     // Without a reason nothing more is sent.
     await user.click(within(pointed).getByRole('button', { name: 'Record it all the same' }));
     expect(fetchMock).toHaveBeenCalledTimes(2);

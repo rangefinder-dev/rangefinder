@@ -3,7 +3,12 @@ import { readStructuredNote, StructuredNoteTooLongError, structuredNoteText } fr
 import { MAX_NOTE_CHARS, plainText } from './tracker-writer.js';
 
 test('a structured note is words for people, then one line of data, and reads back as it was written', () => {
-  const value = { version: 1, by: 'Zoë <b>O’Neil</b>', note: 'line one\nline two\ttab \u0085 \u2028 end', n: [1, 2] };
+  const value = {
+    version: 1,
+    by: 'Zoë <b>O’Neil</b>',
+    note: 'line one\nline two\ttab \u0085 \u2028 end',
+    n: [1, 2],
+  };
   const text = structuredNoteText('Proof for CLAIM-1: 2 examples.', value);
   expect(text.split('\n')).toHaveLength(3);
   expect(text.startsWith('Proof for CLAIM-1: 2 examples.\n')).toBe(true);
@@ -17,7 +22,14 @@ test('the words for people are made one plain line, so they can never pass for t
 });
 
 test('text that holds no data, or data that is not an object, reads as nothing', () => {
-  for (const text of ['', 'just words', 'words\n[1,2]', 'words\n{"a":', 'words\n"x"', 'a\n{"a":1}\ntrailing words']) {
+  for (const text of [
+    '',
+    'just words',
+    'words\n[1,2]',
+    'words\n{"a":',
+    'words\n"x"',
+    'a\n{"a":1}\ntrailing words',
+  ]) {
     expect(readStructuredNote(text)).toBeNull();
   }
 });
