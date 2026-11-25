@@ -9,6 +9,7 @@ import { SliceIntent } from './SliceIntent';
 import { SlicePlan } from './SlicePlan';
 import { SliceProof } from './SliceProof';
 import { SlicePullRequests } from './SlicePullRequests';
+import { SliceSpecification } from './SliceSpecification';
 import { TrackerLink } from './TrackerLink';
 
 /**
@@ -63,6 +64,11 @@ function GroupedFrom({ from, tasks }: { from: string[]; tasks: SliceDetailRespon
 function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
   /** How many times something has been recorded for the slice from this page: the gate log reads again. */
   const [recorded, setRecorded] = useState(0);
+  const noteRecorded = useCallback(() => setRecorded((count) => count + 1), []);
+  // The page's own list of examples is left out only while the Specification section has really
+  // read a specification and is showing it, with where each example came from. With the module
+  // off, with no specification yet, or when that section cannot be read, the list stays.
+  const [specificationShown, setSpecificationShown] = useState(false);
   return (
     <article>
       <h1>
@@ -119,7 +125,12 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
             <SliceIntent intent={slice.intent} blocks={slice.intentBlocks} />
           </section>
 
-          <section>
+          <SliceSpecification
+            sliceKey={slice.key}
+            onRecorded={noteRecorded}
+            onShown={setSpecificationShown}
+          />
+          <section hidden={specificationShown}>
             <h2>Examples</h2>
             {slice.examples.length === 0 ? (
               <p className="muted">No examples agreed yet</p>

@@ -12,5 +12,7 @@ export * from './proof.js';
 export * from './rank.js';
 export * from './release.js';
 export * from './slice.js';
+export * from './specification.js';
+export * from './specify-contract.js';
 export * from './stage.js';
 export * from './user.js';

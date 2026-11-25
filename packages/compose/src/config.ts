@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, parse, resolve, sep } from 'node:path';
 import { ApiAgentConfigSchema, modelBaseUrl } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
+import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
@@ -300,6 +301,26 @@ export const StoreConfigSchema = z.strictObject({
 });
 export type StoreConfig = z.infer<typeof StoreConfigSchema>;
 
+/**
+ * The Specify module's own settings. Only in the config file: how often a model may be asked is a
+ * matter of money, and is not the app's to change.
+ */
+export const SpecifyConfigSchema = z.strictObject({
+  /**
+   * How many times "Gather from sources" may be used in a day (a UTC day). Counted only where a
+   * store is configured: without one there is nowhere to keep a count.
+   */
+  limits: z
+    .strictObject({
+      perPersonPerDay: z.number().int().min(1).max(1000).default(30),
+      perDay: z.number().int().min(1).max(10_000).default(200),
+    })
+    .prefault({}),
+});
+export type SpecifyConfig = z.infer<typeof SpecifyConfigSchema>;
+/** The limits in use when the config says nothing of them. */
+export const DEFAULT_SPECIFY_LIMITS = SpecifyConfigSchema.parse({}).limits;
+
 export const RangefinderConfigSchema = z
   .strictObject({
     server: z
@@ -414,6 +435,13 @@ export const RangefinderConfigSchema = z
     store: StoreConfigSchema.optional(),
     /** Proof and release (docs/release.md). Only read when modules.release is on. */
     release: z.lazy(() => ReleaseConfigSchema).optional(),
+    /**
+     * Where pages may be read from by link, for the Specify module. Left out, no link is read.
+     * Only in the file: it says where the deployment's credential may be sent and what it may read.
+     */
+    documents: ConfluenceConfigSchema.optional(),
+    /** The Specify module's limits. Left out, the defaults are in use. */
+    specify: SpecifyConfigSchema.optional(),
   })
   .superRefine((config, ctx) => {
     if (config.demo && config.store) {

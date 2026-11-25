@@ -1,5 +1,6 @@
 import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
+import { ConfluenceDocuments } from '@rangefinder-dev/adapter-confluence';
 import { RecordedFlags } from '@rangefinder-dev/adapter-flags-recorded';
 import {
   GitHubConfigError,
@@ -20,14 +21,17 @@ import {
   InMemoryTracker,
   InMemoryTrackerMoves,
   InMemoryTrackerWriter,
+  SAMPLE_SPECIFIED_SLICE,
   sampleData,
   sampleSourceControl,
+  sampleSpecification,
 } from '@rangefinder-dev/adapter-memory';
 import { TeamsConfigError, TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
 import type {
   AgentRuntime,
   Clock,
+  Documents,
   Flags,
   Identity,
   Notifier,
@@ -38,6 +42,8 @@ import type {
   TrackerMoves,
   TrackerWriter,
 } from '@rangefinder-dev/ports';
+import { noteAttribution, plainText } from '@rangefinder-dev/ports';
+import { SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
 import { movesOf } from './moves.js';
@@ -79,6 +85,8 @@ export interface Deps {
   releases?: Releases | null;
   /** Where the state of a slice's flag comes from. Null (or absent) unless `modules.release` is on. */
   flags?: Flags | null;
+  /** Null (or absent) unless `documents` is set in the config file: no link to a page is then read. */
+  documents?: Documents | null;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -103,6 +111,7 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
     agent: makeAgent(config, env),
     sourceControl: makeSourceControl(config, env),
     notifier: makeNotifier(config, env),
+    documents: makeDocuments(config, env),
     identity: makeIdentity(config),
     clock: { now: () => new Date() },
   };
@@ -137,6 +146,35 @@ function makeTrackerAlone(
   configuredAccount: PersonCredential | null;
   releases: Releases | null;
 } {
+  const made = makeBareTracker(config, env);
+  // With the Specify module on, a slice is read with the examples of its specification where it
+  // has one. With it off the tracker is handed on untouched, exactly as it always was.
+  return config.modules.specify === true && config.tracker.kind !== 'none'
+    ? { ...made, tracker: withSpecifiedExamples(made.tracker) }
+    : made;
+}
+
+/** The sample data's one specification, as the note it is kept as, for a demo to open on. */
+function sampleSpecificationNotes(seed: ReturnType<typeof sampleData>, today: Date) {
+  const slice = seed.slices.find((s) => s.key === SAMPLE_SPECIFIED_SLICE);
+  if (!slice) return [];
+  // Small enough for one note, always: were it not, the demo would simply open without it.
+  const { single } = specNotes(sampleSpecification(slice, today), null);
+  if (single === null) return [];
+  const attribution = noteAttribution({ id: 'sample', name: 'Priya Nair', email: 'priya@example.com' });
+  return [{ sliceKey: slice.key, marker: SPEC_MARKER, text: plainText(single), attribution }];
+}
+
+function makeBareTracker(
+  config: RangefinderConfig,
+  env: Env,
+): {
+  tracker: Tracker;
+  trackerWriter: TrackerWriter | null;
+  trackerMoves: TrackerMoves | null;
+  configuredAccount: PersonCredential | null;
+  releases: Releases | null;
+} {
   const tracker = config.tracker;
   const release = config.modules.release === true ? releaseSettings(config) : null;
   const moves = movesOf(config);
@@ -153,10 +191,16 @@ function makeTrackerAlone(
         releases: null,
       };
     case 'memory': {
-      const memory = new InMemoryTracker(
-        // The book's release, with its proof and its flag, only where the release module is on.
-        sampleData(new Date(), { groupedSlice: tracker.groupedSlice === true, release: release !== null }),
-      );
+      const today = new Date();
+      // The book's release, with its proof and its flag, only where the release module is on.
+      const seed = sampleData(today, {
+        groupedSlice: tracker.groupedSlice === true,
+        release: release !== null,
+      });
+      if (config.modules.specify === true) {
+        seed.notes = [...(seed.notes ?? []), ...sampleSpecificationNotes(seed, today)];
+      }
+      const memory = new InMemoryTracker(seed);
       return {
         tracker: memory,
         releases: release ? new InMemoryReleases(memory, { darkLabel: release.darkLabel }) : null,
@@ -218,6 +262,15 @@ function makeSourceControl(config: RangefinderConfig, env: Env): SourceControl |
         throw error;
       }
   }
+}
+
+function makeDocuments(config: RangefinderConfig, env: Env): Documents | null {
+  const documents = config.documents;
+  if (!documents) return null;
+  return new ConfluenceDocuments(documents, {
+    email: secret(env, documents.emailEnv, 'documents.emailEnv'),
+    token: secret(env, documents.tokenEnv, 'documents.tokenEnv'),
+  });
 }
 
 function makeAgent(config: RangefinderConfig, env: Env): AgentRuntime | null {

@@ -15,6 +15,8 @@ export const ModulesSchema = z.object({
   boardSummary: z.boolean(),
   /** Proof and release. Left out, it is off, and an answer that lists the modules is as it always was. */
   release: z.boolean().optional(),
+  /** The Specify module. Left out, it is off, and an answer that names the modules is as it always was. */
+  specify: z.boolean().optional(),
 });
 export type Modules = z.infer<typeof ModulesSchema>;
 

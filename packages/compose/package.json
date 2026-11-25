@@ -12,19 +12,21 @@
   "dependencies": {
     "@rangefinder-dev/adapter-agent-api": "workspace:*",
     "@rangefinder-dev/adapter-agent-command": "workspace:*",
+    "@rangefinder-dev/adapter-confluence": "workspace:*",
+    "@rangefinder-dev/adapter-flags-recorded": "workspace:*",
     "@rangefinder-dev/adapter-github": "workspace:*",
     "@rangefinder-dev/adapter-identity-proxy": "workspace:*",
     "@rangefinder-dev/adapter-jira": "workspace:*",
     "@rangefinder-dev/adapter-memory": "workspace:*",
+    "@rangefinder-dev/adapter-notifier-teams": "workspace:*",
     "@rangefinder-dev/adapter-notifier-webhook": "workspace:*",
     "@rangefinder-dev/board-summary": "workspace:*",
+    "@rangefinder-dev/checkouts": "workspace:*",
     "@rangefinder-dev/core": "workspace:*",
     "@rangefinder-dev/ports": "workspace:*",
-    "yaml": "^2.9.1",
-    "zod": "^4.6.7",
-    "@rangefinder-dev/adapter-notifier-teams": "workspace:*",
+    "@rangefinder-dev/specify": "workspace:*",
     "@rangefinder-dev/store": "workspace:*",
-    "@rangefinder-dev/checkouts": "workspace:*",
-    "@rangefinder-dev/adapter-flags-recorded": "workspace:*"
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   }
 }

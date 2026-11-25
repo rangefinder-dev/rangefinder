@@ -8,25 +8,31 @@
   "exclude": ["src/**/*.test.ts"],
   "references": [
     {
-      "path": "../core"
-    },
-    {
-      "path": "../ports"
-    },
-    {
-      "path": "../adapter-memory"
-    },
-    {
-      "path": "../adapter-jira"
+      "path": "../adapter-agent-api"
     },
     {
       "path": "../adapter-agent-command"
     },
     {
-      "path": "../adapter-agent-api"
+      "path": "../adapter-confluence"
+    },
+    {
+      "path": "../adapter-flags-recorded"
+    },
+    {
+      "path": "../adapter-github"
     },
     {
       "path": "../adapter-identity-proxy"
+    },
+    {
+      "path": "../adapter-jira"
+    },
+    {
+      "path": "../adapter-memory"
+    },
+    {
+      "path": "../adapter-notifier-teams"
     },
     {
       "path": "../adapter-notifier-webhook"
@@ -35,19 +41,19 @@
       "path": "../board-summary"
     },
     {
-      "path": "../adapter-github"
-    },
-    {
-      "path": "../adapter-notifier-teams"
-    },
-    {
-      "path": "../store"
-    },
-    {
       "path": "../checkouts"
     },
     {
-      "path": "../adapter-flags-recorded"
+      "path": "../core"
+    },
+    {
+      "path": "../ports"
+    },
+    {
+      "path": "../specify"
+    },
+    {
+      "path": "../store"
     }
   ]
 }
