@@ -1,4 +1,11 @@
-import { type Feature, isReleased, type Slice } from '@rangefinder-dev/core';
+import {
+  type Feature,
+  historySince,
+  isReleased,
+  MAX_HISTORY_WEEKS,
+  type Slice,
+  type StageHistory,
+} from '@rangefinder-dev/core';
 import {
   type DefectList,
   type DefectQuery,
@@ -10,6 +17,9 @@ import {
   releasedWindowDays,
   type SliceList,
   type SliceQuery,
+  type StageHistoryList,
+  type StageHistoryOptions,
+  type StageHistoryQuery,
   type TaskList,
   type Tracker,
   type TrackerNote,
@@ -104,6 +114,61 @@ export class InMemoryTracker implements Tracker {
     );
     defects.sort((x, y) => x.key.localeCompare(y.key, 'en', { numeric: true }));
     return { defects, problems: [] };
+  }
+
+  /**
+   * The seed's history, for the tickets that changed in the window or are still in flight. Where a
+   * ticket now stands somewhere its history does not end (it was moved since), that is added as
+   * its latest move; a ticket with no history at all is given where it stands now, marked as one
+   * whose beginning is not known.
+   */
+  async stageHistory(query: StageHistoryQuery, options: StageHistoryOptions): Promise<StageHistoryList> {
+    this.#maybeFail();
+    const now = this.#now();
+    const earliest = historySince(new Date(now), MAX_HISTORY_WEEKS).getTime();
+    const asked = options.since.getTime();
+    const since = Number.isFinite(asked) ? Math.max(asked, earliest) : earliest;
+    const told = new Map((this.#seed.history ?? []).map((item) => [item.key, structuredClone(item)]));
+    let unrecorded = 0;
+    const standing = [
+      ...this.#seed.slices.map((slice) => ({ ...slice, kind: 'slice' as const })),
+      ...(this.#seed.defects ?? []).map((defect) => ({ ...defect, kind: 'defect' as const })),
+    ];
+    for (const ticket of standing) {
+      const at = ticket.updatedAt ?? new Date(now).toISOString();
+      const item = told.get(ticket.key);
+      if (!item) {
+        unrecorded += 1;
+        told.set(ticket.key, {
+          key: ticket.key,
+          kind: ticket.kind,
+          owningTeam: ticket.owningTeam,
+          transitions: [{ stage: ticket.stage, at }],
+          partial: true,
+        });
+      } else if (item.transitions.at(-1)?.stage !== ticket.stage) {
+        const last = item.transitions.at(-1)?.at;
+        // Never before the move it follows: a history is in order of time.
+        item.transitions.push({ stage: ticket.stage, at: last !== undefined && last > at ? last : at });
+      }
+    }
+    const items: StageHistory[] = [...told.values()].filter((item) => {
+      if (query.owningTeam !== undefined && item.owningTeam !== query.owningTeam) return false;
+      const last = item.transitions.at(-1);
+      if (!last) return false;
+      return !isReleased(last.stage) || item.transitions.some((one) => Date.parse(one.at) >= since);
+    });
+    items.sort((x, y) => x.key.localeCompare(y.key, 'en', { numeric: true }));
+    return {
+      items,
+      since: new Date(since).toISOString(),
+      notes:
+        unrecorded > 0
+          ? [
+              `${unrecorded} ticket${unrecorded === 1 ? ' has' : 's have'} no recorded history: only where ${unrecorded === 1 ? 'it stands' : 'they stand'} now is known.`,
+            ]
+          : [],
+    };
   }
 
   async getNote(sliceKey: string, marker: string): Promise<TrackerNote | null> {
