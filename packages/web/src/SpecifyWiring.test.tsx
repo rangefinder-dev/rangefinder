@@ -24,11 +24,30 @@ const specifyPage = {
   notices: [],
 };
 
-function renderSlice(specify: boolean | 'absent') {
+const shownSpecification = {
+  version: 1,
+  sliceKey: 'CLAIM-1',
+  examples: [
+    { id: 'CLAIM-1-E1', title: '', given: 'g', when: 'w', then: 't', origin: { kind: 'description' } },
+  ],
+  outOfScope: [],
+  openQuestions: [],
+  decisions: [],
+  sessions: [],
+  activeSession: null,
+  scenariosDrafted: null,
+  counters: { example: 1, outOfScope: 0, question: 0, decision: 0 },
+};
+
+function renderSlice(specify: boolean | 'absent', answer: unknown = specifyPage) {
   const fetchMock = mockFetch();
   fetchMock.mockImplementation(async (input) => {
     const url = String(input);
-    if (url.endsWith('/specify')) return jsonResponse(200, specifyPage);
+    if (url.endsWith('/specify')) {
+      return typeof answer === 'number'
+        ? jsonResponse(answer, { error: 'tracker_unavailable' })
+        : jsonResponse(200, answer);
+    }
     if (url.endsWith('/gate-log')) return jsonResponse(200, { entries: [] });
     if (url.endsWith('/pull-requests')) return jsonResponse(200, { pullRequests: [], problems: [] });
     return jsonResponse(200, sliceDetail);
@@ -63,15 +82,35 @@ describe('the slice page', () => {
     }
   });
 
-  it('with the module on has one place for the examples: the Specification section', async () => {
+  it('with the module on and a specification shown, the examples are in one place: the Specification section', async () => {
+    renderSlice(true, {
+      ...specifyPage,
+      specification: shownSpecification,
+      revision: 'a'.repeat(64),
+      descriptionExamples: 0,
+    });
+    expect(await screen.findByRole('list', { name: 'Examples' })).toBeVisible();
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { level: 2, name: 'Examples' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('with no specification yet, the description\u2019s examples stay on the page', async () => {
     renderSlice(true);
+    expect(await screen.findByText(/No specification yet\./)).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: 'Examples' })).toBeVisible();
+    expect(screen.getByText('they submit one item with a receipt photo')).toBeVisible();
+  });
+
+  it('when the Specification section cannot be read, the examples never disappear', async () => {
+    renderSlice(true, 502);
     expect(await screen.findByRole('heading', { level: 2, name: 'Specification' })).toBeVisible();
-    expect(screen.queryByRole('heading', { level: 2, name: 'Examples' })).not.toBeInTheDocument();
-    expect(
-      await screen.findByText(
-        /No specification yet\. The slice's examples are the 1 in the ticket's description/,
-      ),
-    ).toBeVisible();
+    const section = (await screen.findByRole('heading', { level: 2, name: 'Specification' })).closest(
+      'section',
+    );
+    expect(await within(section as HTMLElement).findByRole('button', { name: 'Retry' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: 'Examples' })).toBeVisible();
+    expect(screen.getByText('they submit one item with a receipt photo')).toBeVisible();
   });
 });
 

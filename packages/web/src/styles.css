@@ -1042,3 +1042,29 @@ td.key {
     font-size: inherit;
   }
 }
+
+/* A yes-or-no the person answers themselves: plain, close to the line it is about. */
+.spec-choice {
+  margin: 6px 0;
+  padding: 0;
+  border: 0;
+}
+
+.spec-choice legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.spec-choice label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--control);
+  margin-right: 12px;
+  font-weight: 400;
+}
+
+/* Folded away by default: there to be looked at, not put forward. */
+.spec-quiet {
+  margin-top: 12px;
+}

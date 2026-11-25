@@ -1,5 +1,6 @@
 import {
   changesWords,
+  type DraftedRef,
   GATHER_BOUNDS,
   type ReadyCondition,
   type SpecExample,
@@ -10,6 +11,7 @@ import {
   SpecifyPageResponseSchema,
   type SpecOperation,
   type SpecOrigin,
+  type SpecSession,
   type SpecViews,
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -80,6 +82,7 @@ function explain(error: unknown): string {
     return 'That could not be taken as written: each part is one line of plain text, of at most 600 characters.';
   }
   if (error.code === 'too_large') return 'That is more than can be sent in one go. Give less.';
+  if (error.code === 'cross_site') return 'That was refused: it did not come from this app.';
   // Each of these comes with a sentence the server fixed or the rules made: none is a model's words.
   if (error instanceof SpecifyError && error.reason) return error.reason;
   return errorMessage(error);
@@ -105,6 +108,13 @@ function originWords(origin: SpecOrigin): string {
 
 function viewsWords(views: SpecViews): string {
   return `Business: ${views.business}. Technical: ${views.technical}. Testing: ${views.testing}.${views.design ? ` Design: ${views.design}.` : ''}`;
+}
+
+/** Who entered a session: the signed-in people who started and ended it. That much is known. */
+function recordedBy(session: Pick<SpecSession, 'startedBy' | 'endedBy'>): string {
+  return session.startedBy.trim().toLowerCase() === session.endedBy.trim().toLowerCase()
+    ? session.startedBy
+    : `${session.startedBy} and ${session.endedBy}`;
 }
 
 /** The specification as text a person can paste somewhere, for where it cannot be kept. */
@@ -145,6 +155,72 @@ function asText(spec: Specification): string {
   return `${lines.join('\n')}\n`;
 }
 
+/** One thing a model offered. Its id is the server's: accepting it names that id and nothing else about where it came from. */
+type Offer =
+  | { id: string; kind: 'example'; name: string; item: SpecifyGatherResponse['examples'][number] }
+  | {
+      id: string;
+      kind: 'decision';
+      name: string;
+      item: SpecifyGatherResponse['decisions'][number];
+      /** False when the words it quoted were not found in the source it named. */
+      found: boolean;
+    }
+  | { id: string; kind: 'gap'; name: string; item: SpecifyGatherResponse['undecided'][number] }
+  | { id: string; kind: 'challenge'; name: string; item: SpecifyGatherResponse['challenges'][number] };
+
+/** Which form is open. One at a time: a page with several half-filled forms loses people. */
+type Open =
+  | null
+  | { form: 'example'; edit?: SpecExample; offer?: Offer & { kind: 'example' } }
+  | { form: 'scope' }
+  | { form: 'question'; offer?: Offer & { kind: 'gap' | 'challenge' } }
+  | { form: 'decision'; offer?: Offer & { kind: 'decision' } }
+  | { form: 'answer'; id: string }
+  | { form: 'session' }
+  | { form: 'gather' };
+
+/** Names an open form, so that what is typed into it can be found again. */
+function formName(open: NonNullable<Open>): string {
+  if (open.form === 'example') return `example:${open.edit?.id ?? open.offer?.id ?? 'new'}`;
+  if (open.form === 'question' || open.form === 'decision') return `${open.form}:${open.offer?.id ?? 'new'}`;
+  if (open.form === 'answer') return `answer:${open.id}`;
+  return open.form;
+}
+
+/**
+ * What this page holds for a slice while the tab lives: the offers of the last gathering, the form
+ * that is open and what was typed into it, and a draft where nothing can be kept. In memory only,
+ * never in the browser's storage: a Refresh, which shows the page again, loses none of it, and
+ * closing the tab loses all of it.
+ */
+interface PageMemory {
+  gathered: { result: SpecifyGatherResponse; offers: Offer[] } | null;
+  open: Open;
+  typed: Record<string, Record<string, string>>;
+  /** What the person chose for each offered question: whether its answer would change the build. */
+  choices: Record<string, boolean>;
+  draft: SpecifyPageResponse | null;
+}
+const MAX_REMEMBERED = 20;
+const memory = new Map<string, PageMemory>();
+function remembered(sliceKey: string): PageMemory {
+  const held = memory.get(sliceKey);
+  if (held) return held;
+  const fresh: PageMemory = { gathered: null, open: null, typed: {}, choices: {}, draft: null };
+  memory.set(sliceKey, fresh);
+  while (memory.size > MAX_REMEMBERED) {
+    const oldest = memory.keys().next().value;
+    if (oldest === undefined) break;
+    memory.delete(oldest);
+  }
+  return fresh;
+}
+/** For tests: as if the tab had just been opened. */
+export function forgetSpecificationMemory(): void {
+  memory.clear();
+}
+
 interface Field {
   name: string;
   label: string;
@@ -153,6 +229,33 @@ interface Field {
   required?: boolean;
   initial?: string;
 }
+
+/** Yes or No, with neither chosen until the person chooses. */
+function YesNo({
+  legend,
+  name,
+  value,
+  onChoose,
+}: {
+  legend: string;
+  name: string;
+  value: boolean | null;
+  onChoose: (value: boolean) => void;
+}) {
+  return (
+    <fieldset className="spec-choice">
+      <legend>{legend}</legend>
+      <label>
+        <input type="radio" name={name} checked={value === true} onChange={() => onChoose(true)} /> Yes
+      </label>{' '}
+      <label>
+        <input type="radio" name={name} checked={value === false} onChange={() => onChoose(false)} /> No
+      </label>
+    </fieldset>
+  );
+}
+
+const CHANGES_BUILD = 'Would its answer change what gets built?';
 
 /**
  * A small form: labelled fields, one button that acts and one that cancels. Nothing is done as a
@@ -164,23 +267,35 @@ function SmallForm({
   onSubmit,
   onCancel,
   lead,
-  checkbox,
+  choice,
+  typed,
+  onType,
 }: {
   fields: Field[];
   submit: string;
   /** Resolves when the act is done; rejects with what to say. */
-  onSubmit: (values: Record<string, string>, checked: boolean) => Promise<void>;
+  onSubmit: (values: Record<string, string>, chosen: boolean) => Promise<void>;
   onCancel: () => void;
   lead?: ReactNode;
-  checkbox?: { label: string; initial: boolean };
+  /** A yes-or-no the person must answer themselves: nothing is chosen for them unless `initial` says they already did. */
+  choice?: { legend: string; initial: boolean | null };
+  /** What was typed into this form before the page was last shown again. */
+  typed?: Record<string, string> | undefined;
+  /** Told what the form holds as it is typed, so that it can be found again. Nothing is sent. */
+  onType?: (values: Record<string, string>) => void;
 }) {
   const id = useId();
   const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(fields.map((field) => [field.name, field.initial ?? ''])),
+    Object.fromEntries(fields.map((field) => [field.name, typed?.[field.name] ?? field.initial ?? ''])),
   );
-  const [checked, setChecked] = useState(checkbox?.initial ?? false);
+  const [chosen, setChosen] = useState<boolean | null>(choice?.initial ?? null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const type = (name: string, value: string) => {
+    const next = { ...values, [name]: value };
+    setValues(next);
+    onType?.(next);
+  };
   const send = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -189,12 +304,16 @@ function SmallForm({
       setFailure(`${missing.label} is needed.`);
       return;
     }
+    if (choice && chosen === null) {
+      setFailure('Say whether its answer would change what gets built: choose Yes or No.');
+      return;
+    }
     setBusy(true);
     setFailure(null);
     try {
       await onSubmit(
         Object.fromEntries(fields.map((field) => [field.name, oneLine(values[field.name] ?? '')])),
-        checked,
+        chosen === true,
       );
     } catch (error) {
       setFailure(explain(error));
@@ -212,7 +331,7 @@ function SmallForm({
               id={`${id}-${field.name}`}
               rows={2}
               value={values[field.name] ?? ''}
-              onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+              onChange={(event) => type(field.name, event.target.value)}
             />
           ) : (
             <input
@@ -220,24 +339,12 @@ function SmallForm({
               type="text"
               className="spec-input"
               value={values[field.name] ?? ''}
-              onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+              onChange={(event) => type(field.name, event.target.value)}
             />
           )}
         </div>
       ))}
-      {checkbox && (
-        <p>
-          <input
-            id={`${id}-check`}
-            type="checkbox"
-            checked={checked}
-            onChange={(event) => setChecked(event.target.checked)}
-          />{' '}
-          <label htmlFor={`${id}-check`} className="spec-inline-label">
-            {checkbox.label}
-          </label>
-        </p>
-      )}
+      {choice && <YesNo legend={choice.legend} name={`${id}-choice`} value={chosen} onChoose={setChosen} />}
       {failure && (
         <p role="alert" className="notice notice-error">
           {failure}
@@ -264,26 +371,6 @@ const exampleFields = (
   { name: 'then', label: 'Then', long: true, initial: initial?.then ?? '' },
 ];
 
-type Drafted = { draftedBy: string; source: string | null };
-
-/** One thing a model offered, with what accepting it would do. */
-type Offer =
-  | { id: string; kind: 'example'; name: string; item: SpecifyGatherResponse['examples'][number] }
-  | { id: string; kind: 'decision'; name: string; item: SpecifyGatherResponse['decisions'][number] }
-  | { id: string; kind: 'gap'; name: string; item: SpecifyGatherResponse['undecided'][number] }
-  | { id: string; kind: 'challenge'; name: string; item: SpecifyGatherResponse['challenges'][number] };
-
-/** Which form is open. One at a time: a page with several half-filled forms loses people. */
-type Open =
-  | null
-  | { form: 'example'; edit?: SpecExample; offer?: Offer & { kind: 'example' } }
-  | { form: 'scope' }
-  | { form: 'question'; offer?: Offer & { kind: 'gap' | 'challenge' } }
-  | { form: 'decision'; offer?: Offer & { kind: 'decision' } }
-  | { form: 'answer'; id: string }
-  | { form: 'session' }
-  | { form: 'gather' };
-
 /** A file's bytes as base64, read in the browser. Nothing is sent until the person presses Gather. */
 function readBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -305,14 +392,18 @@ function GatherForm({
   gather,
   onGather,
   onCancel,
+  typed,
+  onType,
 }: {
   gather: SpecifyPageResponse['gather'];
   onGather: (body: { pasted: unknown[]; files: unknown[]; links: string[] }) => Promise<void>;
   onCancel: () => void;
+  typed?: Record<string, string> | undefined;
+  onType: (values: Record<string, string>) => void;
 }) {
   const id = useId();
-  const [pasted, setPasted] = useState('');
-  const [links, setLinks] = useState('');
+  const [pasted, setPasted] = useState(typed?.pasted ?? '');
+  const [links, setLinks] = useState(typed?.links ?? '');
   const files = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -361,7 +452,15 @@ function GatherForm({
       </p>
       <div>
         <label htmlFor={`${id}-pasted`}>Pasted text</label>
-        <textarea id={`${id}-pasted`} rows={5} value={pasted} onChange={(e) => setPasted(e.target.value)} />
+        <textarea
+          id={`${id}-pasted`}
+          rows={5}
+          value={pasted}
+          onChange={(e) => {
+            setPasted(e.target.value);
+            onType({ pasted: e.target.value, links });
+          }}
+        />
       </div>
       <div>
         <label htmlFor={`${id}-files`}>Files: plain text, markdown, or a VTT or SRT transcript</label>
@@ -380,7 +479,15 @@ function GatherForm({
             {gather.documents.spaces.length === 1 ? 'space' : 'spaces'} {gather.documents.spaces.join(', ')}),
             one on each line
           </label>
-          <textarea id={`${id}-links`} rows={2} value={links} onChange={(e) => setLinks(e.target.value)} />
+          <textarea
+            id={`${id}-links`}
+            rows={2}
+            value={links}
+            onChange={(e) => {
+              setLinks(e.target.value);
+              onType({ pasted, links: e.target.value });
+            }}
+          />
         </div>
       ) : (
         <p className="muted">Links to pages are not set up here. Paste the text, or upload it.</p>
@@ -407,42 +514,47 @@ function GatherForm({
 function Cited({
   sources,
   item,
+  found,
 }: {
   sources: SpecifyGatherResponse['sources'];
-  item: { source: number; passage: string; verbatim: boolean };
+  item: { source: number; passage: string };
+  found: boolean;
 }) {
   const source = sources.find((one) => one.number === item.source);
   return (
     <p className="muted spec-cited">
       From source {item.source}
       {source ? ` (${source.label})` : ''}: "{item.passage}"
-      {!item.verbatim && '. These words were not found in that source: check it before you accept.'}
+      {!found && '. These words were not found in that source: check it before you accept.'}
     </p>
   );
 }
 
 function offersOf(result: SpecifyGatherResponse): Offer[] {
+  const decision = (found: boolean) => (item: SpecifyGatherResponse['decisions'][number]) => ({
+    id: item.id,
+    kind: 'decision' as const,
+    name: `decision: ${item.what}`,
+    item,
+    found,
+  });
   return [
-    ...result.examples.map((item, i) => ({
-      id: `e${i}`,
+    ...result.examples.map((item) => ({
+      id: item.id,
       kind: 'example' as const,
       name: `example: ${item.title || item.when}`,
       item,
     })),
-    ...result.decisions.map((item, i) => ({
-      id: `d${i}`,
-      kind: 'decision' as const,
-      name: `decision: ${item.what}`,
-      item,
-    })),
-    ...result.undecided.map((item, i) => ({
-      id: `g${i}`,
+    ...result.decisions.map(decision(true)),
+    ...result.decisionsNotFound.map(decision(false)),
+    ...result.undecided.map((item) => ({
+      id: item.id,
       kind: 'gap' as const,
       name: `question: ${item.question}`,
       item,
     })),
-    ...result.challenges.map((item, i) => ({
-      id: `c${i}`,
+    ...result.challenges.map((item) => ({
+      id: item.id,
       kind: 'challenge' as const,
       name: `question: ${item.question}`,
       item,
@@ -453,41 +565,85 @@ function offersOf(result: SpecifyGatherResponse): Offer[] {
 export function SliceSpecification({
   sliceKey,
   onRecorded,
+  onShown,
 }: {
   sliceKey: string;
   /** Something was recorded for the slice from here that its gate log will show. */
   onRecorded?: (() => void) | undefined;
+  /**
+   * Told whether a specification has been read and is being shown, so that the page around can
+   * leave out its own list of examples then, and only then.
+   */
+  onShown?: ((shown: boolean) => void) | undefined;
 }) {
   const on = useModules()?.specify === true;
   if (!on) return null;
-  return <SpecificationSection sliceKey={sliceKey} onRecorded={onRecorded} />;
+  return <SpecificationSection sliceKey={sliceKey} onRecorded={onRecorded} onShown={onShown} />;
 }
 
 function SpecificationSection({
   sliceKey,
   onRecorded,
+  onShown,
 }: {
   sliceKey: string;
   onRecorded?: (() => void) | undefined;
+  onShown?: ((shown: boolean) => void) | undefined;
 }) {
   const base = `/api/slices/${encodeURIComponent(sliceKey)}/specify`;
   const load = useCallback(() => request(base, SpecifyPageResponseSchema), [base]);
   const { state, retry } = useLoad(load);
+  /** What this page held for the slice when it was last shown: see PageMemory. */
+  const held = remembered(sliceKey);
   /** What the last act came back with: the kept specification, or the draft this page holds. */
-  const [fresh, setFresh] = useState<SpecifyPageResponse | null>(null);
+  const [fresh, setFresh] = useState<SpecifyPageResponse | null>(held.draft);
   /** True once an act has been applied to a draft held here, where nothing can be kept. */
-  const [drafting, setDrafting] = useState(false);
-  const [open, setOpen] = useState<Open>(null);
+  const [drafting, setDrafting] = useState(held.draft !== null);
+  const [open, setOpenState] = useState<Open>(held.open);
   const [failure, setFailure] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [gathered, setGathered] = useState<{ result: SpecifyGatherResponse; offers: Offer[] } | null>(null);
+  const [gathered, setGatheredState] = useState<PageMemory['gathered']>(held.gathered);
+  const [choices, setChoicesState] = useState<Record<string, boolean>>(held.choices);
+  /** Offered questions whose Accept was pressed before Yes or No was chosen. */
+  const [unchosen, setUnchosen] = useState<Record<string, true>>({});
+  /** True while an act is on its way: nothing else is sent until it has come back. */
+  const [busy, setBusy] = useState(false);
+  const acting = useRef(false);
   const [copied, setCopied] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const offersHeading = useRef<HTMLHeadingElement>(null);
   /** What had the focus when a form was opened: it takes it back when the form goes. */
   const opener = useRef<HTMLElement | null>(null);
   const data = fresh ?? (state.status === 'loaded' ? state.data : null);
+  const spec = data?.specification ?? null;
+
+  // Each of these is kept in step with what the page remembers for the slice.
+  const setOpen = (next: Open) => {
+    held.open = next;
+    setOpenState(next);
+  };
+  const setGathered = (next: PageMemory['gathered']) => {
+    held.gathered = next;
+    setGatheredState(next);
+  };
+  const choose = (offerId: string, value: boolean) => {
+    held.choices = { ...held.choices, [offerId]: value };
+    setChoicesState(held.choices);
+  };
+  const typedFor = (form: NonNullable<Open>) => ({
+    typed: held.typed[formName(form)],
+    onType: (values: Record<string, string>) => {
+      held.typed[formName(form)] = values;
+    },
+  });
+
+  // The page around is told when a specification is really on show, and when it no longer is.
+  const shown = spec !== null;
+  useEffect(() => {
+    onShown?.(shown);
+    return () => onShown?.(false);
+  }, [shown, onShown]);
 
   const openForm = (next: Open) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -497,6 +653,7 @@ function SpecificationSection({
   /** Set when a form has just been closed: the focus is then put back once the page has settled. */
   const [closed, setClosed] = useState(0);
   const closeForm = () => {
+    if (open) delete held.typed[formName(open)];
     setOpen(null);
     setClosed((count) => count + 1);
   };
@@ -507,6 +664,7 @@ function SpecificationSection({
     (back?.isConnected ? back : heading.current)?.focus();
   }, [closed]);
   const readAgain = () => {
+    held.draft = null;
     setFresh(null);
     setDrafting(false);
     setChanged(false);
@@ -525,12 +683,12 @@ function SpecificationSection({
         setFresh(after);
         onRecorded?.();
       } else {
-        setFresh(
-          await request(`${base}/try`, SpecifyPageResponseSchema, {
-            specification: data.specification,
-            operation,
-          }),
-        );
+        const after = await request(`${base}/try`, SpecifyPageResponseSchema, {
+          specification: data.specification,
+          operation,
+        });
+        held.draft = after;
+        setFresh(after);
         setDrafting(true);
       }
       setCopied(false);
@@ -539,69 +697,69 @@ function SpecificationSection({
       throw error;
     }
   };
-  /** An act from a button with no form of its own: what goes wrong is said at the top of the section. */
-  const press = async (operation: SpecOperation) => {
+  /**
+   * An act from a button with no form of its own. One at a time: while one is on its way, a second
+   * press does nothing. What goes wrong is said at the top of the section. True when it was done.
+   */
+  const press = async (operation: SpecOperation): Promise<boolean> => {
+    if (acting.current) return false;
+    acting.current = true;
+    setBusy(true);
     setFailure(null);
     try {
       await act(operation);
+      return true;
     } catch (error) {
       setFailure(explain(error));
+      return false;
+    } finally {
+      acting.current = false;
+      setBusy(false);
     }
+  };
+  const withoutOffer = (offer: Offer) => {
+    const now = held.gathered;
+    if (now) setGathered({ ...now, offers: now.offers.filter((one) => one.id !== offer.id) });
   };
   const dropOffer = (offer: Offer) => {
-    setGathered((now) => now && { ...now, offers: now.offers.filter((one) => one.id !== offer.id) });
+    withoutOffer(offer);
     requestAnimationFrame(() => offersHeading.current?.focus());
   };
-  const draftedOf = (offer: Offer): Drafted => {
-    const result = gathered?.result;
-    const source =
-      offer.kind === 'example' || offer.kind === 'decision'
-        ? (result?.sources.find((one) => one.number === offer.item.source)?.label ?? null)
-        : null;
-    return {
-      draftedBy: (result?.draftedBy ?? 'a model').slice(0, 80),
-      source: source?.slice(0, 200) ?? null,
-    };
-  };
-  /** What accepting an offer as it stands does: exactly one operation, for exactly that item. */
-  const operationOf = (offer: Offer): SpecOperation => {
-    const drafted = draftedOf(offer);
+  /** Which offer of which gathering: all that is said of where an accepted item came from. */
+  const draftedOf = (offer: Offer): { drafted?: DraftedRef } =>
+    gathered ? { drafted: { gather: gathered.result.gather, offer: offer.id } } : {};
+  /**
+   * What accepting an offer as it stands does: exactly one operation, for exactly that item, made
+   * only of what is shown on the page. Null when the person has yet to choose something.
+   */
+  const operationOf = (offer: Offer): SpecOperation | null => {
     if (offer.kind === 'example') {
       const { title, given, when, then } = offer.item;
-      return { type: 'add-example', title, given, when, then, drafted };
+      return { type: 'add-example', title, given, when, then, ...draftedOf(offer) };
     }
     if (offer.kind === 'decision') {
-      return { type: 'add-decision', what: offer.item.what, why: offer.item.why, drafted };
+      return { type: 'add-decision', what: offer.item.what, why: offer.item.why, ...draftedOf(offer) };
     }
-    if (offer.kind === 'gap') {
-      return {
-        type: 'add-question',
-        question: offer.item.question,
-        whoKnows: offer.item.whoWouldKnow,
-        changesBuild: offer.item.changesBuild,
-        drafted,
-      };
-    }
-    // A tester's question holds the slice back only if a person says its answer would change the build.
+    // Whether its answer would change what gets built is the person's to say, never the model's.
+    const changesBuild = choices[offer.id];
+    if (changesBuild === undefined) return null;
     return {
       type: 'add-question',
       question: offer.item.question,
-      whoKnows: '',
-      changesBuild: false,
-      drafted,
+      whoKnows: offer.kind === 'gap' ? offer.item.whoWouldKnow : '',
+      changesBuild,
+      ...draftedOf(offer),
     };
   };
   const accept = async (offer: Offer) => {
-    setFailure(null);
-    try {
-      await act(operationOf(offer));
-      dropOffer(offer);
-    } catch (error) {
-      setFailure(explain(error));
+    const operation = operationOf(offer);
+    if (operation === null) {
+      setUnchosen((now) => ({ ...now, [offer.id]: true }));
+      return;
     }
+    if (await press(operation)) dropOffer(offer);
   };
 
-  const spec = data?.specification ?? null;
   const openQuestions = spec?.openQuestions.filter((question) => question.state === 'open') ?? [];
   const met = data?.conditions.filter((condition) => condition.met).length ?? 0;
   const removal = (label: string, operation: SpecOperation) => (
@@ -644,31 +802,62 @@ function SpecificationSection({
     </>
   );
 
-  const offerButtons = (offer: Offer, edit: () => void) => (
-    <p className="spec-actions">
-      <button
-        type="button"
-        className="button"
-        aria-label={`Accept ${offer.name}`}
-        onClick={() => void accept(offer)}
-      >
-        Accept
-      </button>{' '}
-      <button type="button" className="button" aria-label={`Edit ${offer.name}`} onClick={edit}>
-        Edit
-      </button>{' '}
-      <button
-        type="button"
-        className="button"
-        aria-label={`Dismiss ${offer.name}`}
-        onClick={() => dropOffer(offer)}
-      >
-        Dismiss
-      </button>
-    </p>
+  const offerButtons = (offer: Offer, edit: () => void) => {
+    // Not the disabled attribute: the button keeps the focus, is announced as unavailable, and
+    // says what is wanted when pressed.
+    const waiting = busy || operationOf(offer) === null;
+    return (
+      <p className="spec-actions">
+        <button
+          type="button"
+          className={waiting ? 'button is-unavailable' : 'button'}
+          aria-label={`Accept ${offer.name}`}
+          aria-disabled={waiting}
+          onClick={() => void accept(offer)}
+        >
+          Accept
+        </button>{' '}
+        <button type="button" className="button" aria-label={`Edit ${offer.name}`} onClick={edit}>
+          Edit
+        </button>{' '}
+        <button
+          type="button"
+          className="button"
+          aria-label={`Dismiss ${offer.name}`}
+          onClick={() => dropOffer(offer)}
+        >
+          Dismiss
+        </button>
+      </p>
+    );
+  };
+  /** The person's own answer to whether an offered question's answer would change the build. */
+  const buildChoice = (offer: Offer) => (
+    <>
+      <YesNo
+        legend={CHANGES_BUILD}
+        name={`choice-${offer.id}`}
+        value={choices[offer.id] ?? null}
+        onChoose={(value) => choose(offer.id, value)}
+      />
+      {unchosen[offer.id] && choices[offer.id] === undefined && (
+        <p className="spec-note">Choose Yes or No first.</p>
+      )}
+    </>
   );
-  const offersOfKind = <K extends Offer['kind']>(kind: K) =>
-    (gathered?.offers ?? []).filter((offer): offer is Offer & { kind: K } => offer.kind === kind);
+  const offers = gathered?.offers ?? [];
+  const offered = <K extends Offer['kind']>(kind: K) =>
+    offers.filter((offer): offer is Offer & { kind: K } => offer.kind === kind);
+  const decisionRow = (offer: Offer & { kind: 'decision' }) => (
+    <li key={offer.id}>
+      {offer.item.what}
+      {offer.item.why && ` Why: ${offer.item.why}`}
+      {gathered && <Cited sources={gathered.result.sources} item={offer.item} found={offer.found} />}
+      {offerButtons(offer, () => openForm({ form: 'decision', offer }))}
+    </li>
+  );
+  const decisionsFound = offered('decision').filter((offer) => offer.found);
+  const decisionsNotFound = offered('decision').filter((offer) => !offer.found);
 
   return (
     <section>
@@ -715,7 +904,7 @@ function SpecificationSection({
           )}
           {drafting && spec && (
             <p className="notice">
-              This draft is held on this page only, and is lost when you leave it.{' '}
+              This draft is held on this page only, and is lost when you close it.{' '}
               <button
                 type="button"
                 className="button"
@@ -833,6 +1022,7 @@ function SpecificationSection({
                     <li key={session.endedAt}>
                       <time dateTime={session.endedAt}>{day(session.endedAt)}</time>{' '}
                       {viewsWords(session.views)}{' '}
+                      <span className="muted">Names as typed; recorded by {recordedBy(session)}.</span>{' '}
                       {changesWords(session.changes)
                         ? `Changed: ${changesWords(session.changes)}.`
                         : 'No changes to the draft.'}
@@ -843,7 +1033,8 @@ function SpecificationSection({
               )}
               {spec.activeSession && (
                 <p>
-                  A session is open. {viewsWords(spec.activeSession.views)}
+                  A session is open. {viewsWords(spec.activeSession.views)}{' '}
+                  <span className="muted">Names as typed; recorded by {spec.activeSession.startedBy}.</span>
                   {spec.activeSession.sameReason &&
                     ` One person holds more than one view: ${spec.activeSession.sameReason}`}{' '}
                   Ending it records what changed in the specification since it began.{' '}
@@ -923,7 +1114,8 @@ function SpecificationSection({
 
           {open?.form === 'example' && (
             <SmallForm
-              key={open.edit?.id ?? open.offer?.id ?? 'new'}
+              key={formName(open)}
+              {...typedFor(open)}
               fields={exampleFields(open.edit ?? open.offer?.item)}
               submit={
                 open.edit
@@ -937,11 +1129,8 @@ function SpecificationSection({
                 const words = { title, given, when, then };
                 if (open.edit) await act({ type: 'edit-example', id: open.edit.id, ...words });
                 else if (open.offer) {
-                  const offer = open.offer;
-                  await act({ type: 'add-example', ...words, drafted: draftedOf(offer) });
-                  setGathered(
-                    (now) => now && { ...now, offers: now.offers.filter((one) => one.id !== offer.id) },
-                  );
+                  await act({ type: 'add-example', ...words, ...draftedOf(open.offer) });
+                  withoutOffer(open.offer);
                 } else await act({ type: 'add-example', ...words });
                 closeForm();
               }}
@@ -949,6 +1138,7 @@ function SpecificationSection({
           )}
           {open?.form === 'scope' && (
             <SmallForm
+              {...typedFor(open)}
               fields={[
                 { name: 'text', label: 'What this slice will not do', long: true, required: true },
                 { name: 'laterSlice', label: 'The later slice it belongs to (optional)' },
@@ -963,7 +1153,8 @@ function SpecificationSection({
           )}
           {open?.form === 'question' && (
             <SmallForm
-              key={open.offer?.id ?? 'new'}
+              key={formName(open)}
+              {...typedFor(open)}
               fields={[
                 {
                   name: 'question',
@@ -978,9 +1169,10 @@ function SpecificationSection({
                   initial: open.offer?.kind === 'gap' ? open.offer.item.whoWouldKnow : '',
                 },
               ]}
-              checkbox={{
-                label: 'Its answer would change what gets built',
-                initial: open.offer?.kind === 'gap' ? open.offer.item.changesBuild : !open.offer,
+              // The person's own choice, carried over only if they had already made it on the offer.
+              choice={{
+                legend: CHANGES_BUILD,
+                initial: open.offer ? (choices[open.offer.id] ?? null) : null,
               }}
               submit={open.offer ? 'Accept this question as changed' : 'Add this question'}
               onCancel={closeForm}
@@ -991,20 +1183,17 @@ function SpecificationSection({
                   question,
                   whoKnows,
                   changesBuild,
-                  ...(offer ? { drafted: draftedOf(offer) } : {}),
+                  ...(offer ? draftedOf(offer) : {}),
                 });
-                if (offer) {
-                  setGathered(
-                    (now) => now && { ...now, offers: now.offers.filter((one) => one.id !== offer.id) },
-                  );
-                }
+                if (offer) withoutOffer(offer);
                 closeForm();
               }}
             />
           )}
           {(open?.form === 'decision' || open?.form === 'answer') && (
             <SmallForm
-              key={open.form === 'answer' ? open.id : (open.offer?.id ?? 'new')}
+              key={formName(open)}
+              {...typedFor(open)}
               lead={
                 open.form === 'answer' ? (
                   <p className="muted">
@@ -1038,17 +1227,8 @@ function SpecificationSection({
                 if (open.form === 'answer') await act({ type: 'answer-question', id: open.id, what, why });
                 else {
                   const offer = open.offer;
-                  await act({
-                    type: 'add-decision',
-                    what,
-                    why,
-                    ...(offer ? { drafted: draftedOf(offer) } : {}),
-                  });
-                  if (offer) {
-                    setGathered(
-                      (now) => now && { ...now, offers: now.offers.filter((one) => one.id !== offer.id) },
-                    );
-                  }
+                  await act({ type: 'add-decision', what, why, ...(offer ? draftedOf(offer) : {}) });
+                  if (offer) withoutOffer(offer);
                 }
                 closeForm();
               }}
@@ -1056,10 +1236,12 @@ function SpecificationSection({
           )}
           {open?.form === 'session' && (
             <SmallForm
+              {...typedFor(open)}
               lead={
                 <p className="muted">
-                  Name who holds each view. The session stays open while you work on the specification; ending
-                  it records what changed.
+                  Name who holds each view. The names are shown as you type them, and the session is recorded
+                  as entered by you. It stays open while you work on the specification; ending it records what
+                  changed.
                 </p>
               }
               fields={[
@@ -1093,6 +1275,7 @@ function SpecificationSection({
           {open?.form === 'gather' && (
             <GatherForm
               gather={data.gather}
+              {...typedFor(open)}
               onCancel={closeForm}
               onGather={async (body) => {
                 const result = await request(`${base}/gather`, SpecifyGatherResponseSchema, {
@@ -1100,6 +1283,9 @@ function SpecificationSection({
                   // Where nothing can be kept, the model is asked about the draft this page holds.
                   ...(drafting ? { specification: data.specification } : {}),
                 });
+                delete held.typed.gather;
+                held.choices = {};
+                setChoicesState({});
                 setGathered({ result, offers: offersOf(result) });
                 setOpen(null);
                 requestAnimationFrame(() => offersHeading.current?.focus());
@@ -1115,7 +1301,7 @@ function SpecificationSection({
               <p className="muted">
                 Nothing here is in the specification. Each item is added only when you accept it, in your
                 name: read it as you would a colleague's draft.
-                {gathered.offers.length === 0 && ' Nothing is left to decide on.'}
+                {offers.length === 0 && ' Nothing is left to decide on.'}
               </p>
               {gathered.result.notices.length > 0 && (
                 <ul className="muted">
@@ -1124,9 +1310,9 @@ function SpecificationSection({
                   ))}
                 </ul>
               )}
-              {offersOfKind('example').length > 0 && (
+              {offered('example').length > 0 && (
                 <ul className="examples" aria-label="Offered examples">
-                  {offersOfKind('example').map((offer) => (
+                  {offered('example').map((offer) => (
                     <li key={offer.id}>
                       <p className="spec-item-head">{offer.item.title}</p>
                       <dl className="example">
@@ -1137,54 +1323,67 @@ function SpecificationSection({
                         <dt>Then</dt>
                         <dd>{offer.item.then}</dd>
                       </dl>
-                      <Cited sources={gathered.result.sources} item={offer.item} />
+                      <Cited
+                        sources={gathered.result.sources}
+                        item={offer.item}
+                        found={offer.item.verbatim}
+                      />
                       {offerButtons(offer, () => openForm({ form: 'example', offer }))}
                     </li>
                   ))}
                 </ul>
               )}
-              {offersOfKind('decision').length > 0 && (
+              {decisionsFound.length > 0 && (
                 <>
                   <h4>Already decided, the sources say</h4>
                   <ul aria-label="Offered decisions" className="spec-list">
-                    {offersOfKind('decision').map((offer) => (
-                      <li key={offer.id}>
-                        {offer.item.what}
-                        {offer.item.why && ` Why: ${offer.item.why}`}
-                        <Cited sources={gathered.result.sources} item={offer.item} />
-                        {offerButtons(offer, () => openForm({ form: 'decision', offer }))}
-                      </li>
-                    ))}
+                    {decisionsFound.map(decisionRow)}
                   </ul>
                 </>
               )}
-              {offersOfKind('gap').length > 0 && (
+              {offered('gap').length > 0 && (
                 <>
                   <h4>Not decided, and who would know</h4>
                   <ul aria-label="Not decided, and who would know" className="spec-list">
-                    {offersOfKind('gap').map((offer) => (
+                    {offered('gap').map((offer) => (
                       <li key={offer.id}>
                         {offer.item.question}{' '}
                         <span className="muted">Who would know: {offer.item.whoWouldKnow || 'not said'}</span>
+                        {buildChoice(offer)}
                         {offerButtons(offer, () => openForm({ form: 'question', offer }))}
                       </li>
                     ))}
                   </ul>
                 </>
               )}
-              {offersOfKind('challenge').length > 0 && (
+              {offered('challenge').length > 0 && (
                 <>
                   <h4>What a sceptical tester would ask</h4>
                   <ul aria-label="What a sceptical tester would ask" className="spec-list">
-                    {offersOfKind('challenge').map((offer) => (
+                    {offered('challenge').map((offer) => (
                       <li key={offer.id}>
                         {offer.item.question}
-                        {offer.item.about && <span className="muted"> (about {offer.item.about})</span>}
+                        {offer.item.about && <span className="muted"> (about {offer.item.about})</span>}{' '}
+                        <span className="muted">Who would know: not said</span>
+                        {buildChoice(offer)}
                         {offerButtons(offer, () => openForm({ form: 'question', offer }))}
                       </li>
                     ))}
                   </ul>
                 </>
+              )}
+              {decisionsNotFound.length > 0 && (
+                <details className="spec-quiet">
+                  <summary>Not found in your sources ({decisionsNotFound.length})</summary>
+                  <p className="muted">
+                    The agent offered these as already decided, but the words it quoted were not found in the
+                    source it named. It may be its own answer dressed as a decision. Check the source yourself
+                    before you accept one.
+                  </p>
+                  <ul aria-label="Decisions not found in your sources" className="spec-list">
+                    {decisionsNotFound.map(decisionRow)}
+                  </ul>
+                </details>
               )}
             </div>
           )}

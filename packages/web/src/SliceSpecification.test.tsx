@@ -1,11 +1,13 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ModulesContext } from './modules';
-import { SliceSpecification } from './SliceSpecification';
+import { forgetSpecificationMemory, SliceSpecification } from './SliceSpecification';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
 const BASE = '/api/slices/CLAIM-1/specify';
+const GATHER = 'a'.repeat(32);
+beforeEach(() => forgetSpecificationMemory());
 const REV = 'a'.repeat(64);
 const at = '2026-11-23T09:00:00.000Z';
 const spec = (over: Record<string, unknown> = {}) => ({
@@ -172,6 +174,8 @@ describe('reading', () => {
         examplesChanged: 0,
         examplesRemoved: 0,
         outOfScopeAdded: 0,
+        outOfScopeRemoved: 0,
+        questionsRaised: 0,
         questionsAnswered: 0,
         decisions: 0,
       },
@@ -204,6 +208,8 @@ describe('reading', () => {
     );
     const sessions = screen.getByRole('list', { name: 'Sessions' });
     expect(sessions).toHaveTextContent('Business: Ana. Technical: Ana. Testing: Cy.');
+    // The names of the views are what someone typed; who entered the session is what is known.
+    expect(sessions).toHaveTextContent('Names as typed; recorded by Ana.');
     expect(sessions).toHaveTextContent('No changes to the draft');
     // One person holding two views is shown, with the reason given.
     expect(sessions).toHaveTextContent('One person held more than one view: Ben was on leave');
@@ -352,7 +358,7 @@ describe('one act at a time', () => {
       startedBy: 'Ana',
       views: { business: 'Ana', technical: 'Ben', testing: 'Cy', design: 'Dee' },
       sameReason: null,
-      baseline: { examples: [], outOfScope: [], answered: [], decisions: [] },
+      baseline: { examples: [], outOfScope: [], questions: [], answered: [], decisions: [] },
     };
     const { posts } = start(() =>
       jsonResponse(200, pageOf({ specification: spec({ activeSession: active }) })),
@@ -433,6 +439,7 @@ describe('where nothing can be kept', () => {
 
 describe('gather from sources', () => {
   const offers = {
+    gather: GATHER,
     draftedBy: 'some-model',
     sources: [
       { number: 1, kind: 'pasted', label: 'Pasted text 1', chars: 40 },
@@ -440,6 +447,7 @@ describe('gather from sources', () => {
     ],
     examples: [
       {
+        id: 'e0',
         title: 'Over the cap',
         given: 'a claim of 600',
         when: 'it is submitted',
@@ -449,6 +457,7 @@ describe('gather from sources', () => {
         verbatim: true,
       },
       {
+        id: 'e1',
         title: 'Invented',
         given: 'a',
         when: 'b',
@@ -459,10 +468,19 @@ describe('gather from sources', () => {
       },
     ],
     decisions: [
-      { what: 'Claims over 500 go to a person', why: '', source: 1, passage: 'over 500', verbatim: true },
+      { id: 'd0', what: 'Claims over 500 go to a person', why: '', source: 1, passage: 'over 500' },
     ],
-    undecided: [{ question: 'What counts as small?', whoWouldKnow: 'Head of claims', changesBuild: true }],
-    challenges: [{ question: 'What if the receipt is submitted twice?', about: 'CLAIM-1-E1' }],
+    decisionsNotFound: [
+      {
+        id: 'd1',
+        what: 'A small claim is one under 100',
+        why: 'Obvious',
+        source: 2,
+        passage: 'small is under 100',
+      },
+    ],
+    undecided: [{ id: 'g0', question: 'What counts as small?', whoWouldKnow: 'Head of claims' }],
+    challenges: [{ id: 'c0', question: 'What if the receipt is submitted twice?', about: 'CLAIM-1-E1' }],
     notices: ['2 items the agent returned were left out: not in the form asked for, or more than are taken.'],
     leftToday: 4,
   };
@@ -561,7 +579,10 @@ describe('gather from sources', () => {
     for (const button of screen.getAllByRole('button')) {
       expect(button.textContent ?? '').not.toMatch(/\ball\b|everything/i);
     }
-    expect(screen.getAllByRole('button', { name: /^Accept / })).toHaveLength(5);
+    // Five in view; the one whose passage was not found is folded away with its own.
+    expect(
+      screen.getAllByRole('button', { name: /^Accept / }).filter((button) => !button.closest('details')),
+    ).toHaveLength(5);
   });
 
   it('accepting one offer sends that one item, as drafted, and takes it off the list', async () => {
@@ -579,7 +600,7 @@ describe('gather from sources', () => {
           given: 'a claim of 600',
           when: 'it is submitted',
           then: 'it goes to a person <img src=x onerror=alert(1)>',
-          drafted: { draftedBy: 'some-model', source: 'Pasted text 1' },
+          drafted: { gather: GATHER, offer: 'e0' },
         },
       },
     });
@@ -591,37 +612,133 @@ describe('gather from sources', () => {
     expect(posts()).toHaveLength(2);
   });
 
-  it('accepting a gap adds an open question with no answer; a challenge is a question that would change the build only if the person says so', async () => {
+  it('a gap cannot be accepted until the person says whether its answer would change the build; nothing is chosen for them', async () => {
     const { posts } = start(handler());
     await gather();
-    await userEvent.click(screen.getByRole('button', { name: 'Accept question: What counts as small?' }));
+    const gaps = screen.getByRole('list', { name: 'Not decided, and who would know' });
+    const yes = within(gaps).getByRole('radio', { name: 'Yes' });
+    const no = within(gaps).getByRole('radio', { name: 'No' });
+    expect(yes).not.toBeChecked();
+    expect(no).not.toBeChecked();
+    expect(within(gaps).getByRole('group')).toHaveAccessibleName(/Would its answer change what gets built\?/);
+    const accept = screen.getByRole('button', { name: 'Accept question: What counts as small?' });
+    expect(accept).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(accept);
+    expect(posts()).toHaveLength(1);
+    expect(within(gaps).getByText('Choose Yes or No first.')).toBeVisible();
+    await userEvent.click(no);
+    expect(accept).toHaveAttribute('aria-disabled', 'false');
+    await userEvent.click(accept);
     await waitFor(() => expect(posts()).toHaveLength(2));
     expect(posts()[1]?.body.operation).toEqual({
       type: 'add-question',
       question: 'What counts as small?',
       whoKnows: 'Head of claims',
-      changesBuild: true,
-      drafted: { draftedBy: 'some-model', source: null },
+      changesBuild: false,
+      drafted: { gather: GATHER, offer: 'g0' },
     });
+  });
+
+  it('a tester\u2019s question is accepted the same way, and a decision as it is shown', async () => {
+    const { posts } = start(handler());
+    await gather();
+    const asked = screen.getByRole('list', { name: 'What a sceptical tester would ask' });
+    expect(asked).toHaveTextContent('Who would know: not said');
+    await userEvent.click(within(asked).getByRole('radio', { name: 'Yes' }));
     await userEvent.click(
       screen.getByRole('button', { name: 'Accept question: What if the receipt is submitted twice?' }),
     );
-    await waitFor(() => expect(posts()).toHaveLength(3));
-    expect(posts()[2]?.body.operation).toMatchObject({
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]?.body.operation).toEqual({
       type: 'add-question',
+      question: 'What if the receipt is submitted twice?',
       whoKnows: '',
-      changesBuild: false,
+      changesBuild: true,
+      drafted: { gather: GATHER, offer: 'c0' },
     });
     await userEvent.click(
       screen.getByRole('button', { name: 'Accept decision: Claims over 500 go to a person' }),
     );
-    await waitFor(() => expect(posts()).toHaveLength(4));
-    expect(posts()[3]?.body.operation).toEqual({
+    await waitFor(() => expect(posts()).toHaveLength(3));
+    expect(posts()[2]?.body.operation).toEqual({
       type: 'add-decision',
       what: 'Claims over 500 go to a person',
       why: '',
-      drafted: { draftedBy: 'some-model', source: 'Pasted text 1' },
+      drafted: { gather: GATHER, offer: 'd0' },
     });
+  });
+
+  it('a decision whose passage was not found is folded away under its own heading, which says why', async () => {
+    start(handler());
+    await gather();
+    expect(screen.getByRole('list', { name: 'Offered decisions' })).not.toHaveTextContent('A small claim');
+    const folded = screen.getByText('Not found in your sources (1)').closest('details') as HTMLDetailsElement;
+    expect(folded.open).toBe(false);
+    expect(folded).toHaveTextContent(
+      'The agent offered these as already decided, but the words it quoted were not found in the source it named. It may be its own answer dressed as a decision.',
+    );
+    expect(folded).toHaveTextContent('A small claim is one under 100 Why: Obvious');
+  });
+
+  it('accept does one thing however often it is pressed while it is being done', async () => {
+    let release: ((value: Response) => void) | undefined;
+    const held = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const fetchMock = mockFetch();
+    const posted: string[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/gather')) return jsonResponse(200, offers);
+      if (init?.method === 'POST') {
+        posted.push(url);
+        return held;
+      }
+      return jsonResponse(200, withGather());
+    });
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: false, specify: true }}>
+        <SliceSpecification sliceKey="CLAIM-1" />
+      </ModulesContext.Provider>,
+    );
+    await gather();
+    const accept = screen.getByRole('button', { name: 'Accept example: Over the cap' });
+    await userEvent.click(accept);
+    await userEvent.click(accept);
+    await userEvent.click(screen.getByRole('button', { name: 'Accept example: Invented' }));
+    expect(posted).toHaveLength(1);
+    expect(accept).toHaveAttribute('aria-disabled', 'true');
+    release?.(jsonResponse(200, withGather()));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Accept example: Over the cap' })).not.toBeInTheDocument(),
+    );
+    expect(posted).toHaveLength(1);
+  });
+
+  it('offers and typed text are still there after the page is shown again, and after a request fails', async () => {
+    const first = start((url, init) => {
+      if (url.endsWith('/gather')) return jsonResponse(200, offers);
+      if (init?.method === 'POST') return jsonResponse(502, { error: 'tracker_unavailable' });
+      return jsonResponse(200, withGather());
+    });
+    await gather();
+    // A failed accept leaves the offer where it was.
+    await userEvent.click(screen.getByRole('button', { name: 'Accept example: Over the cap' }));
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Accept example: Over the cap' })).toBeVisible();
+    // Something half typed in a form.
+    await userEvent.click(screen.getByRole('button', { name: 'Add an out-of-scope line' }));
+    await userEvent.type(screen.getByLabelText('What this slice will not do'), 'Half typed');
+    expect(first.posts()).toHaveLength(2);
+    // The page is taken down and shown again, as Refresh in the header does: nothing was stored
+    // anywhere but this tab's memory, and it is all still there.
+    cleanup();
+    start((url) => (url.endsWith('/gather') ? jsonResponse(200, offers) : jsonResponse(200, withGather())));
+    await section();
+    expect(await screen.findByRole('heading', { name: 'Offered by some-model' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Accept example: Over the cap' })).toBeVisible();
+    expect(screen.getByLabelText('What this slice will not do')).toHaveValue('Half typed');
+    expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
   });
 
   it('dismissing an offer sends nothing; editing one opens it in the form to change before it is accepted', async () => {
@@ -640,7 +757,7 @@ describe('gather from sources', () => {
     expect(posts()[1]?.body.operation).toMatchObject({
       type: 'add-example',
       then: 'it is queued for a person',
-      drafted: { draftedBy: 'some-model', source: 'Pasted text 1' },
+      drafted: { gather: GATHER, offer: 'e0' },
     });
   });
 
