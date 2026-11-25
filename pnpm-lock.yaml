@@ -173,6 +173,9 @@ importers:
       '@rangefinder-dev/server':
         specifier: workspace:*
         version: link:../server
+      '@rangefinder-dev/specify':
+        specifier: workspace:*
+        version: link:../specify
       '@rangefinder-dev/store':
         specifier: workspace:*
         version: link:../store

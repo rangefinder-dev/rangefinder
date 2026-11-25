@@ -6,6 +6,7 @@ import {
   assertSafeToServe,
   CLAUDE_CODE_FLAGS_READ_FROM,
   ConfigError,
+  DEFAULT_SPECIFY_LIMITS,
   type RangefinderConfig,
   resolveCommand,
   UnconfiguredAgent,
@@ -23,6 +24,7 @@ import {
   type AgentFailure,
   type AgentRuntime,
   agentFailureOf,
+  type Documents,
   type Notifier,
   PortUnavailableError,
   type RankSource,
@@ -116,6 +118,8 @@ export interface CheckParts {
   sourceControl(): SourceControl | null;
   agent(): AgentRuntime | null;
   notifier(): Notifier | null;
+  /** The documents adapter, built on its own. Left out, it is taken that none is configured. */
+  documents?(): Documents | null;
   /**
    * What the store holds, read without changing it. `config` above is the config in use (the
    * file's with what was changed in the app); this is told the file's own. Left out, the store
@@ -223,7 +227,73 @@ function otherFailure(error: unknown, what: string, seconds: number): CheckProbl
   };
 }
 
-function checkConfig({ config, configPath }: CheckParts): CheckSection {
+/**
+ * How the Specify module stands: whether it is on, where pages may be read from and with whose
+ * account, and how gatherings are limited. Nothing is contacted. Says nothing at all for a config
+ * that says nothing of the module.
+ */
+function specifyLines(parts: CheckParts): { lines: string[]; problems: CheckProblem[] } {
+  const { config } = parts;
+  const lines: string[] = [];
+  const problems: CheckProblem[] = [];
+  const on = config.modules.specify === true;
+  if (!on) {
+    if (config.documents)
+      lines.push('Note: documents is set but modules.specify is off, so no page is read.');
+    if (config.specify) {
+      lines.push('Note: specify.limits is set but modules.specify is off, so nothing is gathered.');
+    }
+    return { lines, problems };
+  }
+  lines.push(
+    "Specify: on. A specification is kept as two notes on the slice's ticket, and a slice is read with its examples where it has one.",
+  );
+  if (config.tracker.kind === 'none') {
+    lines.push('Specify: there is no tracker, so there are no slices to specify.');
+  } else if (config.tracker.kind === 'jira' && !config.tracker.writes.enabled) {
+    lines.push(
+      'Specify: tracker.writes.enabled is off, so a specification can be drafted and checked on the page but not kept.',
+    );
+  }
+  if (config.agent.kind === 'none') {
+    lines.push(
+      'Specify: no agent is configured, so "Gather from sources" is not offered. Everything else works.',
+    );
+  }
+  const documents = config.documents;
+  if (!documents) {
+    lines.push(
+      'Specify: no documents are configured, so links to pages are not read. Pasted text and uploads are.',
+    );
+  } else {
+    try {
+      parts.documents?.();
+      lines.push(
+        `Specify: pages are read from Confluence at ${documents.baseUrl}, ${documents.allowedSpaces.length === 1 ? 'space' : 'spaces'} ${documents.allowedSpaces.join(', ')}, with the one account named by documents.emailEnv and documents.tokenEnv. Anyone who can use Specify can have text pulled from those spaces: list only spaces every user may read. Not contacted by this check.`,
+      );
+    } catch (error) {
+      const problem = otherFailure(error, 'Documents', 0);
+      if (problem) problems.push(problem);
+    }
+  }
+  if (config.agent.kind !== 'none') {
+    const limits = config.specify?.limits ?? DEFAULT_SPECIFY_LIMITS;
+    lines.push(
+      config.store
+        ? `Specify: gathering is limited to ${limits.perPersonPerDay} a day for one person and ${limits.perDay} a day for everyone (specify.limits), counted in the store.`
+        : 'Specify: there is no store, so gatherings are not counted: one person may have one running at a time, and that is the only limit.',
+    );
+  }
+  if (config.specify && !config.store) {
+    lines.push(
+      'Note: specify.limits is set but there is no store, so gatherings are not counted and the limits have no effect. Set "store" (docs/settings.md).',
+    );
+  }
+  return { lines, problems };
+}
+
+function checkConfig(parts: CheckParts): CheckSection {
+  const { config, configPath } = parts;
   const lines = [`Loaded ${configPath}.`];
   const modules = Object.entries(config.modules);
   const on = modules.filter(([, enabled]) => enabled).map(([name]) => name);
@@ -248,8 +318,10 @@ function checkConfig({ config, configPath }: CheckParts): CheckSection {
       'Note: modules.plan is on but tracker.writes.enabled is off, so plans can be read but not submitted or approved.',
     );
   }
+  const specify = specifyLines(parts);
+  lines.push(...specify.lines);
   if (config.demo) lines.push('Note: demo is on. That is for the sample data only, never for real use.');
-  return section('config', lines, []);
+  return section('config', lines, specify.problems);
 }
 
 /** What a tracker outage looks like, as far as its cause says and no further. */
