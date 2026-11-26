@@ -9,6 +9,7 @@ import {
   fakeJira,
   type JiraIssue,
   STAGE_TO_STATUS,
+  statusId,
   TEAM_FIELD,
 } from './test-support/fake-jira.js';
 
@@ -175,7 +176,7 @@ describe('stage history from the Jira changelog', () => {
     ]);
   });
 
-  test('a status that is not mapped is reported by name and never guessed: the ticket is left out', async () => {
+  test("a status in a ticket's past that is not mapped is never guessed: the ticket is kept from the first stage that is known", async () => {
     const { read } = over([issue('CLAIM-1', 'In Dev'), issue('CLAIM-2', 'In Dev')], {
       'CLAIM-1': [
         moved(ago(9), 'Backlog', 'Waiting on <b>Vendor</b>'),
@@ -184,31 +185,158 @@ describe('stage history from the Jira changelog', () => {
       'CLAIM-2': [moved(ago(5), 'Backlog', 'In Dev')],
     });
     const { items, notes } = await read();
-    expect(items.map((item) => item.key)).toEqual(['CLAIM-2']);
+    expect(items.map((item) => [item.key, item.partial, item.transitions.map((one) => one.stage)])).toEqual([
+      // What it did before the status nobody mapped is not known, so its record starts after it.
+      ['CLAIM-1', true, ['in-build']],
+      ['CLAIM-2', undefined, ['backlog', 'in-build']],
+    ]);
+    expect(items[0]?.transitions[0]?.at).toBe(new Date(ago(5)).toISOString());
     expect(notes).toEqual([
-      '1 ticket passed through "Waiting on <b>Vendor</b>", a status that is not mapped to a stage in tracker.statusMap, and is left out of the history.',
+      '1 ticket has in its past "Waiting on <b>Vendor</b>", a status that is not mapped to a stage in tracker.statusMap: it is counted only from the first stage that is known after it, so its earlier time is missing from cycle time, throughput and work in progress.',
     ]);
   });
 
-  test('a blocked status counts as the stage the config names for it', async () => {
+  test('a ticket that stands in a status with no stage is left out, and named', async () => {
+    const { read } = over([issue('CLAIM-1', 'Mystery')]);
+    const { items, notes } = await read();
+    expect(items).toEqual([]);
+    expect(notes).toEqual([
+      '1 ticket stands in "Mystery", a status that is not mapped to a stage in tracker.statusMap, and is left out of the history.',
+    ]);
+  });
+
+  test('a blocked status is not a stage: the ticket keeps the stage it had, in one continuous stay, and the blocked time is recorded', async () => {
     const { read } = over(
-      [issue('CLAIM-1', 'In Dev')],
-      { 'CLAIM-1': [moved(ago(9), 'Backlog', 'Blocked'), moved(ago(5), 'Blocked', 'In Dev')] },
+      [
+        issue('CLAIM-1', 'Blocked'),
+        issue('CLAIM-2', 'In Dev'),
+        issue('CLAIM-3', 'Blocked', { created: jiraTime(ago(4)) }),
+      ],
+      {
+        'CLAIM-1': [
+          moved(ago(20), 'Backlog', 'In Dev'),
+          moved(ago(9), 'In Dev', 'Blocked'),
+          moved(ago(6), 'Blocked', 'In Dev'),
+          moved(ago(2), 'In Dev', 'Blocked'),
+        ],
+        'CLAIM-2': [moved(ago(5), 'Backlog', 'In Dev')],
+      },
       { blockedStatuses: ['Blocked'], blockedStage: 'ready' },
     );
     const { items } = await read();
-    expect(items[0]?.transitions.map((one) => one.stage)).toEqual(['backlog', 'ready', 'in-build']);
+    const at = (days: number) => new Date(ago(days)).toISOString();
+    expect(items[0]).toEqual({
+      key: 'CLAIM-1',
+      kind: 'slice',
+      owningTeam: 'claims',
+      // No move backwards and no second entry into build: it never left.
+      transitions: [
+        { stage: 'backlog', at: at(30) },
+        { stage: 'in-build', at: at(20) },
+      ],
+      blocked: [
+        { from: at(9), to: at(6) },
+        { from: at(2), to: null },
+      ],
+    });
+    // Never blocked, and the tracker can say so.
+    expect(items[1]?.blocked).toEqual([]);
+    // Created blocked: there is no stage before it, so it stands where the config says a blocked ticket stands.
+    expect(items[2]?.transitions).toEqual([{ stage: 'ready', at: at(4) }]);
+    expect(items[2]?.blocked).toEqual([{ from: at(4), to: null }]);
   });
 
-  test('a ticket in an ignored status, or that passed through one, is not in the history', async () => {
+  test('where no status means blocked, whether a ticket was blocked is not known, and nothing says "never"', async () => {
+    const { read } = over([issue('CLAIM-1', 'In Dev')]);
+    expect((await read()).items[0]).not.toHaveProperty('blocked');
+  });
+
+  test('a status is matched by its id where the change gives one, so a status since renamed is still mapped', async () => {
+    const renamed = (at: number, from: string, to: string, toWas: string): FakeChange => ({
+      created: at,
+      items: [
+        {
+          field: 'status',
+          fieldId: 'status',
+          from: statusId(from),
+          fromString: from,
+          to: statusId(to),
+          toString: toWas,
+        },
+      ],
+    });
+    const { read } = over([issue('CLAIM-1', 'Code Review')], {
+      // When these were made, In Dev was called "Development": no such name is in the status map.
+      'CLAIM-1': [
+        renamed(ago(20), 'Backlog', 'In Dev', 'Development'),
+        {
+          created: ago(5),
+          items: [
+            {
+              field: 'status',
+              fieldId: 'status',
+              from: statusId('In Dev'),
+              fromString: 'Development',
+              to: statusId('Code Review'),
+              toString: 'Code Review',
+            },
+          ],
+        },
+      ],
+    });
+    const { items, notes } = await read();
+    expect(notes).toEqual([]);
+    expect(items[0]?.transitions.map((one) => one.stage)).toEqual(['backlog', 'in-build', 'in-review']);
+    expect(items[0]?.partial).toBeUndefined();
+  });
+
+  test('a former name listed in the status map is mapped too, where the change gives no id', async () => {
+    const { read } = over(
+      [issue('CLAIM-1', 'In Dev')],
+      { 'CLAIM-1': [moved(ago(20), 'Backlog', 'Development'), moved(ago(5), 'Development', 'In Dev')] },
+      { statusMap: { ...statusMap, Development: 'in-build' } },
+    );
+    const { items, notes } = await read();
+    expect(notes).toEqual([]);
+    expect(items[0]?.transitions.map((one) => one.stage)).toEqual(['backlog', 'in-build']);
+  });
+
+  test('a change time that could not be one is an outage, never a crash and never a history', async () => {
+    for (const created of [8.7e15, -5, '99999-99-99T00:00:00Z', NOW + 400 * DAY]) {
+      const { read } = over([issue('CLAIM-1', 'In Dev')], {
+        'CLAIM-1': [{ ...moved(0, 'Backlog', 'In Dev'), created }],
+      });
+      const error = await read().catch((caught: unknown) => caught);
+      expect(error, String(created)).toBeInstanceOf(PortUnavailableError);
+      expect(String((error as Error).cause)).toMatch(/a change time that could not be one/);
+    }
+    // And so is a ticket whose own times cannot be read.
+    const { read } = over([issue('CLAIM-1', 'In Dev', { created: 'soon', updated: 'later' })]);
+    await expect(read()).rejects.toBeInstanceOf(PortUnavailableError);
+  });
+
+  test('says whether defects are read, so that none read is never taken for none raised', async () => {
+    const without = over([issue('CLAIM-1', 'In Dev')]);
+    expect((await without.read()).defectsRead).toBe(false);
+    expect(without.tracker.readsDefects()).toBe(false);
+    const withDefects = over([issue('CLAIM-1', 'In Dev')], {}, { defects: {} });
+    expect((await withDefects.read()).defectsRead).toBe(true);
+    expect(withDefects.tracker.readsDefects()).toBe(true);
+  });
+
+  test('a ticket in an ignored status is not in the history; one that passed through one is kept from after it', async () => {
     const { read } = over(
       [issue('CLAIM-1', "Won't Do"), issue('CLAIM-2', 'In Dev')],
       { 'CLAIM-2': [moved(ago(9), "Won't Do", 'In Dev')] },
       { ignoreStatuses: ["Won't Do"] },
     );
     const { items, notes } = await read();
-    expect(items).toEqual([]);
-    expect(notes.join(' ')).toMatch(/1 ticket passed through "Won't Do", a status in tracker.ignoreStatuses/);
+    expect(items.map((item) => [item.key, item.partial, item.transitions.map((one) => one.stage)])).toEqual([
+      ['CLAIM-2', true, ['in-build']],
+    ]);
+    expect(notes.join(' ')).toMatch(
+      /1 ticket has in its past "Won't Do", a status in tracker.ignoreStatuses/,
+    );
   });
 
   test('reads what is in flight however old, and what was released only if it changed in the window', async () => {
@@ -289,23 +417,24 @@ describe('stage history from the Jira changelog', () => {
     const { read, jira, later, tracker } = over([issue('CLAIM-1', 'In Dev')]);
     await read();
     const first = jira.calls.length;
-    expect(first).toBe(3);
+    // Two searches, the changes, and the site's statuses by id (two requests, held for minutes too).
+    expect(first).toBe(5);
     await read();
     await read({ owningTeam: 'claims' });
     expect(jira.calls.length).toBe(first);
     later(HISTORY_KEPT_MS + 1);
     await read();
     expect(jira.calls.length).toBe(first * 2);
-    // Something was changed in Jira from here: what is held is dropped.
+    // Something was changed in Jira from here: what is held of the history is dropped.
     tracker.forget();
     await read();
-    expect(jira.calls.length).toBe(first * 3);
+    expect(jira.calls.length).toBe(first * 2 + 3);
   });
 
   test('askings that arrive together share one reading', async () => {
     const { read, jira } = over([issue('CLAIM-1', 'In Dev')]);
     await Promise.all([read(), read(), read()]);
-    expect(jira.calls.length).toBe(3);
+    expect(jira.calls.length).toBe(5);
   });
 
   test('reads no more tickets than its cap, most recently changed first, and says so', async () => {
@@ -427,6 +556,26 @@ describe('the history of a slice shown from several stories', () => {
       ],
       firstEntered: { backlog: at(30), ready: at(22), 'in-build': at(15), released: at(6) },
     });
+  });
+
+  test('a story that joins the slice later is marked, so that the step back is not taken for rework', async () => {
+    const { read } = over(
+      [
+        story('CLAIM-1', '[iOS] Track a claim', 'Released'),
+        // Raised after the first story was already out.
+        issue('CLAIM-2', 'Ready for Dev', { summary: '[Web] Track a claim', created: jiraTime(ago(3)) }),
+      ],
+      { 'CLAIM-1': [moved(ago(20), 'Backlog', 'In Dev'), moved(ago(10), 'In Dev', 'Released')] },
+      { platformStories: { platforms } },
+    );
+    const { items } = await read();
+    const at = (days: number) => new Date(ago(days)).toISOString();
+    expect(items[0]?.transitions).toEqual([
+      { stage: 'backlog', at: at(30) },
+      { stage: 'in-build', at: at(20) },
+      { stage: 'released', at: at(10) },
+      { stage: 'ready', at: at(3), joined: true },
+    ]);
   });
 
   test('a story of the group that could not be read leaves the slice out, and says so', async () => {

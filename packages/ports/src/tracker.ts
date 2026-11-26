@@ -114,6 +114,11 @@ export interface StageHistoryList {
    * status that is not mapped to a stage (named, never guessed), changes the tracker no longer has.
    */
   notes: string[];
+  /**
+   * Whether defects were read at all. False where the tracker is not set up to read them: no
+   * defect in `items` then means "not read", never "none raised".
+   */
+  defectsRead: boolean;
 }
 
 /** The longest name a note is read as recorded for: the writer never writes a longer one. */
@@ -196,6 +201,12 @@ export interface Tracker {
    * has no defects.
    */
   listDefects?(query: DefectQuery): Promise<DefectList>;
+  /**
+   * Whether this tracker reads defects: true only where it is set up to. Where it is not,
+   * `listDefects` answers with none, and that must never be read as "there are none". A tracker
+   * without this is taken to read defects exactly when it has `listDefects`.
+   */
+  readsDefects?(): boolean;
   /**
    * When slices and defects entered each stage, from the tracker's own record of changes, for the
    * flow measures. Bounded in every direction (a window, a cap on issues, a cap on pages) and held

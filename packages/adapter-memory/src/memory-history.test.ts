@@ -47,7 +47,7 @@ describe('the sample history', () => {
 
   it('is twelve believable weeks: enough for every measure to have a figure', async () => {
     const { items } = await tracker().stageHistory({}, { since });
-    const flow = flowMeasures({ history: items, since, now, limits, countBy: 'slice' });
+    const flow = flowMeasures({ history: items, since, now, limits, countBy: 'slice', defectsRead: true });
     expect(flow.historyWeeks).toBe(12);
     expect(flow.throughput.released.weeks.every((n) => n !== null)).toBe(true);
     expect(flow.throughput.released.total).toBeGreaterThanOrEqual(12);
@@ -70,6 +70,7 @@ describe('the sample history', () => {
       now: later,
       limits,
       countBy: 'slice',
+      defectsRead: true,
     });
     expect(flow.historyWeeks).toBe(12);
     expect(flow.throughput.released.total).toBeGreaterThanOrEqual(12);
@@ -135,6 +136,16 @@ describe('the in-memory tracker reading history', () => {
     const { items, notes } = await tracker(seed).stageHistory({}, { since });
     expect(items.every((item) => item.partial === true && item.transitions.length === 1)).toBe(true);
     expect(notes.join(' ')).toMatch(/no recorded history/);
+  });
+
+  it('says by its seed whether it reads defects: a seed with no list of them reads none', async () => {
+    expect(tracker().readsDefects()).toBe(true);
+    expect((await tracker().stageHistory({}, { since })).defectsRead).toBe(true);
+    const seed = sampleData();
+    seed.defects = undefined;
+    seed.history = seed.history?.filter((item) => item.kind !== 'defect');
+    expect(tracker(seed).readsDefects()).toBe(false);
+    expect((await tracker(seed).stageHistory({}, { since })).defectsRead).toBe(false);
   });
 
   it('fails as a real tracker would during an outage', async () => {

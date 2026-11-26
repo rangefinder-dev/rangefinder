@@ -101,7 +101,15 @@ export interface FakeChange {
   /** Milliseconds, seconds or an ISO time: the adapter reads all three. */
   created: number | string;
   author?: Record<string, unknown>;
-  items: Array<{ field: string; fieldId?: string; fromString: string | null; toString: string | null }>;
+  items: Array<{
+    field: string;
+    fieldId?: string;
+    /** The ids of the two values, as Jira gives them for a status. */
+    from?: string | null;
+    to?: string | null;
+    fromString: string | null;
+    toString: string | null;
+  }>;
 }
 
 export interface FakeJiraOptions {

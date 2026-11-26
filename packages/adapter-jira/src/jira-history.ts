@@ -52,6 +52,8 @@ const MAX_STATUS_NAME = 100;
 const MAX_TEAM_NAME = 200;
 const MAX_NOTES = 20;
 const MAX_HELD = 4;
+/** No change in a tracker is older than this: a time before it is not a time. */
+const EARLIEST_TIME = Date.UTC(1990, 0, 1);
 
 const HistoryIssueSchema = z.object({
   /** Jira's own number for the ticket: what the changes are answered by. */
@@ -69,6 +71,9 @@ const ChangeSchema = z.object({
       z.object({
         field: z.string().max(200).optional(),
         fieldId: z.string().max(200).optional(),
+        /** The ids of the values, where Jira gives them: for a status, what it is matched by. */
+        from: z.string().max(200).nullable().optional(),
+        to: z.string().max(200).nullable().optional(),
         fromString: z.string().max(20_000).nullable().optional(),
         toString: z.string().max(20_000).nullable().optional(),
       }),
@@ -96,9 +101,19 @@ export interface JiraHistoryDeps {
   request(method: 'POST', path: string, body: unknown): Promise<unknown>;
   /** The tracker's own search, page by page, bounded as every search of it is. */
   search(jql: string, fields: string[], limit: number, visit: (issue: unknown) => boolean): Promise<void>;
-  /** The stage a status and labels stand for, by the tracker's own rule. Labels only refine a story. */
+  /**
+   * The stage a status and labels stand for, by the tracker's own rule. Labels only refine a story.
+   * A blocked status has none here: being blocked is not a place in the flow.
+   */
   stageOf(status: string, labels: readonly string[], kind: 'slice' | 'defect'): Stage | undefined;
   isIgnored(status: string): boolean;
+  /** Whether a status is one of `tracker.blockedStatuses`. */
+  isBlocked(status: string): boolean;
+  /**
+   * The names the site's statuses have now, by id, so that a change made under a former name is
+   * still matched. Rejects as the tracker does; the history then goes by the names in the changes.
+   */
+  statusNames(): Promise<ReadonlyMap<string, string>>;
   teamOf(fields: Record<string, unknown>): string | null;
   /** The conditions `tracker.scope` adds to a list of stories, leaving its sprints out. */
   scopeClauses(): string[];
@@ -109,6 +124,14 @@ export interface JiraHistoryDeps {
 interface Reading {
   items: StageHistory[];
   notes: string[];
+}
+
+/** A history Jira sent that cannot be one: an outage, said as such, never a wrong answer and never a crash. */
+function malformed(why: string): PortUnavailableError {
+  return new PortUnavailableError(
+    'tracker',
+    new Error(`The history could not be read: Jira answered with ${why}`),
+  );
 }
 
 const jqlString = (value: string): string => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -180,6 +203,7 @@ export class JiraHistory {
       ),
       since: new Date(since).toISOString(),
       notes: [...notes],
+      defectsRead: this.#deps.config.defects !== undefined,
     };
   }
 
@@ -295,19 +319,41 @@ export class JiraHistory {
     }
 
     // --- each ticket's history ---
-    const passed = new Map<string, number>();
+    let names: ReadonlyMap<string, string> = new Map();
+    try {
+      names = await this.#deps.statusNames();
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      note(
+        "The site's list of statuses could not be read, so a status in the history is matched by the name it had when the change was made: one renamed since may not be mapped.",
+      );
+    }
+    const latest = now() + 2 * DAY_MS;
+    const past = new Map<string, number>();
+    const standing = new Map<string, number>();
     const histories = new Map<string, StageHistory>();
     for (const { issue, kind } of found.values()) {
-      const made = this.#history(issue, kind, changes.get(issue.id) ?? []);
-      if ('status' in made) passed.set(made.status, (passed.get(made.status) ?? 0) + 1);
-      else histories.set(issue.key, made);
+      const made = this.#history(issue, kind, changes.get(issue.id) ?? [], names, latest);
+      if ('standing' in made) {
+        standing.set(made.standing, (standing.get(made.standing) ?? 0) + 1);
+        continue;
+      }
+      histories.set(issue.key, made.history);
+      if (made.past !== null) past.set(made.past, (past.get(made.past) ?? 0) + 1);
     }
-    for (const [status, count] of [...passed].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      const why = this.#deps.isIgnored(status)
+    const why = (status: string): string =>
+      this.#deps.isIgnored(status)
         ? 'a status in tracker.ignoreStatuses'
         : 'a status that is not mapped to a stage in tracker.statusMap';
+    const byName = ([a]: [string, number], [b]: [string, number]): number => (a < b ? -1 : 1);
+    for (const [status, count] of [...standing].sort(byName)) {
       note(
-        `${plural(count, 'ticket', 'tickets')} passed through "${said(status)}", ${why}, and ${count === 1 ? 'is' : 'are'} left out of the history.`,
+        `${plural(count, 'ticket stands', 'tickets stand')} in "${said(status)}", ${why(status)}, and ${count === 1 ? 'is' : 'are'} left out of the history.`,
+      );
+    }
+    for (const [status, count] of [...past].sort(byName)) {
+      note(
+        `${plural(count, 'ticket has in its past', 'tickets have in their past')} "${said(status)}", ${why(status)}: ${count === 1 ? 'it is' : 'they are'} counted only from the first stage that is known after it, so ${count === 1 ? 'its' : 'their'} earlier time is missing from cycle time, throughput and work in progress.`,
       );
     }
 
@@ -316,44 +362,80 @@ export class JiraHistory {
     return { items, notes };
   }
 
-  /** One ticket's history, or the status that has no stage and so leaves the ticket out. */
+  /**
+   * One ticket's history. A status is matched by its id where the change gives one, so one renamed
+   * since is still mapped. A blocked status is not a stage: the ticket keeps the stage it had, and
+   * the spell is recorded. A status with no stage is never guessed: where the ticket stands in one
+   * it is left out (`standing`); where one is in its past, the record starts from the first stage
+   * known after it, marked as one whose beginning is not known (`past` names the status).
+   */
   #history(
     issue: HistoryIssue,
     kind: 'slice' | 'defect',
     raw: readonly Change[],
-  ): StageHistory | { status: string } {
-    const { stageOf, isIgnored, teamOf } = this.#deps;
+    names: ReadonlyMap<string, string>,
+    latest: number,
+  ): { history: StageHistory; past: string | null } | { standing: string } {
+    const { stageOf, isIgnored, isBlocked, teamOf, config } = this.#deps;
+    const sane = (at: number): boolean => Number.isFinite(at) && at >= EARLIEST_TIME && at <= latest;
     const moves = raw
       .map((change, index) => ({ at: changeTime(change.created), items: change.items, index }))
-      .filter((change) => Number.isFinite(change.at))
       .sort((a, b) => a.at - b.at || a.index - b.index);
-    const is = (item: { field?: string | undefined; fieldId?: string | undefined }, field: string): boolean =>
+    if (moves.some((move) => !sane(move.at))) throw malformed('a change time that could not be one');
+    type Item = (typeof moves)[number]['items'][number];
+    const is = (item: Item, field: string): boolean =>
       (item.fieldId ?? item.field ?? '').toLowerCase() === field;
+    /** The status a change names, by the name its id has now where it gives an id. */
+    const statusOf = (id: string | null | undefined, name: string | null | undefined): string =>
+      (id ? names.get(id) : undefined) ?? name ?? '';
     const nowStatus = named(issue.fields.status);
     const nowLabels = labelsOf(issue.fields.labels);
     // Where it began: what the first change says it was changed from, or, with no change, where it is.
     const firstStatus = moves.flatMap((move) => move.items).find((item) => is(item, 'status'));
     const firstLabels = moves.flatMap((move) => move.items).find((item) => is(item, 'labels'));
-    let status = firstStatus ? (firstStatus.fromString ?? '') : nowStatus;
+    let status = firstStatus ? statusOf(firstStatus.from, firstStatus.fromString) : nowStatus;
     let labels = firstLabels ? splitLabels(firstLabels.fromString) : nowLabels;
     const created = jiraTime(issue.fields.created);
     const updated = jiraTime(issue.fields.updated);
-    const steps: Array<{ stage: Stage; at: number }> = [];
-    let unknown: string | null = null;
+    // A time that is there and cannot be read is not a time to guess round.
+    if (issue.fields.created !== undefined && issue.fields.created !== null && !sane(created)) {
+      throw malformed('a ticket whose time of creation could not be one');
+    }
+    let steps: Array<{ stage: Stage; at: number }> = [];
+    let spells: Array<{ from: number; to: number | null }> = [];
+    let blockedSince: number | null = null;
+    let past: string | null = null;
+    let known = true;
     const stand = (at: number): void => {
-      const stage = isIgnored(status) ? undefined : stageOf(status, labels, kind);
-      if (!stage) {
-        unknown ??= status;
+      if (isBlocked(status)) {
+        blockedSince ??= at;
+        // Blocked with nothing before it to keep: it stands where the config says a blocked ticket stands.
+        if (steps.length === 0) steps.push({ stage: config.blockedStage, at });
+        known = true;
         return;
       }
+      if (blockedSince !== null) {
+        spells.push({ from: blockedSince, to: at });
+        blockedSince = null;
+      }
+      const stage = isIgnored(status) ? undefined : stageOf(status, labels, kind);
+      if (!stage) {
+        // Nothing before this can be trusted to be whole: the record starts again after it.
+        past ??= status;
+        steps = [];
+        spells = [];
+        known = false;
+        return;
+      }
+      known = true;
       if (steps.at(-1)?.stage !== stage) steps.push({ stage, at });
     };
     const began = Number.isFinite(created) ? created : (moves[0]?.at ?? updated);
-    if (!Number.isFinite(began)) return { status: nowStatus };
+    if (!sane(began)) throw malformed('a ticket with no time that could be one');
     stand(began);
     for (const move of moves) {
       for (const item of move.items) {
-        if (is(item, 'status')) status = item.toString ?? '';
+        if (is(item, 'status')) status = statusOf(item.to, item.toString);
         else if (is(item, 'labels')) labels = splitLabels(item.toString);
       }
       // Never before what it follows: a history is in order of time.
@@ -363,20 +445,33 @@ export class JiraHistory {
     if (status.toLowerCase() !== nowStatus.toLowerCase()) {
       status = nowStatus;
       labels = nowLabels;
-      const at = Number.isFinite(updated) ? updated : (steps.at(-1)?.at ?? began);
+      const at = sane(updated) ? updated : (steps.at(-1)?.at ?? began);
       stand(Math.max(at, steps.at(-1)?.at ?? at));
     }
-    if (unknown !== null) return { status: unknown };
+    if (!known || steps.length === 0) return { standing: status };
+    if (blockedSince !== null) spells.push({ from: blockedSince, to: null });
     const cut = steps.length > MAX_HISTORY_TRANSITIONS;
     const team = teamOf(issue.fields);
+    const time = (at: number): string => new Date(at).toISOString();
     return {
-      key: issue.key,
-      kind,
-      owningTeam: team !== null && team.length <= MAX_TEAM_NAME ? team : null,
-      transitions: steps
-        .slice(-MAX_HISTORY_TRANSITIONS)
-        .map((step) => ({ stage: step.stage, at: new Date(step.at).toISOString() })),
-      ...(cut || !Number.isFinite(created) ? { partial: true } : {}),
+      past,
+      history: {
+        key: issue.key,
+        kind,
+        owningTeam: team !== null && team.length <= MAX_TEAM_NAME ? team : null,
+        transitions: steps
+          .slice(-MAX_HISTORY_TRANSITIONS)
+          .map((step) => ({ stage: step.stage, at: time(step.at) })),
+        // Only where some status means blocked: otherwise whether it was blocked is not known.
+        ...(config.blockedStatuses.length > 0
+          ? {
+              blocked: spells
+                .slice(-MAX_HISTORY_TRANSITIONS)
+                .map((spell) => ({ from: time(spell.from), to: spell.to === null ? null : time(spell.to) })),
+            }
+          : {}),
+        ...(cut || past !== null || !Number.isFinite(created) ? { partial: true } : {}),
+      },
     };
   }
 
@@ -437,6 +532,8 @@ function joined(key: string, owningTeam: string | null, members: readonly StageH
   const transitions: StageHistory['transitions'] = [];
   const firstEntered: Partial<Record<Stage, string>> = {};
   for (const event of events) {
+    // A story appearing beside others that are already under way: the slice was not sent back.
+    const joins = event.index === 0 && standing.some((stage) => stage !== null);
     standing[event.who] = event.stage;
     const at = new Date(event.at).toISOString();
     firstEntered[event.stage] ??= at;
@@ -444,7 +541,10 @@ function joined(key: string, owningTeam: string | null, members: readonly StageH
     for (const stage of standing) {
       if (stage !== null && (least === null || stageIndex(stage) < stageIndex(least))) least = stage;
     }
-    if (least !== null && transitions.at(-1)?.stage !== least) transitions.push({ stage: least, at });
+    const before = transitions.at(-1)?.stage;
+    if (least === null || before === least) continue;
+    const back = before !== undefined && stageIndex(least) < stageIndex(before);
+    transitions.push({ stage: least, at, ...(joins && back ? { joined: true as const } : {}) });
   }
   const cut = transitions.length > MAX_HISTORY_TRANSITIONS;
   return {

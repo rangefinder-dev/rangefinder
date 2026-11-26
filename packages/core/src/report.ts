@@ -69,9 +69,20 @@ const Notes = z.array(z.string().max(600)).max(MAX_REPORT_NOTES);
 const When = z.iso.datetime();
 
 export const ReportSchema = z.strictObject({
-  period: z.strictObject({ since: When, until: When }),
+  period: z.strictObject({
+    /** The period really covered: from `since` up to, and not including, `until`. */
+    since: When,
+    until: When,
+    /** Set when that is not the period asked for (it began before the history is read): says so. */
+    note: z.string().max(400).nullable(),
+  }),
   /** The team it is for, or null for every team. */
   team: z.string().max(200).nullable(),
+  /**
+   * Set when nothing is known for that team (no ticket carries its name, or the history holds none
+   * of its tickets): why. No part then says "nothing" or "none": each says it is not known.
+   */
+  unknown: z.string().max(600).nullable(),
   generatedAt: When,
   delivered: z.strictObject({
     /** Slices released in the period, under their feature's title (null: no feature). */
@@ -80,6 +91,13 @@ export const ReportSchema = z.strictObject({
       .max(MAX_REPORT_LINES),
     /** With the release module on: released, with a flag not recorded as on for users. Null with it off. */
     notSwitchedOn: Lines.nullable(),
+    /**
+     * Released in the period by the history, and no longer in the tracker's list: named by key
+     * and date, since that is all that is known of them.
+     */
+    unlisted: Lines,
+    /** Rework in the same period, in one sentence: the book says to show rework beside output. */
+    rework: z.string().max(600),
     notes: Notes,
   }),
   inProgress: z.strictObject({ lines: Lines, notes: Notes }),
@@ -107,21 +125,30 @@ export const ReportSchema = z.strictObject({
 });
 export type Report = z.infer<typeof ReportSchema>;
 
-/** A line the person preparing the report typed themselves. Kept in their page only. */
+/**
+ * A line the person preparing the report typed themselves, or one of the report's whose words they
+ * changed: that one keeps the link to the ticket it came from. Kept in their page only.
+ */
 export interface OwnLine {
   text: string;
+  ref?: ReportRef | null;
 }
 export type ReportItem = ReportLine | OwnLine;
 export const isOwnLine = (item: ReportItem): item is OwnLine => 'text' in item;
 
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
- * The period a report covers. Unless a day is chosen: from the start of the last whole week (a
- * Monday, in UTC) to now. Null for a day that is none, is after now, or is further back than the
- * history is ever read.
+ * The period a report covers. Unless a day is chosen it is the last whole week, Monday to Sunday
+ * in UTC: a report made on the same weekday each week then never lists a delivery twice, and never
+ * misses one. With a day chosen it runs from that day to now. Null for a day that is none, is
+ * after now, or is further back than the history is ever read.
  */
 export function reportPeriod(now: Date, since: string | undefined): { since: Date; until: Date } | null {
-  if (since === undefined)
-    return { since: new Date(weekStart(now.getTime()) - 7 * 24 * 60 * 60 * 1000), until: now };
+  if (since === undefined) {
+    const thisWeek = weekStart(now.getTime());
+    return { since: new Date(thisWeek - WEEK_MS), until: new Date(thisWeek) };
+  }
   if (!DAY.test(since)) return null;
   const from = new Date(`${since}T00:00:00.000Z`);
   // A day that does not exist is read by the parser as another day, or as none: neither is taken.
@@ -129,6 +156,12 @@ export function reportPeriod(now: Date, since: string | undefined): { since: Dat
   if (from.getTime() > now.getTime()) return null;
   if (from.getTime() < historySince(now, MAX_HISTORY_WEEKS).getTime()) return null;
   return { since: from, until: now };
+}
+
+/** The days a period covers, the last of them included: "2026-11-16 to 2026-11-22". */
+export function periodDays(period: { since: string; until: string }): string {
+  const last = new Date(Math.max(Date.parse(period.since), Date.parse(period.until) - 1));
+  return `${period.since.slice(0, 10)} to ${last.toISOString().slice(0, 10)}`;
 }
 
 const MAX_MD = 400;
@@ -155,36 +188,30 @@ export function mdText(text: string, max = MAX_MD): string {
     .replace(/@/g, '\\@');
 }
 
-const day = (at: string): string => at.slice(0, 10);
-
-function lineMarkdown(item: ReportItem, withDate: boolean): string {
-  // What a person typed is text as well: it is put in as they wrote it, and nothing in it is markup.
-  if (isOwnLine(item)) return `- ${mdText(item.text, 1000)}`;
-  const { ref } = item;
-  let lead = '';
-  if (ref) {
-    const key = mdText(ref.key, 100);
-    // Checked again here, so that a link is never made from anything but a plain https address.
-    const linked = ref.url !== null && isLinkUrl(ref.url) && !/[()\s<>]/.test(ref.url);
-    // A release is known by its name: its id is the tracker's own and means nothing to a reader.
-    lead =
-      ref.kind === 'release'
-        ? `**Release ${mdText(ref.title, 200)}**: `
-        : `**${linked ? `[${key}](${ref.url})` : key}** ${mdText(ref.title, 200)}: `;
-  }
-  const quoted = item.quoted.map((words) => ` "${mdText(words, MAX_QUOTED)}"`).join('');
-  const by = !withDate ? '' : item.by ? ` By ${item.by}.` : ' No date known.';
-  return `- ${lead}${item.says}${quoted}${by}`;
+/** Untrusted text as one bounded line of plain text: nothing is escaped, because nothing here is markup. */
+function plainText(text: string, max = MAX_MD): string {
+  return Array.from(
+    text
+      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  )
+    .slice(0, max)
+    .join('');
 }
 
-/** A line as plain words, for a person to change in their page: nothing is escaped, nothing is markup. */
-export function linePlain(line: ReportLine, withDate: boolean): string {
-  const lead = line.ref
-    ? `${line.ref.kind === 'release' ? 'Release ' : `${line.ref.key} `}${line.ref.title}: `
-    : '';
+/** Whether a day by which something matters has passed, as of the day the report was made. */
+export const isOverdue = (by: string, generatedAt: string): boolean => by < generatedAt.slice(0, 10);
+
+/**
+ * A line's own words as plain text, without the ticket it leads with, for a person to change in
+ * their page: nothing is escaped, nothing is markup.
+ */
+export function linePlain(line: ReportLine, withDate: boolean, generatedAt?: string): string {
   const quoted = line.quoted.map((words) => ` "${words}"`).join('');
-  const by = !withDate ? '' : line.by ? ` By ${line.by}.` : ' No date known.';
-  return `${lead}${line.says}${quoted}${by}`.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ');
+  const overdue = line.by && generatedAt !== undefined && isOverdue(line.by, generatedAt) ? ' (overdue)' : '';
+  const by = !withDate ? '' : line.by ? ` By ${line.by}${overdue}.` : ' No date known.';
+  return `${line.says}${quoted}${by}`.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ');
 }
 
 const STAGE_NAMES: Record<(typeof FLOW_COLUMNS)[number], string> = {
@@ -233,6 +260,9 @@ export const REPORT_PARTS = {
   changed: ['5. What has changed', 'Decisions made or reversed in the period, and why.'],
 } as const;
 
+/** What parts 4 and 5 say in place of "none" when nothing is known for the team. */
+export const REPORT_UNKNOWN = 'Not known for this team.';
+
 /** What a part says when it has no lines. */
 export const REPORT_EMPTY = {
   delivered: 'Nothing was released in the period.',
@@ -247,35 +277,67 @@ export const REPORT_EMPTY = {
  * a note already says why the list is short, "nothing was released" would be a guess.
  */
 export function deliveredEmpty(report: Report): string | null {
-  if (report.delivered.groups.length > 0 || report.delivered.notes.length > 0) return null;
-  return (report.delivered.notSwitchedOn?.length ?? 0) > 0
+  const { delivered } = report;
+  if (delivered.groups.length > 0 || delivered.notes.length > 0 || delivered.unlisted.length > 0) return null;
+  return (delivered.notSwitchedOn?.length ?? 0) > 0
     ? 'Nothing released in the period is recorded as switched on for users.'
     : REPORT_EMPTY.delivered;
 }
 
+type Own = { decisionsNeeded?: readonly ReportItem[]; changed?: readonly ReportItem[] };
+
 /**
- * The report as Markdown. `own`, when given, holds parts 4 and 5 as the person preparing it left
- * them (lines removed, changed or added in their page): those take the place of the lines made.
+ * The report as text. As Markdown every piece of text from a ticket is escaped so that it is only
+ * ever text; as plain text nothing is escaped, because where it is going nothing is markup, and an
+ * ampersand should stay an ampersand.
  */
-export function reportMarkdown(
-  report: Report,
-  own: { decisionsNeeded?: readonly ReportItem[]; changed?: readonly ReportItem[] } = {},
-): string {
+function render(report: Report, own: Own, markdown: boolean): string {
+  const text = markdown ? mdText : plainText;
+  const bold = (words: string): string => (markdown ? `**${words}**` : words);
+  const aside = (words: string): string => (markdown ? `_${words}_` : words);
+  const heading = (level: number, words: string): string =>
+    markdown ? `${'#'.repeat(level)} ${words}` : words;
+  /** The ticket a line leads with: its key (a link, in Markdown, where there is an address) and title. */
+  const lead = (ref: ReportRef): { name: string; title: string } => {
+    if (ref.kind === 'release') return { name: bold(`Release ${text(ref.title, 200)}`), title: '' };
+    const key = text(ref.key, 100);
+    // Checked again here, so that a link is never made from anything but a plain https address.
+    const linked = markdown && ref.url !== null && isLinkUrl(ref.url) && !/[()\s<>]/.test(ref.url);
+    return { name: bold(linked ? `[${key}](${ref.url})` : key), title: text(ref.title, 200) };
+  };
+  const one = (item: ReportItem, withDate: boolean): string => {
+    if (isOwnLine(item)) {
+      // What a person typed is text as well. Where it began as a line of the report, it keeps its ticket.
+      const words = text(item.text, 1000);
+      return item.ref ? `- ${lead(item.ref).name} ${words}` : `- ${words}`;
+    }
+    const from = item.ref ? lead(item.ref) : null;
+    const start = from === null ? '' : `${from.name}${from.title === '' ? '' : ` ${from.title}`}: `;
+    const quoted = item.quoted.map((words) => ` "${text(words, MAX_QUOTED)}"`).join('');
+    const overdue = item.by && isOverdue(item.by, report.generatedAt) ? ' (overdue)' : '';
+    const by = !withDate ? '' : item.by ? ` By ${item.by}${overdue}.` : ' No date known.';
+    return `- ${start}${item.says}${quoted}${by}`;
+  };
+
   const out: string[] = [];
-  const who = report.team === null ? 'every team' : mdText(report.team, 100);
-  out.push(`# Report for ${who}: ${day(report.period.since)} to ${day(report.period.until)}`, '');
-  out.push(`_${REPORT_BANNER}_`, '');
+  const who = report.team === null ? 'every team' : text(report.team, 100);
+  out.push(heading(1, `Report for ${who}: ${periodDays(report.period)}`), '');
+  if (report.period.note !== null) out.push(aside(text(report.period.note, 400)), '');
+  out.push(aside(REPORT_BANNER), '');
+  out.push(aside(`Read at ${report.generatedAt.slice(0, 16).replace('T', ' ')} UTC.`), '');
   const part = (id: keyof typeof REPORT_PARTS): void => {
-    out.push(`## ${REPORT_PARTS[id][0]}`, '', REPORT_PARTS[id][1], '');
+    out.push(heading(2, REPORT_PARTS[id][0]), '', REPORT_PARTS[id][1], '');
   };
   const notes = (list: readonly string[]): void => {
     if (list.length === 0) return;
-    for (const note of list) out.push(`_${mdText(note, 600)}_`);
+    for (const note of list) out.push(aside(text(note, 600)));
     out.push('');
   };
-  const lines = (list: readonly ReportItem[], empty: string, withDate = false): void => {
-    if (list.length === 0) out.push(empty);
-    else for (const item of list) out.push(lineMarkdown(item, withDate));
+  const lines = (list: readonly ReportItem[], empty: string | null, withDate = false): void => {
+    if (list.length === 0) {
+      if (empty === null) return;
+      out.push(empty);
+    } else for (const item of list) out.push(one(item, withDate));
     out.push('');
   };
 
@@ -283,43 +345,65 @@ export function reportMarkdown(
   const empty = deliveredEmpty(report);
   if (empty !== null) out.push(empty, '');
   for (const group of report.delivered.groups) {
-    out.push(`### ${group.feature === null ? 'No feature' : mdText(group.feature, 200)}`, '');
-    lines(group.lines, REPORT_EMPTY.delivered);
+    out.push(heading(3, group.feature === null ? 'No feature' : text(group.feature, 200)), '');
+    lines(group.lines, null);
   }
   if (report.delivered.notSwitchedOn !== null) {
-    out.push('### Deployed, not yet switched on', '');
+    out.push(heading(3, 'Deployed, not yet switched on'), '');
     lines(report.delivered.notSwitchedOn, REPORT_EMPTY.notSwitchedOn);
   }
+  if (report.delivered.unlisted.length > 0) {
+    out.push(heading(3, 'Released, and no longer listed by the tracker'), '');
+    lines(report.delivered.unlisted, null);
+  }
+  out.push(report.delivered.rework, '');
   notes(report.delivered.notes);
 
   part('inProgress');
-  lines(report.inProgress.lines, REPORT_EMPTY.inProgress);
+  lines(report.inProgress.lines, report.inProgress.notes.length > 0 ? null : REPORT_EMPTY.inProgress);
   notes(report.inProgress.notes);
 
   part('forecast');
   out.push(report.forecast.why ?? report.forecast.basis, '');
-  if (report.forecast.lines.length > 0) lines(report.forecast.lines, '');
+  lines(report.forecast.lines, null);
   notes(report.forecast.notes);
 
   part('decisionsNeeded');
-  lines(own.decisionsNeeded ?? report.decisionsNeeded.lines, REPORT_EMPTY.decisionsNeeded, true);
+  lines(
+    own.decisionsNeeded ?? report.decisionsNeeded.lines,
+    report.unknown === null ? REPORT_EMPTY.decisionsNeeded : REPORT_UNKNOWN,
+    true,
+  );
   notes(report.decisionsNeeded.notes);
 
   part('changed');
-  lines(own.changed ?? report.changed.lines, REPORT_EMPTY.changed);
+  lines(own.changed ?? report.changed.lines, report.unknown === null ? REPORT_EMPTY.changed : REPORT_UNKNOWN);
   notes(report.changed.notes);
 
-  out.push('## Trends', '');
+  out.push(heading(2, 'Trends'), '');
   if (report.trends.length === 0) out.push('n/a: there is no history to read a trend from.');
   for (const trend of report.trends) out.push(`- ${trend.label}: ${trend.word}. ${trend.says}`);
   out.push('');
 
   if (report.missing.length > 0) {
-    out.push('## What this report could not read', '');
-    for (const note of report.missing) out.push(`- ${mdText(note, 600)}`);
+    out.push(heading(2, 'What this report could not read'), '');
+    for (const note of report.missing) out.push(`- ${text(note, 600)}`);
     out.push('');
   }
   return `${out.join('\n').trimEnd()}\n`;
+}
+
+/**
+ * The report as Markdown. `own`, when given, holds parts 4 and 5 as the person preparing it left
+ * them (lines removed, changed or added in their page): those take the place of the lines made.
+ */
+export function reportMarkdown(report: Report, own: Own = {}): string {
+  return render(report, own, true);
+}
+
+/** The same report as plain text, for where Markdown would arrive as stray marks and entities. */
+export function reportPlain(report: Report, own: Own = {}): string {
+  return render(report, own, false);
 }
 
 /** The columns of the Team board, for a report's part 2: the same five the flow measures use. */

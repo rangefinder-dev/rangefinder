@@ -10,6 +10,7 @@ import {
 } from '@rangefinder-dev/core';
 import { PortUnavailableError, type Tracker } from '@rangefinder-dev/ports';
 import { md } from '@rangefinder-dev/release';
+import { buildReport } from '@rangefinder-dev/reporting';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { BoardResponseSchema } from './board.js';
@@ -153,7 +154,7 @@ test('the report of the sample has the five parts, each line traced to a slice, 
     'CLAIM-1',
   ]);
   expect(made.inProgress.lines.find((one) => one.rule === 'unplanned')?.says).toMatch(
-    /^Unplanned work: \d+ of the \d+ items the team finished in the period/,
+    /^Unplanned work: of the \d+ slices? and \d+ defects? that reached ready for release in the period/,
   );
   expect(made.forecast.why).toBeNull();
   expect(made.forecast.lines.length).toBeGreaterThan(3);
@@ -214,7 +215,8 @@ test('a release that is due with no decision recorded is a decision needed, unti
     }),
   });
   expect(decided.status).toBe(200);
-  const after = await report();
+  // The decision was made today: it is in a period that takes in today, not in last week's.
+  const after = await report(`?since=${daysAgo(0)}`);
   expect(after.decisionsNeeded.lines.some((one) => one.rule === 'release-undecided')).toBe(false);
   const recorded = after.changed.lines.find((one) => one.rule === 'release-decision');
   expect(recorded?.says).toMatch(/^Decided on \d{4}-\d{2}-\d{2}: do not release\.$/);
@@ -369,4 +371,321 @@ test('the report escapes text exactly as the release documents do', () => {
 test('nothing in the reporting code asks a model or writes to the tracker', () => {
   const source = readFileSync(fileURLToPath(new URL('./reporting.ts', import.meta.url)), 'utf8');
   expect(source).not.toMatch(/\bagent\b|trackerWriter|trackerMoves|upsertNote|\.record\(/);
+});
+
+// --- after review: no confident sentence unless the data behind it was read ---
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const daysAgo = (days: number): string => new Date(Date.now() - days * DAY_MS).toISOString().slice(0, 10);
+/** A tracker with some of its answers replaced. */
+function replacing(replace: (target: Tracker) => Partial<Record<keyof Tracker, unknown>>) {
+  return (inner: Tracker): Tracker => {
+    const own = replace(inner) as Record<string | symbol, unknown>;
+    return new Proxy(inner, {
+      get(target, property) {
+        if (property in own) return own[property];
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  };
+}
+
+test('C1: a tracker that reads no defects says so everywhere: never 0 defects', async () => {
+  const { flow, report } = setup({
+    tracker: replacing((target) => ({
+      readsDefects: () => false,
+      listDefects: async () => ({ defects: [], problems: [] }),
+      stageHistory: async (query: never, options: never) => {
+        const read = await target.stageHistory?.(query, options);
+        if (!read) throw new Error('no history');
+        return { ...read, items: read.items.filter((item) => item.kind !== 'defect'), defectsRead: false };
+      },
+    })),
+  });
+  const body = await flow();
+  expect(body.flow?.rework.defectsRaised).toMatchObject({
+    total: null,
+    why: 'n/a: this tracker reads no defects.',
+  });
+  expect(body.flow?.trends.find((one) => one.id === 'defects-raised')).toMatchObject({
+    word: 'n/a',
+    why: 'n/a: this tracker reads no defects.',
+  });
+  const made = await report();
+  expect(made.inProgress.lines.find((one) => one.rule === 'unplanned')?.says).toBe(
+    'Unplanned work: n/a: this tracker reads no defects, so unplanned work cannot be told from planned.',
+  );
+  expect(made.delivered.rework).toMatch(/defects raised n\/a \(this tracker reads no defects\)/);
+  expect(reportMarkdown(made)).not.toMatch(/\b0 defects/);
+});
+
+test('C2: a period that begins before the history read is held to it, and the report says which period it covers', async () => {
+  const { report } = setup({ config: { reporting: { weeks: 6 } } });
+  const made = await report(`?since=${daysAgo(20 * 7)}`);
+  const window = new Date(made.period.since).getTime();
+  // The window is six whole weeks before the week under way: nothing earlier was read.
+  expect((Date.now() - window) / DAY_MS).toBeLessThan(7 * 7 + 1);
+  expect(made.period.note).toMatch(
+    /^The period asked for began on \d{4}-\d{2}-\d{2}\. The history is read from \d{4}-\d{2}-\d{2} \(reporting\.weeks is 6\), so this report covers the time from then\.$/,
+  );
+  expect(reportMarkdown(made)).toMatch(
+    /^# Report for every team: \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\n\n_The period asked for began on/,
+  );
+});
+
+test('C2: a slice the history alone knows is named by its key and its date, not only counted', async () => {
+  const { report } = setup();
+  const made = await report(`?since=${daysAgo(30)}`);
+  const unlisted = made.delivered.unlisted.map((one) => [
+    one.ref?.key,
+    /^Released on \d{4}-\d{2}-\d{2}\. Known from the history alone/.test(one.says),
+  ]);
+  expect(unlisted).toEqual([
+    ['CLAIM-85', true],
+    ['CLAIM-86', true],
+    ['QUOTE-85', true],
+    ['QUOTE-86', true],
+  ]);
+});
+
+test('C3: a team name no ticket carries is said to be unknown, with the teams there are, and nothing else is read', async () => {
+  const counts: Record<string, number> = {};
+  const { app } = setup({ tracker: counting(counts) });
+  const body = FlowResponseSchema.parse(await (await app.request('/api/reporting/flow?team=Claims')).json());
+  expect(body.flow).toBeNull();
+  expect(body.columns).toBeNull();
+  expect(body.queue).toEqual([]);
+  expect(body.missing).toEqual([
+    'Nothing is known for the team "Claims": no ticket carries that name. Team names are matched exactly, and there is a team "claims". The teams that exist: claims, sales.',
+  ]);
+  const { report } = ReportResponseSchema.parse(
+    await (await app.request('/api/reporting/report?team=Claims')).json(),
+  );
+  expect(report.delivered.notes[0]).toMatch(
+    /^What was delivered is not known for this team\. Nothing is known for the team "Claims"/,
+  );
+  expect(report.inProgress.notes[0]).toMatch(/^What is in progress is not known for this team\./);
+  expect(report.inProgress.lines).toEqual([]);
+  expect(report.forecast.why).toBe('n/a: nothing is known for this team.');
+  expect(reportMarkdown(report)).not.toMatch(/Nothing was released|Nothing is being worked on|None found/);
+  // The teams were asked for, and nothing was read for a team that is not one.
+  expect(counts.stageHistory).toBeUndefined();
+  expect(counts.listDefects).toBeUndefined();
+
+  const nobody = FlowResponseSchema.parse(
+    await (await app.request('/api/reporting/flow?team=platform')).json(),
+  );
+  expect(nobody.missing[0]).toBe(
+    'Nothing is known for the team "platform": no ticket carries that name. The teams that exist: claims, sales.',
+  );
+});
+
+test('C3: a team whose tickets the history does not hold is not reported as having delivered nothing', async () => {
+  const { report } = setup({
+    tracker: replacing((target) => ({
+      stageHistory: async (query: { owningTeam?: string }, options: never) => {
+        const read = await target.stageHistory?.(query as never, options);
+        if (!read) throw new Error('no history');
+        return query.owningTeam === 'claims' ? { ...read, items: [] } : read;
+      },
+    })),
+  });
+  const made = await report('?team=claims');
+  expect(made.delivered.notes[0]).toMatch(
+    /^What was delivered is not known for this team\. The history read holds no ticket of the team "claims"/,
+  );
+  expect(made.inProgress.lines).toEqual([]);
+});
+
+test('the default period is the last whole week, Monday to Sunday in UTC', async () => {
+  const { report } = setup();
+  const made = await report();
+  const since = new Date(made.period.since);
+  const until = new Date(made.period.until);
+  expect(since.getUTCDay()).toBe(1);
+  expect(until.getTime() - since.getTime()).toBe(7 * DAY_MS);
+  expect(until.getTime()).toBeLessThanOrEqual(Date.now());
+  expect(Date.now() - until.getTime()).toBeLessThan(7 * DAY_MS);
+});
+
+test('I6: text of any length from a ticket never breaks the report', async () => {
+  const long = 'x'.repeat(20_000);
+  const { app } = setup({
+    tracker: replacing((target) => ({
+      listSlices: async (query: never) => {
+        const list = await target.listSlices(query);
+        return {
+          ...list,
+          slices: list.slices.map((slice) => ({
+            ...slice,
+            title: long,
+            intent: long,
+            blockers: slice.blockers.map((blocker) => ({ ...blocker, title: long.slice(0, 200) })),
+          })),
+        };
+      },
+    })),
+  });
+  const res = await app.request('/api/reporting/report');
+  expect(res.status).toBe(200);
+  expect(ReportResponseSchema.safeParse(await res.json()).success).toBe(true);
+});
+
+test('I6: a report that does not fit its own shape is an error that says so, never a page that will not load', async () => {
+  const logged: unknown[] = [];
+  const deps = compose(
+    RangefinderConfigSchema.parse({
+      ...loadConfig(DEMO),
+      modules: { ...loadConfig(DEMO).modules, reporting: true },
+    }),
+    {},
+  );
+  const app = createApp(deps, {
+    logError: (error) => logged.push(error),
+    reporting: {
+      build: (input) => ({ ...buildReport(input), team: 'y'.repeat(999) }),
+    },
+  });
+  const res = await app.request('/api/reporting/report');
+  expect(res.status).toBe(500);
+  expect(await res.json()).toEqual({ error: 'report_invalid' });
+  expect(String(logged[0])).toMatch(/did not fit its shape: team/);
+});
+
+test('I7: a history that is not one is the history not being read: never a crash, never a measure', async () => {
+  for (const bad of [
+    { key: 'X-1', kind: 'slice', owningTeam: null, transitions: [{ stage: 'ready', at: 'not a time' }] },
+    {
+      key: 'X-1',
+      kind: 'slice',
+      owningTeam: null,
+      transitions: [{ stage: 'nowhere', at: new Date().toISOString() }],
+    },
+    { key: 'X-1', kind: 'person', owningTeam: null, transitions: [] },
+    'nonsense',
+  ]) {
+    const logged: unknown[] = [];
+    const base = loadConfig(DEMO);
+    const deps = compose(
+      RangefinderConfigSchema.parse({ ...base, modules: { ...base.modules, reporting: true } }),
+      {},
+    );
+    const tracker = replacing((target) => ({
+      stageHistory: async (query: never, options: never) => {
+        const read = await target.stageHistory?.(query, options);
+        return { ...read, items: [bad] };
+      },
+    }))(deps.tracker);
+    const app = createApp({ ...deps, tracker }, { logError: (error) => logged.push(error) });
+    const res = await app.request('/api/reporting/flow');
+    expect(res.status).toBe(200);
+    const body = FlowResponseSchema.parse(await res.json());
+    expect(body.flow).toBeNull();
+    expect(body.missing.join(' ')).toMatch(/history of the tracker could not be read/);
+    expect(logged.length).toBeGreaterThan(0);
+  }
+});
+
+test('I8: sixty different periods cost the tracker what one does', async () => {
+  const counts: Record<string, number> = {};
+  const { app, deps } = setup({
+    modules: { specify: true, plan: true, release: true },
+    tracker: counting(counts),
+  });
+  expect((await app.request('/api/reporting/report')).status).toBe(200);
+  const first = { ...counts };
+  expect(first.stageHistory).toBe(1);
+  for (let days = 1; days <= 60; days += 1) {
+    const res = await app.request(`/api/reporting/report?since=${daysAgo(days)}`);
+    expect(res.status).toBe(200);
+  }
+  // Not one more reading of the history, the slices, the board, the defects or the releases.
+  for (const read of ['stageHistory', 'listSlices', 'listTasksFor', 'listDefects', 'listTeams']) {
+    expect(counts[read], read).toBe(first[read]);
+  }
+  // A ticket's notes and a feature are each read once, whichever periods name them: sixty periods
+  // that between them name every slice cost no more than one reading of each.
+  const { slices } = await deps.tracker.listSlices({ released: { withinDays: 90 } });
+  expect(counts.getNotes ?? 0).toBeLessThanOrEqual(slices.length);
+  expect(counts.getFeature ?? 0).toBeLessThanOrEqual(3);
+});
+
+test('I8: one person may build only so many reports in five minutes, and is told so', async () => {
+  const base = loadConfig(DEMO);
+  const deps = compose(
+    RangefinderConfigSchema.parse({ ...base, modules: { ...base.modules, reporting: true } }),
+    {},
+  );
+  const app = createApp(deps, { ...quiet, reporting: { budget: 3 } });
+  for (let days = 1; days <= 3; days += 1) {
+    expect((await app.request(`/api/reporting/report?since=${daysAgo(days)}`)).status).toBe(200);
+  }
+  const refused = await app.request(`/api/reporting/report?since=${daysAgo(9)}`);
+  expect(refused.status).toBe(429);
+  expect(await refused.json()).toEqual({ error: 'too_many_reports' });
+  // One already built is still there to be read.
+  expect((await app.request(`/api/reporting/report?since=${daysAgo(2)}`)).status).toBe(200);
+});
+
+test('I8: what is held is let go oldest first, never all at once', async () => {
+  const counts: Record<string, number> = {};
+  const base = loadConfig(DEMO);
+  const deps = compose(
+    RangefinderConfigSchema.parse({ ...base, modules: { ...base.modules, reporting: true } }),
+    {},
+  );
+  const app = createApp(
+    { ...deps, tracker: counting(counts)(deps.tracker) },
+    { ...quiet, reporting: { maxHeld: 3 } },
+  );
+  await app.request('/api/reporting/flow?team=claims');
+  await app.request('/api/reporting/flow?team=sales');
+  await app.request('/api/reporting/flow');
+  expect(counts.stageHistory).toBe(3);
+  // The newest are still held.
+  await app.request('/api/reporting/flow?team=sales');
+  await app.request('/api/reporting/flow');
+  expect(counts.stageHistory).toBe(3);
+});
+
+test('I8: a page of another site cannot have a report built for it', async () => {
+  const { app } = setup();
+  for (const path of ['/api/reporting/flow', '/api/reporting/report']) {
+    const res = await app.request(path, { headers: { 'sec-fetch-site': 'cross-site' } });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'cross_site' });
+  }
+});
+
+test('something recorded from the app drops what the report holds, so it never goes on saying what is no longer so', async () => {
+  // Held for the usual five minutes: only the write lets it go.
+  const { report, app } = setup({ modules: { release: true } });
+  expect((await report()).decisionsNeeded.lines.some((one) => one.rule === 'release-undecided')).toBe(true);
+  const pack = (await (await app.request('/api/releases/rel-2026-11')).json()) as { hash: string };
+  const decided = await app.request('/api/releases/rel-2026-11/decision', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ decision: 'release', reason: 'Proved', packHash: pack.hash }),
+  });
+  expect(decided.status).toBe(200);
+  expect((await report()).decisionsNeeded.lines.some((one) => one.rule === 'release-undecided')).toBe(false);
+});
+
+test('what weakens the figures travels with them: in the measures, and in parts 1 to 3 of the report', async () => {
+  const caveat = '2 tickets have in their past "Waiting", a status that is not mapped to a stage.';
+  const { flow, report } = setup({
+    tracker: replacing((target) => ({
+      stageHistory: async (query: never, options: never) => {
+        const read = await target.stageHistory?.(query, options);
+        return { ...read, notes: [caveat] };
+      },
+    })),
+  });
+  expect((await flow()).notes).toEqual([caveat]);
+  const made = await report();
+  expect(made.delivered.notes).toContain(caveat);
+  expect(made.inProgress.notes).toContain(caveat);
+  expect(made.forecast.notes).toContain(caveat);
+  expect(made.missing).not.toContain(caveat);
 });

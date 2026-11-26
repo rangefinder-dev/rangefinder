@@ -116,6 +116,11 @@ export class InMemoryTracker implements Tracker {
     return { defects, problems: [] };
   }
 
+  /** By its seed: a seed with no list of defects is a tracker that reads none. */
+  readsDefects(): boolean {
+    return this.#seed.defects !== undefined;
+  }
+
   /**
    * The seed's history, for the tickets that changed in the window or are still in flight. Where a
    * ticket now stands somewhere its history does not end (it was moved since), that is added as
@@ -162,6 +167,7 @@ export class InMemoryTracker implements Tracker {
     return {
       items,
       since: new Date(since).toISOString(),
+      defectsRead: this.readsDefects(),
       notes:
         unrecorded > 0
           ? [

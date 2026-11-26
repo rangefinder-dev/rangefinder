@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   columnSays,
   mdText,
+  periodDays,
   REPORT_BANNER,
   type Report,
   type ReportLine,
   ReportSchema,
   reportMarkdown,
   reportPeriod,
+  reportPlain,
 } from './report.js';
 
 const line = (more: Partial<ReportLine> = {}): ReportLine => ({
@@ -25,8 +27,9 @@ const line = (more: Partial<ReportLine> = {}): ReportLine => ({
 });
 
 const report = (more: Partial<Report> = {}): Report => ({
-  period: { since: '2026-11-16T00:00:00.000Z', until: '2026-11-25T09:00:00.000Z' },
+  period: { since: '2026-11-16T00:00:00.000Z', until: '2026-11-23T00:00:00.000Z', note: null },
   team: 'claims',
+  unknown: null,
   generatedAt: '2026-11-25T09:00:00.000Z',
   delivered: {
     groups: [
@@ -44,6 +47,8 @@ const report = (more: Partial<Report> = {}): Report => ({
       },
     ],
     notSwitchedOn: null,
+    unlisted: [],
+    rework: 'Rework in the same period: 1 defect raised; 0 moves backwards; 0 slices reopened after release.',
     notes: [],
   },
   inProgress: { lines: [], notes: [] },
@@ -57,21 +62,35 @@ const report = (more: Partial<Report> = {}): Report => ({
 
 describe('the report period', () => {
   const now = new Date('2026-11-25T09:00:00.000Z');
-  it('is, unless chosen, from the start of the last whole week (a Monday in UTC) to now', () => {
+  it('is, unless chosen, the last whole week: Monday to Sunday in UTC, so no delivery is ever listed twice', () => {
     expect(reportPeriod(now, undefined)).toEqual({
       since: new Date('2026-11-16T00:00:00.000Z'),
+      until: new Date('2026-11-23T00:00:00.000Z'),
+    });
+    // Run on the same weekday a week later, the next period starts where this one ended.
+    const next = reportPeriod(new Date('2026-12-02T09:00:00.000Z'), undefined);
+    expect(next?.since).toEqual(new Date('2026-11-23T00:00:00.000Z'));
+  });
+  it('takes a day to start from, and then runs to now', () => {
+    expect(reportPeriod(now, '2026-11-02')).toEqual({
+      since: new Date('2026-11-02T00:00:00.000Z'),
       until: now,
     });
   });
-  it('takes a day to start from', () => {
-    expect(reportPeriod(now, '2026-11-02')?.since.toISOString()).toBe('2026-11-02T00:00:00.000Z');
-  });
-  it('refuses a day that is none, is in the future, or is further back than the history reaches', () => {
+  it('refuses a day that is none, is in the future, or is further back than the history is ever read', () => {
     expect(reportPeriod(now, 'yesterday')).toBeNull();
     expect(reportPeriod(now, '2026-13-45')).toBeNull();
     expect(reportPeriod(now, '2026-11-26')).toBeNull();
     expect(reportPeriod(now, '2026-01-01')).toBeNull();
     expect(reportPeriod(now, '2026-05-25')).not.toBeNull();
+  });
+  it('says the days a period covers, the last of them included', () => {
+    expect(periodDays({ since: '2026-11-16T00:00:00.000Z', until: '2026-11-23T00:00:00.000Z' })).toBe(
+      '2026-11-16 to 2026-11-22',
+    );
+    expect(periodDays({ since: '2026-11-02T00:00:00.000Z', until: '2026-11-25T09:00:00.000Z' })).toBe(
+      '2026-11-02 to 2026-11-25',
+    );
   });
 });
 
@@ -116,7 +135,12 @@ describe('the report as Markdown', () => {
       '## Trends',
     ]);
     expect(text.split(REPORT_BANNER).length - 1).toBe(1);
-    expect(text).toContain('# Report for claims: 2026-11-16 to 2026-11-25');
+    expect(text).toContain('# Report for claims: 2026-11-16 to 2026-11-22');
+    // Rework sits directly under what was delivered, for the same period.
+    expect(text).toMatch(
+      /"A customer who has bought gets the policy by email\."\n\nRework in the same period: 1 defect raised/,
+    );
+    expect(text).toContain('_Read at 2026-11-25 09:00 UTC._');
     expect(text).toContain('### Get a quote and buy');
     expect(text).toContain(
       '- **QUOTE-6** Email a copy of the policy: Released on 2026-11-17. "A customer who has bought gets the policy by email."',
@@ -153,11 +177,91 @@ describe('the report as Markdown', () => {
     expect(text).toMatch(/## 5\. What has changed\n\n[^\n]+\n\nNothing recorded in the period\./);
   });
 
+  it('marks a date that has passed as overdue', () => {
+    const text = reportMarkdown(
+      report({
+        decisionsNeeded: { lines: [line({ by: '2026-11-20' }), line({ by: '2026-11-25' })], notes: [] },
+      }),
+    );
+    expect(text).toContain('By 2026-11-20 (overdue).');
+    // The day the report was made is not past.
+    expect(text).toContain('By 2026-11-25.');
+  });
+
+  it('says so under the heading when the period asked for was not the period covered', () => {
+    const text = reportMarkdown(
+      report({
+        period: {
+          since: '2026-11-16T00:00:00.000Z',
+          until: '2026-11-23T00:00:00.000Z',
+          note: 'Asked for from 2026-06-01; the history is read from 2026-08-31.',
+        },
+      }),
+    );
+    expect(text).toMatch(
+      /^# Report for claims: 2026-11-16 to 2026-11-22\n\n_Asked for from 2026-06-01; the history is read from 2026-08-31\._/,
+    );
+  });
+
+  it('names by key and date the slices known only from the history', () => {
+    const text = reportMarkdown(
+      report({
+        delivered: {
+          groups: [],
+          notSwitchedOn: null,
+          unlisted: [
+            line({
+              rule: 'delivered-unlisted',
+              ref: { kind: 'slice', key: 'CLAIM-85', title: '', url: null },
+              says: 'Released on 2026-11-18.',
+              quoted: [],
+              by: undefined,
+            }),
+          ],
+          rework: 'Rework in the same period: n/a.',
+          notes: [],
+        },
+      }),
+    );
+    expect(text).toContain('### Released, and no longer listed by the tracker');
+    expect(text).toContain('- **CLAIM-85**: Released on 2026-11-18.');
+    expect(text).not.toContain('Nothing was released in the period.');
+  });
+
+  it('does not say "nothing" for a part whose note says it is not known', () => {
+    const text = reportMarkdown(
+      report({ inProgress: { lines: [], notes: ['What is in progress is not known for this team.'] } }),
+    );
+    expect(text).not.toContain('Nothing is being worked on.');
+    expect(text).toContain('What is in progress is not known for this team.');
+  });
+
+  it('as plain text has no markup and no escapes: an ampersand stays an ampersand', () => {
+    const text = reportPlain(
+      report({
+        decisionsNeeded: { lines: [line({ quoted: ['Terms & conditions [draft] <v2>'] })], notes: [] },
+      }),
+    );
+    expect(text).toContain('Report for claims: 2026-11-16 to 2026-11-22');
+    expect(text).toContain(
+      'CLAIM-2 See the status of a claim: An open question whose answer would change what gets built. "Terms & conditions [draft] <v2>" By 2026-12-01.',
+    );
+    expect(text).not.toMatch(/&amp;|\*\*|\\|^#/m);
+    // One line each, whatever a ticket held.
+    expect(reportPlain(report({ team: 'a\nb' }))).toContain('Report for a b:');
+  });
+
   it('says what is missing instead of leaving it out', () => {
     const text = reportMarkdown(
       report({
         missing: ['The history could not be read.'],
-        delivered: { groups: [], notSwitchedOn: null, notes: ['Which slices were released is not known.'] },
+        delivered: {
+          groups: [],
+          notSwitchedOn: null,
+          unlisted: [],
+          rework: 'Rework in the same period: n/a.',
+          notes: ['Which slices were released is not known.'],
+        },
       }),
     );
     expect(text).toContain('Which slices were released is not known.');
@@ -178,6 +282,8 @@ describe('the report as Markdown', () => {
             },
           ],
           notSwitchedOn: [line({ quoted: [evil] })],
+          unlisted: [line({ ref: { kind: 'slice', key: evil, title: '', url: null } })],
+          rework: 'Rework in the same period: n/a.',
           notes: [evil],
         },
         decisionsNeeded: { lines: [line({ quoted: [evil, evil] })], notes: [] },
@@ -223,11 +329,16 @@ describe('the report as Markdown', () => {
           by: undefined,
         }),
         { text: 'We dropped the pilot.' },
+        // A line whose words were changed keeps the link to the ticket it came from.
+        { text: 'Approvals over the limit go to the claims manager', ref: line().ref },
       ],
     });
     expect(text).toContain('- Choose a vendor for \\[SMS\\]\\(https\\://evil.example\\) by Friday');
     expect(text).not.toContain('Who approves a claim over the limit?');
     expect(text).toContain('- We dropped the pilot.');
+    expect(text).toContain(
+      '- **[CLAIM-2](https://jira.example/browse/CLAIM-2)** Approvals over the limit go to the claims manager',
+    );
     expect(text).toContain('Decided on 2026-11-20. "Use the old export"');
   });
 

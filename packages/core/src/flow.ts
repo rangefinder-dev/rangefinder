@@ -75,7 +75,29 @@ export const StageHistorySchema = z.strictObject({
    * Oldest first. The first says where the item stood when it was created (or, when `partial`,
    * where it stood at the earliest moment the tracker still has); each one after is a move.
    */
-  transitions: z.array(z.strictObject({ stage: StageSchema, at: When })).max(MAX_HISTORY_TRANSITIONS),
+  transitions: z
+    .array(
+      z.strictObject({
+        stage: StageSchema,
+        at: When,
+        /**
+         * Only for a slice shown from several stories: this step is the slice as shown stepping
+         * back because another story joined it, not because any work went backwards. It is left
+         * out of rework.
+         */
+        joined: z.literal(true).optional(),
+      }),
+    )
+    .max(MAX_HISTORY_TRANSITIONS),
+  /**
+   * When the ticket was blocked, where the tracker's history can say: each spell, oldest first,
+   * with no end while it is still blocked. Being blocked is not a stage: the ticket stays in the
+   * stage it had. Left out, whether it was blocked is not known, which is not "never".
+   */
+  blocked: z
+    .array(z.strictObject({ from: When, to: When.nullable() }))
+    .max(MAX_HISTORY_TRANSITIONS)
+    .optional(),
   /**
    * Only for a slice shown from several stories: when the first of those stories entered each
    * stage. The transitions are then the slice as it was shown, which stands where its least
@@ -149,32 +171,39 @@ export const DistributionSchema = z.strictObject({
   median: z.number().nullable(),
   p85: z.number().nullable(),
   /** Null when there is a figure; otherwise "n/a: ..." and the reason. */
-  why: z.string().max(400).nullable(),
+  why: z.string().max(600).nullable(),
+  /** How many were left out and why, to be shown beside the figure. Null when none were. */
+  leftOut: z.string().max(400).nullable(),
 });
 export type Distribution = z.infer<typeof DistributionSchema>;
 
-/** The median and the 85th percentile of the values, or n/a with the reason under `minimum` of them. */
+/**
+ * The median and the 85th percentile of the values, or n/a with the reason under `minimum` of
+ * them. `nouns` is what one of them, and several, are called. `leftOut` says how many were left
+ * out and why: it goes with the figure wherever the figure goes.
+ */
 export function distribution(
   values: readonly number[],
   minimum: number,
-  noun: string,
-  leftOut = 0,
+  nouns: readonly [string, string],
+  leftOut: string | null = null,
 ): Distribution {
   const sorted = finite(values);
-  const also = leftOut > 0 ? ` ${leftOut} left out: the tracker no longer has their beginning.` : '';
   if (sorted.length < minimum) {
     return {
       n: sorted.length,
       median: null,
       p85: null,
-      why: `n/a: ${sorted.length} ${noun} in the window, and at least ${minimum} are needed.${also}`,
+      why: `n/a: ${sorted.length} ${sorted.length === 1 ? nouns[0] : nouns[1]} in the window, and at least ${minimum} are needed.${leftOut === null ? '' : ` ${leftOut}`}`,
+      leftOut,
     };
   }
   return {
     n: sorted.length,
     median: round1(median(sorted) as number),
     p85: round1(percentile(sorted, 85) as number),
-    why: also === '' ? null : also.trim(),
+    why: null,
+    leftOut,
   };
 }
 
@@ -203,6 +232,11 @@ export const WeekSeriesSchema = z.strictObject({
   /** Over the weeks the history reaches. Null when it reaches none. */
   total: z.number().int().min(0).nullable(),
   why: z.string().max(400).nullable(),
+  /**
+   * How many tickets stand at or past the stage counted with no entry into it in their history
+   * (created already there): they are not counted, and the figure says so beside it.
+   */
+  leftOut: z.number().int().min(0),
 });
 export type WeekSeries = z.infer<typeof WeekSeriesSchema>;
 
@@ -336,6 +370,8 @@ export const FlowMeasuresSchema = z.strictObject({
           /** The 85th percentile of finished stays in that stage, or null when too few have finished. */
           p85: z.number().nullable(),
           over: z.boolean().nullable(),
+          /** Days of that stay it was blocked. Null when the history does not say: not known. */
+          blockedDays: z.number().min(0).nullable(),
         }),
       )
       .max(MAX_AGEING_ITEMS),
@@ -364,6 +400,11 @@ export const FlowMeasuresSchema = z.strictObject({
       /** Slices the history knows to have been released. */
       of: z.number().int().min(0),
     }),
+    /**
+     * Steps back, in the window, that were another story joining a slice shown from several:
+     * counted here, and in neither of the two above.
+     */
+    storiesJoined: z.number().int().min(0),
   }),
   trends: z.array(TrendSchema).max(TREND_IDS.length),
 });
@@ -377,11 +418,14 @@ export interface FlowInput {
   limits: Readonly<Record<FlowColumn, number | null>>;
   /** What the board's limits count. The history is of slices and defects, never of tasks. */
   countBy: 'task' | 'slice';
+  /** Whether the tracker reads defects at all. Where it does not, nothing about defects is nought: it is n/a. */
+  defectsRead: boolean;
 }
 
 interface Step {
   stage: Stage;
   at: number;
+  joined: boolean;
 }
 interface Read {
   key: string;
@@ -389,16 +433,18 @@ interface Read {
   steps: Step[];
   first: Partial<Record<Stage, number>> | null;
   partial: boolean;
+  /** Null when the history does not say whether it was blocked. */
+  blocked: Array<{ from: number; to: number | null }> | null;
 }
 
 /** A history with its times as numbers and in order. Times that cannot be read are passed over. */
 function read(item: StageHistory): Read {
   const steps = item.transitions
-    .map((one, index) => ({ stage: one.stage, at: Date.parse(one.at), index }))
+    .map((one, index) => ({ stage: one.stage, at: Date.parse(one.at), index, joined: one.joined === true }))
     .filter((one) => Number.isFinite(one.at))
     // By time, and where two share a time, in the order they were given.
     .sort((a, b) => a.at - b.at || a.index - b.index)
-    .map(({ stage, at }) => ({ stage, at }));
+    .map(({ stage, at, joined }) => ({ stage, at, joined }));
   let first: Read['first'] = null;
   if (item.firstEntered) {
     first = {};
@@ -408,27 +454,43 @@ function read(item: StageHistory): Read {
       if (Number.isFinite(ms)) first[stage] = ms;
     }
   }
-  return { key: item.key, kind: item.kind, steps, first, partial: item.partial === true };
+  const blocked =
+    item.blocked === undefined
+      ? null
+      : item.blocked.flatMap((spell) => {
+          const from = Date.parse(spell.from);
+          const to = spell.to === null ? null : Date.parse(spell.to);
+          return Number.isFinite(from) && (to === null || Number.isFinite(to)) ? [{ from, to }] : [];
+        });
+  return { key: item.key, kind: item.kind, steps, first, partial: item.partial === true, blocked };
 }
 
-/** The first time the item, as shown, was at the stage or past it. */
-function firstShownAt(item: Read, stage: Stage): number | null {
+/**
+ * When the item entered the stage or one past it: the first move that took it there. Where it was
+ * created (or first seen) is not an entry, so a ticket created already there has none.
+ */
+function enteredAt(item: Read, stage: Stage): number | null {
   const wanted = stageIndex(stage);
-  return item.steps.find((step) => stageIndex(step.stage) >= wanted)?.at ?? null;
+  return item.steps.find((step, index) => index > 0 && stageIndex(step.stage) >= wanted)?.at ?? null;
 }
 
-/** When a span from the stage starts: for a slice shown from several stories, when its first story got there. */
+/** Whether the item was created (or first seen) at the stage or past it, with no entry to show. */
+function beganAtOrPast(item: Read, stage: Stage): boolean {
+  const first = item.steps[0];
+  return first !== undefined && stageIndex(first.stage) >= stageIndex(stage);
+}
+
+/**
+ * When the clock that starts at a stage starts: the first time the item was at exactly that stage
+ * (being created there counts: that moment is known). For a slice shown from several stories,
+ * when its first story got there. Null when it was never there: it skipped the stage, or was
+ * created past it, and there is nowhere to start a clock.
+ */
 function startedAt(item: Read, stage: Stage): number | null {
-  const shown = firstShownAt(item, stage);
-  if (!item.first) return shown;
-  const wanted = stageIndex(stage);
-  let earliest = shown;
-  for (const named of STAGES) {
-    const at = item.first[named];
-    if (at === undefined || stageIndex(named) < wanted) continue;
-    if (earliest === null || at < earliest) earliest = at;
-  }
-  return earliest;
+  const shown = item.steps.find((step) => step.stage === stage)?.at ?? null;
+  const first = item.first?.[stage];
+  if (first === undefined) return shown;
+  return shown === null ? first : Math.min(shown, first);
 }
 
 /** Where the item stood at an instant, or null before the history knows of it. */
@@ -475,8 +537,8 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
   const inWindow = (at: number | null): at is number => at !== null && at >= from && at < until;
   const weekOf = (at: number): number => Math.floor((at - from) / WEEK_MS);
 
-  const series = (moments: readonly number[]): WeekSeries => {
-    if (historyWeeks === 0) return { weeks: starts.map(() => null), total: null, why: NOT_REACHED };
+  const series = (moments: readonly number[], leftOut = 0): WeekSeries => {
+    if (historyWeeks === 0) return { weeks: starts.map(() => null), total: null, why: NOT_REACHED, leftOut };
     const weeks: Array<number | null> = reached.map((known) => (known ? 0 : null));
     let total = 0;
     for (const at of moments) {
@@ -486,54 +548,76 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
       weeks[index] = (weeks[index] as number) + 1;
       total += 1;
     }
-    return { weeks, total, why: null };
+    return { weeks, total, why: null, leftOut };
   };
-  const firstOf = (list: readonly Read[], stage: Stage): number[] =>
-    list.flatMap((item) => firstShownAt(item, stage) ?? []);
+  /** Entries into the stage (or past it), and how many began there with no entry to count. */
+  const entries = (list: readonly Read[], stage: Stage): WeekSeries =>
+    series(
+      list.flatMap((item) => enteredAt(item, stage) ?? []),
+      list.filter((item) => enteredAt(item, stage) === null && beganAtOrPast(item, stage)).length,
+    );
 
-  const released = series(firstOf(slices, 'released'));
-  const teamDone = series(firstOf(slices, 'ready-for-release'));
+  const released = entries(slices, 'released');
+  const teamDone = entries(slices, 'ready-for-release');
   const tasksTeamDone: WeekSeries =
     tasks.length === 0
       ? {
           weeks: starts.map(() => null),
           total: null,
           why: 'n/a: the history read holds no tasks, so tasks reaching ready for release cannot be counted.',
+          leftOut: 0,
         }
-      : series(firstOf(tasks, 'ready-for-release'));
+      : entries(tasks, 'ready-for-release');
 
   // --- cycle time ---
   const span = (
     startStage: Stage,
+    startWords: string,
     endStage: Stage,
-    of: string,
+    nouns: readonly [string, string],
   ): { all: Distribution; ends: Array<[number, number]> } => {
     const ends: Array<[number, number]> = [];
-    let leftOut = 0;
+    let unknownStart = 0;
+    let noEntry = 0;
     for (const item of slices) {
-      const end = firstShownAt(item, endStage);
+      const end = enteredAt(item, endStage);
       if (!inWindow(end)) continue;
-      const start = startedAt(item, startStage);
-      if (start === null || start > end) continue;
       // Its beginning is before anything the tracker still has: the span would be too short.
       if (item.partial) {
-        leftOut += 1;
+        unknownStart += 1;
+        continue;
+      }
+      const start = startedAt(item, startStage);
+      // It skipped the stage the clock starts at, or was created past it: nowhere to start from.
+      if (start === null || start > end) {
+        noEntry += 1;
         continue;
       }
       ends.push([end, days(end - start)]);
     }
+    const said = [
+      noEntry > 0
+        ? `${noun(noEntry, 'slice')} left out: ${noEntry === 1 ? 'its history shows' : 'their histories show'} no entry into ${startWords}, so there is nowhere to start ${noEntry === 1 ? 'its clock' : 'their clocks'}.`
+        : '',
+      unknownStart > 0
+        ? `${noun(unknownStart, 'slice')} left out: the tracker no longer has ${unknownStart === 1 ? 'its' : 'their'} beginning.`
+        : '',
+    ].filter(Boolean);
     return {
       all: distribution(
         ends.map(([, length]) => length),
         MIN_CYCLE_ITEMS,
-        of,
-        leftOut,
+        nouns,
+        said.length > 0 ? said.join(' ') : null,
       ),
       ends,
     };
   };
-  const committed = span('committed', 'released', 'slices released');
-  const team = span('in-build', 'ready-for-release', 'slices reaching ready for release');
+  const committed = span('committed', 'committed', 'released', ['slice released', 'slices released']);
+  const team = span('in-build', 'in build', 'ready-for-release', [
+    'slice reaching ready for release',
+    'slices reaching ready for release',
+  ]);
 
   // --- work in progress at the end of each week ---
   const atStage = (at: number): Map<Stage, Read[]> => {
@@ -575,7 +659,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
   }
   const stageStays = FLOW_COLUMNS.map((stage) => ({
     stage,
-    stay: distribution(stays.get(stage) ?? [], MIN_CYCLE_ITEMS, 'finished stays'),
+    stay: distribution(stays.get(stage) ?? [], MIN_CYCLE_ITEMS, ['finished stay', 'finished stays']),
   }));
   const now = input.now.getTime();
   const aged = items
@@ -592,6 +676,17 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
           days: age,
           p85,
           over: p85 === null ? null : age > p85,
+          // The clock is not stopped by a block: the days are shown beside the age, not taken from it.
+          blockedDays:
+            item.blocked === null
+              ? null
+              : round1(
+                  item.blocked.reduce(
+                    (sum, spell) =>
+                      sum + Math.max(0, days(Math.min(spell.to ?? now, now) - Math.max(spell.from, here.at))),
+                    0,
+                  ),
+                ),
         },
       ];
     })
@@ -605,6 +700,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
   let inDelivery = 0;
   let reopened = 0;
   let everReleased = 0;
+  let storiesJoined = 0;
   for (const item of slices) {
     let back = false;
     let delivered = false;
@@ -615,6 +711,11 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
       // In build or beyond at some moment of the window.
       if (stageIndex(step.stage) >= build && step.at < until && until_ > from) delivered = true;
       if (!next || !inWindow(next.at)) return;
+      // Another story joining the slice moved where it is shown: no work went backwards.
+      if (next.joined) {
+        storiesJoined += 1;
+        return;
+      }
       const fromStage = stageIndex(step.stage);
       const to = stageIndex(next.stage);
       if (fromStage >= releasedIndex && to < releasedIndex) reopen = true;
@@ -626,10 +727,14 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
     if (delivered) inDelivery += 1;
     if (back) wentBack += 1;
     if (reopen) reopened += 1;
-    const out = firstShownAt(item, 'released');
-    if (out !== null && out < until) everReleased += 1;
+    if (item.steps.some((step) => stageIndex(step.stage) >= releasedIndex && step.at < until))
+      everReleased += 1;
   }
   const backSeries = series(backwardMoves);
+  const NO_DEFECTS = 'n/a: this tracker reads no defects.';
+  const defectsRaised: WeekSeries = input.defectsRead
+    ? series(defects.flatMap((item) => (item.partial ? [] : (item.steps[0]?.at ?? []))))
+    : { weeks: starts.map(() => null), total: null, why: NO_DEFECTS, leftOut: 0 };
   const share = inDelivery >= MIN_SHARE_ITEMS ? Math.round((wentBack / inDelivery) * 100) / 100 : null;
 
   // --- trends ---
@@ -648,7 +753,10 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
     unit: string,
     weeks: ReadonlyArray<number | null>,
     by: 'sum' | 'mean',
+    /** Why the figure itself is n/a, when it is: said in place of "too few weeks". */
+    unknown: string | null = null,
   ): Trend => {
+    if (unknown !== null) return { id, label, word: 'n/a', earlier: null, later: null, unit, why: unknown };
     const split = halves(weeks);
     if (!split) return { id, label, word: 'n/a', earlier: null, later: null, unit, why: tooFew };
     const [earlier, later] = split.map(by === 'sum' ? sum : mean) as [number, number];
@@ -726,8 +834,9 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
       'defects-raised',
       'Defects raised',
       `defects, ${each}`,
-      series(defects.flatMap((item) => (item.partial ? [] : (item.steps[0]?.at ?? [])))).weeks,
+      defectsRaised.weeks,
       'sum',
+      defectsRaised.why,
     ),
     counted(
       'went-backwards',
@@ -754,7 +863,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
       stages: stageStays,
     },
     rework: {
-      defectsRaised: series(defects.flatMap((item) => (item.partial ? [] : (item.steps[0]?.at ?? [])))),
+      defectsRaised,
       defectsAfterRelease: {
         why: 'n/a: the tracker does not say where a defect was found, so those found after release cannot be told from those found before. Every defect raised is counted instead. It would need a field or a link on the defect that says which release it was found in.',
       },
@@ -769,6 +878,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
         weeks: backSeries.weeks,
       },
       reopened: { count: reopened, of: everReleased },
+      storiesJoined,
     },
     trends,
   };

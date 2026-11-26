@@ -38,8 +38,9 @@ function item(key: string, steps: Array<[Stage, number]>, more: Partial<StageHis
   };
 }
 
-const measure = (history: StageHistory[], now = MONDAY, weeks = 12) =>
+const measure = (history: StageHistory[], now = MONDAY, weeks = 12, defectsRead = true) =>
   flowMeasures({
+    defectsRead,
     history,
     since: historySince(new Date(now), weeks),
     now: new Date(now),
@@ -152,11 +153,16 @@ describe('percentile and median', () => {
   });
 
   it('say n/a, with the reason and the count, under the minimum', () => {
-    const few = distribution([1, 2, 3], MIN_CYCLE_ITEMS, 'slices released');
+    const nouns = ['slice released', 'slices released'] as const;
+    const few = distribution([1, 2, 3], MIN_CYCLE_ITEMS, nouns);
     expect(few).toMatchObject({ n: 3, median: null, p85: null });
     expect(few.why).toBe('n/a: 3 slices released in the window, and at least 5 are needed.');
-    const enough = distribution([1, 2, 3, 4, 10], MIN_CYCLE_ITEMS, 'slices released');
-    expect(enough).toEqual({ n: 5, median: 3, p85: 10, why: null });
+    // One of something is one of it.
+    expect(distribution([1], MIN_CYCLE_ITEMS, nouns).why).toBe(
+      'n/a: 1 slice released in the window, and at least 5 are needed.',
+    );
+    const enough = distribution([1, 2, 3, 4, 10], MIN_CYCLE_ITEMS, nouns);
+    expect(enough).toEqual({ n: 5, median: 3, p85: 10, why: null, leftOut: null });
   });
 });
 
@@ -265,25 +271,94 @@ describe('the measures', () => {
   it("measures cycle time from committed to released, and the team's own from ready to ready for release", () => {
     const history = [1, 2, 3, 4, 5].map((n) => releasedAt(`A-${n}`, MONDAY - n * WEEK + DAY));
     const flow = measure(history);
-    expect(flow.cycleTime.committedToReleased).toEqual({ n: 5, median: 6, p85: 6, why: null });
+    expect(flow.cycleTime.committedToReleased).toEqual({ n: 5, median: 6, p85: 6, why: null, leftOut: null });
     // The clock starts when it enters in build and stops when it enters ready for release: not at ready.
-    expect(flow.cycleTime.buildToTeamDone).toEqual({ n: 5, median: 3, p85: 3, why: null });
+    expect(flow.cycleTime.buildToTeamDone).toEqual({ n: 5, median: 3, p85: 3, why: null, leftOut: null });
   });
 
-  it('takes the first time at or past a stage, so a slice that skips stages is still measured', () => {
+  it('leaves out of cycle time a slice that never entered the stage the clock starts at, and says how many', () => {
     const released = MONDAY - WEEK;
-    // Never in committed, ready or ready for release: straight from being sliced into build, and out.
+    // Never in committed or in build: from being shaped straight to review, and out.
     const skipper = item('A-9', [
       ['being-sliced', released - 10 * DAY],
-      ['in-build', released - 3 * DAY],
+      ['in-review', released - 3 * DAY],
       ['released', released],
     ]);
-    const flow = measure([skipper, ...[1, 2, 3, 4].map((n) => releasedAt(`A-${n}`, released - n * DAY))]);
+    const flow = measure([skipper, ...[1, 2, 3, 4, 5].map((n) => releasedAt(`A-${n}`, released - n * DAY))]);
     expect(flow.cycleTime.committedToReleased.n).toBe(5);
-    // 3 days for the one that skipped, 6 for the rest.
-    expect(flow.cycleTime.committedToReleased.median).toBe(6);
+    expect(flow.cycleTime.committedToReleased.leftOut).toBe(
+      '1 slice left out: its history shows no entry into committed, so there is nowhere to start its clock.',
+    );
     expect(flow.cycleTime.buildToTeamDone.n).toBe(5);
-    expect(flow.cycleTime.buildToTeamDone.median).toBe(3);
+    expect(flow.cycleTime.buildToTeamDone.leftOut).toBe(
+      '1 slice left out: its history shows no entry into in build, so there is nowhere to start its clock.',
+    );
+    // It was still released, and its history shows the entry: it is in the throughput.
+    expect(flow.throughput.released.total).toBe(6);
+  });
+
+  it('does not count as released, or as done, a ticket created already there: its history shows no entry', () => {
+    const flow = measure([
+      item('A-1', [['released', MONDAY - WEEK + DAY]]),
+      item('A-2', [['ready-for-release', MONDAY - WEEK + DAY]]),
+      releasedAt('A-3', MONDAY - WEEK + 2 * DAY),
+    ]);
+    expect(flow.throughput.released.total).toBe(1);
+    expect(flow.throughput.released.leftOut).toBe(1);
+    expect(flow.throughput.teamDone.total).toBe(1);
+    expect(flow.throughput.teamDone.leftOut).toBe(2);
+  });
+
+  it('says n/a for defects, never nought, where the tracker reads none', () => {
+    const flow = measure([releasedAt('A-1', MONDAY - WEEK)], MONDAY, 12, false);
+    const why = 'n/a: this tracker reads no defects.';
+    expect(flow.rework.defectsRaised).toEqual({
+      weeks: flow.weeks.map(() => null),
+      total: null,
+      why,
+      leftOut: 0,
+    });
+    const trend = flow.trends.find((one) => one.id === 'defects-raised');
+    expect(trend).toMatchObject({ word: 'n/a', earlier: null, later: null, why });
+    expect(JSON.stringify(flow.rework.defectsRaised)).not.toContain('"total":0');
+  });
+
+  it('keeps the ageing clock running through blocked time, and shows the blocked days where they are known', () => {
+    const blocked = item('B-1', [['in-build', MONDAY - 10 * DAY]], {
+      blocked: [
+        { from: iso(MONDAY - 8 * DAY), to: iso(MONDAY - 6 * DAY) },
+        // Still blocked now.
+        { from: iso(MONDAY - DAY), to: null },
+      ],
+    });
+    const flow = measure([blocked, item('B-2', [['in-build', MONDAY - 4 * DAY]])]);
+    expect(flow.ageing.items.map((one) => [one.key, one.days, one.blockedDays])).toEqual([
+      ['B-1', 10, 3],
+      // Its history does not say whether it was blocked: not known, which is not nought.
+      ['B-2', 4, null],
+    ]);
+  });
+
+  it('does not call it rework when a later story joins a slice shown from several', () => {
+    const grouped = item('G-1', [
+      ['in-build', MONDAY - 30 * DAY],
+      ['released', MONDAY - 20 * DAY],
+    ]);
+    // A second story is raised after the first was released: the slice as shown steps back.
+    grouped.transitions.push({ stage: 'ready', at: iso(MONDAY - 10 * DAY), joined: true });
+    const flow = measure([grouped, releasedAt('A-2', MONDAY - 9 * DAY)]);
+    expect(flow.rework.reopened.count).toBe(0);
+    expect(flow.rework.wentBackwards.count).toBe(0);
+    expect(flow.rework.storiesJoined).toBe(1);
+    const real = measure([
+      item('G-2', [
+        ['in-build', MONDAY - 30 * DAY],
+        ['released', MONDAY - 20 * DAY],
+        ['ready', MONDAY - 10 * DAY],
+      ]),
+    ]);
+    expect(real.rework.reopened.count).toBe(1);
+    expect(real.rework.storiesJoined).toBe(0);
   });
 
   it('counts a slice that went backwards once, and measures it from its first start to its first release', () => {
@@ -358,6 +433,7 @@ describe('the measures', () => {
       now: new Date(MONDAY),
       limits,
       countBy: 'task',
+      defectsRead: true,
     });
     const column = byTask.wip.columns.find((one) => one.stage === 'in-build');
     expect(column?.comparable).toBe(false);
@@ -377,7 +453,13 @@ describe('the measures', () => {
     ]);
     // Not started is not in flight, so it has no age here.
     expect(flow.ageing.items.map((one) => one.key)).toEqual(['B-1', 'B-2']);
-    expect(flow.ageing.items[0]).toMatchObject({ stage: 'in-build', days: 9, p85: 1, over: true });
+    expect(flow.ageing.items[0]).toMatchObject({
+      stage: 'in-build',
+      days: 9,
+      p85: 1,
+      over: true,
+      blockedDays: null,
+    });
     expect(flow.ageing.items[1]).toMatchObject({ stage: 'in-review', days: 0.5, p85: 1, over: false });
     expect(flow.ageing.over).toBe(1);
   });
@@ -417,12 +499,14 @@ describe('the measures', () => {
       ),
     ]);
     expect(flow.cycleTime.committedToReleased.n).toBe(0);
-    expect(flow.cycleTime.committedToReleased.why).toMatch(/1 left out/);
+    expect(flow.cycleTime.committedToReleased.why).toMatch(
+      /1 slice left out: the tracker no longer has its beginning/,
+    );
   });
 
   it('never names a person: nothing in the measures but keys, stages, numbers and fixed words', () => {
     const flow = measure([releasedAt('A-1', MONDAY - WEEK), item('B-1', [['in-build', MONDAY - 9 * DAY]])]);
-    const allowed = new Set(['key', 'kind', 'stage', 'days', 'p85', 'over']);
+    const allowed = new Set(['key', 'kind', 'stage', 'days', 'p85', 'over', 'blockedDays']);
     for (const one of flow.ageing.items)
       for (const field of Object.keys(one)) expect(allowed).toContain(field);
     expect(JSON.stringify(flow)).not.toMatch(/claims|assignee|author|person|owner/i);

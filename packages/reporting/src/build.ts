@@ -79,7 +79,22 @@ export interface ReportRelease {
 
 export interface ReportInput {
   now: Date;
+  /** From `since` up to, and not including, `until`. Already held to the window the history was read for. */
   period: { since: Date; until: Date };
+  /** Set when that is not the period that was asked for: the report says so under its heading. */
+  periodNote: string | null;
+  /**
+   * Set when nothing at all is known for the team asked about (no ticket carries its name, or the
+   * history holds none of its tickets): why, and which teams there are. Parts 1 and 2 then say
+   * that delivery and progress are not known. They never say that nothing happened.
+   */
+  unknown: string | null;
+  /** What makes the figures less than whole (tickets left out or cut short): said beside them. */
+  caveats: readonly string[];
+  /** How many more are blocked than `blocked` lists. */
+  blockedMore: number;
+  /** How many more committed slices there are than the forecast is given for. */
+  queueMore: number;
   team: string | null;
   /** The slices in flight, and those released lately. */
   slices: readonly Slice[];
@@ -116,43 +131,65 @@ const capital = (words: string): string => words.charAt(0).toUpperCase() + words
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 const byKey = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
 const link = (url: string | null | undefined): string | null => (url && isLinkUrl(url) ? url : null);
+/** Cut to a bound by whole characters, so a cut never leaves half of one. */
+const clip = (text: string, max: number): string =>
+  text.length <= max ? text : Array.from(text).slice(0, max).join('').slice(0, max);
 
 /** The first sentence of a slice's intent, as one line. Untrusted: it is only ever quoted. */
 function firstSentence(intent: string): string {
-  const line = intent.replace(/\s+/g, ' ').trim();
+  const line = intent.slice(0, 4000).replace(/\s+/g, ' ').trim();
   const end = line.search(/(?<=[.!?])\s/);
-  return Array.from(end === -1 ? line : line.slice(0, end))
-    .slice(0, 240)
-    .join('');
+  return clip(end === -1 ? line : line.slice(0, end), 240);
 }
 
 const DECISION_WORDS = { release: 'release', 'do-not-release': 'do not release' } as const;
 const RULE_ORDER = ['release-undecided', 'blocked', 'open-question'];
+const MAX_SAYS = 600;
+const MAX_QUOTE = 600;
+
+/** A line with every piece of text held to the bound the report's shape gives it. */
+function bounded(line: ReportLine): ReportLine {
+  return {
+    ...line,
+    rule: clip(line.rule, 60),
+    ref:
+      line.ref === null
+        ? null
+        : { ...line.ref, key: clip(line.ref.key, 100) || '-', title: clip(line.ref.title, 300) },
+    says: clip(line.says, MAX_SAYS),
+    quoted: line.quoted.slice(0, 6).map((words) => clip(words, MAX_QUOTE)),
+  };
+}
 
 export function buildReport(input: ReportInput): Report {
   const stageWords = input.stageLabel;
   const since = input.period.since.getTime();
   const until = input.period.until.getTime();
+  /** In the period: from its first moment up to, and not including, its last. */
   const inPeriod = (at: string): boolean => {
     const ms = Date.parse(at);
-    return ms >= since && ms <= until;
+    return ms >= since && ms < until;
   };
   const slices = new Map(input.slices.map((slice) => [slice.key, slice]));
   const refOf = (slice: Slice): ReportRef => ({
     kind: 'slice',
-    key: slice.key.slice(0, 100),
-    title: slice.title.slice(0, 300),
+    key: slice.key,
+    title: slice.title,
     url: link(slice.url),
   });
   const cut = (lines: ReportLine[], notes: string[]): ReportLine[] => {
-    if (lines.length <= MAX_REPORT_LINES) return lines;
-    notes.push(
-      `${lines.length - MAX_REPORT_LINES} more are not listed: a part holds at most ${MAX_REPORT_LINES} lines.`,
-    );
-    return lines.slice(0, MAX_REPORT_LINES);
+    if (lines.length > MAX_REPORT_LINES) {
+      notes.push(
+        `${lines.length - MAX_REPORT_LINES} more are not listed: a part holds at most ${MAX_REPORT_LINES} lines.`,
+      );
+    }
+    return lines.slice(0, MAX_REPORT_LINES).map(bounded);
   };
-  const bounded = (notes: string[]): string[] =>
-    notes.slice(0, MAX_REPORT_NOTES).map((note) => note.slice(0, 600));
+  const notesOf = (notes: readonly string[]): string[] =>
+    [...new Set(notes)].slice(0, MAX_REPORT_NOTES).map((note) => clip(note, 600));
+  const unknown = input.unknown;
+  const history = unknown === null ? input.history : null;
+  const blockedKeys = new Set(input.blocked.map((one) => one.key));
 
   // The day each release that is due is due, by the slices it holds: the date by which a decision
   // about one of those slices matters.
@@ -168,25 +205,34 @@ export function buildReport(input: ReportInput): Report {
   // --- 1. Delivered ---
   const deliveredNotes: string[] = [];
   const delivered: Array<{ feature: string | null; line: ReportLine }> = [];
+  const unlisted: ReportLine[] = [];
   const flagged = input.release !== null && input.release.flagLevel !== 'none';
   const notSwitchedOn: ReportLine[] | null = input.release === null ? null : [];
-  if (input.history === null) {
+  if (unknown !== null) {
+    deliveredNotes.push(`What was delivered is not known for this team. ${unknown}`);
+  } else if (history === null) {
     deliveredNotes.push(
       'Which slices were released in the period is not known: the history of the tracker could not be read.',
     );
   } else {
-    const unlisted: string[] = [];
-    const out = input.history
+    const out = history
       .filter((item) => item.kind === 'slice')
       .flatMap((item) => {
-        const first = item.transitions.find((step) => isReleased(step.stage));
+        // Its release is the move that took it there: a ticket created already released shows none.
+        const first = item.transitions.find((step, index) => index > 0 && isReleased(step.stage));
         return first && inPeriod(first.at) ? [{ key: item.key, at: first.at }] : [];
       })
       .sort((a, b) => byKey(a.key, b.key));
     for (const { key, at } of out) {
       const slice = slices.get(key);
       if (!slice) {
-        unlisted.push(key);
+        // All that is known of it is its key and when: said, never only counted.
+        unlisted.push({
+          rule: 'delivered-unlisted',
+          ref: { kind: 'slice', key, title: '', url: null },
+          says: `Released on ${day(at)}. Known from the history alone: the tracker no longer lists it, so its title and feature are not known.`,
+          quoted: [],
+        });
         continue;
       }
       const intent = firstSentence(slice.intent);
@@ -213,107 +259,164 @@ export function buildReport(input: ReportInput): Report {
             : `its flag is recorded as ${RUNG_WORDS[rung]}.`;
       notSwitchedOn?.push({ ...base, rule: 'not-switched-on', says: `Released on ${day(at)}; ${flag}` });
     }
-    if (unlisted.length > 0) {
-      deliveredNotes.push(
-        `${plural(unlisted.length, 'slice')} released in the period ${unlisted.length === 1 ? 'is' : 'are'} not in the list the tracker gave: ${unlisted.slice(0, 10).join(', ')}${unlisted.length > 10 ? ' and more' : ''}.`,
-      );
-    }
   }
   const features = [...new Set(delivered.map((one) => one.feature))].sort((a, b) =>
     a === null ? 1 : b === null ? -1 : a < b ? -1 : a > b ? 1 : 0,
   );
+  if (features.length > MAX_REPORT_LINES) {
+    deliveredNotes.push(`${features.length - MAX_REPORT_LINES} more features are not listed.`);
+  }
   const groups = features.slice(0, MAX_REPORT_LINES).map((feature) => ({
-    feature: feature === null ? null : feature.slice(0, 300),
+    feature: feature === null ? null : clip(feature, 300),
     lines: cut(
       delivered.filter((one) => one.feature === feature).map((one) => one.line),
       deliveredNotes,
     ),
   }));
 
+  // Rework for the same period, beside the output: the book says never to show one without the other.
+  const build = stageIndex('in-build');
+  const releasedAt = stageIndex('released');
+  let rework: string;
+  if (unknown !== null) rework = 'n/a: nothing is known for this team.';
+  else if (history === null) rework = 'n/a: the history of the tracker could not be read.';
+  else {
+    let back = 0;
+    let reopened = 0;
+    let raised = 0;
+    for (const item of history) {
+      if (item.kind === 'defect') {
+        const first = item.transitions[0];
+        if (first && item.partial !== true && inPeriod(first.at)) raised += 1;
+        continue;
+      }
+      if (item.kind !== 'slice') continue;
+      let reopen = false;
+      item.transitions.forEach((step, index) => {
+        const before = item.transitions[index - 1];
+        // A story joining a slice shown from several moved where it is shown: nothing went backwards.
+        if (!before || step.joined === true || !inPeriod(step.at)) return;
+        const from = stageIndex(before.stage);
+        const to = stageIndex(step.stage);
+        if (from >= build && to < from) back += 1;
+        if (from >= releasedAt && to < releasedAt) reopen = true;
+      });
+      if (reopen) reopened += 1;
+    }
+    rework = [
+      input.defectsRead
+        ? `${plural(raised, 'defect')} raised`
+        : 'defects raised n/a (this tracker reads no defects)',
+      `${plural(back, 'move')} back to an earlier stage`,
+      `${plural(reopened, 'slice')} reopened after release.`,
+    ].join('; ');
+  }
+
   // --- 2. In progress ---
   const progressNotes: string[] = [];
   const progress: ReportLine[] = [];
-  if (input.columns === null) progressNotes.push("The board's counts against its limits could not be read.");
-  for (const column of input.columns ?? []) {
-    progress.push({ rule: 'column', ref: null, says: columnSays(column, input.countBy), quoted: [] });
-  }
-  // Unplanned work, as what happened: of what the team finished in the period, how much was
-  // not planned. Nothing is set aside for it beforehand, so nothing is compared with a reserve.
-  const done = stageIndex('ready-for-release');
-  const doneWords = stageWords('ready-for-release');
-  let unplanned: string;
-  if (input.history === null) unplanned = 'n/a: the history of the tracker could not be read.';
-  else if (!input.defectsRead) {
-    unplanned = 'n/a: this tracker reads no defects, so unplanned work cannot be told from planned.';
+  if (unknown !== null) {
+    progressNotes.push(`What is in progress is not known for this team. ${unknown}`);
   } else {
-    const finished = input.history.filter((item) => {
-      if (item.kind === 'task') return false;
-      const first = item.transitions.find((step) => stageIndex(step.stage) >= done);
-      return first !== undefined && inPeriod(first.at);
-    });
-    const defectsDone = finished.filter((item) => item.kind === 'defect').length;
-    unplanned =
-      finished.length === 0
-        ? `n/a: nothing reached ${doneWords} in the period, so there is no share to give.`
-        : `${defectsDone} of the ${finished.length} items the team finished in the period${
-            finished.length >= MIN_SHARE_ITEMS
-              ? ` (${Math.round((defectsDone / finished.length) * 100)}%)`
-              : ''
-          } ${defectsDone === 1 ? 'was a defect' : 'were defects'}. Finished means reaching ${doneWords}. Only defects can be counted as unplanned: the tracker carries no mark of urgency on a slice.`;
-  }
-  progress.push({ rule: 'unplanned', ref: null, says: `Unplanned work: ${unplanned}`, quoted: [] });
+    if (input.columns === null)
+      progressNotes.push("The board's counts against its limits could not be read.");
+    for (const column of input.columns ?? []) {
+      progress.push({ rule: 'column', ref: null, says: columnSays(column, input.countBy), quoted: [] });
+    }
 
-  const ages = new Map((input.flow?.ageing.items ?? []).map((item) => [item.key, item]));
-  const aged = (key: string, stage: Stage): string => {
-    const age = ages.get(key);
-    if (!age || age.stage !== stage) return '.';
-    const length = `${age.days} ${age.days === 1 ? 'day' : 'days'}`;
-    return age.over === true
-      ? ` for ${length}: longer than 85 in a hundred finished stays there (${age.p85} days).`
-      : ` for ${length}.`;
-  };
-  const worked = input.slices
-    .filter(
-      (slice) =>
-        stageIndex(slice.stage) >= stageIndex('in-build') &&
-        stageIndex(slice.stage) <= stageIndex('in-testing'),
-    )
-    .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || byKey(a.key, b.key));
-  for (const slice of worked) {
-    progress.push({
-      rule: 'in-flight',
-      ref: refOf(slice),
-      says: `${capital(stageWords(slice.stage))}${aged(slice.key, slice.stage)}`,
-      quoted: [],
-    });
-  }
-  const defects = new Map(input.defects.map((defect) => [defect.key, defect]));
-  for (const age of input.flow?.ageing.items ?? []) {
-    const defect = defects.get(age.key);
-    if (age.kind !== 'defect' || age.over !== true || !defect) continue;
-    progress.push({
-      rule: 'defect-ageing',
-      ref: {
-        kind: 'defect',
-        key: defect.key.slice(0, 100),
-        title: defect.title.slice(0, 300),
-        url: link(defect.url),
-      },
-      says: `A defect, ${stageWords(age.stage)}${aged(age.key, age.stage)}`,
-      quoted: [],
-    });
+    // Unplanned work, as what happened: of what reached ready for release in the period, how much
+    // was not planned. Nothing is set aside for it beforehand, so nothing is held against a reserve.
+    // Each side of the share says what it counts: slices and defects that entered the stage, no tasks.
+    const done = stageIndex('ready-for-release');
+    const doneWords = stageWords('ready-for-release');
+    let unplanned: string;
+    if (history === null) unplanned = 'n/a: the history of the tracker could not be read.';
+    else if (!input.defectsRead) {
+      unplanned = 'n/a: this tracker reads no defects, so unplanned work cannot be told from planned.';
+    } else {
+      const reached = history.filter((item) => {
+        if (item.kind === 'task') return false;
+        const first = item.transitions.find((step, index) => index > 0 && stageIndex(step.stage) >= done);
+        return first !== undefined && inPeriod(first.at);
+      });
+      const defectsDone = reached.filter((item) => item.kind === 'defect').length;
+      const slicesDone = reached.length - defectsDone;
+      const share =
+        reached.length >= MIN_SHARE_ITEMS
+          ? ` (${Math.round((defectsDone / reached.length) * 100)}% of the ${reached.length})`
+          : '';
+      unplanned =
+        reached.length === 0
+          ? `n/a: nothing reached ${doneWords} in the period, so there is no share to give.`
+          : `of the ${plural(slicesDone, 'slice')} and ${plural(defectsDone, 'defect')} that reached ${doneWords} in the period, ${
+              defectsDone === 0
+                ? 'none was unplanned'
+                : `the ${plural(defectsDone, 'defect')} ${defectsDone === 1 ? 'was' : 'were'} unplanned${share}`
+            }. Only defects can be counted as unplanned: the tracker carries no mark of urgency on a slice.`;
+    }
+    progress.push({ rule: 'unplanned', ref: null, says: `Unplanned work: ${unplanned}`, quoted: [] });
+
+    const ages = new Map((input.flow?.ageing.items ?? []).map((item) => [item.key, item]));
+    const days = (n: number): string => `${n} ${n === 1 ? 'day' : 'days'}`;
+    const aged = (key: string, stage: Stage): string => {
+      const age = ages.get(key);
+      if (!age || age.stage !== stage) return '.';
+      const blocked =
+        age.blockedDays !== null && age.blockedDays > 0 ? ` Blocked for ${age.blockedDays} of them.` : '';
+      return age.over === true && age.p85 !== null
+        ? ` for ${days(age.days)}: longer than 85 in a hundred finished stays there (${days(age.p85)}).${blocked}`
+        : ` for ${days(age.days)}.${blocked}`;
+    };
+    const worked = input.slices
+      .filter(
+        (slice) =>
+          stageIndex(slice.stage) >= stageIndex('in-build') &&
+          stageIndex(slice.stage) <= stageIndex('in-testing'),
+      )
+      .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || byKey(a.key, b.key));
+    for (const slice of worked) {
+      progress.push({
+        rule: 'in-flight',
+        ref: refOf(slice),
+        says: `${capital(stageWords(slice.stage))}${aged(slice.key, slice.stage)}`,
+        quoted: [],
+      });
+    }
+    // Waiting to start is where work sits unnoticed: what is ageing in ready is listed too.
+    for (const slice of [...input.slices].sort((a, b) => byKey(a.key, b.key))) {
+      if (slice.stage !== 'ready' || ages.get(slice.key)?.over !== true) continue;
+      progress.push({
+        rule: 'ageing-ready',
+        ref: refOf(slice),
+        says: `${capital(stageWords('ready'))}${aged(slice.key, 'ready')}`,
+        quoted: [],
+      });
+    }
+    const defects = new Map(input.defects.map((defect) => [defect.key, defect]));
+    for (const age of input.flow?.ageing.items ?? []) {
+      const defect = defects.get(age.key);
+      if (age.kind !== 'defect' || age.over !== true || !defect) continue;
+      progress.push({
+        rule: 'defect-ageing',
+        ref: { kind: 'defect', key: defect.key, title: defect.title, url: link(defect.url) },
+        says: `A defect, ${stageWords(age.stage)}${aged(age.key, age.stage)}`,
+        quoted: [],
+      });
+    }
   }
 
   // --- 3. Forecast ---
   const forecastLines: ReportLine[] = [];
+  const forecastNotes: string[] = [];
   let basis = '';
   let why: string | null = null;
-  if (input.forecast === null) {
+  if (unknown !== null) why = 'n/a: nothing is known for this team.';
+  else if (input.forecast === null) {
     why = 'n/a: the history of the tracker could not be read, so there is no rate to forecast from.';
   } else {
     const { made, queue } = input.forecast;
     why = made.why;
-    basis = `From the slices released in each of the last ${made.weeksOfHistory} whole weeks (${made.released} in all), by ${made.trials.toLocaleString('en')} seeded trials. For each slice, the first date is the end of the week by which half of the trials had released that many, and the second the end of the week by which 85 in a hundred had. It assumes the coming weeks will be like those, and that slices are much of a size.`;
+    basis = `A range worked out from the weeks that have been, not a commitment. From the slices released in each of the last ${made.weeksOfHistory} whole weeks (${made.released} in all), by ${made.trials.toLocaleString('en')} seeded trials: for each slice, half of the trials had released that many by the first date, and 85 in a hundred by the second. Each date is the end of a week. The week now under way is not counted, so a date may be up to a week late. It assumes the coming weeks will be like those, and that slices are much of a size.`;
     if (why === null) {
       queue.forEach((key, index) => {
         const slice = slices.get(key);
@@ -322,14 +425,23 @@ export function buildReport(input: ReportInput): Report {
         const when =
           item.p50 === null
             ? 'no date within the horizon at this rate.'
-            : `50% by ${item.p50}, ${item.p85 === null ? 'and no 85% date within the horizon' : `85% by ${item.p85}`}.`;
+            : item.p85 === null
+              ? `from ${item.p50}, with no end within the horizon: fewer than 85 in a hundred trials got there.`
+              : item.p50 === item.p85
+                ? `by ${item.p50}. The history was too regular to give a range.`
+                : `50% by ${item.p50}, 85% by ${item.p85}.`;
         forecastLines.push({
           rule: 'forecast',
           ref: refOf(slice),
-          says: `Number ${item.position} in line, now ${stageWords(slice.stage)}: ${when}`,
+          says: `Number ${item.position} in line, now ${stageWords(slice.stage)}${blockedKeys.has(key) ? ', blocked' : ''}: ${when}`,
           quoted: [],
         });
       });
+      if (input.queueMore > 0) {
+        forecastNotes.push(
+          `${input.queueMore} more committed ${input.queueMore === 1 ? 'slice is' : 'slices are'} not forecast: the forecast is given for the first ${queue.length}.`,
+        );
+      }
     }
   }
 
@@ -356,7 +468,7 @@ export function buildReport(input: ReportInput): Report {
         : `on ${held.length === 2 ? 'either' : 'any'} of its ${held.length} slices`;
     needed.push({
       rule: 'release-undecided',
-      ref: { kind: 'release', key: version.id, title: version.name.slice(0, 300), url: null },
+      ref: { kind: 'release', key: version.id, title: version.name, url: null },
       says: `Due on ${version.releaseDate}. No decision to release, or not to, is recorded ${on}${wasCut ? ' that were read (it holds more tickets than are read)' : ''}.`,
       quoted: [],
       by: version.releaseDate,
@@ -371,14 +483,19 @@ export function buildReport(input: ReportInput): Report {
       rule: 'blocked',
       ref: {
         kind: blocked.defect ? 'defect' : 'slice',
-        key: blocked.key.slice(0, 100),
-        title: blocked.title.slice(0, 300),
+        key: blocked.key,
+        title: blocked.title,
         url: link(slice?.url ?? blocked.url),
       },
-      says: `Blocked while ${stageWords(blocked.stage)}, by${total === 1 ? ':' : ` ${total} things. The first:`}`,
-      quoted: [`${first.key ?? ''} ${first.title}`.trim().slice(0, 600)],
+      says: `${blocked.defect ? 'A defect, blocked' : 'Blocked'} while ${stageWords(blocked.stage)}, by${total === 1 ? ':' : ` ${total} things. The first:`}`,
+      quoted: [`${first.key ?? ''} ${first.title}`.trim()],
       by: dueBy.get(blocked.key) ?? null,
     });
+  }
+  if (input.blockedMore > 0) {
+    neededNotes.push(
+      `${input.blockedMore} more blocked slices or defects are not listed here: the morning summary lists ${input.blocked.length || 10}.`,
+    );
   }
   if (input.specify === null) {
     neededNotes.push(
@@ -396,7 +513,7 @@ export function buildReport(input: ReportInput): Report {
           says: 'An open question whose answer would change what gets built.',
           quoted: [
             asked.question,
-            `Who would know: ${asked.whoKnows.trim() === '' ? 'not said' : asked.whoKnows}`,
+            `Who would know: ${asked.whoKnows.trim() === '' ? 'not said' : clip(asked.whoKnows, 400)}`,
           ],
           by: dueBy.get(key) ?? null,
         });
@@ -429,7 +546,11 @@ export function buildReport(input: ReportInput): Report {
           rule: 'decision',
           ref: refOf(slice),
           says: `Decided on ${day(made.at)}${reason === '' ? ', with no reason recorded' : ''}.`,
-          quoted: [made.what, ...(reason === '' ? [] : [`Why: ${reason}`]), `Recorded by ${made.by}`],
+          quoted: [
+            made.what,
+            ...(reason === '' ? [] : [`Why: ${clip(reason, 500)}`]),
+            `Recorded by ${clip(made.by, 200)}`,
+          ],
         },
       });
     }
@@ -447,11 +568,11 @@ export function buildReport(input: ReportInput): Report {
         at: made.at,
         line: {
           rule: reversed ? 'reversal' : 'release-decision',
-          ref: { kind: 'release', key: versionId, title: made.release.slice(0, 300), url: null },
+          ref: { kind: 'release', key: versionId, title: made.release, url: null },
           says: reversed
             ? `Reversed on ${day(made.at)}: now ${DECISION_WORDS[made.decision]}, where it was ${DECISION_WORDS[before.decision]} on ${day(before.at)}.`
             : `Decided on ${day(made.at)}: ${DECISION_WORDS[made.decision]}.`,
-          quoted: [made.reason.slice(0, 600), `Recorded by ${made.by}`],
+          quoted: [made.reason, `Recorded by ${clip(made.by, 200)}`],
         },
       });
     });
@@ -466,7 +587,10 @@ export function buildReport(input: ReportInput): Report {
       neededNotes.push(words);
     }
     if (input.specify.unreadable.length > 0) {
-      const words = `The specification of ${plural(input.specify.unreadable.length, 'slice')} could not be read: ${input.specify.unreadable.slice(0, 10).join(', ')}.`;
+      const words = `The specification of ${plural(input.specify.unreadable.length, 'slice')} could not be read: ${input.specify.unreadable
+        .slice(0, 10)
+        .map((key) => clip(key, 40))
+        .join(', ')}.`;
       changedNotes.push(words);
       neededNotes.push(words);
     }
@@ -475,31 +599,50 @@ export function buildReport(input: ReportInput): Report {
     );
   }
 
+  // What weakens the figures is said beside them, in each part that rests on the history.
+  const caveats = unknown === null ? input.caveats : [];
   return {
-    period: { since: input.period.since.toISOString(), until: input.period.until.toISOString() },
-    team: input.team === null ? null : input.team.slice(0, 200),
+    period: {
+      since: input.period.since.toISOString(),
+      until: input.period.until.toISOString(),
+      note: input.periodNote === null ? null : clip(input.periodNote, 400),
+    },
+    team: input.team === null ? null : clip(input.team, 200),
+    unknown: unknown === null ? null : clip(unknown, 600),
     generatedAt: input.now.toISOString(),
     delivered: {
       groups,
       notSwitchedOn: notSwitchedOn === null ? null : cut(notSwitchedOn, deliveredNotes),
-      notes: bounded(deliveredNotes),
+      unlisted: cut(unlisted, deliveredNotes),
+      rework: `Rework in the same period: ${rework}`,
+      notes: notesOf([...deliveredNotes, ...caveats]),
     },
-    inProgress: { lines: cut(progress, progressNotes), notes: bounded(progressNotes) },
-    forecast: { basis, why, lines: cut(forecastLines, []), notes: [] },
-    decisionsNeeded: { lines: cut(needed, neededNotes), notes: bounded(neededNotes) },
+    inProgress: { lines: cut(progress, progressNotes), notes: notesOf([...progressNotes, ...caveats]) },
+    forecast: {
+      basis: clip(basis, 600),
+      why,
+      lines: cut(forecastLines, forecastNotes),
+      notes: notesOf([...forecastNotes, ...(why === null ? caveats : [])]),
+    },
+    decisionsNeeded: { lines: cut(needed, neededNotes), notes: notesOf(neededNotes) },
     changed: {
       lines: cut(
         changed.map((one) => one.line),
         changedNotes,
       ),
-      notes: bounded(changedNotes),
+      notes: notesOf(changedNotes),
     },
-    trends: (input.flow?.trends ?? []).map((trend) => ({
-      label: trend.label,
-      word: trend.word,
-      says:
-        trend.word === 'n/a' ? (trend.why ?? 'n/a') : `${trend.earlier} then ${trend.later}: ${trend.unit}.`,
-    })),
-    missing: bounded([...input.missing]),
+    trends:
+      unknown !== null
+        ? []
+        : (input.flow?.trends ?? []).map((trend) => ({
+            label: trend.label,
+            word: trend.word,
+            says:
+              trend.word === 'n/a'
+                ? (trend.why ?? 'n/a')
+                : `${trend.earlier} then ${trend.later}: ${trend.unit}.`,
+          })),
+    missing: notesOf(input.missing),
   };
 }

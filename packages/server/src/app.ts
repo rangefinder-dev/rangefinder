@@ -132,7 +132,7 @@ export interface AppOptions {
   /** For the Specify module: the clock its daily counts go by. Tests pass one. */
   specify?: Pick<SpecifyOptions, 'now'>;
   /** For the reporting module: how long its readings are held, and by which clock. Tests pass their own. */
-  reporting?: Pick<ReportingOptions, 'now' | 'keptMs'>;
+  reporting?: Pick<ReportingOptions, 'now' | 'keptMs' | 'maxHeld' | 'budget' | 'build'>;
 }
 
 export const DEV_VERSION = '0.0.0-dev';
@@ -171,7 +171,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (error instanceof ReviewInputError)
       return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
     // A period that could not be one: the caller's mistake.
-    if (error instanceof ReportingRequestError) return c.json<ErrorResponse>({ error: error.code }, 400);
+    if (error instanceof ReportingRequestError)
+      return c.json<ErrorResponse>({ error: error.code }, error.status);
     // A refused change to a setting or a secret: a code, and for a value that does not fit, where
     // and why. Never logged and never with what was sent: that could be a secret.
     if (error instanceof SettingsRequestError) {
@@ -247,6 +248,21 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     c.set('deps', live.deps());
     await next();
   });
+
+  // Flow measures and the report hold what they read for a few minutes. Anything recorded or
+  // moved from the app lets all of it go, so a report never goes on saying what is no longer so.
+  // Only where the module is on: with it off there is nothing here at all.
+  const reporting =
+    config.modules.reporting === true ? new Reporting({ ...options.reporting, logError }) : null;
+  if (reporting) {
+    app.use('/api/*', async (c, next) => {
+      try {
+        await next();
+      } finally {
+        if (c.req.method !== 'GET' && c.req.method !== 'HEAD') reporting.forget();
+      }
+    });
+  }
 
   // Nothing this API takes is large. A body past this is refused before it is read.
   const tooLarge = (c: { json: (body: ErrorResponse, status: 413) => Response }) =>
@@ -714,14 +730,24 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   // --- flow measures and the five-part report: see ./reporting.ts. Read-only, and not there at
   // all unless modules.reporting is on ---
-  if (config.modules.reporting === true) {
-    const reporting = new Reporting({ ...options.reporting, logError });
+  if (reporting) {
+    // Building a report costs the tracker readings, so a page of another site cannot have one
+    // built for whoever is signed in: the same check the routes that write are held to.
+    app.use('/api/reporting/*', async (c, next) => {
+      if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+      await next();
+    });
     app.get('/api/reporting/flow', async (c) =>
       c.json<FlowResponse>(await reporting.flow(c.get('deps'), chooseTeam(config, c.req.query('team')))),
     );
     app.get('/api/reporting/report', async (c) =>
       c.json<ReportResponse>(
-        await reporting.report(c.get('deps'), chooseTeam(config, c.req.query('team')), c.req.query('since')),
+        await reporting.report(
+          c.get('deps'),
+          chooseTeam(config, c.req.query('team')),
+          c.req.query('since'),
+          c.get('user').id,
+        ),
       ),
     );
   }

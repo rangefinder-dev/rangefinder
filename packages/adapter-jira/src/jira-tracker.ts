@@ -234,11 +234,13 @@ export class JiraTracker implements Tracker {
       search: (jql, fields, limit, visit) => this.#search(jql, fields, limit, visit),
       stageOf: (status, labels, kind) => {
         const name = status.toLowerCase();
-        const stage = this.#stages.get(name) ?? (this.#blocked.has(name) ? config.blockedStage : undefined);
+        const stage = this.#stages.get(name);
         // A label refines a story's stage and nothing else's, as on the boards.
         return stage && kind === 'slice' ? refineStage(stage, labels, config.stageLabels) : stage;
       },
       isIgnored: (status) => this.#ignored.has(status.toLowerCase()),
+      isBlocked: (status) => this.#blocked.has(status.toLowerCase()),
+      statusNames: async () => (await this.names()).statuses,
       teamOf: (fields) => this.#team({ key: '-', fields }),
       // A window of weeks spans many sprints, so the sprints in scope today say nothing of it.
       scopeClauses: () => this.#scopeClauses({ answer: null, retried: false }) ?? [],
@@ -252,6 +254,11 @@ export class JiraTracker implements Tracker {
    */
   stageHistory(query: StageHistoryQuery, options: StageHistoryOptions): Promise<StageHistoryList> {
     return this.#history.read(query, options);
+  }
+
+  /** Defects are read only where `tracker.defects` says what one is. */
+  readsDefects(): boolean {
+    return this.#config.defects !== undefined;
   }
 
   /**
