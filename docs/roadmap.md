@@ -35,26 +35,48 @@ Try it with sample data: `rangefinder serve --config config/demo.reporting.yaml`
 | **Later** | **Features**, not slices: those whose open slices are all still proposed, and those the tracker lists that have no slice at all. | None.                                 |
 
 - **Released and closed work is not on the roadmap.**
-- **A slice is in one place.** It is in Now, or in Next, or counted under one feature of Later, or counted in the line under Later's heading: "3 more slices have been asked for under features that are already above, or under no feature. Nothing has been promised about them." That line is for proposed slices whose feature is already in Now or Next, and for proposed slices with no feature: they are not features, so they are not listed, and they are counted so that nothing vanishes.
-- **A feature in Later is sized only by what exists**: "2 slices so far", from the slices it has, or "not sliced yet". Never a guess. It names its first slice (its best-ranked one). A feature with none is pointed out, in these words: "Nothing goes on the roadmap as a bare noun: this feature has no first slice."
-- **A feature with no slices** is known only where the tracker can list its features. The sample data can. **The Jira adapter cannot yet**: on Jira, Later holds the features whose slices are all proposed, and the band says "This tracker does not list features, so a feature that has no slices yet is not shown." With a team chosen, a feature with no slices has no team, so it is shown for every team, and the band says so.
+- **A slice is in one place.** It is in Now, or in Next, or counted under one feature of Later, or counted in the line under Later's heading: "3 more slices have been asked for under features that are already under way, or under no feature. Nothing has been promised about them." That line is for proposed slices whose feature is already being built or agreed, and for proposed slices with no feature: they are not features, so they are not listed, and they are counted so that nothing vanishes.
+- **A feature is judged across every team, whichever team is shown.** Whether a feature is under way, how many slices it has and which is its first are facts about the feature. With a team chosen, the team decides which slices and features are shown and nothing else: a feature another team is building is not in this team's Later, and this team's proposed slices of it are in the "more slices" line. For that, one team's roadmap reads the slices of every team as well.
+- **A feature in Later is sized only by what exists**: "2 slices so far", from its slices that are not out, or "not sliced yet". Never a guess. Where other slices of it are already out it says "1 slice still to do (others already released)". It names its first slice (its best-ranked one). A feature with none is pointed out, in these words: "Nothing goes on the roadmap as a bare noun: this feature has no first slice."
+- **A feature that could not be read** (its lookup failed, or it is not there) is called "a feature that could not be read", never by its key. Its key shows only with "Show ticket keys".
+- **A feature with no slices** is known only where the tracker can list its features. The sample data can, and so can Jira, see below. Where it cannot, the band says "This tracker does not list features, so a feature that has no slices yet is not shown." With a team chosen, a feature with no slices has no team, so it is shown for every team, and the band says so.
+
+### Features with no slices, on Jira
+
+The Jira adapter lists the open epics (the issue type set as the feature, in a status whose category is not Done) and counts the stories under each. Which epics depends on `tracker.scope`:
+
+| `tracker.scope` | Epics listed                                                                                                                                                                                                           |
+| :-------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| none            | every open epic of the project                                                                                                                                                                                         |
+| `features`      | the open epics named there, in whichever project they live                                                                                                                                                             |
+| `label`         | the open epics that carry the label themselves: a feature with no slices has no story to carry it                                                                                                                      |
+| `jql`           | the open epics the clause holds of. A clause that only makes sense of a story lists none, or Jira refuses it: the band then says "The features could not be listed, so a feature that has no slices yet is not shown." |
+| `sprints`       | **not supported**: an epic is in no sprint, so the band says "This tracker does not list features, so a feature that has no slices yet is not shown."                                                                  |
+
+- **What it costs.** Two searches where there are few: one for the epics and one for the stories under them (parent, type, status and labels only). Each is paged in hundreds, so at most 3 requests for the epics and about 22 for the stories. Nothing is held: each drawing reads again.
+- **Bounds.** At most 200 epics, in key order; past that the page says, under "This view is incomplete": "Only the first 200 open features were read, in key order: any after them that have no slices are not shown." At most 2,000 stories are looked through; past that no feature is shown as having no slices, and the page says "Only 2000 stories under the open features were looked through, and there are more: features with no slices are not shown, because the rest could not be told from them."
+- With `tracker.platformStories`, several stories are one slice, so the count of stories is used only to tell none from some, and "others already released" rests on the released slices the board reads.
+- Tested against a stand-in for Jira, not a real site. Assumed: `statusCategory != Done` and `parent IN (...)` are read by the site as written, and a search result's `status` carries `statusCategory.key`.
 
 ## Ordered by slice, not by feature
 
 Within Now and Next the order is the tracker's rank across every feature (for Jira, the backlog's own ranking: see "Rank" in [jira.md](jira.md)). So a feature's first slice can sit well ahead of its last, and each slice names its feature beside it. Later is in the order of each feature's best-ranked slice, then the features with no slices, by key.
 
-- When some slices in Now or Next have no rank, they come last in their band and a line says how many: "2 of these have no place in the order of priority and come last."
-- When the tracker gave no rank at all, the bands fall back to the order the Upstream board falls back to (by key), and the page says so: "The tracker gave no order of priority, so this list is in the order the Upstream board falls back to, which is not an order of priority." What the tracker said about why is listed under "This view is incomplete".
+A band says "most important first" only where that is true of it:
+
+- **Only a slice with a place in the tracker's order is numbered.** Slices with no rank come last in their band, in a list with no numbers, and that band says how many of its own there are: "2 of these have no place in the order of importance and come last, without a number." Each band counts its own; there is no one total above both.
+- **Where none of a band's slices has a rank**, nothing in it is numbered and its line says "The order of importance is not known here."
+- **When the tracker gave no rank at all**, that is every band, the list is in the order the Upstream board falls back to (by key), and the page says so above the bands: "The tracker gave no order of priority, so this list is in the order the Upstream board falls back to, which is not an order of priority." What the tracker said about why is listed under "This view is incomplete".
 
 ## Dates: a range, or something outside
 
 **In Now, each slice carries a range, never one date**: "likely by 12 Dec, safely by 9 Jan". The first is the date by which half of the forecast's trials had released it, the second the date by which 85 in a hundred had. Both are [Reporting's forecast](reporting.md#the-forecast) for that same slice, matched by its key: the roadmap works out nothing of its own, so the two pages never give different dates for one slice. It is a range worked out from the weeks that have been. It is not a commitment.
 
-- Reporting takes the slices nearest to release first, so a slice lower in the rank order can carry an earlier range than one above it. The order on the roadmap is the order of priority; the range is how soon it is likely to be out.
-- Reporting forecasts the first 10 slices in line. A slice past that has no dates, and the band says how many: "2 of these have no dates: Reporting forecasts only the first 10 slices in line."
-- Where the two dates are the same day, it says "by 13 Dec (the history was too regular to give a range)", as Reporting does. It never prints one date twice as if it were a range.
+- **The list is in order of importance; the dates are not.** Reporting forecasts the slices furthest along first, so the first slice in the list can be due after the tenth. Wherever the band has dates, its line says so, on the page, in the Markdown, in the picture and at the command line: "Being built now, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise."
+- **Reporting forecasts ten slices, the ten furthest along.** A slice it did not reach says so in its own line, in place of dates: "no forecast yet: only the ten slices furthest along are forecast". A slice Reporting reached and could give no date says why in Reporting's words.
+- Where the two dates are the same day, it says "by 13 Dec (both dates fall in the same week)": the forecast works in whole weeks. It never prints one date twice as if it were a range.
 - Where 85 in a hundred trials did not get there within Reporting's horizon, it says "likely by 13 Dec, with no safe date within two years".
-- With `modules.reporting` off, no slice has dates and the band says "No dates: they come from Reporting, which is switched off here." With too little history for a forecast (fewer than 6 whole weeks, or nothing released in them), it says why in Reporting's own words.
+- With `modules.reporting` off, no slice has dates and the band says once, for all of them, "No dates: they come from Reporting, which is switched off here." With too little history for a forecast (fewer than 6 whole weeks, or nothing released in them), it says why in Reporting's own words. The band's line then says nothing about dates.
 
 **A needed-by point** is a date fixed by something outside the program. Nothing records one on a slice yet, so the page says "Needed-by points are not recorded yet, so no date here is fixed by anything outside the program." The place for it is built: a slice in the API's answer may carry `neededBy: { name, date }`, and the page, the Markdown and the picture show it as "Needed by 1 Mar 2027: Renewal season" when it is there. It is always absent today. No Jira field is read for it.
 
@@ -73,7 +95,7 @@ Both carry the date drawn, the team, and the line **"Check with whoever owns pri
 
 ## What it costs the tracker
 
-One drawing makes the readings the Upstream board makes (the slices in flight and those released lately, their tasks, each feature's name) and one list of features where the tracker has one. With `modules.reporting` on it also asks Reporting for its measures, which are read at most once in five minutes for each team.
+One drawing makes the readings the Upstream board makes (the slices in flight and those released lately, their tasks, each feature's name) and one list of features where the tracker has one (for Jira, see "Features with no slices, on Jira"). With a team chosen it reads the list of every team's slices once more, so that a feature is judged the same whoever is looking. With `modules.reporting` on it also asks Reporting for its measures, which are read at most once in five minutes for each team.
 
 ## The answer
 
@@ -91,23 +113,26 @@ One drawing makes the readings the Upstream board makes (the slices in flight an
 RoadmapSlice = {
   key: string; title: string; url: string | null;
   feature: { key: string; title: string } | null;
+  ranked: boolean;                                                  // has a place in the tracker's order
   forecast?: { likelyBy: string | null; safelyBy: string | null };  // Now only; days as YYYY-MM-DD
+  undated?: string;                                                 // Now only: why this slice has no dates
   neededBy?: { name: string; date: string };                        // always absent today
   why?: string;                                                     // always absent today
 }
 RoadmapFeature = {
   key: string; title: string; url: string | null;
-  slices: number;                                                   // open slices that exist
+  slices: number;                                                   // open slices that exist, any team
+  othersReleased: boolean;                                          // other slices of it are out
   firstSlice: { key: string; title: string } | null;                // null: a bare noun
 }
 ```
 
-A band carries at most 500 entries; past that it is cut, and the page says how many are not shown.
+A band carries at most 500 entries; past that it is cut, and the page says how many are not shown. A title longer than 300 characters is cut to 300, ending in an ellipsis.
 
 ## Not there yet
 
 - **Needed-by points and the why** are not recorded anywhere, so neither is ever shown.
-- **Features with no slices on Jira**: the Jira adapter does not list features.
+- **Features with no slices where Jira is scoped by sprints**: an epic is in no sprint.
 - **A rank for features.** A feature has no rank of its own: its place in Later is worked out from its slices.
 - **A PNG.** The picture is an SVG; making a PNG would need a dependency.
 - **Not run against a real tracker**, like the rest: it is tested against the in-memory tracker.
