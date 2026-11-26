@@ -4,14 +4,32 @@
  * where it was found, and the fixed words for what is refused for such a slice.
  */
 
-/** Where a note of a slice shown from several stories was found. Absent for any other slice. */
+/**
+ * Where a note of a slice shown from several stories was found, and what else was found with it.
+ * Absent for any other slice. A tracker only ever answers with a note that counts for the slice
+ * (see `noteCounts`), so a reader may take what it is given as the slice's.
+ */
 export interface NoteStories {
   /** The story the note is on. */
   on: string;
   /** Every story of the slice as it was read, the one it is shown under first. */
   members: string[];
-  /** The other stories of the slice that hold a note of the same kind: older, and not used. */
+  /** The other stories that hold a note of the same kind that counts: older. */
   also: string[];
+  /** When the note was last written, or null when the tracker does not say. */
+  at?: string | null | undefined;
+  /** What the note itself says of the slice it was written for; null for one written before notes said. */
+  recorded?: { under: string; members: string[]; first?: string[] | undefined } | null | undefined;
+  /** The other counted notes of the kind, newest first: a kind that is a list is the union of them all. */
+  others?: Array<{ on: string; text: string; by: string | null; at: string | null }> | undefined;
+  /** Stories holding a counted note of the kind that are no longer shown as part of the slice. */
+  left?: string[] | undefined;
+  /** Stories holding a note of the kind made when the story was a slice of its own: not counted. */
+  notCounted?: string[] | undefined;
+  /** True when notes named more stories than are read. */
+  over?: boolean | undefined;
+  /** True when more stories are in scope than are read, so the slice may have stories that were not looked on. */
+  incomplete?: boolean | undefined;
 }
 
 interface WithStories {
@@ -19,10 +37,10 @@ interface WithStories {
 }
 
 /**
- * Whether a note that records `recorded` as its slice counts for the slice read as `sliceKey`:
- * when it is that key, or the key of one of the stories the slice is shown from (the slice was
- * shown under that story when the note was written). A key that is no story of the slice never
- * counts, so a note copied from another ticket is as worthless as it always was.
+ * Whether a note that names `recorded` as its slice counts for the slice read as `sliceKey`:
+ * when it names that key, or when the tracker answered it as a note of a slice shown from
+ * several stories. Such a tracker answers only with notes made for the slice (`noteCounts`), and
+ * a note made for it may name another key: a specification keeps the key it was first kept under.
  */
 export function recordedFor(
   note: WithStories | null | undefined,
@@ -30,15 +48,14 @@ export function recordedFor(
   recorded: string,
 ): boolean {
   if (note === null || note === undefined) return false;
-  if (recorded === sliceKey) return true;
-  return note.stories?.members.includes(recorded) ?? false;
+  return recorded === sliceKey || note.stories !== undefined;
 }
 
 /**
  * The key the slice was shown under when this note was kept, when that is not the key it is
  * shown under now; null when it is the same, or cannot be known. `recorded` is the key the
- * note's own data names, for a kind of note that names one; without it, the story the note is on
- * says it, since a note is only ever written on the story the slice is shown under.
+ * note's own data names, for a kind that names one; failing that, the key the note's line of
+ * stories says it was written under; failing that, the story it is on.
  */
 export function wasKeptAs(
   note: WithStories | null | undefined,
@@ -47,7 +64,7 @@ export function wasKeptAs(
 ): string | null {
   const stories = note?.stories;
   if (!stories) return null;
-  const was = recorded !== null && stories.members.includes(recorded) ? recorded : stories.on;
+  const was = recorded ?? stories.recorded?.under ?? stories.on;
   return was === sliceKey ? null : was;
 }
 
@@ -56,12 +73,20 @@ export type SliceStoriesRefusal =
   | 'grouped_tasks'
   /** Which stories make up the slice could not be read afresh. */
   | 'grouping_unread'
-  /** The slice is no longer shown under the key the act was made for. */
+  /** More stories are in scope than are read: which stories make up a slice cannot be known. Not temporary. */
+  | 'stories_cut'
+  /** The slice is no longer shown under the key the act was made for, or the story's title is no longer what was read. */
   | 'grouping_changed'
   /** One platform's story that the reading of the stories does not hold. */
   | 'story_not_read'
   /** The slice, or one of its stories, is being moved or written to by another request. */
-  | 'slice_busy';
+  | 'slice_busy'
+  /** The story to be written on holds a note of the kind that is not the slice's. It is not written over. */
+  | 'note_in_the_way'
+  /** The story to be written on holds an older note of the kind; the newest is on a story that has left. */
+  | 'not_the_newest'
+  /** A choice named a story that holds no note of the kind. */
+  | 'no_such_note';
 
 /** Why the tasks of a plan are not created for a slice shown from several stories. One fixed phrase. */
 export const GROUPED_TASKS_REFUSED =
@@ -69,35 +94,61 @@ export const GROUPED_TASKS_REFUSED =
 
 const KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 
-const PHRASES: Record<SliceStoriesRefusal, (now: string | null) => string> = {
+interface Named {
+  /** For `grouping_changed`: the key the slice is shown under now. */
+  slice?: string | undefined;
+  /** The story the refusal is about. */
+  story?: string | undefined;
+  /** The key the note in the way names, or the story that holds the newest. */
+  key?: string | undefined;
+}
+
+const PHRASES: Record<
+  SliceStoriesRefusal,
+  (named: { slice: string | null; story: string | null; key: string | null }) => string
+> = {
   grouped_tasks: () => GROUPED_TASKS_REFUSED,
   grouping_unread: () =>
     'Which stories make up this slice could not be read just now, so nothing was written: it is not known which story the note belongs on. Try again shortly.',
-  grouping_changed: (now) =>
-    `This slice is no longer shown under the key this was asked for${now ? `: it is now ${now}` : ''}. Nothing was written. Open the slice again and repeat it there.`,
+  stories_cut: () =>
+    'More stories are in scope than Rangefinder reads, so which stories make up a slice cannot be known for certain, and nothing was written. This will not pass by itself: narrow tracker.scope until the stories in scope are fewer than the limit (see "It reads more tickets" in docs/jira.md).',
+  grouping_changed: ({ slice }) =>
+    `This slice is no longer what it was when this was asked for${slice ? `: it is now shown under ${slice}` : ': its stories have changed in the tracker'}. Nothing was written. Open the slice again and repeat it there.`,
   story_not_read: () =>
-    'This is one platform’s story, and it is not among the stories that are read (it is outside tracker.scope, or in a status that is left out), so which slice it belongs to is not known. Nothing was written.',
+    'This is one platform\u2019s story, and it is not among the stories that are read (it is outside tracker.scope, or in a status that is left out), so which slice it belongs to is not known. Nothing was written.',
   slice_busy: () =>
     'This slice is being moved or written to by another request just now. Nothing was written. Try again shortly.',
+  note_in_the_way: ({ story, key }) =>
+    `${story ?? 'The story'} already holds a note of this kind that was not made for this slice${key ? ` (it names ${key})` : ''}: it was made when ${story ?? 'the story'} was a slice of its own, or for stories this slice no longer has. It is not written over, and nothing was written. A person can take it as this slice\u2019s on the slice\u2019s page, or remove it from ${story ?? 'the ticket'} in the tracker.`,
+  not_the_newest: ({ story, key }) =>
+    `${story ?? 'The story this slice is shown under'} holds an older note of this kind, and the newest is on ${key ?? 'a story'}, which is no longer shown as part of this slice. Writing now would replace the older one with the newer, and nothing was written. Bring ${key ?? 'that story'} back into scope, or choose on the slice\u2019s page which of the two to keep.`,
+  no_such_note: ({ story }) =>
+    `${story ?? 'That story'} holds no note of this kind for this slice. Nothing was written. Open the slice again: its notes may have changed.`,
 };
 
 /**
  * Something was not written for a slice shown from several stories, for a reason a person can
- * act on. A word from the fixed list and its fixed phrase; the only thing carried from outside is
- * an issue key, and only when it looks like one.
+ * act on. A word from the fixed list and its fixed phrase; the only things carried from outside
+ * are issue keys, and only when they look like one.
  */
 export class SliceStoriesRefusedError extends Error {
   readonly code: SliceStoriesRefusal;
   readonly reason: string;
   /** For `grouping_changed`: the key the slice is shown under now. */
   readonly slice: string | null;
-  constructor(code: SliceStoriesRefusal, slice?: string) {
-    const now = slice !== undefined && KEY.test(slice) ? slice : null;
-    const reason = PHRASES[code](now);
+  /** The story the refusal is about, when it is about one. */
+  readonly story: string | null;
+  constructor(code: SliceStoriesRefusal, named: string | Named = {}) {
+    const given = typeof named === 'string' ? { slice: named } : named;
+    const key = (value: string | undefined): string | null =>
+      value !== undefined && KEY.test(value) ? value : null;
+    const safe = { slice: key(given.slice), story: key(given.story), key: key(given.key) };
+    const reason = PHRASES[code](safe);
     super(reason);
     this.name = 'SliceStoriesRefusedError';
     this.code = code;
     this.reason = reason;
-    this.slice = now;
+    this.slice = safe.slice;
+    this.story = safe.story;
   }
 }

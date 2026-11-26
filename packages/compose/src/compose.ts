@@ -228,7 +228,14 @@ function makeBareTracker(
         trackerWriter: tracker.writes.enabled
           ? new JiraTrackerWriter(tracker, credentials, {
               ...(tracker.platformStories
-                ? { stories: { groupings: (keys, options) => reader.storyGroupings(keys, options), locks } }
+                ? {
+                    stories: {
+                      groupings: (keys, options) => reader.storyGroupings(keys, options),
+                      notes: (key) => reader.sliceNotes(key),
+                      wrote: () => reader.forgetNotes(),
+                      locks,
+                    },
+                  }
                 : {}),
             })
           : null,

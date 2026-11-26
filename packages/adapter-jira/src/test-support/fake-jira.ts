@@ -491,12 +491,15 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
   const authors = new Map<string, string>();
   /** When each comment was last written, as Jira says it: a second later for each write. */
   const updatedAt = new Map<string, string>();
+  const createdAt = new Map<string, string>();
   let writes = 0;
   const tick = (): string => new Date(Date.UTC(2026, 10, 20) + 1000 * writes++).toISOString();
   const addComment = (issueKey: string, body: unknown, author = 'someone-else', updated?: string): string => {
     const id = String(nextCommentId++);
     authors.set(id, author);
     updatedAt.set(id, updated ?? tick());
+    // When it was made is what it was first written at, and no later write changes it.
+    createdAt.set(id, updatedAt.get(id) as string);
     comments.set(issueKey, [...(comments.get(issueKey) ?? []), { id, body }]);
     return id;
   };

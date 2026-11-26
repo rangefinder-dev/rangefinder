@@ -28,6 +28,19 @@ export const NoteInputSchema = z.strictObject({
   text: z.string().min(1).max(MAX_NOTE_CHARS),
   /** The signed-in person the note is written for. The adapter names them in what it writes. */
   actor: UserSchema,
+  /**
+   * Only meant for a slice a tracker shows from several stories; ignored for any other.
+   * `union`: the text holds everything every counted note of this kind held, on whichever of the
+   * slice's stories (a log, a list of results): it is written on the story the slice is shown
+   * under. Left out, the kind is one thing at a time (a plan, a specification): the note read as
+   * the slice's, the one written last, is the one replaced, where it is.
+   */
+  union: z.boolean().optional(),
+  /**
+   * A person's choice between the notes of one kind that the slice's stories hold: the story
+   * whose note is to be the slice's from now on. It is written again where it is, as it is given.
+   */
+  choose: z.string().min(1).max(100).optional(),
 });
 export type NoteInput = z.infer<typeof NoteInputSchema>;
 

@@ -70,10 +70,24 @@ export const NOTE_UNREADABLE =
  * has edited it. It is never treated as empty, and never written over.
  */
 export class NoteUnreadableError extends Error {
-  constructor(readonly marker: string) {
-    super(NOTE_UNREADABLE);
+  /**
+   * `story`: the ticket the note is on, when it is known: the message then names it and says
+   * what to do there.
+   */
+  constructor(
+    readonly marker: string,
+    readonly story?: string | undefined,
+  ) {
+    super(noteUnreadableOn(story));
     this.name = 'NoteUnreadableError';
   }
+}
+
+/** The fixed words for a note that cannot be read, naming the ticket it is on when that is known. */
+export function noteUnreadableOn(story: string | undefined): string {
+  return story !== undefined && /^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(story)
+    ? `${NOTE_UNREADABLE} The note is on ${story}: repair it or remove it there, in the tracker, and then do this again.`
+    : NOTE_UNREADABLE;
 }
 
 /** What was written did not stay written: something else wrote the note at the same moment, every time it was tried. */

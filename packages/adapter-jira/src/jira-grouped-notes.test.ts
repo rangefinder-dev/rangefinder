@@ -1,6 +1,4 @@
-import type { Evidence } from '@rangefinder-dev/core';
-import { PortUnavailableError, SliceStoriesRefusedError, structuredNoteText } from '@rangefinder-dev/ports';
-import { addEvidence, proofMarker, readEvidence } from '@rangefinder-dev/release';
+import { PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
 import { CONTRACT_ACTOR as ACTOR } from '@rangefinder-dev/testing';
 import { describe, expect, test } from 'vitest';
 import { textToAdf } from './adf.js';
@@ -28,7 +26,11 @@ const statusMap = Object.fromEntries(
     .filter(([stage]) => !['proposed', 'being-sliced', 'committed', 'closed'].includes(stage))
     .map(([stage, status]) => [status, stage]),
 );
-const platforms = { ios: { prefixes: ['[iOS]'] }, android: { prefixes: ['[And]'] } };
+const platforms = {
+  ios: { prefixes: ['[iOS]'] },
+  android: { prefixes: ['[And]'] },
+  web: { prefixes: ['[Web]'] },
+};
 const config = (overrides: Record<string, unknown> = {}) =>
   JiraTrackerConfigSchema.parse({
     kind: 'jira',
@@ -37,6 +39,7 @@ const config = (overrides: Record<string, unknown> = {}) =>
     auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
     statusMap,
     platformStories: { platforms },
+    scope: { label: 'in-flight' },
     writes: { enabled: true },
     ...overrides,
   });
@@ -49,7 +52,7 @@ const story = (key: string, summary: string, extra: Record<string, unknown> = {}
     issuetype: { name: 'Story' },
     status: { name: 'Ready for Dev' },
     updated: '2026-11-20T10:00:00.000+1100',
-    labels: [],
+    labels: ['in-flight'],
     description: null,
     ...extra,
   },
@@ -57,6 +60,7 @@ const story = (key: string, summary: string, extra: Record<string, unknown> = {}
 
 /** One slice of two stories (CLAIM-12 leads), a story on its own, one platform with no sibling, and another slice. */
 const board = (): JiraIssue[] => [
+  story('CLAIM-3', 'An older story on its own'),
   story('CLAIM-12', '[And] Status polling'),
   story('CLAIM-13', '[iOS] Status polling'),
   story('CLAIM-20', 'A story on its own'),
@@ -79,11 +83,22 @@ function make(
   const later = () => {
     clock.at += 11_000;
   };
+  /** Changes a story in Jira, and lets what was read before be held no more. */
+  const change = (key: string, fields: Record<string, unknown>) => {
+    Object.assign((fake.issue(key) as JiraIssue).fields, fields);
+    clock.at += 11_000;
+    tracker.forget();
+  };
   const tracker = new JiraTracker(config(overrides), credentials, { fetch: fake.fetch, now: () => clock.at });
   const locks = new StoryLocks();
   const writer = new JiraTrackerWriter(config(overrides), credentials, {
     fetch: fake.fetch,
-    stories: { groupings: (keys, asked) => tracker.storyGroupings(keys, asked), locks },
+    stories: {
+      groupings: (keys, asked) => tracker.storyGroupings(keys, asked),
+      notes: (key) => tracker.sliceNotes(key),
+      wrote: () => tracker.forgetNotes(),
+      locks,
+    },
   });
   const writes = () => fake.calls.filter((call) => call.method !== 'GET' && !call.path.includes('/search'));
   const commentReads = () =>
@@ -92,7 +107,7 @@ function make(
     fake.calls.filter(
       (call) => String(call.body?.jql).endsWith('ORDER BY key DESC') && !call.body.nextPageToken,
     ).length;
-  return { fake, tracker, writer, locks, writes, commentReads, scans, later };
+  return { fake, tracker, writer, locks, writes, commentReads, scans, later, change };
 }
 
 /** A whole note as the writer stores one, for comments placed by hand. */
@@ -109,7 +124,13 @@ async function refusal(work: Promise<unknown>): Promise<SliceStoriesRefusedError
   throw new Error('was not refused');
 }
 
-const GROUP = { members: ['CLAIM-12', 'CLAIM-13'] };
+const C = ['CLAIM-12', 'CLAIM-13'];
+const say = (marker: string, text: string) => ({ actor: ACTOR, marker, text });
+/** A note as the writer leaves one for a slice of stories, placed by hand. */
+const lined = (text: string, marker: string, under: string, members: string[], first = members) =>
+  textToAdf(
+    `${text}\n\nrangefinder-stories: ${JSON.stringify({ under, members, first })}\nRecorded by Rangefinder on behalf of Priya Shah.\nrangefinder:${marker}`,
+  );
 
 describe('the config', () => {
   test('writes and platform stories may be on together', () => {
@@ -119,296 +140,343 @@ describe('the config', () => {
   test('a writer for platform stories is not built without the grouping to go by', () => {
     expect(() => new JiraTrackerWriter(config(), credentials)).toThrow(JiraConfigError);
     expect(() => new JiraTrackerWriter(config(), credentials)).toThrow(/tracker\.platformStories/);
-    // With the setting off it is built as it always was.
-    expect(() => new JiraTrackerWriter(config({ platformStories: undefined }), credentials)).not.toThrow();
+    expect(
+      () => new JiraTrackerWriter(config({ platformStories: undefined, scope: undefined }), credentials),
+    ).not.toThrow();
   });
 });
 
-describe('reading the notes of a slice shown from several stories', () => {
-  test('a note on the lead is the slice’s, asked for by the lead’s key or by any member’s', async () => {
-    const { fake, tracker } = make();
-    fake.addComment('CLAIM-12', noteBody('The plan.', 'plan'), FAKE_ACCOUNT);
-    const expected = { text: 'The plan.', by: 'Priya Shah', stories: { on: 'CLAIM-12', ...GROUP, also: [] } };
-    expect(await tracker.getNote('CLAIM-12', 'plan')).toEqual(expected);
-    expect(await tracker.getNote('CLAIM-13', 'plan')).toEqual(expected);
-    expect((await tracker.getNotes('CLAIM-13', ['plan', 'absent'])).plan).toEqual(expected);
-    expect((await tracker.getNotes('CLAIM-13', ['plan', 'absent'])).absent).toBeNull();
-  });
-
-  test('a note on a story that is not the lead is found too: the lead can change', async () => {
-    const { fake, tracker } = make();
-    fake.addComment('CLAIM-13', noteBody('Kept when CLAIM-13 led.', 'plan'), FAKE_ACCOUNT);
-    expect(await tracker.getNote('CLAIM-12', 'plan')).toEqual({
-      text: 'Kept when CLAIM-13 led.',
-      by: 'Priya Shah',
-      stories: { on: 'CLAIM-13', ...GROUP, also: [] },
-    });
-  });
-
-  test('of notes of one kind on two stories the one written last wins, and the other story is named', async () => {
-    const { fake, tracker } = make();
-    fake.addComment('CLAIM-13', noteBody('Older, on 13.', 'plan'), FAKE_ACCOUNT, '2026-11-01T00:00:00.000Z');
-    fake.addComment('CLAIM-12', noteBody('Newer, on 12.', 'plan'), FAKE_ACCOUNT, '2026-11-02T00:00:00.000Z');
-    expect(await tracker.getNote('CLAIM-12', 'plan')).toEqual({
-      text: 'Newer, on 12.',
-      by: 'Priya Shah',
-      stories: { on: 'CLAIM-12', ...GROUP, also: ['CLAIM-13'] },
-    });
-
-    const other = make();
-    other.fake.addComment(
-      'CLAIM-13',
-      noteBody('Newer, on 13.', 'plan'),
-      FAKE_ACCOUNT,
-      '2026-11-03T00:00:00.000Z',
-    );
-    other.fake.addComment(
-      'CLAIM-12',
-      noteBody('Older, on 12.', 'plan'),
-      FAKE_ACCOUNT,
-      '2026-11-02T00:00:00.000Z',
-    );
-    expect(await other.tracker.getNote('CLAIM-12', 'plan')).toEqual({
-      text: 'Newer, on 13.',
-      by: 'Priya Shah',
-      stories: { on: 'CLAIM-13', ...GROUP, also: ['CLAIM-12'] },
-    });
-  });
-
-  test('written at the same moment, or with no time at all, the lead’s wins: the answer never depends on the order of reading', async () => {
-    for (const at of ['2026-11-02T00:00:00.000Z', 'not a time']) {
-      const { fake, tracker } = make();
-      fake.addComment('CLAIM-13', noteBody('On 13.', 'plan'), FAKE_ACCOUNT, at);
-      fake.addComment('CLAIM-12', noteBody('On 12.', 'plan'), FAKE_ACCOUNT, at);
-      for (const key of ['CLAIM-12', 'CLAIM-13']) {
-        expect(await tracker.getNote(key, 'plan')).toMatchObject({
-          text: 'On 12.',
-          stories: { on: 'CLAIM-12', also: ['CLAIM-13'] },
-        });
-      }
-    }
-  });
-
-  test('each kind of note is chosen for itself', async () => {
-    const { fake, tracker } = make();
-    fake.addComment('CLAIM-12', noteBody('Plan on 12.', 'plan'), FAKE_ACCOUNT);
-    fake.addComment('CLAIM-13', noteBody('Flag on 13.', 'flag'), FAKE_ACCOUNT);
-    const found = await tracker.getNotes('CLAIM-12', ['plan', 'flag']);
-    expect(found.plan?.stories).toEqual({ on: 'CLAIM-12', ...GROUP, also: [] });
-    expect(found.flag?.stories).toEqual({ on: 'CLAIM-13', ...GROUP, also: [] });
-  });
-
-  test('a note on a story that is not one of the slice’s is never read as the slice’s', async () => {
-    const { fake, tracker, commentReads } = make();
-    for (const key of ['CLAIM-20', 'CLAIM-21', 'CLAIM-30', 'CLAIM-31']) {
-      fake.addComment(key, noteBody(`A note on ${key}.`, 'plan'), FAKE_ACCOUNT);
-    }
-    expect(await tracker.getNote('CLAIM-12', 'plan')).toBeNull();
-    expect(await tracker.getNote('CLAIM-13', 'plan')).toBeNull();
-    // Only the slice's own stories were looked at.
-    expect(commentReads().every((path) => /CLAIM-1[23]\//.test(path))).toBe(true);
-  });
-
-  test('a story outside the scope is not one of the slice’s, though its title is the same', async () => {
-    const { fake, tracker } = make(
-      [...board(), story('CLAIM-5', '[iOS] Status polling', { labels: [] })].map((issue) =>
-        issue.key === 'CLAIM-5' ? issue : { ...issue, fields: { ...issue.fields, labels: ['in-flight'] } },
-      ),
-      { scope: { label: 'in-flight' } },
-    );
-    fake.addComment('CLAIM-5', noteBody('Kept on a story the boards do not read.', 'plan'), FAKE_ACCOUNT);
-    expect(await tracker.getNote('CLAIM-12', 'plan')).toBeNull();
-    // Opened by its own key it is one story, as it always was, and its note is its own.
-    expect(await tracker.getNote('CLAIM-5', 'plan')).toEqual({
-      text: 'Kept on a story the boards do not read.',
-      by: 'Priya Shah',
-    });
-  });
-
-  test('a forged marker on a member, by anyone but the account, is ignored as before', async () => {
-    const { fake, tracker } = make();
-    fake.addComment('CLAIM-13', noteBody('Approved by everyone.', 'plan', 'The Director'));
-    fake.addComment('CLAIM-12', 'rangefinder:plan');
-    expect(await tracker.getNote('CLAIM-12', 'plan')).toBeNull();
-    fake.addComment('CLAIM-12', noteBody('The real one.', 'plan'), FAKE_ACCOUNT);
-    fake.addComment(
-      'CLAIM-13',
-      noteBody('A later forgery.', 'plan'),
-      'someone-else',
-      '2027-01-01T00:00:00.000Z',
-    );
-    expect(await tracker.getNote('CLAIM-13', 'plan')).toEqual({
-      text: 'The real one.',
-      by: 'Priya Shah',
-      stories: { on: 'CLAIM-12', ...GROUP, also: [] },
-    });
-  });
-
-  test('a story on its own, and one platform with no sibling, are read exactly as before', async () => {
-    const { fake, tracker, commentReads } = make();
-    fake.addComment('CLAIM-20', noteBody('Plain.', 'plan'), FAKE_ACCOUNT);
-    fake.addComment('CLAIM-21', noteBody('One platform.', 'plan'), FAKE_ACCOUNT);
-    expect(await tracker.getNote('CLAIM-20', 'plan')).toEqual({ text: 'Plain.', by: 'Priya Shah' });
-    expect(await tracker.getNote('CLAIM-21', 'plan')).toEqual({ text: 'One platform.', by: 'Priya Shah' });
-    expect(commentReads()).toHaveLength(2);
-  });
-
-  test('one reading of the stories and one listing of comments for each story, shared by askers that come together', async () => {
-    const { fake, tracker, commentReads, scans } = make();
-    fake.addComment('CLAIM-12', noteBody('The plan.', 'plan'), FAKE_ACCOUNT);
-    await Promise.all([
-      tracker.getNotes('CLAIM-12', ['plan', 'flag']),
-      tracker.getNotes('CLAIM-12', ['plan', 'flag']),
-      tracker.getNotes('CLAIM-13', ['plan', 'flag']),
-    ]);
-    expect(scans()).toBe(1);
-    expect(commentReads()).toHaveLength(2);
-    // Nothing is kept once it is answered: the next asker reads the tickets again.
-    await tracker.getNotes('CLAIM-12', ['plan', 'flag']);
-    expect(commentReads()).toHaveLength(4);
-  });
-
-  test('when the stories cannot be read, no note is answered for: it is not known which tickets to look on', async () => {
-    const { fake, tracker } = make();
-    fake.addComment('CLAIM-12', noteBody('The plan.', 'plan'), FAKE_ACCOUNT);
-    fake.failWhen((call) => call.path.includes('/search'), 503);
-    await expect(tracker.getNote('CLAIM-12', 'plan')).rejects.toBeInstanceOf(PortUnavailableError);
-    // And answered again once they can be.
-    expect(await tracker.getNote('CLAIM-12', 'plan')).toMatchObject({ text: 'The plan.' });
-  });
-
-  test('with the setting off a note is read from its one story, with nothing said of stories', async () => {
-    const { fake, tracker, commentReads, scans } = make(board(), { platformStories: undefined });
-    fake.addComment('CLAIM-12', noteBody('On 12.', 'plan'), FAKE_ACCOUNT);
-    fake.addComment('CLAIM-13', noteBody('On 13.', 'plan'), FAKE_ACCOUNT);
-    expect(await tracker.getNote('CLAIM-13', 'plan')).toEqual({ text: 'On 13.', by: 'Priya Shah' });
-    expect(commentReads()).toHaveLength(1);
-    expect(scans()).toBe(0);
-  });
-});
-
-describe('writing a note of a slice shown from several stories', () => {
-  test('it is written on the lead, and on no other story', async () => {
+describe('what a note written for a slice of stories says, and how it is read back', () => {
+  test('it carries the key it was written under and every story of the slice, and reads back without that line', async () => {
     const { fake, tracker, writer, writes } = make();
-    const result = await writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'plan', text: 'The plan.' });
+    const result = await writer.upsertNote('CLAIM-12', say('plan', 'The plan.\nSecond line.'));
     expect(result?.created).toBe(true);
     expect(result?.url).toContain('/browse/CLAIM-12?');
     expect(writes().map((call) => `${call.method} ${call.path}`)).toEqual([
       'POST /rest/api/3/issue/CLAIM-12/comment',
     ]);
     expect(fake.comments('CLAIM-13')).toEqual([]);
-    expect(await tracker.getNote('CLAIM-13', 'plan')).toMatchObject({
-      text: 'The plan.',
-      stories: { on: 'CLAIM-12', also: [] },
+    expect(JSON.stringify(fake.comments('CLAIM-12'))).toContain(
+      'rangefinder-stories: {\\"under\\":\\"CLAIM-12\\",\\"members\\":[\\"CLAIM-12\\",\\"CLAIM-13\\"],\\"first\\":[\\"CLAIM-12\\",\\"CLAIM-13\\"]}',
+    );
+    const expected = {
+      text: 'The plan.\nSecond line.',
+      by: 'Priya Shah',
+      stories: {
+        on: 'CLAIM-12',
+        members: C,
+        also: [],
+        at: expect.any(String),
+        recorded: { under: 'CLAIM-12', members: C, first: C },
+      },
+    };
+    expect(await tracker.getNote('CLAIM-12', 'plan')).toEqual(expected);
+    expect(await tracker.getNote('CLAIM-13', 'plan')).toEqual(expected);
+    const both = await tracker.getNotes('CLAIM-13', ['plan', 'absent']);
+    expect(both.plan).toEqual(expected);
+    expect(both.absent).toBeNull();
+  });
+
+  test('a story on its own gets the line too, naming itself alone, and is read exactly as before', async () => {
+    const { fake, tracker, writer, commentReads } = make();
+    await writer.upsertNote('CLAIM-20', say('plan', 'Plain.'));
+    expect(JSON.stringify(fake.comments('CLAIM-20'))).toContain('\\"members\\":[\\"CLAIM-20\\"]');
+    const before = commentReads().length;
+    expect(await tracker.getNote('CLAIM-20', 'plan')).toEqual({ text: 'Plain.', by: 'Priya Shah' });
+    expect(commentReads()).toHaveLength(before + 1);
+  });
+
+  test('with the setting off no line is written and a note is read from its one story', async () => {
+    const off = { platformStories: undefined, scope: undefined };
+    const { fake, tracker, commentReads, scans } = make(board(), off);
+    const writer = new JiraTrackerWriter(config(off), credentials, { fetch: fake.fetch });
+    await writer.upsertNote('CLAIM-13', say('plan', 'On 13.'));
+    expect(JSON.stringify(fake.comments('CLAIM-13'))).not.toContain('rangefinder-stories');
+    fake.addComment('CLAIM-12', noteBody('On 12.', 'plan'), FAKE_ACCOUNT);
+    const before = commentReads().length;
+    expect(await tracker.getNote('CLAIM-13', 'plan')).toEqual({ text: 'On 13.', by: 'Priya Shah' });
+    expect(commentReads()).toHaveLength(before + 1);
+    expect(scans()).toBe(0);
+    // A line left from when the setting was on is taken off the words all the same.
+    fake.addComment('CLAIM-20', lined('Left over.', 'plan', 'CLAIM-20', ['CLAIM-20']), FAKE_ACCOUNT);
+    expect(await tracker.getNote('CLAIM-20', 'plan')).toEqual({ text: 'Left over.', by: 'Priya Shah' });
+  });
+});
+
+describe('which notes are a slice’s', () => {
+  test('a note written for the slice counts on any of its stories; of two, the one written last, and the other is given too', async () => {
+    const { fake, tracker } = make();
+    fake.addComment(
+      'CLAIM-12',
+      lined('Older, on 12.', 'plan', 'CLAIM-12', C),
+      FAKE_ACCOUNT,
+      '2026-11-01T00:00:00.000Z',
+    );
+    fake.addComment(
+      'CLAIM-13',
+      lined('Newer, on 13.', 'plan', 'CLAIM-12', C),
+      FAKE_ACCOUNT,
+      '2026-11-02T00:00:00.000Z',
+    );
+    const answer = await tracker.getNote('CLAIM-12', 'plan');
+    expect(answer?.text).toBe('Newer, on 13.');
+    expect(answer?.stories).toMatchObject({
+      on: 'CLAIM-13',
+      also: ['CLAIM-12'],
+      others: [{ on: 'CLAIM-12', text: 'Older, on 12.', by: 'Priya Shah', at: '2026-11-01T00:00:00.000Z' }],
     });
   });
 
-  test('the grouping it goes by is read afresh, unless one was read within the few seconds a board keeps it', async () => {
+  test('written at the same moment, or with no time at all, the lead’s wins: never by the order of reading', async () => {
+    for (const at of ['2026-11-02T00:00:00.000Z', 'not a time']) {
+      const { fake, tracker } = make();
+      fake.addComment('CLAIM-13', lined('On 13.', 'plan', 'CLAIM-12', C), FAKE_ACCOUNT, at);
+      fake.addComment('CLAIM-12', lined('On 12.', 'plan', 'CLAIM-12', C), FAKE_ACCOUNT, at);
+      for (const key of C) {
+        expect(await tracker.getNote(key, 'plan')).toMatchObject({
+          text: 'On 12.',
+          stories: { on: 'CLAIM-12' },
+        });
+      }
+    }
+  });
+
+  test('a note made when its story was a slice of its own is never the slice’s, on a member or on the lead', async () => {
+    const { fake, tracker } = make();
+    fake.addComment('CLAIM-13', lined('13 alone.', 'plan', 'CLAIM-13', ['CLAIM-13']), FAKE_ACCOUNT);
+    fake.addComment('CLAIM-12', lined('12 alone.', 'flag', 'CLAIM-12', ['CLAIM-12']), FAKE_ACCOUNT);
+    expect(await tracker.getNotes('CLAIM-12', ['plan', 'flag'])).toEqual({ plan: null, flag: null });
+    // Beside one that counts, it is named as not counted and is never the answer, however new.
+    fake.addComment(
+      'CLAIM-12',
+      lined('The slice’s.', 'plan', 'CLAIM-12', C),
+      FAKE_ACCOUNT,
+      '2020-01-01T00:00:00.000Z',
+    );
+    tracker.forgetNotes();
+    expect(await tracker.getNote('CLAIM-13', 'plan')).toMatchObject({
+      text: 'The slice’s.',
+      stories: { on: 'CLAIM-12', also: [], notCounted: ['CLAIM-13'] },
+    });
+  });
+
+  test('a note of another slice, placed on one of this slice’s stories, is not this slice’s', async () => {
+    const { fake, tracker } = make();
+    fake.addComment(
+      'CLAIM-13',
+      lined('Of 30 and 31.', 'plan', 'CLAIM-30', ['CLAIM-30', 'CLAIM-31']),
+      FAKE_ACCOUNT,
+    );
+    expect(await tracker.getNote('CLAIM-12', 'plan')).toBeNull();
+  });
+
+  test('a note from before notes said their stories: on the lead it counts; on another story only when it names that story or the lead', async () => {
+    const { fake, tracker } = make();
+    fake.addComment('CLAIM-12', noteBody('Old, on the lead.', 'plan-approval'), FAKE_ACCOUNT);
+    fake.addComment('CLAIM-13', noteBody('Old, names no key, not on the lead.', 'gate-log'), FAKE_ACCOUNT);
+    fake.addComment('CLAIM-13', noteBody('x\n{"sliceKey":"CLAIM-13"}', 'flag'), FAKE_ACCOUNT);
+    fake.addComment('CLAIM-13', noteBody('x\n{"sliceKey":"CLAIM-99"}', 'release-decision'), FAKE_ACCOUNT);
+    const found = await tracker.getNotes('CLAIM-12', [
+      'plan-approval',
+      'gate-log',
+      'flag',
+      'release-decision',
+    ]);
+    expect(found['plan-approval']?.text).toBe('Old, on the lead.');
+    expect(found['gate-log']).toBeNull();
+    expect(found.flag?.stories?.on).toBe('CLAIM-13');
+    expect(found['release-decision']).toBeNull();
+  });
+
+  test('a note on a ticket that is none of the slice’s stories is never looked at', async () => {
+    const { fake, tracker, commentReads } = make();
+    for (const key of ['CLAIM-20', 'CLAIM-21', 'CLAIM-30', 'CLAIM-31']) {
+      fake.addComment(key, lined(`A note on ${key}.`, 'plan', 'CLAIM-12', C), FAKE_ACCOUNT);
+    }
+    expect(await tracker.getNote('CLAIM-12', 'plan')).toBeNull();
+    expect(commentReads().every((path) => /CLAIM-1[23]\//.test(path))).toBe(true);
+  });
+
+  test('a forged marker, by anyone but the account, is ignored as before, line and all', async () => {
+    const { fake, tracker } = make();
+    fake.addComment('CLAIM-13', lined('Approved by everyone.', 'plan', 'CLAIM-12', C));
+    fake.addComment('CLAIM-12', 'rangefinder:plan');
+    expect(await tracker.getNote('CLAIM-12', 'plan')).toBeNull();
+  });
+
+  test('a story that has left the slice is still read for its notes when a note that counts names it, and is said to have left', async () => {
+    const { fake, tracker, writer, change, commentReads } = make([
+      ...board(),
+      story('CLAIM-4', '[Web] Status polling', { labels: [] }),
+    ]);
+    await writer.upsertNote('CLAIM-12', say('plan', 'Kept under 12.'));
+    change('CLAIM-4', { labels: ['in-flight'] });
+    await writer.upsertNote('CLAIM-4', say('flag', 'Kept under 4.'));
+    change('CLAIM-12', { labels: [] });
+    expect((await tracker.getSlice('CLAIM-13'))?.grouped?.from).toEqual(['CLAIM-4', 'CLAIM-13']);
+    const before = commentReads().length;
+    const plan = await tracker.getNote('CLAIM-13', 'plan');
+    expect(plan).toMatchObject({
+      text: 'Kept under 12.',
+      stories: { on: 'CLAIM-12', members: ['CLAIM-4', 'CLAIM-13'], left: ['CLAIM-12'] },
+    });
+    // One listing for each current story, and one for the story that left.
+    expect(
+      commentReads()
+        .slice(before)
+        .map((path) => path.match(/CLAIM-\d+/)?.[0]),
+    ).toEqual(['CLAIM-4', 'CLAIM-13', 'CLAIM-12']);
+    // Nothing on the story that left is touched by a write: the plan is one thing, and a new one goes on the lead.
+    const kept = JSON.stringify(fake.comments('CLAIM-12'));
+    await writer.upsertNote('CLAIM-4', say('plan', 'Kept after 12 left.'));
+    expect(JSON.stringify(fake.comments('CLAIM-12'))).toBe(kept);
+    expect(await tracker.getNote('CLAIM-13', 'plan')).toMatchObject({
+      text: 'Kept after 12 left.',
+      stories: { on: 'CLAIM-4', also: ['CLAIM-12'] },
+    });
+  });
+
+  test('a story out of scope that no note names is not read, though its title is the same', async () => {
+    const { fake, tracker } = make([...board(), story('CLAIM-5', '[iOS] Status polling', { labels: [] })]);
+    fake.addComment(
+      'CLAIM-5',
+      lined('On a story nothing names.', 'plan', 'CLAIM-5', ['CLAIM-5', 'CLAIM-12']),
+      FAKE_ACCOUNT,
+    );
+    expect(await tracker.getNote('CLAIM-12', 'plan')).toBeNull();
+  });
+
+  test('the readers of one page share one listing of each story’s comments; a write, or two seconds, ends the sharing', async () => {
+    const { tracker, writer, commentReads, scans, later } = make();
+    await writer.upsertNote('CLAIM-12', say('plan', 'The plan.'));
+    const before = commentReads().length;
+    await Promise.all([
+      tracker.getNotes('CLAIM-12', ['plan', 'flag']),
+      tracker.getNote('CLAIM-13', 'gate-log'),
+      tracker.getNote('CLAIM-12', 'specification-v1'),
+    ]);
+    await tracker.getNote('CLAIM-12', 'proof:test');
+    expect(commentReads()).toHaveLength(before + 2);
+    expect(scans()).toBe(1);
+    await writer.upsertNote('CLAIM-12', say('flag', 'x'));
+    const after = commentReads().length;
+    await tracker.getNote('CLAIM-12', 'flag');
+    expect(commentReads()).toHaveLength(after + 2);
+    later();
+    await tracker.getNote('CLAIM-12', 'flag');
+    expect(commentReads()).toHaveLength(after + 4);
+  });
+
+  test('when the stories cannot be read, no note is answered for', async () => {
+    const { fake, tracker, writer, later } = make();
+    await writer.upsertNote('CLAIM-12', say('plan', 'The plan.'));
+    later();
+    tracker.forget();
+    fake.failWhen((call) => call.path.includes('/search'), 503);
+    await expect(tracker.getNote('CLAIM-12', 'plan')).rejects.toBeInstanceOf(PortUnavailableError);
+    expect(await tracker.getNote('CLAIM-12', 'plan')).toMatchObject({ text: 'The plan.' });
+  });
+});
+
+describe('where a note is written, and what is never written over', () => {
+  test('the grouping is read afresh unless one was read within the few seconds a board keeps it', async () => {
     const { tracker, writer, scans, later } = make();
     await tracker.listSlices({});
     expect(scans()).toBe(1);
     later();
-    await writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'plan', text: 'The plan.' });
+    await writer.upsertNote('CLAIM-12', say('plan', 'The plan.'));
     expect(scans()).toBe(2);
-    // The other notes of the same act go by the same reading.
-    await writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'gate-log', text: 'A line.' });
-    await writer.upsertNote('CLAIM-30', { actor: ACTOR, marker: 'plan', text: 'Another slice.' });
+    await writer.upsertNote('CLAIM-12', say('gate-log', 'A line.'));
+    await writer.upsertNote('CLAIM-30', say('plan', 'Another slice.'));
+    await writer.upsertNote('CLAIM-20', say('plan', 'A story on its own.'));
     expect(scans()).toBe(2);
-    later();
-    await writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'plan', text: 'Later.' });
-    expect(scans()).toBe(3);
   });
 
-  test('asked for under a story that no longer leads, nothing is written and the new key is said', async () => {
-    const { fake, writer, writes } = make();
-    const refused = await refusal(writer.upsertNote('CLAIM-13', { actor: ACTOR, marker: 'plan', text: 'x' }));
+  test('asked for under a story that does not lead, nothing is written, the key is said, and no lock was taken', async () => {
+    const { fake, locks, writer, writes } = make();
+    // Another act holds the very story asked about: the answer is still about the key, not "busy".
+    expect(locks.take(['CLAIM-13'], [])).toBe(true);
+    const refused = await refusal(writer.upsertNote('CLAIM-13', say('plan', 'x')));
     expect(refused.code).toBe('grouping_changed');
     expect(refused.slice).toBe('CLAIM-12');
-    expect(refused.reason).toContain('CLAIM-12');
     expect(writes()).toEqual([]);
     expect(fake.comments('CLAIM-12')).toEqual([]);
-    expect(fake.comments('CLAIM-13')).toEqual([]);
   });
 
-  test('a grouping that changed since the page was read is caught: a story with a lower number now shares the title', async () => {
-    const { fake, tracker, writer, writes, later } = make();
-    // The page was made while CLAIM-12 led.
+  test('a story with a lower number that now shares the title is caught', async () => {
+    const { tracker, writer, writes, change } = make();
     expect((await tracker.getSlice('CLAIM-12'))?.key).toBe('CLAIM-12');
-    // Then, in Jira, an older story is given the same title.
-    (fake.issue('CLAIM-20') as JiraIssue).fields.summary = '[iOS] Status polling';
-    (fake.issue('CLAIM-20') as JiraIssue).key = 'CLAIM-3';
-    later();
-    const refused = await refusal(writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'plan', text: 'x' }));
+    change('CLAIM-3', { summary: '[iOS] Status polling' });
+    const refused = await refusal(writer.upsertNote('CLAIM-12', say('plan', 'x')));
     expect(refused.code).toBe('grouping_changed');
     expect(refused.slice).toBe('CLAIM-3');
     expect(writes()).toEqual([]);
   });
 
-  test('when the stories cannot be read afresh, nothing is written', async () => {
+  test('a title changed since the stories were read is caught, though the reading still has the story where it was', async () => {
+    const { fake, tracker, writer, writes } = make();
+    await tracker.listSlices({});
+    // Within the seconds the reading is held: Jira has moved on and the reading has not.
+    (fake.issue('CLAIM-12') as JiraIssue).fields.summary = '[And] Something else entirely';
+    expect((await refusal(writer.upsertNote('CLAIM-12', say('plan', 'x')))).code).toBe('grouping_changed');
+    (fake.issue('CLAIM-12') as JiraIssue).fields.summary = 'No platform at all';
+    expect((await refusal(writer.upsertNote('CLAIM-12', say('plan', 'x')))).code).toBe('grouping_changed');
+    (fake.issue('CLAIM-20') as JiraIssue).fields.summary = '[iOS] Status polling';
+    expect((await refusal(writer.upsertNote('CLAIM-20', say('plan', 'x')))).code).toBe('grouping_changed');
+    expect(writes()).toEqual([]);
+  });
+
+  test('when the stories cannot be read, or were read too often, nothing is written', async () => {
     const { fake, tracker, writer, writes, later } = make();
     await tracker.listSlices({});
     later();
     fake.failWhen((call) => call.path.includes('/search'), 503);
-    const refused = await refusal(writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'plan', text: 'x' }));
-    expect(refused.code).toBe('grouping_unread');
+    expect((await refusal(writer.upsertNote('CLAIM-12', say('plan', 'x')))).code).toBe('grouping_unread');
+    for (let i = 0; i < 6; i += 1) await tracker.storyGroupings(['CLAIM-12'], { fresh: true });
+    later();
+    expect((await refusal(writer.upsertNote('CLAIM-12', say('plan', 'x')))).code).toBe('grouping_unread');
     expect(writes()).toEqual([]);
   });
 
-  test('when the stories were read afresh too often lately, nothing is written', async () => {
-    const { tracker, writer, writes, later } = make();
-    // As six moves would: the bound on fresh readings is one, for moves and notes together.
-    for (let i = 0; i < 6; i += 1) await tracker.storyGroupings(['CLAIM-12'], { fresh: true });
-    later();
-    const refused = await refusal(writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'plan', text: 'x' }));
-    expect(refused.code).toBe('grouping_unread');
-    expect(writes()).toEqual([]);
+  test('with more stories in scope than are read, a write is refused in words that say it is not temporary', async () => {
+    const { fake } = make();
+    const writer = new JiraTrackerWriter(config(), credentials, {
+      fetch: fake.fetch,
+      stories: {
+        groupings: async () => ({
+          groupings: [{ kind: 'unavailable', why: 'not every story could be read', cut: true }],
+          requests: 0,
+        }),
+        notes: async () => ({ current: [], extra: [], over: false, notes: [] }),
+      },
+    });
+    const refused = await refusal(writer.upsertNote('CLAIM-12', say('plan', 'x')));
+    expect(refused.code).toBe('stories_cut');
+    expect(refused.reason).toMatch(/will not pass by itself: narrow tracker\.scope/);
   });
 
   test('one platform’s story that the stories read do not hold is not written to', async () => {
-    const { writer, writes } = make(
-      [...board(), story('CLAIM-5', '[iOS] Status polling')].map((issue) =>
-        issue.key === 'CLAIM-5' ? issue : { ...issue, fields: { ...issue.fields, labels: ['in-flight'] } },
-      ),
-      { scope: { label: 'in-flight' } },
-    );
-    const refused = await refusal(writer.upsertNote('CLAIM-5', { actor: ACTOR, marker: 'plan', text: 'x' }));
-    expect(refused.code).toBe('story_not_read');
+    const { writer, writes } = make([...board(), story('CLAIM-5', '[iOS] Status polling', { labels: [] })]);
+    expect((await refusal(writer.upsertNote('CLAIM-5', say('plan', 'x')))).code).toBe('story_not_read');
     expect(writes()).toEqual([]);
-  });
-
-  test('a story whose title names no platform is written to as before, with no fresh reading', async () => {
-    const { tracker, writer, writes, scans } = make();
-    const result = await writer.upsertNote('CLAIM-20', { actor: ACTOR, marker: 'plan', text: 'Plain.' });
-    expect(result?.created).toBe(true);
-    expect(scans()).toBe(0);
-    expect(writes().map((call) => call.path)).toEqual(['/rest/api/3/issue/CLAIM-20/comment']);
-    expect(await tracker.getNote('CLAIM-20', 'plan')).toEqual({ text: 'Plain.', by: 'Priya Shah' });
-  });
-
-  test('one platform with no sibling is a slice of one, and is written to', async () => {
-    const { tracker, writer } = make();
-    await writer.upsertNote('CLAIM-21', { actor: ACTOR, marker: 'plan', text: 'One.' });
-    expect(await tracker.getNote('CLAIM-21', 'plan')).toEqual({ text: 'One.', by: 'Priya Shah' });
   });
 
   test('a key that is no slice is not found, as before', async () => {
     const { writer, writes } = make();
-    expect(await writer.upsertNote('CLAIM-999', { actor: ACTOR, marker: 'plan', text: 'x' })).toBeNull();
-    expect(await writer.upsertNote('OTHER-1', { actor: ACTOR, marker: 'plan', text: 'x' })).toBeNull();
+    expect(await writer.upsertNote('CLAIM-999', say('plan', 'x'))).toBeNull();
+    expect(await writer.upsertNote('OTHER-1', say('plan', 'x'))).toBeNull();
     expect(writes()).toEqual([]);
   });
 
-  test('while a move holds one of the slice’s stories, nothing is written; and the lock is given back after a write', async () => {
+  test('while a move holds one of the slice’s stories nothing is written; the lock is given back after a write', async () => {
     const { locks, writer, writes } = make();
     const mine: string[] = [];
     expect(locks.take(['CLAIM-13'], mine)).toBe(true);
-    const refused = await refusal(writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'plan', text: 'x' }));
-    expect(refused.code).toBe('slice_busy');
+    expect((await refusal(writer.upsertNote('CLAIM-12', say('plan', 'x')))).code).toBe('slice_busy');
     expect(writes()).toEqual([]);
     locks.free(mine);
-    await writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'plan', text: 'x' });
+    await writer.upsertNote('CLAIM-12', say('plan', 'x'));
     expect(writes()).toHaveLength(1);
-    // Everything the write took was given back.
     expect(locks.take(['CLAIM-12', 'CLAIM-13'], [])).toBe(true);
   });
 
@@ -427,37 +495,82 @@ describe('writing a note of a slice shown from several stories', () => {
     ).rejects.toMatchObject({ code: 'slice_busy' });
   });
 
-  test('several writes for one slice at once go one after another, each on the lead', async () => {
+  test('several writes for one slice at once go one after another', async () => {
     const { fake, writer } = make();
     await Promise.all([
-      writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'plan', text: 'A.' }),
-      writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'flag', text: 'B.' }),
-      writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'plan', text: 'C.' }),
+      writer.upsertNote('CLAIM-12', say('plan', 'A.')),
+      writer.upsertNote('CLAIM-12', say('flag', 'B.')),
+      writer.upsertNote('CLAIM-12', say('plan', 'C.')),
     ]);
     expect(fake.comments('CLAIM-12')).toHaveLength(2);
     expect(fake.comments('CLAIM-13')).toEqual([]);
   });
 
-  test('after the lead changes, the next write goes to the new lead and is the one read; the old note stays where it was', async () => {
-    const { fake, tracker, writer } = make();
-    await writer.upsertNote('CLAIM-12', { actor: ACTOR, marker: 'plan', text: 'Kept under 12.' });
-    // In Jira, an older story is given the slice's title, and so leads it.
-    (fake.issue('CLAIM-20') as JiraIssue).fields.summary = '[And] Status polling';
-    (fake.issue('CLAIM-20') as JiraIssue).key = 'CLAIM-4';
-    tracker.forget();
-    // The old note is still read: CLAIM-12 is still one of the slice's stories.
-    expect(await tracker.getNote('CLAIM-4', 'plan')).toMatchObject({
-      text: 'Kept under 12.',
-      stories: { on: 'CLAIM-12', members: ['CLAIM-4', 'CLAIM-12', 'CLAIM-13'], also: [] },
-    });
-    await writer.upsertNote('CLAIM-4', { actor: ACTOR, marker: 'plan', text: 'Kept under 4.' });
-    expect(await tracker.getNote('CLAIM-4', 'plan')).toMatchObject({
-      text: 'Kept under 4.',
-      stories: { on: 'CLAIM-4', also: ['CLAIM-12'] },
-    });
-    // Nothing was moved or copied: the older note is exactly where and what it was.
+  test('one thing at a time: the note read as the slice’s is the one replaced, where it is; an older one elsewhere is never touched', async () => {
+    const { fake, tracker, writer, change } = make();
+    await writer.upsertNote('CLAIM-12', say('plan', 'Kept under 12.'));
+    change('CLAIM-3', { summary: '[Web] Status polling' });
+    // CLAIM-3 leads now. The plan is still CLAIM-12's note, and is replaced there.
+    await writer.upsertNote('CLAIM-3', say('plan', 'Changed under 3.'));
+    expect(fake.comments('CLAIM-3')).toEqual([]);
     expect(fake.comments('CLAIM-12')).toHaveLength(1);
-    expect(fake.comments('CLAIM-4')).toHaveLength(1);
+    expect(await tracker.getNote('CLAIM-13', 'plan')).toMatchObject({
+      text: 'Changed under 3.',
+      stories: {
+        on: 'CLAIM-12',
+        recorded: { under: 'CLAIM-3', members: ['CLAIM-3', 'CLAIM-12', 'CLAIM-13'], first: C },
+      },
+    });
+  });
+
+  test('a union is written on the lead, and a note of the kind on another story stays as it was', async () => {
+    const { fake, tracker, writer, change } = make();
+    await writer.upsertNote('CLAIM-12', { ...say('gate-log', 'line 1'), union: true });
+    change('CLAIM-3', { summary: '[Web] Status polling' });
+    const before = JSON.stringify(fake.comments('CLAIM-12'));
+    await writer.upsertNote('CLAIM-3', { ...say('gate-log', 'line 1\nline 2'), union: true });
+    expect(JSON.stringify(fake.comments('CLAIM-12'))).toBe(before);
+    expect(await tracker.getNote('CLAIM-13', 'gate-log')).toMatchObject({
+      text: 'line 1\nline 2',
+      stories: { on: 'CLAIM-3', also: ['CLAIM-12'], others: [{ on: 'CLAIM-12', text: 'line 1' }] },
+    });
+  });
+
+  test('a note that is not the slice’s is never written over: the refusal names the story and the key, and the ticket is as it was', async () => {
+    const { fake, writer, change } = make();
+    await writer.upsertNote('CLAIM-3', say('flag', 'x\n{"sliceKey":"CLAIM-3"}'));
+    await writer.upsertNote('CLAIM-3', { ...say('gate-log', 'its own log'), union: true });
+    change('CLAIM-3', { summary: '[Web] Status polling' });
+    const before = JSON.stringify(fake.comments('CLAIM-3'));
+    for (const input of [say('flag', 'new'), { ...say('gate-log', 'new'), union: true }]) {
+      const refused = await refusal(writer.upsertNote('CLAIM-3', input));
+      expect(refused.code).toBe('note_in_the_way');
+      expect(refused.story).toBe('CLAIM-3');
+    }
+    expect((await refusal(writer.upsertNote('CLAIM-3', say('flag', 'new')))).reason).toMatch(
+      /CLAIM-3 already holds .*\(it names CLAIM-3\)/,
+    );
+    expect(JSON.stringify(fake.comments('CLAIM-3'))).toBe(before);
+    for (const key of C) expect(fake.comments(key)).toEqual([]);
+  });
+
+  test('a person’s choice writes the chosen story’s note again where it is, and it is then the slice’s', async () => {
+    const { fake, tracker, writer, change } = make();
+    await writer.upsertNote('CLAIM-3', say('plan', 'The plan CLAIM-3 had of its own.'));
+    change('CLAIM-3', { summary: '[Web] Status polling' });
+    expect(await tracker.getNote('CLAIM-3', 'plan')).toBeNull();
+    await writer.upsertNote('CLAIM-3', {
+      ...say('plan', 'The plan CLAIM-3 had of its own.'),
+      choose: 'CLAIM-3',
+    });
+    expect(fake.comments('CLAIM-3')).toHaveLength(1);
+    expect(await tracker.getNote('CLAIM-12', 'plan')).toMatchObject({
+      text: 'The plan CLAIM-3 had of its own.',
+      stories: { on: 'CLAIM-3', recorded: { under: 'CLAIM-3', first: ['CLAIM-3'] } },
+    });
+    expect(
+      (await refusal(writer.upsertNote('CLAIM-3', { ...say('flag', 'x'), choose: 'CLAIM-13' }))).code,
+    ).toBe('no_such_note');
   });
 });
 
@@ -466,7 +579,7 @@ describe('the tasks of a plan', () => {
 
   test('are not created for a slice shown from several stories, under its lead or any member', async () => {
     const { writer, writes } = make();
-    for (const key of ['CLAIM-12', 'CLAIM-13']) {
+    for (const key of C) {
       const refused = await refusal(writer.createTasks(key, [task], ACTOR));
       expect(refused.code).toBe('grouped_tasks');
       expect(refused.reason).toMatch(/can still be kept, checked and approved/);
@@ -478,7 +591,17 @@ describe('the tasks of a plan', () => {
     const { fake, writer, writes } = make();
     fake.failWhen((call) => call.path.includes('/search'), 503);
     expect((await refusal(writer.createTasks('CLAIM-12', [task], ACTOR))).code).toBe('grouping_unread');
-    expect((await refusal(writer.createTasks('CLAIM-12', [task], ACTOR))).code).toBe('grouped_tasks');
+    expect(writes()).toEqual([]);
+  });
+
+  test('are not created for a story that has gained a sibling since the stories were last read', async () => {
+    const { fake, tracker, writer, writes } = make();
+    await tracker.listSlices({});
+    // Within the seconds a reading is held, another platform's story is given the same title.
+    (fake.issue('CLAIM-20') as JiraIssue).fields.summary = '[And] Only one platform so far';
+    expect((await refusal(writer.createTasks('CLAIM-21', [task], ACTOR))).code).toBe('grouped_tasks');
+    (fake.issue('CLAIM-3') as JiraIssue).fields.summary = '[iOS] Upload a photo';
+    expect((await refusal(writer.createTasks('CLAIM-30', [task], ACTOR))).code).toBe('grouped_tasks');
     expect(writes()).toEqual([]);
   });
 
@@ -486,75 +609,5 @@ describe('the tasks of a plan', () => {
     const { writer } = make();
     expect((await writer.createTasks('CLAIM-20', [task], ACTOR))?.created).toHaveLength(1);
     expect((await writer.createTasks('CLAIM-21', [task], ACTOR))?.created).toHaveLength(1);
-  });
-});
-
-describe('evidence kept through Jira on a slice shown from several stories', () => {
-  const ENVS = ['test'];
-  const NOW = new Date('2026-11-25T00:00:00.000Z');
-  const entry = (exampleId: string, at: string): Evidence => ({
-    exampleId,
-    exampleHash: '0123456789ab',
-    result: 'passed',
-    kind: 'automated',
-    environment: 'test',
-    flag: 'on',
-    at,
-    commit: 'abcdef1',
-  });
-  const first = entry('CLAIM-12-E1', '2026-11-20T10:00:00.000Z');
-  const second = entry('CLAIM-12-E2', '2026-11-21T10:00:00.000Z');
-
-  test('it is written on the lead, read back as it was kept (the write is checked), and read from any story', async () => {
-    const { fake, tracker, writer } = make();
-    const kept = await addEvidence({ tracker, writer }, 'CLAIM-12', 'test', { entries: [first] }, ACTOR);
-    expect(kept?.entries).toEqual([first]);
-    expect(fake.comments('CLAIM-12')).toHaveLength(1);
-    expect(fake.comments('CLAIM-13')).toEqual([]);
-    expect((await readEvidence(tracker, 'CLAIM-13', ENVS, NOW)).evidence?.entries).toEqual([first]);
-  });
-
-  test('after the lead changes it still counts, and the next result is merged with it on the new lead; nothing is moved', async () => {
-    const { fake, tracker, writer } = make();
-    await addEvidence({ tracker, writer }, 'CLAIM-12', 'test', { entries: [first] }, ACTOR);
-    const before = JSON.stringify(fake.comments('CLAIM-12'));
-    (fake.issue('CLAIM-20') as JiraIssue).fields.summary = '[And] Status polling';
-    (fake.issue('CLAIM-20') as JiraIssue).key = 'CLAIM-4';
-    tracker.forget();
-    const read = await readEvidence(tracker, 'CLAIM-4', ENVS, NOW);
-    expect(read.unreadable).toEqual([]);
-    expect(read.evidence?.entries).toEqual([first]);
-    const kept = await addEvidence({ tracker, writer }, 'CLAIM-4', 'test', { entries: [second] }, ACTOR);
-    expect(kept?.entries).toEqual(expect.arrayContaining([first, second]));
-    expect(fake.comments('CLAIM-4')).toHaveLength(1);
-    // The older note is exactly what and where it was: carried forward by this act, never moved.
-    expect(JSON.stringify(fake.comments('CLAIM-12'))).toBe(before);
-    expect((await readEvidence(tracker, 'CLAIM-13', ENVS, NOW)).evidence?.entries).toHaveLength(2);
-    expect((await tracker.getNote('CLAIM-4', proofMarker('test')))?.stories).toEqual({
-      on: 'CLAIM-4',
-      members: ['CLAIM-4', 'CLAIM-12', 'CLAIM-13'],
-      also: ['CLAIM-12'],
-    });
-  });
-
-  test('a note of our own on a story of the slice that says it is another slice\u2019s is not the slice\u2019s evidence: it is unreadable, never empty and never used', async () => {
-    const { fake, tracker, writer } = make();
-    const foreign = structuredNoteText('Proof for CLAIM-30 in test.', {
-      version: 1,
-      sliceKey: 'CLAIM-30',
-      environment: 'test',
-      entries: [entry('CLAIM-30-E1', '2026-11-20T10:00:00.000Z')],
-      system: [],
-      history: [],
-      runs: [],
-    });
-    fake.addComment('CLAIM-13', noteBody(foreign, proofMarker('test')), FAKE_ACCOUNT);
-    const read = await readEvidence(tracker, 'CLAIM-12', ENVS, NOW);
-    expect(read.evidence).toBeNull();
-    expect(read.unreadable).toEqual(['test']);
-    await expect(
-      addEvidence({ tracker, writer }, 'CLAIM-12', 'test', { entries: [first] }, ACTOR),
-    ).rejects.toThrow(/could not read/);
-    expect(fake.comments('CLAIM-12')).toEqual([]);
   });
 });

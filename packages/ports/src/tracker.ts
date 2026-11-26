@@ -98,6 +98,30 @@ export const TrackerNoteSchema = z.strictObject({
       on: z.string().min(1).max(100),
       members: z.array(z.string().min(1).max(100)).min(1).max(100),
       also: z.array(z.string().min(1).max(100)).max(100),
+      at: z.string().max(40).nullable().optional(),
+      recorded: z
+        .strictObject({
+          under: z.string().min(1).max(100),
+          members: z.array(z.string().min(1).max(100)).min(1).max(100),
+          first: z.array(z.string().min(1).max(100)).min(1).max(100).optional(),
+        })
+        .nullable()
+        .optional(),
+      others: z
+        .array(
+          z.strictObject({
+            on: z.string().min(1).max(100),
+            text: z.string().max(MAX_NOTE_CHARS),
+            by: z.string().min(1).max(MAX_NOTE_NAME_CHARS).nullable(),
+            at: z.string().max(40).nullable(),
+          }),
+        )
+        .max(100)
+        .optional(),
+      left: z.array(z.string().min(1).max(100)).max(100).optional(),
+      notCounted: z.array(z.string().min(1).max(100)).max(100).optional(),
+      over: z.boolean().optional(),
+      incomplete: z.boolean().optional(),
     })
     .optional(),
 });

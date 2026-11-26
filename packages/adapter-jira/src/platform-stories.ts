@@ -38,13 +38,18 @@ export function listed(names: readonly string[]): string {
  * - `unknown`: the reading of the stories does not hold it (out of scope, ignored, or no story);
  * - `unavailable`: the stories could not be read, or not all of them, so nothing can be said;
  * - `busy`: the stories have been read afresh too often lately, and were not read again.
+ *
+ * `title`: for a platform's story, the title its stories share as the grouping compares titles
+ * (the platform's prefix taken off, letter case and spacing made one); absent for a story whose
+ * title names no platform. `cut`: the stories could not all be read because there are more in
+ * scope than are read, which no waiting will change.
  */
 export type StoryGrouping =
-  | { kind: 'single' }
-  | { kind: 'group'; slice: string; members: Array<{ key: string; platform: string }> }
-  | { kind: 'member'; slice: string }
+  | { kind: 'single'; title?: string }
+  | { kind: 'group'; slice: string; title?: string; members: Array<{ key: string; platform: string }> }
+  | { kind: 'member'; slice: string; title?: string }
   | { kind: 'unknown' }
-  | { kind: 'unavailable'; why: string }
+  | { kind: 'unavailable'; why: string; cut?: boolean }
   | { kind: 'busy' };
 
 /** What was said of each key asked about, and how many requests to the tracker the saying took. */

@@ -9,19 +9,22 @@ import {
   noteAttribution,
   PortUnavailableError,
   plainText,
+  type SliceNotes,
   SliceStoriesRefusedError,
+  storiesLine,
   type TaskRefKey,
   type TrackerWriter,
   taskAttribution,
   taskRefLabel,
   taskTitle,
+  writeTarget,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
 import { JiraConfigError, type JiraCredentials, type JiraTrackerConfig } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { accountOf, COMMENT_ID, findOwnNote, noteMarkerLine } from './notes.js';
-import type { StoryGroupingAnswer } from './platform-stories.js';
+import type { StoryGrouping, StoryGroupingAnswer } from './platform-stories.js';
 import { StoryLocks } from './story-locks.js';
 
 export { noteMarkerLine } from './notes.js';
@@ -70,8 +73,16 @@ export interface JiraTrackerWriterOptions {
      */
     groupings: (
       keys: readonly string[],
-      options: { fresh: boolean; recent: boolean },
+      options: { fresh: boolean; recent: boolean; titles: boolean },
     ) => Promise<StoryGroupingAnswer>;
+    /**
+     * Every note found for the slice a key is a story of, read now (`JiraTracker.sliceNotes`):
+     * what says which note a write may replace. Nothing is written over that this does not show
+     * to be the slice's.
+     */
+    notes: (key: string) => Promise<SliceNotes>;
+    /** Called after each write, so that the reader holds nothing of the notes from before it. */
+    wrote?: () => void;
     /**
      * The stories being changed at this moment: the one moves hold too, so that a note is never
      * written on a slice while it is being moved. Left out, the writer keeps its own.
@@ -106,6 +117,8 @@ export class JiraTrackerWriter implements TrackerWriter {
   /** The prefixes that make a title one platform's story, as the tracker groups by them. Null with the setting off. */
   readonly #platforms: PlatformPrefixes[] | null;
   readonly #groupings: NonNullable<JiraTrackerWriterOptions['stories']>['groupings'] | null;
+  readonly #notes: NonNullable<JiraTrackerWriterOptions['stories']>['notes'] | null;
+  readonly #wrote: () => void;
   readonly #locks: StoryLocks;
 
   /** Refuses to be built unless the config switches writing on. */
@@ -138,6 +151,8 @@ export class JiraTrackerWriter implements TrackerWriter {
         }))
       : null;
     this.#groupings = options.stories?.groupings ?? null;
+    this.#notes = options.stories?.notes ?? null;
+    this.#wrote = options.stories?.wrote ?? (() => undefined);
     this.#locks = options.stories?.locks ?? new StoryLocks();
     this.#authorization = `Basic ${Buffer.from(`${credentials.email}:${credentials.token}`).toString('base64')}`;
   }
@@ -148,24 +163,60 @@ export class JiraTrackerWriter implements TrackerWriter {
     const note = NoteInputSchema.parse(input);
     const key = this.#ownKey(sliceKey);
     if (!key) return null;
-    if (!this.#platforms) return (await this.#isSlice(key)) ? this.#writeNote(key, note) : null;
+    if (!this.#platforms) return (await this.#isSlice(key)) ? this.#writeNote(key, note, null) : null;
     const title = await this.#sliceTitle(key);
     if (title === null) return null;
-    // A title that names no platform is in no slice of several stories, whatever any reading
-    // says: it is one story, written to as it always was.
-    if (!platformTitle(title, this.#platforms)) return this.#writeNote(key, note);
-    return this.#oneAtATime(key, () => this.#asStories(key, false, () => this.#writeNote(key, note)));
+    const stories = await this.#storiesFor(key, title, false);
+    return this.#oneAtATime(stories[0] ?? key, () =>
+      this.#holding(stories, async () => {
+        try {
+          // Everything found for the slice, read now: it says which note this may replace.
+          const found = await this.#found(key, stories);
+          const target = writeTarget(found, note.marker, note);
+          const line = storiesLine({ under: key, members: stories, first: target.first });
+          return await this.#writeNote(target.on, note, { line, replace: target.replace });
+        } finally {
+          this.#wrote();
+        }
+      }),
+    );
   }
 
-  /** The note on exactly this issue: the oldest of our own with the marker replaced, or one added. */
-  async #writeNote(key: string, { marker, text, actor }: NoteInput): Promise<NoteResult | null> {
+  /** The notes found for the slice, with its stories as the grouping just gave them. */
+  async #found(key: string, stories: readonly string[]): Promise<SliceNotes> {
+    const found = await this.#notes?.(key);
+    // The two readings must agree on which stories the slice is: otherwise it changed between them.
+    if (!found || found.current.join(' ') !== stories.join(' ')) {
+      throw new SliceStoriesRefusedError('grouping_changed');
+    }
+    return found;
+  }
+
+  /**
+   * The note on exactly this issue. `as` null: as it always was, the oldest of our own with the
+   * marker replaced, or one added. Otherwise the comment named is replaced, or one added, and
+   * the note carries the line that says which stories its slice was shown from.
+   */
+  async #writeNote(
+    key: string,
+    { marker, text, actor }: NoteInput,
+    as: { line: string; replace: string | null } | null,
+  ): Promise<NoteResult | null> {
     const comments = `/rest/api/3/issue/${encodeURIComponent(key)}/comment`;
-    const found = await this.#findNote(key, marker);
-    if (found === 'gone') return null;
-    // A blank line, then the marker: the note reads as written, and the marker is its last line.
-    // Then who it was recorded for, and the marker last of all.
+    let found: string | null;
+    if (as === null) {
+      const own = await this.#findNote(key, marker);
+      if (own === 'gone') return null;
+      found = own;
+    } else {
+      found = as.replace !== null && COMMENT_ID.test(as.replace) ? as.replace : null;
+    }
+    // A blank line, then (for a slice of stories) the line of its stories, then who it was
+    // recorded for, and the marker last of all: the note reads as written.
     const body = {
-      body: textToAdf(`${plainText(text)}\n\n${noteAttribution(actor)}\n${noteMarkerLine(marker)}`),
+      body: textToAdf(
+        `${plainText(text)}\n\n${as === null ? '' : `${as.line}\n`}${noteAttribution(actor)}\n${noteMarkerLine(marker)}`,
+      ),
     };
     const written = parse(
       WrittenCommentSchema,
@@ -180,46 +231,60 @@ export class JiraTrackerWriter implements TrackerWriter {
   }
 
   /**
-   * Does `work` for one platform's story, as what the tracker's grouping says it is at this
-   * moment, holding the story (and every story of its slice) from before the grouping is read to
-   * the end of the work, so that no move of the slice goes on meanwhile. Only two things are
-   * ever written to: a slice of one story, and the story a slice of several is shown under,
-   * and that only when it is the key that was asked for. Everything else is refused before
-   * anything is written:
+   * The stories of the slice a write is for, the one it is shown under first, as the tracker's
+   * grouping has them now; for a story on its own, that story alone. Nothing is held yet when
+   * this refuses. It refuses, before anything is written:
    * - the stories could not be read, or were read too often lately: `grouping_unread`;
-   * - the reading does not hold the story (out of scope, a status left out): `story_not_read`;
-   * - the slice is shown under another key now: `grouping_changed`, naming it;
-   * - `tasks`, and the story is one of several: `grouped_tasks`.
+   * - there are more stories in scope than are read: `stories_cut`, which no waiting changes;
+   * - one platform's story the reading does not hold (out of scope, a status left out): `story_not_read`;
+   * - the key is a story of a slice shown under another key: `grouping_changed`, naming it;
+   * - the title just read does not put the story where the reading has it (it was retitled, or
+   *   gained or lost its platform, since the stories were read): `grouping_changed`;
+   * - `tasks`, and the slice is shown from more than one story: `grouped_tasks`.
    */
-  async #asStories<T>(key: string, tasks: boolean, work: () => Promise<T>): Promise<T> {
+  async #storiesFor(key: string, title: string, tasks: boolean): Promise<string[]> {
+    const now = platformTitle(title, this.#platforms ?? [])?.groupKey;
+    let grouping: StoryGrouping | undefined;
+    try {
+      // For tasks the stories are read now, whatever is held: a sibling made a moment ago must be seen.
+      [grouping] =
+        (await this.#groupings?.([key], { fresh: true, recent: !tasks, titles: true }))?.groupings ?? [];
+    } catch {
+      // Whatever went wrong in finding out, the answer is the same: it is not known.
+      grouping = undefined;
+    }
+    switch (grouping?.kind) {
+      case 'single':
+        if (grouping.title !== now) throw new SliceStoriesRefusedError('grouping_changed');
+        return [key];
+      case 'group': {
+        if (tasks) throw new SliceStoriesRefusedError('grouped_tasks');
+        if (grouping.slice !== key) throw new SliceStoriesRefusedError('grouping_changed', grouping.slice);
+        if (grouping.title !== now) throw new SliceStoriesRefusedError('grouping_changed');
+        return [key, ...grouping.members.map((member) => member.key).filter((member) => member !== key)];
+      }
+      case 'member':
+        if (tasks) throw new SliceStoriesRefusedError('grouped_tasks');
+        throw new SliceStoriesRefusedError('grouping_changed', grouping.slice);
+      case 'unknown':
+        // A story whose title names no platform, outside what is read, is the one story it always was.
+        if (now === undefined) return [key];
+        throw new SliceStoriesRefusedError('story_not_read');
+      case 'unavailable':
+        throw new SliceStoriesRefusedError(grouping.cut === true ? 'stories_cut' : 'grouping_unread');
+      default:
+        throw new SliceStoriesRefusedError('grouping_unread');
+    }
+  }
+
+  /**
+   * Does `work` holding every one of these stories, with the lock a move holds, so that no move
+   * of the slice goes on meanwhile; refused at once when any of them is held.
+   */
+  async #holding<T>(stories: readonly string[], work: () => Promise<T>): Promise<T> {
     const mine: string[] = [];
     try {
-      if (!this.#locks.take([key], mine)) throw new SliceStoriesRefusedError('slice_busy');
-      let grouping: StoryGroupingAnswer['groupings'][number] | undefined;
-      try {
-        [grouping] = (await this.#groupings?.([key], { fresh: true, recent: true }))?.groupings ?? [];
-      } catch {
-        // Whatever went wrong in finding out, the answer is the same: it is not known.
-        grouping = undefined;
-      }
-      switch (grouping?.kind) {
-        case 'single':
-          break;
-        case 'group': {
-          if (tasks) throw new SliceStoriesRefusedError('grouped_tasks');
-          if (grouping.slice !== key) throw new SliceStoriesRefusedError('grouping_changed', grouping.slice);
-          const stories = grouping.members.map((member) => member.key);
-          if (!this.#locks.take(stories, mine)) throw new SliceStoriesRefusedError('slice_busy');
-          break;
-        }
-        case 'member':
-          if (tasks) throw new SliceStoriesRefusedError('grouped_tasks');
-          throw new SliceStoriesRefusedError('grouping_changed', grouping.slice);
-        case 'unknown':
-          throw new SliceStoriesRefusedError('story_not_read');
-        default:
-          throw new SliceStoriesRefusedError('grouping_unread');
-      }
+      if (!this.#locks.take(stories, mine)) throw new SliceStoriesRefusedError('slice_busy');
       return await work();
     } finally {
       this.#locks.free(mine);
@@ -253,9 +318,10 @@ export class JiraTrackerWriter implements TrackerWriter {
       if (!this.#platforms) return this.#createTasks(key, wanted, person);
       const title = await this.#sliceTitle(key);
       if (title === null) return null;
-      if (!platformTitle(title, this.#platforms)) return this.#createTasks(key, wanted, person);
-      // One platform's story: tasks are created under it only while it is a slice of one.
-      return this.#asStories(key, true, () => this.#createTasks(key, wanted, person));
+      // Tasks are created under a story only while it is a slice of one story, as the stories
+      // are now: one that has gained a sibling since they were read gets none.
+      const stories = await this.#storiesFor(key, title, true);
+      return this.#holding(stories, () => this.#createTasks(key, wanted, person));
     });
   }
 

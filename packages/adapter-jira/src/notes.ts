@@ -1,8 +1,12 @@
 import {
+  type FoundNote,
   MAX_NOTE_CHARS,
   MAX_NOTE_NAME_CHARS,
+  NoteMarkerSchema,
   PortUnavailableError,
+  parseStoriesLine,
   plainText,
+  type StoriesLine,
   type TrackerNote,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
@@ -154,20 +158,86 @@ export async function findOwnNotes(
  * tidied as the writer tidies, and cut to the length a note may have.
  */
 export function readNote(body: unknown, marker: string): TrackerNote {
+  const { text, by } = readNoteParts(body, marker);
+  return { text, by };
+}
+
+/**
+ * As `readNote`, with what the note says of its slice's stories: the line the writer adds above
+ * the line saying who the note was for, where stories are shown as one slice. That line is taken
+ * off the words like the others, and is null for a note that has none.
+ */
+export function readNoteParts(
+  body: unknown,
+  marker: string,
+): { text: string; by: string | null; recorded: StoriesLine | null } {
   const lines = adfToExactText(body).split('\n');
   // Blank lines under the marker (an edit by hand leaves them) are not part of anything.
   while (lines.length > 0 && (lines.at(-1) ?? '').trim() === '') lines.pop();
   if ((lines.at(-1) ?? '').trimEnd() === noteMarkerLine(marker)) lines.pop();
 
   let by: string | null = null;
+  let added = false;
   const name = (lines.at(-1) ?? '').match(ATTRIBUTION)?.[1];
   if (name !== undefined) {
     lines.pop();
+    added = true;
     // A name longer than the writer ever writes is someone's edit, and is not passed on as a name.
     if (name.length <= MAX_NOTE_NAME_CHARS) by = name;
-    if (lines.at(-1) === '') lines.pop();
   }
-  return { text: cut(plainText(lines.join('\n')), MAX_NOTE_CHARS), by };
+  const recorded = parseStoriesLine(lines.at(-1) ?? '');
+  if (recorded !== null) {
+    lines.pop();
+    added = true;
+  }
+  if (added && lines.at(-1) === '') lines.pop();
+  return { text: cut(plainText(lines.join('\n')), MAX_NOTE_CHARS), by, recorded };
+}
+
+/** The last line of one of our notes, and the marker it carries. */
+const MARKER_LINE = /^rangefinder:(.+)$/;
+
+/**
+ * Every note of our own on one issue, whatever its marker: for each marker the oldest comment
+ * written by `account` whose last line is that marker's line, which is the one the writer
+ * replaces. One pass over the issue's comments, to the end. 'gone' when the issue is not there.
+ */
+export async function ownNotesOn(
+  get: (path: string) => Promise<unknown>,
+  issueKey: string,
+  account: string,
+): Promise<FoundNote[] | 'gone'> {
+  const found = new Map<string, FoundNote>();
+  const comments = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`;
+  let startAt = 0;
+  for (let page = 0; page < MAX_COMMENT_PAGES; page += 1) {
+    const body = await get(`${comments}?startAt=${startAt}&maxResults=${COMMENT_PAGE_SIZE}&orderBy=created`);
+    if (body === null) return 'gone';
+    const result = parseAnswer(CommentPageSchema, body);
+    for (const comment of result.comments) {
+      // The same two conditions as for one note, always both: our account, and a marker line last.
+      if (comment.author?.accountId !== account) continue;
+      const said = (adfToText(comment.body).split('\n').at(-1) ?? '').match(MARKER_LINE)?.[1];
+      const marker = said === undefined ? undefined : NoteMarkerSchema.safeParse(said).data;
+      if (marker === undefined || found.has(marker)) continue;
+      found.set(marker, {
+        on: issueKey,
+        marker,
+        id: comment.id,
+        ...readNoteParts(comment.body, marker),
+        at: writtenAt(comment),
+        made: writtenAt({ created: comment.created }),
+      });
+    }
+    startAt += result.comments.length;
+    if (result.comments.length === 0 || (result.total !== undefined && startAt >= result.total)) {
+      return [...found.values()];
+    }
+  }
+  throw new PortUnavailableError(
+    'tracker',
+    new Error('the Jira issue has more comments than can be looked through'),
+  );
 }
 
 /** Cut between characters, so the end is never half of a pair. */
@@ -176,47 +246,4 @@ function cut(value: string, max: number): string {
   const end = value.charCodeAt(max - 1);
   // A high surrogate left last would be half a character.
   return value.slice(0, end >= 0xd800 && end <= 0xdbff ? max - 1 : max);
-}
-
-/** How many stories' comments are listed at once for one slice shown from several stories. */
-const STORIES_AT_A_TIME = 4;
-
-/**
- * The notes of a slice shown from several stories: each story's own note for each marker (as
- * `findOwnNotes` finds it on one issue), and of those the one written last. Two written at the
- * same moment, or with no time, are told apart by the order of `stories`, the first winning: so
- * the answer never depends on which listing came back first. `stories` is the slice's own, the
- * one it is shown under first; no other issue is ever looked at. A story that has gone since the
- * stories were read holds nothing.
- */
-export async function findStoriesNotes(
-  get: (path: string) => Promise<unknown>,
-  stories: readonly string[],
-  markers: readonly string[],
-  account: string,
-): Promise<Map<string, { on: string; note: OwnNote; also: string[] }>> {
-  const each: Array<Map<string, OwnNote> | 'gone'> = [];
-  for (let at = 0; at < stories.length; at += STORIES_AT_A_TIME) {
-    const batch = stories.slice(at, at + STORIES_AT_A_TIME);
-    each.push(...(await Promise.all(batch.map((story) => findOwnNotes(get, story, markers, account)))));
-  }
-  const chosen = new Map<string, { on: string; note: OwnNote; also: string[] }>();
-  for (const marker of markers) {
-    const holders: Array<{ on: string; note: OwnNote }> = [];
-    stories.forEach((story, index) => {
-      const found = each[index];
-      const note = found === undefined || found === 'gone' ? undefined : found.get(marker);
-      if (note) holders.push({ on: story, note });
-    });
-    // The first of the latest: `holders` is in the order of the stories, so a tie goes to the earlier.
-    let best: { on: string; note: OwnNote } | undefined;
-    for (const holder of holders) if (best === undefined || holder.note.at > best.note.at) best = holder;
-    if (best === undefined) continue;
-    const winner = best;
-    chosen.set(marker, {
-      ...winner,
-      also: holders.filter((holder) => holder.on !== winner.on).map((holder) => holder.on),
-    });
-  }
-  return chosen;
 }
