@@ -142,14 +142,17 @@ export const TrackerNoteSchema = z.strictObject({
   stories: z
     .strictObject({
       on: z.string().min(1).max(100),
+      id: z.string().max(100).optional(),
+      title: z.string().max(300).optional(),
       members: z.array(z.string().min(1).max(100)).min(1).max(100),
       also: z.array(z.string().min(1).max(100)).max(100),
       at: z.string().max(40).nullable().optional(),
       recorded: z
         .strictObject({
+          title: z.string().min(1).max(300),
           under: z.string().min(1).max(100),
           members: z.array(z.string().min(1).max(100)).min(1).max(100),
-          first: z.array(z.string().min(1).max(100)).min(1).max(100).optional(),
+          part: z.string().max(80).optional(),
         })
         .nullable()
         .optional(),
@@ -157,15 +160,16 @@ export const TrackerNoteSchema = z.strictObject({
         .array(
           z.strictObject({
             on: z.string().min(1).max(100),
+            id: z.string().max(100).optional(),
             text: z.string().max(MAX_NOTE_CHARS),
             by: z.string().min(1).max(MAX_NOTE_NAME_CHARS).nullable(),
             at: z.string().max(40).nullable(),
+            part: z.string().max(80).optional(),
           }),
         )
-        .max(100)
+        .max(200)
         .optional(),
       left: z.array(z.string().min(1).max(100)).max(100).optional(),
-      notCounted: z.array(z.string().min(1).max(100)).max(100).optional(),
       over: z.boolean().optional(),
       incomplete: z.boolean().optional(),
     })
@@ -232,6 +236,12 @@ export interface Tracker {
    * key that is not such a slice.
    */
   notesApart?(sliceKey: string): Promise<NotesApart | null>;
+  /**
+   * True for a tracker that keeps notes by a slice's title (it shows several stories as one
+   * slice). Where it is not, a page's writes are held to nothing more than they always were,
+   * and nothing more is read for them.
+   */
+  readonly notesByTitle?: boolean;
   /**
    * Drops whatever the tracker holds of notes it read a moment ago, and nothing else: called
    * before a note is read in order to be written, and to be read back. A tracker that holds

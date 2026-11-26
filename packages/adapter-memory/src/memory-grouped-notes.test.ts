@@ -14,7 +14,9 @@ const actor = { id: 'u-1', name: 'Ana Lima', email: 'ana@example.test' };
 const STORIES = ['CLAIM-30', 'CLAIM-31', 'CLAIM-32'];
 const attribution = 'Recorded by Rangefinder on behalf of Ana Lima.';
 
-const line = (under: string, members = STORIES) => ({ under, members, first: members });
+/** The sample slice's title key: its title in small letters. */
+const T = 'see a claim change status as it happens';
+const line = (under: string, members = STORIES, title = T) => ({ title, under, members });
 
 function make(
   notes: Array<{ sliceKey: string; marker: string; text: string; stories?: ReturnType<typeof line> }> = [],
@@ -43,7 +45,14 @@ test('a note written for the slice is on the story it is shown under, says which
   const expected = {
     text: 'The plan.',
     by: 'Ana Lima',
-    stories: { on: 'CLAIM-30', members: STORIES, also: [], recorded: line('CLAIM-30') },
+    stories: {
+      on: 'CLAIM-30',
+      id: expect.any(String),
+      title: T,
+      members: STORIES,
+      also: [],
+      recorded: line('CLAIM-30'),
+    },
   };
   expect(await tracker.getNote('CLAIM-30', 'plan')).toEqual(expected);
   expect(await tracker.getNote('CLAIM-31', 'plan')).toEqual(expected);
@@ -59,7 +68,8 @@ test('one thing at a time: the newest counted note is the slice\u2019s and is th
     stories: { on: 'CLAIM-31', also: [] },
   });
   await writer.upsertNote('CLAIM-30', { marker: 'plan', text: 'Changed under CLAIM-30.', actor });
-  expect(writer.notes('CLAIM-30')).toEqual([]);
+  // Nothing but a pointer is on the story it is shown under: the plan is replaced where it was.
+  expect(writer.notes('CLAIM-30').map((note) => note.marker)).toEqual(['slice-pointer']);
   expect(await tracker.getNote('CLAIM-30', 'plan')).toMatchObject({
     text: 'Changed under CLAIM-30.',
     stories: { on: 'CLAIM-31', recorded: { under: 'CLAIM-30' } },
@@ -78,15 +88,36 @@ test('a union goes on the story the slice is shown under, and the other story\u2
   expect(writer.notes('CLAIM-31')[0]?.text).toBe('older');
 });
 
-test('a note made when its story was a slice of its own is not the slice\u2019s, and is not written over', async () => {
+test('a note made under another title is not the slice\u2019s, is said to be there, and the slice\u2019s own goes beside it', async () => {
   const { tracker, writer } = make([
-    { sliceKey: 'CLAIM-30', marker: 'flag', text: 'its own', stories: line('CLAIM-30', ['CLAIM-30']) },
+    {
+      sliceKey: 'CLAIM-30',
+      marker: 'flag',
+      text: 'its own',
+      stories: line('CLAIM-30', ['CLAIM-30'], 'export claims'),
+    },
   ]);
   expect(await tracker.getNote('CLAIM-30', 'flag')).toBeNull();
-  await expect(writer.upsertNote('CLAIM-30', { marker: 'flag', text: 'x', actor })).rejects.toMatchObject({
-    code: 'note_in_the_way',
-  });
-  expect(writer.notes('CLAIM-30')[0]?.text).toBe('its own');
+  expect(
+    (await tracker.notesApart('CLAIM-31'))?.notCounted.map((note) => [note.on, note.marker, note.title]),
+  ).toEqual([['CLAIM-30', 'flag', 'export claims']]);
+  await writer.upsertNote('CLAIM-30', { marker: 'flag', text: 'the slice\u2019s', actor });
+  expect(
+    writer
+      .notes('CLAIM-30')
+      .filter((note) => note.marker === 'flag')
+      .map((note) => note.text),
+  ).toEqual(['its own', 'the slice\u2019s']);
+  expect((await tracker.getNote('CLAIM-32', 'flag'))?.text).toBe('the slice\u2019s');
+});
+
+test('a write leaves one pointer on each other story, and a second write leaves them as they are', async () => {
+  const { writer } = make();
+  await writer.upsertNote('CLAIM-30', { marker: 'plan', text: 'The plan.', actor });
+  await writer.upsertNote('CLAIM-30', { marker: 'plan', text: 'Changed.', actor });
+  for (const story of ['CLAIM-31', 'CLAIM-32']) {
+    expect(writer.notes(story).map((note) => note.marker)).toEqual(['slice-pointer']);
+  }
 });
 
 test('a ticket a counted note names, that is no longer one of the slice\u2019s stories, is still read and said to have left', async () => {

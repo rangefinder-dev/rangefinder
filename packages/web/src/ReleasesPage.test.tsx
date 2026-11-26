@@ -213,6 +213,14 @@ describe('the release page', () => {
             },
             { key: 'CLAIM-31', title: '[And] See a claim change', url: null, inRelease: true, dark: true },
             { key: 'CLAIM-32', title: '[Web] See a claim change', url: null, inRelease: false, dark: null },
+            {
+              key: 'CLAIM-29',
+              title: '[TV] See a claim change',
+              url: null,
+              inRelease: true,
+              dark: false,
+              left: true,
+            },
           ],
         },
       ],
@@ -229,8 +237,9 @@ describe('the release page', () => {
       'CLAIM-30 [iOS] See a claim <b>change</b>: in this release',
       'CLAIM-31 [And] See a claim change: in this release, carries the dark label',
       'CLAIM-32 [Web] See a claim change: not in this release',
+      'CLAIM-29 [TV] See a claim change: in this release; no longer shown as part of this slice, and counted here with it',
     ]);
-    expect(within(attention).getByText(/Shown as one slice from 3 stories/)).toBeVisible();
+    expect(within(attention).getByText(/Shown as one slice from 4 stories/)).toBeVisible();
   });
 
   it('shows each document as text, to copy or to download', async () => {
@@ -384,6 +393,27 @@ describe('the release page', () => {
     expect(screen.getByText(/No decision covers the release as it is now/)).toBeVisible();
     expect(screen.getByText(/Only a release owner records the decision/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Record my decision' })).toBeNull();
+  });
+
+  it('says which tickets a decision is not written on, and why, beside the decision', async () => {
+    answering(() =>
+      jsonResponse(200, {
+        ...pack,
+        leftOut: [{ key: 'CLAIM-40', why: 'It is not among the stories that are read.' }],
+      }),
+    );
+    show();
+    const left = await screen.findByRole('list', { name: 'Not written on' });
+    expect(
+      within(left)
+        .getAllByRole('listitem')
+        .map((line) => line.textContent),
+    ).toEqual(['CLAIM-40: It is not among the stories that are read.']);
+    expect(
+      screen.getByText(
+        /A decision is written on every slice of the release that can hold one\. It is not written on:/,
+      ),
+    ).toBeVisible();
   });
 
   it('when the pack changed under the person, the refusal says to read it again', async () => {

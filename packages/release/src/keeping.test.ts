@@ -301,9 +301,27 @@ test('a decision is kept per release, the newest for each, and reads back as kep
   expect(
     (await readDecisions(tracker, key)).decisions.filter((d) => d.versionId === 'v-2026-11').map((d) => d.by),
   ).toEqual(['Ana Lima', 'Bo Chen']);
-  for (let i = 0; i < 6; i += 1)
-    await keep(decision({ versionId: `v-${i}`, at: `2026-12-0${i + 1}T10:00:00.000Z` }));
-  expect((await readDecisions(tracker, key)).decisions).toHaveLength(5);
+  // Twenty are kept. Beyond that the oldest goes, the page is told how many have, and it is
+  // never one made on the pack this decision is on.
+  const D = 'd'.repeat(64);
+  const E = 'e'.repeat(64);
+  for (let i = 0; i < 20; i += 1) {
+    const at = `2026-12-${String(i + 1).padStart(2, '0')}T10:00:00.000Z`;
+    await keep(decision({ versionId: `v-${i}`, packHash: D, at }));
+  }
+  const full = await readDecisions(tracker, key);
+  expect(full.decisions).toHaveLength(20);
+  expect(full.dropped).toBe(3);
+  expect(full.decisions.map((d) => d.versionId)).not.toContain('v-2026-11');
+  for (let i = 0; i < 22; i += 1) {
+    const one = { by: `Owner ${i}`, email: `o${i}@example.test`, at: '2027-01-02T10:00:00.000Z' };
+    await keep(decision({ versionId: 'v-now', packHash: E, ...one }));
+  }
+  // More than twenty on the one pack in hand: none of them is let go to make the number.
+  const many = await readDecisions(tracker, key);
+  expect(many.decisions.filter((d) => d.packHash === E)).toHaveLength(22);
+  expect(many.decisions.filter((d) => d.packHash !== E)).toHaveLength(0);
+  expect(many.dropped).toBe(23);
 });
 
 test('a decision note that cannot be read is said to be unreadable, and is not written over', async () => {
@@ -391,32 +409,51 @@ test('evidence and decisions on two stories of a slice are the union of both: no
   ]);
 });
 
-test('one of several proof notes that cannot be read makes the environment unreadable, and the story it is on is named', async () => {
+test('one of several proof notes that cannot be read does not hide the others: the good one is read, the damaged one named with its story and spared by a write', async () => {
   const at = make();
   await add(at, 'test', { entries: [run({ environment: 'test' })] });
+  const asked: Array<{ marker: string; union?: boolean | undefined; spare?: readonly string[] | undefined }> =
+    [];
+  const others = [{ on: 'CLAIM-3', id: 'typed-over', text: 'typed over', by: null, at: null }];
+  const stories = { on: 'CLAIM-2', id: 'good', members: ['CLAIM-2', 'CLAIM-3'], also: ['CLAIM-3'] };
   const damaged = {
     getNote: async (_key: string, marker: string) => {
       const note = await at.tracker.getNote(at.key, marker);
-      return note
-        ? {
-            ...note,
-            stories: {
-              on: 'CLAIM-2',
-              members: ['CLAIM-2', 'CLAIM-3'],
-              also: ['CLAIM-3'],
-              others: [{ on: 'CLAIM-3', text: 'typed over', by: null, at: null }],
-            },
-          }
-        : null;
+      return note ? { ...note, stories: { ...stories, others } } : null;
     },
   };
-  expect(await readEvidence(damaged, 'CLAIM-2', ENVS, NOW)).toMatchObject({
+  const read = await readEvidence(damaged, 'CLAIM-2', ENVS, NOW);
+  expect(read.unreadable).toEqual([]);
+  expect(read.evidence?.entries).toHaveLength(1);
+  expect(read.damaged).toEqual([{ environment: 'test', on: 'CLAIM-3' }]);
+  const writer = {
+    upsertNote: async (key: string, note: Parameters<typeof at.writer.upsertNote>[1]) => {
+      asked.push({ marker: note.marker, union: note.union, spare: note.spare });
+      return at.writer.upsertNote(key, { marker: note.marker, text: note.text, actor: note.actor });
+    },
+  };
+  await addEvidence(
+    { tracker: damaged, writer },
+    'CLAIM-2',
+    'test',
+    { entries: [run({ environment: 'test', exampleId: 'CLAIM-2-E2' })] },
+    actor,
+  );
+  expect(asked).toEqual([{ marker: 'proof:test', union: true, spare: ['typed-over'] }]);
+  // Every one of them damaged: the environment is unreadable, the story is named, nothing is written.
+  const all = {
+    getNote: async (_key: string, marker: string) =>
+      (await at.tracker.getNote(at.key, marker))
+        ? { text: 'typed over', by: null, stories: { ...stories, on: 'CLAIM-3', also: [] } }
+        : null,
+  };
+  expect(await readEvidence(all, 'CLAIM-2', ENVS, NOW)).toMatchObject({
     evidence: null,
     unreadable: ['test'],
     unreadableOn: { test: 'CLAIM-3' },
   });
   const failed = await addEvidence(
-    { tracker: damaged, writer: at.writer },
+    { tracker: all, writer: at.writer },
     'CLAIM-2',
     'test',
     { entries: [run({ environment: 'test' })] },

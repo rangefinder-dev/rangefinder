@@ -8,6 +8,7 @@ import {
   type User,
 } from '@rangefinder-dev/core';
 import {
+  type DamagedNote,
   everyNote,
   type FlagReading,
   FlagRecordFullError,
@@ -32,7 +33,7 @@ const SOURCE = 'recorded';
 type Held =
   | { state: 'none' }
   | { state: 'unreadable'; on?: string | undefined; ofAnother?: string }
-  | { state: 'read'; record: FlagRecord };
+  | { state: 'read'; record: FlagRecord; damaged: DamagedNote[] };
 
 /**
  * Flag state as people record it: each step a person says they made is kept on the slice's
@@ -65,6 +66,7 @@ export class RecordedFlags implements Flags {
     if (held.state === 'none') return { source: SOURCE, steps: [] };
     return {
       source: SOURCE,
+      ...(held.damaged.length > 0 ? { damagedOn: held.damaged.map((one) => one.on) } : {}),
       steps: held.record.steps,
       ...(held.record.dropped > 0 ? { dropped: held.record.dropped } : {}),
     };
@@ -81,16 +83,25 @@ export class RecordedFlags implements Flags {
     const every = everyNote(note);
     if (every.length === 0) return { state: 'none' };
     const records: FlagRecord[] = [];
+    const damaged: DamagedNote[] = [];
     for (const one of every) {
       const read = FlagRecordSchema.safeParse(readStructuredNote(one.text));
-      if (!read.success) return { state: 'unreadable', on: one.on };
+      if (!read.success) {
+        // One of several, on a story: the others are still read, and this one is named. Alone, it is the kind.
+        if (every.length > 1 && one.on !== undefined) {
+          damaged.push({ on: one.on, id: one.id });
+          continue;
+        }
+        return { state: 'unreadable', on: one.on };
+      }
       if (!recordedFor(note, sliceKey, read.data.sliceKey)) {
         return { state: 'unreadable', on: one.on ?? sliceKey, ofAnother: read.data.sliceKey };
       }
       records.push(read.data);
     }
+    if (records.length === 0) return { state: 'unreadable', on: damaged[0]?.on };
     const [first, ...others] = records as [FlagRecord, ...FlagRecord[]];
-    if (others.length === 0) return { state: 'read', record: first };
+    if (others.length === 0) return { state: 'read', record: first, damaged };
     const steps = [...first.steps];
     const seen = new Set(steps.map((step) => JSON.stringify(step)));
     for (const other of others) {
@@ -110,6 +121,7 @@ export class RecordedFlags implements Flags {
         steps: steps.slice(over),
         dropped: Math.max(...records.map((record) => record.dropped)) + over,
       },
+      damaged,
     };
   }
 
@@ -167,6 +179,7 @@ export class RecordedFlags implements Flags {
           one.at === added.at && one.by === added.by && one.rung === added.rung && one.note === added.note,
       ).length;
     let before: number | null = null;
+    const spare: string[] = [];
     const kept = await oneAtATime(`${sliceKey}\u0001${FLAG_MARKER}`, () =>
       keepVerified<FlagRecord>({
         read: async () => {
@@ -177,6 +190,10 @@ export class RecordedFlags implements Flags {
           }
           if (held.state === 'unreadable') throw new NoteUnreadableError(FLAG_MARKER, held.on);
           const record = held.state === 'read' ? held.record : null;
+          spare.length = 0;
+          if (held.state === 'read') {
+            for (const one of held.damaged) if (one.id !== undefined) spare.push(one.id);
+          }
           before ??= count(record);
           return record;
         },

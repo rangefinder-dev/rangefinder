@@ -110,7 +110,8 @@ describe('the plan on a slice', () => {
     ).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Yes, approve and create the tasks' }));
     expect(await screen.findByText('Approved by Demo User.')).toBeVisible();
-    expect(posts()).toEqual([{ url: `${BASE}/approve`, body: { hash: HASH } }]);
+    // Exactly the version on screen: its hash, and the story it is on where the page was told one.
+    expect(posts()).toEqual([{ url: `${BASE}/approve`, body: { hash: HASH, story: null } }]);
     expect(screen.queryByRole('button', { name: 'Approve this plan' })).not.toBeInTheDocument();
   });
 
@@ -160,7 +161,11 @@ describe('the plan on a slice', () => {
     );
     await userEvent.click(screen.getByRole('button', { name: 'Keep this plan on the slice' }));
     expect(await screen.findByText('One endpoint and one screen.')).toBeVisible();
-    expect(posts()[0]).toEqual({ url: BASE, body: { text: 'not a plan' } });
+    // The save says what it was made from: here, no plan.
+    expect(posts()[0]).toEqual({
+      url: BASE,
+      body: { text: 'not a plan', shown: { hash: null, story: null } },
+    });
   });
 
   it('can be read but not changed where writing to the tracker is off', async () => {
@@ -217,5 +222,47 @@ describe('addresses in a plan', () => {
       );
     }
     expect(document.querySelector('a a, button a')).toBeNull();
+  });
+
+  it('a replacement says which plan it was made from, and an approval which story the plan is on', async () => {
+    const onStory = { ...stored(), plan: { ...stored().plan, on: 'CLAIM-7' } };
+    const { posts } = start((_url, init) => jsonResponse(200, init?.method === 'POST' ? onStory : onStory));
+    await screen.findByText('One endpoint and one screen.');
+    await userEvent.click(screen.getByRole('button', { name: 'Approve this plan' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, approve and create the tasks' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toEqual({ url: `${BASE}/approve`, body: { hash: HASH, story: 'CLAIM-7' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Replace with a new plan' }));
+    await userEvent.type(
+      screen.getByRole('textbox', { name: "Your agent's reply, or the plan itself" }),
+      'another plan',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Replace the plan on the slice' }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]).toEqual({
+      url: BASE,
+      body: { text: 'another plan', shown: { hash: HASH, story: 'CLAIM-7' } },
+    });
+  });
+
+  it('a save refused because another plan was kept or chosen since says so in the server’s words', async () => {
+    const { posts } = start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(409, {
+            error: 'plan_changed',
+            reason: 'The plan this was made from is no longer this slice’s plan.',
+          })
+        : jsonResponse(200, { ...stored(), plan: null }),
+    );
+    await screen.findByText('No plan has been kept on this slice yet.');
+    await userEvent.type(
+      screen.getByRole('textbox', { name: "Your agent's reply, or the plan itself" }),
+      'x',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Keep this plan on the slice' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The plan this was made from is no longer this slice’s plan.',
+    );
+    expect(posts()).toHaveLength(1);
   });
 });

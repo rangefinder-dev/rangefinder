@@ -160,3 +160,33 @@ test('what the tracker refuses for such a slice is said in its fixed phrase, and
   expect(failed).toBeInstanceOf(InputError);
   expect((failed as Error).message).toBe(new SliceStoriesRefusedError('story_not_read').reason);
 });
+
+test('for a slice with no note of its own it says earlier records may be on a story no longer in view; once it has notes it does not', async () => {
+  const d = deps();
+  const first = await report(d, 'CLAIM-30');
+  expect(first.err).toContain(
+    'Note: before this run this slice held no notes of its own. If it was shown under another story before, earlier records, evidence among them, may be on a story that is no longer in view: nothing on its stories says where.',
+  );
+  const second = await report(d, 'CLAIM-30');
+  expect(second.err.join('\n')).not.toMatch(/no longer in view/);
+  // A slice that is one ticket is never told so.
+  const plain = await report(d, 'CLAIM-1');
+  expect(plain.err.join('\n')).not.toMatch(/no longer in view/);
+});
+
+test('a gate-log line that could not be written is said, and the evidence is still recorded', async () => {
+  const d = deps();
+  const writer = d.trackerWriter;
+  if (!writer) throw new Error('no writer');
+  const write = writer.upsertNote.bind(writer);
+  writer.upsertNote = async (key, note) => {
+    if (note.marker === 'gate-log') throw new SliceStoriesRefusedError('slice_busy');
+    return write(key, note);
+  };
+  const { out, err } = await report(d, 'CLAIM-30');
+  expect(out[0]).toMatch(/^CLAIM-30: evidence recorded for test/);
+  expect(err).toContain(
+    'Warning: Recorded; its gate-log line could not be written: This slice is being moved or written to by another request just now. Nothing was written. Try again shortly.',
+  );
+  expect((await held(d, 'CLAIM-30'))?.entries).toHaveLength(1);
+});

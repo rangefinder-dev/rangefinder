@@ -1,14 +1,18 @@
 import { type PlatformPrefixes, platformTitle, type User, UserSchema } from '@rangefinder-dev/core';
 import {
   type CreateTasksResult,
+  knownStories,
   type NewTask,
   NewTasksSchema,
   type NoteInput,
   NoteInputSchema,
   type NoteResult,
   noteAttribution,
+  POINTER_MARKER,
   PortUnavailableError,
   plainText,
+  pointersWanted,
+  pointerText,
   type SliceNotes,
   SliceStoriesRefusedError,
   storiesLine,
@@ -24,7 +28,7 @@ import { textToAdf } from './adf.js';
 import { JiraConfigError, type JiraCredentials, type JiraTrackerConfig } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { accountOf, COMMENT_ID, findOwnNote, noteMarkerLine } from './notes.js';
-import type { StoryGrouping, StoryGroupingAnswer } from './platform-stories.js';
+import { type StoryGrouping, type StoryGroupingAnswer, titleKeyOf } from './platform-stories.js';
 import { StoryLocks } from './story-locks.js';
 
 export { noteMarkerLine } from './notes.js';
@@ -167,14 +171,35 @@ export class JiraTrackerWriter implements TrackerWriter {
     const title = await this.#sliceTitle(key);
     if (title === null) return null;
     const stories = await this.#storiesFor(key, title, false);
+    // What the slice is: the title key of the story as it was read just now.
+    const titleKey = titleKeyOf(title, this.#platforms, key);
     return this.#oneAtATime(stories[0] ?? key, () =>
       this.#holding(stories, async () => {
         try {
           // Everything found for the slice, read now: it says which note this may replace.
-          const found = await this.#found(key, stories);
+          const found = await this.#found(key, titleKey, stories);
           const target = writeTarget(found, note.marker, note);
-          const line = storiesLine({ under: key, members: stories, first: target.first });
-          return await this.#writeNote(target.on, note, { line, replace: target.replace });
+          const members = knownStories(found);
+          const line = (part?: string) =>
+            storiesLine({ title: titleKey, under: key, members, ...(part !== undefined ? { part } : {}) });
+          const written = await this.#writeNote(target.on, note, {
+            line: line(note.part),
+            replace: target.replace,
+          });
+          // Every other story of a slice of several holds a pointer to where its notes are, so
+          // that a story that later leaves is still found. Written once, and again only when
+          // the stories it names have grown.
+          for (const pointer of pointersWanted(found, target.on)) {
+            await this.#writeNote(
+              pointer.on,
+              { marker: POINTER_MARKER, text: pointerText(pointer.members), actor: note.actor },
+              {
+                line: storiesLine({ title: titleKey, under: key, members: pointer.members }),
+                replace: pointer.replace,
+              },
+            );
+          }
+          return written;
         } finally {
           this.#wrote();
         }
@@ -182,11 +207,12 @@ export class JiraTrackerWriter implements TrackerWriter {
     );
   }
 
-  /** The notes found for the slice, with its stories as the grouping just gave them. */
-  async #found(key: string, stories: readonly string[]): Promise<SliceNotes> {
+  /** The notes found for the slice, with its title and its stories as they were just read. */
+  async #found(key: string, title: string, stories: readonly string[]): Promise<SliceNotes> {
     const found = await this.#notes?.(key);
-    // The two readings must agree on which stories the slice is: otherwise it changed between them.
-    if (!found || found.current.join(' ') !== stories.join(' ')) {
+    // The two readings must agree on what the slice is and which stories it has: otherwise it
+    // changed between them, and nothing is written by either.
+    if (!found || found.title !== title || found.current.join(' ') !== stories.join(' ')) {
       throw new SliceStoriesRefusedError('grouping_changed');
     }
     return found;
@@ -199,7 +225,7 @@ export class JiraTrackerWriter implements TrackerWriter {
    */
   async #writeNote(
     key: string,
-    { marker, text, actor }: NoteInput,
+    { marker, text, actor }: Pick<NoteInput, 'marker' | 'text' | 'actor'>,
     as: { line: string; replace: string | null } | null,
   ): Promise<NoteResult | null> {
     const comments = `/rest/api/3/issue/${encodeURIComponent(key)}/comment`;

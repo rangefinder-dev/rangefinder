@@ -456,19 +456,24 @@ test('with stories shown as one slice, the tracker section says what can and can
   const on = config({ tracker: { ...jira, writes: { enabled: true }, platformStories } });
   const text = section(await checkSetup(parts(on)), 'tracker').lines.join('\n');
   expect(text).toMatch(
-    /Stories shown as one slice \(tracker\.platformStories\), with writes on: .*plan.*check.*approval.*gate log.*specification.*evidence.*flag.*release decision.*kept on the story the slice is shown under.*read from every one of its stories/,
+    /Stories shown as one slice \(tracker\.platformStories\), with writes on: such a slice is its title .*a note counts for a slice if and only if the title it records is the slice\u2019s now/,
   );
+  expect(text).toMatch(/one small pointer note .*at most five more/);
+  expect(text).toMatch(
+    /made under another title is said on the slice\u2019s page, by story, is not counted and is not written over/,
+  );
+  expect(text).toMatch(/the page offers to take the notes up in one act by a person/);
   expect(text).toMatch(/Not available for such a slice: creating the tasks of an approved plan/);
   expect(text).toMatch(/can still be kept, checked and approved/);
   expect(text).toMatch(/at most 6 such readings a minute, for moves and notes together/);
   expect(text).toMatch(/The key of such a slice can change/);
-  expect(text).toMatch(/counts only for the slice it was made for/);
-  expect(text).toMatch(/Lists .* are the union of what every story holds/);
+  expect(text).toMatch(/Lists .* are everything those stories hold/);
+  expect(text).toMatch(/records on a story that left scope before any pointer was written/);
 
   const off = config({ tracker: { ...jira, platformStories } });
   const readOnly = section(await checkSetup(parts(off)), 'tracker').lines.join('\n');
   expect(readOnly).toMatch(
-    /Stories shown as one slice \(tracker\.platformStories\), with writes off: .*read from every one of its stories.*nothing can be recorded/,
+    /Stories shown as one slice \(tracker\.platformStories\), with writes off: .*read from its stories, counting those that record its title.*nothing can be recorded/,
   );
   expect(readOnly).not.toMatch(/Not available for such a slice/);
 

@@ -1,6 +1,6 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import { releaseSettings } from '@rangefinder-dev/compose';
-import { brief, FLAG_NOTE_MARKER, planHash, type Slice, type User } from '@rangefinder-dev/core';
+import { brief, FLAG_NOTE_MARKER, type Slice, type User } from '@rangefinder-dev/core';
 import { parsePlanText } from '@rangefinder-dev/plan';
 import {
   everyNote,
@@ -99,17 +99,65 @@ const and = (parts: readonly string[]): string =>
   parts.length <= 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
-/** A story whose plan, or specification, a person may say is the slice's. */
+/** One story's plan, or specification, that a person may say is the slice's. */
 export interface NoteChoice {
   kind: 'plan' | 'specification';
   story: string;
+  /** Which note on that story: a story may hold more than one of a kind, made under different titles. */
+  id: string;
   /** The words on the button. */
+  label: string;
+}
+
+/** Every note the slice's stories hold that was made under one other title, to take up in one act. */
+export interface NoteTakeUp {
+  /** The title they were made under. */
+  title: string;
   label: string;
 }
 
 export interface StoryNotes {
   lines: string[];
   choices: NoteChoice[];
+  takeUp: NoteTakeUp | null;
+  /** What the slice is and which stories it has, as read for this page; null where notes are not kept by title. */
+  shown: { title: string; members: string[] } | null;
+}
+
+/** The header a write from a slice's page carries: what the page showed of the slice. */
+export const SHOWN_HEADER = 'x-rangefinder-slice-shown';
+
+/**
+ * A write from a slice's page says what the page showed the slice to be (its title key and its
+ * stories). When that is no longer so, the page is out of date in the one way that decides
+ * whose records a write touches, and the write is refused with the slice as it is now. A write
+ * that says nothing (the CLI, a build) is checked by the tracker's writer alone, as before.
+ */
+export async function shownStillHolds(
+  deps: Pick<Deps, 'tracker'>,
+  sliceKey: string,
+  header: string | undefined,
+): Promise<{ ok: true } | { ok: false; now: { title: string; members: string[] } | null }> {
+  if (header === undefined || !deps.tracker.notesApart || deps.tracker.notesByTitle !== true)
+    return { ok: true };
+  let shown: { title?: unknown; members?: unknown };
+  try {
+    shown = JSON.parse(decodeURIComponent(header)) as typeof shown;
+  } catch {
+    return { ok: false, now: null };
+  }
+  deps.tracker.forget?.();
+  const apart = await deps.tracker.notesApart(sliceKey);
+  if (apart === null) return { ok: true };
+  const now = { title: apart.title, members: apart.members };
+  const same =
+    shown !== null &&
+    typeof shown === 'object' &&
+    shown.title === now.title &&
+    Array.isArray(shown.members) &&
+    shown.members.length === now.members.length &&
+    shown.members.every((member, at) => member === now.members[at]);
+  return same ? { ok: true } : { ok: false, now };
 }
 
 /** The example ids that evidence was recorded for, in a proof note's line of data. */
@@ -122,14 +170,51 @@ function evidenceIds(text: string): string[] {
   });
 }
 
-/** What the page says, and what a person may choose. Nothing for a slice that is not shown from stories. */
+/** "its plan" as something a story holds: "a plan"; "its evidence in test": "evidence in test". */
+const held_ = (noun: string): string =>
+  /^its (evidence|release decisions)/.test(noun) ? noun.slice(4) : noun.replace(/^its /, 'a ');
+const quoted = (title: string): string => `‘${brief(title, 120)}’`;
+/** A title key that is a ticket's own: the story was a slice of its own, with no platform in its title. */
+const alone = (title: string): string | null =>
+  /^=[A-Za-z][A-Za-z0-9_]*-\d+$/.test(title) ? title.slice(1) : null;
+/** "made under the title ‘x’", or for a story that named no platform, "made when CLAIM-3 was a slice of its own". */
+const madeUnder = (title: string): string => {
+  const was = alone(title);
+  return was === null
+    ? `made under the title ${quoted(title)}`
+    : `made when ${key(was)} was a slice of its own, with no platform in its title`;
+};
+
+/**
+ * Whether every note on the slice's stories that is not its own was made under one other title,
+ * and the slice has none of its own: the state a title edited across its stories leaves. Only
+ * then can they all be taken up in one act; anything else could put two slices' records together.
+ */
+function oneOldTitle(apart: NotesApart): { title: string } | { why: string } | null {
+  if (apart.notCounted.length === 0) return null;
+  if (apart.notCounted.some((note) => note.title === null)) {
+    return { why: 'some of them were written before notes said which slice they were for' };
+  }
+  const titles = [...new Set(apart.notCounted.map((note) => note.title as string))];
+  if (titles.length > 1) return { why: 'they were made under more than one title' };
+  if (apart.counted > 0) return { why: 'this slice already holds notes of its own' };
+  return { title: titles[0] as string };
+}
+
+/** What the page says, and what a person may do. Nothing for a slice that is not shown from stories. */
 export async function storyNotes(deps: Pick<Deps, 'tracker' | 'config'>, slice: Slice): Promise<StoryNotes> {
-  const none: StoryNotes = { lines: [], choices: [] };
-  if (!slice.grouped) return none;
+  const none: StoryNotes = { lines: [], choices: [], takeUp: null, shown: null };
   const kinds = kindsOf(releaseSettings(deps.config).environments);
   let notes: Record<string, ReadNote | null>;
   let apart: NotesApart | null;
   try {
+    if (!slice.grouped) {
+      // One ticket with no platform in its title: nothing to say unless it holds notes made
+      // when it was a story of some slice. Where notes are not kept by title this asks nothing.
+      const own = (await deps.tracker.notesApart?.(slice.key)) ?? null;
+      if (own === null) return none;
+      if (own.notCounted.length === 0) return { ...none, shown: { title: own.title, members: own.members } };
+    }
     [notes, apart] = await Promise.all([
       readNotes(
         deps.tracker,
@@ -140,26 +225,22 @@ export async function storyNotes(deps: Pick<Deps, 'tracker' | 'config'>, slice: 
     ]);
   } catch (error) {
     if (!(error instanceof PortUnavailableError)) throw error;
+    if (!slice.grouped) return none;
     return {
+      ...none,
       lines: ['Where this slice’s notes are kept among its stories could not be read just now.'],
-      choices: [],
     };
   }
-  const several = slice.grouped.from.length > 1;
-  // A slice of one story with nothing out of the ordinary has nothing to say.
-  if (!several && (apart === null || (apart.left.length === 0 && apart.notCounted.length === 0))) return none;
-
+  const several = (slice.grouped?.from.length ?? 1) > 1;
   const lines: string[] = [];
   const choices: NoteChoice[] = [];
-  const offer = (kind: 'plan' | 'specification', story: string) => {
-    if (choices.some((one) => one.kind === kind && one.story === story)) return;
-    choices.push({ kind, story, label: `Use the ${kind} on ${key(story)}` });
+  const offer = (kind: 'plan' | 'specification', story: string, id: string | undefined) => {
+    if (id === undefined || choices.some((one) => one.id === id && one.story === story)) return;
+    choices.push({ kind, story, id, label: `Use the ${kind} on ${key(story)}` });
   };
 
   for (const story of apart?.left ?? []) {
-    lines.push(
-      `${key(story)} is no longer shown as part of this slice (it left scope, was put in a status that is left out, or was given another title); its notes are still read.`,
-    );
+    lines.push(`${key(story)} is no longer shown as part of this slice; its notes are still read.`);
   }
   if (apart?.over === true) {
     lines.push(
@@ -179,12 +260,16 @@ export async function storyNotes(deps: Pick<Deps, 'tracker' | 'config'>, slice: 
     const note = notes[kind.marker];
     if (!note?.stories) continue;
     const { on, also } = note.stories;
-    if (also.length > 0 && kind.union !== true) {
+    const others = (note.stories.others ?? []).filter((other) => other.part === undefined);
+    if (others.length > 0 && kind.union !== true && kind.choose) {
+      const elsewhere = [...new Set(others.map((other) => other.on))];
       held.push(
-        `${kind.noun} is on ${key(on)}, and ${also.length === 1 ? 'an older one' : 'older ones'} on ${and(also.slice(0, 5).map(key))}`,
+        `${kind.noun} is on ${key(on)}, and ${others.length === 1 ? 'an older one' : 'older ones'} on ${and(elsewhere.slice(0, 5).map(key))}`,
       );
-      if (kind.choose) for (const story of [on, ...also].slice(0, 6)) offer(kind.choose, story);
+      offer(kind.choose, on, note.stories.id);
+      for (const other of others.slice(0, 5)) offer(kind.choose, other.on, other.id);
     }
+    void also;
     const was = wasKeptAs(note, slice.key, kind.recorded?.(note.text) ?? null);
     if (was !== null) {
       const there = earlier.get(was) ?? { whens: [], on: new Set<string>() };
@@ -205,16 +290,62 @@ export async function storyNotes(deps: Pick<Deps, 'tracker' | 'config'>, slice: 
     );
   }
 
-  // Notes on its stories that were not made for it: said, by story, and never used.
-  const byStory = new Map<string, string[]>();
+  // Notes on its stories that are not its own: said, by story and by the title they were made under.
+  const byStory = new Map<string, { title: string | null; nouns: string[] }>();
   for (const note of apart?.notCounted ?? []) {
     const kind = kinds.find((one) => one.marker === note.marker);
-    byStory.set(note.on, [...(byStory.get(note.on) ?? []), kind?.noun.replace(/^its /, 'a ') ?? 'a note']);
-    if (kind?.choose) offer(kind.choose, note.on);
+    const group = `${note.on}\u0001${note.title ?? ''}`;
+    const there = byStory.get(group) ?? { title: note.title, nouns: [] };
+    there.nouns.push(kind ? held_(kind.noun) : 'a note');
+    byStory.set(group, there);
   }
-  for (const [story, nouns] of [...byStory].slice(0, 10)) {
+  for (const [group, { title, nouns }] of [...byStory].slice(0, 10)) {
+    const story = group.split('\u0001')[0] ?? '';
+    const what = and([...new Set(nouns)].slice(0, 8));
     lines.push(
-      `${key(story)} holds ${and([...new Set(nouns)].slice(0, 8))} that ${nouns.length === 1 ? 'was' : 'were'} not made for this slice (made when ${key(story)} was a slice of its own, or for stories this slice no longer has). ${nouns.length === 1 ? 'It is' : 'They are'} not counted here, and ${nouns.length === 1 ? 'is' : 'are'} left as ${nouns.length === 1 ? 'it is' : 'they are'}.`,
+      title === null
+        ? `${key(story)} holds ${what} written before notes said which slice they were for (${nouns.length === 1 ? 'it predates' : 'they predate'} the showing of stories as one slice): not counted for this slice, and left as ${nouns.length === 1 ? 'it is' : 'they are'}.`
+        : `${key(story)} holds ${what} ${madeUnder(title)}: not this slice’s.`,
+    );
+  }
+  // A note of a kind that holds data, whose data cannot be read, beside others of the kind that
+  // can: the others are read and used, and this one is named with its story and left as it is.
+  const spoiled = new Map<string, string[]>();
+  for (const kind of kinds) {
+    if (kind.union !== true || kind.marker === GATE_LOG_MARKER) continue;
+    const every = everyNote(notes[kind.marker]);
+    if (every.length < 2) continue;
+    for (const one of every) {
+      if (one.on === undefined || readStructuredNote(one.text) !== null) continue;
+      spoiled.set(one.on, [...(spoiled.get(one.on) ?? []), kind.noun.replace(/^its /, '')]);
+    }
+  }
+  for (const [story, nouns] of [...spoiled].slice(0, 5)) {
+    lines.push(
+      `${key(story)} holds ${and(nouns.slice(0, 8))} that cannot be read (written by a newer version, or damaged). What this slice’s other stories hold of the same kind is read and used; nothing is written over that note. Repair it or remove it on ${key(story)}.`,
+    );
+  }
+  let takeUp: NoteTakeUp | null = null;
+  const old = apart ? oneOldTitle(apart) : null;
+  if (old !== null && 'title' in old) {
+    takeUp = { title: old.title, label: `Take up the notes ${madeUnder(old.title)}`.slice(0, 400) };
+    lines.push(
+      `This slice’s stories hold notes ${madeUnder(old.title)}, and the slice has none of its own. If its title was edited, take them up: each is written again where it is, word for word, as this slice’s.`,
+    );
+  } else if (old !== null) {
+    // Not all together: only a plan or a specification, one at a time, and why.
+    for (const note of apart?.notCounted ?? []) {
+      const kind = kinds.find((one) => one.marker === note.marker);
+      if (kind?.choose) offer(kind.choose, note.on, note.id);
+    }
+    lines.push(
+      `The notes above cannot be taken up together, because ${old.why}: that could put two slices’ records in one. A plan or a specification among them can be taken up on its own.`,
+    );
+  }
+  // Not beside the offer to take notes up: that already says where the slice's records are.
+  if (slice.grouped && takeUp === null && apart !== null && apart.counted === 0 && apart.left.length === 0) {
+    lines.push(
+      'This slice holds no notes of its own. If it was shown under another story before, earlier records may be on a story that is no longer in view: nothing on its stories now says where.',
     );
   }
 
@@ -245,65 +376,69 @@ export async function storyNotes(deps: Pick<Deps, 'tracker' | 'config'>, slice: 
       );
     }
   }
-  if (
-    several &&
-    notes[SPEC_MARKER] === null &&
-    !(apart?.notCounted ?? []).some((n) => n.marker === SPEC_MARKER)
-  ) {
+  if (several && notes[SPEC_MARKER] === null) {
     lines.push(
       `This slice has no specification, so its examples and their ids are read from ${key(slice.key)}, the story it is shown under: the ids will change if another story comes to lead it. Starting a specification fixes them.`,
     );
   }
-  return { lines: lines.slice(0, 10).map((line) => line.slice(0, 1500)), choices: choices.slice(0, 10) };
+  return {
+    lines: lines.slice(0, 10).map((line) => line.slice(0, 1500)),
+    choices: choices.slice(0, 10),
+    takeUp,
+    shown: apart ? { title: apart.title, members: apart.members } : null,
+  };
 }
 
 const WORDS: Record<NoteChoice['kind'], string> = { plan: 'plan', specification: 'specification' };
 
 /**
- * A person says which story's plan, or specification, is the slice's. That story's note is
- * written again where it is, word for word, in their name, so that it is the one written last;
- * every other note stays where it is. With a plan goes the approval on the same story, when it
- * is of that very plan; with a specification, its decision log. It is their act, and it is logged.
+ * A person says which story's plan, or specification, is the slice's. That one note is written
+ * again where it is, word for word, in their name, as the slice's and so as the one written
+ * last; every other note stays where it is. With a specification made under another title goes
+ * its decision log on the same story, and with a plan its approvals there. It is their act, and
+ * it is logged.
  */
 export async function keepNoteFrom(
   deps: Deps,
   sliceKey: string,
   kind: NoteChoice['kind'],
   story: string,
+  id: string,
   actor: User,
 ): Promise<{ kept: string[] }> {
   const slice = await deps.tracker.getSlice(sliceKey);
-  if (!slice) throw new SliceStoriesRefusedError('no_such_note', { story });
   const writer = deps.trackerWriter;
-  if (!writer) throw new SliceStoriesRefusedError('no_such_note', { story });
+  if (!slice || !writer) throw new SliceStoriesRefusedError('no_such_note', { story });
   deps.tracker.forget?.();
   const [main, with_] =
     kind === 'plan' ? [PLAN_MARKER, PLAN_APPROVAL_MARKER] : [SPEC_MARKER, SPEC_LOG_MARKER];
   const [notes, apart] = await Promise.all([
-    readNotes(deps.tracker, slice.key, [main, with_]),
+    readNotes(deps.tracker, slice.key, [main]),
     deps.tracker.notesApart?.(slice.key) ?? null,
   ]);
-  /** The words of that story's note of a kind, whether or not it counted. */
-  const on = (marker: string): string | null =>
-    everyNote(notes[marker]).find((one) => one.on === story)?.text ??
-    apart?.notCounted.find((one) => one.on === story && one.marker === marker)?.text ??
-    null;
-  const text = on(main);
+  const counted = everyNote(notes[main]).find((one) => one.on === story && one.id === id);
+  const apartNote = apart?.notCounted.find((one) => one.on === story && one.id === id && one.marker === main);
+  const text = counted?.text ?? apartNote?.text ?? null;
   if (text === null) throw new SliceStoriesRefusedError('no_such_note', { story });
   const kept: string[] = [];
   try {
-    if ((await writer.upsertNote(slice.key, { marker: main, text, actor, choose: story })) === null) {
+    if (
+      (await writer.upsertNote(slice.key, { marker: main, text, actor, replace: { on: story, id } })) === null
+    ) {
       throw new SliceStoriesRefusedError('no_such_note', { story });
     }
     kept.push(main);
-    const beside = on(with_);
-    // An approval goes with its plan only when it is of that very plan.
-    const plan = kind === 'plan' ? parsePlanText(text) : null;
-    const fits =
-      beside !== null &&
-      (kind !== 'plan' || (plan?.ok === true && beside.startsWith(`Plan ${planHash(plan.plan)} approved`)));
-    if (beside !== null && fits) {
-      await writer.upsertNote(slice.key, { marker: with_, text: beside, actor, choose: story });
+    // What belongs with a note made under another title, on the same story and under the same
+    // title: a plan's approvals (each of one plan, by its hash), a specification's decision log.
+    for (const beside of apartNote ? (apart?.notCounted ?? []) : []) {
+      if (beside.on !== story || beside.marker !== with_ || beside.title !== apartNote?.title) continue;
+      await writer.upsertNote(slice.key, {
+        marker: with_,
+        text: beside.text,
+        actor,
+        replace: { on: story, id: beside.id },
+        ...(beside.part !== null ? { part: beside.part } : {}),
+      });
       kept.push(with_);
     }
   } finally {
@@ -315,5 +450,52 @@ export async function keepNoteFrom(
     `The ${WORDS[kind]} on ${key(story)} chosen as the slice’s ${WORDS[kind]}`,
     actor,
   );
-  return { kept };
+  return { kept: [...new Set(kept)] };
+}
+
+/**
+ * A person takes up, in one act, every note the slice's stories hold that was made under one
+ * other title: what a title edited across the stories leaves behind. Each note is written again
+ * where it is, on its own story, word for word, as this slice's; the rules for lists and for one
+ * thing at a time then apply as to any of its notes. Refused unless every such note was made
+ * under that one title and the slice has none of its own, so that it cannot be used to put two
+ * slices' records together. It is their act, and it is logged.
+ */
+export async function takeUpNotes(
+  deps: Deps,
+  sliceKey: string,
+  title: string,
+  actor: User,
+): Promise<{ taken: number }> {
+  const slice = await deps.tracker.getSlice(sliceKey);
+  const writer = deps.trackerWriter;
+  if (!slice || !writer) throw new SliceStoriesRefusedError('no_such_note');
+  deps.tracker.forget?.();
+  const apart = (await deps.tracker.notesApart?.(slice.key)) ?? null;
+  const old = apart ? oneOldTitle(apart) : null;
+  if (apart === null || old === null || !('title' in old) || old.title !== title) {
+    throw new SliceStoriesRefusedError('no_such_note');
+  }
+  let taken = 0;
+  try {
+    for (const note of apart.notCounted) {
+      const done = await writer.upsertNote(slice.key, {
+        marker: note.marker,
+        text: note.text,
+        actor,
+        replace: { on: note.on, id: note.id },
+        ...(note.part !== null ? { part: note.part } : {}),
+      });
+      if (done !== null) taken += 1;
+    }
+  } finally {
+    deps.tracker.forget?.();
+  }
+  await recordGate(
+    deps,
+    slice.key,
+    `${taken} note${taken === 1 ? '' : 's'} made under the title ${quoted(title)} taken up as this slice’s`,
+    actor,
+  );
+  return { taken };
 }

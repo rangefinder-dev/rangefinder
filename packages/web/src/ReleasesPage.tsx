@@ -48,6 +48,9 @@ function Item({ item }: { item: ReleaseItem }) {
                 <span className="key">{story.key}</span> {story.title}:{' '}
                 {story.inRelease ? 'in this release' : 'not in this release'}
                 {story.dark === true ? ', carries the dark label' : ''}
+                {story.left === true
+                  ? '; no longer shown as part of this slice, and counted here with it'
+                  : ''}
               </li>
             ))}
           </ul>
@@ -272,6 +275,20 @@ function Decision({
               made on an older pack.
             </p>
           )}
+        </>
+      )}
+      {pack.leftOut && pack.leftOut.length > 0 && (
+        <>
+          <p className="notice notice-warning">
+            A decision is written on every slice of the release that can hold one. It is not written on:
+          </p>
+          <ul className="plain-list" aria-label="Not written on">
+            {pack.leftOut.map((one) => (
+              <li key={one.key}>
+                <span className="key">{one.key}</span>: {one.why}
+              </li>
+            ))}
+          </ul>
         </>
       )}
       {pack.canDecide ? (

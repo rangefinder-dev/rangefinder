@@ -240,14 +240,33 @@ export async function keepVerified<T>(steps: {
  * a list (a log, results, steps) is the union of them all. `on` is the story each is on, when the
  * tracker says.
  */
-export function everyNote(
-  note: ReadNote | null | undefined,
-): Array<{ on: string | undefined; text: string; by: string | null; at: string | null }> {
+export function everyNote(note: ReadNote | null | undefined): Array<{
+  on: string | undefined;
+  /** What the tracker knows the note by, where it says: for sparing one that could not be read. */
+  id: string | undefined;
+  text: string;
+  by: string | null;
+  at: string | null;
+  part: string | undefined;
+}> {
   if (note === null || note === undefined) return [];
   return [
-    { on: note.stories?.on, text: note.text, by: note.by, at: note.stories?.at ?? null },
-    ...(note.stories?.others ?? []).map((other) => ({ ...other })),
+    {
+      on: note.stories?.on,
+      id: note.stories?.id,
+      text: note.text,
+      by: note.by,
+      at: note.stories?.at ?? null,
+      part: note.stories?.recorded?.part,
+    },
+    ...(note.stories?.others ?? []).map((other) => ({ ...other, id: other.id, part: other.part })),
   ];
+}
+
+/** One of several notes of a kind that could not be read, by the story it is on. */
+export interface DamagedNote {
+  on: string;
+  id: string | undefined;
 }
 
 const A_KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;

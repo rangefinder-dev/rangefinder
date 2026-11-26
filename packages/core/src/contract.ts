@@ -128,10 +128,27 @@ export const SliceDetailResponseSchema = z.object({
       z.strictObject({
         kind: z.enum(['plan', 'specification']),
         story: z.string().min(1).max(100),
+        id: z.string().min(1).max(100),
         label: z.string().max(200),
       }),
     )
     .max(10)
+    .optional(),
+  /**
+   * Only with `storyNotes`: every note the slice's stories hold was made under one other title
+   * (which this names), and the slice has none of its own: a person may take them all up.
+   */
+  noteTakeUp: z.strictObject({ title: z.string().min(1).max(300), label: z.string().max(400) }).optional(),
+  /**
+   * Only for a slice whose notes are kept by its title: what the slice is (its title key) and
+   * the stories it is shown from, as they were read for this page. A write from the page sends
+   * them back, and is refused when they are no longer so.
+   */
+  sliceShown: z
+    .strictObject({
+      title: z.string().min(1).max(300),
+      members: z.array(z.string().min(1).max(100)).min(1).max(100),
+    })
     .optional(),
 });
 export type SliceDetailResponse = z.infer<typeof SliceDetailResponseSchema>;
@@ -642,6 +659,11 @@ export const CheckedPlanSchema = z.object({
   plan: PlanSchema,
   /** Names exactly this plan. An approval is for one hash and no other. */
   hash: z.string().regex(/^[0-9a-f]{64}$/),
+  /**
+   * For a slice the tracker shows from several stories: the story the plan is on. A save or an
+   * approval says it back, with the hash, so that it is made from the plan that was shown.
+   */
+  on: z.string().min(1).max(100).optional(),
   submittedBy: z.string().nullable(),
   /** What the rules say now, most serious first. The slice may have changed since the plan was written. */
   findings: z.array(PlanFindingSchema),

@@ -39,10 +39,11 @@ import {
 } from '@rangefinder-dev/release';
 import {
   buildReleasePack,
+  gateNotice,
   listReleaseVersions,
   ReleaseRequestError,
   readSliceProof,
-  recordGate,
+  recordGateLine,
 } from '@rangefinder-dev/server';
 import { SPEC_MARKER } from '@rangefinder-dev/specify';
 import { outDirRefusal, settled, writeFresh } from './audit-command.js';
@@ -247,6 +248,8 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
   if (!slice) throw new InputError(`Slice ${brief(options.slice, 60)} was not found.`);
   // What runs have shown before, in every environment: it says whether a test has kept up with its example's wording.
   const before = await readEvidence(deps.tracker, slice.key, settings.environments, now);
+  // For a slice shown from stories: whether it held any note of its own before this run.
+  const apartBefore = slice.grouped ? ((await deps.tracker.notesApart?.(slice.key)) ?? null) : null;
   const read = evidenceFromRun(
     slice,
     cases,
@@ -360,6 +363,11 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
       }. That evidence is kept and proves none of them. Tests still tagged with the old ids record nothing: tag them with the ids above.`,
     );
   }
+  if (apartBefore !== null && apartBefore.counted === 0 && apartBefore.left.length === 0) {
+    err.push(
+      'Note: before this run this slice held no notes of its own. If it was shown under another story before, earlier records, evidence among them, may be on a story that is no longer in view: nothing on its stories says where.',
+    );
+  }
   if (stories.length > 0 && (await deps.tracker.getNote(slice.key, SPEC_MARKER)) === null) {
     err.push(
       `Note: this slice is shown from several stories and has no specification, so the ids of its examples follow ${slice.key}, the story it is shown under: they will change if another story comes to lead it. Starting a specification fixes them.`,
@@ -373,12 +381,14 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
     tally('failed') > 0 ? `${tally('failed')} failed` : null,
     tally('not-run') > 0 ? `${tally('not-run')} not run` : null,
   ].filter((part): part is string => part !== null);
-  await recordGate(
+  const logged = await recordGateLine(
     deps,
     slice.key,
     `Evidence from a run in ${options.environment}${options.flag === 'n/a' ? '' : ` with the flag ${options.flag}`}${commit ? `, commit ${commit.slice(0, 7)}` : ''}: ${parts.join(', ')}`,
     AUTOMATION,
   );
+  // A line that could not be written is said: the evidence above is recorded all the same.
+  if (!logged.written && logged.why !== null) err.push(`Warning: ${gateNotice(logged.why)}`);
   return { out, err };
 }
 

@@ -77,6 +77,10 @@ type Code =
   | 'not_release_owner'
   | 'pack_changed'
   | 'release_too_big'
+  /** No slice of the release can hold a decision: none carries it, or none of its stories can be read. */
+  | 'decision_has_no_slice'
+  /** The release holds more tickets than were read. */
+  | 'release_not_whole'
   | 'decision_partly_recorded';
 
 /** Why a request about proof or a release could not be carried out. `code` is what the API answers with. */
@@ -180,6 +184,7 @@ export function evidenceNotes(read: {
   ignored: number;
   unreadableOn?: Record<string, string> | undefined;
   ofAnother?: Record<string, string> | undefined;
+  damaged?: ReadonlyArray<{ environment: string; on: string }> | undefined;
 }): string[] {
   const notes = read.unreadable.map((environment) => {
     const on = read.unreadableOn?.[environment];
@@ -191,6 +196,12 @@ export function evidenceNotes(read: {
     }
     return `There is a proof note for ${environment} ${where} that Rangefinder could not read: it was written by a newer version, or it is damaged. It is not treated as empty, and nothing can be recorded for ${environment} until it is removed or repaired${on ? ' there' : ''}.`;
   });
+  // One note of several that could not be read: the others are, and this one is named with its story.
+  for (const one of (read.damaged ?? []).slice(0, 10)) {
+    notes.push(
+      `A proof note for ${one.environment} on ${brief(one.on, 60)} could not be read (written by a newer version, or damaged): what this slice\u2019s other stories hold for ${one.environment} is shown, and that note is left as it is. Repair it or remove it there.`,
+    );
+  }
   if (read.ignored > 0) {
     notes.push(
       `${read.ignored} result${read.ignored === 1 ? ' is' : 's are'} dated in the future and ${read.ignored === 1 ? 'was' : 'were'} left out.`,
@@ -215,6 +226,11 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
       flag.ofAnother !== undefined
         ? `There is a record of a flag ${where} that is not this slice\u2019s: it names ${brief(flag.ofAnother, 60)}. It is not counted and is never written over; where this slice\u2019s flag stands is not known, and no step can be recorded until that record is removed from there.`
         : `There is a record of the flag ${where} that Rangefinder could not read, so where the flag stands is not known, and no step can be recorded until it is removed or repaired${flag.unreadableOn ? ' there' : ''}.`,
+    );
+  }
+  for (const on of (flag.damagedOn ?? []).slice(0, 5)) {
+    notes.push(
+      `A record of the flag on ${brief(on, 60)} could not be read (written by a newer version, or damaged): the steps recorded on this slice\u2019s other stories are shown, and that record is left as it is. Repair it or remove it there.`,
     );
   }
   const taskKeys = taskList.tasks.map((task) => task.key).slice(0, 200);

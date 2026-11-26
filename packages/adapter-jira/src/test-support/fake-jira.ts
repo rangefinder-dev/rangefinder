@@ -241,7 +241,11 @@ export interface FakeJira {
   /** Make the next rank request answer with this status and exactly this body, changing nothing. */
   failNextRank(status: number, body: unknown): void;
   /** Make the next request that matches fail with this status, leaving the ones before it alone. */
-  failWhen(matches: (call: { method: string; path: string }) => boolean, status: number | 'network'): void;
+  /** `body`: what was sent, as text ('' for none), so that a test can fail the write of one kind of note. */
+  failWhen(
+    matches: (call: { method: string; path: string; body: string }) => boolean,
+    status: number | 'network',
+  ): void;
 }
 
 /**
@@ -530,7 +534,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
   let failure: { with_: number | 'network'; body?: unknown } | null = null;
   let rankFailure: { status: number; body: unknown } | null = null;
   let failureWhen: {
-    matches: (call: { method: string; path: string }) => boolean;
+    matches: (call: { method: string; path: string; body: string }) => boolean;
     status: number | 'network';
   } | null = null;
   const statusOf = (issue: JiraIssue): string =>
@@ -554,7 +558,13 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     calls.push({ method, path: url.pathname + url.search, body, headers });
     requests.push({ url: String(input), init: init ?? {} });
 
-    if (failureWhen?.matches({ method, path: url.pathname + url.search })) {
+    if (
+      failureWhen?.matches({
+        method,
+        path: url.pathname + url.search,
+        body: typeof init?.body === 'string' ? init.body : '',
+      })
+    ) {
       const f = failureWhen;
       failureWhen = null;
       if (f.status === 'network') throw new TypeError('fetch failed');

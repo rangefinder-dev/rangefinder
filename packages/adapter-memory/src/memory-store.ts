@@ -13,8 +13,8 @@ export interface MemoryNote {
    * with has none, and is older than any the writer wrote.
    */
   written?: number;
-  /** The order it was first made in. Never changed by a later write. */
-  made?: number;
+  /** What the store knows the note by. Given by the store to a note that comes without one. */
+  id?: string;
   /**
    * For a slice shown from several stories: what the note says of the slice it was written for,
    * as a real tracker's note says it in a line of its own.
@@ -41,6 +41,9 @@ const stores = new WeakMap<object, MemoryStore>();
 export function shareStore(tracker: object, seed: TrackerSeed): MemoryStore {
   // The seed's notes become the store's: from here on the writer adds to them and replaces them.
   const notes = structuredClone(seed.notes ?? []);
+  notes.forEach((note, at) => {
+    note.id ??= `seed-${at + 1}`;
+  });
   // The writer's next note is written after every note the seed came with.
   const writes = Math.max(0, ...notes.map((note) => note.written ?? 0));
   const store: MemoryStore = { seed, notes, refs: new Map(), writes };
@@ -52,16 +55,27 @@ export function storeOf(tracker: object): MemoryStore | undefined {
   return stores.get(tracker);
 }
 
+/** A title as titles are compared here: lower case, every run of white space one space. */
+const titleKey = (title: string): string => title.toLowerCase().split(/\s+/).filter(Boolean).join(' ');
+
 /**
- * The stories of the slice this key belongs to, the one it is shown under first, when the seed
- * says that slice is shown from several stories; null for any other key. A slice shown from one
- * story is that story and no more.
+ * The slice this key is a story of, when the seed says that slice is shown from several stories:
+ * its title key and its stories, the one it is shown under first. Null for any other key. A
+ * slice shown from one story is that story and no more.
  */
-export function storiesOf(seed: TrackerSeed, key: string): string[] | null {
+export function sliceOfStory(seed: TrackerSeed, key: string): { title: string; stories: string[] } | null {
   const slice = seed.slices.find((one) => one.key === key || one.grouped?.from.includes(key) === true);
   const from = slice?.grouped?.from ?? [];
   if (!slice || from.length < 2) return null;
-  return [slice.key, ...from.filter((story) => story !== slice.key)];
+  return {
+    title: titleKey(slice.title),
+    stories: [slice.key, ...from.filter((story) => story !== slice.key)],
+  };
+}
+
+/** The stories of the slice this key belongs to, or null: see `sliceOfStory`. */
+export function storiesOf(seed: TrackerSeed, key: string): string[] | null {
+  return sliceOfStory(seed, key)?.stories ?? null;
 }
 
 const ATTRIBUTION = /^Recorded by Rangefinder on behalf of (.+)\.$/;
@@ -70,23 +84,23 @@ const ATTRIBUTION = /^Recorded by Rangefinder on behalf of (.+)\.$/;
  * Every note found for a slice shown from several stories, by the rules every tracker shares:
  * on its stories, and on the tickets the notes there name that are no longer among them.
  */
-export function gatherMemoryNotes(store: MemoryStore, stories: readonly string[]): Promise<SliceNotes> {
-  return gatherSliceNotes(stories, async (story) =>
+export function gatherMemoryNotes(
+  store: MemoryStore,
+  slice: { title: string; stories: readonly string[] },
+): Promise<SliceNotes> {
+  return gatherSliceNotes(slice.title, slice.stories, async (story) =>
     store.notes
       .filter((note) => note.sliceKey === story)
-      // One note to a marker on a ticket: the first is the one the writer replaces.
-      .filter((note, at, all) => all.findIndex((one) => one.marker === note.marker) === at)
       .map((note): FoundNote => {
         const by = note.attribution.match(ATTRIBUTION)?.[1] ?? null;
         return {
           on: story,
           marker: note.marker,
-          id: `${story}\u0001${note.marker}`,
+          id: note.id ?? '',
           text: note.text.slice(0, 30_000),
           by: by !== null && by.length <= 80 ? by : null,
           // The order of writing stands for the time: there is no clock here.
           at: note.written ?? 0,
-          made: note.made ?? note.written ?? 0,
           recorded: note.stories ?? null,
         };
       }),

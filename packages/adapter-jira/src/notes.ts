@@ -198,16 +198,17 @@ export function readNoteParts(
 const MARKER_LINE = /^rangefinder:(.+)$/;
 
 /**
- * Every note of our own on one issue, whatever its marker: for each marker the oldest comment
- * written by `account` whose last line is that marker's line, which is the one the writer
- * replaces. One pass over the issue's comments, to the end. 'gone' when the issue is not there.
+ * Every note of our own on one issue, whatever its marker and oldest first: each comment written
+ * by `account` whose last line is a marker's line. A story may hold several of one kind, each
+ * made for a slice of another title; which is which is for the caller, by the line each carries.
+ * One pass over the issue's comments, to the end. 'gone' when the issue is not there.
  */
 export async function ownNotesOn(
   get: (path: string) => Promise<unknown>,
   issueKey: string,
   account: string,
 ): Promise<FoundNote[] | 'gone'> {
-  const found = new Map<string, FoundNote>();
+  const found: FoundNote[] = [];
   const comments = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`;
   let startAt = 0;
   for (let page = 0; page < MAX_COMMENT_PAGES; page += 1) {
@@ -219,19 +220,18 @@ export async function ownNotesOn(
       if (comment.author?.accountId !== account) continue;
       const said = (adfToText(comment.body).split('\n').at(-1) ?? '').match(MARKER_LINE)?.[1];
       const marker = said === undefined ? undefined : NoteMarkerSchema.safeParse(said).data;
-      if (marker === undefined || found.has(marker)) continue;
-      found.set(marker, {
+      if (marker === undefined) continue;
+      found.push({
         on: issueKey,
         marker,
         id: comment.id,
         ...readNoteParts(comment.body, marker),
         at: writtenAt(comment),
-        made: writtenAt({ created: comment.created }),
       });
     }
     startAt += result.comments.length;
     if (result.comments.length === 0 || (result.total !== undefined && startAt >= result.total)) {
-      return [...found.values()];
+      return found;
     }
   }
   throw new PortUnavailableError(

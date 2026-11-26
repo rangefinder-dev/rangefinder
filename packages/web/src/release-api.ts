@@ -9,6 +9,7 @@ import {
 import { z } from 'zod';
 import { ApiError } from './api';
 import { forgetAfterWrite, remembered } from './cache';
+import { heedNotice, shownHeaders } from './slice-shown';
 
 /** A refusal that explains itself: its reason, and for a step of the flag what was pointed out. */
 export class ReleaseApiError extends ApiError {
@@ -32,13 +33,14 @@ async function request<T>(path: string, schema: Parser<T>, body?: unknown): Prom
     response = await fetch(path, {
       headers: {
         accept: 'application/json',
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(body === undefined ? {} : { 'content-type': 'application/json', ...shownHeaders(path) }),
       },
       ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
     });
   } catch {
     throw new ApiError(0, 'network');
   }
+  heedNotice(response);
   const answer: unknown = await response.json().catch(() => undefined);
   // Something may have been written: what other pages hold about this slice may now be wrong.
   if (body !== undefined) forgetAfterWrite();
@@ -162,7 +164,14 @@ export function explainRelease(error: unknown): string {
       return 'Only a release owner can record the decision.';
     case 'pack_changed':
       return 'The release has changed since you opened it. Read it again before you decide.';
+    case 'grouping_changed':
+      return (
+        reason ??
+        'The stories of this slice changed after this page was read. Nothing was written: read the page again.'
+      );
     case 'release_too_big':
+    case 'decision_has_no_slice':
+    case 'release_not_whole':
       return reason ?? 'A decision cannot be recorded for this release.';
     case 'decision_partly_recorded':
       return reason ?? 'The decision was recorded on some of the slices only. Record it again.';

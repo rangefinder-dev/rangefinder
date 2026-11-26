@@ -37,10 +37,28 @@ export const NoteInputSchema = z.strictObject({
    */
   union: z.boolean().optional(),
   /**
-   * A person's choice between the notes of one kind that the slice's stories hold: the story
-   * whose note is to be the slice's from now on. It is written again where it is, as it is given.
+   * Which of several notes of the kind this is, for a kind a slice may hold several of at once
+   * (an approval names the hash of the plan it is of). Only a note with the same part is replaced.
    */
-  choose: z.string().min(1).max(100).optional(),
+  part: z
+    .string()
+    .regex(/^[A-Za-z0-9._:-]{1,80}$/)
+    .optional(),
+  /** With `part`, for a new note: the story to make it on, beside what it belongs to. */
+  beside: z.string().min(1).max(100).optional(),
+  /**
+   * A person's choice or taking up: exactly this note, on this story of the slice, is written
+   * again where it is, with the text given, as the slice's.
+   */
+  replace: z.strictObject({ on: z.string().min(1).max(100), id: z.string().min(1).max(100) }).optional(),
+  /**
+   * What the write was made from, for a kind that is one thing at a time: the note the caller
+   * read as the slice's (`id` null when it read none). When that is no longer the one written
+   * last, nothing is written: another act came between.
+   */
+  from: z.strictObject({ id: z.string().min(1).max(100).nullable() }).optional(),
+  /** Notes of the kind that the caller found it could not read: never replaced by this write. */
+  spare: z.array(z.string().min(1).max(100)).max(200).optional(),
 });
 export type NoteInput = z.infer<typeof NoteInputSchema>;
 

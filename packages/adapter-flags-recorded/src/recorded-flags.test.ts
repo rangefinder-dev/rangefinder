@@ -205,15 +205,18 @@ test('records on two stories of a slice are one ladder: every step of both, each
       return note && 'stories' in note
         ? {
             ...note,
-            stories: { ...note.stories, others: [{ on: first, text: 'typed over', by: null, at: null }] },
+            stories: {
+              ...note.stories,
+              others: [{ on: first, id: 'typed-over', text: 'typed over', by: null, at: null }],
+            },
           }
         : note;
     },
   };
-  expect(await flags.read(first, damaged)).toMatchObject({
-    steps: [],
-    unreadable: true,
-    unreadableOn: first,
-  });
+  // The steps that can be read are read; the note that cannot is named with its story.
+  const read = await flags.read(first, damaged);
+  expect(read.unreadable).toBeFalsy();
+  expect(read.steps.map((one) => one.rung)).toEqual(['testers']);
+  expect(read.damagedOn).toEqual([first]);
   void writer;
 });

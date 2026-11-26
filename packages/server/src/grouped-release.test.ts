@@ -7,7 +7,7 @@ import {
 } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import { makeExample, ReleasePackResponseSchema } from '@rangefinder-dev/core';
-import { readDecisions } from '@rangefinder-dev/release';
+import { keepDecision, readDecisions } from '@rangefinder-dev/release';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 
@@ -244,11 +244,11 @@ test('past thirty slices the rest are said to be unread, by slices and not by st
   expect(page.notes.join(' ')).toMatch(/Only 30 slices of a release are read in full: 1 more/);
 });
 
-test('a story in the release that cannot hold a note is said, with why; it is no slice a decision is written on, and deciding is refused up front', async () => {
+test('a story in the release that no slice can be read for is said, with why, and left out: the rest is decided, and the count says which was not and why', async () => {
   const { pack, post, deps } = setup((made) => {
     const tracker = made.tracker;
     const inner = tracker.slicesOf?.bind(tracker);
-    // As a tracker whose reading of the stories does not hold CLAIM-31: it is out of scope.
+    // As a tracker whose reading of the stories does not hold CLAIM-31, and that no note names.
     tracker.slicesOf = async (tickets) =>
       (await (inner?.(tickets) ?? Promise.resolve(tickets.map((ticket) => ticket.key)))).map((slice, at) =>
         tickets[at]?.key === 'CLAIM-31' ? null : slice,
@@ -263,17 +263,15 @@ test('a story in the release that cannot hold a note is said, with why; it is no
   expect(apart?.reason).toMatch(
     /CLAIM-31 is not among the stories that are read .*nothing kept on it can be read, and nothing can be kept on it/,
   );
-  expect(page.notes.join(' ')).toMatch(/CLAIM-31 .*cannot hold a note/);
-  expect(page.canDecide).toBe(false);
-  expect(page.whyNot).toMatch(/CLAIM-31 .*cannot hold a decision/);
-  const refused = await post(`${RELEASE}/decision`, {
-    decision: 'release',
-    reason: 'x',
-    packHash: page.hash,
-  });
-  expect(refused.status).toBe(409);
-  expect(JSON.stringify(await refused.json())).toMatch(/CLAIM-31/);
-  expect((await readDecisions(deps.tracker, 'CLAIM-30')).decisions).toEqual([]);
+  expect(page.leftOut?.map((one) => one.key)).toEqual(['CLAIM-31']);
+  expect(page.canDecide).toBe(true);
+  const done = await post(`${RELEASE}/decision`, { decision: 'release', reason: 'x', packHash: page.hash });
+  expect(done.status).toBe(200);
+  const after = ReleasePackResponseSchema.parse(await done.json());
+  expect(after.leftOut?.map((one) => one.key)).toEqual(['CLAIM-31']);
+  expect(after.decisions[0]).toMatchObject({ current: true });
+  expect(after.decisions[0]?.slices).toBe(after.decisions[0]?.of);
+  expect((await readDecisions(deps.tracker, 'CLAIM-30')).decisions).toHaveLength(1);
 });
 
 test('whether a slice is merged goes by its stories that are in the release, not by the ones that are not', async () => {
@@ -301,4 +299,35 @@ test('whether a slice is merged goes by its stories that are in the release, not
   const item = (await pack()).items.find((one) => one.key === 'CLAIM-30');
   // CLAIM-32 is not in the release: its open pull request says nothing of what the release holds.
   expect(item?.merged.state).not.toBe('open');
+});
+
+test('decisions that were let go to keep a slice’s note within its bound are said on the release, with the bound', async () => {
+  const { pack, deps } = setup();
+  const writer = deps.trackerWriter;
+  if (!writer) throw new Error('no writer');
+  const actor = { id: 'u', name: 'Ana Lima', email: 'ana@example.test' };
+  const page = await pack();
+  for (let i = 0; i < 22; i += 1) {
+    await keepDecision(
+      { tracker: deps.tracker, writer },
+      'CLAIM-30',
+      {
+        release: `2026.${i}`,
+        versionId: `rel-old-${i}`,
+        decision: 'release',
+        reason: 'Go.',
+        by: 'Ana Lima',
+        email: 'ana@example.test',
+        at: `2026-10-${String(i + 1).padStart(2, '0')}T10:00:00.000Z`,
+        // Each on a pack of its own: only a decision on the pack in hand is never let go.
+        packHash: i.toString(16).padStart(2, '0').repeat(32),
+        tickets: ['CLAIM-30'],
+      },
+      actor,
+    );
+  }
+  expect(page.notes.join(' ')).not.toMatch(/no longer kept/);
+  expect((await pack()).notes).toContain(
+    'CLAIM-30: 2 older release decisions are no longer kept on this slice. Its note holds the newest 20, and every decision on the pack in hand.',
+  );
 });

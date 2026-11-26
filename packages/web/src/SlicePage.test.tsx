@@ -134,15 +134,22 @@ describe('SlicePage', () => {
         slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },
         storyNotes: ['Its plan is on CLAIM-7, and an older one on CLAIM-1.'],
         noteChoices: [
-          { kind: 'plan', story: 'CLAIM-7', label: 'Use the plan on CLAIM-7' },
-          { kind: 'plan', story: 'CLAIM-1', label: 'Use the plan on CLAIM-1' },
+          { kind: 'plan', story: 'CLAIM-7', id: 'n-7', label: 'Use the plan on CLAIM-7' },
+          { kind: 'plan', story: 'CLAIM-1', id: 'n-1', label: 'Use the plan on CLAIM-1' },
         ],
+        sliceShown: { title: 'claim for one item', members: ['CLAIM-1', 'CLAIM-7'] },
       };
       const fetchMock = mockFetch();
       const sent: Array<{ url: string; body: unknown }> = [];
+      const shown: string[] = [];
       fetchMock.mockImplementation(async (url, init) => {
         if (init?.method === 'POST') {
           sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
+          shown.push(
+            decodeURIComponent(
+              new Headers(init.headers as Record<string, string>).get('x-rangefinder-slice-shown') ?? '',
+            ),
+          );
           return jsonResponse(200, { kept: ['plan'] });
         }
         return jsonResponse(
@@ -154,9 +161,11 @@ describe('SlicePage', () => {
       const button = await screen.findByRole('button', { name: 'Use the plan on CLAIM-1' });
       expect(sent).toEqual([]);
       await user.click(button);
+      // Exactly the note that was offered, by its id, and what the page showed the slice to be.
       expect(sent).toEqual([
-        { url: '/api/slices/CLAIM-1/notes/keep', body: { kind: 'plan', story: 'CLAIM-1' } },
+        { url: '/api/slices/CLAIM-1/notes/keep', body: { kind: 'plan', story: 'CLAIM-1', id: 'n-1' } },
       ]);
+      expect(shown).toEqual([JSON.stringify(grouped.sliceShown)]);
       // The page is read again, and what it now says is what is shown.
       await waitFor(() =>
         expect(screen.queryByRole('button', { name: /Use the plan/ })).not.toBeInTheDocument(),
@@ -176,13 +185,97 @@ describe('SlicePage', () => {
               ...sliceDetail,
               slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },
               storyNotes: [],
-              noteChoices: [{ kind: 'plan', story: 'CLAIM-7', label: 'Use the plan on CLAIM-7' }],
+              noteChoices: [{ kind: 'plan', story: 'CLAIM-7', id: 'n-7', label: 'Use the plan on CLAIM-7' }],
             }),
       );
       renderPage();
       await user.click(await screen.findByRole('button', { name: 'Use the plan on CLAIM-7' }));
       expect(await screen.findByText('CLAIM-7 holds no note of this kind for this slice.')).toBeVisible();
       expect(screen.getByRole('button', { name: 'Use the plan on CLAIM-7' })).toBeVisible();
+    });
+
+    it('offers to take up the notes made under an edited title, sends that title only on the press, and reads the page again', async () => {
+      const user = userEvent.setup();
+      const offered = {
+        ...sliceDetail,
+        slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },
+        storyNotes: ['This slice’s stories hold notes made under the title ‘claim for one itme’.'],
+        noteTakeUp: {
+          title: 'claim for one itme',
+          label: 'Take up the notes made under the title ‘claim for one itme’',
+        },
+      };
+      const fetchMock = mockFetch();
+      const sent: Array<{ url: string; body: unknown }> = [];
+      fetchMock.mockImplementation(async (url, init) => {
+        if (init?.method === 'POST') {
+          sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
+          return jsonResponse(200, { taken: 4 });
+        }
+        return jsonResponse(
+          200,
+          sent.length > 0 ? { ...offered, noteTakeUp: undefined, storyNotes: [] } : offered,
+        );
+      });
+      renderPage();
+      const button = await screen.findByRole('button', {
+        name: 'Take up the notes made under the title ‘claim for one itme’',
+      });
+      expect(sent).toEqual([]);
+      await user.click(button);
+      expect(sent).toEqual([
+        { url: '/api/slices/CLAIM-1/notes/take-up', body: { title: 'claim for one itme' } },
+      ]);
+      await waitFor(() => expect(screen.queryByRole('button', { name: /Take up/ })).not.toBeInTheDocument());
+    });
+
+    it('a taking up that is refused says why, in the server’s words', async () => {
+      const user = userEvent.setup();
+      const fetchMock = mockFetch();
+      fetchMock.mockImplementation(async (_url, init) =>
+        init?.method === 'POST'
+          ? jsonResponse(409, { error: 'grouping_changed', reason: 'The stories of this slice changed.' })
+          : jsonResponse(200, {
+              ...sliceDetail,
+              slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },
+              storyNotes: [],
+              noteTakeUp: { title: 'x', label: 'Take up the notes made under the title ‘x’' },
+            }),
+      );
+      renderPage();
+      await user.click(await screen.findByRole('button', { name: /Take up the notes/ }));
+      expect(await screen.findByText('The stories of this slice changed.')).toBeVisible();
+    });
+
+    it('shows the notice an answer carries when a gate-log line could not be written', async () => {
+      const user = userEvent.setup();
+      const fetchMock = mockFetch();
+      fetchMock.mockImplementation(async (_url, init) => {
+        if (init?.method !== 'POST') {
+          return jsonResponse(200, {
+            ...sliceDetail,
+            slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },
+            storyNotes: [],
+            noteChoices: [{ kind: 'plan', story: 'CLAIM-7', id: 'n-7', label: 'Use the plan on CLAIM-7' }],
+          });
+        }
+        return new Response(JSON.stringify({ kept: ['plan'] }), {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'x-rangefinder-notice': encodeURIComponent(
+              'Recorded; its gate-log line could not be written: the tracker took too long.',
+            ),
+          },
+        });
+      });
+      renderPage();
+      await user.click(await screen.findByRole('button', { name: 'Use the plan on CLAIM-7' }));
+      expect(
+        await screen.findByText(
+          'Recorded; its gate-log line could not be written: the tracker took too long.',
+        ),
+      ).toBeVisible();
     });
 
     it('with nothing to say of its notes, says nothing of them', async () => {

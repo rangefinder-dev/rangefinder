@@ -1,21 +1,32 @@
 import { type User, UserSchema } from '@rangefinder-dev/core';
 import {
   type CreateTasksResult,
+  knownStories,
   type NewTask,
   NewTasksSchema,
   type NoteInput,
   NoteInputSchema,
   type NoteResult,
   noteAttribution,
+  POINTER_MARKER,
   PortUnavailableError,
   plainText,
+  pointersWanted,
+  pointerText,
   SliceStoriesRefusedError,
   type TaskRefKey,
   type TrackerWriter,
   taskTitle,
   writeTarget,
 } from '@rangefinder-dev/ports';
-import { gatherMemoryNotes, type MemoryNote, type MemoryStore, storeOf, storiesOf } from './memory-store.js';
+import {
+  gatherMemoryNotes,
+  type MemoryNote,
+  type MemoryStore,
+  sliceOfStory,
+  storeOf,
+  storiesOf,
+} from './memory-store.js';
 import type { InMemoryTracker } from './memory-tracker.js';
 
 export type { MemoryNote } from './memory-store.js';
@@ -47,34 +58,59 @@ export class InMemoryTrackerWriter implements TrackerWriter {
   }
 
   async upsertNote(sliceKey: string, input: NoteInput): Promise<NoteResult | null> {
-    const { marker, text, actor, union, choose } = NoteInputSchema.parse(input);
+    const { marker, text, actor, ...how } = NoteInputSchema.parse(input);
     this.#maybeFail();
     if (!this.#hasSlice(sliceKey)) return null;
     const body = plainText(text);
-    this.#store.writes += 1;
-    const written = this.#store.writes;
-    const stories = storiesOf(this.#store.seed, sliceKey);
-    if (stories) {
+    const stamp = () => {
+      this.#store.writes += 1;
+      return this.#store.writes;
+    };
+    const slice = sliceOfStory(this.#store.seed, sliceKey);
+    if (slice) {
       // As a tracker that shows platform stories as one slice: the note goes where the shared
-      // rule says, in place of the note it names and no other, and says which stories the slice had.
-      const target = writeTarget(await gatherMemoryNotes(this.#store, stories), marker, { union, choose });
-      const line = { under: sliceKey, members: stories, first: target.first };
-      const held = this.#store.notes.find((n) => n.sliceKey === target.on && n.marker === marker);
-      if (target.replace !== null && held) {
-        Object.assign(held, { text: body, attribution: noteAttribution(actor), written, stories: line });
-        return { created: false, url: null };
+      // rule says, in place of the note it names and no other; it records the slice's title; and
+      // every other story is left a pointer to where the slice's notes are.
+      const found = await gatherMemoryNotes(this.#store, slice);
+      const target = writeTarget(found, marker, how);
+      const members = knownStories(found);
+      const put = (
+        on: string,
+        replace: string | null,
+        kind: string,
+        words: string,
+        part?: string,
+      ): boolean => {
+        const written = stamp();
+        const stories = {
+          title: slice.title,
+          under: sliceKey,
+          members,
+          ...(part !== undefined ? { part } : {}),
+        };
+        const held = replace === null ? undefined : this.#store.notes.find((n) => n.id === replace);
+        if (held) {
+          Object.assign(held, { text: words, attribution: noteAttribution(actor), written, stories });
+          return false;
+        }
+        this.#store.notes.push({
+          id: `note-${written}`,
+          sliceKey: on,
+          marker: kind,
+          text: words,
+          attribution: noteAttribution(actor),
+          written,
+          stories,
+        });
+        return true;
+      };
+      const created = put(target.on, target.replace, marker, body, how.part);
+      for (const pointer of pointersWanted(found, target.on)) {
+        put(pointer.on, pointer.replace, POINTER_MARKER, pointerText(pointer.members));
       }
-      this.#store.notes.push({
-        sliceKey: target.on,
-        marker,
-        text: body,
-        attribution: noteAttribution(actor),
-        written,
-        made: written,
-        stories: line,
-      });
-      return { created: true, url: null };
+      return { created, url: null };
     }
+    const written = stamp();
     const note = this.#store.notes.find((n) => n.sliceKey === sliceKey && n.marker === marker);
     if (note) {
       note.text = body;
@@ -83,12 +119,12 @@ export class InMemoryTrackerWriter implements TrackerWriter {
       return { created: false, url: null };
     }
     this.#store.notes.push({
+      id: `note-${written}`,
       sliceKey,
       marker,
       text: body,
       attribution: noteAttribution(actor),
       written,
-      made: written,
     });
     return { created: true, url: null };
   }

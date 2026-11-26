@@ -6,6 +6,7 @@ import {
   flagState,
   isTeamDone,
   MAX_DECISION_REASON,
+  MAX_DECISIONS_KEPT,
   MAX_RELEASE_PACK_SLICES,
   type MergeState,
   type Proved,
@@ -266,6 +267,10 @@ const defectLine = (
   urgent: ticket.urgent,
 });
 
+/** Why a decision is not written on a story ticket of the release that no slice can be read for. */
+const LEFT_OUT_WHY =
+  'It is not among the stories that are read (outside tracker.scope, or in a status that is left out) and no note says which slice it is a story of, so there is no story a decision for it can be kept on.';
+
 const listOf = (keys: readonly string[]): string =>
   keys.length <= 1 ? (keys[0] ?? '') : `${keys.slice(0, -1).join(', ')} and ${keys.at(-1)}`;
 
@@ -274,8 +279,10 @@ const listOf = (keys: readonly string[]): string =>
  * stories carry the release and which do not, and where the dark label is on some of them only.
  */
 function storiesSaid(
-  stories: ReadonlyArray<{ key: string; inRelease: boolean; dark: boolean | null }>,
+  all: ReadonlyArray<{ key: string; inRelease: boolean; dark: boolean | null; left?: boolean }>,
 ): string {
+  const gone = all.filter((story) => story.left === true).map((story) => story.key);
+  const stories = all.filter((story) => story.left !== true);
   const inIt = stories.filter((story) => story.inRelease);
   const notIn = stories.filter((story) => !story.inRelease).map((story) => story.key);
   const said: string[] = [];
@@ -289,6 +296,11 @@ function storiesSaid(
   if (dark.length > 0 && notDark.length > 0) {
     said.push(
       `${listOf(dark)} ${dark.length === 1 ? 'carries' : 'carry'} the dark label and ${listOf(notDark)} ${notDark.length === 1 ? 'does' : 'do'} not: the slice is counted as dark only when every one of its stories in the release is.`,
+    );
+  }
+  if (gone.length > 0) {
+    said.push(
+      `${listOf(gone)} ${gone.length === 1 ? 'carries' : 'carry'} this release and ${gone.length === 1 ? 'is' : 'are'} no longer shown as part of this slice (out of scope, or in a status that is left out): ${gone.length === 1 ? 'it is' : 'they are'} counted here, with ${gone.length === 1 ? 'its' : 'their'} slice.`,
     );
   }
   return said.join(' ');
@@ -381,11 +393,6 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
   const sliceOf = new Map(asked.map((ticket, at) => [ticket.key, answered[at] ?? null]));
   /** The story tickets of the release that no slice can be read for: nothing is read from them or kept on them. */
   const apart = sliceTickets.filter((ticket) => sliceOf.get(ticket.key) === null).map((ticket) => ticket.key);
-  if (apart.length > 0) {
-    notes.push(
-      `${apart.slice(0, 10).join(', ')}${apart.length > 10 ? ' and more' : ''} ${apart.length === 1 ? 'carries' : 'carry'} this release and cannot hold a note: ${apart.length === 1 ? 'it is' : 'they are'} not among the stories that are read (outside tracker.scope, or in a status that is left out), so which slice ${apart.length === 1 ? 'it belongs' : 'they belong'} to is not known. ${apart.length === 1 ? 'It is' : 'They are'} listed, and ${apart.length === 1 ? 'is' : 'are'} not among the slices a decision is written on.`,
-    );
-  }
   /** The key of the slice a ticket of the slice type is, or is a story of. Itself when that is not known. */
   const sliceKeyOf = (ticketKey: string): string => sliceOf.get(ticketKey) ?? ticketKey;
   // The slices carrying the release, each once, in the order of their first ticket: where a
@@ -393,6 +400,14 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
   // read for is none of them.
   const sliceKeys = [...new Set(storyKeys.filter((key) => sliceOf.get(key) !== null).map(sliceKeyOf))];
   const releaseSlices = new Set(sliceKeys);
+  if (apart.length > 0) {
+    const named = `${apart.slice(0, 10).join(', ')}${apart.length > 10 ? ' and more' : ''}`;
+    notes.push(
+      sliceKeys.length > 0
+        ? `A decision is written on ${sliceKeys.length} slice${sliceKeys.length === 1 ? '' : 's'} of this release and not on ${named}: ${LEFT_OUT_WHY} Nothing kept there can be read either.`
+        : `${named} ${apart.length === 1 ? 'carries' : 'carry'} this release and cannot hold a note. ${LEFT_OUT_WHY}`,
+    );
+  }
   // A task is on its own only when no story of its slice carries the release.
   const loneTasks = strayTasks.filter(
     (ticket) => ticket.parentKey === null || !releaseSlices.has(sliceKeyOf(ticket.parentKey)),
@@ -435,6 +450,23 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     }
     if (decisions.unreadable) {
       notes.push(`${key}: there is a decision note that could not be read; any decision in it is not shown.`);
+    }
+    for (const on of (reading?.damagedOn ?? []).slice(0, 3)) {
+      notes.push(
+        `${key}: a record of its flag on ${brief(on, 60)} could not be read; the steps on its other stories are used.`,
+      );
+    }
+    const spoiled = 'damaged' in decisions ? (decisions.damaged ?? []) : [];
+    for (const one of spoiled.slice(0, 3)) {
+      notes.push(
+        `${key}: a decision note on ${brief(one.on, 60)} could not be read; the decisions on its other stories are shown.`,
+      );
+    }
+    const dropped = 'dropped' in decisions ? (decisions.dropped ?? 0) : 0;
+    if (dropped > 0) {
+      notes.push(
+        `${key}: ${dropped} older release decision${dropped === 1 ? ' is' : 's are'} no longer kept on this slice. Its note holds the newest ${MAX_DECISIONS_KEPT}, and every decision on the pack in hand.`,
+      );
     }
     const state = reading ? flagState(reading.steps) : null;
     read.set(key, {
@@ -503,19 +535,34 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     const held = read.get(isSlice ? entry.key : (parentSlice ?? ''));
     // Shown from several stories: the item is the slice, and says what each of its stories is to the release.
     const from = isSlice ? (held?.slice.grouped?.from ?? []) : [];
-    const several = from.length > 1 && held !== undefined;
+    // Its tickets here that are not among the stories it is shown from now: stories that have
+    // left view, which the slice's own notes say are its.
+    const left = held
+      ? tickets.filter((one) => isSlice && !from.includes(one.key) && one.key !== held.slice.key)
+      : [];
+    const several = held !== undefined && (from.length > 1 || left.length > 0);
     const stories = several
-      ? from.slice(0, 50).map((key) => {
-          const own = tickets.find((one) => one.key === key);
-          const task = taskList.tasks.find((one) => one.key === key);
-          return {
-            key,
-            title: (own?.title ?? task?.title ?? '').slice(0, 300),
-            url: own?.url ?? task?.url ?? null,
-            inRelease: own !== undefined,
-            dark: own ? own.dark : null,
-          };
-        })
+      ? [
+          ...(from.length > 0 ? from : [held.slice.key]).slice(0, 50).map((key) => {
+            const own = tickets.find((one) => one.key === key);
+            const task = taskList.tasks.find((one) => one.key === key);
+            return {
+              key,
+              title: (own?.title ?? task?.title ?? '').slice(0, 300),
+              url: own?.url ?? task?.url ?? null,
+              inRelease: own !== undefined,
+              dark: own ? own.dark : null,
+            };
+          }),
+          ...left.slice(0, 20).map((own) => ({
+            key: own.key,
+            title: own.title.slice(0, 300),
+            url: own.url,
+            inRelease: true,
+            dark: own.dark,
+            left: true,
+          })),
+        ]
       : null;
     // The safest reading: a slice is dark only when every one of its stories in the release is.
     const dark = tickets.every((one) => one.dark);
@@ -653,6 +700,9 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     apart,
     cut: list.cut,
     response: {
+      ...(apart.length > 0
+        ? { leftOut: apart.slice(0, 100).map((key) => ({ key, why: LEFT_OUT_WHY })) }
+        : {}),
       version: list.version,
       flagLevel: settings.flagLevel,
       proveIn: settings.proveIn,
@@ -709,27 +759,56 @@ function packOf(deps: Deps, versionId: string, options: PackOptions = {}): Promi
   return pack;
 }
 
-/** Why this person may not record a decision on this pack now, or null when they may. */
-function whyNotOf(deps: Deps, pack: Pack, user: User): string | null {
-  const { sliceKeys } = pack;
-  return !isReleaseOwner(deps.config, user)
-    ? 'Only a release owner records the decision: the addresses in release.owners in the config file.'
-    : deps.trackerWriter === null
-      ? 'Writing to the tracker is switched off, so a decision cannot be kept.'
-      : pack.apart.length > 0
-        ? `${pack.apart.slice(0, 10).join(', ')}${pack.apart.length > 10 ? ' and more' : ''} ${pack.apart.length === 1 ? 'carries' : 'carry'} this release and cannot hold a decision: ${pack.apart.length === 1 ? 'it is' : 'they are'} not among the stories that are read (outside tracker.scope, or in a status that is left out). A decision would not be on every slice of the release. Bring ${pack.apart.length === 1 ? 'it' : 'them'} into scope, or take the release off ${pack.apart.length === 1 ? 'it' : 'them'} in the tracker, and decide then.`
-        : sliceKeys.length === 0
-          ? 'No slice carries this release, so there is nowhere to keep a decision.'
-          : sliceKeys.length > MAX_RELEASE_PACK_SLICES
-            ? `The release has more than ${MAX_RELEASE_PACK_SLICES} slices, which is more than a decision is written on: it would rest on slices that were not read.`
-            : pack.cut
-              ? 'The release holds more tickets than were read, so a decision would rest on a pack that is not whole.'
-              : null;
+/** A decision that cannot be recorded on this pack now: a word that says what it is, and the sentence. */
+type WhyNot = { code: ReleaseRequestError['code']; why: string };
+
+/**
+ * Why this person may not record a decision on this pack now, or null when they may. A story
+ * ticket that no slice can be read for does not stop it: the decision is written on every slice
+ * that can hold one, and the pack says which tickets were left out and why. Only when no slice
+ * at all can hold it is there nothing to do.
+ */
+function whyNotOf(deps: Deps, pack: Pack, user: User): WhyNot | null {
+  const { sliceKeys, apart } = pack;
+  if (!isReleaseOwner(deps.config, user)) {
+    return {
+      code: 'not_release_owner',
+      why: 'Only a release owner records the decision: the addresses in release.owners in the config file.',
+    };
+  }
+  if (deps.trackerWriter === null) {
+    return {
+      code: 'writes_off',
+      why: 'Writing to the tracker is switched off, so a decision cannot be kept.',
+    };
+  }
+  if (sliceKeys.length === 0) {
+    return {
+      code: 'decision_has_no_slice',
+      why:
+        apart.length > 0
+          ? `No slice of this release can hold a decision: ${apart.slice(0, 10).join(', ')}${apart.length > 10 ? ' and more' : ''} ${apart.length === 1 ? 'is' : 'are'} not among the stories that are read (outside tracker.scope, or in a status that is left out), and no note says which slice ${apart.length === 1 ? 'it is a story' : 'they are stories'} of. Bring ${apart.length === 1 ? 'it' : 'them'} into scope and decide then.`
+          : 'No slice carries this release, so there is nowhere to keep a decision.',
+    };
+  }
+  if (sliceKeys.length > MAX_RELEASE_PACK_SLICES) {
+    return {
+      code: 'release_too_big',
+      why: `The release has more than ${MAX_RELEASE_PACK_SLICES} slices, which is more than a decision is written on: it would rest on slices that were not read.`,
+    };
+  }
+  if (pack.cut) {
+    return {
+      code: 'release_not_whole',
+      why: 'The release holds more tickets than were read, so a decision would rest on a pack that is not whole.',
+    };
+  }
+  return null;
 }
 
 const shown = (deps: Deps, pack: Pack, user: User): ReleasePackResponse => {
   const whyNot = whyNotOf(deps, pack, user);
-  return { ...pack.response, canDecide: whyNot === null, whyNot };
+  return { ...pack.response, canDecide: whyNot === null, whyNot: whyNot?.why ?? null };
 };
 
 /** The release as it stands now. Reads only. */
@@ -763,7 +842,7 @@ export async function recordReleaseDecision(
   forgetReleasePacks(deps);
   const pack = await buildPack(deps, versionId);
   const whyNot = whyNotOf(deps, pack, actor);
-  if (whyNot !== null) throw new ReleaseRequestError('release_too_big', 409, whyNot);
+  if (whyNot !== null) throw new ReleaseRequestError(whyNot.code, 409, whyNot.why);
   if (pack.response.hash !== request.packHash) throw new ReleaseRequestError('pack_changed', 409);
   const decision: ReleaseDecision = {
     release: pack.response.version.name,

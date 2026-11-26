@@ -33,6 +33,7 @@ import {
   type MemoryNote,
   type MemoryStore,
   shareStore,
+  sliceOfStory,
   storiesOf,
 } from './memory-store.js';
 import type { TrackerSeed } from './sample-data.js';
@@ -94,11 +95,12 @@ export class InMemoryTracker implements Tracker {
 
   async getSlice(key: string): Promise<Slice | null> {
     this.#maybeFail();
-    const own = this.#seed.slices.find((s) => s.key === key);
-    if (own) return structuredClone(own);
     // Any story of a slice shown from several opens that slice, under the key it is shown under.
     const lead = storiesOf(this.#seed, key)?.[0];
-    return structuredClone(this.#seed.slices.find((s) => s.key === lead) ?? null);
+    const found =
+      this.#seed.slices.find((s) => s.key === key) ?? this.#seed.slices.find((s) => s.key === lead);
+    if (!found) return null;
+    return structuredClone(found);
   }
 
   async getFeature(key: string): Promise<Feature | null> {
@@ -194,7 +196,7 @@ export class InMemoryTracker implements Tracker {
   async getNote(sliceKey: string, marker: string): Promise<TrackerNote | null> {
     const wanted = NoteMarkerSchema.parse(marker);
     this.#maybeFail();
-    const stories = storiesOf(this.#seed, sliceKey);
+    const stories = sliceOfStory(this.#seed, sliceKey);
     if (!stories && !this.#seed.slices.some((slice) => slice.key === sliceKey)) return null;
     // The writer keeps one note per marker on a ticket and replaces it in place, so the first is the only one.
     const on = (key: string) => this.#store.notes.find((n) => n.sliceKey === key && n.marker === wanted);
@@ -222,9 +224,14 @@ export class InMemoryTracker implements Tracker {
     return tickets.map((ticket) => storiesOf(this.#seed, ticket.key)?.[0] ?? ticket.key);
   }
 
+  /** Whether any slice here is shown from several stories, and so keeps its notes by its title. */
+  get notesByTitle(): boolean {
+    return this.#seed.slices.some((slice) => (slice.grouped?.from.length ?? 0) > 1);
+  }
+
   async notesApart(sliceKey: string): Promise<NotesApart | null> {
     this.#maybeFail();
-    const stories = storiesOf(this.#seed, sliceKey);
+    const stories = sliceOfStory(this.#seed, sliceKey);
     if (!stories) return null;
     const apart = notesApart(await gatherMemoryNotes(this.#store, stories));
     return { ...apart, notCounted: apart.notCounted.map((note) => ({ ...note, at: null })) };

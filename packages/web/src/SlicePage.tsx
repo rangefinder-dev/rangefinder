@@ -1,5 +1,5 @@
 import type { Blocker, SliceDetailResponse } from '@rangefinder-dev/core/model';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from './api';
 import { forgetAfterWrite } from './cache';
@@ -11,6 +11,7 @@ import { SlicePlan } from './SlicePlan';
 import { SliceProof } from './SliceProof';
 import { SlicePullRequests } from './SlicePullRequests';
 import { SliceSpecification } from './SliceSpecification';
+import { forgetNotices, heedNotice, setSliceShown, shownHeaders, useNotices } from './slice-shown';
 import { TrackerLink } from './TrackerLink';
 
 /**
@@ -70,24 +71,29 @@ function GroupedFrom({ from, tasks }: { from: string[]; tasks: SliceDetailRespon
 function NoteChoices({
   sliceKey,
   choices,
+  takeUp,
   onChosen,
 }: {
   sliceKey: string;
   choices: NonNullable<SliceDetailResponse['noteChoices']>;
+  /** Every note made under one other title, to take up in one act: after a title was edited. */
+  takeUp: SliceDetailResponse['noteTakeUp'];
   onChosen: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const choose = async (kind: string, story: string) => {
+  const send = async (action: 'keep' | 'take-up', body: unknown) => {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(`/api/slices/${encodeURIComponent(sliceKey)}/notes/keep`, {
+      const path = `/api/slices/${encodeURIComponent(sliceKey)}/notes/${action}`;
+      const response = await fetch(path, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ kind, story }),
+        headers: { 'content-type': 'application/json', accept: 'application/json', ...shownHeaders(path) },
+        body: JSON.stringify(body),
       });
+      heedNotice(response);
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { reason?: unknown } | null;
         setError(
@@ -107,22 +113,43 @@ function NoteChoices({
   };
   return (
     <div className="notice">
-      <p>
-        Choosing writes that story’s note again as it is, in your name, so that it is the one used. No other
-        note is changed.
-      </p>
-      <p>
-        {choices.map((choice) => (
-          <button
-            type="button"
-            key={`${choice.kind} ${choice.story}`}
-            disabled={busy}
-            onClick={() => void choose(choice.kind, choice.story)}
-          >
-            {choice.label}
-          </button>
-        ))}
-      </p>
+      {takeUp && (
+        <>
+          <p>
+            Taking them up writes each of those notes again where it is, word for word, in your name, as this
+            slice’s. It is recorded in the gate log.
+          </p>
+          <p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void send('take-up', { title: takeUp.title })}
+            >
+              {takeUp.label}
+            </button>
+          </p>
+        </>
+      )}
+      {choices.length > 0 && (
+        <>
+          <p>
+            Choosing writes that story’s note again as it is, in your name, so that it is the one used. No
+            other note is changed.
+          </p>
+          <p>
+            {choices.map((choice) => (
+              <button
+                type="button"
+                key={`${choice.kind} ${choice.story} ${choice.id}`}
+                disabled={busy}
+                onClick={() => void send('keep', { kind: choice.kind, story: choice.story, id: choice.id })}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </p>
+        </>
+      )}
       {error !== null && <p role="alert">{error}</p>}
     </div>
   );
@@ -135,8 +162,13 @@ function SliceDetail({
   problems,
   storyNotes,
   noteChoices,
+  noteTakeUp,
+  sliceShown,
   onChosen,
 }: SliceDetailResponse & { onChosen: () => void }) {
+  // What this page showed the slice to be: every write from it says so (see ./slice-shown).
+  setSliceShown(slice.key, sliceShown);
+  const notices = useNotices();
   /** How many times something has been recorded for the slice from this page: the gate log reads again. */
   const [recorded, setRecorded] = useState(0);
   const noteRecorded = useCallback(() => setRecorded((count) => count + 1), []);
@@ -161,9 +193,20 @@ function SliceDetail({
           {line}
         </p>
       ))}
-      {noteChoices && noteChoices.length > 0 && (
-        <NoteChoices sliceKey={slice.key} choices={noteChoices} onChosen={onChosen} />
+      {((noteChoices && noteChoices.length > 0) || noteTakeUp) && (
+        <NoteChoices
+          sliceKey={slice.key}
+          choices={noteChoices ?? []}
+          takeUp={noteTakeUp}
+          onChosen={onChosen}
+        />
       )}
+      {/* An act that was recorded while its line in the gate log could not be written. */}
+      {notices.map((notice) => (
+        <p className="notice notice-warning" role="status" key={notice}>
+          {notice}
+        </p>
+      ))}
 
       <dl className="facts">
         <div>
@@ -309,6 +352,9 @@ export function SlicePage() {
   const { state, retry } = useLoad(load);
   const [version, setVersion] = useState(0);
   usePageTitle(state.status === 'loaded' ? `${state.data.slice.title} (${key})` : `Slice ${key}`);
+  // Notices are of acts made on this slice's page: they go when the page is left or shows another slice.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the key is what the notices belong to
+  useEffect(() => forgetNotices, [key]);
 
   return (
     <section>

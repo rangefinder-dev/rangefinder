@@ -65,7 +65,7 @@ export const SAMPLE_TODAY = Date.parse('2026-11-23T00:00:00.000Z');
  */
 export function sampleData(
   today?: Date,
-  options: { groupedSlice?: boolean; groupedNotes?: boolean; release?: boolean } = {},
+  options: { groupedSlice?: boolean; groupedNotes?: boolean | 'retitled'; release?: boolean } = {},
 ): TrackerSeed {
   const seed = writtenSample();
   seed.history = sampleHistory(SAMPLE_TODAY);
@@ -80,7 +80,9 @@ export function sampleData(
     seed.releases.dark.push('CLAIM-31');
   }
   // After the release sample, which writes the notes of its own slices.
-  if (options.groupedSlice === true && options.groupedNotes === true) addGroupedNotes(seed);
+  if (options.groupedSlice === true && options.groupedNotes !== undefined && options.groupedNotes !== false) {
+    addGroupedNotes(seed, options.groupedNotes === 'retitled');
+  }
   if (Number.isNaN(moved) || moved === 0) return seed;
   for (const dated of [...seed.slices, ...(seed.defects ?? [])]) {
     if (dated.updatedAt !== null) {
@@ -168,7 +170,10 @@ function addGroupedSlice(seed: TrackerSeed): void {
  * of its stories hold a plan: an older one on CLAIM-30, which was approved, and a newer one on
  * CLAIM-31, which was not.
  */
-function addGroupedNotes(seed: TrackerSeed): void {
+/** The title the sample slice's stories had before a typo in it was put right. */
+const TITLE_BEFORE = 'see a claim chnage status as it happens';
+
+function addGroupedNotes(seed: TrackerSeed, retitled = false): void {
   const slice = seed.slices.find((one) => one.key === 'CLAIM-30');
   const example = slice?.examples[0];
   if (!slice || !example) return;
@@ -213,8 +218,13 @@ function addGroupedNotes(seed: TrackerSeed): void {
       text,
       attribution: by(name),
       written: written.n,
-      made: written.n,
-      stories: { ...stories, first: stories.members },
+      stories: {
+        // `retitled`: every note was made before the typo in the title was put right.
+        title: retitled ? TITLE_BEFORE : 'see a claim change status as it happens',
+        ...stories,
+        // And none of the stories has left: there is nothing but the title between them and the slice.
+        ...(retitled ? { under: 'CLAIM-30', members: now } : {}),
+      },
     };
   };
   seed.notes = [
@@ -280,6 +290,22 @@ function addGroupedNotes(seed: TrackerSeed): void {
     ),
     note('CLAIM-31', 'plan', newer.text, 'Sam Okoro', { under: 'CLAIM-30', members: now }),
   ];
+  if (retitled) {
+    // The story that left is not part of that sample: its evidence is told as CLAIM-30's.
+    for (const one of seed.notes) if (one.sliceKey === 'CLAIM-29') one.sliceKey = 'CLAIM-30';
+    return;
+  }
+  // A story that was another slice's before it was given this title: its plan is not this slice's.
+  const other = plan('Export every claim of the last year as one file.');
+  written.n += 1;
+  seed.notes.push({
+    sliceKey: 'CLAIM-32',
+    marker: 'plan',
+    text: other.text,
+    attribution: by('Sam Okoro'),
+    written: 0,
+    stories: { title: 'export claims', under: 'CLAIM-32', members: ['CLAIM-32'] },
+  });
 }
 
 /**
