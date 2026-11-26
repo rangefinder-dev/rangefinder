@@ -253,8 +253,12 @@ describe('what a note written for a slice of stories says, and how it is read ba
     expect(await tracker.getNote('CLAIM-13', 'plan')).toEqual({ text: 'On 13.', by: 'Priya Shah' });
     expect(commentReads()).toHaveLength(before + 1);
     expect(scans()).toBe(0);
-    // A line left from when the setting was on is taken off the words all the same.
-    fake.addComment('CLAIM-20', lined('Left over.', 'plan', 'x', 'CLAIM-20', ['CLAIM-20']), FAKE_ACCOUNT);
+    // A line left from when the setting was on, on a note that is the story's own, is taken off the words all the same.
+    fake.addComment(
+      'CLAIM-20',
+      lined('Left over.', 'plan', '=CLAIM-20', 'CLAIM-20', ['CLAIM-20']),
+      FAKE_ACCOUNT,
+    );
     expect(await tracker.getNote('CLAIM-20', 'plan')).toEqual({ text: 'Left over.', by: 'Priya Shah' });
   });
 });
@@ -897,6 +901,34 @@ describe('a title used again for new work', () => {
       '2026-01-10T00:00:00.000Z',
     );
     expect((await near.tracker.notesApart('CLAIM-13'))?.reused).toEqual([]);
+  });
+});
+
+describe('with the setting switched off after it was on', () => {
+  const off = { platformStories: undefined, scope: undefined };
+
+  test('a note that records a slice’s title is left untouched and not read: a note written now goes beside it; a story’s own note is read and replaced as always', async () => {
+    const { fake, tracker } = make(board(), off);
+    const writer = new JiraTrackerWriter(config(off), credentials, { fetch: fake.fetch });
+    fake.addComment('CLAIM-13', lined('The slice’s plan.', 'plan', T, 'CLAIM-12', C), FAKE_ACCOUNT);
+    fake.addComment('CLAIM-13', lined('A pointer.', 'slice-pointer', T, 'CLAIM-12', C), FAKE_ACCOUNT);
+    fake.addComment(
+      'CLAIM-20',
+      lined('The story’s own.', 'plan', '=CLAIM-20', 'CLAIM-20', ['CLAIM-20']),
+      FAKE_ACCOUNT,
+    );
+    const kept = fake.comments('CLAIM-13').map(text);
+    expect(await tracker.getNote('CLAIM-13', 'plan')).toBeNull();
+    expect((await tracker.getNotes('CLAIM-13', ['plan', 'flag'])).plan).toBeNull();
+    await writer.upsertNote('CLAIM-13', say('plan', 'Written with the setting off.'));
+    await writer.upsertNote('CLAIM-13', say('plan', 'Written again.'));
+    expect(fake.comments('CLAIM-13').map(text).slice(0, 2)).toEqual(kept);
+    expect(fake.comments('CLAIM-13')).toHaveLength(3);
+    expect(await tracker.getNote('CLAIM-13', 'plan')).toEqual({ text: 'Written again.', by: 'Priya Shah' });
+    // A story that is its own slice either way: its note is its note.
+    expect(await tracker.getNote('CLAIM-20', 'plan')).toEqual({ text: 'The story’s own.', by: 'Priya Shah' });
+    await writer.upsertNote('CLAIM-20', say('plan', 'Changed.'));
+    expect(fake.comments('CLAIM-20')).toHaveLength(1);
   });
 });
 

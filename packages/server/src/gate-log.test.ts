@@ -376,7 +376,9 @@ test('under a slow tracker the lines of one slice go one at a time; one whose wa
   };
   const people = ['One', 'Two', 'Three'].map((name) => ({ ...ana, name }));
   const outcomes = await Promise.all(
-    people.map((person) => recordGateLine(deps, 'CLAIM-2', `Act by ${person.name}`, person, { budgetMs: 100 })),
+    people.map((person) =>
+      recordGateLine(deps, 'CLAIM-2', `Act by ${person.name}`, person, { budgetMs: 100 }),
+    ),
   );
   expect(most).toBe(1);
   expect(outcomes[0]).toEqual({ written: true });
@@ -387,5 +389,8 @@ test('under a slow tracker the lines of one slice go one at a time; one whose wa
   });
   // And it stays so: nothing arrives later, and nothing that was written is written over.
   await new Promise((resolve) => setTimeout(resolve, 150));
-  expect((await note())?.split('\n').map((line) => line.replace(/^.*?: /, ''))).toEqual(['Act by One', 'Act by Two']);
+  expect((await note())?.split('\n').map((line) => line.replace(/^.*?: /, ''))).toEqual([
+    'Act by One',
+    'Act by Two',
+  ]);
 });

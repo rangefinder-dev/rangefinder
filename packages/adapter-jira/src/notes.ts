@@ -100,7 +100,8 @@ export async function findOwnNote(
       // Other people's comments are untrusted: a strange one is simply not ours, and theirs is never read further.
       // Both conditions, always: the marker alone is text anybody can type, and their comment is not our note.
       if (comment.author?.accountId !== account) continue;
-      if (adfToText(comment.body).split('\n').at(-1) === wanted)
+      const lines = adfToText(comment.body).split('\n');
+      if (lines.at(-1) === wanted && !ofASliceByTitle(lines, issueKey))
         return { id: comment.id, body: comment.body, at: writtenAt(comment) };
     }
     startAt += result.comments.length;
@@ -111,6 +112,18 @@ export async function findOwnNote(
     'tracker',
     new Error('the Jira issue has more comments than can be looked through'),
   );
+}
+
+/**
+ * Whether a note says it was written for a slice known by its title: one made while stories
+ * were shown as one slice (`tracker.platformStories`), for a slice of a platform's stories. With
+ * that setting off such a note is not the ticket's own: it is neither read nor written over, so
+ * that switching the setting off and on again destroys nothing. A note that names the ticket
+ * itself (`=KEY`), or says nothing, is the ticket's, as it always was.
+ */
+function ofASliceByTitle(lines: readonly string[], issueKey: string): boolean {
+  const recorded = parseStoriesLine(lines.at(-3) ?? '') ?? parseStoriesLine(lines.at(-2) ?? '');
+  return recorded !== null && recorded.title !== `=${issueKey}`;
 }
 
 /**
@@ -135,8 +148,9 @@ export async function findOwnNotes(
     for (const comment of result.comments) {
       // The same two conditions as for one note, always both: our account, and the marker line last.
       if (comment.author?.accountId !== account) continue;
-      const marker = wanted.get(adfToText(comment.body).split('\n').at(-1) ?? '');
-      if (marker !== undefined && !found.has(marker))
+      const lines = adfToText(comment.body).split('\n');
+      const marker = wanted.get(lines.at(-1) ?? '');
+      if (marker !== undefined && !found.has(marker) && !ofASliceByTitle(lines, issueKey))
         found.set(marker, { id: comment.id, body: comment.body, at: writtenAt(comment) });
     }
     if (found.size === wanted.size) return found;
