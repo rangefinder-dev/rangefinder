@@ -239,7 +239,18 @@ interface RankPlaces {
   top: string | null;
 }
 
-function Chip({ card, sayStage, rank }: { card: UpstreamCard; sayStage: boolean; rank: RankPlaces | null }) {
+function Chip({
+  card,
+  sayStage,
+  rank,
+  next,
+}: {
+  card: UpstreamCard;
+  sayStage: boolean;
+  rank: RankPlaces | null;
+  /** True for the one Committed slice that is first in the order of work. */
+  next: boolean;
+}) {
   // A title is shown on two lines at most. Whether this one was cut depends on the width it was
   // given, so it is asked when the pointer or the keyboard arrives: only then is a tooltip wanted,
   // and a title that only repeats what is in view would be read out twice.
@@ -299,6 +310,12 @@ function Chip({ card, sayStage, rank }: { card: UpstreamCard; sayStage: boolean;
         <span className="upstream-chip-title" ref={titleRef} title={cut ? card.title : undefined}>
           {card.title}
         </span>
+        {next && (
+          <>
+            {' '}
+            <span className="upstream-chip-note upstream-chip-next">Next</span>
+          </>
+        )}
         {sayStage && (
           <>
             {' '}
@@ -336,6 +353,7 @@ function Cell({
   label,
   narrow,
   topRanked,
+  nextKey,
 }: {
   column: ColumnSpec;
   /** In the order the board is in. */
@@ -345,6 +363,8 @@ function Cell({
    * rank order; undefined where it is not, and nothing can be reordered.
    */
   topRanked: string | null | undefined;
+  /** The key of the Committed slice that is first in the order of work, where that is known. */
+  nextKey: string | null;
   rowName: string;
   /** The column's heading, for where the rows stack and the shared headings above are gone. */
   label: string;
@@ -375,7 +395,13 @@ function Cell({
       <Label className="upstream-cell-label">{label}</Label>
       <ul className="upstream-chips" aria-label={where}>
         {cap.shown.map((card) => (
-          <Chip key={card.key} card={card} sayStage={saysStage(card.stage)} rank={places(card)} />
+          <Chip
+            key={card.key}
+            card={card}
+            sayStage={saysStage(card.stage)}
+            rank={places(card)}
+            next={card.key === nextKey}
+          />
         ))}
       </ul>
       <ShowMore cap={cap} where={where} />
@@ -394,6 +420,7 @@ function FeatureRow({
   columns,
   isShown,
   topRanked,
+  nextKey,
   compare,
   filtered,
   releasedWithinDays,
@@ -406,6 +433,8 @@ function FeatureRow({
   compare: (a: UpstreamCard, b: UpstreamCard) => number;
   /** Per column, the highest-ranked slice in flight on the board. Absent where the board is not in rank order. */
   topRanked?: (column: ColumnId) => string | null;
+  /** The key of the Committed slice that is first in the order of work, where that is known. */
+  nextKey: string | null;
   columns: readonly ColumnSpec[];
   /** Whether a card is drawn: in a column that is shown, and let through by the filter. */
   isShown: (card: UpstreamCard) => boolean;
@@ -460,6 +489,7 @@ function FeatureRow({
                 key={column.id}
                 column={column}
                 topRanked={topRanked?.(column.id)}
+                nextKey={nextKey}
                 cards={cards}
                 rowName={row.name}
                 label={heading(column, releasedWithinDays)}
@@ -524,6 +554,28 @@ function Board({ board }: { board: UpstreamResponse }) {
     .map((part) => (/ (released|closed)$/.test(part) ? `${part} in the ${within}` : part))
     .join(', ');
   const { limit, state } = board.inDelivery;
+  // What is first in the order of work is said only where it is known: in rank order, with at
+  // least one Committed slice, and every Committed slice on the board ranked. Rows are features,
+  // so the first is not the top chip of the column: it is marked, and the line points at the mark.
+  const committed = board.cards.filter((card) => columnOf(card.stage) === 'committed');
+  const committedUnranked = byRank && committed.some((card) => card.rank === null);
+  const first =
+    byRank && committed.length > 0 && !committedUnranked
+      ? ([...committed].sort(byRankThenKey)[0] ?? null)
+      : null;
+  // Only while the marked slice is drawn: not left out by the filter, and not in a folded row.
+  const nextKey =
+    first !== null &&
+    isShown(first) &&
+    !isLaneFolded(view.collapsed, rows.find((row) => row.cards.includes(first))?.key ?? '')
+      ? first.key
+      : null;
+  const committedLine =
+    nextKey !== null
+      ? 'Committed is worked in rank order. The slice marked Next is first.'
+      : committedUnranked
+        ? 'Some committed slices have no rank, so the order of work is not known here.'
+        : null;
   /** The highest-ranked slice in flight of a column, among those on the page: where "to top" goes. */
   const topRanked = (column: ColumnId): string | null => {
     let best: UpstreamCard | null = null;
@@ -561,9 +613,7 @@ function Board({ board }: { board: UpstreamResponse }) {
         </ul>
       )}
       {/* The same line the Committed heading carries on a wide screen. */}
-      {narrow && byRank && columns.some((column) => column.id === 'committed') && (
-        <p className="upstream-top-next">Committed: top is next. The order here is the order of work.</p>
-      )}
+      {narrow && committedLine !== null && <p className="upstream-top-next">{committedLine}</p>}
       <Problems problems={board.problems} />
       <div className="board-controls">
         <span className="board-control">
@@ -659,11 +709,9 @@ function Board({ board }: { board: UpstreamResponse }) {
                     <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>
                       {count.text}
                     </span>
-                    {/* Only in rank order: in key order the top is not what is next. */}
-                    {byRank && column.id === 'committed' && (
-                      <span className="upstream-head-note">
-                        Top is next: the order here is the order of work.
-                      </span>
+                    {/* Only where it is known which Committed slice is first: see `committedLine`. */}
+                    {column.id === 'committed' && committedLine !== null && (
+                      <span className="upstream-head-note">{committedLine}</span>
                     )}
                   </div>
                 );
@@ -679,6 +727,7 @@ function Board({ board }: { board: UpstreamResponse }) {
               isShown={isShown}
               compare={byRank ? byRankThenKey : byKey}
               {...(byRank ? { topRanked } : {})}
+              nextKey={nextKey}
               filtered={filtered}
               releasedWithinDays={board.releasedWithinDays}
               narrow={narrow}
