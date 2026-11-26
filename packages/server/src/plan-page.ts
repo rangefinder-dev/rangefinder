@@ -28,7 +28,7 @@ import {
   wasKeptAs,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
-import { recordGate } from './gate-log.js';
+import { recordGate, sayBeside } from './gate-log.js';
 import { draftAvailability } from './plan-draft.js';
 
 /**
@@ -150,6 +150,8 @@ export interface StoredPlan {
   id: string | null;
   /** True when the tracker answered it as a note of a slice of stories: it was made for this slice, whatever key it names. */
   vouched: boolean;
+  /** True for a plan from before notes said their slice that counts for a slice kept by its title. */
+  legacy: boolean;
   /** For a plan that is a copy taken up from another title: who took it up and when, and what it copies. */
   taken: { by: string; on: string } | null;
   of: string[];
@@ -203,6 +205,12 @@ function storedOf(note: ReadNote | null, slice: Pick<Slice, 'key'>): StoredPlan 
     id: note.stories?.id ?? null,
     vouched: note.stories !== undefined,
     others,
+    // Written before notes said their slice, on a slice that is its title: read, and left where it is by any write.
+    legacy:
+      note.stories !== undefined &&
+      (note.stories.recorded ?? null) === null &&
+      note.stories.title !== undefined &&
+      !note.stories.title.startsWith('='),
     taken: note.stories?.recorded?.taken ?? null,
     of: note.stories?.recorded?.of ?? [],
   };
@@ -271,7 +279,13 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
   // A plan taken up from another title arrives without its approval: an approval is only ever
   // the act of whoever approved, of the plan as it was theirs to approve. Said, with who
   // approved the original and when, for as long as the copy has none of its own.
-  if (stored.taken !== null && approved !== hash) {
+  // One of the slice's own plans that a person chose: it is neither a copy nor taken up.
+  if (stored.taken !== null && stored.of.length === 0) {
+    notices.push(
+      `This plan was chosen as the slice\u2019s plan by ${brief(stored.taken.by, 80)} on ${stored.taken.on}.`,
+    );
+  }
+  if (stored.taken !== null && stored.of.length > 0 && approved !== hash) {
     const from = stored.of[0]?.split('#')[0] ?? null;
     const apart = (await deps.tracker.notesApart?.(slice.key)) ?? null;
     const was = apart?.notCounted.find(
@@ -379,7 +393,15 @@ export async function submitPlan(
   writerOrFail(deps);
   const read = planOrFail(slice, text);
   const from = await madeFrom(deps, slice, shown);
+  const before = await storedPlan(deps, slice);
   await keepPlan(deps, slice, read.plan, actor, from);
+  // A plan from before notes said their slice stops being the one used with this write, and its
+  // approval with it. Nothing is written over: it is said, in this answer, where they are.
+  if (before?.legacy === true) {
+    sayBeside(
+      `The plan this slice had was written before notes said which slice they were for. It is no longer the one used, and neither is its approval: both are left as they are on ${brief(before.on ?? slice.key, 60)}, are named on the slice\u2019s page, and the plan can be taken up there.`,
+    );
+  }
   await recordGate(
     deps,
     slice.key,

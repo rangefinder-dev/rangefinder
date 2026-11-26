@@ -194,6 +194,12 @@ export interface SliceNotes {
   unreadable: string[];
   /** Every own note found, in the order of the stories (current first), each saying whether it counts. */
   notes: GatheredNote[];
+  /**
+   * Where the tracker can say: the stories in scope, apart from the slice's own, that carry a
+   * given title key now, by the same reading the notes were found with. A writer asks it at the
+   * moment of a taking up: notes made under a title some story still carries are that slice's.
+   */
+  carrying?: ((title: string) => string[]) | undefined;
 }
 
 /**
@@ -482,8 +488,15 @@ export function writeTarget(
     if (!named.counted) throw new SliceStoriesRefusedError('changed_since_read', { story: on });
     return { on, replace: id };
   }
-  // A copy is a new note of the slice's own on the story it is shown under: nothing is replaced by it.
-  if (how.copy !== undefined) return { on: lead, replace: null };
+  // A copy is a new note of the slice's own on the story it is shown under: nothing is replaced
+  // by it. Checked once more, by what was read just now: notes made under a title that a story
+  // in scope carries (again) are that slice's records, and are not copied.
+  if (how.copy !== undefined) {
+    const under = (how.copy as { under?: unknown } | null)?.under;
+    const still = typeof under === 'string' ? (gathered.carrying?.(under) ?? []) : [];
+    if (still.length > 0) throw new SliceStoriesRefusedError('title_still_used', { stories: still });
+    return { on: lead, replace: null };
+  }
   const every = countedOf(gathered, marker).filter((note) => !spare.has(note.id));
   // A note from before notes said their slice is never the one replaced for a slice that is its
   // title: what is written goes beside it, and the old one stays as it was.
@@ -552,6 +565,8 @@ export interface CopyOf {
   by: string | null;
   at: number | null;
   of: readonly string[];
+  /** The title the originals were made under, for a taking up from another title. */
+  under?: string | undefined;
 }
 
 /**
@@ -575,7 +590,8 @@ export function lineOfWrite(
   // grouping held (the kind's reader gave them to the writer with the rest), and says so: they
   // stop counting with this write, and are marked as carried so that they are not offered again.
   const carried =
-    how.marker === undefined || how.copy !== undefined || gathered.title.startsWith('=')
+    // Only a list carries: one thing at a time is a new thing, and the old one stays an offer.
+    how.marker === undefined || how.union !== true || how.copy !== undefined || gathered.title.startsWith('=')
       ? []
       : gathered.notes
           .filter((note) => note.marker === how.marker && note.counted && note.recorded === null)

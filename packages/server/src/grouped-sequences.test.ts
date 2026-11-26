@@ -1894,4 +1894,154 @@ describe('fourth pass', () => {
     expect(w.stored('CLAIM-12').match(/rangefinder:specification-log-v1/g)).toHaveLength(1);
     expect((await w.spec('CLAIM-12')).notices).toContain(NAMED);
   });
+
+  const legacy = async () => {
+    const w = world([story('CLAIM-12', '[And] Status polling')]);
+    w.place(
+      'CLAIM-12',
+      'plan',
+      await w.planFor('CLAIM-12', 'From before grouping.'),
+      null,
+      '2026-10-01T09:00:00.000Z',
+    );
+    w.later();
+    const hash = (await w.plan('CLAIM-12')).plan?.hash;
+    w.place(
+      'CLAIM-12',
+      'plan-approval',
+      `Plan ${hash} approved by Priya Shah on 2026-10-02.`,
+      null,
+      '2026-10-02T09:00:00.000Z',
+    );
+    w.place(
+      'CLAIM-12',
+      'gate-log',
+      '2026-10-02 09:00  Priya Shah: Plan approved',
+      null,
+      '2026-10-02T09:00:00.000Z',
+    );
+    w.later();
+    return { w, hash, before: w.each('CLAIM-12') };
+  };
+  const approvedBy = async (w: World) => {
+    const page = await w.plan('CLAIM-12');
+    return [
+      page.plan?.plan.approach ?? null,
+      page.plan?.approval?.current ?? false,
+      page.plan?.approval?.by ?? null,
+    ];
+  };
+
+  test('I2: recording a flag step does not lose an approved plan from before grouping, and no line of the gate log disappears', async () => {
+    const { w, before } = await legacy();
+    expect(await approvedBy(w)).toEqual(['From before grouping.', true, 'Priya Shah']);
+    await w.flag('CLAIM-12', 'off', 'Dark.');
+    expect(await approvedBy(w)).toEqual(['From before grouping.', true, 'Priya Shah']);
+    const log = await w.gate('CLAIM-12');
+    expect(log).toContain('Plan approved');
+    expect(log.length).toBe(2);
+    untouched(w, 'CLAIM-12', before);
+    // The old log is carried in the new one and marked so: it is not offered to be taken up.
+    expect((await w.slice('CLAIM-12')).noteTakeUp).toBeUndefined();
+  });
+
+  test('I2: approving a plan from before grouping leaves it shown as approved by the person who approved', async () => {
+    const { w, before } = await legacy();
+    await w.approve('CLAIM-12');
+    expect(await approvedBy(w)).toEqual(['From before grouping.', true, 'Demo User']);
+    untouched(w, 'CLAIM-12', before);
+  });
+
+  test('I2: a new plan kept in place of one from before grouping says so in its own answer; the earlier one stays and can be taken up', async () => {
+    const { w, before } = await legacy();
+    const saved = await w.post('/api/slices/CLAIM-12/plan', {
+      text: await w.planFor('CLAIM-12', 'A new plan.'),
+      shown: await w.shownPlan('CLAIM-12'),
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.notice).toBe(
+      'The plan this slice had was written before notes said which slice they were for. It is no longer the one used, and neither is its approval: both are left as they are on CLAIM-12, are named on the slice’s page, and the plan can be taken up there.',
+    );
+    w.later();
+    expect(await approvedBy(w)).toEqual(['A new plan.', false, null]);
+    untouched(w, 'CLAIM-12', before);
+    expect((await w.slice('CLAIM-12')).noteChoices?.map((one) => one.label)).toEqual([
+      'Use the plan on CLAIM-12 written before stories were shown as one slice',
+    ]);
+  });
+
+  test('I2: a note from before grouping on a story counts while that story is alone, and is an offer once a sibling is in scope', async () => {
+    const w = world([
+      story('CLAIM-12', '[And] Status polling', { labels: [] }),
+      story('CLAIM-13', '[iOS] Status polling'),
+    ]);
+    w.place('CLAIM-13', 'plan', await w.planFor('CLAIM-13', 'From before grouping.'), null);
+    w.later();
+    expect((await w.plan('CLAIM-13')).plan?.plan.approach).toBe('From before grouping.');
+    w.scope('CLAIM-12', true);
+    expect((await w.plan('CLAIM-12')).plan).toBeNull();
+    const page = await w.slice('CLAIM-12');
+    expect(page.storyNotes?.join(' ')).toMatch(
+      /CLAIM-13 holds a plan written before notes said which slice they were for/,
+    );
+    expect(page.noteTakeUp?.title).toBeNull();
+  });
+
+  test('minor: choosing one of the slice’s own plans is said as chosen, not as a copy taken up', async () => {
+    const w = world(A());
+    await w.specify('CLAIM-12', 'Out of scope');
+    await w.keepPlan('CLAIM-12', 'The older plan.');
+    w.scope('CLAIM-12', false);
+    await w.keepPlan('CLAIM-13', 'The newer plan.');
+    w.scope('CLAIM-12', true);
+    const older = (await w.slice('CLAIM-12')).noteChoices?.find((one) => one.story === 'CLAIM-12');
+    await w.post('/api/slices/CLAIM-12/notes/keep', { kind: 'plan', story: 'CLAIM-12', id: older?.id });
+    w.later();
+    const notices = (await w.plan('CLAIM-12')).notices.join(' ');
+    expect(notices).toMatch(/This plan was chosen as the slice’s plan by Demo User on \d{4}-\d{2}-\d{2}\./);
+    expect(notices).not.toMatch(/taken up|copy/);
+  });
+
+  test('minor: of two takings up at once, the one that wrote nothing says there was nothing to take up', async () => {
+    const w = world([story('CLAIM-12', '[And] Status poling'), story('CLAIM-13', '[iOS] Status poling')]);
+    await w.flag('CLAIM-12', 'off', 'Dark.');
+    w.retitle('CLAIM-12', '[And] Status polling');
+    w.retitle('CLAIM-13', '[iOS] Status polling');
+    const both = await Promise.all([
+      w.post('/api/slices/CLAIM-12/notes/take-up', { title: 'status poling' }),
+      w.post('/api/slices/CLAIM-12/notes/take-up', { title: 'status poling' }),
+    ]);
+    expect(both.map((one) => one.status).sort()).toEqual([200, 409]);
+    expect(both.find((one) => one.status === 409)?.body.error).toBe('nothing_to_take_up');
+    w.later();
+    expect((await w.proof('CLAIM-12')).flag.steps).toHaveLength(1);
+  });
+
+  test('I1: a taking up is refused at the write when a story in scope carries the old title again', async () => {
+    const w = world([...A(), story('CLAIM-31', '[And] Something else')]);
+    w.place('CLAIM-13', 'gate-log', '2026-11-01 10:00  Priya Shah: Old line', {
+      title: 'upload a photo',
+      under: 'CLAIM-13',
+      members: ['CLAIM-13'],
+    });
+    w.later();
+    expect((await w.slice('CLAIM-12')).noteTakeUp?.title).toBe('upload a photo');
+    // Between the server's reading and the write, a story is given that title.
+    const write = w.writer.upsertNote.bind(w.writer);
+    let hooked = false;
+    w.writer.upsertNote = async (key, note) => {
+      if (!hooked && note.copy) {
+        hooked = true;
+        w.retitle('CLAIM-31', '[And] Upload a photo');
+      }
+      return write(key, note);
+    };
+    const stored = w.stored('CLAIM-12');
+    const refused = await w.post('/api/slices/CLAIM-12/notes/take-up', { title: 'upload a photo' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('title_still_used');
+    expect(String(refused.body.reason)).toMatch(/CLAIM-31/);
+    expect(w.stored('CLAIM-12').replace(/rangefinder:gate-log.*$/, '')).toContain(stored.slice(0, 20));
+    expect(w.stored('CLAIM-12')).not.toContain('Old line');
+  });
 });

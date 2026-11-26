@@ -483,3 +483,19 @@ test('the sample with notes as they stand after the stories changed: a story tha
     /One subscription/,
   );
 });
+
+test('a taking up is refused, and not offered, while more stories are in scope than were read: a story that still carries the title may be among them', async () => {
+  const { deps, post, detail } = served({ kind: 'memory', groupedSlice: true, groupedNotes: 'retitled' });
+  const inner = deps.tracker.notesApart?.bind(deps.tracker);
+  deps.tracker.notesApart = async (key) => {
+    const apart = (await inner?.(key)) ?? null;
+    return apart ? { ...apart, incomplete: true } : null;
+  };
+  expect((await detail('CLAIM-30')).noteTakeUp).toBeUndefined();
+  const refused = await post('/api/slices/CLAIM-30/notes/take-up', {
+    title: 'see a claim chnage status as it happens',
+  });
+  expect(refused.status).toBe(409);
+  expect(((await refused.json()) as { error: string }).error).toBe('stories_cut');
+  expect((await deps.tracker.notesApart?.('CLAIM-30'))?.counted).toBe(0);
+});

@@ -163,6 +163,14 @@ export async function withGateNotices<T>(work: () => Promise<T>): Promise<{ answ
   return { answer, notices };
 }
 
+/**
+ * Something the act being answered has to say beside its answer, in plain words: carried the
+ * same way as a gate-log line that could not be written, and shown by the page the same way.
+ */
+export const sayBeside = (words: string): void => {
+  unwritten.getStore()?.push(words.slice(0, 600));
+};
+
 /** In a sentence: the act was recorded, and its line in the gate log was not. */
 export const gateNotice = (why: string): string => `Recorded; its gate-log line could not be written: ${why}`;
 

@@ -400,7 +400,7 @@ export async function storyNotes(deps: Pick<Deps, 'tracker' | 'config'>, slice: 
   const set = apart ? toTakeUp(apart) : null;
   const has = (marker: string): boolean => notes[marker] != null;
   // Offered only while something of the set would be copied.
-  if (set?.notes.some((note) => fate(note, kinds, has).copy)) {
+  if (apart?.incomplete !== true && set?.notes.some((note) => fate(note, kinds, has).copy)) {
     const under = set.title === null ? TAKE_UP_LEGACY : madeUnder(set.title);
     takeUp = {
       title: set.title,
@@ -492,6 +492,7 @@ const WORDS: Record<NoteChoice['kind'], string> = { plan: 'plan', specification:
 
 /** One note written for the slice as a copy of another, which stays as it is. */
 const copyOfNote = (note: Apart, at: 'kept' | 'now') => ({
+  ...(note.title !== null ? { under: note.title } : {}),
   by: note.by,
   at: at === 'kept' && note.at !== null && Number.isFinite(Date.parse(note.at)) ? Date.parse(note.at) : null,
   of: [copyOf(note.on, note.id)],
@@ -614,6 +615,8 @@ export async function takeUpNotes(
     deps.tracker.notesApart?.(slice.key) ?? null,
   ]);
   if (apart === null) throw new SliceStoriesRefusedError('nothing_to_take_up');
+  // More stories in scope than were read: one that still carries the title may be among them.
+  if (apart.incomplete) throw new SliceStoriesRefusedError('stories_cut');
   const still = carrying(apart, title);
   if (still.length > 0) throw new SliceStoriesRefusedError('title_still_used', { stories: still });
   const set = apart.notCounted.filter((note) => note.title === title && !note.taken);
@@ -622,6 +625,7 @@ export async function takeUpNotes(
     throw new SliceStoriesRefusedError('nothing_to_take_up');
   let copied = 0;
   let failed = 0;
+  let refusal: SliceStoriesRefusedError | null = null;
   const whyNot = new Map<string, number>();
   const not = (why: string) => whyNot.set(why, (whyNot.get(why) ?? 0) + 1);
   try {
@@ -639,8 +643,15 @@ export async function takeUpNotes(
           copy: copyOfNote(note, 'kept'),
         });
         if (done === null) throw new PortUnavailableError('tracker');
-        copied += 1;
+        // Written already, by another taking up a moment ago: not this one's doing.
+        if (done.created) copied += 1;
       } catch (error) {
+        // A story carries the title again: these are that slice's records. Nothing more is tried.
+        if (error instanceof SliceStoriesRefusedError && error.code === 'title_still_used') {
+          if (copied === 0) refusal = error;
+          else not('a story in scope carries that title again: the rest was not copied');
+          break;
+        }
         if (!(error instanceof PortUnavailableError) && !(error instanceof SliceStoriesRefusedError))
           throw error;
         failed += 1;
@@ -651,12 +662,16 @@ export async function takeUpNotes(
     deps.tracker.forget?.();
     const left = [...whyNot.values()].reduce((sum, count) => sum + count, 0);
     const under = title === null ? `Notes ${TAKE_UP_LEGACY}` : `Notes ${madeUnder(title)}`;
-    await recordGate(
-      deps,
-      slice.key,
-      `${under} taken up as copies: ${copied} copied${left > 0 ? `, ${left} not copied (${[...whyNot.keys()].join('; ')})` : ''}`,
-      actor,
-    );
+    // Nothing written by this act (refused at the write, or another taking up had done it all): nothing to log.
+    if (copied > 0 || failed > 0)
+      await recordGate(
+        deps,
+        slice.key,
+        `${under} taken up as copies: ${copied} copied${left > 0 ? `, ${left} not copied (${[...whyNot.keys()].join('; ')})` : ''}`,
+        actor,
+      );
   }
+  if (refusal !== null) throw refusal;
+  if (copied === 0 && failed === 0) throw new SliceStoriesRefusedError('nothing_to_take_up');
   return { copied, left: [...whyNot.values()].reduce((sum, count) => sum + count, 0) - failed, failed };
 }

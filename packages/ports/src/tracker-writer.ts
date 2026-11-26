@@ -68,6 +68,8 @@ export const NoteInputSchema = z.strictObject({
       by: z.string().max(100).nullable(),
       at: z.number().int().min(0).nullable(),
       of: z.array(z.string().min(3).max(210)).max(100),
+      /** The title the originals were made under: the writer refuses when a story in scope carries it at the write. */
+      under: z.string().min(1).max(300).optional(),
     })
     .optional(),
   /** Notes of the kind that the caller found it could not read: never replaced by this write. */

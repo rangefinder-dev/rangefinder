@@ -41,7 +41,7 @@ import {
   specificationOfAnother,
   tidySourceText,
 } from '@rangefinder-dev/specify';
-import { recordGate } from './gate-log.js';
+import { recordGate, sayBeside } from './gate-log.js';
 import { agentLabel } from './plan-draft.js';
 
 /*
@@ -334,6 +334,13 @@ export class Specifying {
         deps.tracker.forget?.();
       }
       if (!result.written) throw new SpecifyRequestError('slice_not_found', 404);
+      // A specification from before notes said their slice stops being the one used with this
+      // write: the new one is beside it. Said in this answer, with where the earlier one is.
+      if (kept.state === 'kept' && kept.legacy === true) {
+        sayBeside(
+          `The specification this slice had was written before notes said which slice they were for. What was just kept is a new note beside it, holding all of it and this change; the earlier one is left as it is on ${kept.legacyOn ?? slice.key}, and is named on the slice\u2019s page.`,
+        );
+      }
       // What is answered is what the ticket now holds, read afresh; and it must be this act's.
       const after = await readSpecification(deps.tracker, slice.key);
       const now = specOf(after);

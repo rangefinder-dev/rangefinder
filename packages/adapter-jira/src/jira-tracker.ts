@@ -1801,7 +1801,23 @@ export class JiraTracker implements Tracker {
     const stories = own ? await this.#noteStories(own) : null;
     if (!own || !stories)
       return { title: '', current: [key], extra: [], over: false, gone: [], unreadable: [], notes: [] };
-    return this.#gather(stories.title, stories.current);
+    const gathered = await this.#gather(stories.title, stories.current);
+    const scan = await this.#scan();
+    return { ...gathered, carrying: (title) => this.#carrying(scan, title, gathered.current) };
+  }
+
+  /** The stories in scope, apart from `own`, that carry this title key by the reading given. */
+  #carrying(scan: Scan, title: string, own: readonly string[]): string[] {
+    const platforms = this.#platforms;
+    const carrying = title.startsWith('=')
+      ? scan.plain.filter((issue) => `=${issue.key}` === title).map((issue) => issue.key)
+      : scan.groups
+          .filter(
+            (group) =>
+              platforms && titleKeyOf(text(group.all[0].issue.fields.summary), platforms, '') === title,
+          )
+          .flatMap((group) => group.all.map((member) => member.issue.key));
+    return carrying.filter((story) => !own.includes(story)).slice(0, 20);
   }
 
   async slicesOf(tickets: ReadonlyArray<{ key: string; title: string }>): Promise<Array<string | null>> {
@@ -1875,21 +1891,12 @@ export class JiraTracker implements Tracker {
     // Which of the other titles some story in scope still carries: read from the stories as
     // they were just read, with nothing more asked of Jira.
     const scan = await this.#scan();
-    const platforms = this.#platforms;
     const alive: NotesApart['alive'] = [];
     for (const title of new Set(
       apart.notCounted.flatMap((note) => (note.title === null ? [] : [note.title])),
     )) {
-      const carrying = title.startsWith('=')
-        ? scan.plain.filter((issue) => `=${issue.key}` === title).map((issue) => issue.key)
-        : scan.groups
-            .filter(
-              (group) =>
-                platforms && titleKeyOf(text(group.all[0].issue.fields.summary), platforms, '') === title,
-            )
-            .flatMap((group) => group.all.map((member) => member.issue.key));
-      const others = carrying.filter((story) => !apart.members.includes(story));
-      if (others.length > 0) alive.push({ title, stories: others.slice(0, 20) });
+      const others = this.#carrying(scan, title, apart.members);
+      if (others.length > 0) alive.push({ title, stories: others });
     }
     return { ...apart, alive, reused: this.#reused(scan, key, await this.#heldNotes(stories)) };
   }
