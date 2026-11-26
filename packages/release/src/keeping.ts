@@ -392,6 +392,19 @@ export async function confirmWording(
   });
 }
 
+/**
+ * The decision note has no room for one more decision, and everything in it stands for the pack
+ * in hand: none of those is let go, so the write is refused and nothing is written.
+ */
+export class DecisionNoteFullError extends Error {
+  constructor() {
+    super(
+      'The decision note on this slice is full of decisions that stand for the release as it is now, and none of them is let go to make room. Nothing was written.',
+    );
+    this.name = 'DecisionNoteFullError';
+  }
+}
+
 export interface DecisionsRead {
   decisions: ReleaseDecision[];
   /** True when there is a note and it could not be read: not the same as no decision. */
@@ -467,8 +480,10 @@ function standing(held: readonly ReleaseDecision[]): ReleaseDecision[] {
  * Keeps a decision on one slice as a new entry. Nothing held is changed or removed to make way
  * for it: an earlier decision of this person for the release stays as it was made, marked as
  * replaced, beside the other decisions held (the newest MAX_DECISIONS_KEPT in all, fewer when they
- * would not fit one note; what is let go is counted, replaced entries first, and never a decision
- * that stands on the pack this one is made on), and makes sure it stayed. False when the slice is not there. Rejects
+ * would not fit one note; what is let go is counted and named to `options.letGo`: replaced
+ * entries first, then the oldest that stand on another pack, and never a decision that stands on
+ * the pack this one is made on: with only those left and no room, DecisionNoteFullError), and
+ * makes sure it stayed. False when the slice is not there. Rejects
  * with NoteUnreadableError when the note there cannot be read, and NoteNotKeptError when the
  * write never stayed.
  */
@@ -477,7 +492,12 @@ export async function keepDecision(
   sliceKey: string,
   decision: ReleaseDecision,
   actor: User,
+  options: {
+    /** Told, once the write has stayed, which decisions it let go to make room: none when it let none go. */
+    letGo?: (gone: ReleaseDecision[]) => void;
+  } = {},
 ): Promise<boolean> {
+  let gone: ReleaseDecision[] = [];
   const words = `Release decision for ${decision.release}: ${decision.decision === 'release' ? 'release' : 'do not release'}, by ${decision.by} on ${decision.at.slice(0, 10)}.`;
   const spare: string[] = [];
   let triedBeside = false;
@@ -511,16 +531,17 @@ export async function keepDecision(
         // release stay, marked as replaced, and two owners who decide differently are both kept.
         let decisions = standing([...(held ?? []), decision]);
         let dropped = droppedBefore;
-        // Past what one note holds the oldest go, and are counted: first what has been replaced
-        // and is of another pack, then the oldest of another pack, then the oldest replaced one
-        // of this pack. Never a decision that stands on the pack this one is made on, which is
-        // the pack a release owner is looking at.
+        gone = [];
+        // Past what one note holds the oldest go, are counted, and are named to whoever made the
+        // write. What has been replaced goes first, of whatever pack, the oldest first: a
+        // decision that stands is never let go while a replaced one is held. Only then the
+        // oldest that stands on another pack. Never a decision that stands on the pack this one
+        // is made on, which is the pack a release owner is looking at.
         const letGo = (): boolean => {
-          const other = (one: ReleaseDecision) => one.packHash !== decision.packHash;
-          let at = decisions.findIndex((one) => one.replaced === true && other(one));
-          if (at === -1) at = decisions.findIndex(other);
-          if (at === -1) at = decisions.findIndex((one) => one.replaced === true);
+          let at = decisions.findIndex((one) => one.replaced === true);
+          if (at === -1) at = decisions.findIndex((one) => one.packHash !== decision.packHash);
           if (at === -1) return false;
+          gone.push(decisions[at] as ReleaseDecision);
           decisions = decisions.filter((_, place) => place !== at);
           dropped += 1;
           return true;
@@ -537,7 +558,9 @@ export async function keepDecision(
             });
             break;
           } catch (error) {
-            if (!(error instanceof StructuredNoteTooLongError) || !letGo()) throw error;
+            if (!(error instanceof StructuredNoteTooLongError)) throw error;
+            // Nothing left that may go: refused, and nothing is written.
+            if (!letGo()) throw new DecisionNoteFullError();
           }
         }
         return (
@@ -559,5 +582,6 @@ export async function keepDecision(
         ),
     }),
   );
+  if (kept !== null) options.letGo?.(gone);
   return kept !== null;
 }

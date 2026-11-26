@@ -642,6 +642,24 @@ describe('the decision log never edits', () => {
     expect(spec.decisions).toHaveLength(1);
   });
 
+  it('a full decision log lets nothing go, replaced or standing: one more is refused, in words, and the log is as it was', () => {
+    let spec = after([{ type: 'add-decision', what: 'First', why: '' }]);
+    // Each replaces the one before: fifty-nine replaced entries and one that stands.
+    for (let i = 1; i < 60; i += 1) {
+      const done = apply(spec, { type: 'add-decision', what: `Take ${i}`, why: '', replaces: `D${i}` });
+      if (!done.ok) throw new Error(done.reason);
+      spec = done.spec;
+    }
+    expect(spec.decisions).toHaveLength(60);
+    for (const op of [
+      { type: 'add-decision', what: 'One more', why: '' },
+      { type: 'add-decision', what: 'One more', why: '', replaces: 'D60' },
+    ]) {
+      expect(apply(spec, op)).toEqual({ ok: false, reason: 'The decision log holds at most 60 decisions.' });
+    }
+    expect(spec.decisions.map((d) => d.id)).toEqual(Array.from({ length: 60 }, (_, i) => `D${i + 1}`));
+  });
+
   it('a specification kept before decisions could be replaced reads as it did, with nothing added to it', () => {
     const spec = answered();
     expect(spec.decisions[0]).not.toHaveProperty('replaces');

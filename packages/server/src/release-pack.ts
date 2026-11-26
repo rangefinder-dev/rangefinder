@@ -38,6 +38,7 @@ import {
 } from '@rangefinder-dev/ports';
 import {
   buildDocuments,
+  DecisionNoteFullError,
   keepDecision,
   type PackChanges,
   type PackPullRequest,
@@ -47,7 +48,7 @@ import {
   readEvidence,
 } from '@rangefinder-dev/release';
 import { z } from 'zod';
-import { recordGate } from './gate-log.js';
+import { recordGate, sayBeside } from './gate-log.js';
 import { evidenceNotes, ReleaseRequestError, releaseNotesOnce } from './proof.js';
 import { compareSliceKeys, inBatches } from './slices.js';
 
@@ -912,24 +913,53 @@ export async function recordReleaseDecision(
     tickets: pack.response.tickets,
   };
   const words = `Release ${brief(decision.release, 80)}: decided ${request.decision === 'release' ? 'to release' : 'not to release'}, on pack ${decision.packHash.slice(0, 12)}`;
+  // A note with no room for one more standing decision of this pack: said in the refusal.
+  let full: string | null = null;
   const written = await inBatches(pack.sliceKeys, READS_AT_ONCE, async (key) => {
-    const done = await keepDecision({ tracker: deps.tracker, writer }, key, decision, actor).catch(
-      (error: unknown) => {
-        // A slice it could not be kept on is one it is not on: counted, and said.
-        if (
-          error instanceof PortUnavailableError ||
-          error instanceof NoteUnreadableError ||
-          error instanceof NoteNotKeptError ||
-          // Refused for a slice shown from several stories (its stories could not be read, or
-          // changed under the decision): it is not on that slice.
-          error instanceof SliceStoriesRefusedError
-        ) {
-          return false;
-        }
-        throw error;
+    let gone: ReleaseDecision[] = [];
+    const done = await keepDecision({ tracker: deps.tracker, writer }, key, decision, actor, {
+      letGo: (those) => {
+        gone = those;
       },
-    );
+    }).catch((error: unknown) => {
+      if (error instanceof DecisionNoteFullError) {
+        full = `${brief(key, 60)}: ${error.message}`;
+        return false;
+      }
+      // A slice it could not be kept on is one it is not on: counted, and said.
+      if (
+        error instanceof PortUnavailableError ||
+        error instanceof NoteUnreadableError ||
+        error instanceof NoteNotKeptError ||
+        // Refused for a slice shown from several stories (its stories could not be read, or
+        // changed under the decision): it is not on that slice.
+        error instanceof SliceStoriesRefusedError
+      ) {
+        return false;
+      }
+      throw error;
+    });
     if (done) await recordGate(deps, key, words, actor);
+    // Never silent: which decisions the note let go to make room, to the person and in the log.
+    if (done && gone.length > 0) {
+      const named = gone
+        .slice(0, 5)
+        .map(
+          (one) =>
+            `${one.decision === 'release' ? 'release' : 'do not release'}, by ${brief(one.by, 80)} for ${brief(one.release, 80)} on ${one.at.slice(0, 10)}${one.replaced ? ' (since replaced)' : ''}`,
+        )
+        .join('; ');
+      const more = gone.length > 5 ? `; and ${gone.length - 5} more` : '';
+      sayBeside(
+        `To make room on ${brief(key, 60)}, ${gone.length} older release decision${gone.length === 1 ? ' is' : 's are'} no longer kept there: ${named}${more}.`,
+      );
+      await recordGate(
+        deps,
+        key,
+        `Release decisions no longer kept on this slice, to make room: ${named}${more}`,
+        actor,
+      );
+    }
     return done;
   });
   forgetReleasePacks(deps);
@@ -938,7 +968,7 @@ export async function recordReleaseDecision(
     throw new ReleaseRequestError(
       'decision_partly_recorded',
       502,
-      `The decision was recorded on ${count} of the ${pack.sliceKeys.length} slices of the release. It is shown as partly recorded until it is on all of them: record it again.`,
+      `The decision was recorded on ${count} of the ${pack.sliceKeys.length} slices of the release. It is shown as partly recorded until it is on all of them: record it again.${full === null ? '' : ` ${full}`}`,
     );
   }
   // What was just written is known: the pack is not read a second time to say so.

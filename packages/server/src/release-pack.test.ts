@@ -7,7 +7,7 @@ import {
   type User,
 } from '@rangefinder-dev/core';
 import { type Identity, PortUnavailableError } from '@rangefinder-dev/ports';
-import { readDecisions } from '@rangefinder-dev/release';
+import { keepDecision, readDecisions } from '@rangefinder-dev/release';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog } from './gate-log.js';
@@ -486,6 +486,46 @@ test('an owner who decides again: the new decision is a new entry, and the earli
       ['A defect came in.', false],
     ]);
   }
+});
+
+test('a decision that makes a full note let others go says which, by owner, release and date: in its answer and in the gate log', async () => {
+  const { post, pack, deps } = setup();
+  const writer = deps.trackerWriter;
+  if (!writer) throw new Error('no writer');
+  const ana = { id: 'u-ana', name: 'Ana Lima', email: 'ana@example.test' };
+  // CLAIM-1 already holds twenty decisions that stand, for earlier releases.
+  for (let i = 0; i < 20; i += 1) {
+    await keepDecision(
+      { tracker: deps.tracker, writer },
+      'CLAIM-1',
+      {
+        release: `2025.${i + 1}`,
+        versionId: `rel-old-${i}`,
+        decision: 'release',
+        reason: 'Proved.',
+        by: `Owner ${i}`,
+        email: `o${i}@example.test`,
+        at: `2025-10-${String(i + 1).padStart(2, '0')}T10:00:00.000Z`,
+        packHash: 'b'.repeat(64),
+        tickets: ['CLAIM-1'],
+      },
+      ana,
+    );
+  }
+  const shown = await pack();
+  const res = await post(`${RELEASE}/decision`, { decision: 'release', reason: 'Go.', packHash: shown.hash });
+  expect(res.status).toBe(200);
+  const said =
+    'To make room on CLAIM-1, 1 older release decision is no longer kept there: release, by Owner 0 for 2025.1 on 2025-10-01.';
+  expect(decodeURIComponent(res.headers.get('x-rangefinder-notice') ?? '')).toBe(said);
+  expect((await readGateLog(deps, 'CLAIM-1')).slice(0, 2).map((entry) => entry.what)).toEqual([
+    'Release decisions no longer kept on this slice, to make room: release, by Owner 0 for 2025.1 on 2025-10-01',
+    `Release 2026.11: decided to release, on pack ${shown.hash.slice(0, 12)}`,
+  ]);
+  // A slice whose note had room says nothing of the kind.
+  expect((await readGateLog(deps, 'QUOTE-3')).map((entry) => entry.what).join(' ')).not.toMatch(
+    /no longer kept/,
+  );
 });
 
 test('two owners who decide differently are both shown, newest first, and only the newest can be current', async () => {
