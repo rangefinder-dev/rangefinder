@@ -456,7 +456,12 @@ test('a decision that is not on every slice of the release is shown as partly re
 test('an owner who decides again: the new decision is a new entry, and the earlier one is kept as made and shown as replaced', async () => {
   const { post, pack, deps } = setup();
   let minute = 0;
-  deps.clock = { now: () => new Date(Date.UTC(2026, 10, 26, 9, (minute += 1))) };
+  deps.clock = {
+    now: () => {
+      minute += 1;
+      return new Date(Date.UTC(2026, 10, 26, 9, minute));
+    },
+  };
   const shown = await pack();
   const decide = async (decision: string, reason: string) => {
     const res = await post(`${RELEASE}/decision`, { decision, reason, packHash: shown.hash });
