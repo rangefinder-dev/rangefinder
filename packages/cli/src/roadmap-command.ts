@@ -1,16 +1,19 @@
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
 import {
-  ROADMAP_BANDS,
   ROADMAP_BARE_NOUN,
   ROADMAP_EMPTY,
+  ROADMAP_HEADINGS,
   ROADMAP_SHARE_LINE,
+  type RoadmapBandName,
   type RoadmapResponse,
   type RoadmapSlice,
+  roadmapBandNotes,
+  roadmapBandSays,
+  roadmapDatesWords,
   roadmapDay,
   roadmapDrawnLine,
   roadmapMarkdown,
   roadmapOn,
-  roadmapRangeWords,
   roadmapSized,
 } from '@rangefinder-dev/core';
 import { buildRoadmap, Reporting } from '@rangefinder-dev/server';
@@ -22,34 +25,44 @@ type RoadmapDeps = Pick<Deps, 'tracker' | 'config' | 'clock'> &
 /** One line of text from a ticket: nothing that could move the cursor or start a new line. */
 const line = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim();
 
-/** The roadmap in plain words, for a terminal: no marks, no ticket keys, no stage names. */
+/**
+ * The roadmap in plain words, for a terminal: no marks, no ticket keys, no stage names. Only a
+ * slice with a place in the tracker's order is numbered.
+ */
 export function formatRoadmap(roadmap: RoadmapResponse): string[] {
   const out = ['Roadmap', line(roadmapDrawnLine(roadmap)), ROADMAP_SHARE_LINE, ''];
   for (const note of [roadmap.order.note, roadmap.neededByNote]) if (note !== null) out.push(note);
-  const band = (name: keyof typeof ROADMAP_BANDS, notes: readonly string[], empty: boolean): void => {
-    out.push('', ROADMAP_BANDS[name][0].toUpperCase(), ROADMAP_BANDS[name][1], ...notes.map(line));
+  const band = (name: RoadmapBandName, empty: boolean): void => {
+    out.push(
+      '',
+      ROADMAP_HEADINGS[name].toUpperCase(),
+      roadmapBandSays(roadmap, name),
+      ...roadmapBandNotes(roadmap, name).map(line),
+    );
     if (empty) out.push(ROADMAP_EMPTY[name]);
   };
   const slices = (list: readonly RoadmapSlice[]): void => {
-    list.forEach((slice, at) => {
-      const range = roadmapRangeWords(slice.forecast, roadmap.drawnAt);
+    let place = 0;
+    for (const slice of list) {
+      if (slice.ranked) place += 1;
+      const dates = roadmapDatesWords(slice, roadmap.drawnAt);
       out.push(
-        `  ${at + 1}. ${line(slice.title)}${slice.feature ? ` (${line(slice.feature.title)})` : ''}${range === null ? '' : `: ${range}`}`,
+        `  ${slice.ranked ? `${place}.` : '- '} ${line(slice.title)}${slice.feature ? ` (${line(slice.feature.title)})` : ''}${dates === null ? '' : `: ${line(dates)}`}`,
       );
       if (slice.neededBy) {
         out.push(`     Needed by ${roadmapDay(slice.neededBy.date)}: ${line(slice.neededBy.name)}`);
       }
       if (slice.why) out.push(`     Why here: ${line(slice.why)}`);
-    });
+    }
   };
-  band('now', roadmap.now.datesNote === null ? [] : [roadmap.now.datesNote], roadmap.now.slices.length === 0);
+  band('now', roadmap.now.slices.length === 0);
   slices(roadmap.now.slices);
-  band('next', [], roadmap.next.slices.length === 0);
+  band('next', roadmap.next.slices.length === 0);
   slices(roadmap.next.slices);
-  band('later', roadmap.later.notes, roadmap.later.features.length === 0);
+  band('later', roadmap.later.features.length === 0);
   for (const feature of roadmap.later.features) {
     out.push(
-      `  ${line(feature.title)} (${roadmapSized(feature.slices)}). ${
+      `  ${line(feature.title)} (${roadmapSized(feature.slices, feature.othersReleased)}). ${
         feature.firstSlice === null
           ? `${ROADMAP_BARE_NOUN}.`
           : `First slice: ${line(feature.firstSlice.title)}`

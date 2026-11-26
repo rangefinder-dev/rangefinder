@@ -36,6 +36,11 @@
   margin: 0;
 }
 
+/* The slices with no place in the order follow the numbered ones, apart from them. */
+.roadmap-list + .roadmap-list-unplaced {
+  margin-top: var(--gap, 8px);
+}
+
 .roadmap-list {
   display: flex;
   flex-direction: column;

@@ -58,8 +58,25 @@ export async function buildRoadmap(
     }
   }
 
-  const bands = roadmapBands({ slices: flight.slices, featureByKey: flight.featureByKey, listed });
-  const problems = [...flight.problems, ...flight.rankProblems, ...featureProblems];
+  // Whether a feature is under way, and how big it is, is the same whichever team is looking: for
+  // one team, every team's slices are read as well, in one more list. No tasks, no features.
+  const everyTeam =
+    team === null
+      ? null
+      : await tracker.listSlices({ released: { withinDays: config.board.releasedWithinDays } });
+  const bands = roadmapBands({
+    slices: flight.slices,
+    ...(everyTeam === null ? {} : { all: everyTeam.slices }),
+    featureByKey: flight.featureByKey,
+    listed,
+  });
+  const problems = [
+    ...flight.problems,
+    ...flight.rankProblems,
+    // What cut or hid the list of every team's slices weakens what is said of features here.
+    ...(everyTeam?.problems.filter((problem) => problem.code !== 'rank_unavailable') ?? []),
+    ...featureProblems,
+  ];
   const cut = <T>(list: T[], what: string): T[] => {
     if (list.length <= MAX_ROADMAP_ITEMS) return list;
     problems.push({
@@ -74,7 +91,7 @@ export async function buildRoadmap(
 
   if (bands.proposedElsewhere > 0) {
     laterNotes.unshift(
-      `${count(bands.proposedElsewhere, 'more slice has', 'more slices have')} been asked for under features that are already above, or under no feature. Nothing has been promised about them.`,
+      `${count(bands.proposedElsewhere, 'more slice has', 'more slices have')} been asked for under features that are already under way, or under no feature. Nothing has been promised about them.`,
     );
   }
   if (team !== null && later.some((feature) => feature.slices === 0)) {
@@ -129,23 +146,19 @@ async function withDates(
     return { slices, datesNote: `No dates: ${made.why.replace(/^n\/a:\s*/, '')}`.slice(0, 400) };
   }
   const rangeOf = new Map(flow.queue.map((slice, at) => [slice.key, made.items[at]]));
-  let undated = 0;
+  // Reporting takes the slices furthest along first, and only so many of them: a slice it did not
+  // reach says so in its own line, in words that are true of it.
+  const reach = FORECAST_SLICES === 10 ? 'ten' : String(FORECAST_SLICES);
   const dated = slices.map((slice): RoadmapSlice => {
     const item = rangeOf.get(slice.key);
-    if (!item || item.p50 === null) {
-      undated += 1;
-      return slice;
-    }
-    return { ...slice, forecast: { likelyBy: item.p50, safelyBy: item.p85 } };
+    if (item && item.p50 !== null) return { ...slice, forecast: { likelyBy: item.p50, safelyBy: item.p85 } };
+    const why = item
+      ? `no forecast: ${(item.why ?? 'Reporting gave no date').replace(/\.$/, '')}`
+      : flow.queue.length >= FORECAST_SLICES
+        ? `no forecast yet: only the ${reach} slices furthest along are forecast`
+        : 'no forecast yet: Reporting has not reached this slice';
+    return { ...slice, undated: why.slice(0, 200) };
   });
-  const few = count(undated, 'of these has', 'of these have');
-  return {
-    slices: dated,
-    datesNote:
-      undated === 0
-        ? null
-        : flow.queue.length >= FORECAST_SLICES
-          ? `${few} no dates: Reporting forecasts only the first ${flow.queue.length} slices in line.`
-          : `${few} no dates: Reporting's forecast does not reach ${undated === 1 ? 'it' : 'them'}.`,
-  };
+  // Every slice says of itself whether it has dates, so the band has nothing to add.
+  return { slices: dated, datesNote: null };
 }

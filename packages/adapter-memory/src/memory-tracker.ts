@@ -130,10 +130,14 @@ export class InMemoryTracker implements Tracker {
     this.#maybeFail();
     const features = structuredClone(this.#seed.features)
       .sort((x, y) => x.key.localeCompare(y.key, 'en', { numeric: true }))
-      .map((feature) => ({
-        feature,
-        slices: this.#seed.slices.filter((slice) => slice.featureKey === feature.key).length,
-      }));
+      .map((feature) => {
+        const own = this.#seed.slices.filter((slice) => slice.featureKey === feature.key);
+        return {
+          feature,
+          slices: own.length,
+          released: own.filter((slice) => isReleased(slice.stage)).length,
+        };
+      });
     return { features, problems: [] };
   }
 

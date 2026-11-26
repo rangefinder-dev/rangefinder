@@ -58,7 +58,12 @@ export interface FeatureList {
    * team: nought is a feature nobody has sliced, which is not the same as one whose slices are
    * all out or all another team's.
    */
-  features: Array<{ feature: Feature; slices: number }>;
+  features: Array<{
+    feature: Feature;
+    slices: number;
+    /** How many of those slices are out (released or closed), where the tracker can say. */
+    released?: number;
+  }>;
   problems: TrackerProblem[];
 }
 

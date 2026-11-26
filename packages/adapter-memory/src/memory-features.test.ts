@@ -13,6 +13,16 @@ test('the features are listed, each with how many slices it has in all, at any s
   for (const { feature, slices } of features) {
     expect(slices).toBe(seed.slices.filter((slice) => slice.featureKey === feature.key).length);
   }
+  // How many of them are out is said too, so that "others already released" can be told.
+  for (const { feature, released } of features) {
+    expect(released).toBe(
+      seed.slices.filter(
+        (slice) =>
+          slice.featureKey === feature.key && (slice.stage === 'released' || slice.stage === 'closed'),
+      ).length,
+    );
+  }
+  expect(features.some((one) => (one.released ?? 0) > 0)).toBe(true);
   // Released slices count: a feature whose slices are all out is not one with none.
   const quote = features.find((one) => one.feature.key === 'QUOTE');
   expect(quote?.slices).toBeGreaterThan(

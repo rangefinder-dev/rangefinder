@@ -1,16 +1,19 @@
 import {
-  ROADMAP_BANDS,
   ROADMAP_BARE_NOUN,
   ROADMAP_EMPTY,
+  ROADMAP_HEADINGS,
   ROADMAP_SHARE_LINE,
+  type RoadmapBandName,
   type RoadmapFeature,
   type RoadmapResponse,
   type RoadmapSlice,
+  roadmapBandNotes,
+  roadmapBandSays,
+  roadmapDatesWords,
   roadmapDay,
   roadmapDrawnLine,
   roadmapMarkdown,
   roadmapOn,
-  roadmapRangeWords,
   roadmapSized,
   roadmapSvg,
 } from '@rangefinder-dev/core/model';
@@ -45,25 +48,24 @@ function useShowKeys(): [boolean, (show: boolean) => void] {
   return [show, choose];
 }
 
-/** One band: a plain heading, one line saying what it holds, what weakens it, and its list. */
+/** One band: a plain heading, one line that is true of what it holds, what weakens it, and its list. */
 function Band({
   name,
-  notes = [],
+  roadmap,
   empty,
   children,
 }: {
-  name: keyof typeof ROADMAP_BANDS;
-  notes?: readonly string[];
+  name: RoadmapBandName;
+  roadmap: RoadmapResponse;
   empty: boolean;
   children: ReactNode;
 }) {
   const headingId = useId();
-  const [heading, explains] = ROADMAP_BANDS[name];
   return (
     <section className={`roadmap-band roadmap-band-${name}`} aria-labelledby={headingId}>
-      <h2 id={headingId}>{heading}</h2>
-      <p className="muted roadmap-explains">{explains}</p>
-      {notes.map((note) => (
+      <h2 id={headingId}>{ROADMAP_HEADINGS[name]}</h2>
+      <p className="muted roadmap-explains">{roadmapBandSays(roadmap, name)}</p>
+      {roadmapBandNotes(roadmap, name).map((note) => (
         <p className="roadmap-note" key={note}>
           {note}
         </p>
@@ -75,7 +77,8 @@ function Band({
 
 /** A slice: what it is, the feature it is a version of, and a date only where there is one to give. */
 function SliceItem({ slice, drawnAt, keys }: { slice: RoadmapSlice; drawnAt: string; keys: boolean }) {
-  const range = roadmapRangeWords(slice.forecast, drawnAt);
+  // Its range, or, where others in the band have one and it has none, why.
+  const dates = roadmapDatesWords(slice, drawnAt);
   return (
     <li className="roadmap-item">
       {keys && (
@@ -85,7 +88,9 @@ function SliceItem({ slice, drawnAt, keys }: { slice: RoadmapSlice; drawnAt: str
       )}
       <span className="roadmap-title">{slice.title}</span>
       {slice.feature && <span className="roadmap-feature muted">{slice.feature.title}</span>}
-      {range !== null && <span className="roadmap-range">{range}</span>}
+      {dates !== null && (
+        <span className={slice.forecast ? 'roadmap-range' : 'roadmap-undated muted'}>{dates}</span>
+      )}
       {slice.neededBy && (
         <span className="roadmap-needed">
           Needed by {roadmapDay(slice.neededBy.date)}: {slice.neededBy.name}
@@ -96,12 +101,47 @@ function SliceItem({ slice, drawnAt, keys }: { slice: RoadmapSlice; drawnAt: str
   );
 }
 
+/**
+ * A band's slices. Those with a place in the tracker's order are a numbered list; those with none
+ * come after it in a list with no numbers, so that no number claims an order that is not known.
+ */
+function SliceLists({
+  slices,
+  drawnAt,
+  keys,
+}: {
+  slices: readonly RoadmapSlice[];
+  drawnAt: string;
+  keys: boolean;
+}) {
+  const placed = slices.filter((slice) => slice.ranked);
+  const unplaced = slices.filter((slice) => !slice.ranked);
+  return (
+    <>
+      {placed.length > 0 && (
+        <ol className="roadmap-list">
+          {placed.map((slice) => (
+            <SliceItem key={slice.key} slice={slice} drawnAt={drawnAt} keys={keys} />
+          ))}
+        </ol>
+      )}
+      {unplaced.length > 0 && (
+        <ul className="roadmap-list roadmap-list-unplaced">
+          {unplaced.map((slice) => (
+            <SliceItem key={slice.key} slice={slice} drawnAt={drawnAt} keys={keys} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
 function FeatureItem({ feature, keys }: { feature: RoadmapFeature; keys: boolean }) {
   return (
     <li className="roadmap-item">
       {keys && <span className="roadmap-key">{feature.key}</span>}
       <span className="roadmap-title">{feature.title}</span>
-      <span className="roadmap-feature muted">{roadmapSized(feature.slices)}</span>
+      <span className="roadmap-feature muted">{roadmapSized(feature.slices, feature.othersReleased)}</span>
       {feature.firstSlice === null ? (
         <span className="roadmap-bare">{ROADMAP_BARE_NOUN}.</span>
       ) : (
@@ -140,25 +180,13 @@ function Drawn({ roadmap }: { roadmap: RoadmapResponse }) {
       {roadmap.neededByNote !== null && <p className="roadmap-note muted">{roadmap.neededByNote}</p>}
       <Problems problems={roadmap.problems} />
 
-      <Band
-        name="now"
-        notes={roadmap.now.datesNote === null ? [] : [roadmap.now.datesNote]}
-        empty={roadmap.now.slices.length === 0}
-      >
-        <ol className="roadmap-list">
-          {roadmap.now.slices.map((slice) => (
-            <SliceItem key={slice.key} slice={slice} drawnAt={roadmap.drawnAt} keys={keys} />
-          ))}
-        </ol>
+      <Band name="now" roadmap={roadmap} empty={roadmap.now.slices.length === 0}>
+        <SliceLists slices={roadmap.now.slices} drawnAt={roadmap.drawnAt} keys={keys} />
       </Band>
-      <Band name="next" empty={roadmap.next.slices.length === 0}>
-        <ol className="roadmap-list">
-          {roadmap.next.slices.map((slice) => (
-            <SliceItem key={slice.key} slice={slice} drawnAt={roadmap.drawnAt} keys={keys} />
-          ))}
-        </ol>
+      <Band name="next" roadmap={roadmap} empty={roadmap.next.slices.length === 0}>
+        <SliceLists slices={roadmap.next.slices} drawnAt={roadmap.drawnAt} keys={keys} />
       </Band>
-      <Band name="later" notes={roadmap.later.notes} empty={roadmap.later.features.length === 0}>
+      <Band name="later" roadmap={roadmap} empty={roadmap.later.features.length === 0}>
         <ul className="roadmap-list">
           {roadmap.later.features.map((feature) => (
             <FeatureItem key={feature.key} feature={feature} keys={keys} />

@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { ROADMAP_SHARE_LINE, RoadmapResponseSchema } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { type Io, run } from './main.js';
+import { formatRoadmap } from './roadmap-command.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const REPORTING = fileURLToPath(new URL('../../../config/demo.reporting.yaml', import.meta.url));
@@ -71,4 +72,70 @@ test('roadmap says it is switched off where modules.roadmap is false, and takes 
   const extra = io();
   expect(await run(['roadmap', 'now'], extra.value)).not.toBe(0);
   expect(extra.err.join('\n')).toMatch(/roadmap takes no arguments/);
+});
+
+test('with dates, roadmap says the list is in order of importance and the dates follow how far along each slice is', async () => {
+  const t = io(REPORTING);
+  expect(await run(['roadmap'], t.value)).toBe(0);
+  expect(t.out).toContain(
+    'Being built now, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.',
+  );
+});
+
+test('only a slice with a place in the order is numbered, and a slice with no dates says why in its own line', () => {
+  const slice = (key: string, ranked: boolean, more: Record<string, unknown> = {}) => ({
+    key,
+    title: `Title of ${key}`,
+    url: null,
+    feature: null,
+    ranked,
+    ...more,
+  });
+  const out = formatRoadmap(
+    RoadmapResponseSchema.parse({
+      drawnAt: '2026-11-26T03:00:00.000Z',
+      team: null,
+      order: { by: 'rank', note: null },
+      now: {
+        slices: [
+          slice('A-1', true, { undated: 'no forecast yet: only the ten slices furthest along are forecast' }),
+          slice('A-2', true, { forecast: { likelyBy: '2026-12-06', safelyBy: '2026-12-13' } }),
+          slice('A-3', false),
+        ],
+        datesNote: null,
+      },
+      next: { slices: [slice('B-1', false)] },
+      later: {
+        features: [
+          {
+            key: 'F-1',
+            title: 'Renew a policy',
+            url: null,
+            slices: 1,
+            othersReleased: true,
+            firstSlice: { key: 'R-1', title: 'Renew one' },
+          },
+        ],
+        notes: [],
+      },
+      neededByNote: null,
+      problems: [],
+    }),
+  );
+  expect(out).toContain(
+    '  1. Title of A-1: no forecast yet: only the ten slices furthest along are forecast',
+  );
+  expect(out).toContain('  2. Title of A-2: likely by 6 Dec, safely by 13 Dec');
+  expect(out).toContain('  -  Title of A-3');
+  expect(out).toContain(
+    '1 of these has no place in the order of importance and comes last, without a number.',
+  );
+  expect(out).toContain('  -  Title of B-1');
+  expect(out).toContain(
+    'Agreed, and next in line when there is room. The order of importance is not known here. No dates.',
+  );
+  expect(out).toContain(
+    '  Renew a policy (1 slice still to do (others already released)). First slice: Renew one',
+  );
+  expect(out.join('\n')).not.toMatch(/\d\. Title of (A-3|B-1)/);
 });

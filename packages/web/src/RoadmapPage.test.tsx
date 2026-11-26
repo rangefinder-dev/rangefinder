@@ -26,6 +26,7 @@ const roadmap = (more: Partial<RoadmapResponse> = {}): RoadmapResponse => ({
         title: `Save a quote ${evil}`,
         url: null,
         feature: { key: 'QUOTE', title: 'Get a quote and buy' },
+        ranked: true,
         forecast: { likelyBy: '2026-12-13', safelyBy: '2027-01-10' },
       },
       {
@@ -33,9 +34,11 @@ const roadmap = (more: Partial<RoadmapResponse> = {}): RoadmapResponse => ({
         title: 'Confirm a claim by email',
         url: null,
         feature: { key: 'CLAIM', title: 'Make a claim' },
+        ranked: true,
+        undated: 'no forecast yet: only the ten slices furthest along are forecast',
       },
     ],
-    datesNote: '1 of these has no dates: Reporting forecasts only the first 10 slices in line.',
+    datesNote: null,
   },
   next: {
     slices: [
@@ -44,8 +47,9 @@ const roadmap = (more: Partial<RoadmapResponse> = {}): RoadmapResponse => ({
         title: 'Pay monthly for a quote',
         url: null,
         feature: { key: 'QUOTE', title: 'Get a quote and buy' },
+        ranked: true,
       },
-      { key: 'OPS-7', title: 'Rotate the signing keys', url: null, feature: null },
+      { key: 'OPS-7', title: 'Rotate the signing keys', url: null, feature: null, ranked: true },
     ],
   },
   later: {
@@ -55,11 +59,14 @@ const roadmap = (more: Partial<RoadmapResponse> = {}): RoadmapResponse => ({
         title: 'Cancel a policy',
         url: null,
         slices: 2,
+        othersReleased: false,
         firstSlice: { key: 'END-1', title: 'Cancel online, with the refund shown first' },
       },
-      { key: 'MONTHLY', title: 'Pay monthly', url: null, slices: 0, firstSlice: null },
+      { key: 'MONTHLY', title: 'Pay monthly', url: null, slices: 0, othersReleased: false, firstSlice: null },
     ],
-    notes: ['3 more slices have been asked for under features that are already above, or under no feature.'],
+    notes: [
+      '3 more slices have been asked for under features that are already under way, or under no feature.',
+    ],
   },
   neededByNote: ROADMAP_NEEDED_BY_NOTE,
   problems: [],
@@ -151,7 +158,7 @@ describe('the Roadmap page', () => {
     expect(now[0]).toHaveTextContent('likely by 13 Dec, safely by 10 Jan 2027');
     expect(now[1]).toHaveTextContent('Confirm a claim by email');
     expect(now[1]).not.toHaveTextContent(/likely|safely|\bby \d/);
-    expect(within(band('Now')).getByText(/1 of these has no dates/)).toBeVisible();
+    expect(now[1]).toHaveTextContent('no forecast yet: only the ten slices furthest along are forecast');
     const next = within(band('Next')).getAllByRole('listitem');
     expect(next.map((item) => item.textContent)).toEqual([
       expect.stringContaining('Pay monthly for a quote'),
@@ -348,5 +355,118 @@ describe('the Roadmap in the app', () => {
       expect(screen.queryByRole('link', { name: 'Roadmap' })).not.toBeInTheDocument();
       shown.unmount();
     }
+  });
+});
+
+describe('order and dates, said truthfully', () => {
+  const item = (key: string, ranked: boolean, more: Record<string, unknown> = {}) => ({
+    key,
+    title: `Title of ${key}`,
+    url: null,
+    feature: null,
+    ranked,
+    ...more,
+  });
+
+  it('says the list is in order of importance and that the dates follow how far along each slice is', async () => {
+    serve();
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Now' });
+    expect(
+      within(band('Now')).getByText(
+        'Being built now, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('numbers only the slices with a place in the order, and each band counts its own that have none', async () => {
+    serve(
+      roadmap({
+        now: { slices: [item('A-1', true), item('A-2', true), item('A-3', false)], datesNote: null },
+        next: { slices: [item('B-1', true), item('B-2', false), item('B-3', false)] },
+      }),
+    );
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Now' });
+    const [numbered, unnumbered] = within(band('Now')).getAllByRole('list');
+    expect(numbered?.tagName).toBe('OL');
+    expect(
+      within(numbered as HTMLElement)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['Title of A-1', 'Title of A-2']);
+    expect(unnumbered?.tagName).toBe('UL');
+    expect(
+      within(unnumbered as HTMLElement)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['Title of A-3']);
+    expect(
+      within(band('Now')).getByText(
+        '1 of these has no place in the order of importance and comes last, without a number.',
+      ),
+    ).toBeVisible();
+    expect(
+      within(band('Next')).getByText(
+        '2 of these have no place in the order of importance and come last, without a number.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('with no rank at all, numbers nothing and says the order of importance is not known', async () => {
+    serve(
+      roadmap({
+        order: { by: 'key', note: 'The tracker gave no order of priority.' },
+        now: { slices: [item('A-1', false), item('A-2', false)], datesNote: null },
+        next: { slices: [item('B-1', false)] },
+      }),
+    );
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Now' });
+    expect(document.querySelector('.roadmap ol')).toBeNull();
+    expect(
+      within(band('Now')).getByText('Being built now. The order of importance is not known here.'),
+    ).toBeVisible();
+    expect(
+      within(band('Next')).getByText(
+        'Agreed, and next in line when there is room. The order of importance is not known here. No dates.',
+      ),
+    ).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/most important first/);
+  });
+
+  it('says in its own line why a slice has no dates, and says "still to do" of a feature partly released', async () => {
+    const base = roadmap();
+    serve(
+      roadmap({
+        now: {
+          slices: [
+            item('A-1', true, {
+              undated: 'no forecast yet: only the ten slices furthest along are forecast',
+            }),
+            item('A-2', true, { forecast: { likelyBy: '2026-12-13', safelyBy: '2026-12-13' } }),
+          ],
+          datesNote: null,
+        },
+        later: {
+          features: [
+            {
+              ...(base.later.features[0] as RoadmapResponse['later']['features'][number]),
+              slices: 1,
+              othersReleased: true,
+            },
+          ],
+          notes: [],
+        },
+      }),
+    );
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Now' });
+    const [first, second] = within(band('Now')).getAllByRole('listitem');
+    expect(first).toHaveTextContent('no forecast yet: only the ten slices furthest along are forecast');
+    expect(second).toHaveTextContent('by 13 Dec (both dates fall in the same week)');
+    expect(within(band('Later')).getByRole('listitem')).toHaveTextContent(
+      '1 slice still to do (others already released)',
+    );
   });
 });

@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { InMemoryTracker, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import {
   FlowResponseSchema,
@@ -7,6 +8,9 @@ import {
   ROADMAP_SHARE_LINE,
   type RoadmapResponse,
   RoadmapResponseSchema,
+  type Slice,
+  type Stage,
+  type StageHistory,
 } from '@rangefinder-dev/core';
 import { PortUnavailableError, type SliceList, type Tracker } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
@@ -93,7 +97,7 @@ test('the sample is drawn in three bands, in rank order across features, and say
   expect(shown.length + proposed).toBe(open);
   expect(drawn.later.notes.join(' ')).toMatch(
     new RegExp(
-      `^${proposed - 2} more slices? (has|have) been asked for under features that are already above, or under no feature\\.`,
+      `^${proposed - 2} more slices? (has|have) been asked for under features that are already under way, or under no feature\\.`,
     ),
   );
 });
@@ -103,7 +107,7 @@ test('nothing on it names a stage, a person or a count of tasks, and no slice ca
   expect(drawn.neededByNote).toBe(ROADMAP_NEEDED_BY_NOTE);
   for (const one of [...drawn.now.slices, ...drawn.next.slices]) {
     expect(Object.keys(one).sort()).toEqual(
-      ['feature', 'key', 'title', 'url', ...('forecast' in one ? ['forecast'] : [])].sort(),
+      ['feature', 'key', 'ranked', 'title', 'url', ...('forecast' in one ? ['forecast'] : [])].sort(),
     );
   }
   expect(JSON.stringify(drawn)).not.toMatch(/owningTeam|assignee|in-build|in-review|progress|teamDone/);
@@ -133,12 +137,11 @@ test('with reporting on, each slice in delivery carries the range Reporting fore
     expect(one.forecast?.likelyBy).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect((one.forecast?.safelyBy ?? '9') >= (one.forecast?.likelyBy ?? '')).toBe(true);
   }
-  const undated = drawn.now.slices.length - dated.length;
-  expect(drawn.now.datesNote).toBe(
-    undated === 0
-      ? null
-      : `${undated} of these ${undated === 1 ? 'has' : 'have'} no dates: Reporting forecasts only the first ${flow.queue.length} slices in line.`,
-  );
+  // A slice Reporting did not reach says why in its own line; nothing is said of "slices in line".
+  for (const one of drawn.now.slices.filter((slice) => slice.forecast === undefined)) {
+    expect(one.undated).toBe('no forecast yet: only the ten slices furthest along are forecast');
+  }
+  expect(drawn.now.datesNote).toBeNull();
   // Next and Later never carry a date.
   expect(drawn.next.slices.every((one) => one.forecast === undefined)).toBe(true);
 });
@@ -278,4 +281,213 @@ test('GET /api/roadmap.md is the same roadmap as Markdown, with the date, the te
   expect(text).toContain('Pay monthly');
   expect(text).not.toMatch(/\bCLAIM-\d/);
   expect(await (await app.request('/api/roadmap.md?team=claims&keys=1')).text()).toMatch(/\bCLAIM-\d/);
+});
+
+// --- seeds of the tests' own: what the sample does not hold ---
+
+const NOW = '2026-11-25T09:00:00.000Z';
+const DAY = 24 * 60 * 60 * 1000;
+const seeded = (key: string, stage: Stage, over: Partial<Slice> = {}): Slice => ({
+  key,
+  title: `Slice ${key}`,
+  featureKey: null,
+  stage,
+  intent: '',
+  intentBlocks: [],
+  examples: [],
+  owningTeam: 'claims',
+  updatedAt: '2026-11-24T00:00:00.000Z',
+  blockers: [],
+  url: null,
+  rank: null,
+  grouped: null,
+  ...over,
+});
+/** One slice released in each of the last nine whole weeks: enough history for a forecast. */
+const steady = (): StageHistory[] =>
+  [1, 2, 3, 4, 5, 6, 7, 8, 9].map((week) => {
+    const at = Date.parse('2026-11-23T00:00:00.000Z') - week * 7 * DAY + DAY;
+    return {
+      key: `OLD-${week}`,
+      kind: 'slice' as const,
+      owningTeam: 'claims',
+      transitions: (
+        [
+          ['committed', at - 6 * DAY],
+          ['in-build', at - 4 * DAY],
+          ['released', at],
+        ] as Array<[Stage, number]>
+      ).map(([stage, ms]) => ({ stage, at: new Date(ms).toISOString() })),
+    };
+  });
+function own(seed: TrackerSeed, modules: Record<string, boolean> = {}) {
+  return setup({
+    modules,
+    now: NOW,
+    tracker: () => new InMemoryTracker(seed, { now: () => Date.parse(NOW) }),
+  });
+}
+
+test("a feature another team is building is not in this team's Later: its proposed slice is counted, not promised nothing", async () => {
+  const { roadmap } = own({
+    features: [
+      { key: 'SPLIT', title: 'Split a bill', url: null },
+      { key: 'ASK', title: 'Ask for a refund', url: null },
+    ],
+    slices: [
+      seeded('SPLIT-1', 'in-build', { featureKey: 'SPLIT', owningTeam: 'claims', rank: 'a' }),
+      seeded('SPLIT-2', 'proposed', { featureKey: 'SPLIT', owningTeam: 'sales', rank: 'b' }),
+      seeded('ASK-1', 'proposed', { featureKey: 'ASK', owningTeam: 'claims', rank: 'c' }),
+      seeded('ASK-2', 'proposed', { featureKey: 'ASK', owningTeam: 'sales', rank: 'd' }),
+    ],
+    tasks: [],
+  });
+  const sales = await roadmap('?team=sales');
+  expect(sales.now.slices).toEqual([]);
+  expect(sales.later.features.map((one) => one.title)).toEqual(['Ask for a refund']);
+  // The feature's size is the feature's, whichever team is looking.
+  expect(sales.later.features[0]).toMatchObject({ slices: 2, firstSlice: { key: 'ASK-1' } });
+  expect(sales.later.notes[0]).toBe(
+    '1 more slice has been asked for under features that are already under way, or under no feature. Nothing has been promised about them.',
+  );
+  const all = await roadmap('?team=*');
+  expect(all.later.features.map((one) => one.title)).toEqual(['Ask for a refund']);
+  expect(all.now.slices.map((one) => one.key)).toEqual(['SPLIT-1']);
+});
+
+test('one team costs one more list of slices than every team: the features are judged from all of them', async () => {
+  const calls: string[] = [];
+  const { app } = setup({
+    tracker: (tracker) =>
+      new Proxy(tracker, {
+        get(target, name) {
+          const value = Reflect.get(target, name, target) as unknown;
+          if (typeof value !== 'function') return value;
+          return (...args: unknown[]) => {
+            calls.push(String(name));
+            return (value as (...given: unknown[]) => unknown).apply(target, args);
+          };
+        },
+      }),
+  });
+  await app.request('/api/upstream?team=claims');
+  const upstream = calls.splice(0).sort();
+  await app.request('/api/roadmap?team=claims');
+  expect(calls.splice(0).sort()).toEqual([...upstream, 'listFeatures', 'listSlices'].sort());
+});
+
+test('the dates follow how far along a slice is, not its place in the list, and the roadmap says so everywhere', async () => {
+  // Nine slices in build ranked first, then four in testing: Reporting forecasts the four
+  // furthest along first, and ten in all.
+  const building = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => seeded(`A-${n}`, 'in-build', { rank: `a${n}` }));
+  const testing = [1, 2, 3, 4].map((n) => seeded(`T-${n}`, 'in-testing', { rank: `z${n}` }));
+  const { roadmap, app } = own(
+    { features: [], slices: [...building, ...testing], tasks: [], history: steady() },
+    { reporting: true },
+  );
+  const drawn = await roadmap();
+  expect(drawn.now.slices.map((one) => one.key)).toEqual([
+    ...building.map((one) => one.key),
+    ...testing.map((one) => one.key),
+  ]);
+  const at = (key: string) => drawn.now.slices.find((one) => one.key === key);
+  // The first in the list is due after the tenth: the list is not in date order.
+  expect(at('A-1')?.forecast?.likelyBy).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect((at('T-1')?.forecast?.likelyBy ?? '9') < (at('A-1')?.forecast?.likelyBy ?? '')).toBe(true);
+  // Items 7 to 9 have no dates while items 10 to 13 do, and each says why in its own line.
+  for (const key of ['A-7', 'A-8', 'A-9']) {
+    expect(at(key)?.forecast).toBeUndefined();
+    expect(at(key)?.undated).toBe('no forecast yet: only the ten slices furthest along are forecast');
+  }
+  for (const key of ['A-1', 'A-6', 'T-1', 'T-4']) expect(at(key)?.undated).toBeUndefined();
+  expect(drawn.now.datesNote).toBeNull();
+  expect(JSON.stringify(drawn)).not.toMatch(/first 10 slices in line|slices in line/);
+  const text = await (await app.request('/api/roadmap.md')).text();
+  expect(text).toContain(
+    'Being built now, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner.',
+  );
+  expect(text).toContain(
+    '7. **Slice A-7**: no forecast yet: only the ten slices furthest along are forecast',
+  );
+});
+
+test('with no rank there are no places in the order, and with some each band keeps its own count', async () => {
+  const none = await own({
+    features: [],
+    slices: [seeded('A-2', 'in-build'), seeded('A-10', 'in-build'), seeded('B-1', 'committed')],
+    tasks: [],
+  }).roadmap();
+  expect(none.order.by).toBe('key');
+  expect([...none.now.slices, ...none.next.slices].map((one) => one.ranked)).toEqual([false, false, false]);
+  const some = own({
+    features: [],
+    slices: [
+      seeded('A-1', 'in-build', { rank: 'b' }),
+      seeded('A-2', 'in-build'),
+      seeded('B-1', 'committed', { rank: 'a' }),
+      seeded('B-2', 'committed'),
+      seeded('B-3', 'ready'),
+    ],
+    tasks: [],
+  });
+  const drawn = await some.roadmap();
+  expect(drawn.order).toEqual({ by: 'rank', note: null });
+  expect(drawn.now.slices.map((one) => [one.key, one.ranked])).toEqual([
+    ['A-1', true],
+    ['A-2', false],
+  ]);
+  const text = await (await some.app.request('/api/roadmap.md')).text();
+  expect(text).toContain('1. **Slice A-1**');
+  expect(text).toContain('- **Slice A-2**');
+  expect(text).toContain(
+    '1 of these has no place in the order of importance and comes last, without a number.',
+  );
+  expect(text).toContain(
+    '2 of these have no place in the order of importance and come last, without a number.',
+  );
+});
+
+test('a title longer than the answer can carry is cut, so the answer is always one the page can read', async () => {
+  const long = `Start ${'very '.repeat(120)}long`;
+  expect(long.length).toBeGreaterThan(300);
+  const { roadmap } = own({
+    features: [{ key: 'F', title: long, url: null }],
+    slices: [
+      seeded('A-1', 'in-build', { title: long, featureKey: 'F', rank: 'a' }),
+      seeded('B-1', 'proposed', { title: long, featureKey: 'G', rank: 'b' }),
+    ],
+    tasks: [],
+  });
+  // `roadmap` reads the answer with the schema the page reads it with.
+  const drawn = await roadmap();
+  expect(drawn.now.slices[0]?.title).toHaveLength(300);
+  expect(drawn.now.slices[0]?.title.endsWith('…')).toBe(true);
+  expect(drawn.now.slices[0]?.feature?.title).toHaveLength(300);
+  expect(drawn.later.features[0]?.firstSlice?.title).toHaveLength(300);
+});
+
+test('a feature that cannot be read is called that, and one with slices already out says the rest are still to do', async () => {
+  const { roadmap, app } = own({
+    features: [{ key: 'PART', title: 'Part done', url: null }],
+    slices: [
+      seeded('A-1', 'in-build', { featureKey: 'GONE', rank: 'a' }),
+      seeded('P-1', 'released', { featureKey: 'PART', rank: 'b', updatedAt: '2026-01-05T00:00:00.000Z' }),
+      seeded('P-2', 'proposed', { featureKey: 'PART', rank: 'c' }),
+      seeded('Q-1', 'proposed', { featureKey: 'LOST', rank: 'd' }),
+    ],
+    tasks: [],
+  });
+  const drawn = await roadmap();
+  expect(drawn.now.slices[0]?.feature).toEqual({ key: 'GONE', title: 'a feature that could not be read' });
+  // P-1 was released long ago, outside any window read: the tracker's own count says it is out.
+  expect(drawn.later.features.map((one) => [one.title, one.slices, one.othersReleased])).toEqual([
+    ['Part done', 1, true],
+    ['a feature that could not be read', 1, false],
+  ]);
+  const text = await (await app.request('/api/roadmap.md')).text();
+  expect(text).toContain('**Part done** (1 slice still to do (others already released)).');
+  expect(text).not.toMatch(/GONE|LOST/);
+  expect(await (await app.request('/api/roadmap.md?keys=1')).text()).toContain(
+    'LOST **a feature that could not be read**',
+  );
 });
