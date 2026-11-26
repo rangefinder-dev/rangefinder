@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * The specification of a slice (the book's chapter 7): what it must do, said as examples someone
+ * The specification of a slice (the book's chapter 8): what it must do, said as examples someone
  * could run; what it will not do; what nobody has decided yet; what was decided and why; and the
  * sessions in which three perspectives challenged the draft. It is kept in the tracker, on the
  * slice's own ticket, and nowhere else.
