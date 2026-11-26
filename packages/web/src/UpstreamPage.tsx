@@ -22,7 +22,7 @@ import './upstream.css';
 
 /**
  * The book's upstream board: what has been committed to, for whoever owns priority. Exactly the
- * book's six columns, one card per slice: asked for, being sliced, committed, in delivery, released
+ * book's six columns, one card per slice: asked for, being shaped, committed, in delivery, released
  * and closed. How far through delivery a slice is matters less here than whether it has been
  * promised, whether it has started and whether it has gone out.
  */
@@ -38,7 +38,7 @@ interface ColumnSpec {
 
 const COLUMNS: readonly ColumnSpec[] = [
   { id: 'proposed', name: 'Proposed', words: 'proposed' },
-  { id: 'being-sliced', name: 'Being sliced', words: 'being sliced' },
+  { id: 'being-sliced', name: 'Being shaped', words: 'being shaped' },
   { id: 'committed', name: 'Committed', words: 'committed' },
   { id: 'in-delivery', name: 'In delivery', words: 'in delivery' },
   { id: 'released', name: 'Released', words: 'released' },
@@ -100,7 +100,7 @@ const MAX_FILTER = 200;
 
 const ViewSchema = z.object({
   /**
-   * Proposed and Being sliced. A view stored before these columns held `showBacklog`: it is not a
+   * Proposed and Being shaped. A view stored before these columns held `showBacklog`: it is not a
    * setting any more and is passed over, so that view is read without error and shows every column.
    */
   showProposed: z.boolean().catch(true),

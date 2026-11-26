@@ -464,14 +464,14 @@ describe('what the page does with what the server says', () => {
       'POST',
       '/api/issues/QUOTE-2/move',
       refused(409, 'confirm_labels', {
-        labels: { add: ['rf-committed'], remove: ['rf-proposed', 'rf-slicing'] },
+        labels: { add: ['rf-committed'], remove: ['rf-proposed', 'rf-shaping'] },
       }),
       now('QUOTE-2', 'backlog'),
     );
     await chooseMove('QUOTE-2', 'Backlog');
     expect(
       await screen.findByText(
-        'Moving QUOTE-2 to Backlog changes its labels in Jira: adds label rf-committed, removes label rf-proposed, removes label rf-slicing.',
+        'Moving QUOTE-2 to Backlog changes its labels in Jira: adds label rf-committed, removes label rf-proposed, removes label rf-shaping.',
       ),
     ).toBeVisible();
     expect(routes.sent).toHaveLength(1);

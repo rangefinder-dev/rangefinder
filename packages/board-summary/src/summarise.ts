@@ -529,7 +529,7 @@ function headline(
 const STAGE_LABELS: Record<Stage, string> = {
   backlog: 'backlog',
   proposed: 'proposed',
-  'being-sliced': 'being sliced',
+  'being-sliced': 'being shaped',
   committed: 'committed',
   ready: 'ready',
   'in-build': 'in build',

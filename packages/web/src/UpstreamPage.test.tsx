@@ -104,7 +104,7 @@ describe('the upstream board', () => {
     ]);
     expect(heads).toEqual([
       ['Proposed', '1 slice'],
-      ['Being sliced', '0 slices'],
+      ['Being shaped', '0 slices'],
       ['Committed', '1 slice'],
       ['In delivery', '7 slices'],
       ['Released, last 14 days', '2 slices'],
@@ -120,7 +120,7 @@ describe('the upstream board', () => {
     expect(hrefs(quote.getByRole('list', { name: 'Proposed: Get a quote and buy' }))).toEqual([
       '/slices/RENEW-4',
     ]);
-    expect(hrefs(quote.getByRole('list', { name: 'Being sliced: Get a quote and buy' }))).toEqual([
+    expect(hrefs(quote.getByRole('list', { name: 'Being shaped: Get a quote and buy' }))).toEqual([
       '/slices/RENEW-3',
     ]);
     expect(hrefs(quote.getByRole('list', { name: 'Closed: Get a quote and buy' }))).toEqual([
@@ -135,12 +135,12 @@ describe('the upstream board', () => {
     ]);
     expect(
       screen.getByText(
-        '4 features, 15 slices: 2 proposed, 1 being sliced, 2 committed, 7 in delivery, 2 released in the last 14 days, 1 closed in the last 14 days.',
+        '4 features, 15 slices: 2 proposed, 1 being shaped, 2 committed, 7 in delivery, 2 released in the last 14 days, 1 closed in the last 14 days.',
       ),
     ).toBeVisible();
     expect(
       within(row('Get a quote and buy')).getByText(
-        '5 slices: 1 proposed, 1 being sliced, 1 committed, 1 in delivery, 1 closed',
+        '5 slices: 1 proposed, 1 being shaped, 1 committed, 1 in delivery, 1 closed',
       ),
     ).toBeVisible();
   });
@@ -299,7 +299,7 @@ describe('the upstream board', () => {
   });
 
   describe('hiding columns', () => {
-    it('shows every column unless told otherwise; "Show proposed" hides Proposed and Being sliced, "Show released" Released and Closed, remembered', async () => {
+    it('shows every column unless told otherwise; "Show proposed" hides Proposed and Being shaped, "Show released" Released and Closed, remembered', async () => {
       const first = await renderUpstream();
       expect(screen.queryByRole('checkbox', { name: 'Show backlog' })).not.toBeInTheDocument();
       const backlog = screen.getByRole('checkbox', { name: 'Show proposed' });
@@ -309,7 +309,7 @@ describe('the upstream board', () => {
 
       await userEvent.click(backlog);
       expect(screen.queryByRole('heading', { level: 2, name: 'Proposed' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('heading', { level: 2, name: 'Being sliced' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { level: 2, name: 'Being shaped' })).not.toBeInTheDocument();
       expect(screen.getByRole('heading', { level: 2, name: 'Committed' })).toBeVisible();
       expect(screen.queryByRole('link', { name: /OPS-7/ })).not.toBeInTheDocument();
       // The row is still there, and still says what it holds.
@@ -903,7 +903,7 @@ describe('the upstream board on a phone', () => {
         .map((li) => li.textContent),
     ).toEqual([
       'Proposed: 1 slice',
-      'Being sliced: 0 slices',
+      'Being shaped: 0 slices',
       'Committed: 1 slice',
       'In delivery: 7 slices',
       'Released, last 14 days: 2 slices',
@@ -911,7 +911,7 @@ describe('the upstream board on a phone', () => {
     ]);
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show proposed' }));
     expect(within(counts).queryByText(/^Proposed/)).not.toBeInTheDocument();
-    expect(within(counts).queryByText(/^Being sliced/)).not.toBeInTheDocument();
+    expect(within(counts).queryByText(/^Being shaped/)).not.toBeInTheDocument();
     expect(within(counts).getByText(/^Committed/)).toBeVisible();
   });
 

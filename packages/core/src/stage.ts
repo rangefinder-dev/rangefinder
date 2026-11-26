@@ -4,8 +4,10 @@ import { z } from 'zod';
 export const STAGES = [
   // Not ready, and the tracker says no more than that.
   'backlog',
-  // The book's upstream board, before delivery: asked for; being sliced; sliced, sized and funded.
+  // The book's upstream board, before delivery: asked for; being shaped; sliced, sized and funded.
   'proposed',
+  // The book now calls this stage "being shaped". The identifier keeps its first spelling: it is
+  // in config files, in settings changed in the app and in every stored history.
   'being-sliced',
   'committed',
   'ready',
@@ -23,6 +25,20 @@ export const STAGES = [
 
 export const StageSchema = z.enum(STAGES);
 export type Stage = z.infer<typeof StageSchema>;
+
+/**
+ * A stage as it is written for a person: in a config file, and in what the command line prints.
+ * Only one differs from its identifier: "being-shaped", which was "being-sliced" before the book
+ * renamed the stage.
+ */
+export function stageWritten(stage: Stage): string {
+  return stage === 'being-sliced' ? 'being-shaped' : stage;
+}
+
+/** A stage as a config file may write it: "being-shaped", or any identifier ("being-sliced" still reads). */
+export const StageWrittenSchema = z
+  .enum([...STAGES, 'being-shaped'])
+  .transform((stage): Stage => (stage === 'being-shaped' ? 'being-sliced' : stage));
 
 export function stageIndex(stage: Stage): number {
   return STAGES.indexOf(stage);

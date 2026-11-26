@@ -12,7 +12,7 @@ import {
   openConfiguredStore,
   type RangefinderConfig,
 } from '@rangefinder-dev/compose';
-import type { SlicesResponse } from '@rangefinder-dev/core';
+import { type SlicesResponse, stageWritten } from '@rangefinder-dev/core';
 import { PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
 import {
   boardMessage,
@@ -539,10 +539,10 @@ export function formatSlices({ slices, problems }: SlicesResponse): { out: strin
   const err = problems.map((p) => `Warning: ${p.message}`);
   if (slices.length === 0) return { out: ['No slices in flight'], err };
   const keyWidth = Math.max(0, ...slices.map((s) => s.key.length));
-  const stageWidth = Math.max(0, ...slices.map((s) => s.stage.length));
+  const stageWidth = Math.max(0, ...slices.map((s) => stageWritten(s.stage).length));
   const out = slices.map((s) => {
     const progress = `${s.progress.teamDone}/${s.progress.total}`;
-    return `${s.key.padEnd(keyWidth)}  ${s.stage.padEnd(stageWidth)}  ${progress.padEnd(5)}  ${s.title}`;
+    return `${s.key.padEnd(keyWidth)}  ${stageWritten(s.stage).padEnd(stageWidth)}  ${progress.padEnd(5)}  ${s.title}`;
   });
   return { out, err };
 }

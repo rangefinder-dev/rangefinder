@@ -45,10 +45,39 @@ export const StageLabelsSchema = z
 export type StageLabels = z.infer<typeof StageLabelsSchema>;
 
 /**
+ * `tracker.stageLabels` as a config file may write it: the stage the book now calls "being
+ * shaped" is written `being-shaped`. `being-sliced`, the spelling from before the rename, still
+ * reads, and is what the setting is held as.
+ */
+export const StageLabelsFileSchema = z
+  .strictObject({
+    proposed: LabelSchema.optional(),
+    'being-shaped': LabelSchema.optional(),
+    'being-sliced': LabelSchema.optional(),
+    committed: LabelSchema.optional(),
+    closed: LabelSchema.optional(),
+  })
+  .transform(({ 'being-shaped': shaped, ...rest }, ctx): z.input<typeof StageLabelsSchema> => {
+    if (shaped === undefined) return rest;
+    if (rest['being-sliced'] !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['being-shaped'],
+        message: 'is the same stage as being-sliced, the spelling from before the rename: give one of them',
+      });
+      return z.NEVER;
+    }
+    // In the place the stage has in every list, so that nothing downstream sees a new order.
+    const { proposed, ...after } = rest;
+    return { ...(proposed === undefined ? {} : { proposed }), 'being-sliced': shaped, ...after };
+  })
+  .pipe(StageLabelsSchema);
+
+/**
  * The stage of a slice once its labels have had their say. A label only refines what the status
  * gives, and only in two cases:
  *
- * - a status that means not started (backlog, proposed, being sliced, committed) takes the
+ * - a status that means not started (backlog, proposed, being shaped, committed) takes the
  *   furthest-along of those stages named by the status or by a label;
  * - a status that means released, with the closed label, is closed.
  *

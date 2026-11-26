@@ -123,6 +123,8 @@ const when = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC
 
 /** A key of a setting as words: "in-build" is "In build". */
 function words(key: string): string {
+  // The stage's identifier keeps its first spelling; the book now calls it being shaped.
+  if (key === 'being-sliced') return 'Being shaped';
   const spaced = key.replace(/-/g, ' ');
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }

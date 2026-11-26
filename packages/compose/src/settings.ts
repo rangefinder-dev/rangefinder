@@ -1,3 +1,4 @@
+import { StageLabelsSchema } from '@rangefinder-dev/adapter-jira';
 import type {
   Actor,
   SecretPurpose,
@@ -100,7 +101,7 @@ const wholeLimits = z.strictObject(
 /** Why the labels cannot be changed in the app while moves are on, with what the file has, so the page still shows them. */
 function fileOnlyLabels(labels: Record<string, string | undefined>): string {
   const held = Object.entries(labels).flatMap(([stage, label]) =>
-    label === undefined ? [] : [`${stage} is ${label}`],
+    label === undefined ? [] : [`${stage === 'being-sliced' ? 'being-shaped' : stage} is ${label}`],
   );
   return `It is set in the config file while moves are on (tracker.moves): a move writes these labels to Jira as the person who makes it, so which labels they are is not something the app can change. The config file has: ${
     held.length === 0 ? 'no label for any stage' : held.join(', ')
@@ -173,7 +174,8 @@ export const SETTINGS: readonly SettingDefinition[] = [
     label: 'Labels that say a stage',
     description:
       'A Jira label for each upstream stage the workflow has no status for; empty means no label says it.',
-    schema: jira.stageLabels.unwrap(),
+    // As it is held, by the stage's identifier: the file's other spelling is the file's alone.
+    schema: StageLabelsSchema,
     read: (config) => {
       if (config.tracker.kind !== 'jira') return { whyNot: NOT_JIRA };
       // With moves on these labels are what a move writes to Jira, as whoever makes it. Which

@@ -21,7 +21,7 @@ test('slices prints a line per slice', async () => {
   expect(t.out).toHaveLength(15);
   // The upstream stages are named as they are, and nothing released or closed is listed.
   expect(t.out.some((l) => /^CLAIM-20\s+committed\s/.test(l))).toBe(true);
-  expect(t.out.some((l) => /^RENEW-3\s+being-sliced\s/.test(l))).toBe(true);
+  expect(t.out.some((l) => /^RENEW-3\s+being-shaped\s/.test(l))).toBe(true);
   expect(t.out.some((l) => /^RENEW-4\s+proposed\s/.test(l))).toBe(true);
   expect(t.out.some((l) => /\s(released|closed)\s/.test(l))).toBe(false);
   expect(t.out.some((l) => /^CLAIM-1\s+in-build\s+1\/4\s+Claim for one item/.test(l))).toBe(true);

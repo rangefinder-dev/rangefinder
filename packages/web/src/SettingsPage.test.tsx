@@ -324,10 +324,10 @@ describe('the settings page, for an admin', () => {
     const group = within(labels).getByRole('group', { name: 'Labels that say a stage' });
     expect(within(group).getByRole('textbox', { name: 'Committed' })).toHaveValue('rf-committed');
     await user.clear(within(group).getByRole('textbox', { name: 'Committed' }));
-    await user.type(within(group).getByRole('textbox', { name: 'Being sliced' }), 'rf-slicing');
+    await user.type(within(group).getByRole('textbox', { name: 'Being shaped' }), 'rf-shaping');
     await user.click(within(labels).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]?.body).toEqual({ value: { 'being-sliced': 'rf-slicing' } });
+    expect(sent[0]?.body).toEqual({ value: { 'being-sliced': 'rf-shaping' } });
   });
 
   it('says in plain words what is wrong with a number before sending anything', async () => {

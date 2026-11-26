@@ -72,13 +72,13 @@ describe('the Upstream board with moves off', () => {
 describe('the Upstream board with moves on', () => {
   it('a slice before delivery can be moved between the upstream columns, and never into delivery from here', async () => {
     const routes = await upstreamBoard();
-    expect(await moveTargetsOf('CLAIM-20')).toEqual(['Proposed', 'Being sliced']);
+    expect(await moveTargetsOf('CLAIM-20')).toEqual(['Proposed', 'Being shaped']);
     // A slice in delivery has no column to go to from this board.
     expect(screen.queryByRole('button', { name: 'Move CLAIM-1' })).not.toBeInTheDocument();
     // A released slice can be closed.
     expect(await moveTargetsOf('CLAIM-2')).toEqual(['Closed']);
     routes.on('POST', '/api/issues/CLAIM-20/move', now('CLAIM-20'));
-    await chooseMove('CLAIM-20', 'Being sliced');
+    await chooseMove('CLAIM-20', 'Being shaped');
     expect(routes.sent).toEqual([
       {
         method: 'POST',

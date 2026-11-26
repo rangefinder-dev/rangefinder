@@ -23,6 +23,7 @@ import {
   rungsFor,
   STAGES,
   type Stage,
+  stageWritten,
   type TrackerProblem,
   tallyDefects,
 } from '@rangefinder-dev/core';
@@ -551,7 +552,7 @@ function unmappedProblem(statuses: readonly UnmappedStatus[]): CheckProblem {
         ? [`${plural(more, 'more status is', 'more statuses are')} not listed here; --json lists them all.`]
         : []),
       // The stages are the book's, read from where they are defined, so this list cannot fall behind.
-      `The stages are: ${STAGES.join(', ')}.`,
+      `The stages are: ${STAGES.map(stageWritten).join(', ')}.`,
       'A status that is not a stage goes elsewhere: tracker.ignoreStatuses for one whose tickets should be left out altogether (a bin), tracker.blockedStatuses for one that means blocked. docs/jira.md, "Statuses that are not stages", describes both.',
     ].join('\n'),
   };
@@ -709,7 +710,7 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     // The upstream board's own stages: a project may well have none of them, and loses only detail.
     if (optional.length > 0) {
       lines.push(
-        `Optional stages with no status or label: ${optional.join(', ')}. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.`,
+        `Optional stages with no status or label: ${optional.map(stageWritten).join(', ')}. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.`,
       );
     }
   }

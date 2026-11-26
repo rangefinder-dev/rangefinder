@@ -22,7 +22,7 @@ const isTeamStage = (stage: Stage): boolean => (TEAM_STAGES as readonly Stage[])
 
 /**
  * Whether a slice at this stage could be on the Team board at all, backlog included. Every stage
- * before ready is backlog to this board: proposed, being sliced and committed are the upstream
+ * before ready is backlog to this board: proposed, being shaped and committed are the upstream
  * board's to tell apart.
  */
 export const isBoardStage = (stage: Stage): boolean => isNotStarted(stage) || isTeamStage(stage);

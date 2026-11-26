@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * The columns a team works in, in board order. Work before ready (backlog, proposed, being sliced,
+ * The columns a team works in, in board order. Work before ready (backlog, proposed, being shaped,
  * committed) has not started, and "ready for release" and beyond are done for the team, so none
  * of them is a column here.
  */

@@ -144,7 +144,7 @@ A card can be dragged to another column, and every card has a small **Move** but
 | Board    | Which cards         | From                                              | To                                                                           |
 | :------- | :------------------ | :------------------------------------------------ | :--------------------------------------------------------------------------- |
 | Team     | slice, task, defect | backlog and every stage up to ready for release   | Backlog, Ready, In build, In review, Handover, In testing, Ready for release |
-| Upstream | slice               | backlog, proposed, being sliced, committed, ready | Proposed, Being sliced, Committed                                            |
+| Upstream | slice               | backlog, proposed, being shaped, committed, ready | Proposed, Being shaped, Committed                                            |
 | Upstream | slice               | released, closed                                  | Released, Closed                                                             |
 | Release  | slice               | ready for release, in release testing, released   | Ready for release, In release testing, Released                              |
 | Release  | defect              | ready for release, in release testing             | Ready for release, In release testing                                        |

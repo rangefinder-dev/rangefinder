@@ -12,7 +12,7 @@ const statusMap = {
 };
 const stageLabels = {
   proposed: 'rf-proposed',
-  'being-sliced': 'rf-slicing',
+  'being-sliced': 'rf-shaping',
   committed: 'rf-committed',
   closed: 'rf-closed',
 };
@@ -74,7 +74,7 @@ const stages = (list: { slices: Array<{ key: string; stage: string }> }) =>
 const ISSUES = [
   story('CLAIM-1', 'Plain backlog', 'Backlog'),
   story('CLAIM-2', 'Asked for', 'Backlog', ['rf-proposed']),
-  story('CLAIM-3', 'Under way', 'Backlog', ['rf-slicing', 'rf-proposed']),
+  story('CLAIM-3', 'Under way', 'Backlog', ['rf-shaping', 'rf-proposed']),
   story('CLAIM-4', 'Promised', 'Backlog', ['other', 'RF-Committed']),
   story('CLAIM-5', 'Ready all the same', 'Ready for Dev', ['rf-proposed', 'rf-committed', 'rf-closed']),
   story('CLAIM-6', 'In build all the same', 'In Dev', ['rf-committed', 'rf-closed']),
@@ -150,7 +150,7 @@ describe('labels as a fallback', () => {
       [
         story('CLAIM-1', 'A', 'Proposed', ['rf-committed']),
         story('CLAIM-2', 'B', 'Committed', ['rf-proposed']),
-        story('CLAIM-3', 'C', 'Proposed', ['rf-slicing']),
+        story('CLAIM-3', 'C', 'Proposed', ['rf-shaping']),
       ],
       { statusMap: map, stageLabels },
     );
@@ -219,7 +219,7 @@ describe('labels with platform stories', () => {
   const platformStories = { platforms: { ios: { prefixes: ['[iOS]'] }, android: { prefixes: ['[And]'] } } };
   const GROUPS = [
     story('CLAIM-1', '[iOS] Pay by card', 'Backlog', ['rf-committed']),
-    story('CLAIM-2', '[And] Pay by card', 'Backlog', ['rf-slicing']),
+    story('CLAIM-2', '[And] Pay by card', 'Backlog', ['rf-shaping']),
     story('CLAIM-3', '[iOS] Refunds', 'Released', ['rf-closed']),
     story('CLAIM-4', '[And] Refunds', 'Released', ['rf-closed']),
     story('CLAIM-5', '[iOS] Receipts', 'Released', ['rf-closed']),
