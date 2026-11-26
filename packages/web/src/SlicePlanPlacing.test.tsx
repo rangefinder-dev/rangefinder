@@ -168,3 +168,117 @@ it.each([
   await userEvent.click(screen.getByRole('button', { name: 'Yes, approve and create 2 tasks' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(reason);
 });
+
+const withT1 = (already: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+  stored({
+    placement: {
+      ...placement,
+      tasks: placement.tasks.map((one) => (one.ref === 'T1' ? { ...one, ...already } : one)),
+      ...over,
+    },
+  });
+
+it('a task already created under a story that has left is said so, is not created again by default, and a second copy is asked for by name', async () => {
+  const gone = withT1({
+    under: null,
+    platform: null,
+    why: 'this slice has no ios story for the repo insurer/ios-app',
+    already: { key: 'CLAIM-73', under: 'CLAIM-29', gone: true },
+  });
+  const { posts } = start((_url, init) =>
+    init?.method === 'POST' ? jsonResponse(200, approved) : jsonResponse(200, gone),
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve this plan' }));
+  const [first] = within(screen.getByRole('list', { name: 'Where each task will be created' })).getAllByRole(
+    'listitem',
+  );
+  expect(first).toHaveTextContent(
+    'T1 Subscribe on iOS: already created as CLAIM-73 under CLAIM-29, which is no longer part of this slice. It is not created again.',
+  );
+  const copy = screen.getByRole('checkbox', { name: 'Create a second copy of T1' });
+  expect(copy).not.toBeChecked();
+  // Until a second copy is asked for there is nowhere to pick for it.
+  expect(screen.queryByRole('combobox', { name: 'Where to create T1' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Yes, approve and create 1 task' })).toBeVisible();
+  await userEvent.click(copy);
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Where to create T1' }), 'CLAIM-32');
+  await userEvent.click(screen.getByRole('button', { name: 'Yes, approve and create 2 tasks' }));
+  expect(await screen.findByText('Approved by Demo User.')).toBeVisible();
+  expect(posts()[0]?.body).toEqual({
+    hash: HASH,
+    story: 'CLAIM-30',
+    placing: { T1: 'CLAIM-32', T2: 'CLAIM-31', T3: null },
+    byHand: ['T1'],
+    again: ['T1'],
+  });
+});
+
+it('left alone, a task already created elsewhere is sent as not to be created', async () => {
+  const gone = withT1({ already: { key: 'CLAIM-73', under: 'CLAIM-29', gone: true } });
+  const { posts } = start((_url, init) =>
+    init?.method === 'POST' ? jsonResponse(200, approved) : jsonResponse(200, gone),
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve this plan' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Yes, approve and create 1 task' }));
+  expect(await screen.findByText('Approved by Demo User.')).toBeVisible();
+  expect(posts()[0]?.body).toEqual({
+    hash: HASH,
+    story: 'CLAIM-30',
+    placing: { T1: null, T2: 'CLAIM-31', T3: null },
+  });
+});
+
+it('when earlier tasks could not be checked, it says so and each task is created only when ticked', async () => {
+  const unchecked = withT1({}, { unchecked: true });
+  const { posts } = start((_url, init) =>
+    init?.method === 'POST' ? jsonResponse(200, approved) : jsonResponse(200, unchecked),
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve this plan' }));
+  expect(screen.getByText(/Earlier tasks could not be checked/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Yes, approve and create no task' })).toBeVisible();
+  await userEvent.click(
+    screen.getByRole('checkbox', { name: 'Create T2 although earlier tasks could not be checked' }),
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Yes, approve and create 1 task' }));
+  expect(await screen.findByText('Approved by Demo User.')).toBeVisible();
+  expect(posts()[0]?.body).toEqual({
+    hash: HASH,
+    story: 'CLAIM-30',
+    placing: { T1: null, T2: 'CLAIM-31', T3: null },
+    again: ['T2'],
+  });
+});
+
+it('an approved plan whose tasks were not all created offers to create them, with the same confirmation and without approving again', async () => {
+  const pending = stored({
+    approval: { hash: HASH, by: 'Demo User', current: true },
+    placement: {
+      ...placement,
+      approved: true,
+      tasks: placement.tasks.map((one) =>
+        one.ref === 'T1' ? { ...one, already: { key: 'CLAIM-73', under: 'CLAIM-30', gone: false } } : one,
+      ),
+    },
+  });
+  const { posts } = start((_url, init) =>
+    init?.method === 'POST' ? jsonResponse(200, approved) : jsonResponse(200, pending),
+  );
+  expect(await screen.findByText('Approved by Demo User.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Approve this plan' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Create tasks' }));
+  const items = within(screen.getByRole('list', { name: 'Where each task will be created' })).getAllByRole(
+    'listitem',
+  );
+  expect(items[0]).toHaveTextContent(
+    'T1 Subscribe on iOS: already created as CLAIM-73 under CLAIM-30. It is left as it is.',
+  );
+  expect(screen.getByText(/This plan is already approved: nothing is approved again/)).toBeVisible();
+  expect(posts()).toEqual([]);
+  await userEvent.click(screen.getByRole('button', { name: 'Yes, create 1 task' }));
+  expect(posts()).toEqual([
+    {
+      url: '/api/slices/CLAIM-30/plan/tasks',
+      body: { hash: HASH, story: 'CLAIM-30', placing: { T1: 'CLAIM-30', T2: 'CLAIM-31', T3: null } },
+    },
+  ]);
+});

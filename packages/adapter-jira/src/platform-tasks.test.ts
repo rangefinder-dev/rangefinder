@@ -85,12 +85,19 @@ function make(overrides: Record<string, unknown> = {}, options: { searchLag?: bo
       });
   return { fake, tracker, writer, created };
 }
-const task = (ref: string, under: string, repo: string | null = null) => ({
+const PLATFORM: Record<string, string> = { 'CLAIM-12': 'android', 'CLAIM-13': 'ios' };
+const task = (
+  ref: string,
+  under: string,
+  repo: string | null = null,
+  platform = PLATFORM[under] ?? 'ios',
+) => ({
   ref,
   title: `Task ${ref}`,
   description: '',
   repo,
   under,
+  platform,
 });
 
 describe('the setting', () => {
@@ -193,7 +200,9 @@ describe('creating tasks under the stories of a slice', () => {
       ACTOR,
     );
     expect(created()).toEqual(['rf-task-T1 under CLAIM-13', 'rf-task-T2 under CLAIM-12']);
-    expect(again?.existing).toEqual([{ ref: 'T1', key: first?.created[0]?.key, under: 'CLAIM-13' }]);
+    expect(again?.existing).toEqual([
+      { ref: 'T1', key: first?.created[0]?.key, under: 'CLAIM-13', platform: 'ios' },
+    ]);
     expect(again?.created.map((one) => one.ref)).toEqual(['T2']);
   });
 
@@ -233,6 +242,31 @@ describe('creating tasks under the stories of a slice', () => {
     expect(again?.existing.map((one) => one.ref)).toEqual(['T1']);
     expect(again?.created.map((one) => one.ref)).toEqual(['T2', 'T3']);
     expect(created().filter((one) => one.startsWith('rf-task-T1'))).toHaveLength(1);
+  });
+
+  test('a story whose platform is no longer the one the task was placed for is refused, by a reading made at the write, and nothing is created', async () => {
+    const { fake, tracker, writer, created } = make();
+    // The page is read: the reading of the stories is now held for some seconds.
+    expect((await tracker.storyPlatforms('CLAIM-12'))?.stories).toEqual([
+      { key: 'CLAIM-12', platform: 'android' },
+      { key: 'CLAIM-13', platform: 'ios' },
+    ]);
+    // Within those seconds the two stories swap platforms in Jira.
+    (fake.issue('CLAIM-12') as JiraIssue).fields.summary = '[iOS] Status polling';
+    (fake.issue('CLAIM-13') as JiraIssue).fields.summary = '[And] Status polling';
+    await expect(
+      writer.createTasksUnder('CLAIM-12', [task('T1', 'CLAIM-13', 'insurer/ios-app', 'ios')], ACTOR),
+    ).rejects.toMatchObject({ code: 'story_platform_changed', story: 'CLAIM-13' });
+    expect(created()).toEqual([]);
+    // Placed for what the stories are now, it is created, and the answer says the platform as read at the write.
+    const result = await writer.createTasksUnder(
+      'CLAIM-12',
+      [task('T1', 'CLAIM-12', 'insurer/ios-app', 'ios')],
+      ACTOR,
+    );
+    expect(result?.created).toEqual([
+      { ref: 'T1', key: expect.any(String), under: 'CLAIM-12', platform: 'ios' },
+    ]);
   });
 
   test('the plain way still refuses such a slice: nothing is created without a story named for each task', async () => {

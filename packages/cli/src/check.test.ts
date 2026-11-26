@@ -547,10 +547,10 @@ test('with stories shown as one slice, the tracker section lists each platform\u
     'Warning: the platform android has no repos (tracker.platformStories.platforms.android.repos), so no task of an approved plan is placed under its story unless a person picks it.',
   );
   expect(text).toContain(
-    'Warning: the repo insurer/ios-app is claimed by two platforms, ios and desktop (tracker.platformStories): a task for it is placed under no story until a person picks one. Leave it with one platform.',
+    'Warning: the repo insurer/ios-app is claimed by two platforms, ios and desktop (tracker.platformStories): a task for it is placed without asking only when the slice has a story for just one of the two; with a story for each, the person approving chooses. Leave it with one platform.',
   );
   expect(text).toContain(
-    'Warning: the repo insurer/web-app is claimed by two platforms, web and desktop (tracker.platformStories): a task for it is placed under no story until a person picks one. Leave it with one platform.',
+    'Warning: the repo insurer/web-app is claimed by two platforms, web and desktop (tracker.platformStories): a task for it is placed without asking only when the slice has a story for just one of the two; with a story for each, the person approving chooses. Leave it with one platform.',
   );
   expect(text).toContain(
     'Warning: the configured repo insurer-services/claims-service is no platform\u2019s (tracker.platformStories): a task for it is placed under no story until a person picks one, or is left uncreated.',

@@ -126,7 +126,11 @@ test('approving with the placing shown creates each task under the story of its 
 test('a task placed by hand goes under the story the person picked, and the gate log says who placed it', async () => {
   const { deps, keep, post, subtasks } = setup();
   const kept = await keep();
-  const res = await post(`${BASE}/approve`, { hash: kept.plan?.hash, placing: { ...AUTO, T3: 'CLAIM-32' } });
+  const res = await post(`${BASE}/approve`, {
+    hash: kept.plan?.hash,
+    placing: { ...AUTO, T3: 'CLAIM-32' },
+    byHand: ['T3'],
+  });
   expect(res.status).toBe(200);
   expect(await subtasks()).toEqual([
     ['Task T1', 'CLAIM-30', 'ios'],
@@ -162,9 +166,17 @@ test.each([
 test('approving twice, and approving again with another story picked, never creates a task twice', async () => {
   const { keep, post, page, subtasks } = setup();
   const kept = await keep();
-  await post(`${BASE}/approve`, { hash: kept.plan?.hash, placing: { ...AUTO, T3: 'CLAIM-32' } });
+  await post(`${BASE}/approve`, {
+    hash: kept.plan?.hash,
+    placing: { ...AUTO, T3: 'CLAIM-32' },
+    byHand: ['T3'],
+  });
   const again = await page(
-    await post(`${BASE}/approve`, { hash: kept.plan?.hash, placing: { ...AUTO, T3: 'CLAIM-30' } }),
+    await post(`${BASE}/approve`, {
+      hash: kept.plan?.hash,
+      placing: { ...AUTO, T3: 'CLAIM-30' },
+      byHand: ['T3'],
+    }),
   );
   expect(await subtasks()).toHaveLength(3);
   expect(again.notices[0]).toMatch(
@@ -177,7 +189,7 @@ test('when the tracker fails part of the way it says which tasks were created an
   const kept = await keep();
   (deps.trackerWriter as InMemoryTrackerWriter).failAfter(1);
   const placing = { ...AUTO, T3: 'CLAIM-32' };
-  const res = await post(`${BASE}/approve`, { hash: kept.plan?.hash, placing });
+  const res = await post(`${BASE}/approve`, { hash: kept.plan?.hash, placing, byHand: ['T3'] });
   expect(res.status).toBe(502);
   const said = await refusal(res);
   expect(said.error).toBe('tasks_not_all_created');
@@ -193,7 +205,9 @@ test('when the tracker fails part of the way it says which tasks were created an
     ),
   ).toBe(true);
 
-  const retried = await page(await post(`${BASE}/approve`, { hash: kept.plan?.hash, placing }));
+  const retried = await page(
+    await post(`${BASE}/approve`, { hash: kept.plan?.hash, placing, byHand: ['T3'] }),
+  );
   expect(retried.plan?.approval?.current).toBe(true);
   expect(await subtasks()).toEqual([
     ['Task T1', 'CLAIM-30', 'ios'],
@@ -251,7 +265,7 @@ test('when a story leaves the slice its tasks go with it: the page names the pla
   };
   const read = await page(await app.request(BASE));
   expect(read.notices).toContain(
-    `A task named in the approved plan is no longer in view here: T2 (${under31?.key}) is under CLAIM-31, which is no longer one of this slice’s stories. It is still there in the tracker, under that story. Rangefinder never moves a task from one story to another.`,
+    `A task already created for this plan is no longer in view here: T2 (${under31?.key}) is under CLAIM-31, which is no longer one of this slice\u2019s stories. It is still there in the tracker, under that story, and is not created again unless you ask for a second copy. Rangefinder never moves a task from one story to another.`,
   );
   // Nothing was moved: the task is where it was made.
   expect(

@@ -118,6 +118,12 @@ export const PlacedTaskSchema = NewTaskSchema.extend({
     .string()
     .regex(/^[A-Za-z][A-Za-z0-9_]*-\d+$/)
     .max(100),
+  /**
+   * The platform that story was read as when the task was placed under it. The writer reads the
+   * stories itself immediately before creating, and creates nothing when the story is then of
+   * another platform: a task never lands under a story that changed platform in between.
+   */
+  platform: z.string().min(1).max(30),
 });
 export type PlacedTask = z.infer<typeof PlacedTaskSchema>;
 
@@ -131,6 +137,8 @@ export const PlacedTasksSchema = z
 export const PlacedRefKeySchema = TaskRefKeySchema.extend({
   /** The story the task is under. */
   under: z.string().min(1),
+  /** That story's platform, as the writer read it at the write. */
+  platform: z.string().min(1).max(30).optional(),
 });
 export type PlacedRefKey = z.infer<typeof PlacedRefKeySchema>;
 
@@ -175,8 +183,9 @@ export interface TrackerWriter {
   createTasks(sliceKey: string, tasks: readonly NewTask[], actor: User): Promise<CreateTasksResult | null>;
   /**
    * For a slice shown from several stories, which `createTasks` refuses: creates each task under
-   * the story named for it. Every story named must be one of the slice's stories as they are at
-   * the write, or nothing is created. A task already there for its ref under ANY of the slice's
+   * the story named for it. Every story named must be one of the slice's stories, and of the
+   * platform the task was placed for, by a reading the writer makes itself immediately before
+   * creating; otherwise nothing is created. A task already there for its ref under ANY of the slice's
    * stories is reported under `existing` and neither touched nor moved, so asking twice creates
    * nothing twice. When the tracker fails after the first task was created it does not reject: it
    * answers with what was created and the refs that were not (`failed`). Absent from a tracker

@@ -206,11 +206,20 @@ export class InMemoryTrackerWriter implements TrackerWriter {
     // by the key it is shown under, and only under stories that are its own.
     const stories = storiesOf(this.#store.seed, sliceKey);
     if (!stories || stories[0] !== sliceKey) throw new SliceStoriesRefusedError('grouping_changed');
+    const platforms = storyPlatformsOf(this.#store.seed, sliceKey)?.stories ?? [];
+    const platformOf = (story: string) => platforms.find((one) => one.key === story)?.platform;
+    const of = (story: string) => {
+      const platform = platformOf(story);
+      return platform === undefined ? {} : { platform };
+    };
     for (const task of wanted) {
       if (!stories.includes(task.under))
         throw new SliceStoriesRefusedError('not_a_story', { story: task.under });
+      // The story must be of the platform the task was placed for, as the stories are now.
+      if (platformOf(task.under) !== task.platform) {
+        throw new SliceStoriesRefusedError('story_platform_changed', { story: task.under });
+      }
     }
-    const platforms = storyPlatformsOf(this.#store.seed, sliceKey)?.stories ?? [];
     const failAfter = this.#failAfter;
     this.#failAfter = null;
     const created: PlacedRefKey[] = [];
@@ -219,16 +228,22 @@ export class InMemoryTrackerWriter implements TrackerWriter {
       // Remembered by the slice, whichever story it went under: the same task is never made again.
       const remembered = `${sliceKey}\n${task.ref}`;
       const known = this.#store.refs.get(remembered);
-      if (known !== undefined) {
-        const held = this.#store.seed.tasks.find((one) => one.key === known);
-        existing.push({ ref: task.ref, key: known, under: held?.under ?? sliceKey });
+      const held = this.#store.seed.tasks.find((one) => one.key === known);
+      // Only a task still among the slice's: one under a story that has left is not found, as a
+      // real tracker, which looks under the slice's stories, would not find it.
+      if (known !== undefined && held?.sliceKey === sliceKey) {
+        const under = held?.under ?? sliceKey;
+        existing.push({ ref: task.ref, key: known, under, ...of(under) });
         continue;
       }
       if (failAfter !== null && created.length >= failAfter) {
         if (created.length === 0) throw new PortUnavailableError('tracker');
         const failed = wanted
           .slice(at)
-          .filter((later) => !this.#store.refs.has(`${sliceKey}\n${later.ref}`))
+          .filter((later) => {
+            const made = this.#store.refs.get(`${sliceKey}\n${later.ref}`);
+            return this.#store.seed.tasks.find((one) => one.key === made)?.sliceKey !== sliceKey;
+          })
           .map((later) => later.ref);
         return { created, existing, failed };
       }
@@ -246,7 +261,7 @@ export class InMemoryTrackerWriter implements TrackerWriter {
         under: task.under,
       });
       this.#store.refs.set(remembered, key);
-      created.push({ ref: task.ref, key, under: task.under });
+      created.push({ ref: task.ref, key, under: task.under, ...of(task.under) });
     }
     return { created, existing, failed: [] };
   }

@@ -17,12 +17,19 @@ function make(options: { groupedNotes?: boolean } = {}) {
   const tracker = new InMemoryTracker(sampleData(undefined, { groupedSlice: true, ...options }));
   return { tracker, writer: new InMemoryTrackerWriter(tracker) };
 }
-const task = (ref: string, under: string, repo: string | null = null) => ({
+const PLATFORM: Record<string, string> = { 'CLAIM-30': 'ios', 'CLAIM-31': 'android', 'CLAIM-32': 'web' };
+const task = (
+  ref: string,
+  under: string,
+  repo: string | null = null,
+  platform = PLATFORM[under] ?? 'ios',
+) => ({
   ref,
   title: `Task ${ref}`,
   description: '',
   repo,
   under,
+  platform,
 });
 
 test('the sample slice’s stories are answered with their platforms, read from their titles, and each platform’s repos', async () => {
@@ -104,7 +111,7 @@ test('tasks are created under the stories named, are then the slice’s tasks wi
   const again = await writer.createTasksUnder('CLAIM-30', [task('T1', 'CLAIM-31')], actor);
   expect(again).toEqual({
     created: [],
-    existing: [{ ref: 'T1', key: first?.created[0]?.key, under: 'CLAIM-30' }],
+    existing: [{ ref: 'T1', key: first?.created[0]?.key, under: 'CLAIM-30', platform: 'ios' }],
     failed: [],
   });
 });
@@ -131,4 +138,38 @@ test('a failure part of the way says which tasks were created and which were not
   );
   expect(result?.created.map((one) => one.ref)).toEqual(['T1']);
   expect(result?.failed).toEqual(['T2', 'T3']);
+});
+
+test('a story that is not of the platform a task was placed for is refused and nothing is created', async () => {
+  const { tracker, writer } = make();
+  const before = (await tracker.listTasks('CLAIM-30')).tasks.length;
+  await expect(
+    writer.createTasksUnder('CLAIM-30', [task('T1', 'CLAIM-31', 'insurer/ios-app', 'ios')], actor),
+  ).rejects.toMatchObject({ code: 'story_platform_changed', story: 'CLAIM-31' });
+  expect((await tracker.listTasks('CLAIM-30')).tasks).toHaveLength(before);
+  const made = await writer.createTasksUnder('CLAIM-30', [task('T1', 'CLAIM-31', null, 'android')], actor);
+  expect(made?.created[0]).toMatchObject({ under: 'CLAIM-31', platform: 'android' });
+});
+
+test('for tests: a story can leave the slice, taking its tasks with it, and the writer then no longer finds them, as a real tracker would not', async () => {
+  const { tracker, writer } = make();
+  const first = await writer.createTasksUnder('CLAIM-30', [task('T1', 'CLAIM-31')], actor);
+  tracker.storyLeaves('CLAIM-31');
+  expect((await tracker.getSlice('CLAIM-30'))?.grouped?.from).toEqual(['CLAIM-30', 'CLAIM-32']);
+  expect((await tracker.storyPlatforms('CLAIM-30'))?.stories.map((story) => story.key)).toEqual([
+    'CLAIM-30',
+    'CLAIM-32',
+  ]);
+  const keys = (await tracker.listTasks('CLAIM-30')).tasks.map((t) => t.key);
+  expect(keys).not.toContain('CLAIM-31');
+  expect(keys).not.toContain('CLAIM-34');
+  expect(keys).not.toContain(first?.created[0]?.key);
+  // The task made under the story that left is still there, under that story.
+  expect((await tracker.listTasks('CLAIM-31')).tasks.map((t) => t.key)).toContain(first?.created[0]?.key);
+  await expect(writer.createTasksUnder('CLAIM-30', [task('T1', 'CLAIM-31')], actor)).rejects.toMatchObject({
+    code: 'not_a_story',
+  });
+  // Nothing under the slice's stories carries T1 any more: asked for again, it is made again.
+  const again = await writer.createTasksUnder('CLAIM-30', [task('T1', 'CLAIM-32')], actor);
+  expect(again?.created.map((one) => one.under)).toEqual(['CLAIM-32']);
 });

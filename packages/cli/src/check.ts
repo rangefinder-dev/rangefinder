@@ -880,7 +880,7 @@ function tasksByRepo(repos: Record<string, string[]>, configured: readonly strin
     ),
     ...found.twice.map(
       ({ pattern, platforms: [one, other] }) =>
-        `Warning: the repo ${pattern} is claimed by two platforms, ${one} and ${other} (tracker.platformStories): a task for it is placed under no story until a person picks one. Leave it with one platform.`,
+        `Warning: the repo ${pattern} is claimed by two platforms, ${one} and ${other} (tracker.platformStories): a task for it is placed without asking only when the slice has a story for just one of the two; with a story for each, the person approving chooses. Leave it with one platform.`,
     ),
     ...found.unmatched.map(
       (repo) =>

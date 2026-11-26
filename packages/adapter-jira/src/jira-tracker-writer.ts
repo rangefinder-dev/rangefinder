@@ -294,7 +294,13 @@ export class JiraTrackerWriter implements TrackerWriter {
    *   (each task names the story it goes under) the stories are read afresh in the same way
    *   and the slice is answered for.
    */
-  async #storiesFor(key: string, title: string, tasks: boolean | 'placed'): Promise<string[]> {
+  async #storiesFor(
+    key: string,
+    title: string,
+    tasks: boolean | 'placed',
+    /** Filled with each story's platform as this reading has it. */
+    platforms?: Map<string, string>,
+  ): Promise<string[]> {
     const now = platformTitle(title, this.#platforms ?? [])?.groupKey;
     let grouping: StoryGrouping | undefined;
     try {
@@ -314,6 +320,7 @@ export class JiraTrackerWriter implements TrackerWriter {
         if (tasks === true) throw new SliceStoriesRefusedError('grouped_tasks');
         if (grouping.slice !== key) throw new SliceStoriesRefusedError('grouping_changed', grouping.slice);
         if (grouping.title !== now) throw new SliceStoriesRefusedError('grouping_changed');
+        for (const member of grouping.members) platforms?.set(member.key, member.platform);
         return [key, ...grouping.members.map((member) => member.key).filter((member) => member !== key)];
       }
       case 'member':
@@ -392,16 +399,22 @@ export class JiraTrackerWriter implements TrackerWriter {
     return this.#oneAtATime(key, async () => {
       const title = await this.#sliceTitle(key);
       if (title === null) return null;
-      // The stories as they are now, read afresh: a story named for a task must be one of them.
-      const stories = await this.#storiesFor(key, title, 'placed');
+      // The stories as they are now, read afresh: a story named for a task must be one of them,
+      // and of the platform the task was placed for. This reading is the writer's own, made now:
+      // nothing a caller read a moment ago decides where a task lands.
+      const platforms = new Map<string, string>();
+      const stories = await this.#storiesFor(key, title, 'placed', platforms);
       if (stories.length < 2) throw new SliceStoriesRefusedError('grouping_changed');
       const among = new Map(stories.map((story) => [story.toUpperCase(), story]));
       const placed = wanted.map((task) => {
         const under = among.get(task.under.toUpperCase());
         if (under === undefined) throw new SliceStoriesRefusedError('not_a_story', { story: task.under });
+        if (platforms.get(under) !== task.platform) {
+          throw new SliceStoriesRefusedError('story_platform_changed', { story: under });
+        }
         return { ...task, under };
       });
-      return this.#holding(stories, () => this.#createTasksUnder(stories, placed, person));
+      return this.#holding(stories, () => this.#createTasksUnder(stories, placed, person, platforms));
     });
   }
 
@@ -414,7 +427,13 @@ export class JiraTrackerWriter implements TrackerWriter {
     stories: readonly string[],
     wanted: readonly PlacedTask[],
     actor: User,
+    /** Each story's platform, as read for this write. */
+    platforms: ReadonlyMap<string, string>,
   ): Promise<PlacedTasksResult | null> {
+    const of = (story: string) => {
+      const platform = platforms.get(story);
+      return platform === undefined ? {} : { platform };
+    };
     const created: PlacedRefKey[] = [];
     const existing: PlacedRefKey[] = [];
     if (wanted.length === 0) return { created, existing, failed: [] };
@@ -432,7 +451,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     for (const [at, task] of wanted.entries()) {
       const known = already.get(task.ref);
       if (known !== undefined) {
-        existing.push({ ref: task.ref, ...known });
+        existing.push({ ref: task.ref, ...known, ...of(known.under) });
         continue;
       }
       try {
@@ -440,6 +459,7 @@ export class JiraTrackerWriter implements TrackerWriter {
           ref: task.ref,
           key: await this.#createTask(task.under, task, actor),
           under: task.under,
+          ...of(task.under),
         });
       } catch (error) {
         if (!(error instanceof PortUnavailableError) || created.length === 0) throw error;

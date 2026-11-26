@@ -96,6 +96,8 @@ export type SliceStoriesRefusal =
   | 'grouped_tasks'
   /** A task was to go under a story that is not one of the slice's stories now. */
   | 'not_a_story'
+  /** A task was to go under a story that is no longer of the platform the task was placed for. */
+  | 'story_platform_changed'
   /** Which stories make up the slice could not be read afresh. */
   | 'grouping_unread'
   /** More stories are in scope than are read: which stories make up a slice cannot be known. Not temporary. */
@@ -148,6 +150,8 @@ const PHRASES: Record<
   (named: { slice: string | null; story: string | null; key: string | null; stories: string[] }) => string
 > = {
   grouped_tasks: () => GROUPED_TASKS_REFUSED,
+  story_platform_changed: ({ story }) =>
+    `${story ?? 'A story named for a task'} is no longer the story of the platform this task was placed for, so no task was created: the stories of the slice have changed since the page was read. Open the slice again and repeat it there.`,
   not_a_story: ({ story }) =>
     `${story ?? 'A story named for a task'} is not one of this slice\u2019s stories now, so no task was created: the slice\u2019s stories have changed since the page was read. Open the slice again and repeat it there.`,
   grouping_unread: () =>

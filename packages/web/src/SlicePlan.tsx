@@ -92,6 +92,11 @@ function explain(error: unknown): string {
       ? error.reason
       : 'Not every task could be created, and the approval was not recorded. Approve again: a task already created is never created twice.';
   }
+  if (error.code === 'plan_not_approved') {
+    return error instanceof PlanError && error.reason
+      ? error.reason
+      : 'This plan is not approved, so its tasks cannot be created yet.';
+  }
   if (error.code === 'grouping_changed') {
     return error instanceof PlanError && error.reason
       ? error.reason
@@ -546,37 +551,75 @@ function DraftUnavailable({ reason, contextPath }: { reason: string; contextPath
   );
 }
 
-/** For each task of the plan, by its id: the story it is to be created under, or null to leave it uncreated. */
-type Placing = Record<string, string | null>;
+/**
+ * What the person confirms for a slice shown from several stories: for each task of the plan, by
+ * its id, the story it is to be created under, or null to leave it uncreated; which of those
+ * stories they picked by hand; and which held-back tasks they asked for by name.
+ */
+interface PlacingSaid {
+  placing: Record<string, string | null>;
+  byHand?: string[];
+  again?: string[];
+}
 
 function Approval({
   stored,
   canWrite,
   onApprove,
+  onCreate,
 }: {
   stored: Stored;
   canWrite: boolean;
-  onApprove: (placing?: Placing) => Promise<void>;
+  onApprove: (said?: PlacingSaid) => Promise<void>;
+  /** Creates the tasks of a plan that is already approved. Nothing is approved by it. */
+  onCreate: (said: PlacingSaid) => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   /** The person's own picks for the tasks that have no story: a story's key, or absent to leave it. */
   const [picked, setPicked] = useState<Record<string, string>>({});
+  /** The held-back tasks the person asked for by name. */
+  const [asked, setAsked] = useState<readonly string[]>([]);
   const listId = useId();
   const { approval, plan, placement } = stored;
+  const isApproved = approval?.current === true;
 
-  if (approval?.current) return <p className="notice">Approved by {approval.by ?? 'someone'}.</p>;
-  // For a slice shown from several stories: where each task goes, as the page was told and as picked here.
-  const placing: Placing | undefined = placement
-    ? Object.fromEntries(placement.tasks.map((task) => [task.ref, task.under ?? picked[task.ref] ?? null]))
+  if (isApproved && !placement?.approved) {
+    return <p className="notice">Approved by {approval.by ?? 'someone'}.</p>;
+  }
+  // For a slice shown from several stories: where each task goes, as the page was told and as
+  // chosen here. A task held back (already created under a story that has left; or any task
+  // while earlier tasks could not be checked) is not created unless it is asked for by name.
+  const rows = (placement?.tasks ?? []).map((task) => {
+    const gone = task.already?.gone === true;
+    const held = gone || placement?.unchecked === true;
+    const wanted = !held || asked.includes(task.ref);
+    // One already there under a story of the slice is never picked for again.
+    const there = task.already !== undefined && !gone;
+    const choose = wanted && task.under === null && !there;
+    const story = !wanted ? null : (task.under ?? (choose ? (picked[task.ref] ?? null) : null));
+    return { task, gone, held, wanted, there, choose, story, byHand: choose && story !== null };
+  });
+  const said: PlacingSaid | undefined = placement
+    ? {
+        placing: Object.fromEntries(rows.map((row) => [row.task.ref, row.story])),
+        ...(rows.some((row) => row.byHand)
+          ? { byHand: rows.filter((row) => row.byHand).map((row) => row.task.ref) }
+          : {}),
+        ...(rows.some((row) => row.held && row.wanted)
+          ? { again: rows.filter((row) => row.held && row.wanted).map((row) => row.task.ref) }
+          : {}),
+      }
     : undefined;
-  const creating = placing ? Object.values(placing).filter((story) => story !== null).length : 0;
-  const approve = async () => {
+  const creating = rows.filter((row) => row.story !== null && !row.there).length;
+  const count = `${creating} ${creating === 1 ? 'task' : 'tasks'}`;
+  const act = async () => {
     setBusy(true);
     setFailure(null);
     try {
-      await onApprove(placing);
+      if (isApproved && said) await onCreate(said);
+      else await onApprove(said);
     } catch (error) {
       setFailure(explain(error));
     } finally {
@@ -591,7 +634,8 @@ function Approval({
   );
   return (
     <div>
-      {approval && (
+      {isApproved && <p className="notice">Approved by {approval?.by ?? 'someone'}.</p>}
+      {approval && !isApproved && (
         <p className="notice notice-warning">
           {approval.by ?? 'Someone'} approved an earlier version. This plan has changed since, so that
           approval does not cover it.
@@ -603,16 +647,43 @@ function Approval({
           <div>
             <p id={listId}>Where each task will be created</p>
             <ul aria-labelledby={listId}>
-              {placement.tasks.map((task) => {
+              {rows.map(({ task, gone, held, wanted, there, choose }) => {
                 const title = plan.tasks.find((one) => one.id === task.ref)?.title ?? '';
+                const where = `under ${task.under}${task.platform ? ` (${task.platform})` : ''}`;
                 return (
                   <li key={task.ref}>
                     <span className="key">{task.ref}</span> {title}:{' '}
-                    {task.under !== null ? (
-                      `under ${task.under}${task.platform ? ` (${task.platform})` : ''}`
-                    ) : (
+                    {gone &&
+                      `already created as ${task.already?.key} under ${task.already?.under}, which is no longer part of this slice. It is not created again. `}
+                    {there &&
+                      `already created as ${task.already?.key} under ${task.already?.under}. It is left as it is.`}
+                    {!gone && !there && task.under !== null && `${where}. `}
+                    {!gone && !there && task.under === null && (
+                      <>not placed, because {task.why ?? 'it has no story'}. </>
+                    )}
+                    {held && !there && (
+                      <label>
+                        <input
+                          type="checkbox"
+                          disabled={busy}
+                          checked={wanted}
+                          onChange={(event) =>
+                            setAsked((was) =>
+                              event.target.checked
+                                ? [...was.filter((ref) => ref !== task.ref), task.ref]
+                                : was.filter((ref) => ref !== task.ref),
+                            )
+                          }
+                        />{' '}
+                        {gone
+                          ? `Create a second copy of ${task.ref}`
+                          : `Create ${task.ref} although earlier tasks could not be checked`}
+                      </label>
+                    )}
+                    {gone && wanted && task.under !== null && ` It goes ${where}.`}
+                    {choose && (
                       <>
-                        not placed, because {task.why ?? 'it has no story'}.{' '}
+                        {' '}
                         <select
                           aria-label={`Where to create ${task.ref}`}
                           disabled={busy}
@@ -637,15 +708,32 @@ function Approval({
                 );
               })}
             </ul>
+            {placement.unchecked && (
+              <p className="notice notice-warning">
+                Earlier tasks could not be checked: the gate log of this slice could not be read, so it is not
+                known whether a task of this plan was already created under a story that has since left. A
+                task is created only if you tick it here.
+              </p>
+            )}
             <p>
-              This slice is shown from several stories, one for each platform. Approving records that you
-              approved this version and creates each task under the story shown for it. A task with no story
-              is created only if you pick a story for it; left as it is, it is not created, and the plan is
-              still approved. A task already there for the same task id is left as it is, where it is.{' '}
-              <button type="button" className="button" disabled={busy} onClick={approve}>
-                {creating === 0
-                  ? 'Yes, approve and create no task'
-                  : `Yes, approve and create ${creating} ${creating === 1 ? 'task' : 'tasks'}`}
+              This slice is shown from several stories, one for each platform.{' '}
+              {isApproved
+                ? 'This plan is already approved: nothing is approved again. Each task is created under the story shown for it.'
+                : 'Approving records that you approved this version and creates each task under the story shown for it.'}{' '}
+              A task with no story is created only if you pick a story for it; left as it is, it is not
+              created{isApproved ? '' : ', and the plan is still approved'}. A task already there for the same
+              task id is left as it is, where it is.{' '}
+              <button
+                type="button"
+                className="button"
+                disabled={busy || (isApproved && creating === 0)}
+                onClick={act}
+              >
+                {isApproved
+                  ? `Yes, create ${count}`
+                  : creating === 0
+                    ? 'Yes, approve and create no task'
+                    : `Yes, approve and create ${count}`}
               </button>{' '}
               {cancel}
             </p>
@@ -655,7 +743,7 @@ function Approval({
             Approving creates its {plan.tasks.length} {plan.tasks.length === 1 ? 'task' : 'tasks'} in the
             tracker and records that you approved this version. A task already there for the same task id is
             left as it is.{' '}
-            <button type="button" className="button" disabled={busy} onClick={approve}>
+            <button type="button" className="button" disabled={busy} onClick={act}>
               Yes, approve and create the tasks
             </button>{' '}
             {cancel}
@@ -664,8 +752,9 @@ function Approval({
       {canWrite && !confirming && (
         <p>
           <button type="button" className="button" onClick={() => setConfirming(true)}>
-            Approve this plan
+            {isApproved ? 'Create tasks' : 'Approve this plan'}
           </button>
+          {isApproved && ' Not every task of this plan has been created yet.'}
         </p>
       )}
       {failure && (
@@ -842,13 +931,22 @@ function PlanSection({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: 
               <Approval
                 stored={data.plan}
                 canWrite={data.canWrite}
-                onApprove={async (placing) =>
+                onApprove={async (said) =>
                   setFresh(
                     await call(`${base}/approve`, {
                       hash: data.plan?.hash,
                       story: data.plan?.on ?? null,
                       // Only for a slice shown from several stories: where each task goes.
-                      ...(placing ? { placing } : {}),
+                      ...(said ?? {}),
+                    }),
+                  )
+                }
+                onCreate={async (said) =>
+                  setFresh(
+                    await call(`${base}/tasks`, {
+                      hash: data.plan?.hash,
+                      story: data.plan?.on ?? null,
+                      ...said,
                     }),
                   )
                 }

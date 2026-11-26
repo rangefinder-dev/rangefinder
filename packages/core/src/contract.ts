@@ -715,9 +715,29 @@ export const CheckedPlanSchema = z.object({
             under: z.string().min(1).max(100).nullable(),
             platform: z.string().min(1).max(30).nullable(),
             why: z.string().max(600).nullable(),
+            /**
+             * A task already created for this task id, as the gate log or an approval says:
+             * its key and the story it is under. `gone`: that story is no longer one of the
+             * slice's, so the task is out of view; it is then not created again unless the
+             * person asks for a second copy of it by name.
+             */
+            already: z
+              .object({
+                key: z.string().min(1).max(100),
+                under: z.string().min(1).max(100),
+                gone: z.boolean(),
+              })
+              .optional(),
           }),
         )
         .max(100),
+      /**
+       * True when the gate log could not be read, so that a task already created under a story
+       * that has left may not be known: each task is then created only when asked for by name.
+       */
+      unchecked: z.boolean().optional(),
+      /** True when the plan is already approved: the tasks are created without approving again. */
+      approved: z.boolean().optional(),
     })
     .optional(),
 });
