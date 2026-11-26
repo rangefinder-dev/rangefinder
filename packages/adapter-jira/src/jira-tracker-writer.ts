@@ -10,6 +10,10 @@ import {
   NoteInputSchema,
   type NoteResult,
   noteAttribution,
+  type PlacedRefKey,
+  type PlacedTask,
+  type PlacedTasksResult,
+  PlacedTasksSchema,
   POINTER_MARKER,
   PortUnavailableError,
   plainText,
@@ -286,15 +290,18 @@ export class JiraTrackerWriter implements TrackerWriter {
    * - the key is a story of a slice shown under another key: `grouping_changed`, naming it;
    * - the title just read does not put the story where the reading has it (it was retitled, or
    *   gained or lost its platform, since the stories were read): `grouping_changed`;
-   * - `tasks`, and the slice is shown from more than one story: `grouped_tasks`.
+   * - `tasks`, and the slice is shown from more than one story: `grouped_tasks`. With `placed`
+   *   (each task names the story it goes under) the stories are read afresh in the same way
+   *   and the slice is answered for.
    */
-  async #storiesFor(key: string, title: string, tasks: boolean): Promise<string[]> {
+  async #storiesFor(key: string, title: string, tasks: boolean | 'placed'): Promise<string[]> {
     const now = platformTitle(title, this.#platforms ?? [])?.groupKey;
     let grouping: StoryGrouping | undefined;
     try {
       // For tasks the stories are read now, whatever is held: a sibling made a moment ago must be seen.
       [grouping] =
-        (await this.#groupings?.([key], { fresh: true, recent: !tasks, titles: true }))?.groupings ?? [];
+        (await this.#groupings?.([key], { fresh: true, recent: tasks === false, titles: true }))?.groupings ??
+        [];
     } catch {
       // Whatever went wrong in finding out, the answer is the same: it is not known.
       grouping = undefined;
@@ -304,13 +311,13 @@ export class JiraTrackerWriter implements TrackerWriter {
         if (grouping.title !== now) throw new SliceStoriesRefusedError('grouping_changed');
         return [key];
       case 'group': {
-        if (tasks) throw new SliceStoriesRefusedError('grouped_tasks');
+        if (tasks === true) throw new SliceStoriesRefusedError('grouped_tasks');
         if (grouping.slice !== key) throw new SliceStoriesRefusedError('grouping_changed', grouping.slice);
         if (grouping.title !== now) throw new SliceStoriesRefusedError('grouping_changed');
         return [key, ...grouping.members.map((member) => member.key).filter((member) => member !== key)];
       }
       case 'member':
-        if (tasks) throw new SliceStoriesRefusedError('grouped_tasks');
+        if (tasks === true) throw new SliceStoriesRefusedError('grouped_tasks');
         throw new SliceStoriesRefusedError('grouping_changed', grouping.slice);
       case 'unknown':
         // A story whose title names no platform, outside what is read, is the one story it always was.
@@ -371,6 +378,82 @@ export class JiraTrackerWriter implements TrackerWriter {
     });
   }
 
+  async createTasksUnder(
+    sliceKey: string,
+    tasks: readonly PlacedTask[],
+    actor: User,
+  ): Promise<PlacedTasksResult | null> {
+    const wanted = PlacedTasksSchema.parse(tasks);
+    const person = UserSchema.parse(actor);
+    const key = this.#ownKey(sliceKey);
+    if (!key) return null;
+    // Only ever for a slice shown from several stories: any other gets its tasks the plain way.
+    if (!this.#platforms) throw new SliceStoriesRefusedError('grouping_changed');
+    return this.#oneAtATime(key, async () => {
+      const title = await this.#sliceTitle(key);
+      if (title === null) return null;
+      // The stories as they are now, read afresh: a story named for a task must be one of them.
+      const stories = await this.#storiesFor(key, title, 'placed');
+      if (stories.length < 2) throw new SliceStoriesRefusedError('grouping_changed');
+      const among = new Map(stories.map((story) => [story.toUpperCase(), story]));
+      const placed = wanted.map((task) => {
+        const under = among.get(task.under.toUpperCase());
+        if (under === undefined) throw new SliceStoriesRefusedError('not_a_story', { story: task.under });
+        return { ...task, under };
+      });
+      return this.#holding(stories, () => this.#createTasksUnder(stories, placed, person));
+    });
+  }
+
+  /**
+   * Creates each task under its story, unless one is already there for its ref under any of the
+   * slice's stories: that one is left where it is. A failure before anything was created
+   * rejects; one after says what was created and what was not.
+   */
+  async #createTasksUnder(
+    stories: readonly string[],
+    wanted: readonly PlacedTask[],
+    actor: User,
+  ): Promise<PlacedTasksResult | null> {
+    const created: PlacedRefKey[] = [];
+    const existing: PlacedRefKey[] = [];
+    if (wanted.length === 0) return { created, existing, failed: [] };
+    const refs = wanted.map((task) => task.ref);
+    // Under every story of the slice, not only the one named: a task made under another story
+    // by an earlier asking is the same task, and is never made again.
+    const already = new Map<string, { key: string; under: string }>();
+    for (const story of stories) {
+      const subtasks = await this.#subtasksOfSlice(story);
+      if (subtasks === null) throw new SliceStoriesRefusedError('grouping_changed');
+      const found = await this.#existingTasks(story, refs);
+      await this.#addUnindexed(found, subtasks, refs);
+      for (const [ref, key] of found) if (!already.has(ref)) already.set(ref, { key, under: story });
+    }
+    for (const [at, task] of wanted.entries()) {
+      const known = already.get(task.ref);
+      if (known !== undefined) {
+        existing.push({ ref: task.ref, ...known });
+        continue;
+      }
+      try {
+        created.push({
+          ref: task.ref,
+          key: await this.#createTask(task.under, task, actor),
+          under: task.under,
+        });
+      } catch (error) {
+        if (!(error instanceof PortUnavailableError) || created.length === 0) throw error;
+        // What was made stays, and the next asking finds it by its label.
+        const failed = wanted
+          .slice(at)
+          .filter((later) => !already.has(later.ref))
+          .map((later) => later.ref);
+        return { created, existing, failed };
+      }
+    }
+    return { created, existing, failed: [] };
+  }
+
   #inFlight = new Map<string, Promise<unknown>>();
 
   async #createTasks(
@@ -387,36 +470,41 @@ export class JiraTrackerWriter implements TrackerWriter {
     await this.#addUnindexed(already, subtasks, refs);
     const created: TaskRefKey[] = [];
     const existing: TaskRefKey[] = [];
-    const { projectKey, issueTypes, repoLabelPrefix } = this.#config;
     for (const task of wanted) {
       const known = already.get(task.ref);
       if (known !== undefined) {
         existing.push({ ref: task.ref, key: known });
         continue;
       }
-      const described = plainText(task.description).trim();
-      const description = `${described === '' ? '' : `${described}\n\n`}${taskAttribution(actor)}`;
-      // Exactly these fields. No status, so the task starts wherever Jira starts a new issue; no assignee.
-      const fields = {
-        project: { key: projectKey },
-        parent: { key },
-        issuetype: { name: issueTypes.task },
-        summary: taskTitle(task.title, task.ref),
-        description: textToAdf(description),
-        labels: [taskRefLabel(task.ref), ...(task.repo === null ? [] : [`${repoLabelPrefix}${task.repo}`])],
-      };
-      // If this fails part of the way through, what was made stays, and the next run finds it by its label.
-      const made = parse(CreatedIssueSchema, await this.#request('POST', '/rest/api/3/issue', { fields }));
-      const madeKey = this.#ownKey(made.key);
-      if (!madeKey) {
-        throw new PortUnavailableError(
-          'tracker',
-          new Error('Jira created an issue outside the configured project'),
-        );
-      }
-      created.push({ ref: task.ref, key: madeKey });
+      created.push({ ref: task.ref, key: await this.#createTask(key, task, actor) });
     }
     return { created, existing };
+  }
+
+  /** Creates one task under one story, and answers with its key. */
+  async #createTask(parent: string, task: NewTask, actor: User): Promise<string> {
+    const { projectKey, issueTypes, repoLabelPrefix } = this.#config;
+    const described = plainText(task.description).trim();
+    const description = `${described === '' ? '' : `${described}\n\n`}${taskAttribution(actor)}`;
+    // Exactly these fields. No status, so the task starts wherever Jira starts a new issue; no assignee.
+    const fields = {
+      project: { key: projectKey },
+      parent: { key: parent },
+      issuetype: { name: issueTypes.task },
+      summary: taskTitle(task.title, task.ref),
+      description: textToAdf(description),
+      labels: [taskRefLabel(task.ref), ...(task.repo === null ? [] : [`${repoLabelPrefix}${task.repo}`])],
+    };
+    // If this fails part of the way through, what was made stays, and the next run finds it by its label.
+    const made = parse(CreatedIssueSchema, await this.#request('POST', '/rest/api/3/issue', { fields }));
+    const madeKey = this.#ownKey(made.key);
+    if (!madeKey) {
+      throw new PortUnavailableError(
+        'tracker',
+        new Error('Jira created an issue outside the configured project'),
+      );
+    }
+    return madeKey;
   }
 
   /** The key in Jira's own letter case, or null when it is not an issue of the configured project. */

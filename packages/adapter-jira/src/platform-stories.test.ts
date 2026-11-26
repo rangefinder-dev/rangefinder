@@ -135,10 +135,15 @@ const EPICS = [epic('CLAIM-101'), epic('CLAIM-102')];
 describe('the platformStories setting', () => {
   test('is off unless set, and is read as written', () => {
     expect(JiraTrackerConfigSchema.parse(base).platformStories).toBeUndefined();
-    expect(config().platformStories).toEqual({ platforms, reusedTitleDays: 60 });
+    expect(config().platformStories).toEqual({
+      platforms: Object.fromEntries(
+        Object.entries(platforms).map(([name, one]) => [name, { ...one, repos: [] }]),
+      ),
+      reusedTitleDays: 60,
+    });
     const noRepo = config({ platformStories: { platforms: { web: { prefixes: [' [Web] '] } } } });
     expect(noRepo.platformStories).toEqual({
-      platforms: { web: { prefixes: ['[Web]'], repo: null } },
+      platforms: { web: { prefixes: ['[Web]'], repo: null, repos: [] } },
       reusedTitleDays: 60,
     });
   });
@@ -228,6 +233,7 @@ describe('platform stories shown as one slice', () => {
         repo: 'your-org/android-app',
         blockers: [],
         url: at('CLAIM-12'),
+        platform: 'android',
       },
       {
         key: 'CLAIM-13',
@@ -237,6 +243,7 @@ describe('platform stories shown as one slice', () => {
         repo: 'your-org/ios-app',
         blockers: [],
         url: at('CLAIM-13'),
+        platform: 'ios',
       },
     ]);
   });

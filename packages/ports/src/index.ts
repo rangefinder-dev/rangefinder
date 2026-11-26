@@ -12,6 +12,7 @@ export * from './slice-notes.js';
 export * from './slice-stories.js';
 export * from './source-control.js';
 export * from './structured-note.js';
+export * from './task-placement.js';
 export * from './tracker.js';
 export * from './tracker-moves.js';
 export * from './tracker-writer.js';

@@ -24,6 +24,7 @@ import {
   type StageHistoryList,
   type StageHistoryOptions,
   type StageHistoryQuery,
+  type StoryPlatforms,
   type TaskList,
   type Tracker,
   type TrackerNote,
@@ -35,6 +36,7 @@ import {
   shareStore,
   sliceOfStory,
   storiesOf,
+  storyPlatformsOf,
 } from './memory-store.js';
 import type { TrackerSeed } from './sample-data.js';
 
@@ -226,6 +228,12 @@ export class InMemoryTracker implements Tracker {
 
   async titlesOf(sliceKeys: readonly string[]): Promise<Array<string | null>> {
     return sliceKeys.map((key) => sliceOfStory(this.#seed, key)?.title ?? null);
+  }
+
+  /** The stories of a slice shown from several, with their platforms, and each platform's repos. */
+  async storyPlatforms(sliceKey: string): Promise<StoryPlatforms | null> {
+    this.#maybeFail();
+    return storyPlatformsOf(this.#seed, sliceKey);
   }
 
   /** Whether any slice here is shown from several stories, and so keeps its notes by its title. */

@@ -210,7 +210,7 @@ test('the sample data carries a slice shown from several stories only when asked
   // The web story is already beyond In build: a move forward leaves it as it is.
   expect(asked.members.map((m) => [m.platform, m.from, m.outcome])).toEqual([
     ['ios', 'ready', 'will_move'],
-    ['and', 'ready', 'will_move'],
+    ['android', 'ready', 'will_move'],
     ['web', 'in-review', 'left'],
   ]);
   expect(asked.members[0]?.title).toBe('[iOS] See a claim change status as it happens');
@@ -220,11 +220,14 @@ test('the sample data carries a slice shown from several stories only when asked
     nobody,
   );
   expect(done.members?.map((m) => m.outcome)).toEqual(['moved', 'moved', 'left']);
-  expect((await tracker.listTasks('CLAIM-30')).tasks.map((t) => t.stage)).toEqual([
+  // Its stories moved; the real sub-tasks under them are not stories and stay where they were.
+  const after = (await tracker.listTasks('CLAIM-30')).tasks;
+  expect(after.filter((t) => t.under === undefined).map((t) => t.stage)).toEqual([
     'in-build',
     'in-build',
     'in-review',
   ]);
+  expect(after.filter((t) => t.under !== undefined).map((t) => t.stage)).toEqual(['ready', 'backlog']);
   // The slice stands where the least advanced of its stories now does.
   expect((await tracker.getSlice('CLAIM-30'))?.stage).toBe('in-build');
   // Asked again, every ticket is there or left: nothing to move, and it is said so.

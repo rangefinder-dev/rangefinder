@@ -94,6 +94,8 @@ export function wasKeptAs(
 export type SliceStoriesRefusal =
   /** Tasks are not created for a slice shown from several stories. */
   | 'grouped_tasks'
+  /** A task was to go under a story that is not one of the slice's stories now. */
+  | 'not_a_story'
   /** Which stories make up the slice could not be read afresh. */
   | 'grouping_unread'
   /** More stories are in scope than are read: which stories make up a slice cannot be known. Not temporary. */
@@ -143,6 +145,8 @@ const PHRASES: Record<
   (named: { slice: string | null; story: string | null; key: string | null; stories: string[] }) => string
 > = {
   grouped_tasks: () => GROUPED_TASKS_REFUSED,
+  not_a_story: ({ story }) =>
+    `${story ?? 'A story named for a task'} is not one of this slice\u2019s stories now, so no task was created: the slice\u2019s stories have changed since the page was read. Open the slice again and repeat it there.`,
   grouping_unread: () =>
     'Which stories make up this slice could not be read just now, so nothing was written: it is not known which story the note belongs on. Try again shortly.',
   stories_cut: () =>

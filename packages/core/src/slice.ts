@@ -179,5 +179,13 @@ export const TaskSchema = z.object({
   blockers: z.array(BlockerSchema).max(MAX_BLOCKERS).default([]),
   /** The task's ticket in the tracker. */
   url: UrlField,
+  /**
+   * For a task of a slice the tracker shows from several stories, one for each platform: the
+   * platform of the story it is, or is under. Left out for any other task. It is there to be
+   * shown, and for nothing else.
+   */
+  platform: z.string().min(1).max(30).optional(),
+  /** For such a slice's task that sits under one of its stories: that story's key. */
+  under: z.string().min(1).max(100).optional(),
 });
 export type Task = z.infer<typeof TaskSchema>;
