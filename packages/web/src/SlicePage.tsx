@@ -2,6 +2,7 @@ import type { Blocker, SliceDetailResponse } from '@rangefinder-dev/core/model';
 import { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from './api';
+import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
 import { SliceGateLog } from './SliceGateLog';
@@ -61,7 +62,81 @@ function GroupedFrom({ from, tasks }: { from: string[]; tasks: SliceDetailRespon
   );
 }
 
-function SliceDetail({ slice, feature, tasks, problems, storyNotes }: SliceDetailResponse) {
+/**
+ * Where more than one of the slice's stories holds a plan or a specification, or one holds one
+ * that was not made for this slice: a person says which story's is the slice's. Nothing is sent
+ * until a button is pressed; what the server answers, it says in its own words.
+ */
+function NoteChoices({
+  sliceKey,
+  choices,
+  onChosen,
+}: {
+  sliceKey: string;
+  choices: NonNullable<SliceDetailResponse['noteChoices']>;
+  onChosen: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const choose = async (kind: string, story: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/slices/${encodeURIComponent(sliceKey)}/notes/keep`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ kind, story }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { reason?: unknown } | null;
+        setError(
+          typeof body?.reason === 'string'
+            ? body.reason.slice(0, 1200)
+            : 'That could not be done just now. Nothing was changed.',
+        );
+        return;
+      }
+      forgetAfterWrite();
+      onChosen();
+    } catch {
+      setError('The server could not be reached. Nothing was changed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="notice">
+      <p>
+        Choosing writes that story’s note again as it is, in your name, so that it is the one used.
+        No other note is changed.
+      </p>
+      <p>
+        {choices.map((choice) => (
+          <button
+            type="button"
+            key={`${choice.kind} ${choice.story}`}
+            disabled={busy}
+            onClick={() => void choose(choice.kind, choice.story)}
+          >
+            {choice.label}
+          </button>
+        ))}
+      </p>
+      {error !== null && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function SliceDetail({
+  slice,
+  feature,
+  tasks,
+  problems,
+  storyNotes,
+  noteChoices,
+  onChosen,
+}: SliceDetailResponse & { onChosen: () => void }) {
   /** How many times something has been recorded for the slice from this page: the gate log reads again. */
   const [recorded, setRecorded] = useState(0);
   const noteRecorded = useCallback(() => setRecorded((count) => count + 1), []);
@@ -86,6 +161,9 @@ function SliceDetail({ slice, feature, tasks, problems, storyNotes }: SliceDetai
           {line}
         </p>
       ))}
+      {noteChoices && noteChoices.length > 0 && (
+        <NoteChoices sliceKey={slice.key} choices={noteChoices} onChosen={onChosen} />
+      )}
 
       <dl className="facts">
         <div>
@@ -229,6 +307,7 @@ export function SlicePage() {
   const { key = '' } = useParams();
   const load = useCallback(() => api.getSlice(key), [key]);
   const { state, retry } = useLoad(load);
+  const [version, setVersion] = useState(0);
   usePageTitle(state.status === 'loaded' ? `${state.data.slice.title} (${key})` : `Slice ${key}`);
 
   return (
@@ -249,7 +328,17 @@ export function SlicePage() {
         ) : (
           <LoadError error={state.error} onRetry={retry} />
         ))}
-      {state.status === 'loaded' && <SliceDetail {...state.data} />}
+      {/* After a choice every section reads again: the page is made anew from what the tracker now holds. */}
+      {state.status === 'loaded' && (
+        <SliceDetail
+          key={version}
+          {...state.data}
+          onChosen={() => {
+            setVersion((now) => now + 1);
+            retry();
+          }}
+        />
+      )}
     </section>
   );
 }

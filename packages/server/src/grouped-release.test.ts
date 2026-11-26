@@ -1,6 +1,12 @@
 import { fileURLToPath } from 'node:url';
+import {
+  InMemoryReleases,
+  InMemoryTracker,
+  InMemoryTrackerWriter,
+  sampleData,
+} from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
-import { ReleasePackResponseSchema } from '@rangefinder-dev/core';
+import { makeExample, ReleasePackResponseSchema } from '@rangefinder-dev/core';
 import { readDecisions } from '@rangefinder-dev/release';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
@@ -153,4 +159,146 @@ test('a release with no such slice is exactly what it was', async () => {
   expect(page.items.map((item) => item.key)).toEqual(
     expect.arrayContaining(['CLAIM-1', 'CLAIM-6', 'QUOTE-3', 'QUOTE-4']),
   );
+});
+
+/** A release of `count` slices, each shown from two stories, both of which carry it. */
+function many(count: number) {
+  const seed = sampleData(undefined, { release: true });
+  const stories: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const [lead, other] = [`CLAIM-${200 + i * 2}`, `CLAIM-${201 + i * 2}`];
+    seed.slices.push({
+      key: lead,
+      title: `Work ${i}`,
+      featureKey: 'CLAIM',
+      stage: 'ready',
+      intent: '',
+      intentBlocks: [],
+      examples: [makeExample(`${lead}-E1`, 'a', 'b', 'c')],
+      owningTeam: 'claims',
+      updatedAt: '2026-11-20T02:00:00.000Z',
+      blockers: [],
+      url: null,
+      rank: null,
+      grouped: { from: [lead, other] },
+    });
+    const story = { sliceKey: lead, blockers: [], url: null, stage: 'ready' as const, repo: null };
+    seed.tasks.push(
+      { ...story, key: lead, title: `[iOS] Work ${i}` },
+      { ...story, key: other, title: `[And] Work ${i}` },
+    );
+    stories.push(lead, other);
+  }
+  if (!seed.releases) throw new Error('no releases in the sample');
+  seed.releases.tickets['rel-2026-12'] = stories;
+  const tracker = new InMemoryTracker(seed);
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, release: true },
+    release: { flagLevel: 'gradual' },
+  });
+  const composed = compose(config, {});
+  const asked: string[] = [];
+  const counting = new Proxy(tracker, {
+    get(target, property) {
+      if (property === 'getSlice') {
+        return (key: string) => {
+          asked.push(key);
+          return target.getSlice(key);
+        };
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const deps: Deps = {
+    ...composed,
+    tracker: counting,
+    trackerWriter: new InMemoryTrackerWriter(tracker),
+    releases: new InMemoryReleases(tracker, { darkLabel: 'dark' }),
+  };
+  const app = createApp(deps, { logError: () => undefined, releasePack: { keptMs: 0 } });
+  const pack = async () => ReleasePackResponseSchema.parse(await (await app.request(RELEASE)).json());
+  return { pack, asked, tracker };
+}
+
+test('stories are folded into slices first, and the bound of thirty is on slices: sixteen slices of two stories are all read, each once', async () => {
+  const { pack, asked } = many(16);
+  const page = await pack();
+  expect(page.items).toHaveLength(16);
+  expect(page.items.every((item) => item.stories?.length === 2)).toBe(true);
+  expect(page.notes.join(' ')).not.toMatch(/Only 30 slices/);
+  // Every one was read in full (its proof is known to be absent, not unread), and each slice once.
+  expect(page.items.every((item) => item.proved !== null)).toBe(true);
+  expect(asked).toHaveLength(16);
+  expect(new Set(asked).size).toBe(16);
+  expect(page.canDecide).toBe(true);
+});
+
+test('past thirty slices the rest are said to be unread, by slices and not by story tickets', async () => {
+  const { pack, asked } = many(31);
+  const page = await pack();
+  expect(page.items).toHaveLength(31);
+  expect(asked).toHaveLength(30);
+  expect(page.notes.join(' ')).toMatch(/Only 30 slices of a release are read in full: 1 more/);
+});
+
+test('a story in the release that cannot hold a note is said, with why; it is no slice a decision is written on, and deciding is refused up front', async () => {
+  const { pack, post, deps } = setup((made) => {
+    const tracker = made.tracker;
+    const inner = tracker.slicesOf?.bind(tracker);
+    // As a tracker whose reading of the stories does not hold CLAIM-31: it is out of scope.
+    tracker.slicesOf = async (tickets) =>
+      (await (inner?.(tickets) ?? Promise.resolve(tickets.map((ticket) => ticket.key)))).map((slice, at) =>
+        tickets[at]?.key === 'CLAIM-31' ? null : slice,
+      );
+  });
+  const page = await pack();
+  const keys = page.items.map((item) => item.key);
+  expect(keys.filter((key) => key === 'CLAIM-30')).toHaveLength(1);
+  expect(keys.filter((key) => key === 'CLAIM-31')).toHaveLength(1);
+  const apart = page.items.find((item) => item.key === 'CLAIM-31');
+  expect(apart?.group).toBe('attention');
+  expect(apart?.reason).toMatch(
+    /CLAIM-31 is not among the stories that are read .*nothing kept on it can be read, and nothing can be kept on it/,
+  );
+  expect(page.notes.join(' ')).toMatch(/CLAIM-31 .*cannot hold a note/);
+  expect(page.canDecide).toBe(false);
+  expect(page.whyNot).toMatch(/CLAIM-31 .*cannot hold a decision/);
+  const refused = await post(`${RELEASE}/decision`, {
+    decision: 'release',
+    reason: 'x',
+    packHash: page.hash,
+  });
+  expect(refused.status).toBe(409);
+  expect(JSON.stringify(await refused.json())).toMatch(/CLAIM-31/);
+  expect((await readDecisions(deps.tracker, 'CLAIM-30')).decisions).toEqual([]);
+});
+
+test('whether a slice is merged goes by its stories that are in the release, not by the ones that are not', async () => {
+  const { pack } = setup((made) => {
+    const sourceControl = made.sourceControl;
+    if (!sourceControl) throw new Error('no source control');
+    sourceControl.findPullRequests = async (repo, query) => ({
+      truncated: false,
+      matches: (query.mentions ?? []).includes('CLAIM-32')
+        ? [
+            {
+              mentions: ['CLAIM-32'],
+              pullRequest: {
+                repo,
+                number: 7,
+                title: 'Web',
+                state: 'open',
+                mergeCommitSha: null,
+              } as never,
+            },
+          ]
+        : [],
+    });
+  });
+  const item = (await pack()).items.find((one) => one.key === 'CLAIM-30');
+  // CLAIM-32 is not in the release: its open pull request says nothing of what the release holds.
+  expect(item?.merged.state).not.toBe('open');
 });

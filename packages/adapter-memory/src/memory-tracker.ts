@@ -145,6 +145,12 @@ export class InMemoryTracker implements Tracker {
     return { text: answer.text, by: answer.by, stories: timeless(answer.stories) };
   }
 
+  /** The slice each ticket is shown as: the one it is a story of, or itself. Every story here can hold a note. */
+  async slicesOf(tickets: ReadonlyArray<{ key: string; title: string }>): Promise<Array<string | null>> {
+    this.#maybeFail();
+    return tickets.map((ticket) => storiesOf(this.#seed, ticket.key)?.[0] ?? ticket.key);
+  }
+
   async notesApart(sliceKey: string): Promise<NotesApart | null> {
     this.#maybeFail();
     const stories = storiesOf(this.#seed, sliceKey);

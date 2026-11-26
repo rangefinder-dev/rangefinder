@@ -1742,6 +1742,26 @@ export class JiraTracker implements Tracker {
     return this.#gather(stories?.current ?? [own]);
   }
 
+  async slicesOf(tickets: ReadonlyArray<{ key: string; title: string }>): Promise<Array<string | null>> {
+    if (!this.#platforms) return tickets.map((ticket) => ticket.key);
+    const platforms = this.#platforms;
+    const scan = await this.#scan();
+    if (scan.degraded) {
+      throw new PortUnavailableError(
+        'tracker',
+        new Error('Jira took too long to list the stories, so which of them are one slice is not known'),
+      );
+    }
+    return tickets.map((ticket) => {
+      const key = this.#ownKey(ticket.key) ?? ticket.key;
+      const group = scan.groupOf.get(key);
+      if (group) return group.all[0].issue.key;
+      // Not among the stories read. One whose title names a platform belongs to a slice that is
+      // not known; any other is the one story it always was.
+      return platformTitle(ticket.title, platforms) ? null : key;
+    });
+  }
+
   async notesApart(sliceKey: string): Promise<NotesApart | null> {
     const key = this.#ownKey(sliceKey);
     if (!key) return null;

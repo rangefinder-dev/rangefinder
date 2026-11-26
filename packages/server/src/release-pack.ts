@@ -299,6 +299,8 @@ interface Pack {
   response: Omit<ReleasePackResponse, 'canDecide' | 'whyNot'>;
   /** The slices carrying the release, by key: where a decision is written. */
   sliceKeys: string[];
+  /** Story tickets of the release that no slice can be read for: a decision cannot be kept on them. */
+  apart: string[];
   cut: boolean;
 }
 
@@ -367,9 +369,41 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     );
   }
 
+  // Folded first, in one reading of the stories: which slice each story ticket is, and each
+  // stray task's parent. A tracker that shows every ticket as it is has no such reading, and
+  // then every ticket is its own slice, as it always was.
+  const parents = [...new Set(strayTasks.flatMap((task) => (task.parentKey ? [task.parentKey] : [])))];
+  const asked = [
+    ...sliceTickets.map((ticket) => ({ key: ticket.key, title: ticket.title })),
+    ...parents.filter((parent) => !inRelease.has(parent)).map((parent) => ({ key: parent, title: '' })),
+  ];
+  const answered = tracker.slicesOf ? await tracker.slicesOf(asked) : asked.map((ticket) => ticket.key);
+  const sliceOf = new Map(asked.map((ticket, at) => [ticket.key, answered[at] ?? null]));
+  /** The story tickets of the release that no slice can be read for: nothing is read from them or kept on them. */
+  const apart = sliceTickets.filter((ticket) => sliceOf.get(ticket.key) === null).map((ticket) => ticket.key);
+  if (apart.length > 0) {
+    notes.push(
+      `${apart.slice(0, 10).join(', ')}${apart.length > 10 ? ' and more' : ''} ${apart.length === 1 ? 'carries' : 'carry'} this release and cannot hold a note: ${apart.length === 1 ? 'it is' : 'they are'} not among the stories that are read (outside tracker.scope, or in a status that is left out), so which slice ${apart.length === 1 ? 'it belongs' : 'they belong'} to is not known. ${apart.length === 1 ? 'It is' : 'They are'} listed, and ${apart.length === 1 ? 'is' : 'are'} not among the slices a decision is written on.`,
+    );
+  }
+  /** The key of the slice a ticket of the slice type is, or is a story of. Itself when that is not known. */
+  const sliceKeyOf = (ticketKey: string): string => sliceOf.get(ticketKey) ?? ticketKey;
+  // The slices carrying the release, each once, in the order of their first ticket: where a
+  // decision is written, and what the pack's documents are made from. A story no slice can be
+  // read for is none of them.
+  const sliceKeys = [...new Set(storyKeys.filter((key) => sliceOf.get(key) !== null).map(sliceKeyOf))];
+  const releaseSlices = new Set(sliceKeys);
+  // A task is on its own only when no story of its slice carries the release.
+  const loneTasks = strayTasks.filter(
+    (ticket) => ticket.parentKey === null || !releaseSlices.has(sliceKeyOf(ticket.parentKey)),
+  );
   // The slices to read in full: those of the release first, then the slices of its lone tasks.
+  // Each is read once, under the key it is shown under, however many of its stories are here.
   const wanted = [
-    ...new Set([...storyKeys, ...strayTasks.flatMap((task) => (task.parentKey ? [task.parentKey] : []))]),
+    ...new Set([
+      ...sliceKeys,
+      ...loneTasks.flatMap((task) => (task.parentKey ? [sliceKeyOf(task.parentKey)] : [])),
+    ]),
   ];
   const toRead = wanted.slice(0, MAX_RELEASE_PACK_SLICES);
   if (wanted.length > toRead.length) {
@@ -377,28 +411,14 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       `Only ${MAX_RELEASE_PACK_SLICES} slices of a release are read in full: ${wanted.length - toRead.length} more were not read, and what is said of them is that their proof could not be read.`,
     );
   }
-  // Each slice's ticket is read once for all of its notes: its proof, its flag and its decisions.
+  // Each slice's tickets are read once for all of its notes: its proof, its flag and its decisions.
   const notesReader = releaseNotesOnce(deps);
   const now = deps.clock.now();
-  // Each ticket is read as the slice it is: itself, or the slice it is one of the stories of.
-  const sliceOfTicket = new Map<string, Slice>();
+  const slicesToRead = new Map<string, Slice>();
   await inBatches(toRead, READS_AT_ONCE, async (key) => {
     const slice = await tracker.getSlice(key);
-    if (slice) sliceOfTicket.set(key, slice);
+    if (slice && !slicesToRead.has(slice.key)) slicesToRead.set(slice.key, slice);
   });
-  /** The key of the slice a ticket of the slice type is, or is a story of. Itself when it could not be read. */
-  const sliceKeyOf = (ticketKey: string): string => sliceOfTicket.get(ticketKey)?.key ?? ticketKey;
-  // The slices carrying the release, each once, in the order of their first ticket: where a
-  // decision is written, and what the pack's documents are made from.
-  const sliceKeys = [...new Set(storyKeys.map(sliceKeyOf))];
-  const releaseSlices = new Set(sliceKeys);
-  // A task is on its own only when no story of its slice carries the release.
-  const loneTasks = strayTasks.filter(
-    (ticket) => ticket.parentKey === null || !releaseSlices.has(sliceKeyOf(ticket.parentKey)),
-  );
-  const slicesToRead = new Map<string, Slice>();
-  for (const slice of sliceOfTicket.values())
-    if (!slicesToRead.has(slice.key)) slicesToRead.set(slice.key, slice);
   const read = new Map<string, ReadSlice>();
   // The notes of a slice are read once, however many of its stories carry the release.
   await inBatches([...slicesToRead], READS_AT_ONCE, async ([key, slice]) => {
@@ -500,8 +520,11 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     // The safest reading: a slice is dark only when every one of its stories in the release is.
     const dark = tickets.every((one) => one.dark);
     const stage = several ? held.slice.stage : ticket.stage;
-    const ownKeys = several ? [...new Set([...from, ...tickets.map((one) => one.key)])] : [ticket.key];
+    // Its stories that carry the release, and no others: what a story outside the release has
+    // open or merged says nothing of what the release holds.
+    const ownKeys = tickets.map((one) => one.key);
     const merged = mergedOf(ownKeys);
+    const unread = isSlice && apart.includes(ticket.key);
     const placed = placeInRelease({
       kind: isSlice ? 'slice' : 'task',
       level: settings.flagLevel,
@@ -511,7 +534,11 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       sliceKey: isSlice ? null : parentSlice,
       merged,
     });
-    const reason = stories ? `${placed.reason} ${storiesSaid(stories)}` : placed.reason;
+    const reason = unread
+      ? `${ticket.key} is not among the stories that are read (outside tracker.scope, or in a status that is left out), so which slice it belongs to is not known: nothing kept on it can be read, and nothing can be kept on it. ${placed.reason}`
+      : stories
+        ? `${placed.reason} ${storiesSaid(stories)}`
+        : placed.reason;
     items.push({
       key: several ? held.slice.key : ticket.key,
       kind: isSlice ? 'slice' : 'task',
@@ -530,7 +557,8 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
             .map((one) => one.key)
             .slice(0, 100)
         : [],
-      group: placed.group,
+      // What cannot be read is never placed as ready or safe.
+      group: unread ? 'attention' : placed.group,
       reason: reason.slice(0, 1200),
       proved: isSlice ? (held?.proved ?? null) : null,
       rung: held?.rung ?? null,
@@ -622,6 +650,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
 
   return {
     sliceKeys,
+    apart,
     cut: list.cut,
     response: {
       version: list.version,
@@ -687,13 +716,15 @@ function whyNotOf(deps: Deps, pack: Pack, user: User): string | null {
     ? 'Only a release owner records the decision: the addresses in release.owners in the config file.'
     : deps.trackerWriter === null
       ? 'Writing to the tracker is switched off, so a decision cannot be kept.'
-      : sliceKeys.length === 0
-        ? 'No slice carries this release, so there is nowhere to keep a decision.'
-        : sliceKeys.length > MAX_RELEASE_PACK_SLICES
-          ? `The release has more than ${MAX_RELEASE_PACK_SLICES} slices, which is more than a decision is written on: it would rest on slices that were not read.`
-          : pack.cut
-            ? 'The release holds more tickets than were read, so a decision would rest on a pack that is not whole.'
-            : null;
+      : pack.apart.length > 0
+        ? `${pack.apart.slice(0, 10).join(', ')}${pack.apart.length > 10 ? ' and more' : ''} ${pack.apart.length === 1 ? 'carries' : 'carry'} this release and cannot hold a decision: ${pack.apart.length === 1 ? 'it is' : 'they are'} not among the stories that are read (outside tracker.scope, or in a status that is left out). A decision would not be on every slice of the release. Bring ${pack.apart.length === 1 ? 'it' : 'them'} into scope, or take the release off ${pack.apart.length === 1 ? 'it' : 'them'} in the tracker, and decide then.`
+        : sliceKeys.length === 0
+          ? 'No slice carries this release, so there is nowhere to keep a decision.'
+          : sliceKeys.length > MAX_RELEASE_PACK_SLICES
+            ? `The release has more than ${MAX_RELEASE_PACK_SLICES} slices, which is more than a decision is written on: it would rest on slices that were not read.`
+            : pack.cut
+              ? 'The release holds more tickets than were read, so a decision would rest on a pack that is not whole.'
+              : null;
 }
 
 const shown = (deps: Deps, pack: Pack, user: User): ReleasePackResponse => {

@@ -1,5 +1,6 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { SlicePage } from './SlicePage';
 import { jsonResponse, mockFetch, sliceDetail } from './test/fixtures';
@@ -124,6 +125,54 @@ describe('SlicePage', () => {
       );
       renderPage();
       for (const line of lines) expect(await screen.findByText(line)).toBeVisible();
+    });
+
+    it('offers the choice of which story\u2019s plan is the slice\u2019s, sends it only on the press, and reads the page again', async () => {
+      const user = userEvent.setup();
+      const grouped = {
+        ...sliceDetail,
+        slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },
+        storyNotes: ['Its plan is on CLAIM-7, and an older one on CLAIM-1.'],
+        noteChoices: [
+          { kind: 'plan', story: 'CLAIM-7', label: 'Use the plan on CLAIM-7' },
+          { kind: 'plan', story: 'CLAIM-1', label: 'Use the plan on CLAIM-1' },
+        ],
+      };
+      const fetchMock = mockFetch();
+      const sent: Array<{ url: string; body: unknown }> = [];
+      fetchMock.mockImplementation(async (url, init) => {
+        if (init?.method === 'POST') {
+          sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
+          return jsonResponse(200, { kept: ['plan'] });
+        }
+        return jsonResponse(200, sent.length > 0 ? { ...grouped, noteChoices: undefined, storyNotes: [] } : grouped);
+      });
+      renderPage();
+      const button = await screen.findByRole('button', { name: 'Use the plan on CLAIM-1' });
+      expect(sent).toEqual([]);
+      await user.click(button);
+      expect(sent).toEqual([{ url: '/api/slices/CLAIM-1/notes/keep', body: { kind: 'plan', story: 'CLAIM-1' } }]);
+      // The page is read again, and what it now says is what is shown.
+      await waitFor(() => expect(screen.queryByRole('button', { name: /Use the plan/ })).not.toBeInTheDocument());
+    });
+
+    it('a choice that is refused says why, in the server\u2019s words, and changes nothing', async () => {
+      const user = userEvent.setup();
+      const fetchMock = mockFetch();
+      fetchMock.mockImplementation(async (_url, init) =>
+        init?.method === 'POST'
+          ? jsonResponse(409, { error: 'no_such_note', reason: 'CLAIM-7 holds no note of this kind for this slice.' })
+          : jsonResponse(200, {
+              ...sliceDetail,
+              slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },
+              storyNotes: [],
+              noteChoices: [{ kind: 'plan', story: 'CLAIM-7', label: 'Use the plan on CLAIM-7' }],
+            }),
+      );
+      renderPage();
+      await user.click(await screen.findByRole('button', { name: 'Use the plan on CLAIM-7' }));
+      expect(await screen.findByText('CLAIM-7 holds no note of this kind for this slice.')).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Use the plan on CLAIM-7' })).toBeVisible();
     });
 
     it('with nothing to say of its notes, says nothing of them', async () => {

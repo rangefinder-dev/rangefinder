@@ -172,6 +172,15 @@ export interface Tracker {
    */
   getNotes?(sliceKey: string, markers: readonly string[]): Promise<Record<string, TrackerNote | null>>;
   /**
+   * Only a tracker that shows several stories as one slice has this. For each of these tickets
+   * of the slice type, in ONE reading of its stories: the key of the slice it is shown as (its
+   * own key for a ticket that is a slice by itself), or null for a platform's story that the
+   * reading does not hold (out of scope, or in a status that is left out): which slice that one
+   * belongs to is not known, and nothing can be read from it or kept on it. `title` is the
+   * ticket's title as the tracker gave it. Rejects when the stories cannot be read.
+   */
+  slicesOf?(tickets: ReadonlyArray<{ key: string; title: string }>): Promise<Array<string | null>>;
+  /**
    * Only a tracker that shows several stories as one slice has this. For such a slice (asked for
    * by any of its stories' keys): which stories that have left it are still read for their notes,
    * and which notes on its stories were not made for it and so count for nothing. Null for a
