@@ -82,6 +82,7 @@ function NoteChoices({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const send = async (action: 'keep' | 'take-up', body: unknown) => {
     if (busy) return;
     setBusy(true);
@@ -113,19 +114,32 @@ function NoteChoices({
   };
   return (
     <div className="notice">
-      {takeUp && (
+      {takeUp && !confirming && (
+        <p>
+          <button type="button" disabled={busy} onClick={() => setConfirming(true)}>
+            {takeUp.label}
+          </button>
+        </p>
+      )}
+      {/* Nothing is sent until the person has seen what would be copied, and that it is a copy. */}
+      {takeUp && confirming && (
         <>
-          <p>
-            Taking them up writes each of those notes again where it is, word for word, in your name, as this
-            slice’s. It is recorded in the gate log.
-          </p>
+          <p>{takeUp.says}</p>
+          <ul className="plain-list" aria-label="What would be copied">
+            {takeUp.items.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
           <p>
             <button
               type="button"
               disabled={busy}
               onClick={() => void send('take-up', { title: takeUp.title })}
             >
-              {takeUp.label}
+              Yes, copy them for this slice
+            </button>{' '}
+            <button type="button" disabled={busy} onClick={() => setConfirming(false)}>
+              Not now
             </button>
           </p>
         </>
@@ -133,8 +147,8 @@ function NoteChoices({
       {choices.length > 0 && (
         <>
           <p>
-            Choosing writes that story’s note again as it is, in your name, so that it is the one used. No
-            other note is changed.
+            Choosing makes that note the one used, still by whoever made it. One made under another title, or
+            before stories were shown as one slice, is copied for this slice and stays where it is.
           </p>
           <p>
             {choices.map((choice) => (

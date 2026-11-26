@@ -801,26 +801,52 @@ describe('a copy: taking a note up for a slice', () => {
     expect((await tracker.notesApart('CLAIM-12'))?.notCounted.map((note) => note.taken)).toEqual([true]);
   });
 
-  test('a list that holds copies still says so after it is written again, and after another copy is merged into it', async () => {
+  test('a copy of a list is a note beside the slice’s own: both are read, the original is known as taken up for good, and nothing is copied twice', async () => {
     const { fake, tracker, writer } = make();
-    await writer.upsertNote('CLAIM-12', {
-      ...say('gate-log', 'line 1'),
-      union: true,
-      copy: { by: null, at: null, of: ['CLAIM-13#1'] },
-    });
-    await writer.upsertNote('CLAIM-12', { ...say('gate-log', 'line 1\nline 2'), union: true });
-    await writer.upsertNote('CLAIM-12', {
-      ...say('gate-log', 'line 1\nline 2\nline 3'),
-      union: true,
-      copy: { by: null, at: null, of: ['CLAIM-13#2'] },
-    });
-    expect((await tracker.getNote('CLAIM-12', 'gate-log'))?.stories?.recorded?.of).toEqual([
-      'CLAIM-13#1',
-      'CLAIM-13#2',
+    fake.addComment('CLAIM-13', lined('old line', 'gate-log', 'status poling', 'CLAIM-12', C), FAKE_ACCOUNT);
+    await writer.upsertNote('CLAIM-12', { ...say('gate-log', 'line 1'), union: true });
+    const [old] = (await tracker.notesApart('CLAIM-12'))?.notCounted ?? [];
+    const copy = { by: old?.by ?? null, at: null, of: [`CLAIM-13#${old?.id}`] };
+    await writer.upsertNote('CLAIM-12', { ...say('gate-log', 'old line'), copy });
+    const read = await tracker.getNote('CLAIM-13', 'gate-log');
+    expect([read?.text, ...(read?.stories?.others ?? []).map((other) => other.text)].sort()).toEqual([
+      'line 1',
+      'old line',
     ]);
-    // A list is its own record: it is by whoever wrote it last, and has no time but its own.
-    expect(text(fake.comments('CLAIM-12'))).toContain(`on behalf of ${ACTOR.name}.`);
-    expect((await tracker.getNote('CLAIM-12', 'gate-log'))?.stories?.recorded?.at).toBeUndefined();
+    // Asked for again, nothing is written.
+    const comments = fake.comments('CLAIM-12').length;
+    await writer.upsertNote('CLAIM-12', { ...say('gate-log', 'old line'), copy });
+    expect(fake.comments('CLAIM-12')).toHaveLength(comments);
+    // An ordinary write of the list after it: the original is still known as taken up.
+    await writer.upsertNote('CLAIM-12', { ...say('gate-log', 'line 1\nold line\nline 2'), union: true });
+    await writer.upsertNote('CLAIM-12', {
+      ...say('gate-log', 'line 1\nold line\nline 2\nline 3'),
+      union: true,
+    });
+    expect((await tracker.notesApart('CLAIM-12'))?.notCounted.map((note) => note.taken)).toEqual([true]);
+    expect(fake.comments('CLAIM-12')).toHaveLength(comments);
+  });
+});
+
+describe('whether a title that notes were made under is still some slice’s', () => {
+  test('stories in scope that still carry it are named; a title nobody carries any more is not', async () => {
+    const { tracker, writer, change } = make();
+    await writer.upsertNote('CLAIM-30', say('plan', 'The plan of upload a photo.'));
+    await writer.upsertNote('CLAIM-20', say('plan', 'The plan of a plain story.'));
+    change('CLAIM-30', { summary: '[Web] Status polling' });
+    change('CLAIM-20', { summary: '[Web] Status polling' });
+    const apart = await tracker.notesApart('CLAIM-12');
+    expect(apart?.notCounted.map((note) => [note.on, note.title])).toEqual([
+      ['CLAIM-20', '=CLAIM-20'],
+      ['CLAIM-30', 'upload a photo'],
+    ]);
+    // CLAIM-31 is still "upload a photo": those are its slice's records. CLAIM-20 is no longer a slice of its own.
+    expect(apart?.alive).toEqual([{ title: 'upload a photo', stories: ['CLAIM-31'] }]);
+    change('CLAIM-31', { summary: '[And] Something else' });
+    expect((await tracker.notesApart('CLAIM-12'))?.alive).toEqual([]);
+    // Out of scope it is not known to carry it.
+    change('CLAIM-31', { summary: '[And] Upload a photo', labels: [] });
+    expect((await tracker.notesApart('CLAIM-12'))?.alive).toEqual([]);
   });
 });
 

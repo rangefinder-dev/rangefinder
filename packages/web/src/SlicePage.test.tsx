@@ -203,6 +203,11 @@ describe('SlicePage', () => {
         noteTakeUp: {
           title: 'claim for one itme',
           label: 'Take up the notes made under the title ‘claim for one itme’',
+          says: 'Taking these up makes copies of them for this slice. The originals stay exactly as they are.',
+          items: [
+            'a plan on CLAIM-7, by Ana Lima on 2026-11-01',
+            'the approval of its plan on CLAIM-7, by Ana Lima on 2026-11-02: not copied, an approval is never carried',
+          ],
         },
       };
       const fetchMock = mockFetch();
@@ -221,8 +226,20 @@ describe('SlicePage', () => {
       const button = await screen.findByRole('button', {
         name: 'Take up the notes made under the title ‘claim for one itme’',
       });
-      expect(sent).toEqual([]);
       await user.click(button);
+      // Nothing is sent yet: first what would be copied is shown, and that it is a copy.
+      expect(sent).toEqual([]);
+      expect(
+        screen.getByText(/makes copies of them for this slice. The originals stay exactly as they are/),
+      ).toBeVisible();
+      const items = within(screen.getByRole('list', { name: 'What would be copied' })).getAllByRole(
+        'listitem',
+      );
+      expect(items.map((item) => item.textContent)).toEqual([
+        'a plan on CLAIM-7, by Ana Lima on 2026-11-01',
+        'the approval of its plan on CLAIM-7, by Ana Lima on 2026-11-02: not copied, an approval is never carried',
+      ]);
+      await user.click(screen.getByRole('button', { name: 'Yes, copy them for this slice' }));
       expect(sent).toEqual([
         { url: '/api/slices/CLAIM-1/notes/take-up', body: { title: 'claim for one itme' } },
       ]);
@@ -239,11 +256,21 @@ describe('SlicePage', () => {
               ...sliceDetail,
               slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },
               storyNotes: [],
-              noteTakeUp: { title: 'x', label: 'Take up the notes made under the title ‘x’' },
+              noteTakeUp: {
+                title: null,
+                label: 'Take up the notes written before stories were shown as one slice',
+                says: 'It is a copy.',
+                items: [],
+              },
             }),
       );
       renderPage();
       await user.click(await screen.findByRole('button', { name: /Take up the notes/ }));
+      // The person can step back before anything is sent.
+      await user.click(screen.getByRole('button', { name: 'Not now' }));
+      expect(screen.queryByRole('button', { name: 'Yes, copy them for this slice' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /Take up the notes/ }));
+      await user.click(screen.getByRole('button', { name: 'Yes, copy them for this slice' }));
       expect(await screen.findByText('The stories of this slice changed.')).toBeVisible();
     });
 

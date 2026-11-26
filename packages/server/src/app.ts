@@ -151,7 +151,7 @@ const NoteKeepSchema = z.strictObject({
     .max(100),
   id: z.string().min(1).max(100),
 });
-const NoteTakeUpSchema = z.strictObject({ title: z.string().min(1).max(300) });
+const NoteTakeUpSchema = z.strictObject({ title: z.string().min(1).max(300).nullable() });
 
 export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // What the app may not change is read from here, once: who people are, which modules are on,
@@ -391,7 +391,18 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const request = NoteTakeUpSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     if (c.get('deps').trackerWriter === null) return c.json<ErrorResponse>({ error: 'writes_off' }, 409);
-    return c.json(await takeUpNotes(c.get('deps'), c.req.param('key'), request.data.title, c.get('user')));
+    const done = await takeUpNotes(c.get('deps'), c.req.param('key'), request.data.title, c.get('user'));
+    // Some were copied and some could not be written: said as that, never as done.
+    if (done.failed > 0) {
+      return c.json(
+        {
+          error: 'taken_up_in_part',
+          reason: `${done.copied} of the notes were copied and ${done.failed} could not be written. Nothing was lost: take them up again to finish.`,
+        },
+        502,
+      );
+    }
+    return c.json(done);
   });
 
   app.get('/api/slices/:key/pull-requests', async (c) => {

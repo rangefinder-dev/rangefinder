@@ -1858,7 +1858,27 @@ export class JiraTracker implements Tracker {
     if (!key) return null;
     const stories = await this.#noteStories(key);
     if (!stories) return null;
-    return notesApart(await this.#heldNotes(stories), stories.incomplete);
+    const apart = notesApart(await this.#heldNotes(stories), stories.incomplete);
+    // Which of the other titles some story in scope still carries: read from the stories as
+    // they were just read, with nothing more asked of Jira.
+    const scan = await this.#scan();
+    const platforms = this.#platforms;
+    const alive: NotesApart['alive'] = [];
+    for (const title of new Set(
+      apart.notCounted.flatMap((note) => (note.title === null ? [] : [note.title])),
+    )) {
+      const carrying = title.startsWith('=')
+        ? scan.plain.filter((issue) => `=${issue.key}` === title).map((issue) => issue.key)
+        : scan.groups
+            .filter(
+              (group) =>
+                platforms && titleKeyOf(text(group.all[0].issue.fields.summary), platforms, '') === title,
+            )
+            .flatMap((group) => group.all.map((member) => member.issue.key));
+      const others = carrying.filter((story) => !apart.members.includes(story));
+      if (others.length > 0) alive.push({ title, stories: others.slice(0, 20) });
+    }
+    return { ...apart, alive };
   }
 
   /** Drops what is held of slices' notes: something was written, and it must be read back as it now is. */

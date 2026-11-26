@@ -311,8 +311,16 @@ export interface NotesApart {
   left: string[];
   /** True when notes named more stories than are read. */
   over: boolean;
+  /** How many stories beyond its own were read because a note or a pointer names them, whatever they held. */
+  followed: number;
   /** True when more stories are in scope than are read, so the slice may have stories not looked on. */
   incomplete: boolean;
+  /**
+   * The titles notes here were made under that some story in scope still carries, with those
+   * stories: the notes are then that slice's records, not anyone's to take up. Filled by the
+   * tracker, which knows the stories; empty when none is.
+   */
+  alive: Array<{ title: string; stories: string[] }>;
   /** How many notes of the slice's own were found, pointers apart. With none, earlier records may be out of view. */
   counted: number;
   /**
@@ -343,7 +351,9 @@ export function notesApart(gathered: SliceNotes, incomplete = false): NotesApart
     members: [...gathered.current],
     left: gathered.extra.filter((story) => gathered.notes.some((note) => note.on === story && note.counted)),
     over: gathered.over,
+    followed: gathered.extra.length,
     incomplete,
+    alive: [],
     counted: records.filter((note) => note.counted).length,
     notCounted: records
       .filter((note) => !note.counted && gathered.current.includes(note.on))
@@ -374,6 +384,8 @@ export interface WriteHow {
   spare?: readonly string[] | undefined;
   /** The note the write was made from (null: none). It must still be the one written last. */
   from?: { id: string | null } | undefined;
+  /** The write is a copy taken up for the slice: a new note of its own, and never in place of another. */
+  copy?: unknown;
 }
 
 /**
@@ -407,6 +419,8 @@ export function writeTarget(
     }
     return { on, replace: id };
   }
+  // A copy is a new note of the slice's own on the story it is shown under: nothing is replaced by it.
+  if (how.copy !== undefined) return { on: lead, replace: null };
   const counted = countedOf(gathered, marker).filter((note) => !spare.has(note.id));
   if (how.part !== undefined) {
     const same = counted.find(
@@ -495,3 +509,10 @@ export const copyBy = (how: {
   copy?: CopyOf | undefined;
 }): string | null | undefined =>
   how.copy !== undefined && how.union !== true ? (how.copy.by ?? 'a person who was not recorded') : undefined;
+
+/** Whether a note of the slice's own already says it holds a copy of every one of these: nothing more is to be written. */
+export function alreadyCopied(gathered: SliceNotes, of: readonly string[]): boolean {
+  if (of.length === 0) return false;
+  const held = new Set(gathered.notes.flatMap((note) => (note.counted ? (note.recorded?.of ?? []) : [])));
+  return of.every((one) => held.has(one));
+}

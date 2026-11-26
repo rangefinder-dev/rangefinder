@@ -363,9 +363,13 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
       }. That evidence is kept and proves none of them. Tests still tagged with the old ids record nothing: tag them with the ids above.`,
     );
   }
-  if (apartBefore !== null && apartBefore.counted === 0 && apartBefore.left.length === 0) {
+  if (
+    apartBefore !== null &&
+    apartBefore.followed === 0 &&
+    (apartBefore.counted === 0 || apartBefore.members.length === 1)
+  ) {
     err.push(
-      'Note: before this run this slice held no notes of its own. If it was shown under another story before, earlier records, evidence among them, may be on a story that is no longer in view: nothing on its stories says where.',
+      'Note: before this run nothing on this slice\u2019s stories named any other story. If it was shown under another story before, earlier records, evidence among them, may be on a story that is no longer in view.',
     );
   }
   if (stories.length > 0 && (await deps.tracker.getNote(slice.key, SPEC_MARKER)) === null) {

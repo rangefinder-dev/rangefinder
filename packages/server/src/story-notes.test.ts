@@ -29,7 +29,7 @@ const line = (under: string, members = STORIES, title = T, part?: string) => ({
 const NO_SPEC =
   'This slice has no specification, so its examples and their ids are read from CLAIM-30, the story it is shown under: the ids will change if another story comes to lead it. Starting a specification fixes them.';
 const NONE_OF_ITS_OWN =
-  'This slice holds no notes of its own. If it was shown under another story before, earlier records may be on a story that is no longer in view: nothing on its stories now says where.';
+  'Nothing on this slice’s stories names any other story. If it was shown under another story before, earlier records may be on a story that is no longer in view.';
 const SHOWN = { title: T, members: STORIES };
 type Seeded = {
   sliceKey: string;
@@ -128,7 +128,7 @@ test('a story that has left the slice and is still read for its notes is said, i
   expect(lines).not.toContain(NONE_OF_ITS_OWN);
 });
 
-test('a note made under another title is said quietly, by story and by that title; beside notes of the slice’s own only a plan among them can be taken up, and why is said', async () => {
+test('a note made under another title is said quietly, by story and by that title, and can be taken up or, a plan, chosen: both are copies', async () => {
   const other = line('CLAIM-31', ['CLAIM-31'], 'export claims');
   const { deps, slice } = await make([
     { sliceKey: 'CLAIM-31', marker: 'plan', text: plan('Its own.', 'CLAIM-31'), stories: other },
@@ -139,53 +139,44 @@ test('a note made under another title is said quietly, by story and by that titl
   expect(said.lines).toContain(
     'CLAIM-31 holds a plan and a gate log made under the title ‘export claims’: not this slice’s.',
   );
-  expect(said.lines).toContain(
-    'The notes above cannot be taken up together, because this slice already holds notes of its own: that could put two slices’ records in one. A plan or a specification among them can be taken up on its own.',
-  );
-  expect(said.takeUp).toBeNull();
+  // The slice has notes of its own, and the offer is there all the same: taking up copies, and takes nothing away.
+  expect(said.takeUp).toMatchObject({
+    title: 'export claims',
+    label: 'Take up the notes made under the title ‘export claims’',
+    items: [
+      expect.stringMatching(/^a plan on CLAIM-31, by Ana Lima on /),
+      expect.stringMatching(/^a gate log on CLAIM-31/),
+    ],
+  });
+  expect(said.takeUp?.says).toMatch(/makes copies .*The originals stay exactly as they are/);
   expect(said.choices).toEqual([
-    { kind: 'plan', story: 'CLAIM-31', id: expect.any(String), label: 'Use the plan on CLAIM-31' },
+    {
+      kind: 'plan',
+      story: 'CLAIM-31',
+      id: expect.any(String),
+      label: 'Use the plan on CLAIM-31 made under the title ‘export claims’',
+    },
   ]);
 });
 
-test('every note on its stories made under one other title, and none of its own: all can be taken up in one act', async () => {
+test('notes under two other titles are offered one title at a time', async () => {
   const old = (under: string) => line(under, STORIES, 'see a claim chnage status as it happens');
-  const { deps, slice } = await make([
-    {
-      sliceKey: 'CLAIM-30',
-      marker: 'plan',
-      text: plan('Before the typo was fixed.'),
-      stories: old('CLAIM-30'),
-    },
-    { sliceKey: 'CLAIM-31', marker: 'gate-log', text: '2026-11-20 09:05  Ana: a', stories: old('CLAIM-30') },
-  ]);
-  const said = await storyNotes(deps, slice);
-  expect(said.takeUp).toEqual({
-    title: 'see a claim chnage status as it happens',
-    label: 'Take up the notes made under the title ‘see a claim chnage status as it happens’',
-  });
-  expect(said.lines).toContain(
-    'This slice’s stories hold notes made under the title ‘see a claim chnage status as it happens’, and the slice has none of its own. If its title was edited, take them up: each is written again where it is, word for word, as this slice’s.',
-  );
-  expect(said.lines).toContain(
-    'CLAIM-30 holds a plan made under the title ‘see a claim chnage status as it happens’: not this slice’s.',
-  );
-  // Notes under two other titles are two slices' records: not all together, and why is said.
   const two = await make([
     { sliceKey: 'CLAIM-30', marker: 'plan', text: plan('One.'), stories: old('CLAIM-30') },
     { sliceKey: 'CLAIM-31', marker: 'flag', text: 'x', stories: line('CLAIM-31', ['CLAIM-31'], '=CLAIM-31') },
   ]);
   const mixed = await storyNotes(two.deps, two.slice);
-  expect(mixed.takeUp).toBeNull();
-  expect(mixed.lines.join(' ')).toMatch(
-    /cannot be taken up together, because they were made under more than one title/,
+  expect(mixed.takeUp?.title).toBe('=CLAIM-31');
+  expect(mixed.takeUp?.label).toBe(
+    'Take up the notes made when CLAIM-31 was a slice of its own, with no platform in its title',
   );
   expect(mixed.lines).toContain(
     'CLAIM-31 holds the record of its flag made when CLAIM-31 was a slice of its own, with no platform in its title: not this slice’s.',
   );
+  expect(mixed.lines.join(' ')).not.toMatch(/cannot be taken up together/);
 });
 
-test('a note from before notes said their slice, on a story of several, is said to predate that and is not counted', async () => {
+test('a note from before notes said their slice, on a story of several, is said to predate that, is not counted, and is offered', async () => {
   const { deps, slice, tracker } = await make([
     { sliceKey: 'CLAIM-31', marker: 'plan', text: plan('Old.', 'CLAIM-31') },
     { sliceKey: 'CLAIM-31', marker: 'plan-approval', text: 'Plan abc approved by Ana.' },
@@ -195,11 +186,16 @@ test('a note from before notes said their slice, on a story of several, is said 
   expect(said.lines).toContain(
     'CLAIM-31 holds a plan and the approval of its plan written before notes said which slice they were for (they predate the showing of stories as one slice): not counted for this slice, and left as they are.',
   );
-  expect(said.takeUp).toBeNull();
-  expect(said.lines.join(' ')).toMatch(
-    /cannot be taken up together, because some of them were written before notes said which slice they were for/,
+  expect(said.takeUp).toMatchObject({
+    title: null,
+    label: 'Take up the notes written before stories were shown as one slice',
+  });
+  expect(said.takeUp?.items[1]).toMatch(
+    /the approval of its plan on CLAIM-31.*: not copied, an approval is never carried$/,
   );
-  expect(said.choices.map((choice) => choice.label)).toEqual(['Use the plan on CLAIM-31']);
+  expect(said.choices.map((choice) => choice.label)).toEqual([
+    'Use the plan on CLAIM-31 written before stories were shown as one slice',
+  ]);
 });
 
 test('two plans on two stories: which is used is said, and either can be chosen; a list on two stories is simply all used', async () => {
@@ -393,24 +389,20 @@ test('a write from the page carries what the page showed of the slice; when that
   ).toBe(200);
 });
 
-test('after a title was edited across the stories, one act by a person takes up every note made under the old title, where each is, word for word, and it is logged', async () => {
+test('after a title was edited across the stories, one act by a person copies every note made under the old title, and it is logged; the originals stay', async () => {
   const { deps, post, detail } = served({ kind: 'memory', groupedSlice: true, groupedNotes: 'retitled' });
   const before = await detail('CLAIM-30');
-  expect(before.noteTakeUp).toEqual({
+  expect(before.noteTakeUp).toMatchObject({
     title: 'see a claim chnage status as it happens',
     label: 'Take up the notes made under the title ‘see a claim chnage status as it happens’',
   });
-  expect(await deps.tracker.getNotes?.('CLAIM-30', ['plan', 'plan-approval', 'flag'])).toEqual({
-    plan: null,
-    'plan-approval': null,
-    flag: null,
-  });
+  expect(before.noteTakeUp?.items.length).toBeGreaterThan(3);
   const apart = await deps.tracker.notesApart?.('CLAIM-30');
-  const held = apart?.notCounted.map((note) => [note.on, note.marker, note.text]);
-  expect(held?.length).toBeGreaterThan(3);
+  const held = apart?.notCounted.map((note) => [note.on, note.id, note.marker, note.text]);
   // Another title than the one offered is refused, and so is a request from another site.
   const wrong = await post('/api/slices/CLAIM-30/notes/take-up', { title: 'export claims' });
   expect(wrong.status).toBe(409);
+  expect(((await wrong.json()) as { error: string }).error).toBe('nothing_to_take_up');
   expect(
     (
       await post(
@@ -424,24 +416,25 @@ test('after a title was edited across the stories, one act by a person takes up 
 
   const taken = await post('/api/slices/CLAIM-30/notes/take-up', { title: before.noteTakeUp?.title });
   expect(taken.status).toBe(200);
-  expect(await taken.json()).toEqual({ taken: held?.length });
+  // Two plans, evidence and the flag are copied; the approval is not.
+  expect(await taken.json()).toEqual({ copied: 4, left: 1, failed: 0 });
+  // Every original is as it was, and is now marked as taken up.
   const after = await deps.tracker.notesApart?.('CLAIM-30');
-  expect(after?.notCounted).toEqual([]);
-  // Each note is on the story it was on, with the words it had; only the gate log gained the line of the act.
-  for (const [on, marker, words] of held ?? []) {
-    const now = await deps.tracker.getNote('CLAIM-30', marker as string);
-    const all = [now, ...(now?.stories?.others ?? [])].filter((one) => one !== null && one !== undefined);
-    const there = all.find((one) => ('on' in one ? one.on : now?.stories?.on) === on);
-    if (marker !== 'gate-log') expect(there?.text).toBe(words);
-  }
+  expect(after?.notCounted.map((note) => [note.on, note.id, note.marker, note.text])).toEqual(held);
+  expect(
+    after?.notCounted.filter((note) => note.marker !== 'plan-approval').every((note) => note.taken),
+  ).toBe(true);
   expect((await readGateLog(deps, 'CLAIM-30'))[0]).toMatchObject({
     by: 'Demo User',
-    what: `${held?.length} notes made under the title ‘see a claim chnage status as it happens’ taken up as this slice’s`,
+    what: 'Notes made under the title ‘see a claim chnage status as it happens’ taken up as copies: 4 copied, 1 not copied (an approval is never carried)',
   });
   const then = await detail('CLAIM-30');
   expect(then.noteTakeUp).toBeUndefined();
   expect(then.storyNotes?.join(' ')).not.toMatch(/not this slice’s/);
-  // Nothing is left to take up: the same request again is refused.
+  // The newer of the two plans is still the slice's, and it is not approved.
+  const plan = (await (await deps.tracker.getNote('CLAIM-30', 'plan'))?.text) ?? '';
+  expect(plan).toMatch(/One subscription/);
+  // Nothing is left to take up: the same request again is refused and writes nothing.
   expect((await post('/api/slices/CLAIM-30/notes/take-up', { title: before.noteTakeUp?.title })).status).toBe(
     409,
   );
@@ -460,7 +453,7 @@ test('the sample with notes as they stand after the stories changed: a story tha
   expect(page.noteChoices?.map((choice) => choice.label)).toEqual([
     'Use the plan on CLAIM-31',
     'Use the plan on CLAIM-30',
-    'Use the plan on CLAIM-32',
+    'Use the plan on CLAIM-32 made under the title ‘export claims’',
   ]);
   const plan = (await (await app.request('/api/slices/CLAIM-30/plan')).json()) as {
     plan: { plan: { approach: string }; approval: { current: boolean } };

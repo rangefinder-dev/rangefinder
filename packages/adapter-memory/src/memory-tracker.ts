@@ -234,7 +234,17 @@ export class InMemoryTracker implements Tracker {
     const stories = sliceOfStory(this.#seed, sliceKey);
     if (!stories) return null;
     const apart = notesApart(await gatherMemoryNotes(this.#store, stories));
-    return { ...apart, notCounted: apart.notCounted.map((note) => ({ ...note, at: null })) };
+    // Another slice of the sample that is still known by a title notes here were made under.
+    const alive = [...new Set(apart.notCounted.flatMap((note) => (note.title === null ? [] : [note.title])))]
+      .map((title) => ({
+        title,
+        stories: this.#seed.slices
+          .filter((slice) => sliceOfStory(this.#seed, slice.key)?.title === title)
+          .map((slice) => slice.key)
+          .filter((key) => !apart.members.includes(key)),
+      }))
+      .filter((one) => one.stories.length > 0);
+    return { ...apart, alive };
   }
 
   /** Each marker's note as `getNote` gives it: there is no ticket to read, so nothing to read once. */

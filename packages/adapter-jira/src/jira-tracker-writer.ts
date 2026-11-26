@@ -1,5 +1,6 @@
 import { type PlatformPrefixes, platformTitle, type User, UserSchema } from '@rangefinder-dev/core';
 import {
+  alreadyCopied,
   type CreateTasksResult,
   copyBy,
   lineOfWrite,
@@ -179,6 +180,10 @@ export class JiraTrackerWriter implements TrackerWriter {
         try {
           // Everything found for the slice, read now: it says which note this may replace.
           const found = await this.#found(key, titleKey, stories);
+          // Taken up already, by an earlier attempt or by someone else a moment ago: once is all.
+          if (note.copy && note.replace === undefined && alreadyCopied(found, note.copy.of)) {
+            return { created: false, url: `${this.#config.baseUrl}/browse/${key}` };
+          }
           const target = writeTarget(found, note.marker, note);
           const written = await this.#writeNote(
             target.on,

@@ -135,10 +135,21 @@ export const SliceDetailResponseSchema = z.object({
     .max(10)
     .optional(),
   /**
-   * Only with `storyNotes`: every note the slice's stories hold was made under one other title
-   * (which this names), and the slice has none of its own: a person may take them all up.
+   * Only with `storyNotes`: the slice's stories hold notes made under one other title that no
+   * story in scope carries any more, or from before notes said their slice, that have not been
+   * taken up yet: a person may take them up, which copies them and leaves the originals.
    */
-  noteTakeUp: z.strictObject({ title: z.string().min(1).max(300), label: z.string().max(400) }).optional(),
+  noteTakeUp: z
+    .strictObject({
+      /** The title the notes were made under; null for notes written before notes said their slice. */
+      title: z.string().min(1).max(300).nullable(),
+      label: z.string().max(400),
+      /** What taking them up does, in a sentence: it makes copies. Shown before the person confirms. */
+      says: z.string().max(600),
+      /** What would be copied and what would not, one line each: kind, story, who made it and when. */
+      items: z.array(z.string().max(400)).max(40),
+    })
+    .optional(),
   /**
    * Only for a slice whose notes are kept by its title: what the slice is (its title key) and
    * the stories it is shown from, as they were read for this page. A write from the page sends

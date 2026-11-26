@@ -318,7 +318,7 @@ function world(issues: JiraIssue[], options: { grouped?: boolean; release?: stri
     ];
     return {
       plan: planPage.plan?.plan.approach ?? null,
-      approved: planPage.plan?.approval.current ?? false,
+      approved: planPage.plan?.approval?.current ?? false,
       outOfScope: specPage.specification?.outOfScope.map((item) => item.text) ?? null,
       evidence: proofPage.grid
         .flatMap((row) => row.cells.filter((cell) => cell.state !== 'none').map((cell) => cell.environment))
@@ -399,7 +399,7 @@ const cells = (page: Awaited<ReturnType<ReturnType<typeof world>['proof']>>) =>
 const A = () => [story('CLAIM-12', '[And] Status polling'), story('CLAIM-13', '[iOS] Status polling')];
 const T = 'status polling';
 const NONE_OF_ITS_OWN =
-  'This slice holds no notes of its own. If it was shown under another story before, earlier records may be on a story that is no longer in view: nothing on its stories now says where.';
+  'Nothing on this slice’s stories names any other story. If it was shown under another story before, earlier records may be on a story that is no longer in view.';
 type World = ReturnType<typeof world>;
 /** What `records` leaves, as `shows` tells it; the number of log lines is whatever it was. */
 const recordsOf = (w: World, tag: string) => ({ ...w.made(tag, 0), log: expect.any(Number) });
@@ -780,8 +780,8 @@ describe('second review, I3: records do not cross from one title to another', ()
     expect(await w.shows('CLAIM-13')).toEqual(recordsOf(w, 'live status'));
     untouched(w, 'CLAIM-12', before[0] ?? []);
     untouched(w, 'CLAIM-13', before[1] ?? []);
-    // With records of its own under the new title, the old ones can no longer be taken up together.
-    expect((await w.slice('CLAIM-12')).noteTakeUp).toBeUndefined();
+    // Nobody carries the old title: its notes are offered to be copied, and are not this slice's until someone does.
+    expect((await w.slice('CLAIM-12')).noteTakeUp?.title).toBe('status polling');
     // Given the old title back, they are the slice's again, exactly.
     w.retitle('CLAIM-12', '[And] Status polling');
     w.retitle('CLAIM-13', '[iOS] Status polling');
@@ -805,10 +805,9 @@ describe('second review, I3: records do not cross from one title to another', ()
       const detail = await w.slice('CLAIM-31');
       expect(detail.slice.key).toBe(lead);
       expect(await w.shows(lead)).toEqual(mine);
-      expect(detail.noteTakeUp).toBeUndefined();
-      expect(detail.storyNotes?.join(' ')).toMatch(
-        /cannot be taken up together, because this slice already holds notes of its own/,
-      );
+      // Nobody carries the other title any more: its notes are nobody's, and are offered to be
+      // copied, as a person's act. Until someone does, nothing of them is this slice's.
+      expect(detail.noteTakeUp?.title).toBe('upload a photo');
       await w.flag(lead, 'testers', 'On for testers.');
       await w.decide(lead, 'After the merge');
       await w.evidence(lead, 'test');
@@ -851,12 +850,12 @@ describe('a title edited across all the slice’s stories', () => {
     w.retitle('CLAIM-13', '[iOS] Status polling');
     expect(await w.shows('CLAIM-12')).toEqual(w.NOTHING);
     const page = await w.slice('CLAIM-12');
-    expect(page.noteTakeUp).toEqual({
+    expect(page.noteTakeUp).toMatchObject({
       title: 'status poling',
       label: 'Take up the notes made under the title ‘status poling’',
     });
     expect(page.storyNotes?.join(' ')).toMatch(
-      /This slice’s stories hold notes made under the title ‘status poling’, and the slice has none of its own\. If its title was edited, take them up/,
+      /This slice’s stories hold notes made under the title ‘status poling’ that have not been taken up\. Taking them up copies them for this slice and leaves the originals where they are\./,
     );
     expect(page.storyNotes?.join(' ')).toMatch(
       /CLAIM-12 holds .*a plan.*made under the title ‘status poling’/,
@@ -868,16 +867,14 @@ describe('a title edited across all the slice’s stories', () => {
     expect(wrong.status).toBe(409);
     expect(await w.shows('CLAIM-12')).toEqual(w.NOTHING);
 
+    const originals = [w.each('CLAIM-12'), w.each('CLAIM-13')];
     await w.takeUp('CLAIM-12');
-    expect(await w.shows('CLAIM-13')).toEqual({ ...whole, log: whole.log + 1 });
-    expect((await w.gate('CLAIM-12'))[0]).toMatch(
-      /^\d+ notes made under the title ‘status poling’ taken up as this slice’s$/,
-    );
-    // Each note is on the story it was on, with the words it had (the gate log gained the line of the act).
-    // (And each story a pointer under the title as it now is.)
-    const kept = (all: string[]) => all.filter((one) => !/rangefinder:(gate-log|slice-pointer)/.test(one));
-    expect(kept(words('CLAIM-12'))).toEqual(kept(before[0] ?? []));
-    expect(kept(words('CLAIM-13'))).toEqual(kept(before[1] ?? []));
+    // Everything but the approval, which is never carried: the plan needs approving again.
+    expect(await w.shows('CLAIM-13')).toEqual({ ...whole, approved: false, log: whole.log + 1 });
+    // Every original is where it was, exactly as it was; the slice's are copies beside them.
+    untouched(w, 'CLAIM-12', originals[0] ?? []);
+    untouched(w, 'CLAIM-13', originals[1] ?? []);
+    expect(words('CLAIM-12').length).toBeGreaterThan((before[0] ?? []).length);
     expect((await w.slice('CLAIM-12')).noteTakeUp).toBeUndefined();
     expect((await w.slice('CLAIM-12')).storyNotes?.join(' ')).not.toMatch(/not this slice’s/);
     // And the slice goes on from there.
@@ -897,9 +894,9 @@ describe('a lead that left before any pointer existed', () => {
     expect(page.slice.key).toBe('CLAIM-13');
     expect(page.storyNotes).toContain(NONE_OF_ITS_OWN);
     expect(await w.gate('CLAIM-13')).toEqual([]);
-    // Once anything is written for the slice the line is no longer said: it has notes of its own.
+    // A write does not end it: CLAIM-13 is still alone, and nothing names an earlier story.
     await w.flag('CLAIM-13', 'off', 'Dark.');
-    expect((await w.slice('CLAIM-13')).storyNotes).not.toContain(NONE_OF_ITS_OWN);
+    expect((await w.slice('CLAIM-13')).storyNotes).toContain(NONE_OF_ITS_OWN);
     w.scope('CLAIM-12', true);
     expect(await w.gate('CLAIM-12')).toContain('Plan approved');
     // And from then on CLAIM-13 says where: the next time the lead leaves, nothing goes out of view.
@@ -1176,7 +1173,7 @@ describe('lists read from several stories', () => {
     );
     const said = ((await w.slice('CLAIM-12')).storyNotes ?? []).join(' ');
     expect(said).toContain(
-      'CLAIM-13 holds evidence in production, the record of its flag and release decisions that cannot be read (written by a newer version, or damaged). What this slice’s other stories hold of the same kind is read and used; nothing is written over that note. Repair it or remove it on CLAIM-13.',
+      'CLAIM-13 holds evidence in production, the record of its flag and release decisions that cannot be read (written by a newer version, or damaged). What this slice’s other notes of the same kind hold is read and used; nothing is written over that note. Repair it or remove it on CLAIM-13.',
     );
 
     await w.flag('CLAIM-12', 'testers', 'On for testers, again.');
@@ -1435,5 +1432,242 @@ describe('a write carries what the page showed of the slice', () => {
     await w.post('/api/slices/CLAIM-13/proof/flag', { ...step, rung: 'testers', note: 'On.' });
     // The same act with and without the header costs the tracker the same.
     expect(withHeader).toBe(w.fake.calls.length - again);
+  });
+});
+
+describe('third review: taking up is a copy, never a move', () => {
+  const typo = () =>
+    world([story('CLAIM-12', '[And] Status poling'), story('CLAIM-13', '[iOS] Status poling')]);
+  const fix = (w: World) => {
+    w.retitle('CLAIM-12', '[And] Status polling');
+    w.retitle('CLAIM-13', '[iOS] Status polling');
+  };
+  const OLD = { title: 'status poling', under: 'CLAIM-12', members: ['CLAIM-12', 'CLAIM-13'] };
+  const takeUpPost = (w: World, title: string | null) =>
+    w.post('/api/slices/CLAIM-12/notes/take-up', { title });
+
+  test('every original stays byte for byte; the slice gets copies; an approval is not carried; a second taking up adds nothing', async () => {
+    const w = typo();
+    await w.records('CLAIM-12', 'status polling');
+    const whole = await w.shows('CLAIM-12');
+    fix(w);
+    const before = [w.each('CLAIM-12'), w.each('CLAIM-13')];
+    const offer = (await w.slice('CLAIM-12')).noteTakeUp;
+    expect(offer?.title).toBe('status poling');
+    // What will be copied is shown: kinds, stories, who made them and when; and that it is a copy.
+    expect(offer?.says).toMatch(/copies/);
+    expect(offer?.items.join('\n')).toMatch(/a plan on CLAIM-12, by Demo User on \d{4}-\d{2}-\d{2}$/m);
+    expect(offer?.items.join('\n')).toMatch(/the approval of its plan on CLAIM-12.*not copied/);
+
+    const done = await takeUpPost(w, 'status poling');
+    expect(done.status).toBe(200);
+    w.later();
+    untouched(w, 'CLAIM-12', before[0] ?? []);
+    untouched(w, 'CLAIM-13', before[1] ?? []);
+    expect(await w.shows('CLAIM-13')).toEqual({ ...whole, approved: false, log: whole.log + 1 });
+    const plan = await w.plan('CLAIM-12');
+    expect(plan.notices.join(' ')).toMatch(
+      /This plan was taken up by Demo User on \d{4}-\d{2}-\d{2} from CLAIM-12, where it was approved by Demo User.*This copy is not approved: it needs its own approval\./,
+    );
+    expect((await w.gate('CLAIM-12'))[0]).toMatch(
+      /^Notes made under the title ‘status poling’ taken up as copies: \d+ copied, 1 not copied \(an approval is never carried\)$/,
+    );
+    // Nothing is left to take up, and asking again writes nothing.
+    expect((await w.slice('CLAIM-12')).noteTakeUp).toBeUndefined();
+    const stored = [w.stored('CLAIM-12'), w.stored('CLAIM-13')];
+    const again = await takeUpPost(w, 'status poling');
+    expect(again).toMatchObject({ status: 409, body: { error: 'nothing_to_take_up' } });
+    expect([w.stored('CLAIM-12'), w.stored('CLAIM-13')]).toEqual(stored);
+  });
+
+  test('the offer stays after ordinary writes, and what is taken up joins what the slice has made since', async () => {
+    const w = typo();
+    await w.flag('CLAIM-12', 'off', 'Dark.');
+    await w.decide('CLAIM-12', 'Before the fix');
+    fix(w);
+    await w.flag('CLAIM-12', 'off', 'Dark, recorded again after the fix.');
+    await w.decide('CLAIM-12', 'After the fix');
+    expect((await w.slice('CLAIM-12')).noteTakeUp?.title).toBe('status poling');
+    expect((await takeUpPost(w, 'status poling')).status).toBe(200);
+    w.later();
+    const shown = await w.shows('CLAIM-12');
+    expect(shown.decisions).toEqual(['After the fix', 'Before the fix']);
+    expect(shown.flag).toEqual(['off', 'off']);
+    // And a write after it keeps all of it.
+    await w.flag('CLAIM-12', 'testers', 'On.');
+    expect((await w.shows('CLAIM-13')).flag).toEqual(['off', 'off', 'testers']);
+    expect((await w.slice('CLAIM-12')).noteTakeUp).toBeUndefined();
+  });
+
+  test('while a story in scope still carries the old title nothing can be taken up or chosen: those are another slice’s records', async () => {
+    const w = world([
+      ...A(),
+      story('CLAIM-30', '[iOS] Upload a photo'),
+      story('CLAIM-31', '[And] Upload a photo'),
+    ]);
+    await w.records('CLAIM-30', 'upload a photo');
+    const theirs = await w.shows('CLAIM-31');
+    w.retitle('CLAIM-30', '[Web] Status polling');
+    const page = await w.slice('CLAIM-12');
+    expect(page.noteTakeUp).toBeUndefined();
+    expect(page.noteChoices).toBeUndefined();
+    expect(page.storyNotes?.join(' ')).toMatch(
+      /CLAIM-31 still carries that title: these are that slice’s records, and nothing of them can be taken up here\./,
+    );
+    const stored = ['CLAIM-12', 'CLAIM-13', 'CLAIM-30', 'CLAIM-31'].map((key) => w.stored(key));
+    const refused = await takeUpPost(w, 'upload a photo');
+    expect(refused).toMatchObject({ status: 409, body: { error: 'title_still_used' } });
+    expect(String(refused.body.reason)).toMatch(/CLAIM-31/);
+    const apart = await w.deps.tracker.notesApart?.('CLAIM-12');
+    const plan = apart?.notCounted.find((note) => note.marker === 'plan');
+    const chosen = await w.post('/api/slices/CLAIM-12/notes/keep', {
+      kind: 'plan',
+      story: 'CLAIM-30',
+      id: plan?.id,
+    });
+    expect(chosen).toMatchObject({ status: 409, body: { error: 'title_still_used' } });
+    expect(['CLAIM-12', 'CLAIM-13', 'CLAIM-30', 'CLAIM-31'].map((key) => w.stored(key))).toEqual(stored);
+    expect(await w.shows('CLAIM-31')).toEqual(theirs);
+    // Once no story carries that title any more they are nobody's, and are offered.
+    w.retitle('CLAIM-31', '[And] Something else entirely');
+    expect((await w.slice('CLAIM-12')).noteTakeUp?.title).toBe('upload a photo');
+  });
+
+  test('taking up never changes which plan is the slice’s: a plan the slice made after the title changed stays, unapproved; the old approved one is a choice, and arrives unapproved', async () => {
+    const w = typo();
+    await w.specify('CLAIM-12', 'Out of scope');
+    const older = await w.keepPlan('CLAIM-12', 'The old plan, approved.');
+    await w.approve('CLAIM-12');
+    fix(w);
+    await w.specify('CLAIM-12', 'Out of scope, again');
+    await w.keepPlan('CLAIM-12', 'The plan made after the fix.');
+    expect((await takeUpPost(w, 'status poling')).status).toBe(200);
+    w.later();
+    const after = await w.plan('CLAIM-12');
+    expect(after.plan?.plan.approach).toBe('The plan made after the fix.');
+    expect(after.plan?.approval?.current ?? false).toBe(false);
+    expect((await w.slice('CLAIM-12')).noteTakeUp).toBeUndefined();
+    // The old one is still where it was, and can be chosen: a copy, not approved, saying the original was.
+    const choice = (await w.slice('CLAIM-12')).noteChoices?.find((one) => one.kind === 'plan');
+    expect(choice?.label).toBe('Use the plan on CLAIM-12 made under the title ‘status poling’');
+    const original = w.each('CLAIM-12').filter((one) => one.includes('The old plan, approved.'));
+    const chosen = await w.post('/api/slices/CLAIM-12/notes/keep', {
+      kind: 'plan',
+      story: 'CLAIM-12',
+      id: choice?.id,
+    });
+    expect(chosen.status).toBe(200);
+    w.later();
+    untouched(w, 'CLAIM-12', original);
+    const then = await w.plan('CLAIM-12');
+    expect(then.plan?.hash).toBe(older.plan?.hash);
+    expect(then.plan?.approval?.current ?? false).toBe(false);
+    expect(then.notices.join(' ')).toMatch(/where it was approved by Demo User.*needs its own approval/);
+  });
+
+  test('who made a note is not rewritten: a copy is by whoever made the original, at the time they made it, and says who took it up', async () => {
+    const w = world(A());
+    w.place(
+      'CLAIM-12',
+      'plan',
+      await w.planFor('CLAIM-12', 'Priya’s plan.'),
+      OLD,
+      '2026-11-01T10:00:00.000Z',
+    );
+    w.place(
+      'CLAIM-13',
+      'gate-log',
+      '2026-11-01 10:00  Priya Shah: Plan submitted',
+      OLD,
+      '2026-11-01T10:00:00.000Z',
+    );
+    expect((await takeUpPost(w, 'status poling')).status).toBe(200);
+    w.later();
+    expect((await w.plan('CLAIM-12')).plan?.submittedBy).toBe('Priya Shah');
+    const note = await w.deps.tracker.getNote('CLAIM-12', 'plan');
+    expect(note?.stories).toMatchObject({
+      at: '2026-11-01T10:00:00.000Z',
+      recorded: { taken: { by: 'Demo User' }, at: Date.parse('2026-11-01T10:00:00.000Z') },
+    });
+    expect(await w.gate('CLAIM-12')).toContain('Plan submitted');
+    // Choosing between two of the slice's own plans rewrites one where it is, and keeps who made it.
+    w.place(
+      'CLAIM-13',
+      'plan',
+      await w.planFor('CLAIM-12', 'Sam’s plan.'),
+      { ...OLD, title: T },
+      '2026-11-02T10:00:00.000Z',
+    );
+    w.later();
+    expect((await w.plan('CLAIM-12')).plan?.plan.approach).toBe('Sam’s plan.');
+    const mine = (await w.slice('CLAIM-12')).noteChoices?.find((one) => one.story === 'CLAIM-12');
+    await w.post('/api/slices/CLAIM-12/notes/keep', { kind: 'plan', story: 'CLAIM-12', id: mine?.id });
+    w.later();
+    const chosen = await w.plan('CLAIM-12');
+    expect(chosen.plan?.plan.approach).toBe('Priya’s plan.');
+    expect(chosen.plan?.submittedBy).toBe('Priya Shah');
+  });
+
+  test('notes from before grouping are taken up the same way, once, and do not come and go with scope', async () => {
+    const w = world(A());
+    w.place(
+      'CLAIM-13',
+      'gate-log',
+      '2026-10-01 09:00  Priya Shah: Plan approved',
+      null,
+      '2026-10-01T09:00:00.000Z',
+    );
+    w.place(
+      'CLAIM-13',
+      'plan',
+      await w.planFor('CLAIM-12', 'From before.'),
+      null,
+      '2026-10-01T09:00:00.000Z',
+    );
+    // With a note under the title on the slice, the old ones do not count even while CLAIM-13 is alone.
+    await w.flag('CLAIM-12', 'off', 'Dark.');
+    w.scope('CLAIM-12', false);
+    expect((await w.plan('CLAIM-13')).plan).toBeNull();
+    w.scope('CLAIM-12', true);
+    const page = await w.slice('CLAIM-12');
+    expect(page.storyNotes?.join(' ')).toMatch(
+      /CLAIM-13 holds .*written before notes said which slice they were for/,
+    );
+    expect(page.noteTakeUp).toMatchObject({
+      title: null,
+      label: 'Take up the notes written before stories were shown as one slice',
+    });
+    const before = w.each('CLAIM-13');
+    expect((await takeUpPost(w, null)).status).toBe(200);
+    w.later();
+    untouched(w, 'CLAIM-13', before);
+    expect((await w.plan('CLAIM-12')).plan?.plan.approach).toBe('From before.');
+    expect(await w.gate('CLAIM-12')).toContain('Plan approved');
+    expect((await w.slice('CLAIM-12')).noteTakeUp).toBeUndefined();
+  });
+
+  test('a taking up that fails part way is logged with what was and was not copied, and can be finished', async () => {
+    const w = typo();
+    await w.flag('CLAIM-12', 'off', 'Dark.');
+    await w.decide('CLAIM-12', 'Before the fix');
+    await w.evidence('CLAIM-12', 'test');
+    fix(w);
+    w.fake.failWhen(
+      (call) => call.method === 'POST' && call.body.includes('rangefinder:release-decision'),
+      503,
+    );
+    const failed = await takeUpPost(w, 'status poling');
+    expect(failed.status).toBe(502);
+    expect(failed.body.error).toBe('taken_up_in_part');
+    w.later();
+    expect((await w.gate('CLAIM-12'))[0]).toMatch(
+      /^Notes made under the title ‘status poling’ taken up as copies: \d+ copied, 1 not copied \(the tracker could not be written to: take them up again\)$/,
+    );
+    expect((await w.slice('CLAIM-12')).noteTakeUp?.title).toBe('status poling');
+    expect((await takeUpPost(w, 'status poling')).status).toBe(200);
+    w.later();
+    const shown = await w.shows('CLAIM-12');
+    expect(shown).toMatchObject({ decisions: ['Before the fix'], flag: ['off'], evidence: ['test'] });
+    expect((await w.slice('CLAIM-12')).noteTakeUp).toBeUndefined();
   });
 });

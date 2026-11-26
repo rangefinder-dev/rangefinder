@@ -1,6 +1,7 @@
 import { type User, UserSchema } from '@rangefinder-dev/core';
 import {
   type CreateTasksResult,
+  alreadyCopied,
   copyBy,
   knownStories,
   lineOfWrite,
@@ -74,6 +75,9 @@ export class InMemoryTrackerWriter implements TrackerWriter {
       // rule says, in place of the note it names and no other; it records the slice's title; and
       // every other story is left a pointer to where the slice's notes are.
       const found = await gatherMemoryNotes(this.#store, slice);
+      if (how.copy && how.replace === undefined && alreadyCopied(found, how.copy.of)) {
+        return { created: false, url: null };
+      }
       const target = writeTarget(found, marker, how);
       const members = knownStories(found);
       const put = (

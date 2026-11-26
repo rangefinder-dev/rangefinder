@@ -165,7 +165,7 @@ test('for a slice with no note of its own it says earlier records may be on a st
   const d = deps();
   const first = await report(d, 'CLAIM-30');
   expect(first.err).toContain(
-    'Note: before this run this slice held no notes of its own. If it was shown under another story before, earlier records, evidence among them, may be on a story that is no longer in view: nothing on its stories says where.',
+    'Note: before this run nothing on this slice’s stories named any other story. If it was shown under another story before, earlier records, evidence among them, may be on a story that is no longer in view.',
   );
   const second = await report(d, 'CLAIM-30');
   expect(second.err.join('\n')).not.toMatch(/no longer in view/);

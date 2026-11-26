@@ -101,7 +101,15 @@ export type SliceStoriesRefusal =
   /** A choice named a story that holds no note of the kind. */
   | 'no_such_note'
   /** The note a write was made from is no longer the slice's newest: another act came between. */
-  | 'changed_since_read';
+  | 'changed_since_read'
+  /** Notes made under another title cannot be taken up: a story in scope still carries that title. */
+  | 'title_still_used'
+  /** There is nothing (left) to take up under the title named. */
+  | 'nothing_to_take_up'
+  /** A story the slice's notes name could not be read, so a list would be written without what it holds. */
+  | 'story_unreadable'
+  /** A note of the kind on the story to be written on cannot be read, and the slice's own cannot be kept beside it. */
+  | 'damaged_note';
 
 /** Why the tasks of a plan are not created for a slice shown from several stories. One fixed phrase. */
 export const GROUPED_TASKS_REFUSED =
@@ -116,11 +124,13 @@ interface Named {
   story?: string | undefined;
   /** The key the note in the way names, or the story that holds the newest. */
   key?: string | undefined;
+  /** Several stories the refusal is about: those that still carry a title. */
+  stories?: readonly string[] | undefined;
 }
 
 const PHRASES: Record<
   SliceStoriesRefusal,
-  (named: { slice: string | null; story: string | null; key: string | null }) => string
+  (named: { slice: string | null; story: string | null; key: string | null; stories: string[] }) => string
 > = {
   grouped_tasks: () => GROUPED_TASKS_REFUSED,
   grouping_unread: () =>
@@ -137,6 +147,14 @@ const PHRASES: Record<
     `${story ?? 'The story this slice is shown under'} holds an older note of this kind, and the newest is on ${key ?? 'a story'}, which is no longer shown as part of this slice. Writing now would replace the older one with the newer, and nothing was written. Bring ${key ?? 'that story'} back into scope, or choose on the slice\u2019s page which of the two to keep.`,
   changed_since_read: ({ story }) =>
     `What this was made from is no longer what the slice holds: ${story ? `the newest note of this kind is now on ${story}` : 'it has changed'}, by another person\u2019s act or a newer write. Nothing was written. Read the page again and repeat it there.`,
+  title_still_used: ({ stories }) =>
+    `${stories.length > 0 ? stories.join(', ') : 'A story in scope'} still ${stories.length === 1 ? 'carries' : 'carry'} the title those notes were made under: they are the records of the slice of that title, not notes left behind. Nothing was copied. They can be taken up here only when no story in scope has that title any more.`,
+  nothing_to_take_up: () =>
+    'There is nothing to take up under that title: every such note on this slice\u2019s stories has been copied already, or there is none. Nothing was written.',
+  story_unreadable: ({ story }) =>
+    `${story ?? 'A story'} is named as part of this slice and could not be read just now, so what it holds of this list is not known and nothing was written: writing now could leave its entries out. Try again shortly.`,
+  damaged_note: ({ story }) =>
+    `${story ?? 'The story this slice is shown under'} holds a note of this kind that Rangefinder cannot read (it is damaged, or was written by a newer version), and this slice\u2019s own could not be kept beside it. Nothing was written. Delete that comment on ${story ?? 'the story'} in the tracker, and record this again.`,
   no_such_note: ({ story }) =>
     `${story ?? 'That story'} holds no note of this kind for this slice. Nothing was written. Open the slice again: its notes may have changed.`,
 };
@@ -157,7 +175,12 @@ export class SliceStoriesRefusedError extends Error {
     const given = typeof named === 'string' ? { slice: named } : named;
     const key = (value: string | undefined): string | null =>
       value !== undefined && KEY.test(value) ? value : null;
-    const safe = { slice: key(given.slice), story: key(given.story), key: key(given.key) };
+    const safe = {
+      slice: key(given.slice),
+      story: key(given.story),
+      key: key(given.key),
+      stories: (given.stories ?? []).filter((one) => KEY.test(one)).slice(0, 10),
+    };
     const reason = PHRASES[code](safe);
     super(reason);
     this.name = 'SliceStoriesRefusedError';

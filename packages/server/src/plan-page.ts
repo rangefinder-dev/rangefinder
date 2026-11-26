@@ -148,6 +148,9 @@ export interface StoredPlan {
   id: string | null;
   /** True when the tracker answered it as a note of a slice of stories: it was made for this slice, whatever key it names. */
   vouched: boolean;
+  /** For a plan that is a copy taken up from another title: who took it up and when, and what it copies. */
+  taken: { by: string; on: string } | null;
+  of: string[];
   /** Plans that differ from this one, on other stories of the slice: older, and not used. */
   others: OtherPlan[];
 }
@@ -180,6 +183,8 @@ export async function storedPlan(
     id: note.stories?.id ?? null,
     vouched: note.stories !== undefined,
     others,
+    taken: note.stories?.recorded?.taken ?? null,
+    of: note.stories?.recorded?.of ?? [],
   };
 }
 
@@ -234,6 +239,25 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
       approvals.some((one) => one.hash === other.hash) && approved !== hash
         ? `An approved plan exists on ${brief(other.on, 60)} (kept${whose}); the plan shown is newer and is not approved. Nothing has been dropped: choose on this page which of the two is the slice\u2019s plan, or approve the one shown.`
         : `Another plan is kept on ${brief(other.on, 60)}${whose}. The plan shown${stored.on ? `, on ${brief(stored.on, 60)},` : ''} was kept last and is the one used; the other is left where it is. A person can choose on this page which is the slice\u2019s plan.`,
+    );
+  }
+  // A plan taken up from another title arrives without its approval: an approval is only ever
+  // the act of whoever approved, of the plan as it was theirs to approve. Said, with who
+  // approved the original and when, for as long as the copy has none of its own.
+  if (stored.taken !== null && approved !== hash) {
+    const from = stored.of[0]?.split('#')[0] ?? null;
+    const apart = (await deps.tracker.notesApart?.(slice.key)) ?? null;
+    const was = apart?.notCounted.find(
+      (note) =>
+        note.marker === PLAN_APPROVAL_MARKER &&
+        (note.part === hash || note.text.startsWith(`Plan ${hash} approved`)),
+    );
+    notices.push(
+      `This plan was taken up by ${brief(stored.taken.by, 80)} on ${stored.taken.on}${from ? ` from ${brief(from, 60)}` : ''}${
+        was
+          ? `, where it was approved by ${brief(was.by ?? 'someone who was not recorded', 80)}${was.at ? ` on ${was.at.slice(0, 10)}` : ''}`
+          : ''
+      }. This copy is not approved: it needs its own approval.`,
     );
   }
   // An approval names no slice: its note says which key the slice had when it was given.
