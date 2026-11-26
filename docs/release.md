@@ -260,6 +260,8 @@ rangefinder release pack <version> --out <dir>   # writes change-log.md, release
 - The decision note holds the newest five decisions, one for each release and owner.
 - One evidence report reads at most 2,000 JUnit files, 200 MB in all, 20 MB a file and 50,000 test cases.
 - Where the tracker shows one slice from several stories (`tracker.platformStories`), evidence, flag steps and decisions are the union of what its stories hold, and are written as that union on the story the slice is shown under: see "Notes on a slice shown from several stories" in [jira.md](jira.md) for which notes count and what happens when its stories or its title change.
+- **The pack's hash knows a slice shown from stories by its title**, not by the story it is shown under: the documents are hashed as they read with the slice's key put as its title, and without the sentence listing which of its stories are in view. When the lead story leaves scope the slice is the same slice, and a decision recorded on the pack is still current. The tickets carrying the release are in the hash as before, so a story joining or leaving the release still changes it.
+- A note of evidence, of the flag or of decisions that cannot be read is not written over: what is recorded goes in the slice's own note beside it, and the page names the story the damaged note is on.
 - A slice's note holds at most 20 release decisions. Past that the oldest are let go, the release's page says how many ("2 older release decisions are no longer kept on this slice"), and a decision made on the pack in hand is not among them.
 
 ## Not yet proved

@@ -462,7 +462,9 @@ test('with stories shown as one slice, the tracker section says what can and can
   expect(text).toMatch(
     /made under another title is said on the slice\u2019s page, by story, is not counted and is not written over/,
   );
-  expect(text).toMatch(/the page offers to take the notes up in one act by a person/);
+  expect(text).toMatch(
+    /the page offers to take the notes up: an act by a person that copies them .* an approval is not carried/,
+  );
   expect(text).toMatch(/Not available for such a slice: creating the tasks of an approved plan/);
   expect(text).toMatch(/can still be kept, checked and approved/);
   expect(text).toMatch(/at most 6 such readings a minute, for moves and notes together/);

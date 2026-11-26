@@ -301,6 +301,8 @@ export type KeptSpecification =
       problems: string[];
       /** Other notes under the marker, on the slice's stories, that do not read as a specification: never written over. */
       damaged?: Array<{ on: string; id: string }>;
+      /** The same for the second note, which holds the history. */
+      logDamaged?: Array<{ on: string; id: string }>;
     };
 
 /**
@@ -367,7 +369,13 @@ export async function readSpecification(
       problems,
     };
   }
-  const logNote = await tracker.getNote(sliceKey, SPEC_LOG_MARKER);
+  // The second note, read the same way: one that does not read as a log is named and never written over.
+  const pickedLog = newestReadable(
+    await tracker.getNote(sliceKey, SPEC_LOG_MARKER),
+    (text) => LogSchema.safeParse(machineOf(text)).success,
+  );
+  const logNote = pickedLog.note;
+  const logDamaged = pickedLog.damaged.length > 0 ? { logDamaged: pickedLog.damaged } : {};
   const log = logNote ? LogSchema.safeParse(machineOf(logNote.text)) : null;
   const logged: History | null =
     // The log is the same specification's: it names the key the specification does.
@@ -381,6 +389,7 @@ export async function readSpecification(
     return {
       state: 'kept',
       ...damaged,
+      ...logDamaged,
       spec: { ...definition, ...soundHistory(logged, problems) },
       split: true,
       logged,
@@ -398,6 +407,7 @@ export async function readSpecification(
     return {
       state: 'kept',
       ...damaged,
+      ...logDamaged,
       spec: { ...definition, ...soundHistory(merged, problems) },
       split: true,
       logged,
@@ -471,12 +481,14 @@ export async function keepSpecification(
   const spare = (found?.state === 'none' || found?.state === 'kept' ? (found.damaged ?? []) : []).map(
     (one) => one.id,
   );
+  const spareLog = (found?.state === 'kept' ? (found.logDamaged ?? []) : []).map((one) => one.id);
   const write = async (marker: string, text: string): Promise<boolean> =>
     (await writer.upsertNote(sliceKey, {
       marker,
       text,
       actor,
       ...(marker === SPEC_MARKER && spare.length > 0 ? { spare } : {}),
+      ...(marker === SPEC_LOG_MARKER && spareLog.length > 0 ? { spare: spareLog } : {}),
     })) !== null;
 
   if (notes.single !== null) {

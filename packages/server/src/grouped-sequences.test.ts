@@ -1834,3 +1834,24 @@ describe('third review: what the page says of stories it cannot be sure of', () 
     );
   });
 });
+
+describe('what the boards cost with Specify on', () => {
+  test('the Team board reads each slice’s specification: one listing of comments for each story of each slice it shows; the other boards read no notes', async () => {
+    const w = world([
+      ...A(),
+      story('CLAIM-30', '[iOS] Upload a photo'),
+      story('CLAIM-31', '[And] Upload a photo'),
+      story('CLAIM-40', 'A plain story'),
+    ]);
+    await w.specify('CLAIM-12', 'x');
+    const listings: Record<string, number> = {};
+    for (const path of ['/api/slices', '/api/board', '/api/upstream', '/api/release']) {
+      w.later();
+      const before = w.fake.calls.length;
+      expect((await w.app.request(path)).status).toBe(200);
+      listings[path] = w.fake.calls.slice(before).filter((call) => call.path.includes('/comment')).length;
+    }
+    // Two slices of two stories and one story on its own: five stories, five listings.
+    expect(listings).toEqual({ '/api/slices': 0, '/api/board': 5, '/api/upstream': 0, '/api/release': 0 });
+  });
+});

@@ -203,7 +203,8 @@ function addGroupedNotes(seed: TrackerSeed, retitled = false): void {
   };
   const older = plan('Poll the claim every thirty seconds on each platform.');
   const newer = plan('One subscription on each platform, with polling as the fallback.');
-  const written = { n: 0 };
+  // When each was written, a day apart: the order of the notes, and what a page says of when.
+  const written = { n: Date.parse('2026-11-10T09:00:00.000Z') - 86_400_000 };
   const note = (
     sliceKey: string,
     marker: string,
@@ -211,7 +212,7 @@ function addGroupedNotes(seed: TrackerSeed, retitled = false): void {
     name: string,
     stories: { under: string; members: string[] },
   ): MemoryNote => {
-    written.n += 1;
+    written.n += 86_400_000;
     return {
       sliceKey,
       marker,
@@ -297,13 +298,12 @@ function addGroupedNotes(seed: TrackerSeed, retitled = false): void {
   }
   // A story that was another slice's before it was given this title: its plan is not this slice's.
   const other = plan('Export every claim of the last year as one file.');
-  written.n += 1;
   seed.notes.push({
     sliceKey: 'CLAIM-32',
     marker: 'plan',
     text: other.text,
     attribution: by('Sam Okoro'),
-    written: 0,
+    written: Date.parse('2026-10-20T09:00:00.000Z'),
     stories: { title: 'export claims', under: 'CLAIM-32', members: ['CLAIM-32'] },
   });
 }
