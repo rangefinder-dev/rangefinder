@@ -392,11 +392,15 @@ export async function gateComments(
     );
   }
   const entries: GateEntry[] = [];
+  // Counted by the gates there are, once for each comment a person made: see `readGateComments`.
+  const registered = new Set(GATES.map((gate) => gate.id));
   let read = 0;
   try {
     for (let i = 0; i < looked.length; i += AT_ONCE) {
       const batch = looked.slice(i, i + AT_ONCE);
-      const logs = await Promise.all(batch.map((slice) => readGateComments(deps, slice.key)));
+      const logs = await Promise.all(
+        batch.map((slice) => readGateComments(deps, slice.key, { oncePerGate: registered })),
+      );
       read += batch.length;
       entries.push(...logs.flat());
     }

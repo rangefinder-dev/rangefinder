@@ -338,6 +338,11 @@ export class Moves {
   readonly #read = new Map<string, number[]>();
   /** And for the readings made to look at gates, which use up neither a person's moves nor their reads. */
   readonly #gateReads = new Map<string, number[]>();
+  /**
+   * What the last reading made for gates found each key to be: a slice, or not one. Looked at
+   * only when no reading may be made, to know whom to ask for a gate comment without one.
+   */
+  readonly #readAsSlice = new Map<string, boolean>();
   /** What each person's moves asked of Jira lately, in requests: when, and how many. Newest last. */
   readonly #calls = new Map<string, Array<{ at: number; calls: number }>>();
 
@@ -524,7 +529,13 @@ export class Moves {
     const stage = sent.data.toStage;
     const comment = sent.data.comment ?? '';
     const commented = commentCounts(comment);
-    const looked = await this.#gates(deps, user, own, stage);
+    // What only a slice's move carries: an answer to gates it was asked about, or its stories.
+    const saysSlice =
+      (sent.data.gates?.length ?? 0) > 0 ||
+      sent.data.confirmMembers !== undefined ||
+      sent.data.confirmPlan !== undefined ||
+      sent.data.transitions !== undefined;
+    const looked = await this.#gates(deps, user, own, stage, saysSlice);
     const gates = looked.gates;
     const answered = new Set(sent.data.gates ?? []);
     const held = gates.length > 0 && !(commented && gates.every((gate) => answered.has(gate.id)));
@@ -583,6 +594,8 @@ export class Moves {
     user: User,
     key: string,
     stage: Stage,
+    /** The request itself says the issue is a slice: it carries what only a slice's move does. */
+    saysSlice: boolean,
   ): Promise<{ gates: BrokenGate[]; read: boolean }> {
     const guarding = gatesGuarding(deps.config, stage);
     if (guarding.length === 0) return { gates: [], read: true };
@@ -592,7 +605,14 @@ export class Moves {
     // and nothing held for the boards is touched, and nothing is refused: the gates there are
     // for the stage are said to be ones that could not be checked, and ask for the comment. A
     // request that carries a comment answering them then goes ahead, as a move.
+    //
+    // Only a slice is gated, and with nothing read it is not known what the issue is. So it is
+    // asked only when it is known to be a slice: the last reading made for gates found it one,
+    // or the request carries what only a slice's move does. A task or a defect is not asked for
+    // a comment it never needs; nor is a slice nothing has yet said is one, and that is the
+    // price of it.
     if (!this.#mayLook(user)) {
+      if (!saysSlice && this.#readAsSlice.get(key) !== true) return { gates: [], read: false };
       return {
         read: false,
         gates: guarding.map((gate) => ({
@@ -608,6 +628,12 @@ export class Moves {
       // and dropping it would make every board read again for one person's question.
       deps.tracker.forgetNotes?.();
       const slice = await deps.tracker.getSlice(key);
+      this.#readAsSlice.delete(key);
+      this.#readAsSlice.set(key, slice !== null);
+      if (this.#readAsSlice.size > MAX_COUNTED) {
+        const oldest = this.#readAsSlice.keys().next().value;
+        if (oldest !== undefined) this.#readAsSlice.delete(oldest);
+      }
       if (!slice || slice.stage === stage) return { gates: [], read: true };
       const gates = await brokenGates(deps, {
         slice,

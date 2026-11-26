@@ -2230,6 +2230,31 @@ describe('a move that breaks a gate', () => {
     expect([third.status, third.body.error]).toEqual([429, 'too_many_requests']);
   });
 
+  test('past the bound on gate readings a task or a defect is not asked for a gate comment: only what is known to be a slice is', async () => {
+    const h = harness({ ...FULL, tracker: jira({ enabled: true, perMinute: 4 }) });
+    await connect(h, ADA, ADA_TOKEN);
+    // Twenty readings for gates in a minute, all used up on a slice.
+    for (let i = 0; i < 20; i += 1) {
+      const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+      expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    }
+    // CLAIM-2 was read as a slice a moment ago: it is still asked, with nothing read.
+    const before = h.all().length;
+    const slice = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    expect([slice.status, slice.body.error]).toEqual([409, 'comment_needed']);
+    expect(slice.body.gates[0].reason).toBe('Column limit could not be checked just now.');
+    expect(h.all().length).toBe(before);
+    // A task is not gated, and nothing says it is a slice: it is moved, with no comment asked for.
+    const task = await h.as(ADA).send('POST', '/api/issues/CLAIM-12/move', { toStage: 'in-build' });
+    expect([task.status, task.body.error]).toEqual([200, undefined]);
+    // So is a defect.
+    const defect = await h.as(ADA).send('POST', '/api/issues/CLAIM-71/move', { toStage: 'in-build' });
+    expect([defect.status, defect.body.error]).toEqual([200, undefined]);
+    expect(JSON.stringify([task.body, defect.body])).not.toMatch(
+      /could not be checked|comment was not recorded/,
+    );
+  });
+
   test("the gate-log line that cannot be written with the person's connection is said, and the shared account is not used in its place", async () => {
     const h = harness({ ...FULL, tracker: jira({ enabled: true }, { writes: { enabled: true } }) });
     await connect(h, ADA, ADA_TOKEN);
@@ -2326,8 +2351,45 @@ describe('a move that breaks a gate', () => {
         sum + Object.values(week.counts as Record<string, number>).reduce((a, b) => a + b, 0),
       0,
     );
-    expect(total).toBeLessThanOrEqual(1);
+    expect(total).toBe(1);
+    expect(counted.weeks.flatMap((week: Body) => Object.entries(week.counts))).toEqual([['column-limit', 1]]);
     expect(JSON.stringify(counted)).not.toMatch(/Bob|Ada/);
+  });
+
+  test('the report counts a gate once for each Jira comment, and only the gates there are: 32 lines in one comment are not 32', async () => {
+    const h = harness({
+      ...FULL,
+      modules: { plan: true, review: false, boardSummary: true, reporting: true },
+      tracker: jira({ enabled: true }, { writes: { enabled: true } }),
+    });
+    await connect(h, ADA, ADA_TOKEN);
+    const lines: string[] = [];
+    for (let i = 0; i < 15; i += 1) {
+      lines.push(`Gate comment [column-limit] on the move to In build: r. Comment: again ${i}`);
+      lines.push(`Gate comment [made-up-${i}] on the move to In build: r. Comment: no such gate`);
+    }
+    lines.push('Gate comment [ready-conditions] on the move to Ready: r. Comment: one');
+    lines.push('Gate comment [ready-conditions] on the move to Ready: r. Comment: two');
+    expect(lines).toHaveLength(32);
+    h.jira.addComment('CLAIM-2', doc([...lines, 'rangefinder:gate-comment'].join('\n')), 'acc-bob');
+    // A second comment is a second answer: counted again, once.
+    h.jira.addComment(
+      'CLAIM-2',
+      doc('Gate comment [column-limit] on the move to In build: r. Comment: later\nrangefinder:gate-comment'),
+      'acc-bob',
+    );
+    h.live.deps().tracker.forget?.();
+    const counted = (await h.as(ADA).get('/api/reporting/gates')).body;
+    const sums = new Map<string, number>();
+    for (const week of counted.weeks as Body[]) {
+      for (const [gate, n] of Object.entries(week.counts as Record<string, number>)) {
+        sums.set(gate, (sums.get(gate) ?? 0) + n);
+      }
+    }
+    expect([...sums].sort()).toEqual([
+      ['column-limit', 2],
+      ['ready-conditions', 1],
+    ]);
   });
 
   test('a note whose author Jira does not name is shown as "author not known", whatever its text says', async () => {

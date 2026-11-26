@@ -374,17 +374,31 @@ export const AUTHOR_NOT_KNOWN = 'author not known';
  * - when: the comment's own time in the tracker, never a time in its text. A note the tracker
  *   gives no time for is left out: there is nowhere honest to put it.
  */
-export async function readGateComments(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<GateEntry[]> {
+export async function readGateComments(
+  deps: Pick<Deps, 'tracker'>,
+  sliceKey: string,
+  /**
+   * For a count: `oncePerGate` names the gates there are. Only lines for those are answered
+   * with, and of one comment only the first line for each gate: a person's comment answers a
+   * gate once, however many lines it holds, and an id that is no gate is nothing to count.
+   */
+  options: { oncePerGate?: ReadonlySet<string> } = {},
+): Promise<GateEntry[]> {
   const notes = (await deps.tracker.personGateNotes?.(sliceKey)) ?? [];
   const entries: GateEntry[] = [];
   for (const note of notes) {
     const made = note.at === null ? Number.NaN : Date.parse(note.at);
     if (!Number.isFinite(made)) continue;
     const by = note.author === null ? '' : oneLine(note.author, MAX_BY_CHARS);
+    const counted = new Set<string>();
     for (const line of note.text.split('\n')) {
       const what = oneLine(line, MAX_WHAT_CHARS);
       const said = readGateComment(what);
       if (!said || said.followUp) continue;
+      if (options.oncePerGate) {
+        if (!options.oncePerGate.has(said.gate) || counted.has(said.gate)) continue;
+        counted.add(said.gate);
+      }
       entries.push({ at: new Date(made).toISOString(), by: by === '' ? AUTHOR_NOT_KNOWN : by, what });
     }
   }
