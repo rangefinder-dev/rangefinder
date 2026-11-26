@@ -1122,3 +1122,51 @@ describe('a comment as the person', () => {
     expect(JSON.stringify(refused)).not.toContain('secret detail');
   });
 });
+
+describe("a gate note as the person: the gate-log line that goes with a person's own move", () => {
+  const LINE =
+    '2026-11-24 09:00  Ada Lovelace: Gate comment [column-limit] on the move to In build: r. Comment: c';
+
+  test('is written with their own credential, never the shared one, and the tracker reads it back', async () => {
+    const { raw, writes, jira, tracker } = make();
+    await raw.addGateNote('CLAIM-2', LINE, ada);
+    expect(writes().map((call) => [call.method, call.path])).toEqual([
+      ['POST', '/rest/api/3/issue/CLAIM-2/comment'],
+    ]);
+    expect(writes()[0]?.headers.authorization).toBe(
+      `Basic ${Buffer.from(`ada@example.com:${ADA_TOKEN}`).toString('base64')}`,
+    );
+    expect(jira.shared.filter((call) => call.method !== 'GET' && !call.path.includes('/search'))).toEqual([]);
+    expect(await tracker.personGateNotes('CLAIM-2')).toEqual([LINE]);
+    // A second one is a note of its own, after the first: nothing is read and written back.
+    await raw.addGateNote('CLAIM-2', `${LINE} again`, ada);
+    // What was listed is kept for a moment; whoever writes says so, as after every write.
+    tracker.forgetNotes();
+    expect(await tracker.personGateNotes('CLAIM-2')).toEqual([LINE, `${LINE} again`]);
+  });
+
+  test('only a comment that ends with the marker is one; the shared gate log and plain comments are not', async () => {
+    const { raw, jira, tracker } = make();
+    jira.addComment('CLAIM-2', {
+      type: 'doc',
+      version: 1,
+      content: [
+        {
+          type: 'paragraph',
+          content: [{ type: 'text', text: 'Just talking about rangefinder:gate-comment here.' }],
+        },
+      ],
+    });
+    await raw.addGateNote('CLAIM-2', LINE, ada);
+    expect(await tracker.personGateNotes('CLAIM-2')).toEqual([LINE]);
+    expect(await tracker.getNote('CLAIM-2', 'gate-log')).toBeNull();
+    expect(await tracker.personGateNotes('CLAIM-999')).toEqual([]);
+  });
+
+  test('a person who may not write is told so, and nothing is written for them by anyone', async () => {
+    const { raw, writes, jira } = make();
+    expect((await refusal(raw.addGateNote('CLAIM-2', LINE, bob))).code).toBe('not_allowed_by_jira');
+    expect(jira.comments('CLAIM-2')).toEqual([]);
+    expect(writes().every((call) => call.headers.authorization !== BOT_AUTH)).toBe(true);
+  });
+});

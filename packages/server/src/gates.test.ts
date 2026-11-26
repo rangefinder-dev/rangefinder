@@ -30,9 +30,24 @@ function make(
   });
   const composed = composeLive(config, {});
   const first = composed.deps();
-  const moves = first.trackerMoves ? wrap(first.trackerMoves) : null;
+  // A test's stand-in is made over the real adapter: what it does not replace is the real one's.
+  const real = first.trackerMoves;
+  const bound = real
+    ? (Object.assign(Object.create(null) as object, {
+        tokenCredential: real.tokenCredential.bind(real),
+        whoAmI: real.whoAmI.bind(real),
+        moveToStage: real.moveToStage.bind(real),
+        rank: real.rank.bind(real),
+        priorities: real.priorities.bind(real),
+        setPriority: real.setPriority.bind(real),
+        addComment: real.addComment.bind(real),
+        addGateNote: real.addGateNote.bind(real),
+      }) as TrackerMoves)
+    : null;
+  const moves = bound ? wrap(bound) : null;
   const live: Live = { ...composed, deps: () => ({ ...composed.deps(), trackerMoves: moves }) };
-  const app = createApp(live.deps(), { live });
+  // One clock here, so no allowance is made for two clocks that differ.
+  const app = createApp(live.deps(), { live, gates: { clockAllowanceMs: 0 } });
   const move = async (
     key: string,
     body: unknown,
@@ -218,13 +233,48 @@ describe('the flow', () => {
     expect(done.status).toBe(200);
     expect(comments('CLAIM-2')).toEqual([]);
     expect(await log('CLAIM-2')).toEqual([]);
+    // And the answer says so, so that nobody thinks their words were kept.
+    expect(done.body.beside).toEqual([
+      'No gate was broken when the move was made, so your comment was not recorded.',
+    ]);
+    // A comment of nothing visible was no comment: nothing is said of it.
+    const { move: again } = make({ board: { countBy: 'slice', limits: { ready: null, 'in-build': 50 } } });
+    expect((await again('CLAIM-2', { toStage: 'in-build', comment: ' \u3164 ' })).body.beside ?? []).toEqual(
+      [],
+    );
   });
 
-  test('a body that is not what a move takes is refused as before', async () => {
-    const { move } = make();
-    expect((await move('CLAIM-2', { toStage: 'in-build', comment: 'x'.repeat(1001) })).status).toBe(400);
-    expect((await move('CLAIM-2', { toStage: 'in-build', gates: ['Not An Id'] })).status).toBe(400);
-    expect((await move('CLAIM-2', { toStage: 'in-build', refuse: true })).status).toBe(400);
+  test('a comment nobody can see does not count', async () => {
+    const { move, stageOf } = make();
+    for (const comment of ['\u3164', '\u2800\ufe0f', '\u034f\u115f']) {
+      const asked = await move('CLAIM-2', { toStage: 'in-build', comment, gates: ['column-limit'] });
+      expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    }
+    expect(await stageOf('CLAIM-2')).toBe('ready');
+  });
+
+  test('a body that is not what a move takes is refused as before, and says why where it is the comment or a gate', async () => {
+    const { move, stageOf } = make();
+    const long = await move('CLAIM-2', {
+      toStage: 'in-build',
+      comment: 'x'.repeat(1001),
+      gates: ['column-limit'],
+    });
+    expect([long.status, long.body]).toEqual([
+      400,
+      { error: 'bad_request', reason: 'A comment can be at most 1,000 characters: this one is 1,001.' },
+    ]);
+    const id = await move('CLAIM-2', { toStage: 'in-build', comment: 'ok', gates: ['Not An Id'] });
+    expect([id.status, id.body]).toEqual([
+      400,
+      {
+        error: 'bad_request',
+        reason: 'A gate named in the request is not a gate id. Reload the page and make the move again.',
+      },
+    ]);
+    const other = await move('CLAIM-2', { toStage: 'in-build', refuse: true });
+    expect([other.status, other.body]).toEqual([400, { error: 'bad_request' }]);
+    expect(await stageOf('CLAIM-2')).toBe('ready');
   });
 
   test('a slice of several tickets: one confirmation answers the list and the gates together', async () => {
@@ -423,7 +473,137 @@ describe('the walk points out what was moved in Jira itself', () => {
 
   test('with nothing sitting past a gate it is there and empty', async () => {
     const { get } = make({ board: { limits: { ready: null, 'in-build': null, 'in-testing': null } } });
-    expect((await get('/api/board')).body.gates).toEqual({ sitting: [], more: 0, notLookedAt: 0 });
+    expect((await get('/api/board')).body.gates).toEqual({
+      sitting: [],
+      unknown: [],
+      more: 0,
+      notLookedAt: 0,
+    });
+  });
+});
+
+describe('the walk goes by the stage and the time of a comment, not by its gate alone', () => {
+  const OVER_TESTING = {
+    modules: { specify: true },
+    board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': 1 } },
+  };
+  /** A move made in Jira itself: straight to the tracker, with nothing asked of Rangefinder. */
+  const inJira = async (live: Live, key: string, stage: string) => {
+    const deps = live.deps();
+    await deps.trackerMoves?.moveToStage(
+      key,
+      { stage: stage as 'ready' },
+      { authorization: async () => 'x' },
+    );
+    deps.tracker.forget?.();
+  };
+  const sittingOf = async (get: ReturnType<typeof make>['get'], key: string) =>
+    ((await get('/api/board')).body.gates.sitting as Body[])
+      .filter((one) => one.key === key)
+      .map((one) => `${one.gate.id}@${one.stage}`)
+      .sort();
+
+  test('a comment for In build does not answer for In testing, where the slice was then moved in Jira', async () => {
+    const { get, move, live } = make(OVER_TESTING);
+    const done = await move('CLAIM-2', { toStage: 'in-build', comment: WHY, gates: ['column-limit'] });
+    expect(done.status).toBe(200);
+    // In build is over its limit and CLAIM-2 has its comment for it: not pointed out.
+    expect(await sittingOf(get, 'CLAIM-2')).toEqual([]);
+    await inJira(live, 'CLAIM-2', 'in-testing');
+    // In testing is over its limit too, and the comment CLAIM-2 has is for another column.
+    expect(await sittingOf(get, 'CLAIM-2')).toEqual(['column-limit@in-testing']);
+  });
+
+  test('a comment, then back out, then in again through Jira: the comment was for the earlier visit', async () => {
+    const { get, move, live } = make({ modules: { specify: true }, board: { limits: { ready: null } } });
+    const done = await move('CLAIM-20', { toStage: 'ready', comment: WHY, gates: ['ready-conditions'] });
+    expect(done.status).toBe(200);
+    expect(await sittingOf(get, 'CLAIM-20')).toEqual([]);
+    await inJira(live, 'CLAIM-20', 'backlog');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await inJira(live, 'CLAIM-20', 'ready');
+    expect(await sittingOf(get, 'CLAIM-20')).toEqual(['ready-conditions@ready']);
+  });
+
+  test('a column over its limit names the slices that came in last, as many as it is over by, and not those there first', async () => {
+    const { get, live } = make({ board: { countBy: 'slice', limits: { ready: null, 'in-build': 2 } } });
+    // A slice and a defect are in build already, which is its limit. Two more are moved in, in
+    // Jira itself, one after the other.
+    await inJira(live, 'CLAIM-2', 'in-build');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await inJira(live, 'CLAIM-3', 'in-build');
+    const board = (await get('/api/board')).body.gates;
+    const column = (await get('/api/board/columns')).body.columns.find((c: Body) => c.stage === 'in-build');
+    const over = column.count - column.limit;
+    const named = (board.sitting as Body[])
+      .filter((one) => one.gate.id === 'column-limit')
+      .map((one) => one.key);
+    // Latest first, and CLAIM-1, which was there before the column filled, is never among them.
+    expect(named.slice(0, 2)).toEqual(['CLAIM-3', 'CLAIM-2'].slice(0, Math.min(2, over)));
+    expect(named).not.toContain('CLAIM-1');
+    expect(named.length).toBeLessThanOrEqual(over);
+    expect(board.unknown).toEqual([]);
+  });
+
+  test('where the tracker keeps no record of when a slice entered a stage, the column is said to be over and no slice is named', async () => {
+    const { get, live } = make({ board: { countBy: 'slice', limits: { ready: null, 'in-build': 1 } } });
+    await inJira(live, 'CLAIM-2', 'in-build');
+    const tracker = live.deps().tracker as { stageHistory?: unknown };
+    tracker.stageHistory = undefined;
+    const board = (await get('/api/board')).body.gates;
+    expect((board.sitting as Body[]).filter((one) => one.gate.id === 'column-limit')).toEqual([]);
+    expect(board.unknown).toHaveLength(1);
+    expect(board.unknown[0]).toMatchObject({ stage: 'in-build', gate: { id: 'column-limit' } });
+    expect(board.unknown[0].gate.reason).toMatch(
+      /^In build holds \d+ of 1 slices( and defects)?: over the limit the team set\. Which slice went past the gate is not known: this tracker keeps no record of when a slice entered a stage\.$/,
+    );
+  });
+
+  test('a gate broken between the reading and the move: the move stands with no comment, and the walk points it out', async () => {
+    // The column fills (in Jira) after the gates were looked at and before the move is made.
+    let fill: (() => Promise<void>) | null = null;
+    const { get, move, live, stageOf } = make(
+      { board: { countBy: 'slice', limits: { ready: null, 'in-build': 3 } } },
+      (moves) =>
+        Object.assign(Object.create(moves) as TrackerMoves, {
+          moveToStage: async (...args: Parameters<TrackerMoves['moveToStage']>) => {
+            await fill?.();
+            return moves.moveToStage(...args);
+          },
+        }),
+    );
+    fill = async () => {
+      fill = null;
+      await inJira(live, 'CLAIM-3', 'in-build');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    const done = await move('CLAIM-2', { toStage: 'in-build' });
+    expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-2')).toBe('in-build');
+    expect(await sittingOf(get, 'CLAIM-2')).toEqual(['column-limit@in-build']);
+  });
+});
+
+describe('two clocks that differ a little', () => {
+  test('a comment timed just before the entry Jira records still answers it: the allowance is two minutes', async () => {
+    const config = RangefinderConfigSchema.parse({
+      modules: { plan: false, review: false, boardSummary: true },
+      tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true } },
+      identity: local,
+      demo: true,
+      board: FULL_BUILD,
+    });
+    const live = composeLive(config, {});
+    // The server's clock is ninety seconds behind the tracker's.
+    const app = createApp(live.deps(), { live, moves: { now: () => Date.now() - 90_000 } });
+    const res = await app.request('/api/issues/CLAIM-2/move', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ toStage: 'in-build', comment: WHY, gates: ['column-limit'] }),
+    });
+    expect(res.status).toBe(200);
+    const board = await (await app.request('/api/board')).json();
+    expect((board.gates.sitting as Body[]).some((one) => one.key === 'CLAIM-2')).toBe(false);
   });
 });
 

@@ -175,58 +175,190 @@ export async function brokenGates(
 export const MAX_SITTING_LOOKED = 30;
 const MAX_SITTING_LISTED = 10;
 const AT_ONCE = 4;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * How far a comment's time may be before the entry it answers and still answer it. The comment
+ * is timed by this server and the entry by the tracker, and two clocks differ; a line of the
+ * gate log Rangefinder keeps is also only timed to the minute. Two minutes.
+ */
+export const CLOCK_ALLOWANCE_MS = 2 * 60_000;
+/** How far back the walk asks the tracker when a slice entered where it stands. */
+const ENTRY_WEEKS = 12;
+
+/** The gates that are broken by the column, not by the slice: the walk names who came in last. */
+const OF_THE_COLUMN: ReadonlySet<string> = new Set([columnLimitGate.id]);
 
 /**
- * For the walk of the board: the slices sitting at a stage a gate guards, breaking it, with no
- * comment for that gate in their gate log. A move made in Jira itself is not seen when it is
- * made; this is where it is pointed out. A tracker that fails part way costs the rest of this
- * reading, never the board.
+ * When each ticket last entered the stage it stands at, by the tracker's own history. Null
+ * where the tracker keeps none, or it could not be read: nothing is then known of any entry.
+ */
+async function entries(deps: GateDeps, team: string | null): Promise<Map<string, number> | null> {
+  if (!deps.tracker.stageHistory) return null;
+  try {
+    const since = new Date(deps.clock.now().getTime() - ENTRY_WEEKS * 7 * DAY_MS);
+    const read = await deps.tracker.stageHistory(team === null ? {} : { owningTeam: team }, { since });
+    const entered = new Map<string, number>();
+    for (const item of read.items) {
+      const last = item.transitions.at(-1);
+      const at = last ? Date.parse(last.at) : Number.NaN;
+      // Only a move into the stage is an entry: where a ticket was first seen says nothing of when it came.
+      if (last && item.transitions.length > 1 && Number.isFinite(at))
+        entered.set(`${item.key}\u0001${last.stage}`, at);
+    }
+    return entered;
+  } catch (error) {
+    if (!(error instanceof PortUnavailableError)) throw error;
+    return null;
+  }
+}
+
+/**
+ * For the walk of the board: the slices sitting past a gate with no comment recorded for it. A
+ * move made in Jira itself is not seen when it is made; this is where it is pointed out. A
+ * tracker that fails part way costs the rest of this reading, never the board.
  *
- * What it cannot tell: a comment recorded for an earlier visit to the same stage counts, and a
- * column over its limit names every slice in it that has no comment, not the one that came last.
+ * A comment answers only when it is for the same gate and the same stage, and was recorded at or
+ * after the slice last entered that stage (by the tracker's history; where there is none for the
+ * slice, the gate and the stage are all that can be matched).
+ *
+ * A column over its limit names the slices that came into it when it was already full: of
+ * everything in the column in the order it arrived, those past the limit. Where limits count
+ * tasks, whose arrival no history has, it is the slices that came in last, as many as the column
+ * is over by. Without a history nobody is named: the column is said to be over, and that which
+ * slice went past the gate is not known.
  */
 export async function gatesSitting(
   deps: GateDeps,
   slices: readonly Slice[],
   team: string | null,
+  options: { clockAllowanceMs?: number } = {},
 ): Promise<BoardGates> {
+  const allowance = options.clockAllowanceMs ?? CLOCK_ALLOWANCE_MS;
   const candidates = slices
     .filter((slice) => gatesGuarding(deps.config, slice.stage).length > 0)
     .sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage));
   const looked = candidates.slice(0, MAX_SITTING_LOOKED);
   const reading = gateReading(deps);
   const sitting: SittingGate[] = [];
+  const unknown: BoardGates['unknown'] = [];
   let read = 0;
   try {
+    // What each slice looked at breaks, by its own stage.
+    const found: Array<{ slice: Slice; broken: BrokenGate[] }> = [];
     for (let i = 0; i < looked.length; i += AT_ONCE) {
       const batch = looked.slice(i, i + AT_ONCE);
-      const found = await Promise.all(
-        batch.map(async (slice) => {
-          const broken = await brokenGates(deps, { slice, stage: slice.stage, team, sitting: true }, reading);
-          if (broken.length === 0) return [];
-          const answered = new Set(
-            (await readGateLog(deps, slice.key)).flatMap((entry) => readGateComment(entry.what)?.gate ?? []),
+      const broken = await Promise.all(
+        batch.map((slice) => brokenGates(deps, { slice, stage: slice.stage, team, sitting: true }, reading)),
+      );
+      batch.forEach((slice, at) => {
+        found.push({ slice, broken: broken[at] ?? [] });
+      });
+      read += batch.length;
+    }
+    const any = found.some((one) => one.broken.length > 0);
+    // The history is asked for only when something is broken: it is what says who came when.
+    const entered = any ? await entries(deps, team) : null;
+    const enteredAt = (key: string, stage: Stage): number | null =>
+      entered?.get(`${key}\u0001${stage}`) ?? null;
+
+    const pending: Array<{ slice: Slice; gate: BrokenGate }> = [];
+    // A gate of the column: who is named goes by the order of arrival.
+    const named = new Set<string>();
+    const stages = [...new Set(found.map((one) => one.slice.stage))];
+    for (const stage of stages) {
+      const here = found.filter((one) => one.slice.stage === stage);
+      for (const gate of here.flatMap((one) => one.broken).filter((held) => OF_THE_COLUMN.has(held.id))) {
+        if (named.has(`${gate.id}\u0001${stage}`)) continue;
+        named.add(`${gate.id}\u0001${stage}`);
+        if (entered === null) {
+          unknown.push({
+            stage,
+            gate: {
+              ...gate,
+              reason:
+                `${gate.reason} Which slice went past the gate is not known: this tracker keeps no record of when a slice entered a stage.`.slice(
+                  0,
+                  MAX_GATE_REASON,
+                ),
+            },
+          });
+          continue;
+        }
+        const board = await reading.board(team);
+        const column = board.columns.find((held) => held.stage === stage);
+        if (!column || column.limit === null) continue;
+        const arrival = (key: string): number => enteredAt(key, stage) ?? 0;
+        const latestFirst = [...here].sort((a, b) => arrival(b.slice.key) - arrival(a.slice.key));
+        let past: Slice[];
+        if (board.countBy === 'slice') {
+          // Everything the column counts, oldest first: those past the limit came into a full column.
+          const defects = board.defects
+            .filter((defect) => defect.stage === stage)
+            .map((defect) => defect.key);
+          const order = [...here.map((one) => one.slice.key), ...defects].sort(
+            (a, b) => arrival(a) - arrival(b),
           );
-          return broken
-            .filter((gate) => !answered.has(gate.id))
-            .map(
-              (gate): SittingGate => ({
-                key: slice.key,
-                title: slice.title.slice(0, 500),
-                stage: slice.stage,
-                gate,
-              }),
-            );
+          const late = new Set(order.slice(column.limit));
+          past = latestFirst.map((one) => one.slice).filter((slice) => late.has(slice.key));
+        } else {
+          past = latestFirst.map((one) => one.slice).slice(0, Math.max(0, column.count - column.limit));
+        }
+        for (const slice of past) {
+          const mine = here
+            .find((one) => one.slice.key === slice.key)
+            ?.broken.find((held) => held.id === gate.id);
+          if (mine) pending.push({ slice, gate: mine });
+        }
+      }
+    }
+    // A gate of the slice itself: every slice that breaks it.
+    for (const one of found) {
+      for (const gate of one.broken)
+        if (!OF_THE_COLUMN.has(gate.id)) pending.push({ slice: one.slice, gate });
+    }
+    // Then the gate log of each slice still in question, read once: a comment for that gate and
+    // that stage, recorded at or after the slice came in, answers it.
+    const logs = new Map<string, Promise<Array<{ gate: string; stage: Stage | null; at: number }>>>();
+    const logOf = (key: string) => {
+      let held = logs.get(key);
+      if (!held) {
+        held = readGateLog(deps, key).then((log) =>
+          log.flatMap((entry) => {
+            const said = readGateComment(entry.what);
+            return said && !said.followUp
+              ? [{ gate: said.gate, stage: said.stage, at: Date.parse(entry.at) }]
+              : [];
+          }),
+        );
+        logs.set(key, held);
+      }
+      return held;
+    };
+    for (let i = 0; i < pending.length; i += AT_ONCE) {
+      const batch = pending.slice(i, i + AT_ONCE);
+      const answered = await Promise.all(
+        batch.map(async ({ slice, gate }) => {
+          const came = enteredAt(slice.key, slice.stage);
+          return (await logOf(slice.key)).some(
+            (said) =>
+              said.gate === gate.id &&
+              said.stage === slice.stage &&
+              (came === null || (Number.isFinite(said.at) && said.at >= came - allowance)),
+          );
         }),
       );
-      read += batch.length;
-      sitting.push(...found.flat());
+      batch.forEach(({ slice, gate }, at) => {
+        if (!answered[at]) {
+          sitting.push({ key: slice.key, title: slice.title.slice(0, 500), stage: slice.stage, gate });
+        }
+      });
     }
   } catch (error) {
     if (!(error instanceof PortUnavailableError)) throw error;
   }
   return {
     sitting: sitting.slice(0, MAX_SITTING_LISTED),
+    unknown: unknown.slice(0, 10),
     more: Math.max(0, sitting.length - MAX_SITTING_LISTED),
     notLookedAt: candidates.length - read,
   };
@@ -234,7 +366,6 @@ export async function gatesSitting(
 
 /** How many slices' gate logs are read for one count of gate comments, the most lately changed first. */
 export const MAX_GATE_LOGS_READ = 60;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Gate comments by week and by gate, for one team or for all: counted from the gate logs of the

@@ -31,6 +31,9 @@ export type TrackerMovesConfig = z.infer<typeof TrackerMovesConfigSchema>;
  *
  * What it returns is a secret: it goes into one request header and nowhere else.
  */
+/** The marker of a gate note a person wrote themselves, apart from the gate log Rangefinder keeps. */
+export const PERSON_GATE_MARKER = 'gate-comment';
+
 export interface PersonCredential {
   /** The value of the Authorization header for one request. Asked afresh for every request. */
   authorization(): Promise<string>;
@@ -263,4 +266,11 @@ export interface TrackerMoves {
    * from the request that made the move.
    */
   addComment(key: string, text: string, as: PersonCredential): Promise<void>;
+  /**
+   * Adds the person's own gate note to the issue: the lines the slice's gate log gains for a move
+   * of theirs that broke a gate. Written as the person, as a note of its own that is only ever
+   * added, never read and written back, so no other account's credential is needed for it.
+   * `Tracker.personGateNotes` reads such notes back.
+   */
+  addGateNote(key: string, text: string, as: PersonCredential): Promise<void>;
 }

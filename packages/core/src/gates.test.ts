@@ -57,7 +57,7 @@ describe('the line a gate comment leaves in the gate log', () => {
     expect(line).toBe(
       'Gate comment [ready-conditions] on the move to Ready: There is no specification yet. Comment: The customer call is tomorrow: we start now.',
     );
-    expect(readGateComment(line)).toEqual({ gate: 'ready-conditions', followUp: false });
+    expect(readGateComment(line)).toEqual({ gate: 'ready-conditions', followUp: false, stage: 'ready' });
   });
 
   it('says so when only part of the move was made', () => {
@@ -68,7 +68,7 @@ describe('the line a gate comment leaves in the gate log', () => {
       partly: true,
     });
     expect(partly).toContain('on the move to In build (only part of it was made):');
-    expect(readGateComment(partly)).toEqual({ gate: 'column-limit', followUp: false });
+    expect(readGateComment(partly)).toEqual({ gate: 'column-limit', followUp: false, stage: 'in-build' });
   });
 
   it('keeps the gate and the reason when the words are long, and stays within one line of the log', () => {
@@ -124,5 +124,46 @@ describe('gate comments counted by week', () => {
       { week: '2026-11-16', counts: {} },
       { week: '2026-11-23', counts: {} },
     ]);
+  });
+});
+
+describe('fix pass: comments nobody can see, and which move a line is for', () => {
+  it('a comment of only blank or invisible code points does not count', () => {
+    for (const blank of [
+      'ㅤ', // Hangul filler
+      'ᅟᅠﾠ', // Hangul choseong, jungseong and halfwidth fillers
+      '⠀', // Braille blank
+      '️︀', // variation selectors
+      '\u{e0100}', // a variation selector supplement
+      '͏', // combining grapheme joiner
+      '­؜᠎⁠⁤﻿', // soft hyphen and other ignorables
+      '\u{e0020}\u{e007f}', // tags
+      ' ㅤ⠀️\n',
+    ]) {
+      expect(commentCounts(blank)).toBe(false);
+    }
+    expect(commentCounts('ㅤa')).toBe(true);
+    expect(commentCounts('⠀ ok')).toBe(true);
+    expect(commentCounts('\u{1f44d}️')).toBe(true);
+    expect(commentCounts('한')).toBe(true);
+  });
+
+  it('a line says which stage its move was to, and that is read back', () => {
+    const line = gateCommentLine({
+      gate: { id: 'column-limit', name: 'Column limit', reason: 'r.' },
+      toStage: 'in-testing',
+      comment: 'c',
+    });
+    expect(readGateComment(line)).toEqual({ gate: 'column-limit', followUp: false, stage: 'in-testing' });
+    const partly = gateCommentLine({
+      gate: { id: 'ready-conditions', name: 'Ready conditions', reason: 'r.' },
+      toStage: 'ready',
+      comment: 'c',
+      partly: true,
+    });
+    expect(readGateComment(partly)?.stage).toBe('ready');
+    expect(
+      readGateComment('Gate comment [column-limit] on the move to Nowhere: r. Comment: c')?.stage,
+    ).toBeNull();
   });
 });

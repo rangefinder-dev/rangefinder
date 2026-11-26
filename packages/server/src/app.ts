@@ -132,6 +132,8 @@ export interface AppOptions {
   releasePack?: PackOptions;
   /** For moving work from the boards: the clock its bound on how often is held by. Tests pass one. */
   moves?: Pick<MovesOptions, 'now'>;
+  /** For the walk's reading of gates: how far two clocks may differ. Tests with one clock pass nought. */
+  gates?: { clockAllowanceMs?: number };
   /** For the Specify module: the clock its daily counts go by. Tests pass one. */
   specify?: Pick<SpecifyOptions, 'now'>;
   /** For the reporting module: how long its readings are held, and by which clock. Tests pass their own. */
@@ -439,7 +441,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         ...(config.modules.specify === true ? { specify: (slices) => boardSpecify(deps, slices) } : {}),
         // With moves on, the walk also points out the slices sitting past a gate with no comment
         // recorded: what was moved in Jira itself. With moves off there are no gates at all.
-        ...(movesOf(live.file) ? { gates: (slices, team) => gatesSitting(deps, slices, team) } : {}),
+        ...(movesOf(live.file)
+          ? { gates: (slices, team) => gatesSitting(deps, slices, team, options.gates) }
+          : {}),
       }),
     );
   });

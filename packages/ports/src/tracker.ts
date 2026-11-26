@@ -320,6 +320,12 @@ export interface Tracker {
    */
   forget?(): void;
   /**
+   * The gate notes people wrote themselves on the slice's ticket (`TrackerMoves.addGateNote`),
+   * oldest first, each as its text. They are anybody's comments that end with the marker, so
+   * what they say is what the ticket says, not proof: as the gate log itself is.
+   */
+  personGateNotes?(sliceKey: string): Promise<string[]>;
+  /**
    * Whether the tracker appears to have the book's three automations. Reads only. Left out by a
    * tracker that has no way to be asked; `unreadable` for each one an adapter cannot tell.
    */

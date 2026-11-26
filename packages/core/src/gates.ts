@@ -26,11 +26,18 @@ export const BrokenGateSchema = z.object({
 export type BrokenGate = z.infer<typeof BrokenGateSchema>;
 
 /**
- * Whether a comment counts: it has something in it that is not white space or an invisible
- * character. There is no other test of a comment, and there is not meant to be.
+ * What nobody can see: white space, control and format characters, everything Unicode says is
+ * ignorable by default (the Hangul fillers, variation selectors, the combining grapheme joiner,
+ * tags), and the Braille blank, which is a letter that draws nothing.
+ */
+const NOT_VISIBLE = /[\s\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]+/gu;
+
+/**
+ * Whether a comment counts: it has at least one character that can be seen. There is no other
+ * test of a comment, and there is not meant to be.
  */
 export function commentCounts(comment: string | null | undefined): boolean {
-  return typeof comment === 'string' && comment.replace(/[\s\p{Cf}\p{Cc}]+/gu, '') !== '';
+  return typeof comment === 'string' && comment.replace(NOT_VISIBLE, '') !== '';
 }
 
 const STAGE_SAID: Record<Stage, string> = {
@@ -77,12 +84,24 @@ export function gateCommentLine(input: {
   return `${head}${cut(flat(input.comment), Math.max(1, MAX_LINE - head.length))}`;
 }
 
-const GATE_LINE = /^Gate comment \[([a-z][a-z0-9-]{0,39})\] (on the move|follow-up)/;
+const GATE_LINE =
+  /^Gate comment \[([a-z][a-z0-9-]{0,39})\] (on the move to ([A-Za-z ]{1,30}?)(?: \(only part of it was made\))?:|follow-up)/;
+const STAGE_BY_NAME = new Map(Object.entries(STAGE_SAID).map(([stage, name]) => [name, stage as Stage]));
 
-/** Which gate a line of the gate log is a comment for. Null for a line that is not one. */
-export function readGateComment(what: string): { gate: string; followUp: boolean } | null {
+/**
+ * Which gate a line of the gate log is a comment for, and which stage the move it went with was
+ * to (null when the line does not say one that is known). Null for a line that is not one.
+ */
+export function readGateComment(
+  what: string,
+): { gate: string; followUp: boolean; stage: Stage | null } | null {
   const found = GATE_LINE.exec(what);
-  return found?.[1] ? { gate: found[1], followUp: found[2] === 'follow-up' } : null;
+  if (!found?.[1]) return null;
+  return {
+    gate: found[1],
+    followUp: found[2] === 'follow-up',
+    stage: STAGE_BY_NAME.get(found[3] ?? '') ?? null,
+  };
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -143,6 +162,14 @@ export type SittingGate = z.infer<typeof SittingGateSchema>;
  */
 export const BoardGatesSchema = z.object({
   sitting: z.array(SittingGateSchema).max(20),
+  /**
+   * Columns past a gate where which slice went past it is not known (the tracker keeps no
+   * record of when a slice entered a stage): the column and why, naming no slice.
+   */
+  unknown: z
+    .array(z.object({ stage: z.string().min(1).max(40), gate: BrokenGateSchema }))
+    .max(10)
+    .default([]),
   /** How many more there are than are listed. */
   more: z.number().int().min(0),
   /** How many slices were not looked at: more than are read for one walk. */

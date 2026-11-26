@@ -146,6 +146,23 @@ function inTurn<T>(
   });
 }
 
+/**
+ * One line of a gate log as it is kept, for whoever writes it: when, to the minute in UTC, who,
+ * and what. The name loses its colons and both are made one bounded line, as for every entry,
+ * so neither can pass for a second entry or change who an entry reads as being by.
+ */
+export function gateLogLine(at: Date, actor: Pick<User, 'name'>, what: string): string {
+  const by =
+    oneLine(actor.name.replace(/[:\uFF1A\uA789\u2236\uFE55]/g, ' '), MAX_BY_CHARS) || 'a signed-in person';
+  const when = at.toISOString();
+  return `${when.slice(0, 10)} ${when.slice(11, 16)}  ${by}: ${oneLine(what, MAX_WHAT_CHARS)}`;
+}
+
+/** The first line of a note a person wrote themselves: when, to the millisecond, in UTC. */
+const WRITTEN_AT = /^at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/;
+/** That line, for whoever writes such a note. */
+export const writtenAtLine = (at: Date): string => `at ${at.toISOString()}`;
+
 /** What became of one line: written, not needed, or not written and why. */
 export type GateOutcome = { written: true } | { written: false; why: string | null };
 
@@ -343,14 +360,40 @@ export async function recordReviewGate(
  */
 export async function readGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<GateEntry[]> {
   const note = await deps.tracker.getNote(sliceKey, GATE_LOG_MARKER);
-  if (!note) return [];
+  // The lines people wrote themselves, with their own account, for moves of theirs that broke a
+  // gate: notes of their own beside the log, read with it and put in order of time with it.
+  const own = (await deps.tracker.personGateNotes?.(sliceKey)) ?? [];
+  if (!note && own.length === 0) return [];
+  const time = (line: string): string => TIMED.exec(line)?.[0] ?? '';
+  // A person's note says when it was written to the second, on a line of its own: its entries
+  // are then timed by that, where it is the very minute the entry's own line says.
+  const exact = new Map<string, string>();
+  const ownLines = own.flatMap((text) => {
+    const kept = text
+      .split('\n')
+      .map((line) => line.trimEnd())
+      .filter((line) => line !== '');
+    const said = WRITTEN_AT.exec(kept[0] ?? '')?.[1];
+    const at = said !== undefined && !Number.isNaN(Date.parse(said)) ? said : null;
+    const entries = at === null ? kept : kept.slice(1);
+    if (at !== null) {
+      for (const line of entries) {
+        if (time(line) === `${at.slice(0, 10)} ${at.slice(11, 16)}`) exact.set(line, at);
+      }
+    }
+    return entries;
+  });
+  const lines = [...linesOf(note), ...ownLines]
+    .map((line, at) => ({ line, at }))
+    .sort((a, b) => (time(a.line) < time(b.line) ? -1 : time(a.line) > time(b.line) ? 1 : a.at - b.at))
+    .map((one) => one.line);
   const entries: GateEntry[] = [];
-  for (const line of linesOf(note)) {
+  for (const line of lines) {
     const entry = parseLine(line);
     // Whoever edited the note may have put anything on a line: what is handed on is bounded all the same.
     if (entry)
       entries.push({
-        at: entry.at,
+        at: exact.get(line) ?? entry.at,
         by: oneLine(entry.by, MAX_BY_CHARS),
         what: oneLine(withoutId(entry.what), MAX_WHAT_CHARS),
       });

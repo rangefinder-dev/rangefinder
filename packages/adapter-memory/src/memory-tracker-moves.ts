@@ -19,7 +19,7 @@ import {
   type TrackerAccount,
   type TrackerMoves,
 } from '@rangefinder-dev/ports';
-import { storeOf } from './memory-store.js';
+import { type MemoryStore, storeOf } from './memory-store.js';
 import type { InMemoryTracker } from './memory-tracker.js';
 import type { TrackerSeed } from './sample-data.js';
 
@@ -39,12 +39,14 @@ const URGENT: readonly string[] = ['Highest', 'High'];
  */
 export class InMemoryTrackerMoves implements TrackerMoves {
   readonly #seed: TrackerSeed;
+  readonly #store: MemoryStore;
   readonly #comments: Array<{ key: string; text: string }> = [];
 
   constructor(tracker: InMemoryTracker) {
     const store = storeOf(tracker);
     if (!store) throw new Error('InMemoryTrackerMoves needs the InMemoryTracker it moves the data of');
     this.#seed = store.seed;
+    this.#store = store;
   }
 
   /** There is no account to hold a token for: whatever is pasted stands for the sample data and is sent nowhere. */
@@ -70,6 +72,7 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     }
     // Held: everything was checked, and this is where it would be made.
     if (to.hold === true) throw new MoveRefusedError('comment_needed');
+    this.#entered(key, found.kind, found.issue.stage, to.stage);
     found.issue.stage = to.stage;
     return { now: this.#now(key), written: `The sample data now has it at ${to.stage}.` };
   }
@@ -117,6 +120,46 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     defect.priority = priority;
     defect.urgent = URGENT.includes(priority);
     return { now: this.#now(key), written: `The sample data now has its priority as ${priority}.` };
+  }
+
+  /** Kept with the sample data, apart from the notes its writer keeps: the person's own. */
+  async addGateNote(key: string, text: string, _as: PersonCredential): Promise<void> {
+    this.#find(key);
+    this.#store.personGateNotes.push({ key, text });
+  }
+
+  /**
+   * A slice or a defect entered a stage: said in the sample data's history, with when, as a
+   * real tracker's changelog would say it. A task has no history here.
+   */
+  #entered(key: string, kind: MoveKind, from: Stage, to: Stage): void {
+    if (kind === 'task') return;
+    const at = this.#store.now();
+    this.#seed.history ??= [];
+    const history = this.#seed.history;
+    let item = history.find((held) => held.key === key);
+    if (!item) {
+      const ticket =
+        this.#seed.slices.find((held) => held.key === key) ??
+        (this.#seed.defects ?? []).find((held) => held.key === key);
+      item = {
+        key,
+        kind,
+        owningTeam: ticket?.owningTeam ?? null,
+        transitions: [{ stage: from, at: ticket?.updatedAt ?? new Date(at).toISOString() }],
+        partial: true,
+      };
+      history.push(item);
+    } else if (item.transitions.at(-1)?.stage !== from) {
+      // Where it stood was not what the history ended with: said first, so the steps are whole.
+      item.transitions.push({ stage: from, at: item.transitions.at(-1)?.at ?? new Date(at).toISOString() });
+    }
+    const last = Date.parse(item.transitions.at(-1)?.at ?? '');
+    // Never before the step it follows: a history is in order of time.
+    item.transitions.push({
+      stage: to,
+      at: new Date(Number.isFinite(last) ? Math.max(last, at) : at).toISOString(),
+    });
   }
 
   /** Kept with the sample data, in memory: there is no account to write it as. */
@@ -187,10 +230,12 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     if (to.hold === true) throw new MoveRefusedError('comment_needed', { members, plan });
     for (const [at, task] of tasks.entries()) if (members[at]?.outcome === 'will_move') task.stage = target;
     // The slice then stands where the least advanced of its stories does.
-    slice.stage = tasks.reduce<Stage>(
+    const stands = tasks.reduce<Stage>(
       (least, task) => (stageIndex(task.stage) < stageIndex(least) ? task.stage : least),
       tasks[0]?.stage ?? target,
     );
+    if (stands !== slice.stage) this.#entered(slice.key, 'slice', slice.stage, stands);
+    slice.stage = stands;
     return {
       now: this.#now(slice.key),
       written: 'The sample data now has the stories that were to move at that stage.',

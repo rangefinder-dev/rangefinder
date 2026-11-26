@@ -115,6 +115,38 @@ export async function findOwnNote(
 }
 
 /**
+ * The text of every comment on the issue, by anyone, whose last line is the marker line: oldest
+ * first, without that line. For notes people write themselves. None when the issue is not there.
+ */
+export async function findMarkedTexts(
+  get: (path: string) => Promise<unknown>,
+  issueKey: string,
+  marker: string,
+): Promise<string[]> {
+  const wanted = noteMarkerLine(marker);
+  const comments = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`;
+  const texts: string[] = [];
+  let startAt = 0;
+  for (let page = 0; page < MAX_COMMENT_PAGES; page += 1) {
+    const body = await get(`${comments}?startAt=${startAt}&maxResults=${COMMENT_PAGE_SIZE}&orderBy=created`);
+    if (body === null) return [];
+    const result = parseAnswer(CommentPageSchema, body);
+    for (const comment of result.comments) {
+      const lines = adfToText(comment.body).split('\n');
+      if (lines.at(-1) !== wanted) continue;
+      const text = lines.slice(0, -1).join('\n').trim();
+      if (text !== '') texts.push(text.slice(0, MAX_NOTE_CHARS));
+    }
+    startAt += result.comments.length;
+    if (result.comments.length === 0 || (result.total !== undefined && startAt >= result.total)) return texts;
+  }
+  throw new PortUnavailableError(
+    'tracker',
+    new Error('the Jira issue has more comments than can be looked through'),
+  );
+}
+
+/**
  * Whether a note says it was written for a slice known by its title: one made while stories
  * were shown as one slice (`tracker.platformStories`), for a slice of a platform's stories. With
  * that setting off such a note is not the ticket's own: it is neither read nor written over, so
@@ -221,7 +253,13 @@ export async function ownNotesOn(
   get: (path: string) => Promise<unknown>,
   issueKey: string,
   account: string,
+  /**
+   * In the same pass: the text of every comment, by anyone, whose last line is this marker's
+   * line (notes people wrote themselves), put into `into` oldest first.
+   */
+  marked?: { marker: string; into: string[] },
 ): Promise<FoundNote[] | 'gone'> {
+  const alsoWanted = marked ? noteMarkerLine(marked.marker) : null;
   const found: FoundNote[] = [];
   const comments = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`;
   let startAt = 0;
@@ -230,6 +268,14 @@ export async function ownNotesOn(
     if (body === null) return 'gone';
     const result = parseAnswer(CommentPageSchema, body);
     for (const comment of result.comments) {
+      if (marked && alsoWanted !== null) {
+        const lines = adfToText(comment.body).split('\n');
+        if (lines.at(-1) === alsoWanted) {
+          const text = lines.slice(0, -1).join('\n').trim();
+          if (text !== '') marked.into.push(text.slice(0, MAX_NOTE_CHARS));
+          continue;
+        }
+      }
       // The same two conditions as for one note, always both: our account, and a marker line last.
       if (comment.author?.accountId !== account) continue;
       const said = (adfToText(comment.body).split('\n').at(-1) ?? '').match(MARKER_LINE)?.[1];

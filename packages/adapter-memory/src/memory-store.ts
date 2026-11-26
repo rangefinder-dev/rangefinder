@@ -30,6 +30,10 @@ export interface MemoryStore {
   refs: Map<string, string>;
   /** How many notes the writer has written: the next one's place in the order. */
   writes: number;
+  /** The gate notes people wrote themselves, oldest first: apart from the notes above. */
+  personGateNotes: Array<{ key: string; text: string }>;
+  /** The tracker's own clock, for whatever else changes its data to say when. */
+  now: () => number;
 }
 
 /**
@@ -46,7 +50,7 @@ export function shareStore(tracker: object, seed: TrackerSeed): MemoryStore {
   });
   // The writer's next note is written after every note the seed came with.
   const writes = Math.max(0, ...notes.map((note) => note.written ?? 0));
-  const store: MemoryStore = { seed, notes, refs: new Map(), writes };
+  const store: MemoryStore = { seed, notes, refs: new Map(), writes, personGateNotes: [], now: Date.now };
   stores.set(tracker, store);
   return store;
 }

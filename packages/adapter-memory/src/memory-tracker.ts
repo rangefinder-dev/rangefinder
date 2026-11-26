@@ -63,6 +63,7 @@ export class InMemoryTracker implements Tracker {
     this.#seed = structuredClone(seed);
     // So that a writer built from this tracker writes to what this tracker reads.
     this.#store = shareStore(this, this.#seed);
+    this.#store.now = this.#now;
   }
 
   /** The next call rejects with PortUnavailableError, as a real tracker would during an outage. */
@@ -146,6 +147,12 @@ export class InMemoryTracker implements Tracker {
         ? { state: 'unreadable', reason: 'the sample data has no automation rules to read' }
         : { state };
     return Object.fromEntries(BOOK_AUTOMATIONS.map((name) => [name, one(said[name])])) as AutomationReading;
+  }
+
+  /** The gate notes people wrote themselves on the ticket, oldest first. */
+  async personGateNotes(sliceKey: string): Promise<string[]> {
+    this.#maybeFail();
+    return this.#store.personGateNotes.filter((held) => held.key === sliceKey).map((held) => held.text);
   }
 
   /** By its seed: a seed with no list of defects is a tracker that reads none. */

@@ -273,3 +273,35 @@ test('a comment is kept with the sample data, and only for a ticket there is', a
   expect(moves.comments('CLAIM-2')).toEqual(['Moved to In build. Why: because.']);
   expect(await code(moves.addComment('CLAIM-999', 'x', nobody))).toBe('issue_not_found');
 });
+
+test("a gate note is kept as the person's own, and the tracker reads it back, apart from the shared gate log", async () => {
+  const { tracker, moves } = make();
+  await moves.addGateNote('CLAIM-2', 'line one', nobody);
+  await moves.addGateNote('CLAIM-2', 'line two', nobody);
+  expect(await tracker.personGateNotes('CLAIM-2')).toEqual(['line one', 'line two']);
+  expect(await tracker.personGateNotes('CLAIM-1')).toEqual([]);
+  expect(await tracker.getNote('CLAIM-2', 'gate-log')).toBeNull();
+  expect(await code(moves.addGateNote('CLAIM-999', 'x', nobody))).toBe('issue_not_found');
+});
+
+test('a move is recorded in the history with when it was made, so a later entry into a stage can be told from an earlier one', async () => {
+  let now = Date.parse('2026-11-24T09:00:00.000Z');
+  const tracker = new InMemoryTracker(sampleData(new Date(now)), { now: () => now });
+  const moves = new InMemoryTrackerMoves(tracker);
+  const entries = async () =>
+    (await tracker.stageHistory({}, { since: new Date(now - 7 * 86_400_000) })).items
+      .find((item) => item.key === 'CLAIM-2')
+      ?.transitions.slice(-3)
+      .map((step) => [step.stage, step.at]);
+  now += 60_000;
+  await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, nobody);
+  now += 60_000;
+  await moves.moveToStage('CLAIM-2', { stage: 'ready' }, nobody);
+  now += 60_000;
+  await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, nobody);
+  expect(await entries()).toEqual([
+    ['in-build', '2026-11-24T09:01:00.000Z'],
+    ['ready', '2026-11-24T09:02:00.000Z'],
+    ['in-build', '2026-11-24T09:03:00.000Z'],
+  ]);
+});

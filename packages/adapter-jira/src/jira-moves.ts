@@ -26,6 +26,7 @@ import {
   type MoveMember,
   MoveRefusedError,
   type MoveTo,
+  PERSON_GATE_MARKER,
   type PersonCredential,
   PortUnavailableError,
   type RankSource,
@@ -37,6 +38,7 @@ import { textToAdf } from './adf.js';
 import { JiraConfigError, type JiraTrackerConfig } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { JIRA_ID, type JiraNames } from './names.js';
+import { noteMarkerLine } from './notes.js';
 import { apiTokenCredential } from './person-credential.js';
 import { listed, type StoryGrouping, type StoryGroupingAnswer } from './platform-stories.js';
 import { RANK_FIELD_ID } from './rank-field.js';
@@ -353,6 +355,18 @@ export class JiraMoves implements TrackerMoves {
     // Jira answers a comment it made with 201.
     if (answer.status === 201) return;
     this.#done(answer, url);
+  }
+
+  /**
+   * The person's own gate note: one more comment on the issue, as the person, whose last line
+   * is the marker it is found again by. Only ever added, so nothing is read first.
+   */
+  async addGateNote(key: string, text: string, as: PersonCredential): Promise<void> {
+    await this.addComment(
+      key,
+      `${text.slice(0, MAX_COMMENT_CHARS - 40)}\n\n${noteMarkerLine(PERSON_GATE_MARKER)}`,
+      as,
+    );
   }
 
   async moveToStage(key: string, to: MoveTo, as: PersonCredential, budget?: CallBudget): Promise<MoveDone> {
