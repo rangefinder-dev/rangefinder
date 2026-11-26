@@ -96,15 +96,19 @@ tracker:
   # its notes and approved plan seem to be gone. Keep finished stories in scope longer than any piece
   # of work takes, for example: sprint in openSprints() OR updated >= -365d
   # With writes.enabled: true, the notes of such a slice are kept on the story it is shown under;
-  # the tasks of an approved plan are not created for it. See docs/jira.md.
+  # each task of an approved plan is created under the story of the platform whose "repos" has
+  # the task's repo (owner/name, or owner/* for every repo of one owner), once the person approving
+  # has seen where each goes. See "Tasks by repo" in docs/jira.md.
   # platformStories:
   #   platforms:
   #     ios:
   #       prefixes: ["[iOS]", "(iOS)", "iOS -"]
   #       repo: your-org/ios-app            # optional
+  #       repos: [your-org/ios-app]         # optional: the repos that are this platform's
   #     android:
   #       prefixes: ["[And]", "(And)", "AND -", "And -"]
   #       repo: your-org/android-app
+  #       repos: [your-org/android-app]
   # Moving work from the boards (docs/moves.md). Left out, Rangefinder moves no ticket and nothing
   # on any page says otherwise. Switched on, a signed-in person can move one issue at a time, as
   # themselves, with their OWN Jira account: each pastes an API token of their own on the Settings

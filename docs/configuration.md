@@ -63,7 +63,30 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 - `{ "kind": "memory" }`: the sample data.
 - `{ "kind": "jira", ... }`: a Jira Cloud project. Every setting is in [jira.md](jira.md).
 
-`tracker.platformStories` (several stories, one for each platform, shown as one slice) and `tracker.writes.enabled` may be on together. Everything Rangefinder keeps as a note then works for such a slice: each note records the slice's title key, and counts for the slice whose title key it records and for no other; the tasks of an approved plan are not created for it. The rule, worked examples, what it costs, and what happens when a slice's stories or title change are in "Notes on a slice shown from several stories" in [jira.md](jira.md). With `tracker.kind: memory`, `groupedSlice: true` adds one sample slice shown from three stories; `groupedNotes: true` with it adds notes as they stand after its stories have changed (a story that left, two plans, and a plan made under another title), and `groupedNotes: retitled` adds them as they stand after the title was edited on every story, with the offer to take them up (as copies). `tracker.platformStories.reusedTitleDays` (60) is how much older than the slice's newest story a story's notes may be before the page says the title may have been used again; it is set in the file only. `rangefinder check` says what is and is not available.
+`tracker.platformStories` (several stories, one for each platform, shown as one slice) and `tracker.writes.enabled` may be on together. Everything Rangefinder keeps as a note then works for such a slice: each note records the slice's title key, and counts for the slice whose title key it records and for no other; the tasks of an approved plan are created under the story of the platform that has each task's repo (below). The rule, worked examples, what it costs, and what happens when a slice's stories or title change are in "Notes on a slice shown from several stories" in [jira.md](jira.md). With `tracker.kind: memory`, `groupedSlice: true` adds one sample slice shown from three stories; `groupedNotes: true` with it adds notes as they stand after its stories have changed (a story that left, two plans, and a plan made under another title), and `groupedNotes: retitled` adds them as they stand after the title was edited on every story, with the offer to take them up (as copies). `tracker.platformStories.reusedTitleDays` (60) is how much older than the slice's newest story a story's notes may be before the page says the title may have been used again; it is set in the file only. `rangefinder check` says what is and is not available.
+
+**Tasks by repo.** `tracker.platformStories.platforms.<name>.repos` says which repos are a platform's, so that each task of an approved plan is created under the story of the platform that has its repo. It is set in the file only. With the sample insurer:
+
+```yaml
+tracker:
+  platformStories:
+    platforms:
+      ios:
+        prefixes: ["[iOS]"]
+        repos: [insurer/ios-app]
+      android:
+        prefixes: ["[And]"]
+        repos: [insurer/android-app]
+      backend:
+        prefixes: ["[BE]"]
+        repos: ["insurer-services/*"]
+```
+
+| Setting                                          | Default | Meaning                                                                                                                                                                                                                                                             |
+| :----------------------------------------------- | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tracker.platformStories.platforms.<name>.repos` | `[]`    | Up to 50 patterns: `owner/name`, or `owner/*` for every repo of one owner (the star is only a whole last part; letter case is ignored). The platform's `repo`, when set, counts as one of them. A task whose repo is one of these goes under this platform's story. |
+
+A task whose repo leads to no story of the slice, or to more than one, is not created until the person approving picks a story for it, or it is left uncreated; approval is not blocked by it. `rangefinder check` warns of a platform with no repos, a repo two platforms claim, and a configured repo (`sourceControl.repos`, `plan.draft.checkouts`) that is no platform's. With `tracker.kind: memory` and `groupedSlice: true` the sample slice's platforms have one repo each (`insurer/ios-app`, `insurer/android-app`, `insurer/web-app`), it has tasks under its stories, and with `groupedNotes: true` its plan has a task in `insurer/claims-service`, which is no platform's, so the unplaced path can be seen. The whole of it is in "Tasks by repo" in [jira.md](jira.md).
 
 ### `tracker.moves`
 

@@ -249,9 +249,9 @@ tracker:
         repo: your-org/android-app
 ```
 
-Between 1 and 10 platforms, each with 1 to 10 prefixes of up to 30 characters. A platform's name is a short plain word; it is only used in what Rangefinder reports. A prefix may be listed under one platform only. `repo` is `owner/name`.
+Between 1 and 10 platforms, each with 1 to 10 prefixes of up to 30 characters. A platform's name is a short plain word; it is only used in what Rangefinder reports. A prefix may be listed under one platform only. `repo` is `owner/name`. `repos` lists the repos that are the platform's, for placing the tasks of an approved plan: see "Tasks by repo".
 
-**It can be used with `tracker.writes.enabled: true`.** Notes are then kept on such a slice like on any other; the tasks of an approved plan are not created for it. See "Notes on a slice shown from several stories" below.
+**It can be used with `tracker.writes.enabled: true`.** Notes are then kept on such a slice like on any other, and the tasks of an approved plan are created under the story of the platform that has each task's repo: see "Tasks by repo" and "Notes on a slice shown from several stories" below.
 
 **Which stories match.** A story (the slice issue type) whose title starts with one of the prefixes. The longest prefix that fits wins. What is ignored when comparing:
 
@@ -262,6 +262,46 @@ Between 1 and 10 platforms, each with 1 to 10 prefixes of up to 30 characters. A
 Any spaces, hyphens, dashes and colons after the prefix are dropped, and what is left is the title proper. Stories whose titles proper are the same, ignoring letter case and the amount of white space, are one slice. A title with nothing after its prefix does not match. Characters are otherwise compared as written, so `［iOS］` in full-width brackets is not `[iOS]`.
 
 A prefix that ends in a letter or a digit has to end where the word does: after it must come white space, a hyphen, a dash, a colon, `|`, `/` or `.` (all of which are then dropped). So `And` reads `And - Login` and `And: Login`, and does not read "Android login" or "Andrew to review". **It still reads every title that begins with that word**: with the prefix `And`, a story called "And then retry the upload" is taken for an Android story titled "then retry the upload". Prefer prefixes that end in their punctuation (`[And]`, `And -`), which no ordinary title begins with.
+
+### Tasks by repo
+
+**The rule: the tasks of a slice shown from several stories are owned by repo.** Each platform says which repos are its own, and a task of an approved plan is created under the story of the platform that has the task's repo: an iOS task under the iOS story. The setting is `repos`, under each platform, and it is set in the file only. With the book's sample insurer:
+
+```yaml
+tracker:
+  platformStories:
+    platforms:
+      ios:
+        prefixes: ["[iOS]"]
+        repos: [insurer/ios-app]
+      android:
+        prefixes: ["[And]"]
+        repos: [insurer/android-app]
+      backend:
+        prefixes: ["[BE]"]
+        repos: ["insurer-services/*"] # every repo of one owner
+```
+
+- **A repo pattern** is `owner/name`, or `owner/*` for every repo of one owner: the same two forms `plan.serverDraft.allowedRepos` takes, without a host, since a task names its repo as `owner/name`. The star is only ever the whole last part. Letter case is ignored. Up to 50 patterns for a platform.
+- **A platform is the one the grouping already knows**: the name the prefixes are listed under. There is no second list of platforms. A platform's `repo` (where its stories' code lives), when it is set, counts as one of its `repos`.
+- **`rangefinder check` reports**, as warnings, a platform with no repos, a repo that two platforms claim (the same pattern, or one platform's star covering another's repo), and a configured repo (one in `sourceControl.repos` or `plan.draft.checkouts`) that is no platform's. Each of them leaves a task for a person to place by hand; none stops anything else.
+
+**What happens on approval.** With the sample slice "See a claim change status as it happens", shown from CLAIM-30 `[iOS]`, CLAIM-31 `[And]` and CLAIM-32 `[Web]`, and a plan with T1 in `insurer/ios-app`, T2 in `insurer/android-app` and T3 in `insurer/claims-service`:
+
+1. **Before anything is created, the page says where each task goes.** "T1: under CLAIM-30 (ios). T2: under CLAIM-31 (android). T3: not placed, because no platform has the repo insurer/claims-service." A task is not placed when its repo is no platform's, when the slice has no story of the platform that has it, when the repo leads to more than one story (two platforms claim it, or the slice has two stories of that platform), or when it names no repo that can be told (a manual step).
+2. **The person confirms once.** The placed tasks are created under their stories. For each unplaced task the person picks one of the slice's stories by hand, or leaves it uncreated, which is what happens when nothing is picked. Nothing is created without that confirmation, and it is made as the signed-in person.
+3. **Approval is not blocked by unplaced tasks.** The plan is approved whether a task was left or not; a task left uncreated can be created in Jira by hand.
+4. **Nothing is created twice.** A task is known by the plan's task id (the label `rf-task-T1`), looked for under every story of the slice, also when Jira's search has not caught up. Approving again, or after a failure, leaves a task that is there exactly where it is, also when another story is now picked for it.
+5. **A failure part of the way says what happened.** "Created: CLAIM-73 (T1) under CLAIM-30. Not created, because the tracker failed part of the way: T2, T3. The approval was not recorded. Approve again: a task already created is never created twice."
+6. **It is written down.** The approval note lists each task with its story (`CLAIM-73 (T1) under CLAIM-30`, with `placed by hand` where it was) and the tasks left uncreated with why. The slice's gate log says the same: which task went under which story, which were placed by hand and by whom, and which were left.
+
+The story a task is to go under is checked again at the moment of writing, against the stories read afresh: a story that is no longer one of the slice's refuses the whole approval, and nothing is created. From the command line (`plan approve --apply`) no task is created for such a slice; the approval is recorded and the words say to approve on the slice's page.
+
+**Reading.** The tasks under every story of the slice are the slice's tasks. Each is shown with its platform (the platform of the story it is, or is under) on the slice's page, on the Team board's task cards, and in the lane summary there ("5 tasks: 1 in backlog, 3 ready, 1 in review. By platform: 2 ios, 2 android, 1 web"). A plain story, and every story with the setting off, is read and written exactly as before: no task carries a platform.
+
+**When a story leaves the slice** (it is retitled, or goes out of scope) its tasks go with it: they are under that story in Jira, and are no longer among the slice's tasks. The slice's page says so for the tasks the approved plan names: "A task named in the approved plan is no longer in view here: T2 (CLAIM-74) is under CLAIM-31, which is no longer one of this slice's stories. It is still there in the tracker, under that story." **Rangefinder never moves a task from one story to another**, at any time, for any reason; if the task belongs elsewhere now, move it in Jira.
+
+**What is not covered.** A task created under a story that has since left the slice is not looked for when the plan is approved again, so it could then be created a second time under another story. The page names such tasks first (above); check it before approving again.
 
 **Two things the title cannot tell.**
 
@@ -466,7 +506,7 @@ _And two more._
 
 **Switching the setting off, and on again.** With `tracker.platformStories` off every story is a slice by itself and holds one note of a kind. A note that records the title of a slice of platform stories is then **neither read nor written over**: a note written with the setting off goes beside it. So nothing is destroyed by switching it off; what was recorded for a slice of several stories is out of sight until it is switched on again, when it counts as before, and what was written meanwhile (with no line) is offered to be taken up. A note that records the story's own key (`=CLAIM-20`) is the story's note either way.
 
-**What stays refused: the tasks of an approved plan.** For a slice shown from more than one story no sub-task is created, because which story should own each is not Rangefinder's to decide. The plan can still be kept, checked and approved; the approval is recorded with the words "No task was created: this slice is shown from several stories, one for each platform, and which of them should own each task is for a person to decide in the tracker. The plan can still be kept, checked and approved here." Create the sub-tasks in Jira. A platform's story with no sibling is a slice of one and gets its tasks as any story does; for this the stories are read afresh, so a sibling made a moment ago is seen.
+**The tasks of an approved plan** are created under the story of the platform that has each task's repo, once the person approving has seen where each goes and confirmed it: see "Tasks by repo". Without that confirmation (from the command line, or an approval that does not say where each task goes) no sub-task is created; the plan can still be kept, checked and approved, and the approval is recorded with the words "No task was created: this slice is shown from several stories, one for each platform, and a task is created for it only once a person has seen which story each task goes under and confirmed it, on the slice's page. The plan can still be kept, checked and approved here." A platform's story with no sibling is a slice of one and gets its tasks as any story does; for this the stories are read afresh, so a sibling made a moment ago is seen.
 
 **What it costs.** Counted against the stand-in for Jira, for a slice of two stories:
 
@@ -498,7 +538,7 @@ Things to know:
 - **Do not remove the `rf-task-` labels.** They are the only record of which task was made for which plan task. Without one, the next run creates that task again.
 - **Only Rangefinder's own note is ever replaced.** A comment counts as the note when its last line is the marker line and it was written by the account Rangefinder uses. Someone else's comment is never touched, whatever it contains.
 - **Only the configured project,** and only issues of the slice type, are written to. Anything else is treated as not found and Jira is not asked.
-- **With `tracker.platformStories`,** every note carries a line recording its slice's title key and stories, a note counts only for the slice whose title key it records, the other stories of a slice each hold one pointer note, and no task is created for a slice of several stories: see "Notes on a slice shown from several stories".
+- **With `tracker.platformStories`,** every note carries a line recording its slice's title key and stories, a note counts only for the slice whose title key it records, the other stories of a slice each hold one pointer note, and a task of an approved plan is created under the story of its platform once a person has confirmed where each goes: see "Tasks by repo" and "Notes on a slice shown from several stories".
 - **If Jira fails part of the way through creating tasks,** the ones made stay, and the next run creates only the rest.
 - A story with more than 5,000 comments cannot be given a note: Rangefinder stops looking and says so, so that it never adds a second one by mistake.
 
