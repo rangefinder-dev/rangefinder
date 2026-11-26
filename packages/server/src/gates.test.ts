@@ -641,6 +641,27 @@ describe('the report', () => {
     expect(other.body.weeks.every((week: Body) => Object.keys(week.counts).length === 0)).toBe(true);
   });
 
+  test('the five-part report carries the same counts for the weeks of its period, and names nobody', async () => {
+    const { get, move } = make({ modules: { specify: true, reporting: true }, board: FULL_BUILD });
+    await move('CLAIM-2', { toStage: 'in-build', comment: WHY, gates: ['column-limit'] });
+    const since = new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10);
+    const said = await get(`/api/reporting/report?since=${since}`);
+    expect(said.status).toBe(200);
+    const counts = said.body.report.gateComments;
+    expect(counts.gates.map((gate: Body) => gate.id)).toEqual(['ready-conditions', 'column-limit']);
+    const total = counts.weeks.reduce(
+      (sum: number, week: Body) => sum + ((week.counts['column-limit'] as number | undefined) ?? 0),
+      0,
+    );
+    expect(total).toBe(1);
+    expect(counts.weeks.length).toBeGreaterThanOrEqual(2);
+    expect(counts.weeks.length).toBeLessThanOrEqual(5);
+    expect(JSON.stringify(counts)).not.toMatch(/Local Person|me@example\.com/);
+    // With moves off there are no gates, and the report says nothing of them.
+    const off = make({ modules: { reporting: true }, tracker: { moves: { enabled: false } } });
+    expect((await off.get('/api/reporting/report')).body.report.gateComments).toBeUndefined();
+  });
+
   test('with the reporting module off the route is not there', async () => {
     const { get } = make();
     expect((await get('/api/reporting/gates')).status).toBe(404);
@@ -676,5 +697,49 @@ describe('the sample data, to try both gates on', () => {
     expect(
       (await move('CLAIM-20', { toStage: 'ready', comment: 'ok', gates: ['ready-conditions'] })).status,
     ).toBe(200);
+  });
+});
+
+describe('a deployment that sets no limits at all', () => {
+  test("the book's suggested limits are the ones the gate uses: a move into a column at its suggested limit asks for a comment, and then goes ahead", async () => {
+    // No `board` in the config: Ready 6, In build 4 and In testing 3 are in force, counted by tasks.
+    const config = RangefinderConfigSchema.parse({
+      modules: { plan: false, review: false, boardSummary: true },
+      tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true } },
+      identity: local,
+      demo: true,
+    });
+    const live = composeLive(config, {});
+    const app = createApp(live.deps(), { live });
+    const move = async (key: string, body: unknown) => {
+      const res = await app.request(`/api/issues/${key}/move`, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as Body };
+    };
+    // Under the suggested limit a move asks for nothing.
+    expect((await move('CLAIM-2', { toStage: 'in-build' })).status).toBe(200);
+    // A task is moved into In testing, which takes it to its suggested limit of three. A task is not gated.
+    expect((await move('CLAIM-13', { toStage: 'in-testing' })).status).toBe(200);
+    const asked = await move('CLAIM-3', { toStage: 'in-testing' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates).toEqual([
+      {
+        id: 'column-limit',
+        name: 'Column limit',
+        reason: 'In testing already holds 3 of 3 tasks. That is the suggested limit.',
+      },
+    ]);
+    const done = await move('CLAIM-3', { toStage: 'in-testing', comment: 'ok', gates: ['column-limit'] });
+    expect(done.status).toBe(200);
+    expect((await live.deps().tracker.getSlice('CLAIM-3'))?.stage).toBe('in-testing');
+  });
+
+  test('a column whose limit is set to none has no gate on it', async () => {
+    const { move } = make({ board: { limits: { 'in-testing': null } } });
+    expect((await move('CLAIM-13', { toStage: 'in-testing' })).status).toBe(200);
+    expect((await move('CLAIM-3', { toStage: 'in-testing' })).status).toBe(200);
   });
 });

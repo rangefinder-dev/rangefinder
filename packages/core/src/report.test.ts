@@ -347,3 +347,45 @@ describe('the report as Markdown', () => {
     expect(ReportSchema.safeParse({ ...report(), people: [] }).success).toBe(false);
   });
 });
+
+describe('gate comments in the report', () => {
+  const gateComments = {
+    gates: [
+      { id: 'ready-conditions', name: 'Ready conditions' },
+      { id: 'column-limit', name: 'Column limit' },
+    ],
+    weeks: [
+      { week: '2026-11-16', counts: {} },
+      { week: '2026-11-23', counts: { 'column-limit': 2, 'ready-conditions': 1 } },
+    ],
+    notes: ['Counted from the gate logs on the slices.'],
+  };
+
+  it('are counted by week and by gate, after the five parts, with a nought said as none', () => {
+    const text = reportMarkdown(report({ gateComments }));
+    expect(text).toContain('## Gate comments');
+    expect(text).toContain(
+      'Moves that broke a gate and went ahead with a comment, by week and by gate. A count for the team, never by person.',
+    );
+    expect(text).toContain('- Week of 2026-11-16: none.');
+    expect(text).toContain('- Week of 2026-11-23: Ready conditions 1, Column limit 2.');
+    expect(text).toContain('_Counted from the gate logs on the slices._');
+    expect(text.indexOf('## Gate comments')).toBeGreaterThan(text.indexOf('## 5. What has changed'));
+    expect(text.indexOf('## Gate comments')).toBeLessThan(text.indexOf('## Trends'));
+    expect(reportPlain(report({ gateComments }))).toContain(
+      'Week of 2026-11-23: Ready conditions 1, Column limit 2.',
+    );
+  });
+
+  it('a report with no such count says nothing of gates, and the shape has no place for a name', () => {
+    expect(reportMarkdown(report())).not.toContain('Gate comments');
+    expect(
+      ReportSchema.safeParse(
+        report({
+          gateComments: { ...gateComments, weeks: [{ week: '2026-11-23', counts: {}, by: 'Ada' }] } as never,
+        }),
+      ).success,
+    ).toBe(false);
+    expect(ReportSchema.safeParse(report({ gateComments })).success).toBe(true);
+  });
+});

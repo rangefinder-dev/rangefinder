@@ -155,7 +155,7 @@ const DONE_SHOWN_MS = 10_000;
 
 /** One write, as JSON said to be JSON. The answer is the server's fixed phrase, or words of our own. */
 async function send(path: string, body: unknown): Promise<Sent> {
-  const failed = (message: string, code: string): Sent => ({
+  const failed = (message: string, code: string, changed = true): Sent => ({
     ok: false,
     message,
     url: null,
@@ -165,8 +165,8 @@ async function send(path: string, body: unknown): Promise<Sent> {
     plan: null,
     gates: [],
     code,
-    // Not known: read the board again.
-    changed: true,
+    // Not known, unless whoever calls says nothing can have been: read the board again.
+    changed,
   });
   let response: Response;
   try {
@@ -186,7 +186,16 @@ async function send(path: string, body: unknown): Promise<Sent> {
       : failed(UNREADABLE, 'bad_response');
   }
   const refused = MoveRefusedResponseSchema.safeParse(answer);
-  if (!refused.success) return failed('The move was not made as asked: something went wrong.', 'unknown');
+  if (!refused.success) {
+    // A body the server would not take, with its plain reason (a comment that is too long, say).
+    const reason =
+      typeof answer === 'object' && answer !== null && 'reason' in answer && typeof answer.reason === 'string'
+        ? answer.reason.slice(0, 400)
+        : null;
+    // Refused before anything was done: nothing can have changed.
+    if (reason !== null) return failed(`The move was not made: ${reason}`, 'bad_request', false);
+    return failed('The move was not made as asked: something went wrong.', 'unknown');
+  }
   // The cause is a few words of the server's own ("Jira answered 403"): said after the phrase.
   const cause = refused.data.cause ? ` (${refused.data.cause})` : '';
   return {
@@ -903,6 +912,7 @@ function GateWords({
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
+      <span className="muted">At most {MAX_GATE_COMMENT.toLocaleString('en')} characters.</span>
     </div>
   );
 }

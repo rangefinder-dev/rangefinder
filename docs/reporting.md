@@ -75,8 +75,9 @@ With moves on ([moves.md](moves.md), "Gates"), a move of a slice that breaks a g
 - **Never per person.** The count holds a week, a gate and a number. Who wrote each comment is read with the gate log and is in nothing the count gives back: there is no name in it and no field for one. A test holds that.
 - **Weeks are Monday to Sunday in UTC**, as everywhere else here: the whole weeks of `reporting.weeks`, and the week under way last (said as such).
 - **Where it comes from.** The gate logs of the team's slices in flight and of those released within the weeks read, the 60 changed most lately. Where more slices than that exist, or a log could not be read, a note beside the table says so and that the counts may be short.
-- **What it cannot count.** A comment whose gate-log line was not written (writing notes is off, or the write failed), a line dropped from a full log, and a move made in Jira itself, which has no comment at all.
-- It is a count of how often the team's agreements were knowingly set aside, to talk about as a team. It is not a target, and it is not in the five-part report.
+- **What it cannot count.** A comment whose gate-log line was not written (the person's connection could not write it), a line dropped from a full log, and a move made in Jira itself, which has no comment at all.
+- **In the five-part report too.** With moves on, the report has a short section after part 5, "Gate comments": for each week its period touches, the count by gate ("Week of 2026-11-23: Ready conditions 1, Column limit 2."), for the team the report is for. No names. The page keeps its table.
+- It is a count of how often the team's agreements were knowingly set aside, to talk about as a team. It is not a target.
 
 ### Trend words
 

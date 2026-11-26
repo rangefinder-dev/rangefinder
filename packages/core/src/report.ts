@@ -9,6 +9,7 @@ import {
   MAX_HISTORY_WEEKS,
   weekStart,
 } from './flow.js';
+import { GateIdSchema, GateWeekSchema } from './gates.js';
 import { isLinkUrl, LinkUrlSchema } from './slice.js';
 import { StageSchema } from './stage.js';
 
@@ -122,6 +123,17 @@ export const ReportSchema = z.strictObject({
     .max(10),
   /** Whatever could not be read at all: the report says so in its place. */
   missing: Notes,
+  /**
+   * Only where moves are on: how many moves broke a gate and went ahead with a comment, in each
+   * week of the period, by gate. A count for the team: the shape has no place for a person.
+   */
+  gateComments: z
+    .strictObject({
+      gates: z.array(z.strictObject({ id: GateIdSchema, name: z.string().min(1).max(100) })).max(20),
+      weeks: z.array(GateWeekSchema).max(60),
+      notes: Notes,
+    })
+    .optional(),
 });
 export type Report = z.infer<typeof ReportSchema>;
 
@@ -379,6 +391,24 @@ function render(report: Report, own: Own, markdown: boolean): string {
   part('changed');
   lines(own.changed ?? report.changed.lines, report.unknown === null ? REPORT_EMPTY.changed : REPORT_UNKNOWN);
   notes(report.changed.notes);
+
+  if (report.gateComments) {
+    const { gates, weeks, notes: said } = report.gateComments;
+    out.push(heading(2, 'Gate comments'), '');
+    out.push(
+      'Moves that broke a gate and went ahead with a comment, by week and by gate. A count for the team, never by person.',
+      '',
+    );
+    for (const week of weeks) {
+      const counted = gates.flatMap((gate) => {
+        const count = week.counts[gate.id] ?? 0;
+        return count > 0 ? [`${text(gate.name, 100)} ${count}`] : [];
+      });
+      out.push(`- Week of ${week.week}: ${counted.length === 0 ? 'none' : counted.join(', ')}.`);
+    }
+    out.push('');
+    notes(said);
+  }
 
   out.push(heading(2, 'Trends'), '');
   if (report.trends.length === 0) out.push('n/a: there is no history to read a trend from.');

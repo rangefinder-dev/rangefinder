@@ -617,22 +617,13 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   const advice = (issue: MoveIssue, toStage: Stage): string | null => {
     const column = board.columns.find((held) => held.stage === toStage);
     if (!column) return null;
-    const said = (adding: number, atLeast = false) =>
-      limitAdvice({ name: stageLabel(toStage), count: column.count, limit: column.limit }, adding, atLeast);
-    if (issue.kind === 'defect' || issue.kind === board.countBy) return said(1);
-    // A slice shown from several stories, where the limit counts tasks: its stories are the
-    // tasks the limit counts, and those not yet in the column are what the move brings to it.
-    // Counted as the limit counts them, so never once for the slice and again for each story.
-    if (issue.kind !== 'slice' || board.countBy !== 'task') return null;
-    const card = board.cards.find((held) => held.key === issue.key);
-    const stories = card?.stories ?? [];
-    if (!card || stories.length === 0) return null;
-    const listed = card.tasks.filter((task) => stories.includes(task.key));
-    // A card lists only so many of its tasks. Where a story is among those left out, where it
-    // stands is not known here: only the stories that are listed are counted, and what is said
-    // is then the least the move could bring: "at least".
-    const unseen = stories.length - listed.length;
-    return said(listed.filter((task) => task.stage !== toStage).length, unseen > 0);
+    const said = (adding: number) =>
+      limitAdvice({ name: stageLabel(toStage), count: column.count, limit: column.limit }, adding);
+    // A slice is not asked here: the server looks at its gates when the move is asked for, and
+    // asks once, for the comment, with what it read then. A task or a defect is not gated, so
+    // it is still told of the limit first.
+    if (issue.kind === 'slice') return null;
+    return issue.kind === 'defect' || issue.kind === board.countBy ? said(1) : null;
   };
 
   return (

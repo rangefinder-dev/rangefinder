@@ -153,7 +153,7 @@ So a sub-task moves only between the Team board's stages; a defect moves there a
 
 The Upstream board has one column for all of delivery, which names no stage, so nothing is moved into or out of delivery from it: starting work is the team's act, on the Team board, and release is the Release board's. An issue in a status Rangefinder has no stage for cannot be moved from here at all.
 
-**Limits advise, they do not block.** When a move on the Team board would take a column past its limit, the page says so first ("This takes In build to 4 of 3.") and offers "Move anyway" and "Cancel". The limit is the team's agreement; breaking it is the person's decision, made knowingly. For a slice, the server then asks for a comment as well: see "Gates" below.
+**Limits and tasks or defects.** When a task or a defect is moved on the Team board into a column that would then be past its limit, the page says so first ("This takes In build to 4 of 3.") and offers "Move anyway" and "Cancel". The limit is the team's agreement; breaking it is the person's decision, made knowingly. **A slice is asked once, by the server**: the page asks nothing first, the limit is a gate, and the one confirmation shows the gate with the box for the comment. See "Gates" below.
 
 ### A slice shown from several stories
 
@@ -231,17 +231,17 @@ The owner's decision, in the owner's words: **"Enforce via adding a comment but 
 A gate is a named rule that is looked at when a person asks to move a slice (or a slice shown from several stories) through Rangefinder. A move that breaks a gate needs the person to add a comment saying why. With the comment, the move goes ahead. That is all a gate does:
 
 - **Rangefinder never prevents a move because of a gate.** There is no refusal for breaking a gate, and there is no setting, in the config file or on the Settings page, that turns a gate into a refusal. A gate in the code has two parts only: whether it is there for a stage, and why a slice breaks it. Tests hold both.
-- **The comment is not judged.** A comment that is empty, or only white space, does not count. Anything else does. Its length is bounded (1,000 characters) and nothing else about it is looked at.
+- **The comment is not judged.** It must hold at least one character that can be seen: a comment that is empty, or made only of white space or of characters that draw nothing (the Hangul fillers, the Braille blank, variation selectors, the combining grapheme joiner and the like), does not count. Anything else does. Its length is bounded (1,000 characters; a longer one is answered 400 with that said plainly, as is a gate id that is not one) and nothing else about it is looked at.
 - **The refusals that are not gates stay as they were**: not signed in, no Jira connection, a list that is no longer the one shown, the bounds on how often, and Jira itself refusing.
 - **With `tracker.moves` left out there are no moves, so there are no gates**, and nothing here applies.
 - **Tasks and defects are not gated.** A gate is a rule about moving a slice. A task or a defect moved into a full column is still told of the limit first, as before.
 
 ### The gates there are
 
-| Id                 | Name             | When it is there                                                                         | When a move breaks it                                                                                                                                                                                      |
-| :----------------- | :--------------- | :--------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ready-conditions` | Ready conditions | Only with `modules.specify` on. With it off the gate does not exist and nothing is said. | The slice is moved into Ready and its specification does not meet the ready conditions ([specify.md](specify.md)), or it has no specification, or the specification could not be read.                     |
-| `column-limit`     | Column limit     | For each column that has a limit in force (`board.limits`), set or suggested.            | The slice is moved into a column that is at or over its limit, or the move itself brings more than fit. Counted exactly as the Team board counts: tasks or slices (`board.countBy`), and each defect once. |
+| Id                 | Name             | When it is there                                                                                                                                                                                                                                                          | When a move breaks it                                                                                                                                                                                      |
+| :----------------- | :--------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready-conditions` | Ready conditions | Only with `modules.specify` on. With it off the gate does not exist and nothing is said.                                                                                                                                                                                  | The slice is moved into Ready and its specification does not meet the ready conditions ([specify.md](specify.md)), or it has no specification, or the specification could not be read.                     |
+| `column-limit`     | Column limit     | For each column that has a limit in force (`board.limits`), set or suggested. With no limits set at all, the book's suggested limits are the ones this gate uses: Ready 6, In build 4, In testing 3. Setting a column's limit to `null` removes the gate for that column. | The slice is moved into a column that is at or over its limit, or the move itself brings more than fit. Counted exactly as the Team board counts: tasks or slices (`board.countBy`), and each defect once. |
 
 Each gate says why in one sentence made from what was read: "Ready already holds 6 of 6 slices. That is the suggested limit.", "In build already holds 4 of 4 tasks. That is the limit the team set.", "This slice has no specification, so none of its ready conditions is met."
 
@@ -260,19 +260,25 @@ Each gate says why in one sentence made from what was read: "Ready already holds
 
 **When the gates cannot be checked.** If the reading for the gates fails, the move is not refused. Each gate that is there for that stage asks for the comment and says that it "could not be checked just now". With the comment, the move goes ahead as far as Jira lets it.
 
-**How often.** Looking at gates reads the tracker with the account in `tracker.auth`. It has a bound of its own for each person, five times `perMinute` in a minute, so that asking again uses up neither a person's moves nor their reads. Being asked for a comment is not counted as a move.
+**How often, and how fresh.** Looking at gates reads the tracker with the account in `tracker.auth`: the slice, the Team board's count, and the slice's specification. Nothing the tracker holds for the boards is dropped for it: only the notes it keeps for a moment are, so a specification changed just now is read as it is, and the board's count is what the tracker holds, which is never more than a few seconds old. (In the test double an ask costs 7 requests where stories are not shown together, as before, and 7 where they are, down from 8; and the next reading of the boards is no longer made to start again.)
+
+**No bound of the gates' own ever refuses a move.** A request that carries a comment is held to the ordinary bound on moves (`perMinute`) and to nothing else. An ask without a comment is not counted as a move; such asks are bounded at five times `perMinute` in a minute for each person, and past that an ask is still not refused: nothing is read, and it is answered `comment_needed` with "could not be checked just now", which is what an ask comes to anyway.
+
+**A comment where no gate was broken.** If the request carries a comment and no gate turns out to be broken when the move is made, the move is made, the comment is not written, and the answer says so: "No gate was broken when the move was made, so your comment was not recorded."
 
 ### What is written, and where
 
 Beside the move, once it is made:
 
 - **A comment on the ticket, as the person**, with their own Jira credential (for a slice shown from several stories: on the slice's own ticket, its lead story, once). It says the move, each gate broken with its reason, and the person's words. On a shared server the account in `tracker.auth` is never used for it.
-- **A line for each gate in the slice's gate log** ([gate-log.md](gate-log.md)): the gate's id, the move, the reason, the comment, who and when. The gate log is the note Rangefinder keeps on the ticket, so this line needs `tracker.writes.enabled`. Without it, the page says that no gate-log line was written. The comment is cut to what one line of the log holds; the comment on the ticket has all of it.
+- **A line for each gate in the slice's gate log** ([gate-log.md](gate-log.md)), **as the person too**: the gate's id, the move, the reason, the comment, who and when. It is written with the person's own Jira connection, as a note of their own on the ticket that the gate log is read together with. It does not need `tracker.writes.enabled`: it is the person's act, covered by `tracker.moves`. The comment is cut to what one line of the log holds; the comment on the ticket has all of it.
+
+**Every write of a gated move is the person's own**: the move, the comment and the gate-log line. The account in `tracker.auth` writes nothing for it. If the person's connection cannot write the gate-log line, the answer says so ("...its line in the gate log could not be written with your Jira connection (Jira answered 403).") and the shared account is not used in its place. With `tracker.moves.useConfiguredAccount` (one person, their own machine) the configured account is that person, as it is for the move.
 
 **The order: the move, then the comment, then the gate log.** That order loses least.
 
 - A move that fails has left nothing behind. No comment on the ticket claims a move that was not made.
-- If the move is made and the comment cannot be written, the move stands. The page says so plainly ("The move was made, but your comment could not be written on CLAIM-2 (Jira answered 403). Add it to the ticket in Jira.") and the gate-log line, which carries the same words, is still attempted.
+- If the move is made and the comment cannot be written, the move stands. The page says so plainly ("The move was made, but your comment could not be written on CLAIM-2 (Jira answered 403). Add it to the ticket in Jira.") and the gate-log line, which carries the same words, is still attempted, with the person's connection.
 - The other order would let a failed comment hold up a move, which a gate must never do, or would leave a statement on the ticket that is not true.
 - Nothing is tried twice, and a move is never made again by Rangefinder itself.
 - Where only part of a slice's stories moved, the comment and the gate-log line say "only part of it was made".
@@ -281,7 +287,11 @@ Beside the move, once it is made:
 
 Rangefinder does not see a move made directly in Jira when it is made, and does nothing about it then. **Walk the board points it out afterwards**, under "Past a gate with no comment recorded": a slice sitting in Ready without its ready conditions, or in a column over its limit, whose gate log has no comment for that gate. It advises, and blocks and moves nothing ([board.md](board.md)).
 
-What it cannot tell: a comment recorded for an earlier visit to the same stage counts for this one; and a column over its limit names every slice in it that has no comment, not the one that came last. With `tracker.writes` off no gate-log line is ever written, so every such slice is listed.
+**Which comment answers.** A recorded comment answers the walk only if it is for the same gate and the same stage, and was recorded at or after the slice last entered that stage, by the tracker's own history of moves. So a comment for In build does not answer for In testing, and a comment made before the slice went back and came in again does not answer for the second visit. The comment is timed by Rangefinder's server and the entry by the tracker, so a comment up to two minutes before the entry still answers it. Where the tracker has no history for the slice, the gate and the stage are all that can be matched, and an earlier visit cannot be told apart.
+
+**Which slices a full column names.** A column over its limit names the slices that came into it when it was already full, latest first, and not the ones that were there before: of everything in the column in the order it arrived, those past the limit. Where limits count tasks, whose arrival no history has, it is the slices that came in last, as many as the column is over by. Where the tracker keeps no record of when a slice entered a stage, no slice is named: the walk says the column is over its limit and that which slice went past the gate is not known.
+
+**A gate that becomes broken while a move is being made.** The gates are looked at, and then the move is made; in between, somebody else may fill the column. The move is then made with no comment, since none was asked for. Rangefinder leaves it: the walk points that slice out, as it does a move made in Jira.
 
 ### Trying it
 

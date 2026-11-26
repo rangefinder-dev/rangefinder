@@ -2282,4 +2282,30 @@ describe('a move that breaks a gate', () => {
     expect([asked.status, asked.body.error]).toEqual([409, 'not_connected']);
     expect(h.all().length).toBe(before);
   });
+
+  test('with the default board (no limits set) the suggested limits are in force for Jira too', async () => {
+    const h = harness({ board: {} });
+    await connect(h, ADA, ADA_TOKEN);
+    const columns = (await h.as(ADA).get('/api/board/columns')).body.columns;
+    const testing = columns.find((column: Body) => column.stage === 'in-testing');
+    expect(testing).toMatchObject({ limit: 3, limitSuggested: true });
+    // Tasks are moved in until In testing is at its suggested limit; a task is not gated.
+    const tasks = ['CLAIM-13', 'CLAIM-14', 'CLAIM-7', 'CLAIM-10'];
+    for (let at = testing.count; at < 3; at += 1) {
+      const moved = await h.as(ADA).send('POST', `/api/issues/${tasks[at]}/move`, { toStage: 'in-testing' });
+      expect(moved.status).toBe(200);
+    }
+    const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-testing' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates[0].reason).toMatch(
+      /^In testing already holds \d+ of 3 tasks( and defects)?\. That is the suggested limit\.$/,
+    );
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', {
+      toStage: 'in-testing',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect(done.status).toBe(200);
+    expect(statusOf(h, 'CLAIM-3')).toBe('In QA');
+  });
 });

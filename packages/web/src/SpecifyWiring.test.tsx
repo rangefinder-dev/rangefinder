@@ -275,4 +275,36 @@ describe('the walk of the board, of gates', () => {
     await screen.findByText(board.summary.headline);
     expect(screen.queryByRole('heading', { name: /Past a gate/ })).not.toBeInTheDocument();
   });
+
+  it('a column over its limit where nobody can be named is said as that, with no slice', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        gates: {
+          sitting: [],
+          unknown: [
+            {
+              stage: 'in-build',
+              gate: {
+                id: 'column-limit',
+                name: 'Column limit',
+                reason:
+                  'In build holds 5 of 4 tasks: over the limit the team set. Which slice went past the gate is not known: this tracker keeps no record of when a slice entered a stage.',
+              },
+            },
+          ],
+          more: 0,
+          notLookedAt: 0,
+        },
+      }),
+    );
+    renderBoard();
+    const heading = await screen.findByRole('heading', { name: 'Past a gate with no comment recorded' });
+    const section = heading.closest('section') as HTMLElement;
+    expect(within(section).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(section).getByRole('listitem')).toHaveTextContent(
+      'Column limit: In build holds 5 of 4 tasks: over the limit the team set. Which slice went past the gate is not known',
+    );
+    expect(within(section).queryByRole('link')).not.toBeInTheDocument();
+  });
 });

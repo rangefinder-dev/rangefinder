@@ -213,7 +213,7 @@ function NotReady({ specify, level }: { specify: NonNullable<BoardResponse['spec
  * recorded: what was moved in Jira itself. Words and links only: there is nothing in it to press.
  */
 function PastGates({ gates, level }: { gates: NonNullable<BoardResponse['gates']>; level: Level }) {
-  if (gates.sitting.length === 0) return null;
+  if (gates.sitting.length === 0 && gates.unknown.length === 0) return null;
   const label = (stage: string): string => {
     const known = StageSchema.safeParse(stage);
     return known.success ? inStage(stageLabel(known.data)) : `in ${stage}`;
@@ -227,6 +227,12 @@ function PastGates({ gates, level }: { gates: NonNullable<BoardResponse['gates']
             <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>{' '}
             <LinkedText text={slice.title} />: {label(slice.stage)}. {slice.gate.name}:{' '}
             <LinkedText text={slice.gate.reason} />
+          </li>
+        ))}
+        {/* A column past a gate where which slice went past it is not known: no slice is named. */}
+        {gates.unknown.map((column) => (
+          <li key={`${column.stage}:${column.gate.id}`}>
+            {column.gate.name}: <LinkedText text={column.gate.reason} />
           </li>
         ))}
       </ul>

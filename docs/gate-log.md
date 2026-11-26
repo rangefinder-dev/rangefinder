@@ -43,6 +43,8 @@ The time is UTC, to the minute. New lines are added at the end. When the note is
 
 The log needs writing to the tracker to be switched on. Without it nothing is recorded, and entries recorded earlier can still be read.
 
+**One kind of line is not written by Rangefinder's account.** The line for a move that broke a gate is written by the person who made the move, with their own Jira connection, as a note of their own on the ticket (a comment whose last line is `rangefinder:gate-comment`, with one line for each gate in the format above and a first line saying when to the second). It needs `tracker.moves`, not `tracker.writes`. The page and everything else that reads the gate log read those notes with it, in order of time.
+
 ## What it is not
 
 - **It is best effort.** A line is written after the act it records. If the line cannot be written, the act still stands and nobody is told: a plan is never refused because its log line failed.

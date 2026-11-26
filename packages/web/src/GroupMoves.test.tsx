@@ -531,38 +531,21 @@ describe('what the cards offer', () => {
 });
 
 describe('a column limit', () => {
-  it('counted by slices, the slice is one more, however many stories it is', async () => {
-    const routes = await board(grouped({ countBy: 'slice' }));
-    await chooseMove('QUOTE-2', 'In build');
-    expect(await screen.findByText('This takes In build to 6 of 4.')).toBeVisible();
-    expect(routes.sent).toEqual([]);
-  });
-
-  it('counted by tasks, it is its stories that are not there yet: they are the tasks that move', async () => {
-    // In build holds five of four by tasks. Two of the three stories are not in it yet.
-    const routes = await board(grouped());
-    await chooseMove('QUOTE-2', 'In build');
-    expect(await screen.findByText('This takes In build to 7 of 4.')).toBeVisible();
-    expect(routes.sent).toEqual([]);
-    await userEvent.click(screen.getByRole('button', { name: 'Move anyway' }));
-    expect(routes.sent.at(-1)?.body).toEqual({ toStage: 'in-build' });
-  });
-
-  it('counted by tasks with not every story among the tasks listed, it says "at least"', async () => {
-    const body = grouped();
-    // The card lists only some of its tasks: one of the three stories is among those left out.
-    const routes = await board({
-      ...body,
-      cards: body.cards.map((held) =>
-        held.key === 'QUOTE-2'
-          ? { ...held, tasks: held.tasks.filter((task) => task.key !== 'QUOTE-21'), tasksMore: 1 }
-          : held,
-      ),
-    } as ReturnType<typeof grouped>);
-    await chooseMove('QUOTE-2', 'In build');
-    expect(await screen.findByText('This takes In build to at least 6 of 4.')).toBeVisible();
-    expect(routes.sent).toEqual([]);
-  });
+  it.each([
+    ['slices', { countBy: 'slice' }],
+    ['tasks', {}],
+  ] as const)(
+    "is the server's to say for a slice, as a gate: the page asks nothing first (limits counting %s)",
+    async (_what, over) => {
+      const routes = await board(grouped(over));
+      routes.on('POST', MOVE, toConfirm());
+      await chooseMove('QUOTE-2', 'In build');
+      await waitFor(() => expect(routes.sent).toHaveLength(1));
+      expect(routes.sent.at(-1)?.body).toEqual({ toStage: 'in-build' });
+      expect(screen.queryByText(/This takes/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Move anyway' })).not.toBeInTheDocument();
+    },
+  );
 
   it('a slice of one story, counted by tasks, is still not counted: it is no task', async () => {
     const body = grouped();
