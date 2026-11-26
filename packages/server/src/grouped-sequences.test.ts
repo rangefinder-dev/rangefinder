@@ -1166,10 +1166,10 @@ describe('lists read from several stories', () => {
     expect(decisions.damaged?.map((one) => one.on)).toEqual(['CLAIM-13']);
     // The proof page names each damaged note with its story, beside what it does show.
     expect(proof.notes.join(' ')).toMatch(
-      /A proof note for production on CLAIM-13 could not be read.*what this slice’s other stories hold for production is shown/,
+      /A proof note for production on CLAIM-13 could not be read.*only what this slice’s other notes hold for production is shown/,
     );
     expect(proof.notes.join(' ')).toMatch(
-      /A record of the flag on CLAIM-13 could not be read.*the steps recorded on this slice’s other stories are shown/,
+      /A record of the flag on CLAIM-13 could not be read.*only the steps in this slice’s other records of the flag are shown/,
     );
     const said = ((await w.slice('CLAIM-12')).storyNotes ?? []).join(' ');
     expect(said).toContain(
@@ -1669,5 +1669,103 @@ describe('third review: taking up is a copy, never a move', () => {
     const shown = await w.shows('CLAIM-12');
     expect(shown).toMatchObject({ decisions: ['Before the fix'], flag: ['off'], evidence: ['test'] });
     expect((await w.slice('CLAIM-12')).noteTakeUp).toBeUndefined();
+  });
+});
+
+describe('third review: a damaged note on the lead is never written over, and the slice’s own is kept beside it', () => {
+  const LINE = { title: T, under: 'CLAIM-12', members: ['CLAIM-12', 'CLAIM-13'] };
+  const DAMAGED = 'Typed over by hand.\n{"typed":"over"';
+  const count = (w: World, key: string, marker: string) =>
+    w.each(key).filter((one) => one.includes(`rangefinder:${marker}"`)).length;
+  type Kind = {
+    marker: string;
+    act: (w: World, n: number) => Promise<unknown>;
+    read: (w: World) => Promise<unknown>;
+    after: [unknown, unknown];
+  };
+  const kinds: Record<string, Kind> = {
+    'the record of the flag': {
+      marker: 'flag',
+      act: (w, n) => w.flag('CLAIM-12', n === 1 ? 'off' : 'testers', 'A step.'),
+      read: async (w) => (await w.proof('CLAIM-13')).flag.steps.map((step) => step.rung),
+      after: [['off'], ['off', 'testers']],
+    },
+    'evidence in an environment': {
+      marker: 'proof:test',
+      act: (w) => w.evidence('CLAIM-12', 'test'),
+      read: async (w) => cells(await w.proof('CLAIM-13')),
+      after: [['test'], ['test']],
+    },
+    'release decisions': {
+      marker: 'release-decision',
+      act: (w, n) => w.decide('CLAIM-12', `Decision ${n}`),
+      read: async (w) =>
+        (await readDecisions(w.deps.tracker, 'CLAIM-13')).decisions.map((one) => one.reason).sort(),
+      after: [['Decision 1'], ['Decision 1', 'Decision 2']],
+    },
+    'the plan': {
+      marker: 'plan',
+      act: (w, n) => w.keepPlan('CLAIM-12', `Plan ${n}.`),
+      read: async (w) => (await w.plan('CLAIM-13')).plan?.plan.approach ?? null,
+      after: ['Plan 1.', 'Plan 2.'],
+    },
+    'the specification': {
+      marker: 'specification-v1',
+      act: (w, n) => w.specify('CLAIM-12', `Out of scope ${n}`),
+      read: async (w) =>
+        (await w.spec('CLAIM-13')).specification?.outOfScope.map((item) => item.text) ?? null,
+      after: [['Out of scope 1'], ['Out of scope 1', 'Out of scope 2']],
+    },
+  };
+  for (const [name, kind] of Object.entries(kinds)) {
+    test(`${name}: recorded twice with a damaged note there, there are two comments of the kind and never more, the damaged one as it was, and what was recorded is read back`, async () => {
+      const w = world(A());
+      w.place('CLAIM-12', kind.marker, DAMAGED, LINE, '2026-11-01T00:00:00.000Z');
+      const damaged = w.each('CLAIM-12');
+      const before = w.fake.calls.length;
+      await kind.act(w, 1);
+      expect(await kind.read(w)).toEqual(kind.after[0]);
+      expect(count(w, 'CLAIM-12', kind.marker)).toBe(2);
+      // One act is a handful of requests, not a storm of retries.
+      expect(w.fake.calls.length - before).toBeLessThan(80);
+      await kind.act(w, 2);
+      expect(await kind.read(w)).toEqual(kind.after[1]);
+      expect(count(w, 'CLAIM-12', kind.marker)).toBe(2);
+      untouched(w, 'CLAIM-12', damaged);
+      // And the page names the damaged note with its story.
+      const said = [
+        ...((await w.slice('CLAIM-12')).storyNotes ?? []),
+        ...(await w.proof('CLAIM-12')).notes,
+        ...(await w.plan('CLAIM-12')).notices,
+        ...(await w.spec('CLAIM-12')).notices,
+      ].join(' ');
+      expect(said).toMatch(/CLAIM-12 .*(cannot|could not) be read/);
+    });
+  }
+
+  test('an approval: a damaged approval of the same plan is not written over by approving it', async () => {
+    const w = world(A());
+    await w.specify('CLAIM-12', 'Out of scope');
+    const kept = await w.keepPlan('CLAIM-12', 'The plan.');
+    w.place('CLAIM-12', 'plan-approval', 'Typed over by hand.', { ...LINE, part: kept.plan?.hash });
+    const damaged = w.each('CLAIM-12').filter((one) => one.includes('Typed over by hand.'));
+    await w.approve('CLAIM-12');
+    untouched(w, 'CLAIM-12', damaged);
+    expect((await w.plan('CLAIM-13')).plan?.approval?.current).toBe(true);
+    expect(count(w, 'CLAIM-12', 'plan-approval')).toBe(2);
+  });
+
+  test('the gate log: lines that are not entries are kept in it; a pointer that cannot be read is left, and a good one put beside it', async () => {
+    const w = world(A());
+    w.place('CLAIM-12', 'gate-log', 'Somebody’s own remark, not an entry.', LINE);
+    w.place('CLAIM-13', 'slice-pointer', 'A pointer whose line was typed over.', null);
+    const pointer = w.each('CLAIM-13');
+    await w.flag('CLAIM-12', 'off', 'Dark.');
+    expect(w.stored('CLAIM-12')).toContain('Somebody’s own remark, not an entry.');
+    expect((await w.gate('CLAIM-12')).length).toBe(1);
+    untouched(w, 'CLAIM-13', pointer);
+    expect(count(w, 'CLAIM-13', 'slice-pointer')).toBe(2);
+    await w.flag('CLAIM-12', 'testers', 'On.');
+    expect(count(w, 'CLAIM-13', 'slice-pointer')).toBe(2);
   });
 });

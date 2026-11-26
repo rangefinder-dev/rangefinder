@@ -32,7 +32,7 @@ const SOURCE = 'recorded';
 
 type Held =
   | { state: 'none' }
-  | { state: 'unreadable'; on?: string | undefined; ofAnother?: string }
+  | { state: 'unreadable'; on?: string | undefined; ofAnother?: string; damaged?: DamagedNote[] }
   | { state: 'read'; record: FlagRecord; damaged: DamagedNote[] };
 
 /**
@@ -54,6 +54,11 @@ export class RecordedFlags implements Flags {
   async read(sliceKey: string, notes?: NoteReader): Promise<FlagReading> {
     const held = await this.#held(notes ?? this.#tracker, sliceKey);
     // A record that is there and cannot be read is not "nothing recorded": the state is not known.
+    // Every record unreadable, each a note that can be left alone: no step is known, the notes
+    // are named, and a step can still be recorded, beside them.
+    if (held.state === 'unreadable' && (held.damaged?.length ?? 0) > 0) {
+      return { source: SOURCE, steps: [], damagedOn: (held.damaged ?? []).map((one) => one.on) };
+    }
     if (held.state === 'unreadable') {
       return {
         source: SOURCE,
@@ -88,7 +93,7 @@ export class RecordedFlags implements Flags {
       const read = FlagRecordSchema.safeParse(readStructuredNote(one.text));
       if (!read.success) {
         // One of several, on a story: the others are still read, and this one is named. Alone, it is the kind.
-        if (every.length > 1 && one.on !== undefined) {
+        if (one.on !== undefined && one.id !== undefined) {
           damaged.push({ on: one.on, id: one.id });
           continue;
         }
@@ -99,7 +104,7 @@ export class RecordedFlags implements Flags {
       }
       records.push(read.data);
     }
-    if (records.length === 0) return { state: 'unreadable', on: damaged[0]?.on };
+    if (records.length === 0) return { state: 'unreadable', on: damaged[0]?.on, damaged };
     const [first, ...others] = records as [FlagRecord, ...FlagRecord[]];
     if (others.length === 0) return { state: 'read', record: first, damaged };
     const steps = [...first.steps];
@@ -180,6 +185,7 @@ export class RecordedFlags implements Flags {
       ).length;
     let before: number | null = null;
     const spare: string[] = [];
+    let triedBeside = false;
     const kept = await oneAtATime(`${sliceKey}\u0001${FLAG_MARKER}`, () =>
       keepVerified<FlagRecord>({
         read: async () => {
@@ -188,11 +194,17 @@ export class RecordedFlags implements Flags {
           if (held.state === 'unreadable' && held.ofAnother !== undefined) {
             throw new NoteOfAnotherError(FLAG_MARKER, held.on, held.ofAnother);
           }
-          if (held.state === 'unreadable') throw new NoteUnreadableError(FLAG_MARKER, held.on);
-          const record = held.state === 'read' ? held.record : null;
           spare.length = 0;
-          if (held.state === 'read') {
-            for (const one of held.damaged) if (one.id !== undefined) spare.push(one.id);
+          // Every record unreadable, each a note that can be left alone: this slice's goes beside them.
+          const besides = held.state === 'unreadable' ? (held.damaged ?? []) : [];
+          // Written beside them once and still not readable: refused in plain words, not tried again.
+          if (held.state === 'unreadable' && (besides.length === 0 || triedBeside)) {
+            throw new NoteUnreadableError(FLAG_MARKER, held.on);
+          }
+          if (held.state === 'unreadable') triedBeside = true;
+          const record = held.state === 'read' ? held.record : null;
+          for (const one of held.state === 'read' ? held.damaged : besides) {
+            if (one.id !== undefined) spare.push(one.id);
           }
           before ??= count(record);
           return record;
@@ -203,7 +215,8 @@ export class RecordedFlags implements Flags {
           const { text } = this.#with(held, sliceKey, added);
           // A union: every step every story's record held is in it.
           return (
-            (await writer.upsertNote(sliceKey, { marker: FLAG_MARKER, text, actor, union: true })) !== null
+            (await writer.upsertNote(sliceKey, { marker: FLAG_MARKER, text, actor, union: true, spare })) !==
+            null
           );
         },
         holds: (back) => count(back) > (before ?? 0),

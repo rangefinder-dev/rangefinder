@@ -10,6 +10,7 @@ import {
 } from '@rangefinder-dev/core';
 import {
   MAX_NOTE_CHARS,
+  newestReadable,
   PortUnavailableError,
   plainText,
   recordedFor,
@@ -273,8 +274,11 @@ export const specificationOfAnother = (story: string, key: string): string =>
   `${keyOr(story, 'This ticket')} already holds a specification that is not this slice\u2019s: it names ${keyOr(key, 'another slice')}. It is not written over, and nothing was written. If it was copied here by mistake, remove that note from ${keyOr(story, 'the ticket')} in the tracker.`;
 
 export type KeptSpecification =
-  /** The slice has no specification (or is not there to be seen). */
-  | { state: 'none' }
+  /**
+   * The slice has no specification (or is not there to be seen). `damaged`: notes under the
+   * marker on its stories that do not read as one; a specification started now goes beside them.
+   */
+  | { state: 'none'; damaged?: Array<{ on: string; id: string }> }
   /** There is a note under the marker, and it does not read as a specification for this slice. */
   | { state: 'unreadable' }
   /** There is a note under the marker written by a newer Rangefinder. It is not read, and never written over. */
@@ -295,6 +299,8 @@ export type KeptSpecification =
       historyUnwritten?: true;
       /** What is wrong with what the ticket holds, as sentences a page can show. */
       problems: string[];
+      /** Other notes under the marker, on the slice's stories, that do not read as a specification: never written over. */
+      damaged?: Array<{ on: string; id: string }>;
     };
 
 /**
@@ -306,8 +312,16 @@ export async function readSpecification(
   sliceKey: string,
   options: { history?: boolean } = {},
 ): Promise<KeptSpecification> {
-  const kept = await tracker.getNote(sliceKey, SPEC_MARKER);
-  if (!kept) return { state: 'none' };
+  // Where a slice's notes are kept on stories and one of them does not read as a specification
+  // of this version (typed over, or a newer version's), the newest that does is the
+  // specification; the other is named and never written over.
+  const picked = newestReadable(await tracker.getNote(sliceKey, SPEC_MARKER), (text) => {
+    const data = machineOf(text);
+    return SpecificationSchema.safeParse(data).success || SplitSchema.safeParse(data).success;
+  });
+  const damaged = picked.damaged.length > 0 ? { damaged: picked.damaged } : {};
+  const kept = picked.note;
+  if (!kept) return { state: 'none', ...damaged };
   const machine = machineOf(kept.text);
   const version = (machine as { version?: unknown } | undefined)?.version;
   if (typeof version === 'number' && version > SPEC_VERSION) return { state: 'newer' };
@@ -334,7 +348,7 @@ export async function readSpecification(
     const spec = { ...definitionOf(whole.data), ...soundHistory(whole.data, problems) };
     // Two different examples under one id: which is meant cannot be known, so none of it is used.
     if (clashed) return { state: 'unreadable' };
-    return { state: 'kept', spec, split: false, logged: null, problems };
+    return { state: 'kept', ...damaged, spec, split: false, logged: null, problems };
   }
   const split = SplitSchema.safeParse(machine);
   if (!split.success) return { state: 'unreadable' };
@@ -346,6 +360,7 @@ export async function readSpecification(
   if (options.history === false) {
     return {
       state: 'kept',
+      ...damaged,
       spec: { ...definition, decisions: [], sessions: [] },
       split: true,
       logged: null,
@@ -365,6 +380,7 @@ export async function readSpecification(
   if (logged && contentHash(logged) === expected.hash) {
     return {
       state: 'kept',
+      ...damaged,
       spec: { ...definition, ...soundHistory(logged, problems) },
       split: true,
       logged,
@@ -381,6 +397,7 @@ export async function readSpecification(
   if (contentHash(merged) === expected.hash && HistorySchema.safeParse(merged).success) {
     return {
       state: 'kept',
+      ...damaged,
       spec: { ...definition, ...soundHistory(merged, problems) },
       split: true,
       logged,
@@ -393,6 +410,7 @@ export async function readSpecification(
   problems.push(HISTORY_MISMATCH);
   return {
     state: 'kept',
+    ...damaged,
     spec: { ...definition, ...soundHistory(readable, problems) },
     split: true,
     logged,
@@ -449,8 +467,17 @@ export async function keepSpecification(
   const history = historyOf(checked);
   // Going from one note to two, the second is written whole first, so the first has nothing to carry.
   const notes = specNotes(checked, wasSplit ? logged : history);
+  // A note that did not read as a specification is somebody's, or damaged: never the one replaced.
+  const spare = (found?.state === 'none' || found?.state === 'kept' ? (found.damaged ?? []) : []).map(
+    (one) => one.id,
+  );
   const write = async (marker: string, text: string): Promise<boolean> =>
-    (await writer.upsertNote(sliceKey, { marker, text, actor })) !== null;
+    (await writer.upsertNote(sliceKey, {
+      marker,
+      text,
+      actor,
+      ...(marker === SPEC_MARKER && spare.length > 0 ? { spare } : {}),
+    })) !== null;
 
   if (notes.single !== null) {
     if (!survives(notes.single, JSON.parse(machineLine(checked)))) throw new SpecTooLargeError('definition');

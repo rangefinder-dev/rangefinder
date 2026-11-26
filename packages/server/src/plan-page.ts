@@ -19,7 +19,9 @@ import {
   MAX_TASKS_PER_CALL,
   type NewTask,
   NewTasksSchema,
+  newestReadable,
   plainText,
+  type ReadNote,
   recordedFor,
   SliceStoriesRefusedError,
   type TaskRefKey,
@@ -160,7 +162,25 @@ export async function storedPlan(
   deps: Pick<Deps, 'tracker'>,
   slice: Pick<Slice, 'key'>,
 ): Promise<StoredPlan | null> {
-  const note = await deps.tracker.getNote(slice.key, PLAN_MARKER);
+  return (await readStoredPlan(deps, slice)).stored;
+}
+
+/**
+ * The plan kept on the slice, and the plan notes there that do not read as a plan, where the
+ * tracker keeps a slice's notes on stories: those are named on the page and never written over.
+ */
+export async function readStoredPlan(
+  deps: Pick<Deps, 'tracker'>,
+  slice: Pick<Slice, 'key'>,
+): Promise<{ stored: StoredPlan | null; damaged: Array<{ on: string; id: string }> }> {
+  const { note, damaged } = newestReadable(
+    await deps.tracker.getNote(slice.key, PLAN_MARKER),
+    (text) => parsePlanText(text).ok,
+  );
+  return { stored: storedOf(note, slice), damaged };
+}
+
+function storedOf(note: ReadNote | null, slice: Pick<Slice, 'key'>): StoredPlan | null {
   if (!note) return null;
   const read = parsePlanText(note.text);
   // A note someone has edited by hand into something else is no plan. It is not a failure of the page.
@@ -209,13 +229,20 @@ const wasLine = (was: string, now: string, what: string, still: string): string 
 
 async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Promise<PlanPageResponse> {
   const canWrite = deps.trackerWriter !== null;
-  const [stored, draft] = await Promise.all([
-    storedPlan(deps, slice),
+  const [{ stored, damaged }, draft] = await Promise.all([
+    readStoredPlan(deps, slice),
     options.drafting
       ? options.drafting.availability(deps, slice, options.user ?? null)
       : draftAvailability(deps, slice),
   ]);
-  if (!stored) return { canWrite, notices: [], draft, plan: null };
+  // A plan note that cannot be read is named with its story: it is left as it is, and a plan is kept beside it.
+  const unread = damaged
+    .slice(0, 3)
+    .map(
+      (one) =>
+        `${brief(one.on, 60)} holds a plan note that could not be read (it is damaged, or was written by a newer version). It is left as it is, and feeds nothing; a plan kept now goes beside it.`,
+    );
+  if (!stored) return { canWrite, notices: unread, draft, plan: null };
   const hash = planHash(stored.plan);
   // Worked out now, not when the plan was written: the slice's examples may have changed since.
   const { findings, routes } = checkPlanRules(asPlanned(slice, stored.plan, stored.vouched), stored.plan);
@@ -228,7 +255,7 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
   });
   const approval = approvals.find((one) => one.hash === hash) ?? approvals[0];
   const approved = approval?.hash;
-  const notices: string[] = [];
+  const notices: string[] = [...unread];
   if (stored.was !== null) {
     notices.push(wasLine(stored.was, slice.key, 'this plan was kept', 'the plan is still its plan'));
   }
@@ -373,12 +400,12 @@ async function madeFrom(
   deps: Deps,
   slice: Slice,
   shown: PlanShown | undefined,
-): Promise<{ id: string | null } | undefined> {
+): Promise<{ id: string | null; spare?: string[] } | undefined> {
   // Where notes are not kept by a slice's title a save is what it always was: nothing more is
   // read for it, and it is held to nothing.
   if (!slice.grouped && deps.tracker.notesByTitle !== true) return undefined;
   deps.tracker.forgetNotes?.();
-  const stored = await storedPlan(deps, slice);
+  const { stored, damaged } = await readStoredPlan(deps, slice);
   const now: PlanShown = { hash: stored ? planHash(stored.plan) : null, story: stored?.on ?? null };
   const same =
     shown !== undefined &&
@@ -387,7 +414,9 @@ async function madeFrom(
   // A slice of stories with a plan, and a save that does not say what it was made from: refused.
   if (!same && (shown !== undefined || stored !== null))
     throw new PlanRequestError('plan_changed', 409, PLAN_CHANGED);
-  return stored?.vouched || slice.grouped ? { id: stored?.id ?? null } : undefined;
+  return stored?.vouched || slice.grouped || damaged.length > 0
+    ? { id: stored?.id ?? null, spare: damaged.map((one) => one.id) }
+    : undefined;
 }
 
 /**
@@ -450,7 +479,7 @@ export async function keepPlan(
   plan: Plan,
   actor: User,
   /** The note the save was made from, where the tracker knows its notes by an id: see `madeFrom`. */
-  from?: { id: string | null },
+  from?: { id: string | null; spare?: string[] },
 ): Promise<void> {
   const writer = writerOrFail(deps);
   const hash = planHash(plan);
@@ -473,7 +502,9 @@ export async function keepPlan(
       marker: PLAN_MARKER,
       text: body,
       actor,
-      ...(from !== undefined && from.id !== undefined ? { from } : {}),
+      ...(from !== undefined && from.id !== undefined ? { from: { id: from.id } } : {}),
+      // A plan note that could not be read is somebody's: never the one replaced.
+      ...(from?.spare && from.spare.length > 0 ? { spare: from.spare } : {}),
     });
   } catch (error) {
     if (error instanceof SliceStoriesRefusedError && error.code === 'changed_since_read') {
@@ -549,9 +580,15 @@ export async function approvePlan(
   // An approval is of one plan, by its hash: it is its own note, beside the plan it approves, and
   // approving another plan never writes over it.
   const beside = (await storedPlan(deps, slice))?.on ?? undefined;
+  // A note under the approval's marker that does not read as an approval is somebody's, or
+  // damaged: it is never the one this approval is written over, whatever plan it says it is of.
+  const spare = everyNote(await deps.tracker.getNote(slice.key, PLAN_APPROVAL_MARKER)).flatMap((one) =>
+    one.id !== undefined && !/^Plan [0-9a-f]{64} approved\b/.test(one.text) ? [one.id] : [],
+  );
   const approval = await writer.upsertNote(slice.key, {
     marker: PLAN_APPROVAL_MARKER,
     part: hash,
+    ...(spare.length > 0 ? { spare } : {}),
     ...(beside !== undefined ? { beside } : {}),
     actor: person,
     text: clip(

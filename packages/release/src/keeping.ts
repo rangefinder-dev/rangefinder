@@ -80,7 +80,8 @@ export interface EvidenceRead {
 
 type Parsed =
   | { state: 'none' }
-  | { state: 'unreadable'; on: string | undefined }
+  /** `damaged`: every note of the kind, when each is known by an id: a write may then go beside them. */
+  | { state: 'unreadable'; on: string | undefined; damaged?: DamagedNote[] }
   /** A whole proof note of this environment that names another slice. */
   | { state: 'other'; on: string | undefined; key: string }
   | { state: 'read'; note: EvidenceNote; damaged: DamagedNote[] };
@@ -105,8 +106,8 @@ function parseProof(note: ReadNote | null | undefined, sliceKey: string, environ
   for (const one of every) {
     const read = EvidenceNoteSchema.safeParse(readStructuredNote(one.text));
     if (!read.success || read.data.environment !== environment) {
-      // One of several, on a story: the others are still read, and this one is named. Alone, it is the kind.
-      if (every.length > 1 && one.on !== undefined) {
+      // On a story of a slice kept by its title: the others are still read, and this one is named.
+      if (one.on !== undefined && one.id !== undefined) {
         damaged.push({ on: one.on, id: one.id });
         continue;
       }
@@ -119,7 +120,7 @@ function parseProof(note: ReadNote | null | undefined, sliceKey: string, environ
     parsed.push(read.data);
   }
   // Every one of them damaged: nothing of the kind can be read, and it is not taken for empty.
-  if (parsed.length === 0) return { state: 'unreadable', on: damaged[0]?.on };
+  if (parsed.length === 0) return { state: 'unreadable', on: damaged[0]?.on, damaged };
   const [first, ...others] = parsed as [EvidenceNote, ...EvidenceNote[]];
   if (others.length === 0) return { state: 'read', note: first, damaged };
   let all: SliceEvidence = {
@@ -265,15 +266,25 @@ async function proofForWrite(
   sliceKey: string,
   environment: string,
   spare: string[] = [],
+  tried?: { beside: boolean },
 ): Promise<EvidenceNote | null> {
   const marker = proofMarker(environment);
   // Read to be written, and to be read back: never from what was read a moment ago.
   tracker.forgetNotes?.();
   const parsed = parseProof(await tracker.getNote(sliceKey, marker), sliceKey, environment);
   if (parsed.state === 'other') throw new NoteOfAnotherError(marker, parsed.on, parsed.key);
+  spare.length = 0;
+  // Every note of the kind unreadable, each a note of its own that can be left alone: the
+  // slice's own is written beside them, and they are never replaced.
+  if (parsed.state === 'unreadable' && (parsed.damaged?.length ?? 0) > 0) {
+    // Once only: written beside them and still not readable, it is refused in plain words, not tried again.
+    if (tried?.beside === true) throw new NoteUnreadableError(marker, parsed.on);
+    if (tried) tried.beside = true;
+    for (const one of parsed.damaged ?? []) if (one.id !== undefined) spare.push(one.id);
+    return null;
+  }
   if (parsed.state === 'unreadable') throw new NoteUnreadableError(marker, parsed.on);
   if (parsed.state !== 'read') return null;
-  spare.length = 0;
   for (const one of parsed.damaged) if (one.id !== undefined) spare.push(one.id);
   return parsed.note;
 }
@@ -297,9 +308,10 @@ export async function addEvidence(
 ): Promise<EvidenceNote | null> {
   const marker = proofMarker(environment);
   const spare: string[] = [];
+  const tried = { beside: false };
   const work = () =>
     keepVerified<EvidenceNote>({
-      read: () => proofForWrite(tracker, sliceKey, environment, spare),
+      read: () => proofForWrite(tracker, sliceKey, environment, spare, tried),
       write: async (held) => {
         const { text } = evidenceNote(
           sliceKey,
@@ -354,9 +366,11 @@ export async function confirmWording(
     entry.confirmedBy === undefined;
   const by = actor.name.slice(0, 80);
   let marked = 0;
+  const spare: string[] = [];
+  const tried = { beside: false };
   return oneAtATime(`${sliceKey}\u0001${marker}`, async () => {
     const kept = await keepVerified<EvidenceNote>({
-      read: () => proofForWrite(tracker, sliceKey, environment),
+      read: () => proofForWrite(tracker, sliceKey, environment, spare, tried),
       write: async (held) => {
         if (held === null) return false;
         marked = Math.max(marked, held.entries.filter(waiting).length);
@@ -369,7 +383,7 @@ export async function confirmWording(
           entries,
         });
         // A union: everything every story's proof note held is in it.
-        return (await writer.upsertNote(sliceKey, { marker, text, actor, union: true })) !== null;
+        return (await writer.upsertNote(sliceKey, { marker, text, actor, union: true, spare })) !== null;
       },
       holds: (back) => back !== null && !back.entries.some(waiting),
     });
@@ -406,8 +420,8 @@ export async function readDecisions(tracker: NoteReader, sliceKey: string): Prom
   for (const one of every) {
     const parsed = ReleaseDecisionsNoteSchema.safeParse(readStructuredNote(one.text));
     if (!parsed.success) {
-      // One of several, on a story: the others are still read, and this one is named. Alone, it is the kind.
-      if (every.length > 1 && one.on !== undefined) {
+      // On a story of a slice kept by its title: the others are still read, and this one is named.
+      if (one.on !== undefined && one.id !== undefined) {
         damaged.push({ on: one.on, id: one.id });
         continue;
       }
@@ -421,7 +435,7 @@ export async function readDecisions(tracker: NoteReader, sliceKey: string): Prom
     for (const decision of parsed.data.decisions) if (!sameAs(decisions, decision)) decisions.push(decision);
   }
   if (every.length > 0 && read === 0) {
-    return { decisions: [], unreadable: true, ...(damaged[0] ? { on: damaged[0].on } : {}) };
+    return { decisions: [], unreadable: true, ...(damaged[0] ? { on: damaged[0].on, damaged } : {}) };
   }
   decisions.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const extra = { ...(dropped > 0 ? { dropped } : {}), ...(damaged.length > 0 ? { damaged } : {}) };
@@ -455,6 +469,7 @@ export async function keepDecision(
 ): Promise<boolean> {
   const words = `Release decision for ${decision.release}: ${decision.decision === 'release' ? 'release' : 'do not release'}, by ${decision.by} on ${decision.at.slice(0, 10)}.`;
   const spare: string[] = [];
+  let triedBeside = false;
   let droppedBefore = 0;
   const readForWrite = async (): Promise<ReleaseDecision[] | null> => {
     tracker.forgetNotes?.();
@@ -462,8 +477,17 @@ export async function keepDecision(
     if (read.ofAnother !== undefined) {
       throw new NoteOfAnotherError(RELEASE_DECISION_MARKER, read.on, read.ofAnother);
     }
-    if (read.unreadable) throw new NoteUnreadableError(RELEASE_DECISION_MARKER, read.on);
     spare.length = 0;
+    // Every decision note unreadable, each one that can be left alone: this slice's goes beside them.
+    if (read.unreadable && (read.damaged?.length ?? 0) > 0) {
+      // Once only: see `proofForWrite`.
+      if (triedBeside) throw new NoteUnreadableError(RELEASE_DECISION_MARKER, read.on);
+      triedBeside = true;
+      for (const one of read.damaged ?? []) if (one.id !== undefined) spare.push(one.id);
+      droppedBefore = 0;
+      return null;
+    }
+    if (read.unreadable) throw new NoteUnreadableError(RELEASE_DECISION_MARKER, read.on);
     for (const one of read.damaged ?? []) if (one.id !== undefined) spare.push(one.id);
     droppedBefore = read.dropped ?? 0;
     return read.decisions;

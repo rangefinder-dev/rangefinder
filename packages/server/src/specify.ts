@@ -567,8 +567,16 @@ function noticesOf(kept: KeptSpecification, sliceKey = ''): string[] {
   if (kept.state === 'unreadable') return [UNREADABLE];
   if (kept.state === 'newer') return [NEWER];
   if (kept.state === 'other') return [specificationOfAnother(sliceKey, kept.key)];
-  if (kept.state !== 'kept') return [];
-  return [...(kept.historyUnwritten ? [HISTORY_UNWRITTEN] : []), ...kept.problems];
+  // A note under the marker that does not read as a specification, beside the slice's own or
+  // where it would be: named with its story, left as it is.
+  const unread = (kept.state === 'none' || kept.state === 'kept' ? (kept.damaged ?? []) : [])
+    .slice(0, 3)
+    .map(
+      (one) =>
+        `${one.on} holds a specification note that could not be read (it is damaged, or was written by a newer version). It is left as it is, and feeds nothing; this slice\u2019s specification is kept beside it.`,
+    );
+  if (kept.state !== 'kept') return unread;
+  return [...unread, ...(kept.historyUnwritten ? [HISTORY_UNWRITTEN] : []), ...kept.problems];
 }
 
 /** A draft the page sent, provided it is for this slice. */

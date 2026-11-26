@@ -25,7 +25,15 @@ export interface NoteStories {
   at?: string | null | undefined;
   /** What the note itself says of the slice it was written for; null for one written before notes said. */
   recorded?:
-    | { title: string; under: string; members: string[]; part?: string | undefined }
+    | {
+        title: string;
+        under: string;
+        members: string[];
+        part?: string | undefined;
+        at?: number | undefined;
+        taken?: { by: string; on: string } | undefined;
+        of?: string[] | undefined;
+      }
     | null
     | undefined;
   /** The other counted notes of the kind, newest first: a kind that is a list is the union of them all. */

@@ -199,7 +199,7 @@ export function evidenceNotes(read: {
   // One note of several that could not be read: the others are, and this one is named with its story.
   for (const one of (read.damaged ?? []).slice(0, 10)) {
     notes.push(
-      `A proof note for ${one.environment} on ${brief(one.on, 60)} could not be read (written by a newer version, or damaged): what this slice\u2019s other stories hold for ${one.environment} is shown, and that note is left as it is. Repair it or remove it there.`,
+      `A proof note for ${one.environment} on ${brief(one.on, 60)} could not be read (written by a newer version, or damaged): only what this slice\u2019s other notes hold for ${one.environment} is shown, and that note is left as it is. Repair it or remove it there.`,
     );
   }
   if (read.ignored > 0) {
@@ -230,7 +230,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
   }
   for (const on of (flag.damagedOn ?? []).slice(0, 5)) {
     notes.push(
-      `A record of the flag on ${brief(on, 60)} could not be read (written by a newer version, or damaged): the steps recorded on this slice\u2019s other stories are shown, and that record is left as it is. Repair it or remove it there.`,
+      `A record of the flag on ${brief(on, 60)} could not be read (written by a newer version, or damaged): only the steps in this slice\u2019s other records of the flag are shown, and that record is left as it is. Repair it or remove it there.`,
     );
   }
   const taskKeys = taskList.tasks.map((task) => task.key).slice(0, 200);

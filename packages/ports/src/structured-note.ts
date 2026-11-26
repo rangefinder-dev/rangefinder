@@ -263,6 +263,69 @@ export function everyNote(note: ReadNote | null | undefined): Array<{
   ];
 }
 
+/**
+ * For a kind that is one thing at a time, where a tracker keeps a slice's notes on stories: the
+ * newest note of the kind that reads (by `ok`), answered as the note, and the notes that do not
+ * read, by story and id, for a page to name and a write to spare. With every note unreadable
+ * the note is null and `damaged` holds them all. For a tracker that says nothing of stories the
+ * note is handed back as it is: there is one note, and what it holds is the kind's to judge.
+ */
+export function newestReadable<T extends ReadNote>(
+  note: T | null | undefined,
+  ok: (text: string) => boolean,
+): { note: T | null; damaged: Array<{ on: string; id: string }> } {
+  if (note === null || note === undefined) return { note: null, damaged: [] };
+  const every = everyNote(note);
+  const stories = note.stories;
+  if (stories === undefined || every.some((one) => one.on === undefined || one.id === undefined)) {
+    return { note, damaged: [] };
+  }
+  const damaged: Array<{ on: string; id: string }> = [];
+  const good = every.filter((one) => {
+    if (ok(one.text)) return true;
+    damaged.push({ on: one.on as string, id: one.id as string });
+    return false;
+  });
+  const [first, ...rest] = good;
+  if (!first) return { note: null, damaged };
+  if (damaged.length === 0) return { note, damaged };
+  const line = stories.recorded;
+  return {
+    note: {
+      ...note,
+      text: first.text,
+      by: first.by,
+      stories: {
+        ...stories,
+        on: first.on as string,
+        id: first.id as string,
+        at: first.at,
+        // What the line of the note first found said is not this note's: only what is known of this one is kept.
+        ...(line
+          ? {
+              recorded: {
+                title: line.title,
+                under: line.under,
+                members: line.members,
+                ...(first.part !== undefined ? { part: first.part } : {}),
+              },
+            }
+          : {}),
+        also: [...new Set(rest.map((one) => one.on as string).filter((on) => on !== first.on))],
+        others: rest.map((one) => ({
+          on: one.on as string,
+          id: one.id as string,
+          text: one.text,
+          by: one.by,
+          at: one.at,
+          ...(one.part !== undefined ? { part: one.part } : {}),
+        })),
+      },
+    } as T,
+    damaged,
+  };
+}
+
 /** One of several notes of a kind that could not be read, by the story it is on. */
 export interface DamagedNote {
   on: string;
