@@ -1,4 +1,4 @@
-import type { Modules } from '@rangefinder-dev/core/model';
+import { type Modules, roadmapOn } from '@rangefinder-dev/core/model';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { ApiError, api } from './api';
@@ -11,6 +11,7 @@ import { ReleasePage } from './ReleasePage';
 import { ReleasesPage } from './ReleasesPage';
 import { ReportingPage } from './ReportingPage';
 import { ReviewPage } from './ReviewPage';
+import { RoadmapPage } from './RoadmapPage';
 import { SettingsPage } from './SettingsPage';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
@@ -140,6 +141,12 @@ export function App() {
                       {label}
                     </Link>
                   ))}
+                {/* On with the boards unless modules.roadmap says otherwise: the same list, redrawn. */}
+                {modules !== null && roadmapOn(modules) && (
+                  <Link to="/roadmap" aria-current={pathname === '/roadmap' ? 'page' : undefined}>
+                    Roadmap
+                  </Link>
+                )}
                 {/* Only where the module is on: with it off there is no tab and nothing is asked. */}
                 {modules?.reporting === true && (
                   <Link to="/reporting" aria-current={pathname === '/reporting' ? 'page' : undefined}>
@@ -184,6 +191,7 @@ export function App() {
               <Route path="/releases" element={<ReleasesPage />} />
               <Route path="/releases/:id" element={<ReleasesPage />} />
               <Route path="/walk" element={<BoardPage />} />
+              <Route path="/roadmap" element={<RoadmapPage />} />
               <Route path="/reporting" element={<ReportingPage />} />
               <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
               <Route path="/settings" element={<SettingsPage />} />

@@ -1,0 +1,352 @@
+import {
+  ROADMAP_BARE_NOUN,
+  ROADMAP_NEEDED_BY_NOTE,
+  ROADMAP_SHARE_LINE,
+  type RoadmapResponse,
+} from '@rangefinder-dev/core/model';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import { forgetEverything } from './cache';
+import { ModulesContext } from './modules';
+import { RoadmapPage } from './RoadmapPage';
+import { jsonResponse, mockFetch } from './test/fixtures';
+
+const evil = '<img src=x onerror=alert(1)>';
+const roadmap = (more: Partial<RoadmapResponse> = {}): RoadmapResponse => ({
+  drawnAt: '2026-11-26T03:04:00.000Z',
+  team: null,
+  order: { by: 'rank', note: null },
+  now: {
+    slices: [
+      {
+        key: 'QUOTE-5',
+        title: `Save a quote ${evil}`,
+        url: null,
+        feature: { key: 'QUOTE', title: 'Get a quote and buy' },
+        forecast: { likelyBy: '2026-12-13', safelyBy: '2027-01-10' },
+      },
+      {
+        key: 'CLAIM-4',
+        title: 'Confirm a claim by email',
+        url: null,
+        feature: { key: 'CLAIM', title: 'Make a claim' },
+      },
+    ],
+    datesNote: '1 of these has no dates: Reporting forecasts only the first 10 slices in line.',
+  },
+  next: {
+    slices: [
+      {
+        key: 'QUOTE-2',
+        title: 'Pay monthly for a quote',
+        url: null,
+        feature: { key: 'QUOTE', title: 'Get a quote and buy' },
+      },
+      { key: 'OPS-7', title: 'Rotate the signing keys', url: null, feature: null },
+    ],
+  },
+  later: {
+    features: [
+      {
+        key: 'END',
+        title: 'Cancel a policy',
+        url: null,
+        slices: 2,
+        firstSlice: { key: 'END-1', title: 'Cancel online, with the refund shown first' },
+      },
+      { key: 'MONTHLY', title: 'Pay monthly', url: null, slices: 0, firstSlice: null },
+    ],
+    notes: ['3 more slices have been asked for under features that are already above, or under no feature.'],
+  },
+  neededByNote: ROADMAP_NEEDED_BY_NOTE,
+  problems: [],
+  ...more,
+});
+
+function show(modules: Record<string, boolean> = { boardSummary: true }) {
+  return render(
+    <MemoryRouter initialEntries={['/roadmap']}>
+      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: false, ...modules }}>
+        <RoadmapPage />
+      </ModulesContext.Provider>
+    </MemoryRouter>,
+  );
+}
+/** Answers each request by its address, however many times it is asked. */
+function serve(answer: unknown = roadmap(), modules: Record<string, boolean> = { boardSummary: true }) {
+  const asked: string[] = [];
+  globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
+    const path = String(input);
+    asked.push(path);
+    if (path === '/api/me') {
+      return jsonResponse(200, {
+        user: { id: 'u', name: 'Demo User', email: 'demo@example.com' },
+        modules: { plan: false, review: false, boardSummary: false, ...modules },
+      });
+    }
+    if (path.startsWith('/api/teams'))
+      return jsonResponse(200, { teams: ['claims', 'sales'], defaultTeam: null });
+    if (path.startsWith('/api/roadmap')) return jsonResponse(200, answer);
+    return jsonResponse(404, { error: 'not_found' });
+  });
+  return asked;
+}
+const band = (name: string) => screen.getByRole('region', { name });
+
+afterEach(() => {
+  forgetEverything();
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+describe('the Roadmap page', () => {
+  it('says it is switched off, and asks the server for nothing, when it is', () => {
+    const fetchMock = mockFetch();
+    show({ boardSummary: true, roadmap: false });
+    expect(
+      screen.getByText(/The roadmap is switched off for this deployment \(modules\.roadmap\)/),
+    ).toBeVisible();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('is on with the boards when the setting is left out, and off without them', async () => {
+    const fetchMock = mockFetch();
+    show({ boardSummary: false });
+    expect(screen.getByText(/switched off for this deployment/)).toBeVisible();
+    expect(fetchMock).not.toHaveBeenCalled();
+    serve();
+    show({ boardSummary: false, roadmap: true });
+    expect(await screen.findByRole('heading', { level: 2, name: 'Now' })).toBeVisible();
+  });
+
+  it('draws three bands with plain headings and one line each, and says when it was drawn', async () => {
+    serve();
+    show();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Roadmap' })).toBeVisible();
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Now',
+      'Next',
+      'Later',
+    ]);
+    expect(within(band('Now')).getByText(/^Being built now, most important first\./)).toBeVisible();
+    expect(within(band('Next')).getByText(/^Agreed, and next in line when there is room/)).toBeVisible();
+    expect(within(band('Later')).getByText(/^Asked for\. Nothing has been promised/)).toBeVisible();
+    expect(screen.getByText(/Drawn on 26 Nov 2026 UTC\. All teams\./)).toBeVisible();
+    expect(screen.getByText(/Nothing is kept: it is drawn from the tracker each time/)).toBeVisible();
+    expect(screen.getByText(ROADMAP_NEEDED_BY_NOTE)).toBeVisible();
+    expect(screen.getByText(ROADMAP_SHARE_LINE)).toBeVisible();
+  });
+
+  it('lists the slices in the order given, each with its feature beside it and its range as two dates together', async () => {
+    serve();
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Now' });
+    const now = within(band('Now')).getAllByRole('listitem');
+    expect(now).toHaveLength(2);
+    expect(now[0]).toHaveTextContent(`Save a quote ${evil}`);
+    expect(now[0]).toHaveTextContent('Get a quote and buy');
+    expect(now[0]).toHaveTextContent('likely by 13 Dec, safely by 10 Jan 2027');
+    expect(now[1]).toHaveTextContent('Confirm a claim by email');
+    expect(now[1]).not.toHaveTextContent(/likely|safely|\bby \d/);
+    expect(within(band('Now')).getByText(/1 of these has no dates/)).toBeVisible();
+    const next = within(band('Next')).getAllByRole('listitem');
+    expect(next.map((item) => item.textContent)).toEqual([
+      expect.stringContaining('Pay monthly for a quote'),
+      expect.stringContaining('Rotate the signing keys'),
+    ]);
+    // Text from a ticket is only ever text.
+    expect(document.querySelector('img')).toBeNull();
+  });
+
+  it('is for people who do not read boards: no ticket keys, no stage names, no counts of tasks, nobody named', async () => {
+    serve();
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Now' });
+    const text = document.querySelector('main, section')?.textContent ?? document.body.textContent ?? '';
+    expect(text).not.toMatch(/QUOTE-5|CLAIM-4|QUOTE-2|OPS-7|END-1/);
+    expect(text).not.toMatch(
+      /in build|in review|handover|in testing|ready for release|committed|being shaped|proposed/i,
+    );
+    expect(text).not.toMatch(/\btasks?\b|assignee|assigned/i);
+    expect(text).not.toContain('—');
+  });
+
+  it('shows ticket keys only when asked, and remembers the choice', async () => {
+    const user = userEvent.setup();
+    serve();
+    const first = show();
+    const toggle = await screen.findByRole('checkbox', { name: 'Show ticket keys' });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    expect(within(band('Now')).getByRole('link', { name: 'QUOTE-5' })).toHaveAttribute(
+      'href',
+      '/slices/QUOTE-5',
+    );
+    expect(within(band('Later')).getByText('END')).toBeVisible();
+    first.unmount();
+    show();
+    expect(await screen.findByRole('checkbox', { name: 'Show ticket keys' })).toBeChecked();
+  });
+
+  it('sizes a feature in Later only by its slices so far, and points out a feature with no first slice', async () => {
+    serve();
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Later' });
+    const later = within(band('Later')).getAllByRole('listitem');
+    expect(later[0]).toHaveTextContent('Cancel a policy');
+    expect(later[0]).toHaveTextContent('2 slices so far');
+    expect(later[0]).toHaveTextContent('First slice: Cancel online, with the refund shown first');
+    expect(later[1]).toHaveTextContent('Pay monthly');
+    expect(later[1]).toHaveTextContent('not sliced yet');
+    expect(later[1]).toHaveTextContent(`${ROADMAP_BARE_NOUN}.`);
+    expect(within(band('Later')).getByText(/3 more slices have been asked for/)).toBeVisible();
+  });
+
+  it('draws a needed-by point and a why where a slice has one, and puts nothing in their place where it has none', async () => {
+    const base = roadmap();
+    serve(
+      roadmap({
+        next: {
+          slices: [
+            {
+              ...(base.next.slices[0] as RoadmapResponse['next']['slices'][number]),
+              neededBy: { name: 'Renewal season', date: '2027-03-01' },
+              why: 'The regulator asked for it.',
+            },
+            base.next.slices[1] as RoadmapResponse['next']['slices'][number],
+          ],
+        },
+        neededByNote: null,
+      }),
+    );
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Next' });
+    const [first, second] = within(band('Next')).getAllByRole('listitem');
+    expect(first).toHaveTextContent('Needed by 1 Mar 2027: Renewal season');
+    expect(first).toHaveTextContent('Why here: The regulator asked for it.');
+    expect(second).not.toHaveTextContent(/Needed by|Why here/);
+    expect(second?.textContent).toBe('Rotate the signing keys');
+    expect(screen.queryByText(ROADMAP_NEEDED_BY_NOTE)).not.toBeInTheDocument();
+  });
+
+  it('says so when a band is empty, when the order is not one of priority, and when the tracker hid something', async () => {
+    serve(
+      roadmap({
+        order: { by: 'key', note: 'The tracker gave no order of priority.' },
+        now: { slices: [], datesNote: null },
+        next: { slices: [] },
+        later: { features: [], notes: [] },
+        problems: [{ code: 'rank_unavailable', message: 'The tracker is reordering its ranks.' }],
+      }),
+    );
+    show();
+    expect(await screen.findByText('Nothing is being built now.')).toBeVisible();
+    expect(screen.getByText('Nothing is agreed and waiting.')).toBeVisible();
+    expect(screen.getByText('Nothing else has been asked for.')).toBeVisible();
+    expect(screen.getByText('The tracker gave no order of priority.')).toBeVisible();
+    expect(screen.getByText('The tracker is reordering its ranks.')).toBeVisible();
+  });
+
+  it('copies the roadmap as Markdown and downloads it as a picture, both with the date, the team and the line about sharing', async () => {
+    const user = userEvent.setup();
+    serve(roadmap({ team: 'claims' }));
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const made: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      made.push(blob);
+      return 'blob:roadmap';
+    });
+    URL.revokeObjectURL = vi.fn();
+    let name = '';
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      name = this.download;
+    });
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Copy as Markdown' }));
+    const copied = writeText.mock.calls[0]?.[0] ?? '';
+    expect(copied).toContain('# Roadmap');
+    expect(copied).toContain('Drawn on 26 Nov 2026 UTC. Team: claims.');
+    expect(copied).toContain(ROADMAP_SHARE_LINE);
+    expect(copied).not.toContain('QUOTE-5');
+    expect(await screen.findByText('Copied.')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Download as a picture' }));
+    expect(made[0]?.type).toBe('image/svg+xml');
+    const svg = await (made[0] as Blob).text();
+    expect(svg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
+    expect(svg).toContain('Drawn on 26 Nov 2026 UTC. Team: claims.');
+    expect(svg).toContain(ROADMAP_SHARE_LINE);
+    expect(svg).not.toContain('QUOTE-5');
+    expect(name).toBe('roadmap-2026-11-26.svg');
+    expect(clicked).toHaveBeenCalledTimes(1);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:roadmap');
+
+    // With keys showing on the page, the copies carry them too.
+    await user.click(screen.getByRole('checkbox', { name: 'Show ticket keys' }));
+    await user.click(screen.getByRole('button', { name: 'Copy as Markdown' }));
+    expect(writeText.mock.calls[1]?.[0]).toContain('QUOTE-5');
+  });
+
+  it('says so when it could not be copied', async () => {
+    const user = userEvent.setup();
+    serve();
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn(async () => Promise.reject(new Error('denied'))) },
+      configurable: true,
+    });
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Copy as Markdown' }));
+    expect(await screen.findByText(/It could not be copied/)).toBeVisible();
+  });
+
+  it('fails in words, with a way to try again', async () => {
+    const user = userEvent.setup();
+    mockFetch(jsonResponse(503, { error: 'tracker_unavailable' }), jsonResponse(200, roadmap()));
+    show();
+    expect(await screen.findByText('The tracker could not be reached')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Now' })).toBeVisible();
+  });
+});
+
+describe('the Roadmap in the app', () => {
+  const open = (path = '/roadmap') =>
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+  it('has a tab where the boards are on, opens at /roadmap, and follows the team chosen in the header', async () => {
+    localStorage.setItem('rangefinder.team', 'claims');
+    const asked = serve(roadmap({ team: 'claims' }), { boardSummary: true });
+    open();
+    const tab = await screen.findByRole('link', { name: 'Roadmap' });
+    expect(tab).toHaveAttribute('href', '/roadmap');
+    expect(tab).toHaveAttribute('aria-current', 'page');
+    expect(await screen.findByText(/Drawn on 26 Nov 2026 UTC\. Team: claims\./)).toBeVisible();
+    expect(asked).toContain('/api/roadmap?team=claims');
+  });
+
+  it('has no tab where modules.roadmap is false, or where the boards are off and it is not asked for', async () => {
+    const cases: Array<Record<string, boolean>> = [
+      { boardSummary: true, roadmap: false },
+      { boardSummary: false },
+    ];
+    for (const modules of cases) {
+      forgetEverything();
+      serve(roadmap(), modules);
+      const shown = open('/');
+      await screen.findByText('Demo User');
+      await waitFor(() => expect(screen.getByRole('link', { name: 'Settings' })).toBeVisible());
+      expect(screen.queryByRole('link', { name: 'Roadmap' })).not.toBeInTheDocument();
+      shown.unmount();
+    }
+  });
+});
