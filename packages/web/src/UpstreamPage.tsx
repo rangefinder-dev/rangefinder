@@ -560,6 +560,10 @@ function Board({ board }: { board: UpstreamResponse }) {
           ))}
         </ul>
       )}
+      {/* The same line the Committed heading carries on a wide screen. */}
+      {narrow && byRank && columns.some((column) => column.id === 'committed') && (
+        <p className="upstream-top-next">Committed: top is next. The order here is the order of work.</p>
+      )}
       <Problems problems={board.problems} />
       <div className="board-controls">
         <span className="board-control">
@@ -655,6 +659,12 @@ function Board({ board }: { board: UpstreamResponse }) {
                     <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>
                       {count.text}
                     </span>
+                    {/* Only in rank order: in key order the top is not what is next. */}
+                    {byRank && column.id === 'committed' && (
+                      <span className="upstream-head-note">
+                        Top is next: the order here is the order of work.
+                      </span>
+                    )}
                   </div>
                 );
               })}

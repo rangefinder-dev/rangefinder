@@ -266,3 +266,16 @@
   font-size: 13px;
   color: var(--muted, #586172);
 }
+
+/* "Top is next", under the Committed heading; on a phone, under the list of counts. */
+.upstream-head-note,
+.upstream-top-next {
+  margin: 0 0 var(--gap, 8px);
+  font-size: 12px;
+  color: var(--muted, #586172);
+  overflow-wrap: anywhere;
+}
+
+.upstream-head-note {
+  margin: 0;
+}

@@ -482,6 +482,55 @@ describe('the order of commitment', () => {
   const order = () => screen.getByRole('group', { name: 'Order' });
   const orderSaid = () => document.querySelector('.upstream-order')?.textContent;
 
+  describe('the Committed column says its order is the order of work: top is next', () => {
+    const TOP = 'Top is next: the order here is the order of work.';
+    const heads = () =>
+      [...document.querySelectorAll('.upstream-head')].map((head) => [
+        head.querySelector('h2')?.textContent,
+        head.querySelector('.upstream-head-note')?.textContent ?? null,
+      ]);
+
+    it('in rank order the line is under the Committed heading, and under no other', async () => {
+      await renderUpstreamAt('Make a claim', rankedUpstream());
+      expect(heads()).toEqual([
+        ['Proposed', null],
+        ['Being shaped', null],
+        ['Committed', TOP],
+        ['In delivery', null],
+        ['Released, last 14 days', null],
+        ['Closed, last 14 days', null],
+      ]);
+      // In key order the top is not what is next, and the line is not there to say it is.
+      await userEvent.click(within(order()).getByRole('radio', { name: 'Key' }));
+      expect(screen.queryByText(/Top is next/i)).toBeNull();
+      await userEvent.click(within(order()).getByRole('radio', { name: 'Rank' }));
+      expect(screen.getByText(TOP)).toBeVisible();
+    });
+
+    it('is not said when the tracker gave no rank: key order is not an order of work', async () => {
+      await renderUpstream();
+      expect(heads().every(([, note]) => note === null)).toBe(true);
+      expect(screen.queryByText(/top is next/i)).toBeNull();
+    });
+
+    it('on a phone, where there are no column headings, it is a line under the counts', async () => {
+      narrow();
+      mockFetch(jsonResponse(200, rankedUpstream()));
+      renderPage();
+      await screen.findByRole('list', { name: 'Slices in each column' });
+      expect(document.querySelector('.upstream-heads')).toBeNull();
+      expect(screen.getByText('Committed: top is next. The order here is the order of work.')).toBeVisible();
+    });
+
+    it('on a phone in key order the line is not there', async () => {
+      narrow();
+      mockFetch(jsonResponse(200, upstream()));
+      renderPage();
+      await screen.findByRole('list', { name: 'Slices in each column' });
+      expect(screen.queryByText(/top is next/i)).toBeNull();
+    });
+  });
+
   describe('when the tracker gave no rank', () => {
     it('is in key order, says so and why, and offers no choice of order', async () => {
       await renderUpstream();
