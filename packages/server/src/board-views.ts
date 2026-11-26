@@ -82,6 +82,8 @@ function tasksOf(
         .slice(0, MAX_CARD_BLOCKERS)
         .map((blocker) => ({ on: task.key, key: blocker.key, title: blocker.title })),
       blockerCount: blockers.length,
+      // Only a task of a slice shown from several stories has one: the story it is, or is under.
+      ...(task.platform !== undefined ? { platform: task.platform } : {}),
       ...movable(task.key),
     };
   });

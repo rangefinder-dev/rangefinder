@@ -76,6 +76,40 @@ describe('SlicePage', () => {
     const browse = (key: string) => `https://example.atlassian.net/browse/${key}`;
     const member = (key: string, url: string | null) => ({ ...sliceDetail.tasks[0], key, url });
 
+    it('lists the tasks under every story with the platform of each, and the story a task is under', async () => {
+      mockFetch(
+        jsonResponse(200, {
+          ...sliceDetail,
+          slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },
+          tasks: [
+            { ...member('CLAIM-1', null), platform: 'ios' },
+            { ...member('CLAIM-7', null), platform: 'android' },
+            { ...member('CLAIM-40', null), title: 'Poll on Android', platform: 'android', under: 'CLAIM-7' },
+          ],
+        }),
+      );
+      renderPage();
+      const table = await screen.findByRole('table');
+      expect(within(table).getByRole('columnheader', { name: 'Platform' })).toBeVisible();
+      const rows = within(table).getAllByRole('row').slice(1);
+      expect(rows.map((row) => within(row).getAllByRole('cell')[4]?.textContent)).toEqual([
+        'ios',
+        'android',
+        'android, under CLAIM-7',
+      ]);
+    });
+
+    it('has no platform column for a slice whose tasks name none: the table is as it was', async () => {
+      mockFetch(jsonResponse(200, sliceDetail));
+      renderPage();
+      const table = await screen.findByRole('table');
+      expect(
+        within(table)
+          .getAllByRole('columnheader')
+          .map((head) => head.textContent),
+      ).toEqual(['Task', 'Title', 'Stage', 'Repo']);
+    });
+
     it('says so in one sentence, each story linking out where its address is known', async () => {
       mockFetch(
         jsonResponse(200, {

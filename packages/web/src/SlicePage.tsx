@@ -313,6 +313,8 @@ function SliceDetail({
                       <th scope="col">Title</th>
                       <th scope="col">Stage</th>
                       <th scope="col">Repo</th>
+                      {/* Only for a slice shown from several stories, one for each platform. */}
+                      {tasks.some((task) => task.platform !== undefined) && <th scope="col">Platform</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -337,6 +339,12 @@ function SliceDetail({
                           <StagePill stage={task.stage} />
                         </td>
                         <td>{task.repo ?? <span className="muted">None</span>}</td>
+                        {tasks.some((one) => one.platform !== undefined) && (
+                          <td>
+                            {task.platform ?? <span className="muted">None</span>}
+                            {task.under !== undefined && `, under ${task.under}`}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>

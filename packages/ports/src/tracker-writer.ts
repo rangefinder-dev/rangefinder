@@ -111,6 +111,46 @@ export const CreateTasksResultSchema = z.strictObject({
 });
 export type CreateTasksResult = z.infer<typeof CreateTasksResultSchema>;
 
+/** A task to be created under one named story of a slice shown from several stories. */
+export const PlacedTaskSchema = NewTaskSchema.extend({
+  /** The story of the slice the task goes under. The writer checks that it is one, at the write. */
+  under: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9_]*-\d+$/)
+    .max(100),
+  /**
+   * The platform that story was read as when the task was placed under it. The writer reads the
+   * stories itself immediately before creating, and creates nothing when the story is then of
+   * another platform: a task never lands under a story that changed platform in between.
+   */
+  platform: z.string().min(1).max(30),
+});
+export type PlacedTask = z.infer<typeof PlacedTaskSchema>;
+
+export const PlacedTasksSchema = z
+  .array(PlacedTaskSchema)
+  .max(MAX_TASKS_PER_CALL)
+  .refine((tasks) => new Set(tasks.map((task) => task.ref)).size === tasks.length, {
+    message: 'each task must have its own ref',
+  });
+
+export const PlacedRefKeySchema = TaskRefKeySchema.extend({
+  /** The story the task is under. */
+  under: z.string().min(1),
+  /** That story's platform, as the writer read it at the write. */
+  platform: z.string().min(1).max(30).optional(),
+});
+export type PlacedRefKey = z.infer<typeof PlacedRefKeySchema>;
+
+export interface PlacedTasksResult {
+  /** Tasks this call created, in the order asked for, each with the story it is under. */
+  created: PlacedRefKey[];
+  /** Tasks already there for their ref under any story of the slice: left exactly as they were, where they were. */
+  existing: PlacedRefKey[];
+  /** The refs of the tasks not created because the tracker failed part of the way. Asking again makes them. */
+  failed: string[];
+}
+
 /**
  * The two things Rangefinder may write to the tracker, each only when a person asks for it:
  * a note on a slice, and the tasks of an approved plan.
@@ -141,6 +181,21 @@ export interface TrackerWriter {
    * in whatever state the tracker gives a new task.
    */
   createTasks(sliceKey: string, tasks: readonly NewTask[], actor: User): Promise<CreateTasksResult | null>;
+  /**
+   * For a slice shown from several stories, which `createTasks` refuses: creates each task under
+   * the story named for it. Every story named must be one of the slice's stories, and of the
+   * platform the task was placed for, by a reading the writer makes itself immediately before
+   * creating; otherwise nothing is created. A task already there for its ref under ANY of the slice's
+   * stories is reported under `existing` and neither touched nor moved, so asking twice creates
+   * nothing twice. When the tracker fails after the first task was created it does not reject: it
+   * answers with what was created and the refs that were not (`failed`). Absent from a tracker
+   * that never shows a slice from several stories.
+   */
+  createTasksUnder?(
+    sliceKey: string,
+    tasks: readonly PlacedTask[],
+    actor: User,
+  ): Promise<PlacedTasksResult | null>;
 }
 
 /** The last line of a note's words: who it was recorded for. The name is reduced to a few plain words. */

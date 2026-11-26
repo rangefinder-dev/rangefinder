@@ -36,9 +36,10 @@ import {
   type BookAutomation,
   type Documents,
   freshReadingsPerMinute,
-  GROUPED_TASKS_REFUSED,
   type Notifier,
   PortUnavailableError,
+  platformRepoProblems,
+  platformReposOf,
   type RankSource,
   type Releases,
   type SourceControl,
@@ -816,7 +817,12 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
         ? 'Writes are switched on (tracker.writes.enabled). This check did not try to write, so it does not show whether writing works.'
         : 'Writes are off (tracker.writes.enabled): Rangefinder only reads this tracker.',
     );
-    if (config.tracker.platformStories) lines.push(...storiesAndWrites(config.tracker));
+    if (config.tracker.platformStories) {
+      lines.push(...storiesAndWrites(config.tracker));
+      lines.push(
+        ...tasksByRepo(platformReposOf(config.tracker.platformStories.platforms), configuredRepos(config)),
+      );
+    }
   }
   const result = section('tracker', lines, problems);
   return {
@@ -844,8 +850,47 @@ function storiesAndWrites(tracker: {
     '  A note is written on the story the slice is shown under, and each of its other stories is given one small pointer note naming the slice\u2019s title and stories, so that a story that later leaves scope is still found: notes are read from every current story and from the stories their notes and pointers name (at most five more). Lists (the gate log, evidence, flag steps, decisions) are everything those stories hold. A plan or a specification is one thing: the one written last is used and is replaced where it is.',
     '  A note on one of its stories made under another title is said on the slice\u2019s page, by story, is not counted and is not written over: the slice\u2019s own note goes beside it. When no story in scope carries that title any more (the title was edited on every story), the page offers to take the notes up: an act by a person that copies them for the slice and leaves the originals as they are; an approval is not carried. A story whose title names no platform is known by its own key, whatever its title.',
     `  Before each write the stories are read, to know which story that is: from the reading the boards hold when it is a few seconds old, and otherwise afresh (at most ${freshReadingsPerMinute(tracker.moves)} such readings a minute, for moves and notes together). When they cannot be read, the story\u2019s title is no longer what was read, or the slice is no longer shown under the key asked for, nothing is written.`,
-    `  Not available for such a slice: creating the tasks of an approved plan. ${GROUPED_TASKS_REFUSED}`,
+    '  The tasks of an approved plan are created under the story of the platform that has each task\u2019s repo, once the person approving has seen where each goes and confirmed it. A task whose repo leads to no story of the slice, or to more than one, is created only under a story that person picks, or is left. From the command line no task is created for such a slice: approve it on the slice\u2019s page.',
     '  The key of such a slice can change (it is the lowest issue number among its stories in scope), and with it the ids of its examples unless it has a specification, which keeps the ids it was made with. What cannot be found: records on a story that left scope before any pointer was written (a slice last written to before this version). The page of a slice with no notes of its own says so. See docs/jira.md.',
+  ];
+}
+
+/** The repos the config names: those source control may read, and those checked out for drafting. */
+function configuredRepos(config: RangefinderConfig): string[] {
+  return [
+    ...new Set([
+      ...(config.sourceControl.kind === 'github' ? config.sourceControl.repos : []),
+      ...Object.keys(config.plan?.draft?.checkouts ?? {}),
+    ]),
+  ];
+}
+
+/**
+ * Which repos are which platform's, and what in that would leave a task of an approved plan with
+ * no story: a platform with no repos, a repo two platforms claim, a configured repo that is no
+ * platform's. Warnings: each leaves the task for a person to place. Nothing is asked of anything.
+ */
+function tasksByRepo(repos: Record<string, string[]>, configured: readonly string[]): string[] {
+  const found = platformRepoProblems(repos, configured);
+  const said = Object.entries(repos)
+    .map(
+      ([platform, patterns]) => `${platform} has ${patterns.length > 0 ? patterns.join(', ') : 'no repos'}`,
+    )
+    .join('; ');
+  return [
+    `Tasks by repo (tracker.platformStories): ${said}. A task of an approved plan goes under the story of the platform that has its repo.`,
+    ...found.noRepos.map(
+      (platform) =>
+        `Warning: the platform ${platform} has no repos (tracker.platformStories.platforms.${platform}.repos), so no task of an approved plan is placed under its story unless a person picks it.`,
+    ),
+    ...found.twice.map(
+      ({ pattern, platforms: [one, other] }) =>
+        `Warning: the repo ${pattern} is claimed by two platforms, ${one} and ${other} (tracker.platformStories): a task for it is placed without asking only when the slice has a story for just one of the two; with a story for each, the person approving chooses. Leave it with one platform.`,
+    ),
+    ...found.unmatched.map(
+      (repo) =>
+        `Warning: the configured repo ${oneLine(repo, 200)} is no platform\u2019s (tracker.platformStories): a task for it is placed under no story until a person picks one, or is left uncreated.`,
+    ),
   ];
 }
 

@@ -1,4 +1,11 @@
-import { type FoundNote, gatherSliceNotes, type SliceNotes, type StoriesLine } from '@rangefinder-dev/ports';
+import { platformTitle } from '@rangefinder-dev/core';
+import {
+  type FoundNote,
+  gatherSliceNotes,
+  type SliceNotes,
+  type StoriesLine,
+  type StoryPlatforms,
+} from '@rangefinder-dev/ports';
 import type { TrackerSeed } from './sample-data.js';
 
 /** A note as the in-memory tracker holds it. */
@@ -80,6 +87,27 @@ export function sliceOfStory(seed: TrackerSeed, key: string): { title: string; s
 /** The stories of the slice this key belongs to, or null: see `sliceOfStory`. */
 export function storiesOf(seed: TrackerSeed, key: string): string[] | null {
   return sliceOfStory(seed, key)?.stories ?? null;
+}
+
+/**
+ * The stories of the slice this key belongs to, each with the platform its title names, and the
+ * repos each platform has. Null for a key of no slice shown from several stories. A platform is
+ * read from a story's title by the same reading every tracker uses; a story whose title names
+ * none is left out, as it could be no platform's story.
+ */
+export function storyPlatformsOf(seed: TrackerSeed, key: string): StoryPlatforms | null {
+  const stories = storiesOf(seed, key);
+  if (!stories) return null;
+  const platforms = Object.entries(seed.platforms ?? {});
+  const prefixes = platforms.map(([platform, { prefixes }]) => ({ platform, prefixes }));
+  return {
+    stories: stories.flatMap((story) => {
+      const title = seed.tasks.find((task) => task.key === story)?.title ?? '';
+      const platform = platformTitle(title, prefixes)?.platform;
+      return platform === undefined ? [] : [{ key: story, platform }];
+    }),
+    repos: Object.fromEntries(platforms.map(([platform, { repos }]) => [platform, [...repos]])),
+  };
 }
 
 const ATTRIBUTION = /^Recorded by Rangefinder on behalf of (.+)\.$/;

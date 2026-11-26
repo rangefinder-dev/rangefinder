@@ -105,7 +105,13 @@ function laneSummary({ card, tasks, partial }: TaskLane, showBacklog: boolean): 
     return `${count} ${stageInWords(stage)}${hidden}`;
   });
   if (card.tasksMore > 0) where.push(`${card.tasksMore} not listed`);
-  return `${plural(total, 'task')}: ${where.join(', ')}`;
+  // For a slice shown from several stories: how many of its tasks are each platform's, in the
+  // order the platforms are first met. Nothing is said for a slice whose tasks name none.
+  const platforms = [...new Set(card.tasks.flatMap((task) => task.platform ?? []))].map(
+    (platform) => `${card.tasks.filter((task) => task.platform === platform).length} ${platform}`,
+  );
+  const byPlatform = platforms.length > 0 ? `. By platform: ${platforms.join(', ')}` : '';
+  return `${plural(total, 'task')}: ${where.join(', ')}${byPlatform}`;
 }
 
 function TaskCard({ task }: { task: BoardTask }) {
@@ -119,6 +125,7 @@ function TaskCard({ task }: { task: BoardTask }) {
             {task.key}
           </TrackerLink>
         </span>
+        {task.platform !== undefined && <span className="board-feature">{task.platform}</span>}
         {task.repo !== null && <span className="board-feature">{task.repo}</span>}
       </div>
       <div className="board-card-title">{task.title}</div>

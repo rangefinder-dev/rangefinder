@@ -92,8 +92,12 @@ export function wasKeptAs(
 }
 
 export type SliceStoriesRefusal =
-  /** Tasks are not created for a slice shown from several stories. */
+  /** Tasks are not created for a slice shown from several stories unless a story is named for each. */
   | 'grouped_tasks'
+  /** A task was to go under a story that is not one of the slice's stories now. */
+  | 'not_a_story'
+  /** A task was to go under a story that is no longer of the platform the task was placed for. */
+  | 'story_platform_changed'
   /** Which stories make up the slice could not be read afresh. */
   | 'grouping_unread'
   /** More stories are in scope than are read: which stories make up a slice cannot be known. Not temporary. */
@@ -121,9 +125,12 @@ export type SliceStoriesRefusal =
   /** A note of the kind on the story to be written on cannot be read, and the slice's own cannot be kept beside it. */
   | 'damaged_note';
 
-/** Why the tasks of a plan are not created for a slice shown from several stories. One fixed phrase. */
+/**
+ * Why the tasks of a plan were not created for a slice shown from several stories: nothing said
+ * which story each goes under. One fixed phrase.
+ */
 export const GROUPED_TASKS_REFUSED =
-  'No task was created: this slice is shown from several stories, one for each platform, and which of them should own each task is for a person to decide in the tracker. The plan can still be kept, checked and approved here.';
+  'No task was created: this slice is shown from several stories, one for each platform, and a task is created for it only once a person has seen which story each task goes under and confirmed it, on the slice\u2019s page. The plan can still be kept, checked and approved here.';
 
 const KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 
@@ -143,6 +150,10 @@ const PHRASES: Record<
   (named: { slice: string | null; story: string | null; key: string | null; stories: string[] }) => string
 > = {
   grouped_tasks: () => GROUPED_TASKS_REFUSED,
+  story_platform_changed: ({ story }) =>
+    `${story ?? 'A story named for a task'} is no longer the story of the platform this task was placed for, so no task was created: the stories of the slice have changed since the page was read. Open the slice again and repeat it there.`,
+  not_a_story: ({ story }) =>
+    `${story ?? 'A story named for a task'} is not one of this slice\u2019s stories now, so no task was created: the slice\u2019s stories have changed since the page was read. Open the slice again and repeat it there.`,
   grouping_unread: () =>
     'Which stories make up this slice could not be read just now, so nothing was written: it is not known which story the note belongs on. Try again shortly.',
   stories_cut: () =>

@@ -27,6 +27,7 @@ import {
   type StageHistoryList,
   type StageHistoryOptions,
   type StageHistoryQuery,
+  type StoryPlatforms,
   type TaskList,
   type Tracker,
   type TrackerNote,
@@ -38,6 +39,7 @@ import {
   shareStore,
   sliceOfStory,
   storiesOf,
+  storyPlatformsOf,
 } from './memory-store.js';
 import type { TrackerSeed } from './sample-data.js';
 
@@ -69,6 +71,20 @@ export class InMemoryTracker implements Tracker {
   /** The next call rejects with PortUnavailableError, as a real tracker would during an outage. */
   failNextCall(): void {
     this.#failNext = true;
+  }
+
+  /**
+   * For tests: one story of a slice shown from several leaves it, as when it is retitled or goes
+   * out of scope. Its tasks go with it: the story and the tasks under it are no longer the
+   * slice's, and stay where they are. The story the slice is shown under cannot leave this way.
+   */
+  storyLeaves(story: string): void {
+    const slice = this.#seed.slices.find((one) => one.key !== story && one.grouped?.from.includes(story));
+    if (!slice?.grouped) return;
+    slice.grouped.from = slice.grouped.from.filter((key) => key !== story);
+    for (const task of this.#seed.tasks) {
+      if (task.sliceKey === slice.key && (task.key === story || task.under === story)) task.sliceKey = story;
+    }
   }
 
   async listSlices(query: SliceQuery): Promise<SliceList> {
@@ -249,6 +265,12 @@ export class InMemoryTracker implements Tracker {
 
   async titlesOf(sliceKeys: readonly string[]): Promise<Array<string | null>> {
     return sliceKeys.map((key) => sliceOfStory(this.#seed, key)?.title ?? null);
+  }
+
+  /** The stories of a slice shown from several, with their platforms, and each platform's repos. */
+  async storyPlatforms(sliceKey: string): Promise<StoryPlatforms | null> {
+    this.#maybeFail();
+    return storyPlatformsOf(this.#seed, sliceKey);
   }
 
   /** Whether any slice here is shown from several stories, and so keeps its notes by its title. */

@@ -80,7 +80,7 @@ Its columns are ready, in build, in review, handover, in testing and ready for r
 
 - **Tasks** is the book's layout: a lane for each slice, and each task in the column of the task's own stage, which is often not the slice's.
   - Lanes are in feature order (by feature key, slices with no feature last), then by slice key.
-  - A lane's heading has the slice's key (the link to its page), its title, its feature, the slice's own stage ("Slice in build"), where its tasks are ("4 tasks: 1 in build, 2 in review, 1 ready for release"), "n of m tasks done", what blocks it, "not updated in N days" when it is stale, and "open in tracker" when the tracker gave an address.
+  - A lane's heading has the slice's key (the link to its page), its title, its feature, the slice's own stage ("Slice in build"), where its tasks are ("4 tasks: 1 in build, 2 in review, 1 ready for release"; for a slice shown from several stories, one for each platform, also how many are each platform's: "By platform: 2 ios, 2 android", and each task card then says its platform), "n of m tasks done", what blocks it, "not updated in N days" when it is stale, and "open in tracker" when the tracker gave an address.
   - A task card has the task's key (a link to its ticket when the tracker gave an address), its title, its repo when it names one, and "Blocked by ..." when it has an open blocker of its own.
   - A task that is past ready for release, in a slice still on the board, is shown under ready for release: it is done for the team.
   - A slice with no tasks is one card, for the slice, in the slice's own column, marked "No tasks yet".

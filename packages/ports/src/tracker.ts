@@ -9,6 +9,7 @@ import type {
 } from '@rangefinder-dev/core';
 import { z } from 'zod';
 import type { NotesApart } from './slice-notes.js';
+import type { StoryPlatforms } from './task-placement.js';
 import { MAX_NOTE_CHARS } from './tracker-writer.js';
 
 export interface SliceQuery {
@@ -269,6 +270,13 @@ export interface Tracker {
    * and nothing more is read for them.
    */
   readonly notesByTitle?: boolean;
+  /**
+   * For a slice shown from several stories, one for each platform: its stories with their
+   * platforms, and the repos each platform has. What decides which story a task of an approved
+   * plan goes under. Null for any other slice. `fresh`: from a reading of the stories made now.
+   * Absent from a tracker that never shows a slice from several stories.
+   */
+  storyPlatforms?(sliceKey: string, options?: { fresh?: boolean }): Promise<StoryPlatforms | null>;
   /**
    * Drops whatever the tracker holds of notes it read a moment ago, and nothing else: called
    * before a note is read in order to be written, and to be read back. A tracker that holds

@@ -1,5 +1,10 @@
 import { isReleased, StageWrittenSchema } from '@rangefinder-dev/core';
-import { RepoSchema, TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
+import {
+  platformReposOf,
+  RepoPatternSchema,
+  RepoSchema,
+  TrackerMovesConfigSchema,
+} from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { RANK_FIELD_ID } from './rank-field.js';
 import { StageLabelsFileSchema } from './stage-labels.js';
@@ -199,6 +204,12 @@ const PlatformStoriesSchema = z
           prefixes: z.array(PlatformPrefixSchema).min(1).max(10),
           /** Where the platform's code lives. A story or sub-task that carries a repo label keeps its own. */
           repo: RepoSchema.nullable().default(null),
+          /**
+           * The repos that are this platform's: `owner/name`, or `owner/*` for every repo of one
+           * owner. A task of an approved plan goes under this platform's story when its repo is
+           * one of these. `repo`, when set, counts among them. Only ever set in the file.
+           */
+          repos: z.array(RepoPatternSchema).max(50).default([]),
         }),
       )
       .refine((platforms) => Object.keys(platforms).length >= 1 && Object.keys(platforms).length <= 10, {
@@ -230,6 +241,14 @@ const PlatformStoriesSchema = z
     }
   });
 export type JiraPlatformStories = z.infer<typeof PlatformStoriesSchema>;
+
+/**
+ * The repos each platform has, by the platform's name: its `repos`, and its one `repo` when that
+ * is set and not already among them. What decides which story a task of an approved plan goes under.
+ */
+export function platformRepos(setting: JiraPlatformStories): Record<string, string[]> {
+  return platformReposOf(setting.platforms);
+}
 
 /** A name as Jira shows it. It is compared with what Jira sends, so it is one short line. */
 const jiraName = (what: string) =>

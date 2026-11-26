@@ -43,13 +43,14 @@ import {
   type StageHistoryList,
   type StageHistoryOptions,
   type StageHistoryQuery,
+  type StoryPlatforms,
   type TaskList,
   type Tracker,
   type TrackerNote,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { adfToText } from './adf.js';
-import type { JiraCredentials, JiraTrackerConfig } from './config.js';
+import { type JiraCredentials, type JiraTrackerConfig, platformRepos } from './config.js';
 import { splitDescription } from './examples.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
@@ -177,6 +178,8 @@ interface Entry {
 interface Route {
   sliceKey: string;
   repo: string | null;
+  /** For the sub-tasks of one platform's story of a slice of several: that platform, and the story's key. */
+  of?: { platform: string; under: string };
 }
 const SearchPageSchema = z.object({
   issues: z.array(IssueSchema).max(MAX_PAGE),
@@ -817,6 +820,7 @@ export class JiraTracker implements Tracker {
             repo: this.#repo(issue) ?? route.repo,
             blockers: this.#blockers(issue),
             url: this.#browseUrl(issue.key),
+            ...(route.of ?? {}),
           });
         return true;
       });
@@ -1155,6 +1159,33 @@ export class JiraTracker implements Tracker {
         };
       }),
     };
+  }
+
+  /**
+   * The stories of a slice shown from several, each with its platform, and the repos each
+   * platform has: what says which story a task of an approved plan goes under. Null with the
+   * setting off and for a story on its own. Asked by any of the slice's stories, it answers for
+   * the slice. It rejects when the stories cannot be read: where a task goes is never guessed.
+   */
+  async storyPlatforms(sliceKey: string, options: { fresh?: boolean } = {}): Promise<StoryPlatforms | null> {
+    const setting = this.#config.platformStories;
+    const key = this.#ownKey(sliceKey);
+    if (!setting || !key) return null;
+    const ask = async (one: string): Promise<StoryGrouping | undefined> =>
+      (await this.storyGroupings([one], { fresh: options.fresh === true, recent: true })).groupings[0];
+    let grouping = await ask(key);
+    if (grouping?.kind === 'member') grouping = await ask(grouping.slice);
+    if (grouping?.kind === 'group') {
+      return {
+        stories: grouping.members.map((member) => ({ key: member.key, platform: member.platform })),
+        repos: platformRepos(setting),
+      };
+    }
+    if (grouping?.kind === 'single' || grouping?.kind === 'unknown') return null;
+    throw new PortUnavailableError(
+      'tracker',
+      new Error('the stories of the slice could not be read, so where its tasks go is not known'),
+    );
   }
 
   /**
@@ -1576,6 +1607,7 @@ export class JiraTracker implements Tracker {
       repo: this.#repo(issue) ?? this.#platformRepos.get(member.platform) ?? null,
       blockers: this.#blockers(issue),
       url: this.#browseUrl(issue.key),
+      platform: member.platform,
     };
   }
 
@@ -1669,7 +1701,11 @@ export class JiraTracker implements Tracker {
       for (const member of group.members) {
         // One hidden by its status is no task, and neither are its sub-tasks.
         if (member.stage === null) continue;
-        routes.set(member.issue.key, { sliceKey, repo: this.#platformRepos.get(member.platform) ?? null });
+        routes.set(member.issue.key, {
+          sliceKey,
+          repo: this.#platformRepos.get(member.platform) ?? null,
+          of: { platform: member.platform, under: member.issue.key },
+        });
         tasks.push(this.#memberTask(member, member.stage, sliceKey, details));
       }
       problems.push(...group.problems);

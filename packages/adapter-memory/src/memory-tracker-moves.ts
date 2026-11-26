@@ -5,6 +5,7 @@ import {
   type IssueNow,
   type MoveKind,
   moveAllowed,
+  platformTitle,
   STAGES,
   type Stage,
   stageIndex,
@@ -200,8 +201,18 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     const members = tasks.map(
       (task): MoveMember => ({
         key: task.key,
-        // The sample's stories say their platform as a title in brackets: "[iOS] ...".
-        platform: task.title.match(/^\[([A-Za-z][A-Za-z0-9_-]{0,29})\]/)?.[1]?.toLowerCase() ?? null,
+        // By the seed's platforms where it names them, as every tracker reads a title; failing
+        // that, the sample's stories say their platform as a title in brackets: "[iOS] ...".
+        platform:
+          platformTitle(
+            task.title,
+            Object.entries(this.#seed.platforms ?? {}).map(([platform, { prefixes }]) => ({
+              platform,
+              prefixes,
+            })),
+          )?.platform ??
+          task.title.match(/^\[([A-Za-z][A-Za-z0-9_-]{0,29})\]/)?.[1]?.toLowerCase() ??
+          null,
         title: task.title.slice(0, 300),
         status: null,
         from: task.stage,
