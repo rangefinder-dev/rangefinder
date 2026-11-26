@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
-import { SliceStoriesRefusedError } from '@rangefinder-dev/ports';
+import { SliceStoriesRefusedError, structuredNoteText } from '@rangefinder-dev/ports';
 import { readEvidence } from '@rangefinder-dev/release';
 import { expect, test } from 'vitest';
 import { InputError } from './plan-commands.js';
@@ -71,17 +71,77 @@ test('given the key the slice is shown under, it says nothing more than it did',
   expect(out[0]).toMatch(/^CLAIM-30: evidence recorded for test/);
 });
 
-test('a tag that uses another story’s key is reported as naming a story, with the id to use, and proves nothing', async () => {
+test('a tag that uses another story\u2019s key is reported as naming a story and proves nothing; an id is suggested only when the tag\u2019s hash is an example\u2019s', async () => {
   const d = deps();
-  const { err } = await report(d, 'CLAIM-30');
-  expect(err).toContain(
-    'Warning: a test names CLAIM-31-E1. CLAIM-31 is one of the stories of this slice, not the slice: its examples are named after CLAIM-30. Nothing was recorded for that tag. The id to use is CLAIM-30-E1.',
+  const slice = await d.tracker.getSlice('CLAIM-30');
+  const hash = slice?.examples[0]?.hash.slice(0, 6) ?? '';
+  const tagged = join(dir, 'hashed.xml');
+  writeFileSync(
+    tagged,
+    `<testsuites><testsuite name="s">
+      <testcase classname="a" name="[CLAIM-30-E1] says so within a minute"/>
+      <testcase classname="a" name="[CLAIM-31-E1@${hash}] the same on Android"/>
+      <testcase classname="a" name="[CLAIM-31-E1] no hash at all"/>
+      <testcase classname="a" name="[CLAIM-32-E1@ffffff] a hash no example has"/>
+    </testsuite></testsuites>`,
   );
+  const { err } = await evidenceReportCommand(d, {
+    slice: 'CLAIM-30',
+    junit: [tagged],
+    environment: 'test',
+    flag: 'on',
+    wholeSuite: false,
+    settleMs: 0,
+  });
+  const listed = 'CLAIM-30-E1 (the screen says so within a minute, without being reloaded)';
   expect(err).toContain(
-    'Warning: a test names CLAIM-32-E7. CLAIM-32 is one of the stories of this slice, not the slice: its examples are named after CLAIM-30. Nothing was recorded for that tag. The slice has no example CLAIM-30-E7: its examples are CLAIM-30-E1.',
+    `Warning: a test names CLAIM-31-E1. CLAIM-31 is one of the stories of this slice, not the slice: its examples are named after CLAIM-30. Nothing was recorded for that tag. Its tag carries the hash of the wording of CLAIM-30-E1: the id to use is CLAIM-30-E1.`,
   );
+  // By its number alone nothing is suggested: E1 under one key need not be E1 under another.
+  expect(err).toContain(
+    `Warning: a test names CLAIM-32-E1. CLAIM-32 is one of the stories of this slice, not the slice: its examples are named after CLAIM-30. Nothing was recorded for that tag. Which example it meant is not guessed from its number. The slice\u2019s examples are: ${listed}.`,
+  );
+  expect(err.join('\n')).not.toMatch(/the id to use is CLAIM-30-E7/i);
   // One example, one test: the tests tagged with a story's key added nothing to it.
   expect((await held(d, 'CLAIM-30'))?.entries).toMatchObject([{ exampleId: 'CLAIM-30-E1', tests: 1 }]);
+});
+
+test('with no specification it says the ids follow the story the slice is shown under, and will change with it', async () => {
+  const { err } = await report(deps(), 'CLAIM-30');
+  expect(err).toContain(
+    'Note: this slice is shown from several stories and has no specification, so the ids of its examples follow CLAIM-30, the story it is shown under: they will change if another story comes to lead it. Starting a specification fixes them.',
+  );
+});
+
+test('tests tagged with ids the slice had when evidence was last recorded are said to match no longer, never only "names no example"', async () => {
+  const d = deps();
+  const writer = d.trackerWriter;
+  if (!writer) throw new Error('no writer');
+  // As it was recorded when the slice was shown under CLAIM-31, whose examples were CLAIM-31-E1.
+  const text = structuredNoteText('Proof.', {
+    version: 2,
+    sliceKey: 'CLAIM-30',
+    environment: 'production',
+    entries: [
+      {
+        exampleId: 'CLAIM-31-E1',
+        exampleHash: '0123456789ab',
+        result: 'passed',
+        kind: 'automated',
+        environment: 'production',
+        flag: 'on',
+        at: '2026-11-20T10:00:00.000Z',
+      },
+    ],
+    system: [],
+    history: [],
+    runs: [],
+  });
+  await writer.upsertNote('CLAIM-30', { marker: 'proof:production', text, actor: { id: 'a', name: 'A', email: 'a@example.test' }, union: true });
+  const { err } = await report(d, 'CLAIM-30');
+  expect(err).toContain(
+    'Warning: evidence recorded before names CLAIM-31-E1, which this slice\u2019s examples no longer include: they are now CLAIM-30-E1. That evidence is kept and proves none of them. Tests still tagged with the old ids record nothing: tag them with the ids above.',
+  );
 });
 
 test('what the tracker refuses for such a slice is said in its fixed phrase, and nothing is claimed as recorded', async () => {

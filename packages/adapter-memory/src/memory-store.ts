@@ -40,7 +40,10 @@ const stores = new WeakMap<object, MemoryStore>();
 
 export function shareStore(tracker: object, seed: TrackerSeed): MemoryStore {
   // The seed's notes become the store's: from here on the writer adds to them and replaces them.
-  const store: MemoryStore = { seed, notes: structuredClone(seed.notes ?? []), refs: new Map(), writes: 0 };
+  const notes = structuredClone(seed.notes ?? []);
+  // The writer's next note is written after every note the seed came with.
+  const writes = Math.max(0, ...notes.map((note) => note.written ?? 0));
+  const store: MemoryStore = { seed, notes, refs: new Map(), writes };
   stores.set(tracker, store);
   return store;
 }

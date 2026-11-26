@@ -196,6 +196,7 @@ function makeBareTracker(
       // The book's release, with its proof and its flag, only where the release module is on.
       const seed = sampleData(today, {
         groupedSlice: tracker.groupedSlice === true,
+        groupedNotes: tracker.groupedNotes === true,
         release: release !== null,
       });
       if (config.modules.specify === true) {

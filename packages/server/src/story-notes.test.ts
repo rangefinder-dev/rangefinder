@@ -244,3 +244,48 @@ test('a person chooses which story’s plan is the slice’s: it is written agai
     400,
   );
 });
+
+test('the sample with notes as they stand after the stories changed: a story that left is still read, and two plans are offered', async () => {
+  const deps = compose(
+    RangefinderConfigSchema.parse({
+      ...config,
+      modules: { ...config.modules, plan: true, release: true },
+      release: { flagLevel: 'gradual' },
+      tracker: { kind: 'memory', groupedSlice: true, groupedNotes: true },
+    }),
+    {},
+  );
+  const app = createApp(deps, { logError: () => undefined });
+  const detail = SliceDetailResponseSchema.parse(await (await app.request('/api/slices/CLAIM-30')).json());
+  expect(detail.storyNotes?.[0]).toMatch(/^CLAIM-29 is no longer shown as part of this slice .*its notes are still read\.$/);
+  expect(detail.storyNotes?.join(' ')).toMatch(/Its plan is on CLAIM-31, and an older one on CLAIM-30/);
+  expect(detail.noteChoices).toEqual([
+    { kind: 'plan', story: 'CLAIM-31', label: 'Use the plan on CLAIM-31' },
+    { kind: 'plan', story: 'CLAIM-30', label: 'Use the plan on CLAIM-30' },
+  ]);
+  const plan = (await (await app.request('/api/slices/CLAIM-30/plan')).json()) as {
+    plan: { plan: { approach: string }; approval: { current: boolean } };
+    notices: string[];
+  };
+  expect(plan.plan.plan.approach).toMatch(/^One subscription/);
+  expect(plan.plan.approval.current).toBe(false);
+  expect(plan.notices.join(' ')).toMatch(/An approved plan exists on CLAIM-30 .*the plan shown is newer and is not approved/);
+  // The evidence kept on the story that left is read: the example shows as passed in test.
+  const proof = (await (await app.request('/api/slices/CLAIM-30/proof')).json()) as {
+    grid: Array<{ cells: Array<{ environment: string; state: string }> }>;
+  };
+  expect(proof.grid[0]?.cells.find((cell) => cell.environment === 'test')?.state).toBe('passed');
+
+  // Choosing the older, approved plan makes it the slice's: it is then the plan shown, and approved.
+  const chosen = await app.request('/api/slices/CLAIM-30/notes/keep', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ kind: 'plan', story: 'CLAIM-30' }),
+  });
+  expect(await chosen.json()).toEqual({ kept: ['plan', 'plan-approval'] });
+  const after = (await (await app.request('/api/slices/CLAIM-30/plan')).json()) as typeof plan;
+  expect(after.plan.plan.approach).toMatch(/^Poll the claim/);
+  expect(after.plan.approval.current).toBe(true);
+  // The newer plan is still on CLAIM-31, untouched.
+  expect((await deps.tracker.getNote('CLAIM-30', 'plan'))?.stories?.others?.[0]?.text).toMatch(/One subscription/);
+});

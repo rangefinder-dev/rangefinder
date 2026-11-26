@@ -16,6 +16,7 @@ import {
   RUNG_WORDS,
   type SliceProofResponse,
   shortHash,
+  matchExampleTag,
   type User,
   unknownExampleTags,
 } from '@rangefinder-dev/core';
@@ -36,6 +37,7 @@ import {
   parseJUnit,
   readEvidence,
 } from '@rangefinder-dev/release';
+import { SPEC_MARKER } from '@rangefinder-dev/specify';
 import {
   buildReleasePack,
   listReleaseVersions,
@@ -340,6 +342,22 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
     );
   }
   err.push(...storyTagWarnings(slice, stories, cases));
+  // Ids that evidence was recorded for before and that the slice no longer has: its examples
+  // were named after another key then. Said plainly, never left as "names no example".
+  const shown = new Set(slice.examples.map((example) => example.id));
+  const gone = [...new Set((before.evidence?.entries ?? []).map((entry) => entry.exampleId))].filter(
+    (id) => !shown.has(id),
+  );
+  if (gone.length > 0) {
+    err.push(
+      `Warning: evidence recorded before names ${gone.slice(0, 5).join(', ')}${gone.length > 5 ? ' and others' : ''}, which this slice\u2019s examples no longer include: they are now ${slice.examples.length > 0 ? slice.examples.slice(0, 5).map((example) => example.id).join(', ') : 'none'}. That evidence is kept and proves none of them. Tests still tagged with the old ids record nothing: tag them with the ids above.`,
+    );
+  }
+  if (stories.length > 0 && (await deps.tracker.getNote(slice.key, SPEC_MARKER)) === null) {
+    err.push(
+      `Note: this slice is shown from several stories and has no specification, so the ids of its examples follow ${slice.key}, the story it is shown under: they will change if another story comes to lead it. Starting a specification fixes them.`,
+    );
+  }
   if (slice.examples.length === 0)
     err.push('Warning: the slice has no acceptance examples, so no test can prove one.');
   const tally = (result: string) => read.entries.filter((entry) => entry.result === result).length;
@@ -364,11 +382,13 @@ const MAX_STORY_TAGS = 20;
  * For a slice shown from several stories: the tags in the run that are shaped like an example of
  * one of its OTHER stories. An example's id is named after one key only (the key the slice was
  * shown under when its examples were given their ids), and a test proves an example only by that
- * id. A tag with another story's key proves nothing, and is said, with the id to use: evidence is
- * never attached by guessing which example a story's tag meant.
+ * id. A tag with another story's key proves nothing, and is said. An id to use is named only
+ * when the tag carries the hash of an example's wording, which says which example it meant;
+ * never by the number in the tag, since E1 under one key need not be E1 under another. Without
+ * that the slice's examples are listed with their words, for a person to choose.
  */
 function storyTagWarnings(
-  slice: { key: string; examples: ReadonlyArray<{ id: string }> },
+  slice: { key: string; examples: ReadonlyArray<{ id: string; hash: string; then: string }> },
   stories: readonly string[],
   cases: readonly JUnitCase[],
 ): string[] {
@@ -376,23 +396,33 @@ function storyTagWarnings(
   const ids = slice.examples.map((example) => example.id);
   // What the ids are named after: the part before the last hyphen of the first, or the slice's key.
   const namedAfter = ids[0]?.replace(/-[^-]*$/, '') || slice.key;
-  const found = new Set<string>();
+  /** Each tag found, with the hash it carries wherever it carries one. */
+  const found = new Map<string, { story: string; hash: string | null }>();
   for (const story of stories) {
     if (story.toUpperCase() === namedAfter.toUpperCase() || story.toUpperCase() === slice.key.toUpperCase())
       continue;
     for (const one of cases) {
-      for (const tag of unknownExampleTags(`${one.suite} ${one.name}`, story, ids)) {
-        if (found.size < MAX_STORY_TAGS) found.add(`${story.toUpperCase()}\u0001${tag}`);
+      const text = `${one.suite} ${one.name}`;
+      for (const tag of unknownExampleTags(text, story, ids)) {
+        const hash = matchExampleTag(text, tag)?.hash ?? null;
+        const held = found.get(tag);
+        if (held) held.hash ??= hash;
+        else if (found.size < MAX_STORY_TAGS) found.set(tag, { story: story.toUpperCase(), hash });
       }
     }
   }
-  return [...found].map((entry) => {
-    const [story = '', tag = ''] = entry.split('\u0001');
-    const wanted = `${namedAfter}${tag.slice(story.length)}`;
-    const known = ids.find((id) => id.toUpperCase() === wanted.toUpperCase());
-    const use = known
-      ? `The id to use is ${known}.`
-      : `The slice has no example ${brief(wanted, 100)}: its examples are ${ids.length > 0 ? ids.slice(0, 20).join(', ') : 'none'}.`;
+  const listed =
+    slice.examples.length > 0
+      ? slice.examples
+          .slice(0, 20)
+          .map((example) => `${example.id} (${brief(example.then, 80)})`)
+          .join('; ')
+      : 'none';
+  return [...found].map(([tag, { story, hash }]) => {
+    const meant = hash === null ? undefined : slice.examples.find((example) => example.hash.startsWith(hash));
+    const use = meant
+      ? `Its tag carries the hash of the wording of ${meant.id}: the id to use is ${meant.id}.`
+      : `Which example it meant is not guessed from its number. The slice\u2019s examples are: ${listed}.`;
     return `Warning: a test names ${brief(tag, 100)}. ${story} is one of the stories of this slice, not the slice: its examples are named after ${namedAfter}. Nothing was recorded for that tag. ${use}`;
   });
 }

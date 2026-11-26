@@ -462,6 +462,8 @@ test('with stories shown as one slice, the tracker section says what can and can
   expect(text).toMatch(/can still be kept, checked and approved/);
   expect(text).toMatch(/at most 6 such readings a minute, for moves and notes together/);
   expect(text).toMatch(/The key of such a slice can change/);
+  expect(text).toMatch(/counts only for the slice it was made for/);
+  expect(text).toMatch(/Lists .* are the union of what every story holds/);
 
   const off = config({ tracker: { ...jira, platformStories } });
   const readOnly = section(await checkSetup(parts(off)), 'tracker').lines.join('\n');
