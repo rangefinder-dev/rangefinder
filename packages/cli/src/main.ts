@@ -49,6 +49,7 @@ import {
 } from './release-commands.js';
 import { flowCommand, reportCommand } from './reporting-commands.js';
 import { reviewCommand } from './review-command.js';
+import { roadmapCommand } from './roadmap-command.js';
 import { specifyCheckCommand, specifyShowCommand } from './specify-commands.js';
 
 export interface Io {
@@ -88,6 +89,9 @@ Commands:
                                Needs modules.reporting. Reads only
   flow                         Print the flow measures: throughput, cycle time, work in progress,
                                ageing, rework, the DORA five and a forecast. Needs modules.reporting
+  roadmap                      Print the roadmap: what is being built now, what is next and what is
+                               asked for, in the tracker's order. --markdown prints it to share.
+                               Reads only. On with the boards unless modules.roadmap is false
   settings export              Print the settings that can be changed in the app, as in use now, as YAML
                                that could be pasted into the config file. Never a secret
   store new-key                Print a fresh key for the store (docs/settings.md). Keep it somewhere safe:
@@ -102,7 +106,7 @@ Options:
   --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
   --since <day>      With "report": the first day of the period, as YYYY-MM-DD. Default: the start
                      of the last whole week (a Monday, in UTC)
-  --team <name>      With "slices", "board", "audit", "report" and "flow": the team to show; "*" for every team.
+  --team <name>      With "slices", "board", "audit", "report", "flow" and "roadmap": the team to show; "*" for every team.
                      Default: defaultTeam from the config
   --slice <key>      With "review": the slice the change belongs to, when it cannot be found.
                      With "evidence report": the slice the evidence is for
@@ -124,6 +128,7 @@ Options:
                      With "report": the FILE to write the report to instead of printing it
                      With "release pack": write the three documents there instead of printing them
   --no-source-control  With "audit": read the tracker only, not pull requests
+  --markdown         With "roadmap": print it as Markdown, as the app's "Copy as Markdown" does
   --send             With "board": post the summary through the configured notifier
   --agent            With "check": send the agent one small prompt. Costs a little money and time
   --color, --no-color  With "check": colour the report, or do not, whatever the terminal and the
@@ -363,6 +368,17 @@ export async function run(argv: string[], io: Io): Promise<number> {
       emit(lines);
       return lines.writeFailed ? EXIT.input : EXIT.ok;
     }
+    if (command === 'roadmap') {
+      if (rest.length > 0) return usage('roadmap takes no arguments.');
+      const deps = demoDeps();
+      return emit(
+        await roadmapCommand(deps, {
+          team: chooseTeam(deps.config, values.team),
+          markdown: values.markdown,
+          json: values.json,
+        }),
+      );
+    }
     if (command === 'audit') {
       if (rest.length > 0) return usage('audit takes no arguments.');
       const deps = demoDeps();
@@ -558,6 +574,7 @@ function parse(argv: string[]) {
       guidance: { type: 'string', multiple: true },
       'no-model': { type: 'boolean', default: false },
       send: { type: 'boolean', default: false },
+      markdown: { type: 'boolean', default: false },
       agent: { type: 'boolean', default: false },
       publish: { type: 'boolean', default: false },
       record: { type: 'boolean', default: false },
