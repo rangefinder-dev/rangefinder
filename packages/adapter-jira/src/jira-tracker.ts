@@ -30,6 +30,7 @@ import {
   NoteMarkerSchema,
   type NotesApart,
   notesApart,
+  POINTER_MARKER,
   PortUnavailableError,
   type RankSource,
   releasedWindowDays,
@@ -1232,7 +1233,8 @@ export class JiraTracker implements Tracker {
     const call = await this.#scopeCall();
     // Settled before the reading, whoever asked for it: a slice's rank is taken from these stories.
     const rankField = (await this.#rank.find()).field;
-    const fields = ['summary', 'status', 'issuetype', 'parent', 'updated'];
+    // `created`: when each story was made, to notice a title used again for new work.
+    const fields = ['summary', 'status', 'issuetype', 'parent', 'updated', 'created'];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     if (rankField) fields.push(rankField);
     // Only when a label can say a stage: where a story stands is decided from this reading alone.
@@ -1797,7 +1799,8 @@ export class JiraTracker implements Tracker {
   async sliceNotes(key: string): Promise<SliceNotes> {
     const own = this.#ownKey(key);
     const stories = own ? await this.#noteStories(own) : null;
-    if (!own || !stories) return { title: '', current: [key], extra: [], over: false, notes: [] };
+    if (!own || !stories)
+      return { title: '', current: [key], extra: [], over: false, gone: [], unreadable: [], notes: [] };
     return this.#gather(stories.title, stories.current);
   }
 
@@ -1848,6 +1851,16 @@ export class JiraTracker implements Tracker {
     return answers;
   }
 
+  async titlesOf(sliceKeys: readonly string[]): Promise<Array<string | null>> {
+    const platforms = this.#platforms;
+    if (!platforms) return sliceKeys.map(() => null);
+    const scan = await this.#scan();
+    return sliceKeys.map((given) => {
+      const group = scan.groupOf.get(this.#ownKey(given) ?? given);
+      return group ? titleKeyOf(text(group.all[0].issue.fields.summary), platforms, given) : null;
+    });
+  }
+
   /** Whether notes are kept by a slice's title here: only where stories are shown as one slice. */
   get notesByTitle(): boolean {
     return Boolean(this.#platforms);
@@ -1878,7 +1891,52 @@ export class JiraTracker implements Tracker {
       const others = carrying.filter((story) => !apart.members.includes(story));
       if (others.length > 0) alive.push({ title, stories: others.slice(0, 20) });
     }
-    return { ...apart, alive };
+    return { ...apart, alive, reused: this.#reused(scan, key, await this.#heldNotes(stories)) };
+  }
+
+  /**
+   * Stories of the slice whose records look like an earlier piece of work under the same title.
+   * Two signs, both from what was read already: a story that is released while another has not
+   * been started; and notes for the slice on a story that are older than the creation of the
+   * slice's newest story by more than `reusedTitleDays`. It only says: nothing is split.
+   */
+  #reused(scan: Scan, key: string, gathered: SliceNotes): NotesApart['reused'] {
+    const group = scan.groupOf.get(key);
+    if (!group) return [];
+    const day = (at: number): string => new Date(at).toISOString().slice(0, 10);
+    const time = (said: unknown): number => {
+      const at = typeof said === 'string' ? Date.parse(said) : Number.NaN;
+      return Number.isFinite(at) ? at : 0;
+    };
+    const found = new Map<string, NotesApart['reused'][number]>();
+    const waiting = group.all.some(
+      (member) => member.stage !== null && stageIndex(member.stage) < stageIndex('in-build'),
+    );
+    for (const member of group.all) {
+      if (!waiting || member.stage === null || !isReleased(member.stage)) continue;
+      const finished = time(member.issue.fields.updated);
+      found.set(member.issue.key, {
+        story: member.issue.key,
+        finished: finished > 0 ? day(finished) : null,
+        notes: null,
+        days: null,
+      });
+    }
+    const days = this.#config.platformStories?.reusedTitleDays ?? 60;
+    const newest = Math.max(0, ...group.all.map((member) => time(member.issue.fields.created)));
+    if (newest > 0) {
+      const latest = new Map<string, number>();
+      for (const note of gathered.notes) {
+        if (!note.counted || note.marker === POINTER_MARKER || note.at <= 0) continue;
+        latest.set(note.on, Math.max(latest.get(note.on) ?? 0, note.at));
+      }
+      for (const [story, at] of latest) {
+        if (found.has(story) || newest - at <= days * 86_400_000) continue;
+        // The newest story itself made no such notes: they were there before it was.
+        found.set(story, { story, finished: null, notes: day(at), days });
+      }
+    }
+    return [...found.values()].slice(0, 5);
   }
 
   /** Drops what is held of slices' notes: something was written, and it must be read back as it now is. */

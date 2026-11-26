@@ -284,6 +284,22 @@ export async function storyNotes(deps: Pick<Deps, 'tracker' | 'config'>, slice: 
   for (const story of apart?.left ?? []) {
     lines.push(`${key(story)} is no longer shown as part of this slice; its notes are still read.`);
   }
+  for (const story of (apart?.gone ?? []).slice(0, 5)) {
+    lines.push(`${key(story)} is named as part of this slice and could not be read: not found.`);
+  }
+  for (const story of (apart?.unreadable ?? []).slice(0, 5)) {
+    lines.push(
+      `${key(story)} is named as part of this slice and could not be read just now: the tracker refused or failed. What it holds is not shown, and this slice’s lists (its gate log, evidence, flag steps and decisions) are not written until it can be read.`,
+    );
+  }
+  // A title used again for new work puts new stories with old ones. It is said; nothing is split.
+  for (const one of (apart?.reused ?? []).slice(0, 3)) {
+    lines.push(
+      one.finished !== null
+        ? `${key(one.story)} has the same title and was finished on ${one.finished}: its records are being read as this slice’s. If this is new work, give it a different title.`
+        : `${key(one.story)} has the same title, and its records for this slice were last written on ${one.notes ?? 'a day long past'}, more than ${one.days ?? 60} days before this slice’s newest story was made: they are being read as this slice’s. If this is new work, give it a different title.`,
+    );
+  }
   if (apart?.over === true) {
     lines.push(
       'The notes of this slice name more stories than are read for it (at most five, and no further than two steps from its own): notes on the others are not shown.',

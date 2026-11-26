@@ -240,6 +240,12 @@ export interface Tracker {
    */
   notesApart?(sliceKey: string): Promise<NotesApart | null>;
   /**
+   * Only a tracker that shows several stories as one slice has this. For each key: the title key
+   * the slice is known by, which stays the same when the story it is shown under changes; null
+   * for a slice that is one ticket and is known by its own key. Nothing but the stories is read.
+   */
+  titlesOf?(sliceKeys: readonly string[]): Promise<Array<string | null>>;
+  /**
    * True for a tracker that keeps notes by a slice's title (it shows several stories as one
    * slice). Where it is not, a page's writes are held to nothing more than they always were,
    * and nothing more is read for them.

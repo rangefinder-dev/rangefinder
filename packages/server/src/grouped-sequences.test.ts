@@ -1769,3 +1769,68 @@ describe('third review: a damaged note on the lead is never written over, and th
     expect(count(w, 'CLAIM-13', 'slice-pointer')).toBe(2);
   });
 });
+
+describe('third review, I5: a release knows a slice of stories by its title', () => {
+  test('a decision is still current after the lead leaves scope: the pack is the same pack', async () => {
+    const w = world(
+      [...A(), story('CLAIM-30', '[iOS] Upload a photo'), story('CLAIM-31', '[And] Upload a photo')],
+      {
+        release: ['CLAIM-12', 'CLAIM-13', 'CLAIM-30'],
+      },
+    );
+    await w.flag('CLAIM-12', 'off', 'Dark.');
+    const pack = async () =>
+      ReleasePackResponseSchema.parse(await w.get(`/api/releases/${RELEASE_VERSION.id}`));
+    const before = await pack();
+    const done = await w.post(`/api/releases/${RELEASE_VERSION.id}/decision`, {
+      decision: 'release',
+      reason: 'Go.',
+      packHash: before.hash,
+    });
+    expect(done.status).toBe(200);
+    w.later();
+    expect((await pack()).decisions[0]).toMatchObject({ current: true, slices: 2, of: 2 });
+    w.scope('CLAIM-12', false);
+    const after = await pack();
+    expect(after.items.map((item) => item.key)).toEqual(['CLAIM-13', 'CLAIM-30']);
+    expect(after.hash).toBe(before.hash);
+    expect(after.decisions[0]).toMatchObject({ current: true, samePack: true, slices: 2, of: 2 });
+  });
+});
+
+describe('third review: what the page says of stories it cannot be sure of', () => {
+  test('a story named by the slice’s notes that is not there, or cannot be read just now, is said; the page still shows what could be read', async () => {
+    const w = world(A());
+    await w.flag('CLAIM-12', 'off', 'Dark.');
+    w.place('CLAIM-13', 'slice-pointer', 'A pointer.', {
+      title: T,
+      under: 'CLAIM-12',
+      members: ['CLAIM-12', 'CLAIM-13', 'CLAIM-99'],
+    });
+    w.later();
+    expect((await w.slice('CLAIM-12')).storyNotes).toContain(
+      'CLAIM-99 is named as part of this slice and could not be read: not found.',
+    );
+    w.scope('CLAIM-12', false);
+    w.fake.failWhen((call) => call.method === 'GET' && call.path.includes('/issue/CLAIM-12/comment'), 500);
+    const page = await w.slice('CLAIM-13');
+    expect(page.storyNotes).toContain(
+      'CLAIM-12 is named as part of this slice and could not be read just now: the tracker refused or failed. What it holds is not shown, and this slice’s lists (its gate log, evidence, flag steps and decisions) are not written until it can be read.',
+    );
+    w.later();
+    expect((await w.proof('CLAIM-13')).flag.steps.map((step) => step.rung)).toEqual(['off']);
+  });
+
+  test('a title used again for new work: the story that was finished is named, and what to do', async () => {
+    const w = world([
+      story('CLAIM-12', '[And] Status polling', {
+        status: { name: STAGE_TO_STATUS.released },
+        updated: '2026-03-01T10:00:00.000+1100',
+      }),
+      story('CLAIM-13', '[iOS] Status polling'),
+    ]);
+    expect((await w.slice('CLAIM-13')).storyNotes).toContain(
+      'CLAIM-12 has the same title and was finished on 2026-02-28: its records are being read as this slice’s. If this is new work, give it a different title.',
+    );
+  });
+});

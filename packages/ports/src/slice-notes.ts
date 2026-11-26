@@ -1,3 +1,4 @@
+import { PortUnavailableError } from './errors.js';
 import { type NoteStories, SliceStoriesRefusedError } from './slice-stories.js';
 import { type ReadNote, readStructuredNote } from './structured-note.js';
 
@@ -176,6 +177,10 @@ export interface SliceNotes {
   extra: string[];
   /** True when notes named more stories than are followed. */
   over: boolean;
+  /** Stories the notes name that are not there any more (deleted, or moved out of the project). */
+  gone: string[];
+  /** Stories the notes name that the tracker would not or could not give just now: what they hold is not known. */
+  unreadable: string[];
   /** Every own note found, in the order of the stories (current first), each saying whether it counts. */
   notes: GatheredNote[];
 }
@@ -195,14 +200,36 @@ export async function gatherSliceNotes(
   const notes: GatheredNote[] = [];
   const read = new Set<string>(current);
   const extra: string[] = [];
+  const gone: string[] = [];
+  const unreadable: string[] = [];
   let over = false;
   let wave = [...current];
   for (let hop = 0; hop <= MAX_STORY_HOPS && wave.length > 0; hop += 1) {
     const found: GatheredNote[] = [];
     for (let at = 0; at < wave.length; at += STORIES_AT_A_TIME) {
-      const batch = await Promise.all(wave.slice(at, at + STORIES_AT_A_TIME).map(load));
-      for (const each of batch) {
-        if (each === 'gone') continue;
+      const asked = wave.slice(at, at + STORIES_AT_A_TIME);
+      const batch = await Promise.all(
+        asked.map((story) =>
+          // One of the slice's own stories failing fails the reading. A story read only on the
+          // word of a note is said to be unreadable, and the rest is read.
+          hop === 0
+            ? load(story)
+            : load(story).catch((error: unknown) => {
+                if (error instanceof PortUnavailableError) return 'unreadable' as const;
+                throw error;
+              }),
+        ),
+      );
+      for (const [place, each] of batch.entries()) {
+        const story = asked[place] as string;
+        if (each === 'unreadable') {
+          unreadable.push(story);
+          continue;
+        }
+        if (each === 'gone') {
+          if (hop > 0) gone.push(story);
+          continue;
+        }
         // Every own note, however many of one kind a story holds: a kind's reader takes those
         // it can read, and a writer replaces only the one it read. A record's own time, where
         // its line says one, is the time it is ordered by.
@@ -242,7 +269,7 @@ export async function gatherSliceNotes(
   if (!title.startsWith('=') && notes.some((note) => note.counted && note.recorded !== null)) {
     for (const note of notes) if (note.recorded === null) note.counted = false;
   }
-  return { title, current: [...current], extra, over, notes };
+  return { title, current: [...current], extra, over, gone, unreadable, notes };
 }
 
 /** What the note about to be replaced says it was copied from: carried into what replaces it. */
@@ -311,6 +338,9 @@ export interface NotesApart {
   left: string[];
   /** True when notes named more stories than are read. */
   over: boolean;
+  /** Stories its notes name that are not there any more, and that could not be read just now. */
+  gone: string[];
+  unreadable: string[];
   /** How many stories beyond its own were read because a note or a pointer names them, whatever they held. */
   followed: number;
   /** True when more stories are in scope than are read, so the slice may have stories not looked on. */
@@ -321,6 +351,13 @@ export interface NotesApart {
    * tracker, which knows the stories; empty when none is.
    */
   alive: Array<{ title: string; stories: string[] }>;
+  /**
+   * Stories whose records may be an earlier piece of work under the same title, said and never
+   * acted on: `finished` (a day) when the story is released while another has not started;
+   * `notes` (a day) and `days` when its notes for the slice are older than the creation of the
+   * slice's newest story by more than that many days. Filled by the tracker; empty when none.
+   */
+  reused: Array<{ story: string; finished: string | null; notes: string | null; days: number | null }>;
   /** How many notes of the slice's own were found, pointers apart. With none, earlier records may be out of view. */
   counted: number;
   /**
@@ -351,9 +388,12 @@ export function notesApart(gathered: SliceNotes, incomplete = false): NotesApart
     members: [...gathered.current],
     left: gathered.extra.filter((story) => gathered.notes.some((note) => note.on === story && note.counted)),
     over: gathered.over,
+    gone: [...gathered.gone],
+    unreadable: [...gathered.unreadable],
     followed: gathered.extra.length,
     incomplete,
     alive: [],
+    reused: [],
     counted: records.filter((note) => note.counted).length,
     notCounted: records
       .filter((note) => !note.counted && gathered.current.includes(note.on))
@@ -432,7 +472,14 @@ export function writeTarget(
   }
   const whole = counted.filter((note) => note.recorded?.part === undefined);
   const onLead = whole.find((note) => note.on === lead);
-  if (how.union === true) return { on: lead, replace: onLead?.id ?? null };
+  if (how.union === true) {
+    // A list is written as everything every story holds. With a named story unread, what it
+    // holds is not in it, and writing would make the lead's note look whole when it is not.
+    if (gathered.unreadable.length > 0) {
+      throw new SliceStoriesRefusedError('story_unreadable', { story: gathered.unreadable[0] });
+    }
+    return { on: lead, replace: onLead?.id ?? null };
+  }
   const [winner] = whole;
   // Made from a note that is no longer the newest, or from none when there now is one: another
   // act came between the reading and this write, and it is not written over unread.

@@ -204,6 +204,12 @@ const PlatformStoriesSchema = z
       .refine((platforms) => Object.keys(platforms).length >= 1 && Object.keys(platforms).length <= 10, {
         message: 'must name 1 to 10 platforms',
       }),
+    /**
+     * A title used again for new work puts the new stories with the old ones: nothing can tell
+     * them apart but time. When a story's notes for the slice are older than the creation of the
+     * slice's newest story by more than this many days, the slice's page says so. It only says.
+     */
+    reusedTitleDays: z.number().int().min(1).max(3650).default(60),
   })
   .superRefine((setting, ctx) => {
     // A prefix under two platforms would make a story's platform an accident of the order they are read in.

@@ -489,6 +489,7 @@ describe('platform stories shown as one slice', () => {
         'issuetype',
         'parent',
         'updated',
+        'created',
         TEAM_FIELD,
         RANK_FIELD,
       ]);

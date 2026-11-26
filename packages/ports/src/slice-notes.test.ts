@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PortUnavailableError } from './errors.js';
 import {
   answerFor,
   copiedInto,
@@ -391,5 +392,36 @@ describe('third pass: copies, several notes of a kind on one story, and notes fr
     ]);
     expect(copiedInto(gathered, 'log')).toEqual(['CLAIM-13#9']);
     expect(copiedInto(gathered, null)).toEqual([]);
+  });
+});
+
+describe('third pass: a story the notes name that cannot be read', () => {
+  const pointer = note('CLAIM-13', POINTER_MARKER, { recorded: line(['CLAIM-12', 'CLAIM-13']) });
+  it('one that is not there is said to be gone, and nothing else changes', async () => {
+    const gathered = await gatherSliceNotes(T, ['CLAIM-13'], world([pointer], ['CLAIM-12']));
+    expect(gathered.gone).toEqual(['CLAIM-12']);
+    expect(gathered.unreadable).toEqual([]);
+    expect(notesApart(gathered)).toMatchObject({ gone: ['CLAIM-12'], unreadable: [] });
+    expect(writeTarget(gathered, 'gate-log', { union: true })).toEqual({ on: 'CLAIM-13', replace: null });
+  });
+
+  it('one the tracker fails on is said to be unreadable: the rest is read, and a list is not written while it is so', async () => {
+    const own = note('CLAIM-13', 'gate-log', { id: 'own' });
+    const load = async (story: string) => {
+      if (story === 'CLAIM-12') throw new PortUnavailableError('tracker');
+      return [pointer, own];
+    };
+    const gathered = await gatherSliceNotes(T, ['CLAIM-13'], load);
+    expect(gathered.unreadable).toEqual(['CLAIM-12']);
+    expect(answerFor(gathered, 'gate-log')?.text).toBe('gate-log on CLAIM-13');
+    expect(() => writeTarget(gathered, 'gate-log', { union: true })).toThrow(
+      /CLAIM-12 is named as part of this slice and could not be read/,
+    );
+    // One thing at a time is still written: nothing of it is on a story that could not be read, as far as is known.
+    expect(writeTarget(gathered, 'plan', {})).toEqual({ on: 'CLAIM-13', replace: null });
+    // One of the slice's own stories failing is not passed over.
+    await expect(gatherSliceNotes(T, ['CLAIM-12', 'CLAIM-13'], load)).rejects.toBeInstanceOf(
+      PortUnavailableError,
+    );
   });
 });

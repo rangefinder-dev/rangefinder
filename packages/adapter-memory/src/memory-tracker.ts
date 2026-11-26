@@ -224,6 +224,10 @@ export class InMemoryTracker implements Tracker {
     return tickets.map((ticket) => storiesOf(this.#seed, ticket.key)?.[0] ?? ticket.key);
   }
 
+  async titlesOf(sliceKeys: readonly string[]): Promise<Array<string | null>> {
+    return sliceKeys.map((key) => sliceOfStory(this.#seed, key)?.title ?? null);
+  }
+
   /** Whether any slice here is shown from several stories, and so keeps its notes by its title. */
   get notesByTitle(): boolean {
     return this.#seed.slices.some((slice) => (slice.grouped?.from.length ?? 0) > 1);

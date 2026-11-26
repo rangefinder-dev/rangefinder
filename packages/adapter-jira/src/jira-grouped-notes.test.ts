@@ -552,7 +552,15 @@ describe('where a note is written, and what is never written over', () => {
           groupings: [{ kind: 'unavailable', why: 'not every story could be read', cut: true }],
           requests: 0,
         }),
-        notes: async () => ({ title: T, current: [], extra: [], over: false, notes: [] }),
+        notes: async () => ({
+          title: T,
+          current: [],
+          extra: [],
+          over: false,
+          gone: [],
+          unreadable: [],
+          notes: [],
+        }),
       },
     });
     const refused = await refusal(writer.upsertNote('CLAIM-12', say('plan', 'x')));
@@ -847,6 +855,48 @@ describe('whether a title that notes were made under is still some slice’s', (
     // Out of scope it is not known to carry it.
     change('CLAIM-31', { summary: '[And] Upload a photo', labels: [] });
     expect((await tracker.notesApart('CLAIM-12'))?.alive).toEqual([]);
+  });
+});
+
+describe('a title used again for new work', () => {
+  test('a story that is released while another has not started is named, with when it was finished', async () => {
+    const { tracker, change } = make();
+    expect((await tracker.notesApart('CLAIM-12'))?.reused).toEqual([]);
+    change('CLAIM-12', {
+      status: { name: STAGE_TO_STATUS.released },
+      updated: '2026-03-01T10:00:00.000+1100',
+    });
+    expect((await tracker.notesApart('CLAIM-13'))?.reused).toEqual([
+      { story: 'CLAIM-12', finished: '2026-02-28', notes: null, days: null },
+    ]);
+    // Both under way, or both finished, is one piece of work.
+    change('CLAIM-13', { status: { name: STAGE_TO_STATUS['in-build'] } });
+    expect((await tracker.notesApart('CLAIM-13'))?.reused).toEqual([]);
+  });
+
+  test('a story whose notes for the slice are older than the newest story’s creation by more than the window is named', async () => {
+    const issues = board();
+    (issues[1] as JiraIssue).fields.created = '2025-11-01T10:00:00.000+1100';
+    (issues[2] as JiraIssue).fields.created = '2026-11-01T10:00:00.000+1100';
+    const { fake, tracker } = make(issues);
+    fake.addComment(
+      'CLAIM-12',
+      lined('Old.', 'plan', T, 'CLAIM-12', C),
+      FAKE_ACCOUNT,
+      '2026-01-10T00:00:00.000Z',
+    );
+    expect((await tracker.notesApart('CLAIM-13'))?.reused).toEqual([
+      { story: 'CLAIM-12', finished: null, notes: '2026-01-10', days: 60 },
+    ]);
+    // Within the window it is the same piece of work; the window is the config's.
+    const near = make(issues, { platformStories: { platforms, reusedTitleDays: 400 } });
+    near.fake.addComment(
+      'CLAIM-12',
+      lined('Old.', 'plan', T, 'CLAIM-12', C),
+      FAKE_ACCOUNT,
+      '2026-01-10T00:00:00.000Z',
+    );
+    expect((await near.tracker.notesApart('CLAIM-13'))?.reused).toEqual([]);
   });
 });
 

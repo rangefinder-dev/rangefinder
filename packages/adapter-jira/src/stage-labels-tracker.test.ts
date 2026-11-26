@@ -254,7 +254,7 @@ describe('labels with platform stories', () => {
     };
     const without = await run({});
     const withLabels = await run({ stageLabels });
-    const scan = ['summary', 'status', 'issuetype', 'parent', 'updated', TEAM_FIELD, RANK_FIELD];
+    const scan = ['summary', 'status', 'issuetype', 'parent', 'updated', 'created', TEAM_FIELD, RANK_FIELD];
     expect(without[0]?.fields).toEqual(scan);
     expect(withLabels[0]?.fields).toEqual([...scan, 'labels']);
     expect(withLabels[0]?.jql).toBe(without[0]?.jql);

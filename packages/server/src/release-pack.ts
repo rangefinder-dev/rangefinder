@@ -527,6 +527,8 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     ...loneTasks.map((task) => ({ key: task.key, slice: null, task })),
   ].sort((a, b) => compareSliceKeys(a.key, b.key));
   const items: ReleaseItem[] = [];
+  /** For a slice shown from stories: its reason without the sentence that lists its stories. */
+  const plainReason = new Map<string, string>();
   for (const entry of entries) {
     const isSlice = entry.slice !== null;
     const tickets = entry.slice ?? (entry.task ? [entry.task] : []);
@@ -581,6 +583,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       sliceKey: isSlice ? null : parentSlice,
       merged,
     });
+    if (stories) plainReason.set(several ? held.slice.key : ticket.key, placed.reason);
     const reason = unread
       ? `${ticket.key} is not among the stories that are read (outside tracker.scope, or in a status that is left out), so which slice it belongs to is not known: nothing kept on it can be read, and nothing can be kept on it. ${placed.reason}`
       : stories
@@ -688,11 +691,50 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     notes,
   });
   const tickets = list.tickets.map((ticket) => ticket.key);
+  // What identifies the pack knows a slice shown from stories by its title, not by the story it
+  // happens to be shown under: when that story leaves scope the slice is the same slice, and a
+  // decision recorded on the pack is still a decision on this pack. So the hash is made from
+  // the documents as they read with each such slice's key put as its title, and without the
+  // sentence that lists which of its stories are in view (the tickets are in the hash already).
+  const titles = tracker.titlesOf ? await tracker.titlesOf(sliceKeys) : sliceKeys.map(() => null);
+  const titled = sliceKeys.flatMap((key, at) => {
+    const title = titles[at];
+    return typeof title === 'string' && !title.startsWith('=') ? [[key, `[${title}]`] as const] : [];
+  });
+  const byTitle = (words: string): string =>
+    titled.reduce(
+      (said, [key, title]) =>
+        said.replace(new RegExp(`\\b${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'), () => title),
+      words,
+    );
+  const identity = new Map(titled);
+  const canonical =
+    titled.length === 0
+      ? documents
+      : (() => {
+          const plain = buildDocuments({
+            version: list.version,
+            flagLevel: settings.flagLevel,
+            proveIn: settings.proveIn,
+            environments: settings.environments,
+            darkLabel: settings.darkLabel,
+            items: items.map((item) => ({ ...item, reason: plainReason.get(item.key) ?? item.reason })),
+            slices: packSlices,
+            defects,
+            changes,
+            notes,
+          });
+          return {
+            changeLog: byTitle(plain.changeLog),
+            releaseNotes: byTitle(plain.releaseNotes),
+            testSummary: byTitle(plain.testSummary),
+          };
+        })();
   const hash = packHash(
     list.version,
     tickets,
-    sliceKeys.map((key) => [key, read.get(key)?.rung ?? null] as const),
-    documents,
+    sliceKeys.map((key) => [identity.get(key) ?? key, read.get(key)?.rung ?? null] as const),
+    canonical,
   );
 
   return {
