@@ -68,6 +68,8 @@ export const TrackerProblemSchema = z.object({
    * nothing: the tracker's order of priority could not be read, so the slices carry no rank.
    * `too_many_defects` is about the defects on the Team and Release boards only: some were left
    * out. So is `defects_unavailable`: they could not be read, and the board is shown without them.
+   * `too_many_features` is about the roadmap only: the list of features was cut, or the stories under
+   * them were, so some features with no slices are not shown.
    */
   code: z.enum([
     'unmapped_status',
@@ -82,6 +84,7 @@ export const TrackerProblemSchema = z.object({
     'sprint_scope_cut',
     'too_many_defects',
     'defects_unavailable',
+    'too_many_features',
   ]),
   message: z.string().min(1),
   /**
