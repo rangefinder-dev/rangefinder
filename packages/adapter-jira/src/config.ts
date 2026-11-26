@@ -1,5 +1,10 @@
 import { isReleased, StageWrittenSchema } from '@rangefinder-dev/core';
-import { RepoPatternSchema, RepoSchema, TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
+import {
+  platformReposOf,
+  RepoPatternSchema,
+  RepoSchema,
+  TrackerMovesConfigSchema,
+} from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { RANK_FIELD_ID } from './rank-field.js';
 import { StageLabelsFileSchema } from './stage-labels.js';
@@ -242,14 +247,7 @@ export type JiraPlatformStories = z.infer<typeof PlatformStoriesSchema>;
  * is set and not already among them. What decides which story a task of an approved plan goes under.
  */
 export function platformRepos(setting: JiraPlatformStories): Record<string, string[]> {
-  return Object.fromEntries(
-    Object.entries(setting.platforms).map(([platform, { repo, repos }]) => [
-      platform,
-      repo !== null && !repos.some((pattern) => pattern.toLowerCase() === repo.toLowerCase())
-        ? [...repos, repo]
-        : [...repos],
-    ]),
-  );
+  return platformReposOf(setting.platforms);
 }
 
 /** A name as Jira shows it. It is compared with what Jira sends, so it is one short line. */

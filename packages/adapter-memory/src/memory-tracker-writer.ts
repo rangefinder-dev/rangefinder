@@ -163,7 +163,7 @@ export class InMemoryTrackerWriter implements TrackerWriter {
     this.#maybeFail();
     if (!this.#hasSlice(sliceKey)) return null;
     // As a tracker that shows platform stories as one slice: which story should own a task is not
-    // the writer's to decide.
+    // the writer's to decide. It is told, task by task, through `createTasksUnder`.
     if (storiesOf(this.#store.seed, sliceKey)) throw new SliceStoriesRefusedError('grouped_tasks');
     const created: TaskRefKey[] = [];
     const existing: TaskRefKey[] = [];

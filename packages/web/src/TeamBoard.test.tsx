@@ -202,6 +202,31 @@ describe('the Team board with a card for each task', () => {
     ).toBeVisible();
   });
 
+  it('shows the platform of each task of a slice shown from several stories, on its card and in the lane summary', async () => {
+    const body = boardColumns();
+    const card = body.cards.find((one) => one.key === 'CLAIM-1');
+    if (!card) throw new Error('the fixture has no CLAIM-1');
+    const platforms = ['ios', 'android', 'ios', 'web'];
+    card.tasks = card.tasks.map((task, at) => ({ ...task, platform: platforms[at] }));
+    await renderBoard(body);
+    const claim = lane('CLAIM-1 Claim with a photo');
+    expect(
+      within(claim).getByText(
+        '4 tasks: 2 in build, 1 in review, 1 ready for release. By platform: 2 ios, 1 android, 1 web',
+      ),
+    ).toBeVisible();
+    const [first] = itemsOf(within(claim).getByRole('list', { name: 'In build: CLAIM-1' }));
+    const shown = card.tasks.find((task) => (first as HTMLElement).textContent?.includes(task.key));
+    expect(within(first as HTMLElement).getByText(String(shown?.platform))).toBeVisible();
+    expect(platforms).toContain(shown?.platform);
+    // A slice whose tasks name no platform says nothing of platforms.
+    expect(
+      within(lane('CLAIM-5 Save a claim for later')).getByText(
+        '4 tasks: 1 in backlog (hidden), 1 ready, 1 in build, 1 ready for release',
+      ),
+    ).toBeVisible();
+  });
+
   it("shows a slice with no tasks as one card in the slice's own column, marked as such", async () => {
     await renderBoard();
     const pay = lane('QUOTE-2 Pay monthly');

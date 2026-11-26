@@ -29,6 +29,23 @@ export function repoMatches(pattern: string, repo: string): boolean {
   return owner === repoOwner && (name === '*' || name === repoName);
 }
 
+/**
+ * The repos each platform has, by the platform's name: its `repos`, and its one `repo` (where
+ * its stories' code lives) when that is set and not already among them.
+ */
+export function platformReposOf(
+  platforms: Readonly<Record<string, { repo: string | null; repos: readonly string[] }>>,
+): Record<string, string[]> {
+  return Object.fromEntries(
+    Object.entries(platforms).map(([platform, { repo, repos }]) => [
+      platform,
+      repo !== null && !repos.some((pattern) => lower(pattern) === lower(repo))
+        ? [...repos, repo]
+        : [...repos],
+    ]),
+  );
+}
+
 /** The stories a slice is shown from, each with its platform, and the repos each platform has. */
 export interface StoryPlatforms {
   /** The slice's stories, the one it is shown under first. */
