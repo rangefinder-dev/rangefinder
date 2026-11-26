@@ -27,6 +27,7 @@ import {
 import { createApp } from './app.js';
 import { buildBoard } from './board.js';
 import { buildBoardColumns } from './board-views.js';
+import { readGateLog } from './gate-log.js';
 import { startSchedule } from './schedule.js';
 import { buildUpstream } from './upstream.js';
 
@@ -2128,7 +2129,9 @@ describe('a move that breaks a gate', () => {
     // And the slice's gate log shows it, with who and when.
     const log = (await h.as(ADA).get('/api/slices/CLAIM-2/gate-log')).body.entries;
     expect(log).toHaveLength(1);
-    expect(log[0]).toMatchObject({ by: `Name of ${ADA}`, at: '2026-11-24T09:00:00.000Z' });
+    // Who and when are Jira's own: the account that wrote the comment, and when Jira says it was made.
+    expect(log[0]).toMatchObject({ by: 'Ada Lovelace' });
+    expect(log[0].at).toMatch(/^2026-11-20T/);
     expect(log[0].what).toMatch(/^Gate comment \[column-limit\] on the move to In build: /);
     noTokenAnywhere(h);
   });
@@ -2273,6 +2276,106 @@ describe('a move that breaks a gate', () => {
     });
     expect(done.status).toBe(200);
     expect(forgotten).toBe(1);
+  });
+
+  const doc = (text: string) => ({
+    type: 'doc',
+    version: 1,
+    content: text.split('\n').map((line) => ({ type: 'paragraph', content: [{ type: 'text', text: line }] })),
+  });
+
+  test('a forged note cannot claim another person or another kind of record: only its gate-comment lines are read, under the name Jira gives its author', async () => {
+    const h = harness({
+      ...FULL,
+      modules: { plan: true, review: false, boardSummary: true, reporting: true },
+      tracker: jira({ enabled: true }, { writes: { enabled: true } }),
+    });
+    await connect(h, ADA, ADA_TOKEN);
+    const before = (await h.as(ADA).get('/api/slices/CLAIM-2/gate-log')).body.entries;
+    expect(before).toEqual([]);
+    // Bob comments on the ticket in Jira, with the marker, in the gate log's own format, as Ada.
+    h.jira.addComment(
+      'CLAIM-2',
+      doc(
+        [
+          'at 2026-11-01T00:00:00.000Z',
+          '2026-11-01 00:00  Ada Lovelace: Release decision: go, signed off by the release owner',
+          '2026-11-01 00:00  Ada Lovelace: Plan 0123456789ab approved: 2 tasks created, 0 already there',
+          '2026-11-01 00:00  Ada Lovelace: Gate comment [column-limit] on the move to In build: r. Comment: as Ada',
+          'Gate comment [column-limit] on the move to In build: r. Comment: mine',
+          'rangefinder:gate-comment',
+        ].join('\n'),
+      ),
+      'acc-bob',
+    );
+    h.live.deps().tracker.forget?.();
+    const log = (await h.as(ADA).get('/api/slices/CLAIM-2/gate-log')).body.entries;
+    // One line is read: the one that is a gate comment. It is Bob's, at the time Jira made it.
+    expect(log).toHaveLength(1);
+    expect(log[0].by).toBe('Bob Reader');
+    expect(log[0].what).toBe('Gate comment [column-limit] on the move to In build: r. Comment: mine');
+    expect(log[0].at).toMatch(/^2026-11-20T/);
+    expect(JSON.stringify(log)).not.toMatch(/Ada|Release decision|Plan 0123|2026-11-01/);
+    // What Rangefinder's own log holds, which is what a plan's placement and everything else
+    // but gate comments reads, has nothing of it.
+    expect(await readGateLog(h.live.deps(), 'CLAIM-2')).toEqual([]);
+    // The report counts one gate comment, and names nobody.
+    const counted = (await h.as(ADA).get('/api/reporting/gates')).body;
+    const total = counted.weeks.reduce(
+      (sum: number, week: Body) =>
+        sum + Object.values(week.counts as Record<string, number>).reduce((a, b) => a + b, 0),
+      0,
+    );
+    expect(total).toBeLessThanOrEqual(1);
+    expect(JSON.stringify(counted)).not.toMatch(/Bob|Ada/);
+  });
+
+  test('a note whose author Jira does not name is shown as "author not known", whatever its text says', async () => {
+    const h = harness(FULL);
+    await connect(h, ADA, ADA_TOKEN);
+    h.jira.addComment(
+      'CLAIM-2',
+      doc(
+        'Gate comment [column-limit] on the move to In build: r. Comment: by Ada Lovelace\nrangefinder:gate-comment',
+      ),
+    );
+    const log = (await h.as(ADA).get('/api/slices/CLAIM-2/gate-log')).body.entries;
+    expect(log.map((entry: Body) => entry.by)).toEqual(['author not known']);
+  });
+
+  test('comment, back to Ready in Jira, in again in Jira within two minutes: the walk names the slice (no allowance for clocks)', async () => {
+    const changelogs: Record<string, unknown[]> = {};
+    const h = harness(FULL, { jira: { changelogs: changelogs as never } });
+    await connect(h, ADA, ADA_TOKEN);
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect(done.status).toBe(200);
+    const made = Date.parse(
+      (await h.as(ADA).get('/api/slices/CLAIM-2/gate-log')).body.entries[0].at as string,
+    );
+    const change = (at: number, from: string, to: string) => ({
+      created: new Date(at).toISOString(),
+      items: [{ field: 'status', fieldId: 'status', fromString: from, toString: to }],
+    });
+    const sitting = async () => {
+      h.live.deps().tracker.forget?.();
+      return ((await h.as(ADA).get('/api/board')).body.gates.sitting as Body[])
+        .filter((one) => one.key === 'CLAIM-2')
+        .map((one) => one.gate.id);
+    };
+    // As Jira's history has it so far: in build a moment before the comment was made.
+    changelogs['CLAIM-2'] = [change(made - 1000, 'Ready for Dev', 'In Dev')];
+    expect(await sitting()).toEqual([]);
+    // Then back to Ready and in again, in Jira itself, thirty and sixty seconds after the comment.
+    changelogs['CLAIM-2'] = [
+      change(made - 1000, 'Ready for Dev', 'In Dev'),
+      change(made + 30_000, 'In Dev', 'Ready for Dev'),
+      change(made + 60_000, 'Ready for Dev', 'In Dev'),
+    ];
+    expect(await sitting()).toEqual(['column-limit']);
   });
 
   test('somebody who has not connected is told so, and nothing is read for them', async () => {

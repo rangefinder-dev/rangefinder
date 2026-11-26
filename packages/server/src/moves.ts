@@ -42,7 +42,6 @@ import {
 } from '@rangefinder-dev/ports';
 import { type Store, StoreError, VaultError } from '@rangefinder-dev/store';
 import { z } from 'zod';
-import { gateLogLine, writtenAtLine } from './gate-log.js';
 import { brokenGates, gatesGuarding } from './gates.js';
 
 /**
@@ -525,21 +524,14 @@ export class Moves {
     const stage = sent.data.toStage;
     const comment = sent.data.comment ?? '';
     const commented = commentCounts(comment);
-    // A request that carries a comment is held to the ordinary bound on moves and to no other:
-    // it is counted as a move here, before anything is read for it, and nothing about gates can
-    // refuse it. Somebody who cannot move anything is told so first.
-    let counted: (() => void) | undefined;
-    if (commented) {
-      await this.#credential(deps, user);
-      counted = this.#count(user, 'move');
-    }
-    const looked = await this.#gates(deps, user, own, stage, commented);
+    const looked = await this.#gates(deps, user, own, stage);
     const gates = looked.gates;
-    // Asked too often without a comment for a reading to be made: nothing was read, and nothing
-    // is moved. It is asked for the comment, which is what an ask comes to anyway.
-    if (!looked.read) throw refusedMove('comment_needed', { gates: [...gates] });
     const answered = new Set(sent.data.gates ?? []);
     const held = gates.length > 0 && !(commented && gates.every((gate) => answered.has(gate.id)));
+    // Asked too often for a reading to be made: nothing was read. A request that does not answer
+    // every gate there is for the stage is asked for the comment, with nothing asked of Jira.
+    // One that does goes ahead as a move: a bound on readings never refuses one.
+    if (!looked.read && held) throw refusedMove('comment_needed', { gates: [...gates] });
     let done: MoveDone;
     try {
       done = await this.#as(
@@ -549,7 +541,6 @@ export class Moves {
           tracker.moveToStage(own, held ? { ...to, hold: true } : to, credential, this.#budget(user)),
         true,
         held ? gates : [],
-        counted,
       );
     } catch (error) {
       // Part of a slice was moved past a gate: what was said of it is written all the same.
@@ -592,16 +583,16 @@ export class Moves {
     user: User,
     key: string,
     stage: Stage,
-    commented: boolean,
   ): Promise<{ gates: BrokenGate[]; read: boolean }> {
     const guarding = gatesGuarding(deps.config, stage);
     if (guarding.length === 0) return { gates: [], read: true };
     // Somebody who cannot move anything is told so before anything is read for them.
     await this.#credential(deps, user);
-    // Asks with no comment are bounded in how often they read the tracker. Past the bound
-    // nothing is read and nothing held for the boards is touched; the ask is not refused. A
-    // request with a comment is never held to this: it is a move, bounded as moves are.
-    if (!commented && !this.#mayLook(user)) {
+    // The readings made for gates are bounded for each person. Past the bound nothing is read
+    // and nothing held for the boards is touched, and nothing is refused: the gates there are
+    // for the stage are said to be ones that could not be checked, and ask for the comment. A
+    // request that carries a comment answering them then goes ahead, as a move.
+    if (!this.#mayLook(user)) {
       return {
         read: false,
         gates: guarding.map((gate) => ({
@@ -708,16 +699,11 @@ export class Moves {
     // The gate-log lines are the person's too, and written with their own connection: a note of
     // their own beside the log, one line for each gate. The shared account writes nothing for a
     // gated move, and is not used in its place when this fails.
-    const at = new Date(this.#now());
-    const lines = gates.map((gate) =>
-      gateLogLine(at, user, gateCommentLine({ gate, toStage: stage, comment, partly })),
-    );
+    // Only the gate-comment lines themselves: who wrote the note and when are the tracker's to
+    // say of the comment, and nothing in its text is ever taken for either.
+    const lines = gates.map((gate) => gateCommentLine({ gate, toStage: stage, comment, partly }));
     try {
-      await this.#tracker(deps).addGateNote(
-        key,
-        [writtenAtLine(at), ...lines].join('\n'),
-        await this.#credential(deps, user),
-      );
+      await this.#tracker(deps).addGateNote(key, lines.join('\n'), await this.#credential(deps, user));
       // Read back as the ticket now holds it: only the notes kept for a moment are dropped.
       deps.tracker.forgetNotes?.();
     } catch (error) {
@@ -941,12 +927,12 @@ export class Moves {
     changes = true,
     /** The gates a held move is to answer: said with whatever the move asks first. */
     gates: readonly BrokenGate[] = [],
-    /** The act was already counted against the bound on moves (a request with a comment): not twice, and not taken back. */
-    counted?: () => void,
   ): Promise<T> {
     const tracker = this.#tracker(deps);
     const credential = await this.#credential(deps, user);
-    const uncount = counted ? () => undefined : this.#count(user, changes ? 'move' : 'read');
+    // Counted here, when the act is about to be attempted, and taken back below for an answer
+    // that attempted nothing (a list to confirm, a comment to write): never before a reading.
+    const uncount = this.#count(user, changes ? 'move' : 'read');
     try {
       const done = await work(tracker, credential);
       if (changes) deps.tracker.forget?.();

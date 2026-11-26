@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import type { Deps } from '@rangefinder-dev/compose';
-import { brief, type GateEntry, type User } from '@rangefinder-dev/core';
+import { brief, type GateEntry, readGateComment, type User } from '@rangefinder-dev/core';
 import {
   everyNote,
   MAX_NOTE_CHARS,
@@ -145,23 +145,6 @@ function inTurn<T>(
     return begun.answer;
   });
 }
-
-/**
- * One line of a gate log as it is kept, for whoever writes it: when, to the minute in UTC, who,
- * and what. The name loses its colons and both are made one bounded line, as for every entry,
- * so neither can pass for a second entry or change who an entry reads as being by.
- */
-export function gateLogLine(at: Date, actor: Pick<User, 'name'>, what: string): string {
-  const by =
-    oneLine(actor.name.replace(/[:\uFF1A\uA789\u2236\uFE55]/g, ' '), MAX_BY_CHARS) || 'a signed-in person';
-  const when = at.toISOString();
-  return `${when.slice(0, 10)} ${when.slice(11, 16)}  ${by}: ${oneLine(what, MAX_WHAT_CHARS)}`;
-}
-
-/** The first line of a note a person wrote themselves: when, to the millisecond, in UTC. */
-const WRITTEN_AT = /^at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/;
-/** That line, for whoever writes such a note. */
-export const writtenAtLine = (at: Date): string => `at ${at.toISOString()}`;
 
 /** What became of one line: written, not needed, or not written and why. */
 export type GateOutcome = { written: true } | { written: false; why: string | null };
@@ -360,43 +343,69 @@ export async function recordReviewGate(
  */
 export async function readGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<GateEntry[]> {
   const note = await deps.tracker.getNote(sliceKey, GATE_LOG_MARKER);
-  // The lines people wrote themselves, with their own account, for moves of theirs that broke a
-  // gate: notes of their own beside the log, read with it and put in order of time with it.
-  const own = (await deps.tracker.personGateNotes?.(sliceKey)) ?? [];
-  if (!note && own.length === 0) return [];
-  const time = (line: string): string => TIMED.exec(line)?.[0] ?? '';
-  // A person's note says when it was written to the second, on a line of its own: its entries
-  // are then timed by that, where it is the very minute the entry's own line says.
-  const exact = new Map<string, string>();
-  const ownLines = own.flatMap((text) => {
-    const kept = text
-      .split('\n')
-      .map((line) => line.trimEnd())
-      .filter((line) => line !== '');
-    const said = WRITTEN_AT.exec(kept[0] ?? '')?.[1];
-    const at = said !== undefined && !Number.isNaN(Date.parse(said)) ? said : null;
-    const entries = at === null ? kept : kept.slice(1);
-    if (at !== null) {
-      for (const line of entries) {
-        if (time(line) === `${at.slice(0, 10)} ${at.slice(11, 16)}`) exact.set(line, at);
-      }
-    }
-    return entries;
-  });
-  const lines = [...linesOf(note), ...ownLines]
-    .map((line, at) => ({ line, at }))
-    .sort((a, b) => (time(a.line) < time(b.line) ? -1 : time(a.line) > time(b.line) ? 1 : a.at - b.at))
-    .map((one) => one.line);
+  if (!note) return [];
+  const lines = linesOf(note);
   const entries: GateEntry[] = [];
   for (const line of lines) {
     const entry = parseLine(line);
     // Whoever edited the note may have put anything on a line: what is handed on is bounded all the same.
     if (entry)
       entries.push({
-        at: exact.get(line) ?? entry.at,
+        at: entry.at,
         by: oneLine(entry.by, MAX_BY_CHARS),
         what: oneLine(withoutId(entry.what), MAX_WHAT_CHARS),
       });
   }
   return entries.slice(-MAX_GATE_ENTRIES).reverse();
+}
+
+/** What is shown for a gate comment whose author the tracker does not name. Never a name from its text. */
+export const AUTHOR_NOT_KNOWN = 'author not known';
+
+/**
+ * The gate comments people wrote themselves on the slice's ticket, newest first: for moves of
+ * theirs that broke a gate. A gate comment is a person's own comment in the tracker, and anyone
+ * who can comment can write one. So only three things are taken from such a note, and nothing
+ * else ever is:
+ *
+ * - its lines that are gate comments (`Gate comment [gate-id] ...`): every other line is ignored,
+ *   so a note cannot pass for any other kind of record;
+ * - who wrote it: the comment's own author, as the tracker reports it, never a name in its text;
+ * - when: the comment's own time in the tracker, never a time in its text. A note the tracker
+ *   gives no time for is left out: there is nowhere honest to put it.
+ */
+export async function readGateComments(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<GateEntry[]> {
+  const notes = (await deps.tracker.personGateNotes?.(sliceKey)) ?? [];
+  const entries: GateEntry[] = [];
+  for (const note of notes) {
+    const made = note.at === null ? Number.NaN : Date.parse(note.at);
+    if (!Number.isFinite(made)) continue;
+    const by = note.author === null ? '' : oneLine(note.author, MAX_BY_CHARS);
+    for (const line of note.text.split('\n')) {
+      const what = oneLine(line, MAX_WHAT_CHARS);
+      const said = readGateComment(what);
+      if (!said || said.followUp) continue;
+      entries.push({ at: new Date(made).toISOString(), by: by === '' ? AUTHOR_NOT_KNOWN : by, what });
+    }
+  }
+  return entries
+    .map((entry, place) => ({ entry, place }))
+    .sort((a, b) => (a.entry.at < b.entry.at ? 1 : a.entry.at > b.entry.at ? -1 : b.place - a.place))
+    .map((one) => one.entry)
+    .slice(0, MAX_GATE_ENTRIES);
+}
+
+/**
+ * What a slice's page shows as its gate log: the log Rangefinder keeps, and people's own gate
+ * comments, newest first. Only the page reads both; everything that goes by the log itself
+ * (which tasks a plan made, say) reads `readGateLog`, and what counts gate comments reads
+ * `readGateComments`.
+ */
+export async function readSliceGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<GateEntry[]> {
+  const [log, comments] = await Promise.all([readGateLog(deps, sliceKey), readGateComments(deps, sliceKey)]);
+  return [...log, ...comments]
+    .map((entry, place) => ({ entry, place }))
+    .sort((a, b) => (a.entry.at < b.entry.at ? 1 : a.entry.at > b.entry.at ? -1 : a.place - b.place))
+    .map((one) => one.entry)
+    .slice(0, MAX_GATE_ENTRIES);
 }

@@ -33,6 +33,7 @@ import {
   type NotesApart,
   notesApart,
   PERSON_GATE_MARKER,
+  type PersonGateNote,
   POINTER_MARKER,
   PortUnavailableError,
   type RankSource,
@@ -1738,14 +1739,14 @@ export class JiraTracker implements Tracker {
   }
 
   /** The gate notes people wrote themselves, by ticket, as last listed: kept as briefly as the notes are. */
-  readonly #personGateHeld = new Map<string, { at: number; texts: Promise<string[]> }>();
+  readonly #personGateHeld = new Map<string, { at: number; texts: Promise<PersonGateNote[]> }>();
 
   /**
    * The gate notes people wrote themselves on the slice's own ticket. Where a slice's notes are
    * kept on its stories, the one listing of each story's comments that everything on the slice's
    * page shares serves this too; otherwise it is one listing of the ticket's comments.
    */
-  async personGateNotes(sliceKey: string): Promise<string[]> {
+  async personGateNotes(sliceKey: string): Promise<PersonGateNote[]> {
     const key = this.#ownKey(sliceKey);
     if (!key) return [];
     const stories = await this.#noteStories(key);
@@ -1879,7 +1880,7 @@ export class JiraTracker implements Tracker {
       const own = this.#ownKey(story);
       if (!own) return Promise.resolve('gone' as const);
       // The same pass finds the gate notes people wrote themselves on that story.
-      const into: string[] = [];
+      const into: PersonGateNote[] = [];
       const listed = ownNotesOn((path) => this.#request('GET', path, undefined, true), own, account, {
         marker: PERSON_GATE_MARKER,
         into,

@@ -950,7 +950,16 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           total: all.length,
           comments: all.slice(startAt, startAt + size).map((c) => ({
             ...c,
-            author: { accountId: authors.get(c.id) ?? 'someone-else' },
+            author: {
+              accountId: authors.get(c.id) ?? 'someone-else',
+              // Jira names the account that wrote a comment, where it is one the site knows.
+              ...((): { displayName?: string } => {
+                const known = Object.values(options.accounts ?? {}).find(
+                  (held) => held.accountId === authors.get(c.id),
+                );
+                return known ? { displayName: known.displayName } : {};
+              })(),
+            },
             updated: updatedAt.get(c.id),
             created: createdAt.get(c.id),
           })),

@@ -5,7 +5,7 @@ import { MOVE_PHRASES } from '@rangefinder-dev/core';
 import { MoveRefusedError, PortUnavailableError, type TrackerMoves } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
-import { readGateLog } from './gate-log.js';
+import { readGateLog, readSliceGateLog } from './gate-log.js';
 import { GATES } from './gates.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
@@ -46,8 +46,7 @@ function make(
     : null;
   const moves = bound ? wrap(bound) : null;
   const live: Live = { ...composed, deps: () => ({ ...composed.deps(), trackerMoves: moves }) };
-  // One clock here, so no allowance is made for two clocks that differ.
-  const app = createApp(live.deps(), { live, gates: { clockAllowanceMs: 0 } });
+  const app = createApp(live.deps(), { live });
   const move = async (
     key: string,
     body: unknown,
@@ -69,7 +68,7 @@ function make(
   };
   const stageOf = async (key: string) => (await live.deps().tracker.getSlice(key))?.stage;
   const comments = (key: string) => (first.trackerMoves as InMemoryTrackerMoves).comments(key);
-  const log = (key: string) => readGateLog(live.deps(), key);
+  const log = (key: string) => readSliceGateLog(live.deps(), key);
   return { app, live, move, get, stageOf, comments, log };
 }
 
@@ -131,7 +130,8 @@ describe('into a column at or over its limit', () => {
     // And a line of the slice's gate log: the gate's id, the reason, the comment, who and when.
     const entries = await log('CLAIM-2');
     expect(entries).toHaveLength(1);
-    expect(entries[0]?.by).toBe('Local Person');
+    // Who is the tracker's to say: here the one account the sample data has.
+    expect(entries[0]?.by).toBe('the sample data');
     expect(entries[0]?.what).toMatch(
       /^Gate comment \[column-limit\] on the move to In build: In build already holds/,
     );
@@ -209,6 +209,32 @@ describe('the flow', () => {
       gates: ['column-limit', 'ready-conditions'],
     });
     expect(done.status).toBe(200);
+  });
+
+  test('a gate that asks again does not use up the one move a person has: the same comment, answering both, then moves the slice', async () => {
+    const { move, stageOf } = make({
+      ...BOTH,
+      tracker: { moves: { enabled: true, useConfiguredAccount: true, perMinute: 1 } },
+    });
+    const again = await move('CLAIM-20', { toStage: 'ready', comment: WHY, gates: ['column-limit'] });
+    expect([again.status, again.body.error]).toEqual([409, 'comment_needed']);
+    const done = await move('CLAIM-20', {
+      toStage: 'ready',
+      comment: WHY,
+      gates: ['column-limit', 'ready-conditions'],
+    });
+    expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-20')).toBe('ready');
+    // The move itself is one act, and the bound on moves still holds for the next.
+    const next = await move('CLAIM-2', { toStage: 'in-review', comment: WHY });
+    expect([next.status, next.body.error]).toEqual([429, 'too_many_requests']);
+  });
+
+  test("what Rangefinder's own gate log holds is read apart from people's gate comments", async () => {
+    const { move, live } = make();
+    await move('CLAIM-2', { toStage: 'in-build', comment: WHY, gates: ['column-limit'] });
+    expect(await readGateLog(live.deps(), 'CLAIM-2')).toEqual([]);
+    expect(await readSliceGateLog(live.deps(), 'CLAIM-2')).toHaveLength(1);
   });
 
   test('fewer gates broken than were answered: the move goes ahead, and only what was broken is written', async () => {
@@ -581,29 +607,6 @@ describe('the walk goes by the stage and the time of a comment, not by its gate 
     expect(done.status).toBe(200);
     expect(await stageOf('CLAIM-2')).toBe('in-build');
     expect(await sittingOf(get, 'CLAIM-2')).toEqual(['column-limit@in-build']);
-  });
-});
-
-describe('two clocks that differ a little', () => {
-  test('a comment timed just before the entry Jira records still answers it: the allowance is two minutes', async () => {
-    const config = RangefinderConfigSchema.parse({
-      modules: { plan: false, review: false, boardSummary: true },
-      tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true } },
-      identity: local,
-      demo: true,
-      board: FULL_BUILD,
-    });
-    const live = composeLive(config, {});
-    // The server's clock is ninety seconds behind the tracker's.
-    const app = createApp(live.deps(), { live, moves: { now: () => Date.now() - 90_000 } });
-    const res = await app.request('/api/issues/CLAIM-2/move', {
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ toStage: 'in-build', comment: WHY, gates: ['column-limit'] }),
-    });
-    expect(res.status).toBe(200);
-    const board = await (await app.request('/api/board')).json();
-    expect((board.gates.sitting as Body[]).some((one) => one.key === 'CLAIM-2')).toBe(false);
   });
 });
 

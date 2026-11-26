@@ -19,6 +19,7 @@ import {
   type NoteStories,
   type NotesApart,
   notesApart,
+  type PersonGateNote,
   PortUnavailableError,
   type RankSource,
   releasedWindowDays,
@@ -166,9 +167,11 @@ export class InMemoryTracker implements Tracker {
   }
 
   /** The gate notes people wrote themselves on the ticket, oldest first. */
-  async personGateNotes(sliceKey: string): Promise<string[]> {
+  async personGateNotes(sliceKey: string): Promise<PersonGateNote[]> {
     this.#maybeFail();
-    return this.#store.personGateNotes.filter((held) => held.key === sliceKey).map((held) => held.text);
+    return this.#store.personGateNotes
+      .filter((held) => held.key === sliceKey)
+      .map(({ text, author, at }) => ({ text, author, at }));
   }
 
   /** By its seed: a seed with no list of defects is a tracker that reads none. */

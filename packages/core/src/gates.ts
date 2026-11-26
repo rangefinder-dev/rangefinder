@@ -28,9 +28,10 @@ export type BrokenGate = z.infer<typeof BrokenGateSchema>;
 /**
  * What nobody can see: white space, control and format characters, everything Unicode says is
  * ignorable by default (the Hangul fillers, variation selectors, the combining grapheme joiner,
- * tags), and the Braille blank, which is a letter that draws nothing.
+ * tags), the Braille blank, which is a letter that draws nothing, and combining marks, which
+ * draw nothing with no letter to sit on (with a letter, the letter is what is seen).
  */
-const NOT_VISIBLE = /[\s\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]+/gu;
+const NOT_VISIBLE = /[\s\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Mn}\p{Me}\p{Default_Ignorable_Code_Point}\u2800]+/gu;
 
 /**
  * Whether a comment counts: it has at least one character that can be seen. There is no other

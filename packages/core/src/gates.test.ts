@@ -167,3 +167,11 @@ describe('fix pass: comments nobody can see, and which move a line is for', () =
     ).toBeNull();
   });
 });
+
+describe('second fix pass', () => {
+  it('a comment of only combining marks is not one anybody can see', () => {
+    expect(commentCounts('\u0301')).toBe(false);
+    expect(commentCounts(' \u0301\u0308\u20dd ')).toBe(false);
+    expect(commentCounts('e\u0301')).toBe(true);
+  });
+});

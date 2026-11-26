@@ -20,7 +20,7 @@ import {
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { readSpecification } from '@rangefinder-dev/specify';
 import { buildBoardColumns } from './board-views.js';
-import { readGateLog } from './gate-log.js';
+import { readGateComments } from './gate-log.js';
 
 /**
  * Gates: the named rules looked at when a person asks to move a slice through Rangefinder.
@@ -176,12 +176,6 @@ export const MAX_SITTING_LOOKED = 30;
 const MAX_SITTING_LISTED = 10;
 const AT_ONCE = 4;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/**
- * How far a comment's time may be before the entry it answers and still answer it. The comment
- * is timed by this server and the entry by the tracker, and two clocks differ; a line of the
- * gate log Rangefinder keeps is also only timed to the minute. Two minutes.
- */
-export const CLOCK_ALLOWANCE_MS = 2 * 60_000;
 /** How far back the walk asks the tracker when a slice entered where it stands. */
 const ENTRY_WEEKS = 12;
 
@@ -217,9 +211,10 @@ async function entries(deps: GateDeps, team: string | null): Promise<Map<string,
  * move made in Jira itself is not seen when it is made; this is where it is pointed out. A
  * tracker that fails part way costs the rest of this reading, never the board.
  *
- * A comment answers only when it is for the same gate and the same stage, and was recorded at or
- * after the slice last entered that stage (by the tracker's history; where there is none for the
- * slice, the gate and the stage are all that can be matched).
+ * A comment answers only when it is for the same gate and the same stage, and was made at or
+ * after the slice last entered that stage. Both times are the tracker's own (the comment's, and
+ * the history's), so no allowance is made for two clocks. Where there is no history for the
+ * slice, the gate and the stage are all that can be matched.
  *
  * A column over its limit names the slices that came into it when it was already full: of
  * everything in the column in the order it arrived, those past the limit. Where limits count
@@ -231,9 +226,7 @@ export async function gatesSitting(
   deps: GateDeps,
   slices: readonly Slice[],
   team: string | null,
-  options: { clockAllowanceMs?: number } = {},
 ): Promise<BoardGates> {
-  const allowance = options.clockAllowanceMs ?? CLOCK_ALLOWANCE_MS;
   const candidates = slices
     .filter((slice) => gatesGuarding(deps.config, slice.stage).length > 0)
     .sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage));
@@ -322,7 +315,7 @@ export async function gatesSitting(
     const logOf = (key: string) => {
       let held = logs.get(key);
       if (!held) {
-        held = readGateLog(deps, key).then((log) =>
+        held = readGateComments(deps, key).then((log) =>
           log.flatMap((entry) => {
             const said = readGateComment(entry.what);
             return said && !said.followUp
@@ -343,7 +336,7 @@ export async function gatesSitting(
             (said) =>
               said.gate === gate.id &&
               said.stage === slice.stage &&
-              (came === null || (Number.isFinite(said.at) && said.at >= came - allowance)),
+              (came === null || (Number.isFinite(said.at) && said.at >= came)),
           );
         }),
       );
@@ -403,7 +396,7 @@ export async function gateComments(
   try {
     for (let i = 0; i < looked.length; i += AT_ONCE) {
       const batch = looked.slice(i, i + AT_ONCE);
-      const logs = await Promise.all(batch.map((slice) => readGateLog(deps, slice.key)));
+      const logs = await Promise.all(batch.map((slice) => readGateComments(deps, slice.key)));
       read += batch.length;
       entries.push(...logs.flat());
     }

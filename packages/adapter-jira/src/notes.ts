@@ -3,6 +3,7 @@ import {
   MAX_NOTE_CHARS,
   MAX_NOTE_NAME_CHARS,
   NoteMarkerSchema,
+  type PersonGateNote,
   PortUnavailableError,
   parseStoriesLine,
   plainText,
@@ -42,7 +43,9 @@ const CommentPageSchema = z.object({
       z.object({
         id: z.string().regex(COMMENT_ID),
         body: z.unknown(),
-        author: z.object({ accountId: z.string().optional() }).optional(),
+        author: z
+          .object({ accountId: z.string().optional(), displayName: z.unknown().optional() })
+          .optional(),
         // When it was last written, as Jira says it. Only ever compared, between our own notes.
         updated: z.unknown().optional(),
         created: z.unknown().optional(),
@@ -115,6 +118,31 @@ export async function findOwnNote(
 }
 
 /**
+ * A comment that ends with a person's marker, as a note: its text without that line, who Jira
+ * says wrote it and when Jira says it was made. Null when the comment is not one.
+ */
+function markedNote(
+  comment: { body: unknown; author?: { displayName?: unknown } | undefined; created?: unknown },
+  wanted: string,
+): PersonGateNote | null {
+  const lines = adfToText(comment.body).split('\n');
+  if (lines.at(-1) !== wanted) return null;
+  const text = lines.slice(0, -1).join('\n').trim();
+  if (text === '') return null;
+  const name =
+    typeof comment.author?.displayName === 'string' ? plainText(comment.author.displayName).trim() : '';
+  const made =
+    typeof comment.created === 'string' || typeof comment.created === 'number'
+      ? new Date(comment.created).getTime()
+      : Number.NaN;
+  return {
+    text: text.slice(0, MAX_NOTE_CHARS),
+    author: name === '' ? null : name.slice(0, MAX_NOTE_NAME_CHARS),
+    at: Number.isFinite(made) && made > 0 ? new Date(made).toISOString() : null,
+  };
+}
+
+/**
  * The text of every comment on the issue, by anyone, whose last line is the marker line: oldest
  * first, without that line. For notes people write themselves. None when the issue is not there.
  */
@@ -122,20 +150,18 @@ export async function findMarkedTexts(
   get: (path: string) => Promise<unknown>,
   issueKey: string,
   marker: string,
-): Promise<string[]> {
+): Promise<PersonGateNote[]> {
   const wanted = noteMarkerLine(marker);
   const comments = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`;
-  const texts: string[] = [];
+  const texts: PersonGateNote[] = [];
   let startAt = 0;
   for (let page = 0; page < MAX_COMMENT_PAGES; page += 1) {
     const body = await get(`${comments}?startAt=${startAt}&maxResults=${COMMENT_PAGE_SIZE}&orderBy=created`);
     if (body === null) return [];
     const result = parseAnswer(CommentPageSchema, body);
     for (const comment of result.comments) {
-      const lines = adfToText(comment.body).split('\n');
-      if (lines.at(-1) !== wanted) continue;
-      const text = lines.slice(0, -1).join('\n').trim();
-      if (text !== '') texts.push(text.slice(0, MAX_NOTE_CHARS));
+      const note = markedNote(comment, wanted);
+      if (note) texts.push(note);
     }
     startAt += result.comments.length;
     if (result.comments.length === 0 || (result.total !== undefined && startAt >= result.total)) return texts;
@@ -257,7 +283,7 @@ export async function ownNotesOn(
    * In the same pass: the text of every comment, by anyone, whose last line is this marker's
    * line (notes people wrote themselves), put into `into` oldest first.
    */
-  marked?: { marker: string; into: string[] },
+  marked?: { marker: string; into: PersonGateNote[] },
 ): Promise<FoundNote[] | 'gone'> {
   const alsoWanted = marked ? noteMarkerLine(marked.marker) : null;
   const found: FoundNote[] = [];
@@ -269,10 +295,9 @@ export async function ownNotesOn(
     const result = parseAnswer(CommentPageSchema, body);
     for (const comment of result.comments) {
       if (marked && alsoWanted !== null) {
-        const lines = adfToText(comment.body).split('\n');
-        if (lines.at(-1) === alsoWanted) {
-          const text = lines.slice(0, -1).join('\n').trim();
-          if (text !== '') marked.into.push(text.slice(0, MAX_NOTE_CHARS));
+        if (adfToText(comment.body).split('\n').at(-1) === alsoWanted) {
+          const note = markedNote(comment, alsoWanted);
+          if (note) marked.into.push(note);
           continue;
         }
       }

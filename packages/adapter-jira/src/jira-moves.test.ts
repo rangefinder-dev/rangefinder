@@ -1124,10 +1124,9 @@ describe('a comment as the person', () => {
 });
 
 describe("a gate note as the person: the gate-log line that goes with a person's own move", () => {
-  const LINE =
-    '2026-11-24 09:00  Ada Lovelace: Gate comment [column-limit] on the move to In build: r. Comment: c';
+  const LINE = 'Gate comment [column-limit] on the move to In build: r. Comment: c';
 
-  test('is written with their own credential, never the shared one, and the tracker reads it back', async () => {
+  test('is written with their own credential, never the shared one, and is read back with who wrote it and when, as Jira says', async () => {
     const { raw, writes, jira, tracker } = make();
     await raw.addGateNote('CLAIM-2', LINE, ada);
     expect(writes().map((call) => [call.method, call.path])).toEqual([
@@ -1137,28 +1136,35 @@ describe("a gate note as the person: the gate-log line that goes with a person's
       `Basic ${Buffer.from(`ada@example.com:${ADA_TOKEN}`).toString('base64')}`,
     );
     expect(jira.shared.filter((call) => call.method !== 'GET' && !call.path.includes('/search'))).toEqual([]);
-    expect(await tracker.personGateNotes('CLAIM-2')).toEqual([LINE]);
-    // A second one is a note of its own, after the first: nothing is read and written back.
+    const read = await tracker.personGateNotes('CLAIM-2');
+    // The author and the time are the comment's own, from Jira: nothing in the text says either.
+    expect(read).toEqual([{ text: LINE, author: 'Ada Lovelace', at: expect.stringMatching(/^2026-11-20T/) }]);
     await raw.addGateNote('CLAIM-2', `${LINE} again`, ada);
     // What was listed is kept for a moment; whoever writes says so, as after every write.
     tracker.forgetNotes();
-    expect(await tracker.personGateNotes('CLAIM-2')).toEqual([LINE, `${LINE} again`]);
+    expect((await tracker.personGateNotes('CLAIM-2')).map((note) => note.text)).toEqual([
+      LINE,
+      `${LINE} again`,
+    ]);
   });
 
-  test('only a comment that ends with the marker is one; the shared gate log and plain comments are not', async () => {
+  test('only a comment that ends with the marker is one; an author Jira does not name is not known', async () => {
     const { raw, jira, tracker } = make();
-    jira.addComment('CLAIM-2', {
+    const doc = (text: string) => ({
       type: 'doc',
       version: 1,
-      content: [
-        {
-          type: 'paragraph',
-          content: [{ type: 'text', text: 'Just talking about rangefinder:gate-comment here.' }],
-        },
-      ],
+      content: text
+        .split('\n')
+        .map((line) => ({ type: 'paragraph', content: [{ type: 'text', text: line }] })),
     });
+    jira.addComment('CLAIM-2', doc('Just talking about rangefinder:gate-comment here.'));
+    // Written by somebody the site gives no name for, claiming to be Ada in its text.
+    jira.addComment('CLAIM-2', doc('by Ada Lovelace: anything\nrangefinder:gate-comment'));
     await raw.addGateNote('CLAIM-2', LINE, ada);
-    expect(await tracker.personGateNotes('CLAIM-2')).toEqual([LINE]);
+    expect((await tracker.personGateNotes('CLAIM-2')).map((note) => [note.text, note.author])).toEqual([
+      ['by Ada Lovelace: anything', null],
+      [LINE, 'Ada Lovelace'],
+    ]);
     expect(await tracker.getNote('CLAIM-2', 'gate-log')).toBeNull();
     expect(await tracker.personGateNotes('CLAIM-999')).toEqual([]);
   });

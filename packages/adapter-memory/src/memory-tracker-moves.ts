@@ -126,7 +126,14 @@ export class InMemoryTrackerMoves implements TrackerMoves {
   /** Kept with the sample data, apart from the notes its writer keeps: the person's own. */
   async addGateNote(key: string, text: string, _as: PersonCredential): Promise<void> {
     this.#find(key);
-    this.#store.personGateNotes.push({ key, text });
+    // Who and when are the tracker's to say, as a real one says them of a comment: the one
+    // account the sample data has, and its own clock.
+    this.#store.personGateNotes.push({
+      key,
+      text,
+      author: (await this.whoAmI(_as)).displayName,
+      at: new Date(this.#store.now()).toISOString(),
+    });
   }
 
   /**

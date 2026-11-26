@@ -212,6 +212,16 @@ export type AutomationFinding =
 
 export type AutomationReading = Record<BookAutomation, AutomationFinding>;
 
+/** One gate note a person wrote themselves, as the tracker holds it. */
+export interface PersonGateNote {
+  /** Its text, without the marker line: untrusted. */
+  text: string;
+  /** The tracker's own name for the account that wrote the comment. Null when it does not say. */
+  author: string | null;
+  /** When the tracker says the comment was made. Null when it does not say. */
+  at: string | null;
+}
+
 export interface Tracker {
   /**
    * Slices in flight: every slice that is not yet released. With `query.released`, the slices
@@ -329,10 +339,10 @@ export interface Tracker {
   forget?(): void;
   /**
    * The gate notes people wrote themselves on the slice's ticket (`TrackerMoves.addGateNote`),
-   * oldest first, each as its text. They are anybody's comments that end with the marker, so
-   * what they say is what the ticket says, not proof: as the gate log itself is.
+   * oldest first. Anybody who can comment can write one, so nothing in its text is taken for who
+   * wrote it or when: those are the comment's own author and time, as the tracker reports them.
    */
-  personGateNotes?(sliceKey: string): Promise<string[]>;
+  personGateNotes?(sliceKey: string): Promise<PersonGateNote[]>;
   /**
    * Whether the tracker appears to have the book's three automations. Reads only. Left out by a
    * tracker that has no way to be asked; `unreadable` for each one an adapter cannot tell.

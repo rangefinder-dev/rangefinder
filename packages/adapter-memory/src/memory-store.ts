@@ -38,7 +38,7 @@ export interface MemoryStore {
   /** How many notes the writer has written: the next one's place in the order. */
   writes: number;
   /** The gate notes people wrote themselves, oldest first: apart from the notes above. */
-  personGateNotes: Array<{ key: string; text: string }>;
+  personGateNotes: Array<{ key: string; text: string; author: string | null; at: string }>;
   /** The tracker's own clock, for whatever else changes its data to say when. */
   now: () => number;
 }

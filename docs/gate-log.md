@@ -43,7 +43,9 @@ The time is UTC, to the minute. New lines are added at the end. When the note is
 
 The log needs writing to the tracker to be switched on. Without it nothing is recorded, and entries recorded earlier can still be read.
 
-**One kind of line is not written by Rangefinder's account.** The line for a move that broke a gate is written by the person who made the move, with their own Jira connection, as a note of their own on the ticket (a comment whose last line is `rangefinder:gate-comment`, with one line for each gate in the format above and a first line saying when to the second). It needs `tracker.moves`, not `tracker.writes`. The page and everything else that reads the gate log read those notes with it, in order of time.
+**One kind of line is not written by Rangefinder's account.** The line for a move that broke a gate is written by the person who made the move, with their own Jira connection, as a note of their own on the ticket (a comment whose last line is `rangefinder:gate-comment`, with one `Gate comment [gate-id] ...` line for each gate). It needs `tracker.moves`, not `tracker.writes`.
+
+**A gate comment is a person's own Jira comment, and is trusted as that and no further.** Anyone who can comment on the ticket can write one, under their own Jira name. So from such a comment only its gate-comment lines are read, and every other line is ignored: it cannot put a plan, a review, a release decision or anything else into the log. Who made it is the comment's author as Jira reports it ("author not known" where Jira gives none), never a name written in it, so it cannot claim to be another person's. When is the time Jira says the comment was made, never a time written in it. The slice's page shows these beside the log, in order of time; the walk and the count of gate comments read them; and everything else that goes by the gate log, such as which tasks a plan made, reads only the log Rangefinder keeps itself.
 
 ## What it is not
 

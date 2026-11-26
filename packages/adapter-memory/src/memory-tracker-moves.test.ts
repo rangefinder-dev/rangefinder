@@ -281,7 +281,10 @@ test("a gate note is kept as the person's own, and the tracker reads it back, ap
   const { tracker, moves } = make();
   await moves.addGateNote('CLAIM-2', 'line one', nobody);
   await moves.addGateNote('CLAIM-2', 'line two', nobody);
-  expect(await tracker.personGateNotes('CLAIM-2')).toEqual(['line one', 'line two']);
+  expect(await tracker.personGateNotes('CLAIM-2')).toEqual([
+    { text: 'line one', author: 'the sample data', at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
+    { text: 'line two', author: 'the sample data', at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
+  ]);
   expect(await tracker.personGateNotes('CLAIM-1')).toEqual([]);
   expect(await tracker.getNote('CLAIM-2', 'gate-log')).toBeNull();
   expect(await code(moves.addGateNote('CLAIM-999', 'x', nobody))).toBe('issue_not_found');
