@@ -31,6 +31,9 @@ import {
   releasedWindowDays,
   type SliceList,
   type SliceQuery,
+  type StageHistoryList,
+  type StageHistoryOptions,
+  type StageHistoryQuery,
   type TaskList,
   type Tracker,
   type TrackerNote,
@@ -41,6 +44,7 @@ import type { JiraCredentials, JiraTrackerConfig } from './config.js';
 import { splitDescription } from './examples.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
+import { JiraHistory } from './jira-history.js';
 import { type JiraNames, readNames } from './names.js';
 import { accountOf, findOwnNote, findOwnNotes, readNote } from './notes.js';
 import { listed, type StoryGrouping, type StoryGroupingAnswer, sharedFeature } from './platform-stories.js';
@@ -102,6 +106,8 @@ const MAX_TEAM_NAME = 100;
 const MAX_STATUS_NAME = 100;
 
 const IssueSchema = z.object({
+  /** Jira's own number for the issue. Only the history reads it: its changes are answered by it. */
+  id: z.string().max(40).optional(),
   key: z.string().min(1),
   fields: z.record(z.string(), z.unknown()).default({}),
 });
@@ -189,6 +195,8 @@ export class JiraTracker implements Tracker {
   readonly #sprints: SprintScope | null;
   /** The priority names that mean "fix first", in lower case. */
   readonly #urgent: Set<string>;
+  /** When work entered each stage, for the flow measures: see ./jira-history.ts. */
+  readonly #history: JiraHistory;
 
   constructor(config: JiraTrackerConfig, credentials: JiraCredentials, options: JiraTrackerOptions = {}) {
     this.#config = config;
@@ -219,6 +227,38 @@ export class JiraTracker implements Tracker {
           now: this.#now,
         })
       : null;
+    this.#history = new JiraHistory({
+      config,
+      now: this.#now,
+      request: (method, path, body) => this.#request(method, path, body),
+      search: (jql, fields, limit, visit) => this.#search(jql, fields, limit, visit),
+      stageOf: (status, labels, kind) => {
+        const name = status.toLowerCase();
+        const stage = this.#stages.get(name);
+        // A label refines a story's stage and nothing else's, as on the boards.
+        return stage && kind === 'slice' ? refineStage(stage, labels, config.stageLabels) : stage;
+      },
+      isIgnored: (status) => this.#ignored.has(status.toLowerCase()),
+      isBlocked: (status) => this.#blocked.has(status.toLowerCase()),
+      statusNames: async () => (await this.names()).statuses,
+      teamOf: (fields) => this.#team({ key: '-', fields }),
+      // A window of weeks spans many sprints, so the sprints in scope today say nothing of it.
+      scopeClauses: () => this.#scopeClauses({ answer: null, retried: false }) ?? [],
+      groupings: (keys) => this.storyGroupings(keys, { fresh: false }),
+    });
+  }
+
+  /**
+   * When stories and defects entered each stage, from Jira's record of changes: bounded, and held
+   * for minutes. See ./jira-history.ts for what it reads and what it costs.
+   */
+  stageHistory(query: StageHistoryQuery, options: StageHistoryOptions): Promise<StageHistoryList> {
+    return this.#history.read(query, options);
+  }
+
+  /** Defects are read only where `tracker.defects` says what one is. */
+  readsDefects(): boolean {
+    return this.#config.defects !== undefined;
   }
 
   /**
@@ -979,6 +1019,7 @@ export class JiraTracker implements Tracker {
    */
   forget(): void {
     this.#scanned = null;
+    this.#history.forget();
   }
 
   /** A reading of the stories made for a move: the one being made now, and the one that follows it. */

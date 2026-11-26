@@ -9,7 +9,7 @@ Four rules hold everywhere:
 - **The file is the guard.** A few settings can also be changed while Rangefinder runs, by admins, from its Settings page ([settings.md](settings.md)); the file still gives their defaults. Everything that decides who people are, what Rangefinder connects to or whether it may write can only be set here.
 - **Nothing is guessed.** A tracker status with no mapping is hidden and reported, not put in a likely stage.
 
-Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine), `config/example.server-draft.yaml` (drafting a plan on a shared server), `config/demo.specify.yaml` (sample data with the Specify module on) and `config/example.specify.yaml` (Specify on a shared server, with Confluence).
+Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine), `config/example.server-draft.yaml` (drafting a plan on a shared server), `config/demo.specify.yaml` (sample data with the Specify module on) `config/example.specify.yaml` (Specify on a shared server, with Confluence) and `config/demo.reporting.yaml` (sample data with flow measures and the report on).
 
 The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder starts: each sample slice was last updated as long before then as it was written to be. So the demo shows the same stale slices, and one released slice and one closed slice inside the default `board.releasedWithinDays` and one released slice outside it, whatever the real date is. Left running for days, it ages like any tracker nobody touches; start it again for the sample as written. The sample pull requests keep the dates they were written with.
 
@@ -34,6 +34,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `admins`        | no       | Who may change settings and secrets from the app, by email address. Default: nobody. See below.                                                        |
 | `store`         | no       | Where what is changed from the app is kept: `path` and `keyEnv`. Default: no store, and nothing can be changed from the app. See below.                |
 | `release`       | no       | Proof and release: the flag level, the environments, the dark label and the release owners. Only read with `modules.release` on. See below.            |
+| `reporting`     | no       | Flow measures and the report: how many weeks of history are read. Only read with `modules.reporting` on. See below.                                    |
 
 ## `modules`
 
@@ -54,6 +55,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `plan`         | The plan on a slice's page and `/api/slices/:key/plan`. The `context` and `plan` commands work regardless.                                                                                                                                                                 |
 | `review`       | The review screen in the web app and `/api/reviews`. Needs `sourceControl`. The `review` command works regardless.                                                                                                                                                         |
 | `specify`      | The Specification section on a slice's page and `/api/slices/:key/specify`; and, with it on, a slice is read with the examples of its specification where it has one. May be left out, which is off. The `specify` commands work regardless. See [specify.md](specify.md). |
+| `reporting`    | The Reporting tab, `/api/reporting/...` and the `report` and `flow` commands: flow measures and the five-part report. May be left out, which is off, and nothing of it is then there. See [reporting.md](reporting.md).                                                    |
 
 ## `tracker`
 
@@ -289,6 +291,14 @@ specify:
 | `documents.timeoutSeconds`       | How long one request to Confluence may take: 1 to 60, default 15.                                                                                                                                                                     |
 | `specify.limits.perPersonPerDay` | How many times one person may gather from sources in a UTC day: 1 to 1000, default 30.                                                                                                                                                |
 | `specify.limits.perDay`          | The same for everyone together: 1 to 10,000, default 200. Both are counted in the `store`; with no store nothing is counted, and `rangefinder check` says so.                                                                         |
+
+## `reporting`
+
+Flow measures and the five-part report: see [reporting.md](reporting.md). Only read when `modules.reporting` is `true`, and only set in this file: how much history is read is what the module costs the tracker.
+
+| Setting           | Meaning                                                                                                                                                                                           |
+| :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `reporting.weeks` | How many whole weeks of history the measures rest on: 6 to 26, default 12. Weeks are Monday to Sunday in UTC; there is no setting for another zone. More weeks means more of the tracker is read. |
 
 ## `audit`
 

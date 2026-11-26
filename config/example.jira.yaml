@@ -11,6 +11,8 @@ modules:
   boardSummary: false
   # Proof and release (docs/release.md). Optional: left out, it is off.
   # release: true
+  # Flow measures and the five-part report (docs/reporting.md). Optional: left out, it is off.
+  # reporting: true
 tracker:
   kind: jira
   baseUrl: https://your-site.atlassian.net
@@ -158,3 +160,11 @@ defaultTeam: null
 #   darkLabel: dark
 #   # Who may record the decision to release, by the address they sign in with.
 #   owners: [product.owner@example.com]
+
+# Flow measures and the report (docs/reporting.md), read only with modules.reporting on. They are
+# worked out from the changelog of the project's stories (and defects, with tracker.defects set):
+# the tracker account needs to read issues' change history. Measures of the team's system: not
+# targets, and never per person.
+# reporting:
+#   # How many whole weeks of history are read: 6 to 26. Weeks are Monday to Sunday, in UTC.
+#   weeks: 12
