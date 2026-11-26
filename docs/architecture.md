@@ -73,7 +73,7 @@ The web app keeps what it has read from the server in memory, for that browser t
 - Kept: the slice list, a slice, its pull requests, gate log and proof, the boards, the morning summary, the release view, the list of releases and each release's page, and the Reporting page's measures and report (what a person changed in parts 4 and 5 of a report is held by that page alone, and is gone with it). Not kept: who is signed in, the teams menu, the plan and review pages, which each ask every time.
 - Kept: the slice list, a slice, its pull requests and gate log, the boards, the morning summary and the release view. Not kept: who is signed in, the teams menu, the plan, specification and review pages, which each ask every time.
 
-The server keeps nothing of its own beyond what each adapter documents (the Jira adapter holds its story scan for ten seconds when platform stories are grouped, and its reading of the history for five minutes), except that the reporting module holds each team's measures and report for five minutes, in memory, so that a page many people open costs the tracker one reading.
+The server keeps nothing of its own beyond what each adapter documents (the Jira adapter holds its story scan for ten seconds when platform stories are grouped, and its reading of the history for five minutes), except that the reporting module holds what it read for each team, ticket and release for five minutes, in memory, so that a page many people open costs the tracker one reading whatever period they ask for; anything recorded or moved from the app lets it go.
 
 ## Adding an adapter for another system
 

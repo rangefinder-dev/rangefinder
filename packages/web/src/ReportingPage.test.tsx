@@ -676,7 +676,7 @@ describe('the Reporting page', () => {
     const table = screen.getByRole('table', { name: 'Forecast' });
     // One a week, every week: the history is too regular to give a range, and the table says so.
     expect(
-      within(table).getAllByText(/the same: the history was too regular to give a range/).length,
+      within(table).getAllByText(/the same week: the history was too regular to give a range/).length,
     ).toBeGreaterThan(0);
   });
 });

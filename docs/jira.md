@@ -388,4 +388,11 @@ The adapter is tested against a stand-in for Jira's API built from Jira's docume
 
 ## History, for reporting
 
-Only with `modules.reporting` on ([reporting.md](reporting.md)). The flow measures are worked out from the changelog of the project's stories, and of its defects where `tracker.defects` is set: when each entered each status, read through `tracker.statusMap` and `tracker.stageLabels` like everything else. Only the status and labels of a change are asked for, never who made it. The reading is bounded (at most 300 tickets for each of four searches, and their changes a hundred tickets at a time) and held for five minutes. A ticket that is in, or passed through, a status with no stage is left out and named, never guessed. What is asked of Jira, and what is assumed about its answers without having been checked against a real site, is in [reporting.md](reporting.md), "What is assumed about Jira".
+Only with `modules.reporting` on ([reporting.md](reporting.md)). The flow measures are worked out from the changelog of the project's stories, and of its defects where `tracker.defects` is set: when each entered each status, read through `tracker.statusMap` and `tracker.stageLabels` like everything else. Only the status and labels of a change are asked for, never who made it. The reading is bounded (at most 300 tickets for each of four searches, and their changes a hundred tickets at a time) and held for five minutes.
+
+- A status is matched by its id where the change gives one, so a status renamed since is still mapped; `tracker.statusMap` may also list a former name.
+- A ticket that stands in a status with no stage is left out and named. One with such a status in its past is kept from the first stage known after it. Neither is ever guessed.
+- A status in `tracker.blockedStatuses` is not a stage in the history: the ticket keeps the stage it had, and the blocked time is recorded.
+- Without `tracker.defects`, defects are not read, and everything about defects says "n/a: this tracker reads no defects", never 0.
+
+What is asked of Jira, and what is assumed about its answers without having been checked against a real site, is in [reporting.md](reporting.md), "What is assumed about Jira".

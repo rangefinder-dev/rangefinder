@@ -448,7 +448,7 @@ describe('part 3, the forecast', () => {
     expect(report.forecast.lines.map((one) => one.ref?.key)).toEqual(['CLAIM-4', 'CLAIM-1', 'CLAIM-2']);
     for (const line of report.forecast.lines) {
       expect(line.says).toMatch(
-        /^Number \d in line, now «[a-z-]+»: (50% by \d{4}-\d{2}-\d{2}, 85% by \d{4}-\d{2}-\d{2}\.|by \d{4}-\d{2}-\d{2}\. The history was too regular to give a range\.)$/,
+        /^Number \d in line, now «[a-z-]+»: (50% by \d{4}-\d{2}-\d{2}, 85% by \d{4}-\d{2}-\d{2}\.|by \d{4}-\d{2}-\d{2}\. The history was too regular to give a range: [a-z0-9 ]+\.)$/,
       );
     }
   });
@@ -818,7 +818,7 @@ describe('the review pass', () => {
       }),
     );
     expect(report.forecast.lines[0]?.says).toBe(
-      'Number 1 in line, now «in-testing»: by 2026-12-06. The history was too regular to give a range.',
+      'Number 1 in line, now «in-testing»: by 2026-12-06. The history was too regular to give a range: half of the trials and 85 in a hundred end in the same week.',
     );
   });
 
@@ -950,6 +950,35 @@ describe('the review pass', () => {
     );
     expect(report.delivered.rework).toBe(
       'Rework in the same period: 1 defect raised; 1 move back to an earlier stage; 0 slices reopened after release.',
+    );
+  });
+});
+
+describe('the review pass, continued', () => {
+  it('says how many tickets were created already released, and does not list them as delivered', () => {
+    const report = buildReport(
+      input({
+        history: [
+          history('QUOTE-9', [['released', 2]]),
+          history('QUOTE-6', [
+            ['in-build', 20],
+            ['released', 3],
+          ]),
+        ],
+        slices: [...input().slices, slice('QUOTE-9', 'released')],
+      }),
+    );
+    expect(report.delivered.groups.flatMap((group) => group.lines.map((one) => one.ref?.key))).toEqual([
+      'QUOTE-6',
+    ]);
+    expect(report.delivered.notes).toContain(
+      '1 ticket was created already released in the period (QUOTE-9): its history shows no release, so it is not listed as delivered.',
+    );
+  });
+
+  it('gets one more blocked right', () => {
+    expect(buildReport(input({ blockedMore: 1 })).decisionsNeeded.notes).toContain(
+      '1 more blocked slice or defect is not listed here: the morning summary lists 10.',
     );
   });
 });

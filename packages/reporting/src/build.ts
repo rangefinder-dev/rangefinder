@@ -223,6 +223,26 @@ export function buildReport(input: ReportInput): Report {
         return first && inPeriod(first.at) ? [{ key: item.key, at: first.at }] : [];
       })
       .sort((a, b) => byKey(a.key, b.key));
+    // Created already released: there is no move into released to show, so it is not a delivery
+    // this report can date. Said, with how many, and never counted in silence.
+    const born = history
+      .filter((item) => item.kind === 'slice' && item.partial !== true)
+      .filter((item) => {
+        const first = item.transitions[0];
+        return first !== undefined && isReleased(first.stage) && inPeriod(first.at);
+      })
+      .map((item) => item.key)
+      .sort(byKey);
+    if (born.length > 0) {
+      deliveredNotes.push(
+        `${plural(born.length, 'ticket was', 'tickets were')} created already released in the period (${born
+          .slice(0, 10)
+          .map((key) => clip(key, 40))
+          .join(
+            ', ',
+          )}${born.length > 10 ? ' and more' : ''}): ${born.length === 1 ? 'its history shows' : 'their histories show'} no release, so ${born.length === 1 ? 'it is' : 'they are'} not listed as delivered.`,
+      );
+    }
     for (const { key, at } of out) {
       const slice = slices.get(key);
       if (!slice) {
@@ -428,7 +448,7 @@ export function buildReport(input: ReportInput): Report {
             : item.p85 === null
               ? `from ${item.p50}, with no end within the horizon: fewer than 85 in a hundred trials got there.`
               : item.p50 === item.p85
-                ? `by ${item.p50}. The history was too regular to give a range.`
+                ? `by ${item.p50}. The history was too regular to give a range: half of the trials and 85 in a hundred end in the same week.`
                 : `50% by ${item.p50}, 85% by ${item.p85}.`;
         forecastLines.push({
           rule: 'forecast',
@@ -494,7 +514,7 @@ export function buildReport(input: ReportInput): Report {
   }
   if (input.blockedMore > 0) {
     neededNotes.push(
-      `${input.blockedMore} more blocked slices or defects are not listed here: the morning summary lists ${input.blocked.length || 10}.`,
+      `${input.blockedMore} more blocked ${input.blockedMore === 1 ? 'slice or defect is' : 'slices or defects are'} not listed here: the morning summary lists ${input.blocked.length || 10}.`,
     );
   }
   if (input.specify === null) {

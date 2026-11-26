@@ -506,7 +506,7 @@ function Flow({ data }: { data: FlowResponse }) {
                           : item.p85 === null
                             ? 'no end within the horizon'
                             : item.p85 === item.p50
-                              ? 'the same: the history was too regular to give a range'
+                              ? 'the same week: the history was too regular to give a range'
                               : item.p85}
                       </td>
                     </tr>
