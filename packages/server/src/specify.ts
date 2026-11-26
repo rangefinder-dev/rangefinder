@@ -27,17 +27,21 @@ import {
 } from '@rangefinder-dev/core';
 import { DocumentRefusedError, PortUnavailableError } from '@rangefinder-dev/ports';
 import {
+  DamagedLogError,
+  damagedLog,
   type GatherSource,
   gatherFromSources,
   type KeptSpecification,
   keepSpecification,
   NewerSpecificationError,
+  OtherSpecificationError,
   readSpecification,
   readUpload,
   SpecTooLargeError,
+  specificationOfAnother,
   tidySourceText,
 } from '@rangefinder-dev/specify';
-import { recordGate } from './gate-log.js';
+import { recordGate, sayBeside } from './gate-log.js';
 import { agentLabel } from './plan-draft.js';
 
 /*
@@ -51,6 +55,7 @@ type Code =
   | 'writes_off'
   | 'specification_changed'
   | 'specification_newer'
+  | 'specification_of_another'
   | 'specify_refused'
   | 'specification_too_long'
   | 'gather_not_configured'
@@ -212,7 +217,7 @@ export class Specifying {
   async page(deps: Deps, sliceKey: string, user: User): Promise<SpecifyPageResponse> {
     const slice = await sliceOrFail(deps, sliceKey);
     const kept = await readSpecification(deps.tracker, slice.key);
-    return this.#page(deps, slice, specOf(kept), user, noticesOf(kept));
+    return this.#page(deps, slice, specOf(kept), user, noticesOf(kept, slice.key));
   }
 
   /** What drafted an item, as the server knows it from the gathering the operation points at; null when it cannot be tied to one. */
@@ -317,12 +322,25 @@ export class Specifying {
         if (error instanceof NewerSpecificationError) {
           throw new SpecifyRequestError('specification_newer', 409, NEWER);
         }
+        if (error instanceof DamagedLogError) {
+          throw new SpecifyRequestError('specify_refused', 409, error.message);
+        }
+        if (error instanceof OtherSpecificationError) {
+          throw new SpecifyRequestError('specification_of_another', 409, error.message);
+        }
         throw error;
       } finally {
         // Whatever was written, or half written: nobody is shown what was held before.
         deps.tracker.forget?.();
       }
       if (!result.written) throw new SpecifyRequestError('slice_not_found', 404);
+      // A specification from before notes said their slice stops being the one used with this
+      // write: the new one is beside it. Said in this answer, with where the earlier one is.
+      if (kept.state === 'kept' && kept.legacy === true) {
+        sayBeside(
+          `The specification this slice had was written before notes said which slice they were for. What was just kept is a new note beside it, holding all of it and this change; the earlier one is left as it is on ${kept.legacyOn ?? slice.key}, and is named on the slice\u2019s page.`,
+        );
+      }
       // What is answered is what the ticket now holds, read afresh; and it must be this act's.
       const after = await readSpecification(deps.tracker, slice.key);
       const now = specOf(after);
@@ -557,11 +575,23 @@ export class Specifying {
 
 const specOf = (kept: KeptSpecification): Specification | null => (kept.state === 'kept' ? kept.spec : null);
 
-function noticesOf(kept: KeptSpecification): string[] {
+function noticesOf(kept: KeptSpecification, sliceKey = ''): string[] {
   if (kept.state === 'unreadable') return [UNREADABLE];
   if (kept.state === 'newer') return [NEWER];
-  if (kept.state !== 'kept') return [];
-  return [...(kept.historyUnwritten ? [HISTORY_UNWRITTEN] : []), ...kept.problems];
+  if (kept.state === 'other') return [specificationOfAnother(sliceKey, kept.key)];
+  // A note under the marker that does not read as a specification, beside the slice's own or
+  // where it would be: named with its story, left as it is.
+  const unread = (kept.state === 'none' || kept.state === 'kept' ? (kept.damaged ?? []) : [])
+    .slice(0, 3)
+    .map(
+      (one) =>
+        `${one.on} holds a specification note that could not be read (it is damaged, or was written by a newer version). It is left as it is, and feeds nothing; this slice\u2019s specification is kept beside it.`,
+    );
+  // The same for the note that holds its decisions and sessions: named with its story, for as long as it is there.
+  if (kept.state === 'kept')
+    for (const one of (kept.logDamaged ?? []).slice(0, 2)) unread.push(damagedLog(one.on));
+  if (kept.state !== 'kept') return unread;
+  return [...unread, ...(kept.historyUnwritten ? [HISTORY_UNWRITTEN] : []), ...kept.problems];
 }
 
 /** A draft the page sent, provided it is for this slice. */

@@ -16,7 +16,7 @@ import {
   ProvedSchema,
   SystemProofSchema,
 } from './proof.js';
-import { LinkUrlSchema } from './slice.js';
+import { LinkUrlSchema, MAX_GROUPED_FROM } from './slice.js';
 import { StageSchema } from './stage.js';
 
 /**
@@ -232,6 +232,29 @@ export const ReleaseItemSchema = z.strictObject({
   /** Status against flag, when they disagree. */
   mismatch: z.string().max(300).nullable(),
   merged: MergeStateSchema,
+  /**
+   * Only for a slice the tracker shows from several stories: each of them, whether it carries
+   * the release, and whether it carries the dark label (null for a story that is not in the
+   * release: its labels were not read). The item is the slice, under the key it is shown under.
+   */
+  stories: z
+    .array(
+      z.strictObject({
+        key: z.string().min(1).max(100),
+        title: z.string().max(MAX_RELEASE_TITLE),
+        url: LinkUrlSchema.nullable(),
+        inRelease: z.boolean(),
+        dark: z.boolean().nullable(),
+        /**
+         * True for a story that carries the release and is no longer shown as part of the
+         * slice (out of scope, or in a status that is left out): the slice's notes say it is one
+         * of its stories, so it is counted here, with its slice, and nowhere else.
+         */
+        left: z.boolean().optional(),
+      }),
+    )
+    .max(MAX_GROUPED_FROM)
+    .optional(),
 });
 export type ReleaseItem = z.infer<typeof ReleaseItemSchema>;
 
@@ -276,11 +299,18 @@ export const ReleaseDecisionShownSchema = ReleaseDecisionSchema.extend({
 export type ReleaseDecisionShown = z.infer<typeof ReleaseDecisionShownSchema>;
 
 /** The decisions kept on one slice: the newest for each release, for the last few releases. */
-export const MAX_DECISIONS_KEPT = 5;
+export const MAX_DECISIONS_KEPT = 20;
+/**
+ * The most a note may hold and still be read. More than MAX_DECISIONS_KEPT only when they are
+ * all on the pack in hand, which are never let go; what one note has room for ends it sooner.
+ */
+export const MAX_DECISIONS_READ = 200;
 export const ReleaseDecisionsNoteSchema = z.strictObject({
   version: z.literal(1),
   sliceKey: z.string().min(1).max(100),
-  decisions: z.array(ReleaseDecisionSchema).max(MAX_DECISIONS_KEPT),
+  decisions: z.array(ReleaseDecisionSchema).max(MAX_DECISIONS_READ),
+  /** How many older decisions have been let go to stay within the note's bounds. Left out when none. */
+  dropped: z.number().int().min(1).max(1_000_000).optional(),
 });
 export type ReleaseDecisionsNote = z.infer<typeof ReleaseDecisionsNoteSchema>;
 
@@ -341,6 +371,15 @@ export const ReleasePackResponseSchema = z.object({
   canDecide: z.boolean(),
   whyNot: z.string().max(600).nullable(),
   notes: z.array(z.string().max(600)).max(40),
+  /**
+   * Tickets of the slice type carrying the release that a decision is not written on, each with
+   * why: no slice can be read for them, so there is no story to keep it on. Left out when none.
+   * A decision's `of` counts the slices it can be written on, which are all the others.
+   */
+  leftOut: z
+    .array(z.strictObject({ key: z.string().min(1).max(100), why: z.string().max(400) }))
+    .max(100)
+    .optional(),
 });
 export type ReleasePackResponse = z.infer<typeof ReleasePackResponseSchema>;
 
@@ -373,8 +412,8 @@ export const SliceProofResponseSchema = z.object({
   /** The runs reported, newest first, for their counts. */
   runs: z.array(EvidenceRunSchema).max(10),
   /**
-   * True where the tracker shows this slice from several stories: nothing can be recorded for
-   * such a slice in this deployment yet.
+   * True where the tracker shows this slice from several stories. What is recorded for it is
+   * kept on the story it is shown under.
    */
   grouped: z.boolean(),
   flag: SliceFlagSchema,

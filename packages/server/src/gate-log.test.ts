@@ -4,7 +4,7 @@ import { GateLogResponseSchema } from '@rangefinder-dev/core';
 import { MAX_NOTE_CHARS, PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
-import { GATE_LOG_MARKER, readGateLog, recordGate, recordReviewGate } from './gate-log.js';
+import { GATE_LOG_MARKER, readGateLog, recordGate, recordGateLine, recordReviewGate } from './gate-log.js';
 import { ReviewPageResponseSchema } from './reviews.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
@@ -355,4 +355,42 @@ test('a review in which only the rules ran says so in the log', async () => {
   const { post, log } = setup();
   await post('/api/reviews/insurer/claims-service/42/run', { model: false });
   expect((await log('CLAIM-1'))[0]?.what).toMatch(/\(rules only\)$/);
+});
+
+test('under a slow tracker the lines of one slice go one at a time; one whose wait runs out writes nothing, and says so truthfully', async () => {
+  const { deps, note } = setup();
+  const writer = deps.trackerWriter;
+  if (!writer) throw new Error('no writer');
+  const write = writer.upsertNote.bind(writer);
+  let writing = 0;
+  let most = 0;
+  writer.upsertNote = async (key, input) => {
+    writing += 1;
+    most = Math.max(most, writing);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    try {
+      return await write(key, input);
+    } finally {
+      writing -= 1;
+    }
+  };
+  const people = ['One', 'Two', 'Three'].map((name) => ({ ...ana, name }));
+  const outcomes = await Promise.all(
+    people.map((person) =>
+      recordGateLine(deps, 'CLAIM-2', `Act by ${person.name}`, person, { budgetMs: 100 }),
+    ),
+  );
+  expect(most).toBe(1);
+  expect(outcomes[0]).toEqual({ written: true });
+  expect(outcomes[1]).toEqual({ written: true });
+  expect(outcomes[2]).toEqual({
+    written: false,
+    why: 'earlier lines for this slice were still being written when the wait for its turn ran out. This line was not written.',
+  });
+  // And it stays so: nothing arrives later, and nothing that was written is written over.
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect((await note())?.split('\n').map((line) => line.replace(/^.*?: /, ''))).toEqual([
+    'Act by One',
+    'Act by Two',
+  ]);
 });

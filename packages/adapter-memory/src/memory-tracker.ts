@@ -7,11 +7,15 @@ import {
   type StageHistory,
 } from '@rangefinder-dev/core';
 import {
+  answerFor,
   type DefectList,
   type DefectQuery,
   MAX_NOTE_CHARS,
   MAX_NOTE_NAME_CHARS,
   NoteMarkerSchema,
+  type NoteStories,
+  type NotesApart,
+  notesApart,
   PortUnavailableError,
   type RankSource,
   releasedWindowDays,
@@ -24,7 +28,14 @@ import {
   type Tracker,
   type TrackerNote,
 } from '@rangefinder-dev/ports';
-import { type MemoryStore, shareStore } from './memory-store.js';
+import {
+  gatherMemoryNotes,
+  type MemoryNote,
+  type MemoryStore,
+  shareStore,
+  sliceOfStory,
+  storiesOf,
+} from './memory-store.js';
 import type { TrackerSeed } from './sample-data.js';
 
 /** The line `noteAttribution` writes, with the name it carries. */
@@ -84,7 +95,12 @@ export class InMemoryTracker implements Tracker {
 
   async getSlice(key: string): Promise<Slice | null> {
     this.#maybeFail();
-    return structuredClone(this.#seed.slices.find((s) => s.key === key) ?? null);
+    // Any story of a slice shown from several opens that slice, under the key it is shown under.
+    const lead = storiesOf(this.#seed, key)?.[0];
+    const found =
+      this.#seed.slices.find((s) => s.key === key) ?? this.#seed.slices.find((s) => s.key === lead);
+    if (!found) return null;
+    return structuredClone(found);
   }
 
   async getFeature(key: string): Promise<Feature | null> {
@@ -180,15 +196,59 @@ export class InMemoryTracker implements Tracker {
   async getNote(sliceKey: string, marker: string): Promise<TrackerNote | null> {
     const wanted = NoteMarkerSchema.parse(marker);
     this.#maybeFail();
-    if (!this.#seed.slices.some((slice) => slice.key === sliceKey)) return null;
-    // The writer keeps one note per marker and replaces it in place, so the first is the only one.
-    const note = this.#store.notes.find((n) => n.sliceKey === sliceKey && n.marker === wanted);
-    if (!note) return null;
-    const by = note.attribution.match(ATTRIBUTION)?.[1] ?? null;
-    return {
-      text: note.text.slice(0, MAX_NOTE_CHARS),
-      by: by !== null && by.length <= MAX_NOTE_NAME_CHARS ? by : null,
+    const stories = sliceOfStory(this.#seed, sliceKey);
+    if (!stories && !this.#seed.slices.some((slice) => slice.key === sliceKey)) return null;
+    // The writer keeps one note per marker on a ticket and replaces it in place, so the first is the only one.
+    const on = (key: string) => this.#store.notes.find((n) => n.sliceKey === key && n.marker === wanted);
+    const read = (note: MemoryNote): TrackerNote => {
+      const by = note.attribution.match(ATTRIBUTION)?.[1] ?? null;
+      return {
+        text: note.text.slice(0, MAX_NOTE_CHARS),
+        by: by !== null && by.length <= MAX_NOTE_NAME_CHARS ? by : null,
+      };
     };
+    if (!stories) {
+      const note = on(sliceKey);
+      return note ? read(note) : null;
+    }
+    // A slice shown from several stories: by the rules every tracker shares for which notes are its own.
+    const answer = answerFor(await gatherMemoryNotes(this.#store, stories), wanted);
+    if (!answer) return null;
+    // The order of writing stood for the time: it is no time to hand on.
+    return { text: answer.text, by: answer.by, stories: timeless(answer.stories) };
+  }
+
+  /** The slice each ticket is shown as: the one it is a story of, or itself. Every story here can hold a note. */
+  async slicesOf(tickets: ReadonlyArray<{ key: string; title: string }>): Promise<Array<string | null>> {
+    this.#maybeFail();
+    return tickets.map((ticket) => storiesOf(this.#seed, ticket.key)?.[0] ?? ticket.key);
+  }
+
+  async titlesOf(sliceKeys: readonly string[]): Promise<Array<string | null>> {
+    return sliceKeys.map((key) => sliceOfStory(this.#seed, key)?.title ?? null);
+  }
+
+  /** Whether any slice here is shown from several stories, and so keeps its notes by its title. */
+  get notesByTitle(): boolean {
+    return this.#seed.slices.some((slice) => (slice.grouped?.from.length ?? 0) > 1);
+  }
+
+  async notesApart(sliceKey: string): Promise<NotesApart | null> {
+    this.#maybeFail();
+    const stories = sliceOfStory(this.#seed, sliceKey);
+    if (!stories) return null;
+    const apart = notesApart(await gatherMemoryNotes(this.#store, stories));
+    // Another slice of the sample that is still known by a title notes here were made under.
+    const alive = [...new Set(apart.notCounted.flatMap((note) => (note.title === null ? [] : [note.title])))]
+      .map((title) => ({
+        title,
+        stories: this.#seed.slices
+          .filter((slice) => sliceOfStory(this.#seed, slice.key)?.title === title)
+          .map((slice) => slice.key)
+          .filter((key) => !apart.members.includes(key)),
+      }))
+      .filter((one) => one.stories.length > 0);
+    return { ...apart, alive };
   }
 
   /** Each marker's note as `getNote` gives it: there is no ticket to read, so nothing to read once. */
@@ -206,4 +266,14 @@ export class InMemoryTracker implements Tracker {
       throw new PortUnavailableError('tracker');
     }
   }
+}
+
+/** What a note says of where it was found, without the times: here they were only an order. */
+function timeless(stories: NoteStories | undefined): NoteStories | undefined {
+  if (!stories) return undefined;
+  const { at: _at, ...rest } = stories;
+  return {
+    ...rest,
+    ...(stories.others ? { others: stories.others.map((other) => ({ ...other, at: null })) } : {}),
+  };
 }

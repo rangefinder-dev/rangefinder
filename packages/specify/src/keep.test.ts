@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import {
   keepSpecification,
   NewerSpecificationError,
+  OtherSpecificationError,
   readSpecification,
   SPEC_LOG_MARKER,
   SPEC_MARKER,
@@ -343,7 +344,6 @@ describe('what is never accepted on reading', () => {
     for (const text of [
       'not json at all',
       '{"version":1}',
-      JSON.stringify({ ...machine, sliceKey: 'CLAIM-2' }),
       JSON.stringify({ ...machine, approvedBy: 'everyone' }),
       `${'['.repeat(20_000)}`,
       `readable only\n\n`,
@@ -353,6 +353,44 @@ describe('what is never accepted on reading', () => {
         state: 'unreadable',
       });
     }
+  });
+
+  it('a whole specification of another slice is said to be that, not unreadable, and is never written over', async () => {
+    const w = world();
+    const spec = await specFor(w.tracker, scope);
+    const machine = machineOf(spec);
+    const text = JSON.stringify({ ...machine, sliceKey: 'CLAIM-2' });
+    await w.writer.upsertNote('CLAIM-1', { marker: SPEC_MARKER, text, actor: ana });
+    const read = await readSpecification(w.tracker, 'CLAIM-1');
+    expect(read).toEqual({ state: 'other', key: 'CLAIM-2' });
+    const refused = await keepSpecification(w.writer, 'CLAIM-1', spec, read, ana).catch(
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(OtherSpecificationError);
+    expect((refused as Error).message).toMatch(/CLAIM-1 already holds a specification .* it names CLAIM-2/);
+    expect(w.text(SPEC_MARKER)).toBe(text);
+    // And when the caller did not read the ticket itself, it is looked at before anything is written.
+    await expect(
+      keepSpecification(w.writer, 'CLAIM-1', spec, null, ana, { tracker: w.tracker }),
+    ).rejects.toBeInstanceOf(OtherSpecificationError);
+    expect(w.text(SPEC_MARKER)).toBe(text);
+  });
+
+  it('a specification the tracker answers as a note of a slice of stories is the slice\u2019s whatever key it names: it keeps the key it was made under', async () => {
+    const w = world();
+    const spec = await specFor(w.tracker, scope);
+    await keepSpecification(w.writer, 'CLAIM-1', spec, { state: 'none' }, ana);
+    const asStories = {
+      getNote: async (_key: string, marker: string) => {
+        const note = await w.tracker.getNote('CLAIM-1', marker);
+        return note
+          ? { ...note, stories: { on: 'CLAIM-0', members: ['CLAIM-0', 'CLAIM-9'], also: [] } }
+          : null;
+      },
+    };
+    const read = await readSpecification(asStories, 'CLAIM-0');
+    expect(read.state).toBe('kept');
+    expect(read.state === 'kept' && read.spec.sliceKey).toBe('CLAIM-1');
   });
 
   it('a newer version under the marker is not read as this one, and is never written over', async () => {

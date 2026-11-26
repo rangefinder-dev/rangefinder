@@ -38,14 +38,14 @@ import {
   SpecifyGatherRequestSchema,
   SpecifyTryRequestSchema,
 } from '@rangefinder-dev/core';
-import { isPullNumber, isRepo, PortUnavailableError } from '@rangefinder-dev/ports';
+import { isPullNumber, isRepo, PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
 import { buildBoardColumns } from './board-views.js';
-import { readGateLog } from './gate-log.js';
+import { readGateLog, withGateNotices } from './gate-log.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
 import { DraftGate, draftPlan, readContextPack } from './plan-draft.js';
 import {
@@ -93,6 +93,7 @@ import {
 } from './settings.js';
 import { listSliceSummaries, listTeams } from './slices.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
+import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } from './story-notes.js';
 import { buildUpstream } from './upstream.js';
 
 /** The largest thing sent is a pasted plan; this leaves room for one and no more. */
@@ -142,6 +143,16 @@ type Env = {
   Bindings: { incoming?: { socket?: { remoteAddress?: string } } };
 };
 
+const NoteKeepSchema = z.strictObject({
+  kind: z.enum(['plan', 'specification']),
+  story: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9_]*-\d+$/)
+    .max(100),
+  id: z.string().min(1).max(100),
+});
+const NoteTakeUpSchema = z.strictObject({ title: z.string().min(1).max(300).nullable() });
+
 export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // What the app may not change is read from here, once: who people are, which modules are on,
   // whether this is a demo. Everything a request is answered with comes from `live`, per request.
@@ -181,6 +192,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // A move or a connection that was refused: a word and its fixed phrase. Never logged from
     // here: the body that was sent may hold a person's token.
     if (error instanceof MovesRequestError) return c.json(error.body, error.status);
+    // Something not written for a slice shown from several stories: a word and its fixed phrase.
+    if (error instanceof SliceStoriesRefusedError) {
+      return c.json<ErrorResponse>({ error: error.code, reason: error.reason }, 409);
+    }
     // The response says nothing about why; the log is where an operator finds out.
     logError(error);
     if (error instanceof PortUnavailableError) {
@@ -192,6 +207,16 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       return c.json<ErrorResponse>({ error: `${error.port}_unavailable` }, 502);
     }
     return c.json<ErrorResponse>({ error: 'internal' }, 500);
+  });
+
+  // A line of the gate log that could not be written is never silent: the act stands, the
+  // answer says so in a header the page reads, and it is logged here.
+  app.use('*', async (c, next) => {
+    const { notices } = await withGateNotices(() => next());
+    if (notices.length === 0) return;
+    const said = [...new Set(notices)].join(' ').slice(0, 1500);
+    c.res.headers.set('x-rangefinder-notice', encodeURIComponent(said));
+    logError(new Error(`gate log: ${said}`));
   });
 
   // The app loads nothing from anywhere but itself, and may not be framed.
@@ -300,16 +325,84 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (!slice) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
-    const [taskList, feature] = await Promise.all([
+    const [taskList, feature, notes] = await Promise.all([
       c.get('deps').tracker.listTasks(slice.key),
       slice.featureKey ? c.get('deps').tracker.getFeature(slice.featureKey) : null,
+      // Where notes are kept by a slice's title: what its page says of them. Nothing is asked
+      // of a tracker that does not keep them so.
+      storyNotes(c.get('deps'), slice),
     ]);
     return c.json<SliceDetailResponse>({
       slice,
       feature,
       tasks: taskList.tasks,
       problems: taskList.problems,
+      ...(slice.grouped || notes.lines.length > 0 ? { storyNotes: notes.lines } : {}),
+      ...(notes.choices.length > 0 && c.get('deps').trackerWriter !== null
+        ? { noteChoices: notes.choices }
+        : {}),
+      ...(notes.takeUp && c.get('deps').trackerWriter !== null ? { noteTakeUp: notes.takeUp } : {}),
+      ...(notes.shown ? { sliceShown: notes.shown } : {}),
     });
+  });
+
+  // A write from a slice's page carries what the page showed the slice to be. When its title or
+  // its stories are no longer so, nothing is written and the answer says what they are now.
+  app.use('/api/slices/:key/*', async (c, next) => {
+    const header = c.req.header(SHOWN_HEADER);
+    if (c.req.method === 'GET' || header === undefined) return next();
+    const held = await shownStillHolds(c.get('deps'), c.req.param('key'), header);
+    if (held.ok) return next();
+    return c.json(
+      {
+        error: 'grouping_changed',
+        reason:
+          'The stories of this slice, or its title, changed after this page was read: nothing was written. Read the page again and repeat what you did.',
+        ...(held.now ? { now: held.now } : {}),
+      },
+      409,
+    );
+  });
+
+  // A person says which story's plan, or specification, is the slice's: see ./story-notes.ts.
+  app.post('/api/slices/:key/notes/keep', async (c) => {
+    if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = NoteKeepSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    if (c.get('deps').trackerWriter === null) return c.json<ErrorResponse>({ error: 'writes_off' }, 409);
+    const done = await keepNoteFrom(
+      c.get('deps'),
+      c.req.param('key'),
+      request.data.kind,
+      request.data.story,
+      request.data.id,
+      c.get('user'),
+    );
+    return c.json(done);
+  });
+
+  // A person takes up every note made under one other title, after a title was edited: the same file.
+  app.post('/api/slices/:key/notes/take-up', async (c) => {
+    if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = NoteTakeUpSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    if (c.get('deps').trackerWriter === null) return c.json<ErrorResponse>({ error: 'writes_off' }, 409);
+    const done = await takeUpNotes(c.get('deps'), c.req.param('key'), request.data.title, c.get('user'));
+    // Some were copied and some could not be written: said as that, never as done.
+    if (done.failed > 0) {
+      return c.json(
+        {
+          error: 'taken_up_in_part',
+          reason: `${done.copied} of the notes were copied and ${done.failed} could not be written. Nothing was lost: take them up again to finish.`,
+        },
+        502,
+      );
+    }
+    return c.json(done);
   });
 
   app.get('/api/slices/:key/pull-requests', async (c) => {
@@ -492,7 +585,14 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const request = PlanSubmitSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<PlanPageResponse>(
-      await submitPlan(c.get('deps'), c.req.param('key'), request.data.text, c.get('user'), page(c)),
+      await submitPlan(
+        c.get('deps'),
+        c.req.param('key'),
+        request.data.text,
+        c.get('user'),
+        page(c),
+        request.data.shown,
+      ),
     );
   });
 
@@ -502,7 +602,14 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const request = PlanApproveSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<PlanPageResponse>(
-      await approveStoredPlan(c.get('deps'), c.req.param('key'), request.data.hash, c.get('user'), page(c)),
+      await approveStoredPlan(
+        c.get('deps'),
+        c.req.param('key'),
+        request.data.hash,
+        c.get('user'),
+        page(c),
+        request.data.story,
+      ),
     );
   });
 

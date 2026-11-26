@@ -11,6 +11,7 @@ import { Link, useParams } from 'react-router';
 import { ApiError } from './api';
 import { Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
+import { Notices } from './Notices';
 import { ReleaseList } from './ReleaseMarks';
 import { explainRelease, releaseApi } from './release-api';
 import { DarkMark } from './SliceProof';
@@ -35,6 +36,27 @@ function Item({ item }: { item: ReleaseItem }) {
       </span>
       {/* The reason says where it stands, and for anything not merged or not known, that too. */}
       <p className="release-item-reason">{item.reason}</p>
+      {/* A slice the tracker holds as several stories: one ticket here, and each story said. */}
+      {item.stories && (
+        <>
+          <p className="release-item-reason">
+            Shown as one slice from {plural(item.stories.length, 'story', 'stories')}. In the tracker they are
+            separate stories:
+          </p>
+          <ul className="release-item-stories" aria-label={`The stories of ${item.key}`}>
+            {item.stories.map((story) => (
+              <li key={story.key}>
+                <span className="key">{story.key}</span> {story.title}:{' '}
+                {story.inRelease ? 'in this release' : 'not in this release'}
+                {story.dark === true ? ', carries the dark label' : ''}
+                {story.left === true
+                  ? '; no longer shown as part of this slice, and counted here with it'
+                  : ''}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {item.darkTasks.length > 0 && (
         <p className="release-item-reason">Dark tasks in this release: {item.darkTasks.join(', ')}.</p>
       )}
@@ -224,6 +246,8 @@ function Decision({
   return (
     <section className="release-decision">
       <h2>Decision</h2>
+      {/* An act that was recorded while its line in a gate log could not be written. */}
+      <Notices />
       {decisions.length === 0 ? (
         <p>No decision is recorded for this release.</p>
       ) : (
@@ -254,6 +278,20 @@ function Decision({
               made on an older pack.
             </p>
           )}
+        </>
+      )}
+      {pack.leftOut && pack.leftOut.length > 0 && (
+        <>
+          <p className="notice notice-warning">
+            A decision is written on every slice of the release that can hold one. It is not written on:
+          </p>
+          <ul className="plain-list" aria-label="Not written on">
+            {pack.leftOut.map((one) => (
+              <li key={one.key}>
+                <span className="key">{one.key}</span>: {one.why}
+              </li>
+            ))}
+          </ul>
         </>
       )}
       {pack.canDecide ? (

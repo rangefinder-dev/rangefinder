@@ -192,6 +192,56 @@ describe('the release page', () => {
     expect(screen.getByText(/neither a slice, a task nor a defect/)).toBeVisible();
   });
 
+  it('a slice shown from several stories is one ticket, with each of its stories and what it is to the release', async () => {
+    const grouped: ReleasePackResponse = {
+      ...pack,
+      items: [
+        {
+          ...item,
+          key: 'CLAIM-30',
+          title: 'See a claim change status',
+          group: 'attention',
+          reason:
+            'Not dark, and not proved in production. Of its 3 stories, CLAIM-30 and CLAIM-31 carry this release; CLAIM-32 does not.',
+          stories: [
+            {
+              key: 'CLAIM-30',
+              title: '[iOS] See a claim <b>change</b>',
+              url: null,
+              inRelease: true,
+              dark: false,
+            },
+            { key: 'CLAIM-31', title: '[And] See a claim change', url: null, inRelease: true, dark: true },
+            { key: 'CLAIM-32', title: '[Web] See a claim change', url: null, inRelease: false, dark: null },
+            {
+              key: 'CLAIM-29',
+              title: '[TV] See a claim change',
+              url: null,
+              inRelease: true,
+              dark: false,
+              left: true,
+            },
+          ],
+        },
+      ],
+    };
+    answering(() => jsonResponse(200, grouped));
+    show();
+    const attention = await screen.findByRole('region', { name: 'Needs attention (1)' });
+    expect(within(attention).getAllByRole('link', { name: 'CLAIM-30' })).toHaveLength(1);
+    const stories = within(attention).getByRole('list', { name: 'The stories of CLAIM-30' });
+    const lines = within(stories)
+      .getAllByRole('listitem')
+      .map((line) => line.textContent);
+    expect(lines).toEqual([
+      'CLAIM-30 [iOS] See a claim <b>change</b>: in this release',
+      'CLAIM-31 [And] See a claim change: in this release, carries the dark label',
+      'CLAIM-32 [Web] See a claim change: not in this release',
+      'CLAIM-29 [TV] See a claim change: in this release; no longer shown as part of this slice, and counted here with it',
+    ]);
+    expect(within(attention).getByText(/Shown as one slice from 4 stories/)).toBeVisible();
+  });
+
   it('shows each document as text, to copy or to download', async () => {
     const user = userEvent.setup();
     const copied: string[] = [];
@@ -343,6 +393,52 @@ describe('the release page', () => {
     expect(screen.getByText(/No decision covers the release as it is now/)).toBeVisible();
     expect(screen.getByText(/Only a release owner records the decision/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Record my decision' })).toBeNull();
+  });
+
+  it('shows the notice an answer carries when a gate-log line could not be written', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) === '/api/releases') return jsonResponse(200, versions);
+      if (init?.method !== 'POST') return jsonResponse(200, pack);
+      return new Response(JSON.stringify(pack), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'x-rangefinder-notice': encodeURIComponent(
+            'Recorded; its gate-log line could not be written: the tracker took too long.',
+          ),
+        },
+      });
+    });
+    show();
+    await user.click(await screen.findByRole('radio', { name: 'Release' }));
+    await user.type(screen.getByLabelText('Your reason'), 'Go.');
+    await user.click(screen.getByRole('button', { name: 'Record my decision' }));
+    expect(
+      await screen.findByText('Recorded; its gate-log line could not be written: the tracker took too long.'),
+    ).toBeVisible();
+  });
+
+  it('says which tickets a decision is not written on, and why, beside the decision', async () => {
+    answering(() =>
+      jsonResponse(200, {
+        ...pack,
+        leftOut: [{ key: 'CLAIM-40', why: 'It is not among the stories that are read.' }],
+      }),
+    );
+    show();
+    const left = await screen.findByRole('list', { name: 'Not written on' });
+    expect(
+      within(left)
+        .getAllByRole('listitem')
+        .map((line) => line.textContent),
+    ).toEqual(['CLAIM-40: It is not among the stories that are read.']);
+    expect(
+      screen.getByText(
+        /A decision is written on every slice of the release that can hold one\. It is not written on:/,
+      ),
+    ).toBeVisible();
   });
 
   it('when the pack changed under the person, the refusal says to read it again', async () => {

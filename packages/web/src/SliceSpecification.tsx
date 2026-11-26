@@ -20,6 +20,7 @@ import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { errorMessage, Loading, useLoad } from './load';
 import { useModules } from './modules';
+import { heedNotice, shownHeaders } from './slice-shown';
 
 /*
  * A slice's specification: what it must do as examples someone could run, what it will not do,
@@ -51,13 +52,14 @@ async function request<T>(path: string, schema: Parser<T>, body?: unknown): Prom
     response = await fetch(path, {
       headers: {
         accept: 'application/json',
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(body === undefined ? {} : { 'content-type': 'application/json', ...shownHeaders(path) }),
       },
       ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
     });
   } catch {
     throw new ApiError(0, 'network');
   }
+  heedNotice(response);
   const answer: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
     const { error, reason } = (answer ?? {}) as { error?: unknown; reason?: unknown };
@@ -77,6 +79,11 @@ const CHANGED = 'The specification has changed since you opened it. Read it agai
 function explain(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Something went wrong';
   if (error.code === 'specification_changed') return CHANGED;
+  if (error.code === 'grouping_changed') {
+    return error instanceof SpecifyError && error.reason
+      ? error.reason
+      : 'The stories of this slice changed after this page was read. Nothing was written: read the page again.';
+  }
   if (error.code === 'writes_off') return 'Writing to the tracker is switched off for this deployment.';
   if (error.code === 'bad_request') {
     return 'That could not be taken as written: each part is one line of plain text, of at most 600 characters.';

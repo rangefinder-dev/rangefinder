@@ -1,15 +1,18 @@
 import type { Blocker, SliceDetailResponse } from '@rangefinder-dev/core/model';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from './api';
+import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
+import { Notices } from './Notices';
 import { SliceGateLog } from './SliceGateLog';
 import { SliceIntent } from './SliceIntent';
 import { SlicePlan } from './SlicePlan';
 import { SliceProof } from './SliceProof';
 import { SlicePullRequests } from './SlicePullRequests';
 import { SliceSpecification } from './SliceSpecification';
+import { forgetNotices, heedNotice, setSliceShown, shownHeaders } from './slice-shown';
 import { TrackerLink } from './TrackerLink';
 
 /**
@@ -61,7 +64,125 @@ function GroupedFrom({ from, tasks }: { from: string[]; tasks: SliceDetailRespon
   );
 }
 
-function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
+/**
+ * Where more than one of the slice's stories holds a plan or a specification, or one holds one
+ * that was not made for this slice: a person says which story's is the slice's. Nothing is sent
+ * until a button is pressed; what the server answers, it says in its own words.
+ */
+function NoteChoices({
+  sliceKey,
+  choices,
+  takeUp,
+  onChosen,
+}: {
+  sliceKey: string;
+  choices: NonNullable<SliceDetailResponse['noteChoices']>;
+  /** Every note made under one other title, to take up in one act: after a title was edited. */
+  takeUp: SliceDetailResponse['noteTakeUp'];
+  onChosen: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const send = async (action: 'keep' | 'take-up', body: unknown) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const path = `/api/slices/${encodeURIComponent(sliceKey)}/notes/${action}`;
+      const response = await fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json', ...shownHeaders(path) },
+        body: JSON.stringify(body),
+      });
+      heedNotice(response);
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { reason?: unknown } | null;
+        setError(
+          typeof body?.reason === 'string'
+            ? body.reason.slice(0, 1200)
+            : 'That could not be done just now. Nothing was changed.',
+        );
+        return;
+      }
+      forgetAfterWrite();
+      onChosen();
+    } catch {
+      setError('The server could not be reached. Nothing was changed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="notice">
+      {takeUp && !confirming && (
+        <p>
+          <button type="button" disabled={busy} onClick={() => setConfirming(true)}>
+            {takeUp.label}
+          </button>
+        </p>
+      )}
+      {/* Nothing is sent until the person has seen what would be copied, and that it is a copy. */}
+      {takeUp && confirming && (
+        <>
+          <p>{takeUp.says}</p>
+          <ul className="plain-list" aria-label="What would be copied">
+            {takeUp.items.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+          <p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void send('take-up', { title: takeUp.title })}
+            >
+              Yes, copy them for this slice
+            </button>{' '}
+            <button type="button" disabled={busy} onClick={() => setConfirming(false)}>
+              Not now
+            </button>
+          </p>
+        </>
+      )}
+      {choices.length > 0 && (
+        <>
+          <p>
+            Choosing makes that note the one used, still by whoever made it. One made under another title, or
+            before stories were shown as one slice, is copied for this slice and stays where it is.
+          </p>
+          <p>
+            {choices.map((choice) => (
+              <button
+                type="button"
+                key={`${choice.kind} ${choice.story} ${choice.id}`}
+                disabled={busy}
+                onClick={() => void send('keep', { kind: choice.kind, story: choice.story, id: choice.id })}
+              >
+                {choice.label}
+              </button>
+            ))}
+          </p>
+        </>
+      )}
+      {error !== null && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function SliceDetail({
+  slice,
+  feature,
+  tasks,
+  problems,
+  storyNotes,
+  noteChoices,
+  noteTakeUp,
+  sliceShown,
+  onChosen,
+}: SliceDetailResponse & { onChosen: () => void }) {
+  // What this page showed the slice to be: every write from it says so (see ./slice-shown).
+  setSliceShown(slice.key, sliceShown);
   /** How many times something has been recorded for the slice from this page: the gate log reads again. */
   const [recorded, setRecorded] = useState(0);
   const noteRecorded = useCallback(() => setRecorded((count) => count + 1), []);
@@ -80,6 +201,20 @@ function SliceDetail({ slice, feature, tasks, problems }: SliceDetailResponse) {
         </span>
       </h1>
       {slice.grouped && <GroupedFrom from={slice.grouped.from} tasks={tasks} />}
+      {/* Where its notes are kept, when they are not all on the story it is shown under. */}
+      {(storyNotes ?? []).map((line) => (
+        <p className="notice" key={line}>
+          {line}
+        </p>
+      ))}
+      {((noteChoices && noteChoices.length > 0) || noteTakeUp) && (
+        <NoteChoices
+          sliceKey={slice.key}
+          choices={noteChoices ?? []}
+          takeUp={noteTakeUp}
+          onChosen={onChosen}
+        />
+      )}
 
       <dl className="facts">
         <div>
@@ -223,7 +358,11 @@ export function SlicePage() {
   const { key = '' } = useParams();
   const load = useCallback(() => api.getSlice(key), [key]);
   const { state, retry } = useLoad(load);
+  const [version, setVersion] = useState(0);
   usePageTitle(state.status === 'loaded' ? `${state.data.slice.title} (${key})` : `Slice ${key}`);
+  // Notices are of acts made on this slice's page: they go when the page is left or shows another slice.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the key is what the notices belong to
+  useEffect(() => forgetNotices, [key]);
 
   return (
     <section>
@@ -243,7 +382,19 @@ export function SlicePage() {
         ) : (
           <LoadError error={state.error} onRetry={retry} />
         ))}
-      {state.status === 'loaded' && <SliceDetail {...state.data} />}
+      {/* An act that was recorded while its line in the gate log could not be written: kept while the page reads again. */}
+      <Notices />
+      {/* After a choice every section reads again: the page is made anew from what the tracker now holds. */}
+      {state.status === 'loaded' && (
+        <SliceDetail
+          key={version}
+          {...state.data}
+          onChosen={() => {
+            setVersion((now) => now + 1);
+            retry();
+          }}
+        />
+      )}
     </section>
   );
 }

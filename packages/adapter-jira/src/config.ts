@@ -204,6 +204,12 @@ const PlatformStoriesSchema = z
       .refine((platforms) => Object.keys(platforms).length >= 1 && Object.keys(platforms).length <= 10, {
         message: 'must name 1 to 10 platforms',
       }),
+    /**
+     * A title used again for new work puts the new stories with the old ones: nothing can tell
+     * them apart but time. When a story's notes for the slice are older than the creation of the
+     * slice's newest story by more than this many days, the slice's page says so. It only says.
+     */
+    reusedTitleDays: z.number().int().min(1).max(3650).default(60),
   })
   .superRefine((setting, ctx) => {
     // A prefix under two platforms would make a story's platform an accident of the order they are read in.
@@ -373,16 +379,6 @@ export const JiraTrackerConfigSchema = z
           });
         }
       }
-    }
-    // A note, an approved plan and its sub-tasks are kept on the story a slice is shown under. For
-    // stories shown as one slice that story can change, and the writer does not know the group.
-    if (config.platformStories && config.writes.enabled) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['platformStories'],
-        message:
-          'cannot be used together with tracker.writes.enabled: slices shown from several stories are read-only for now, because the story a slice is kept on can change and its sub-tasks would be created twice. Set tracker.writes.enabled to false, or remove tracker.platformStories',
-      });
     }
   });
 export type JiraTrackerConfig = z.infer<typeof JiraTrackerConfigSchema>;

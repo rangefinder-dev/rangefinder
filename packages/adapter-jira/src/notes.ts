@@ -1,8 +1,12 @@
 import {
+  type FoundNote,
   MAX_NOTE_CHARS,
   MAX_NOTE_NAME_CHARS,
+  NoteMarkerSchema,
   PortUnavailableError,
+  parseStoriesLine,
   plainText,
+  type StoriesLine,
   type TrackerNote,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
@@ -39,6 +43,9 @@ const CommentPageSchema = z.object({
         id: z.string().regex(COMMENT_ID),
         body: z.unknown(),
         author: z.object({ accountId: z.string().optional() }).optional(),
+        // When it was last written, as Jira says it. Only ever compared, between our own notes.
+        updated: z.unknown().optional(),
+        created: z.unknown().optional(),
       }),
     )
     .max(MAX_PAGE),
@@ -53,6 +60,20 @@ export interface OwnNote {
   id: string;
   /** The comment's body as Jira holds it. */
   body: unknown;
+  /**
+   * When Jira says the comment was last written, in milliseconds, and 0 when it does not say or
+   * what it says is no time: a note with no time is taken for the oldest.
+   */
+  at: number;
+}
+
+/** A comment's time of last writing: when it was updated, failing that when it was made. */
+function writtenAt(comment: { updated?: unknown; created?: unknown }): number {
+  for (const said of [comment.updated, comment.created]) {
+    const at = typeof said === 'string' ? Date.parse(said) : typeof said === 'number' ? said : Number.NaN;
+    if (Number.isFinite(at) && at > 0) return at;
+  }
+  return 0;
 }
 
 /**
@@ -79,8 +100,9 @@ export async function findOwnNote(
       // Other people's comments are untrusted: a strange one is simply not ours, and theirs is never read further.
       // Both conditions, always: the marker alone is text anybody can type, and their comment is not our note.
       if (comment.author?.accountId !== account) continue;
-      if (adfToText(comment.body).split('\n').at(-1) === wanted)
-        return { id: comment.id, body: comment.body };
+      const lines = adfToText(comment.body).split('\n');
+      if (lines.at(-1) === wanted && !ofASliceByTitle(lines, issueKey))
+        return { id: comment.id, body: comment.body, at: writtenAt(comment) };
     }
     startAt += result.comments.length;
     if (result.comments.length === 0 || (result.total !== undefined && startAt >= result.total)) return null;
@@ -90,6 +112,18 @@ export async function findOwnNote(
     'tracker',
     new Error('the Jira issue has more comments than can be looked through'),
   );
+}
+
+/**
+ * Whether a note says it was written for a slice known by its title: one made while stories
+ * were shown as one slice (`tracker.platformStories`), for a slice of a platform's stories. With
+ * that setting off such a note is not the ticket's own: it is neither read nor written over, so
+ * that switching the setting off and on again destroys nothing. A note that names the ticket
+ * itself (`=KEY`), or says nothing, is the ticket's, as it always was.
+ */
+function ofASliceByTitle(lines: readonly string[], issueKey: string): boolean {
+  const recorded = parseStoriesLine(lines.at(-3) ?? '') ?? parseStoriesLine(lines.at(-2) ?? '');
+  return recorded !== null && recorded.title !== `=${issueKey}`;
 }
 
 /**
@@ -114,9 +148,10 @@ export async function findOwnNotes(
     for (const comment of result.comments) {
       // The same two conditions as for one note, always both: our account, and the marker line last.
       if (comment.author?.accountId !== account) continue;
-      const marker = wanted.get(adfToText(comment.body).split('\n').at(-1) ?? '');
-      if (marker !== undefined && !found.has(marker))
-        found.set(marker, { id: comment.id, body: comment.body });
+      const lines = adfToText(comment.body).split('\n');
+      const marker = wanted.get(lines.at(-1) ?? '');
+      if (marker !== undefined && !found.has(marker) && !ofASliceByTitle(lines, issueKey))
+        found.set(marker, { id: comment.id, body: comment.body, at: writtenAt(comment) });
     }
     if (found.size === wanted.size) return found;
     startAt += result.comments.length;
@@ -137,20 +172,86 @@ export async function findOwnNotes(
  * tidied as the writer tidies, and cut to the length a note may have.
  */
 export function readNote(body: unknown, marker: string): TrackerNote {
+  const { text, by } = readNoteParts(body, marker);
+  return { text, by };
+}
+
+/**
+ * As `readNote`, with what the note says of its slice's stories: the line the writer adds above
+ * the line saying who the note was for, where stories are shown as one slice. That line is taken
+ * off the words like the others, and is null for a note that has none.
+ */
+export function readNoteParts(
+  body: unknown,
+  marker: string,
+): { text: string; by: string | null; recorded: StoriesLine | null } {
   const lines = adfToExactText(body).split('\n');
   // Blank lines under the marker (an edit by hand leaves them) are not part of anything.
   while (lines.length > 0 && (lines.at(-1) ?? '').trim() === '') lines.pop();
   if ((lines.at(-1) ?? '').trimEnd() === noteMarkerLine(marker)) lines.pop();
 
   let by: string | null = null;
+  let added = false;
   const name = (lines.at(-1) ?? '').match(ATTRIBUTION)?.[1];
   if (name !== undefined) {
     lines.pop();
+    added = true;
     // A name longer than the writer ever writes is someone's edit, and is not passed on as a name.
     if (name.length <= MAX_NOTE_NAME_CHARS) by = name;
-    if (lines.at(-1) === '') lines.pop();
   }
-  return { text: cut(plainText(lines.join('\n')), MAX_NOTE_CHARS), by };
+  const recorded = parseStoriesLine(lines.at(-1) ?? '');
+  if (recorded !== null) {
+    lines.pop();
+    added = true;
+  }
+  if (added && lines.at(-1) === '') lines.pop();
+  return { text: cut(plainText(lines.join('\n')), MAX_NOTE_CHARS), by, recorded };
+}
+
+/** The last line of one of our notes, and the marker it carries. */
+const MARKER_LINE = /^rangefinder:(.+)$/;
+
+/**
+ * Every note of our own on one issue, whatever its marker and oldest first: each comment written
+ * by `account` whose last line is a marker's line. A story may hold several of one kind, each
+ * made for a slice of another title; which is which is for the caller, by the line each carries.
+ * One pass over the issue's comments, to the end. 'gone' when the issue is not there.
+ */
+export async function ownNotesOn(
+  get: (path: string) => Promise<unknown>,
+  issueKey: string,
+  account: string,
+): Promise<FoundNote[] | 'gone'> {
+  const found: FoundNote[] = [];
+  const comments = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`;
+  let startAt = 0;
+  for (let page = 0; page < MAX_COMMENT_PAGES; page += 1) {
+    const body = await get(`${comments}?startAt=${startAt}&maxResults=${COMMENT_PAGE_SIZE}&orderBy=created`);
+    if (body === null) return 'gone';
+    const result = parseAnswer(CommentPageSchema, body);
+    for (const comment of result.comments) {
+      // The same two conditions as for one note, always both: our account, and a marker line last.
+      if (comment.author?.accountId !== account) continue;
+      const said = (adfToText(comment.body).split('\n').at(-1) ?? '').match(MARKER_LINE)?.[1];
+      const marker = said === undefined ? undefined : NoteMarkerSchema.safeParse(said).data;
+      if (marker === undefined) continue;
+      found.push({
+        on: issueKey,
+        marker,
+        id: comment.id,
+        ...readNoteParts(comment.body, marker),
+        at: writtenAt(comment),
+      });
+    }
+    startAt += result.comments.length;
+    if (result.comments.length === 0 || (result.total !== undefined && startAt >= result.total)) {
+      return found;
+    }
+  }
+  throw new PortUnavailableError(
+    'tracker',
+    new Error('the Jira issue has more comments than can be looked through'),
+  );
 }
 
 /** Cut between characters, so the end is never half of a pair. */

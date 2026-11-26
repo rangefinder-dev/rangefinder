@@ -9,6 +9,7 @@ import {
   FUTURE_SKEW_MS,
   flagState,
   isLinkUrl,
+  matchExampleTag,
   type ProofState,
   RELEASE_GROUP_WORDS,
   RELEASE_GROUPS,
@@ -17,8 +18,14 @@ import {
   type SliceProofResponse,
   shortHash,
   type User,
+  unknownExampleTags,
 } from '@rangefinder-dev/core';
-import { NOTE_UNREADABLE, NoteNotKeptError, NoteUnreadableError } from '@rangefinder-dev/ports';
+import {
+  NOTE_UNREADABLE,
+  NoteNotKeptError,
+  NoteUnreadableError,
+  SliceStoriesRefusedError,
+} from '@rangefinder-dev/ports';
 import {
   addEvidence,
   EvidenceNoteFullError,
@@ -32,11 +39,13 @@ import {
 } from '@rangefinder-dev/release';
 import {
   buildReleasePack,
+  gateNotice,
   listReleaseVersions,
   ReleaseRequestError,
   readSliceProof,
-  recordGate,
+  recordGateLine,
 } from '@rangefinder-dev/server';
+import { SPEC_MARKER } from '@rangefinder-dev/specify';
 import { outDirRefusal, settled, writeFresh } from './audit-command.js';
 import { AUTOMATION, InputError, type Lines } from './plan-commands.js';
 
@@ -239,6 +248,8 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
   if (!slice) throw new InputError(`Slice ${brief(options.slice, 60)} was not found.`);
   // What runs have shown before, in every environment: it says whether a test has kept up with its example's wording.
   const before = await readEvidence(deps.tracker, slice.key, settings.environments, now);
+  // For a slice shown from stories: whether it held any note of its own before this run.
+  const apartBefore = slice.grouped ? ((await deps.tracker.notesApart?.(slice.key)) ?? null) : null;
   const read = evidenceFromRun(
     slice,
     cases,
@@ -273,15 +284,26 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
     }
     if (error instanceof EvidenceNoteFullError || error instanceof NoteNotKeptError)
       throw new InputError(error.message);
+    // For a slice shown from several stories: its stories could not be read, or are not what
+    // they were. Nothing was written, and the fixed phrase says so.
+    if (error instanceof SliceStoriesRefusedError) throw new InputError(error.reason);
     if (error instanceof EvidenceFullError) throw new InputError(`${error.message}.`);
     throw error;
   }
   if (!kept) throw new InputError(`Slice ${brief(options.slice, 60)} could not be written to.`);
 
   const flagWords = options.flag === 'n/a' ? 'with no flag state (n/a)' : `with the flag ${options.flag}`;
-  const out = [
+  const stories = slice.grouped && slice.grouped.from.length > 1 ? slice.grouped.from : [];
+  const out: string[] = [];
+  // The key given was a story of the slice, not the key it is shown under: say where this went.
+  if (stories.length > 0 && options.slice.trim().toUpperCase() !== slice.key.toUpperCase()) {
+    out.push(
+      `${brief(options.slice.trim().toUpperCase(), 60)} is one of the stories of a slice shown from ${stories.length} stories (${stories.slice(0, 12).join(', ')}${stories.length > 12 ? ', ...' : ''}). The evidence is recorded for that slice, ${slice.key}.`,
+    );
+  }
+  out.push(
     `${slice.key}: evidence recorded for ${options.environment}, ${flagWords}, from ${count(files.length, 'file')} (${count(cases.length, 'test')}).`,
-  ];
+  );
   const width = Math.max(0, ...slice.examples.map((example) => example.id.length));
   const err: string[] = [];
   for (const example of slice.examples) {
@@ -322,6 +344,39 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
       `Warning: a test names an example the slice does not have: ${read.run.unknown.join(', ')}. Nothing was recorded for it.`,
     );
   }
+  err.push(...storyTagWarnings(slice, stories, cases));
+  // Ids that evidence was recorded for before and that the slice no longer has: its examples
+  // were named after another key then. Said plainly, never left as "names no example".
+  const shown = new Set(slice.examples.map((example) => example.id));
+  const gone = [...new Set((before.evidence?.entries ?? []).map((entry) => entry.exampleId))].filter(
+    (id) => !shown.has(id),
+  );
+  if (gone.length > 0) {
+    err.push(
+      `Warning: evidence recorded before names ${gone.slice(0, 5).join(', ')}${gone.length > 5 ? ' and others' : ''}, which this slice\u2019s examples no longer include: they are now ${
+        slice.examples.length > 0
+          ? slice.examples
+              .slice(0, 5)
+              .map((example) => example.id)
+              .join(', ')
+          : 'none'
+      }. That evidence is kept and proves none of them. Tests still tagged with the old ids record nothing: tag them with the ids above.`,
+    );
+  }
+  if (
+    apartBefore !== null &&
+    apartBefore.followed === 0 &&
+    (apartBefore.counted === 0 || apartBefore.members.length === 1)
+  ) {
+    err.push(
+      'Note: before this run nothing on this slice\u2019s stories named any other story. If it was shown under another story before, earlier records, evidence among them, may be on a story that is no longer in view.',
+    );
+  }
+  if (stories.length > 0 && (await deps.tracker.getNote(slice.key, SPEC_MARKER)) === null) {
+    err.push(
+      `Note: this slice is shown from several stories and has no specification, so the ids of its examples follow ${slice.key}, the story it is shown under: they will change if another story comes to lead it. Starting a specification fixes them.`,
+    );
+  }
   if (slice.examples.length === 0)
     err.push('Warning: the slice has no acceptance examples, so no test can prove one.');
   const tally = (result: string) => read.entries.filter((entry) => entry.result === result).length;
@@ -330,13 +385,67 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
     tally('failed') > 0 ? `${tally('failed')} failed` : null,
     tally('not-run') > 0 ? `${tally('not-run')} not run` : null,
   ].filter((part): part is string => part !== null);
-  await recordGate(
+  const logged = await recordGateLine(
     deps,
     slice.key,
     `Evidence from a run in ${options.environment}${options.flag === 'n/a' ? '' : ` with the flag ${options.flag}`}${commit ? `, commit ${commit.slice(0, 7)}` : ''}: ${parts.join(', ')}`,
     AUTOMATION,
   );
+  // A line that could not be written is said: the evidence above is recorded all the same.
+  if (!logged.written && logged.why !== null) err.push(`Warning: ${gateNotice(logged.why)}`);
   return { out, err };
+}
+
+/** The most tags naming a story that one report warns of. */
+const MAX_STORY_TAGS = 20;
+
+/**
+ * For a slice shown from several stories: the tags in the run that are shaped like an example of
+ * one of its OTHER stories. An example's id is named after one key only (the key the slice was
+ * shown under when its examples were given their ids), and a test proves an example only by that
+ * id. A tag with another story's key proves nothing, and is said. An id to use is named only
+ * when the tag carries the hash of an example's wording, which says which example it meant;
+ * never by the number in the tag, since E1 under one key need not be E1 under another. Without
+ * that the slice's examples are listed with their words, for a person to choose.
+ */
+function storyTagWarnings(
+  slice: { key: string; examples: ReadonlyArray<{ id: string; hash: string; then: string }> },
+  stories: readonly string[],
+  cases: readonly JUnitCase[],
+): string[] {
+  if (stories.length === 0) return [];
+  const ids = slice.examples.map((example) => example.id);
+  // What the ids are named after: the part before the last hyphen of the first, or the slice's key.
+  const namedAfter = ids[0]?.replace(/-[^-]*$/, '') || slice.key;
+  /** Each tag found, with the hash it carries wherever it carries one. */
+  const found = new Map<string, { story: string; hash: string | null }>();
+  for (const story of stories) {
+    if (story.toUpperCase() === namedAfter.toUpperCase() || story.toUpperCase() === slice.key.toUpperCase())
+      continue;
+    for (const one of cases) {
+      const text = `${one.suite} ${one.name}`;
+      for (const tag of unknownExampleTags(text, story, ids)) {
+        const hash = matchExampleTag(text, tag)?.hash ?? null;
+        const held = found.get(tag);
+        if (held) held.hash ??= hash;
+        else if (found.size < MAX_STORY_TAGS) found.set(tag, { story: story.toUpperCase(), hash });
+      }
+    }
+  }
+  const listed =
+    slice.examples.length > 0
+      ? slice.examples
+          .slice(0, 20)
+          .map((example) => `${example.id} (${brief(example.then, 80)})`)
+          .join('; ')
+      : 'none';
+  return [...found].map(([tag, { story, hash }]) => {
+    const meant = hash === null ? undefined : slice.examples.find((example) => example.hash.startsWith(hash));
+    const use = meant
+      ? `Its tag carries the hash of the wording of ${meant.id}: the id to use is ${meant.id}.`
+      : `Which example it meant is not guessed from its number. The slice\u2019s examples are: ${listed}.`;
+    return `Warning: a test names ${brief(tag, 100)}. ${story} is one of the stories of this slice, not the slice: its examples are named after ${namedAfter}. Nothing was recorded for that tag. ${use}`;
+  });
 }
 
 const refusal = (error: unknown, what: string): never => {

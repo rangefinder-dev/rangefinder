@@ -8,6 +8,8 @@ export * from './flags.js';
 export * from './identity.js';
 export * from './notifier.js';
 export * from './releases.js';
+export * from './slice-notes.js';
+export * from './slice-stories.js';
 export * from './source-control.js';
 export * from './structured-note.js';
 export * from './tracker.js';

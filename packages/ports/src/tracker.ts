@@ -8,6 +8,7 @@ import type {
   TrackerProblem,
 } from '@rangefinder-dev/core';
 import { z } from 'zod';
+import type { NotesApart } from './slice-notes.js';
 import { MAX_NOTE_CHARS } from './tracker-writer.js';
 
 export interface SliceQuery {
@@ -134,6 +135,48 @@ export const TrackerNoteSchema = z.strictObject({
   text: z.string().max(MAX_NOTE_CHARS),
   /** The name the note says it was recorded on behalf of, or null when it does not say. */
   by: z.string().min(1).max(MAX_NOTE_NAME_CHARS).nullable(),
+  /**
+   * Only for a slice the tracker shows from several stories: which of them the note is on, every
+   * story of the slice, and which others hold a note of the same kind. See `NoteStories`.
+   */
+  stories: z
+    .strictObject({
+      on: z.string().min(1).max(100),
+      id: z.string().max(100).optional(),
+      title: z.string().max(300).optional(),
+      members: z.array(z.string().min(1).max(100)).min(1).max(100),
+      also: z.array(z.string().min(1).max(100)).max(100),
+      at: z.string().max(40).nullable().optional(),
+      recorded: z
+        .strictObject({
+          title: z.string().min(1).max(300),
+          under: z.string().min(1).max(100),
+          members: z.array(z.string().min(1).max(100)).min(1).max(100),
+          part: z.string().max(80).optional(),
+          at: z.number().int().min(0).optional(),
+          taken: z.strictObject({ by: z.string().max(100), on: z.string().max(10) }).optional(),
+          of: z.array(z.string().max(210)).max(100).optional(),
+        })
+        .nullable()
+        .optional(),
+      others: z
+        .array(
+          z.strictObject({
+            on: z.string().min(1).max(100),
+            id: z.string().max(100).optional(),
+            text: z.string().max(MAX_NOTE_CHARS),
+            by: z.string().min(1).max(MAX_NOTE_NAME_CHARS).nullable(),
+            at: z.string().max(40).nullable(),
+            part: z.string().max(80).optional(),
+          }),
+        )
+        .max(200)
+        .optional(),
+      left: z.array(z.string().min(1).max(100)).max(100).optional(),
+      over: z.boolean().optional(),
+      incomplete: z.boolean().optional(),
+    })
+    .optional(),
 });
 export type TrackerNote = z.infer<typeof TrackerNoteSchema>;
 
@@ -167,6 +210,10 @@ export interface Tracker {
    * writer wrote counts: words anyone else left on the ticket are never returned, whatever they look
    * like. Where there are several, the oldest, which is the one the writer would replace.
    *
+   * A tracker that shows several stories as one slice answers for the slice from any of its
+   * stories' keys: the note is looked for on every one of them, and where more than one holds it,
+   * the one written last is answered, with `stories` saying where it was found and where else.
+   *
    * Rejects with a ZodError, before anything is requested, for a marker that could never be one.
    */
   getNote(sliceKey: string, marker: string): Promise<TrackerNote | null>;
@@ -176,6 +223,40 @@ export interface Tracker {
    * slice is not there. A tracker without this is asked with `getNote`, once per marker.
    */
   getNotes?(sliceKey: string, markers: readonly string[]): Promise<Record<string, TrackerNote | null>>;
+  /**
+   * Only a tracker that shows several stories as one slice has this. For each of these tickets
+   * of the slice type, in ONE reading of its stories: the key of the slice it is shown as (its
+   * own key for a ticket that is a slice by itself), or null for a platform's story that the
+   * reading does not hold (out of scope, or in a status that is left out): which slice that one
+   * belongs to is not known, and nothing can be read from it or kept on it. `title` is the
+   * ticket's title as the tracker gave it. Rejects when the stories cannot be read.
+   */
+  slicesOf?(tickets: ReadonlyArray<{ key: string; title: string }>): Promise<Array<string | null>>;
+  /**
+   * Only a tracker that shows several stories as one slice has this. For such a slice (asked for
+   * by any of its stories' keys): which stories that have left it are still read for their notes,
+   * and which notes on its stories were not made for it and so count for nothing. Null for a
+   * key that is not such a slice.
+   */
+  notesApart?(sliceKey: string): Promise<NotesApart | null>;
+  /**
+   * Only a tracker that shows several stories as one slice has this. For each key: the title key
+   * the slice is known by, which stays the same when the story it is shown under changes; null
+   * for a slice that is one ticket and is known by its own key. Nothing but the stories is read.
+   */
+  titlesOf?(sliceKeys: readonly string[]): Promise<Array<string | null>>;
+  /**
+   * True for a tracker that keeps notes by a slice's title (it shows several stories as one
+   * slice). Where it is not, a page's writes are held to nothing more than they always were,
+   * and nothing more is read for them.
+   */
+  readonly notesByTitle?: boolean;
+  /**
+   * Drops whatever the tracker holds of notes it read a moment ago, and nothing else: called
+   * before a note is read in order to be written, and to be read back. A tracker that holds
+   * none has no need of it.
+   */
+  forgetNotes?(): void;
   /**
    * The owning teams of the slices in flight, for a tracker that knows more of them than the slices
    * show: one that shows several tickets as one slice lists it for each of those tickets' teams, and

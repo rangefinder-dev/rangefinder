@@ -579,8 +579,9 @@ function Proof({
   const darkTasks = dark.tasks.join(', ');
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  // Nothing can be recorded for a slice the tracker shows from several stories, and the page says so.
-  const canRecord = proof.canWrite && !proof.grouped;
+  // A slice the tracker shows from several stories is recorded for like any other: what is kept
+  // goes on the story it is shown under, and the server says so when it cannot be.
+  const canRecord = proof.canWrite;
   const confirm = async (exampleId: string, environment: string) => {
     if (confirming) return;
     setConfirming(true);

@@ -124,7 +124,10 @@ describe('drafting a plan on a slice', () => {
     await screen.findByText(MARK);
     await user.click(screen.getByRole('button', { name: 'Keep this plan on the slice' }));
     await waitFor(() => expect(screen.queryByText(MARK)).not.toBeInTheDocument());
-    expect(posts()[1]).toEqual({ url: BASE, body: { text: '{\n  "sliceKey": "CLAIM-2"\n}' } });
+    expect(posts()[1]).toEqual({
+      url: BASE,
+      body: { text: '{\n  "sliceKey": "CLAIM-2"\n}', shown: { hash: null, story: null } },
+    });
   });
 
   it('never overwrites what a person typed without asking: a box that is not empty needs a second, explicit step', async () => {

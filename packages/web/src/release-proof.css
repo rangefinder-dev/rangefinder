@@ -225,6 +225,20 @@
   color: var(--muted);
 }
 
+/* The stories of a slice the tracker holds as several: a plain list inside the slice's own line. */
+.release-item-stories {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--muted);
+  list-style: disc;
+}
+
+.release-items .release-item-stories li {
+  padding: 0;
+  border-top: 0;
+}
+
 .release-document {
   max-height: 60vh;
   margin: 8px 0;

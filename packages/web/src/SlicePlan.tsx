@@ -14,6 +14,7 @@ import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { errorMessage, Loading, TableRegion, useLoad } from './load';
 import { useModules } from './modules';
+import { heedNotice, shownHeaders } from './slice-shown';
 
 type Stored = NonNullable<PlanPageResponse['plan']>;
 
@@ -41,13 +42,14 @@ async function request<T>(path: string, schema: Parser<T>, body?: unknown): Prom
     response = await fetch(path, {
       headers: {
         accept: 'application/json',
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(body === undefined ? {} : { 'content-type': 'application/json', ...shownHeaders(path) }),
       },
       ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
     });
   } catch {
     throw new ApiError(0, 'network');
   }
+  heedNotice(response);
   const answer: unknown = await response.json().catch(() => undefined);
   // Something may have been written: what other pages hold about this slice may now be wrong.
   if (body !== undefined) forgetAfterWrite();
@@ -75,8 +77,16 @@ function explain(error: unknown): string {
   if (error.code === 'approval_not_recorded') {
     return 'The tasks were created, but the approval could not be recorded on the ticket. Approve again.';
   }
-  if (error.code === 'plan_changed')
-    return 'The plan has changed since you opened it. Read it again before approving.';
+  if (error.code === 'plan_changed') {
+    return error instanceof PlanError && error.reason
+      ? error.reason
+      : 'The plan has changed since you opened it. Read it again before approving.';
+  }
+  if (error.code === 'grouping_changed') {
+    return error instanceof PlanError && error.reason
+      ? error.reason
+      : 'The stories of this slice changed after this page was read. Nothing was written: read the page again.';
+  }
   if (error.code === 'plan_not_for_slice') {
     return `This plan cannot be approved: ${error instanceof PlanError && error.reason ? error.reason : 'it does not match the slice as it is now'}`;
   }
@@ -716,7 +726,9 @@ function PlanSection({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: 
       onDrafted={onRecorded}
       onLateDraft={setLate}
       onSubmit={async (text) => {
-        setFresh(await call(base, { text }));
+        // A save says which plan it was made from: the one this page shows, and the story it is on.
+        const shown = { hash: data?.plan?.hash ?? null, story: data?.plan?.on ?? null };
+        setFresh(await call(base, { text, shown }));
         setReplacing(false);
       }}
     />
@@ -757,7 +769,11 @@ function PlanSection({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: 
               <Approval
                 stored={data.plan}
                 canWrite={data.canWrite}
-                onApprove={async () => setFresh(await call(`${base}/approve`, { hash: data.plan?.hash }))}
+                onApprove={async () =>
+                  setFresh(
+                    await call(`${base}/approve`, { hash: data.plan?.hash, story: data.plan?.on ?? null }),
+                  )
+                }
               />
               {!data.canWrite && (
                 <p className="muted">

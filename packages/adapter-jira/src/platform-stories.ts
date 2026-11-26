@@ -1,3 +1,4 @@
+import { platformTitle } from '@rangefinder-dev/core';
 /**
  * The parts of showing platform stories as one slice that need nothing from Jira: which feature a
  * group is shown under, and how a list of keys is written out.
@@ -38,17 +39,44 @@ export function listed(names: readonly string[]): string {
  * - `unknown`: the reading of the stories does not hold it (out of scope, ignored, or no story);
  * - `unavailable`: the stories could not be read, or not all of them, so nothing can be said;
  * - `busy`: the stories have been read afresh too often lately, and were not read again.
+ *
+ * `title`: for a platform's story, the title its stories share as the grouping compares titles
+ * (the platform's prefix taken off, letter case and spacing made one); absent for a story whose
+ * title names no platform. `cut`: the stories could not all be read because there are more in
+ * scope than are read, which no waiting will change.
  */
 export type StoryGrouping =
-  | { kind: 'single' }
-  | { kind: 'group'; slice: string; members: Array<{ key: string; platform: string }> }
-  | { kind: 'member'; slice: string }
+  | { kind: 'single'; title?: string }
+  | { kind: 'group'; slice: string; title?: string; members: Array<{ key: string; platform: string }> }
+  | { kind: 'member'; slice: string; title?: string }
   | { kind: 'unknown' }
-  | { kind: 'unavailable'; why: string }
+  | { kind: 'unavailable'; why: string; cut?: boolean }
   | { kind: 'busy' };
 
 /** What was said of each key asked about, and how many requests to the tracker the saying took. */
 export interface StoryGroupingAnswer {
   groupings: StoryGrouping[];
   requests: number;
+}
+
+/**
+ * The title key of a story: what the slice it is, or is a story of, is known by where its notes
+ * are concerned. For a platform's story, the title with the platform taken off, in lower case,
+ * every run of white space made one space: exactly the key the stories are put together by. A
+ * story whose title names no platform is a slice of its own and is known by its ticket, as it
+ * always was: its key behind an equals sign, which no title key of a platform's story can equal
+ * (those never begin with one that is followed by a ticket key and nothing else, see below). So
+ * its notes stay its own however its title is edited, and it brings none of them with it when it
+ * is given a platform, nor takes a slice's with it when its platform is taken off.
+ */
+export function titleKeyOf(
+  title: string,
+  platforms: readonly { platform: string; prefixes: readonly string[] }[],
+  key: string,
+): string {
+  const found = platformTitle(title, platforms as never);
+  // A platform story titled exactly "=CLAIM-3" would share a plain story's key: kept apart.
+  if (found)
+    return /^=[A-Za-z][A-Za-z0-9_]*-\d+$/i.test(found.groupKey) ? `=${found.groupKey}` : found.groupKey;
+  return `=${key}`;
 }

@@ -230,9 +230,10 @@ export interface FakeJira {
   comments(issueKey: string): JiraComment[];
   /**
    * Puts a comment on an issue with any body at all, as some other person would, or as the account
-   * named (FAKE_ACCOUNT for a comment of our own). Returns its id.
+   * named (FAKE_ACCOUNT for a comment of our own). Returns its id. Every comment is given a time
+   * of last update one second after the one before it, or `updated` when that is given.
    */
-  addComment(issueKey: string, body: unknown, author?: string): string;
+  addComment(issueKey: string, body: unknown, author?: string, updated?: string): string;
   /** An issue as stored, or undefined. */
   issue(key: string): JiraIssue | undefined;
   /** Every request's whole address and fetch options, in order: for tests of where a credential went. */
@@ -240,7 +241,11 @@ export interface FakeJira {
   /** Make the next rank request answer with this status and exactly this body, changing nothing. */
   failNextRank(status: number, body: unknown): void;
   /** Make the next request that matches fail with this status, leaving the ones before it alone. */
-  failWhen(matches: (call: { method: string; path: string }) => boolean, status: number | 'network'): void;
+  /** `body`: what was sent, as text ('' for none), so that a test can fail the write of one kind of note. */
+  failWhen(
+    matches: (call: { method: string; path: string; body: string }) => boolean,
+    status: number | 'network',
+  ): void;
 }
 
 /**
@@ -510,9 +515,17 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
   let nextCommentId = 10_001;
   /** Who wrote each comment. Kept apart from the comment so that `comments()` shows only what was stored. */
   const authors = new Map<string, string>();
-  const addComment = (issueKey: string, body: unknown, author = 'someone-else'): string => {
+  /** When each comment was last written, as Jira says it: a second later for each write. */
+  const updatedAt = new Map<string, string>();
+  const createdAt = new Map<string, string>();
+  let writes = 0;
+  const tick = (): string => new Date(Date.UTC(2026, 10, 20) + 1000 * writes++).toISOString();
+  const addComment = (issueKey: string, body: unknown, author = 'someone-else', updated?: string): string => {
     const id = String(nextCommentId++);
     authors.set(id, author);
+    updatedAt.set(id, updated ?? tick());
+    // When it was made is what it was first written at, and no later write changes it.
+    createdAt.set(id, updatedAt.get(id) as string);
     comments.set(issueKey, [...(comments.get(issueKey) ?? []), { id, body }]);
     return id;
   };
@@ -521,7 +534,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
   let failure: { with_: number | 'network'; body?: unknown } | null = null;
   let rankFailure: { status: number; body: unknown } | null = null;
   let failureWhen: {
-    matches: (call: { method: string; path: string }) => boolean;
+    matches: (call: { method: string; path: string; body: string }) => boolean;
     status: number | 'network';
   } | null = null;
   const statusOf = (issue: JiraIssue): string =>
@@ -545,7 +558,13 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     calls.push({ method, path: url.pathname + url.search, body, headers });
     requests.push({ url: String(input), init: init ?? {} });
 
-    if (failureWhen?.matches({ method, path: url.pathname + url.search })) {
+    if (
+      failureWhen?.matches({
+        method,
+        path: url.pathname + url.search,
+        body: typeof init?.body === 'string' ? init.body : '',
+      })
+    ) {
       const f = failureWhen;
       failureWhen = null;
       if (f.status === 'network') throw new TypeError('fetch failed');
@@ -929,9 +948,12 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           startAt,
           maxResults: size,
           total: all.length,
-          comments: all
-            .slice(startAt, startAt + size)
-            .map((c) => ({ ...c, author: { accountId: authors.get(c.id) ?? 'someone-else' } })),
+          comments: all.slice(startAt, startAt + size).map((c) => ({
+            ...c,
+            author: { accountId: authors.get(c.id) ?? 'someone-else' },
+            updated: updatedAt.get(c.id),
+            created: createdAt.get(c.id),
+          })),
         });
       }
       if (method === 'POST') {
@@ -949,6 +971,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       const refused = commentProblem(body);
       if (refused) return json(400, { errorMessages: [refused] });
       comment.body = body.body;
+      updatedAt.set(comment.id, tick());
       return json(200, { id: comment.id, body: comment.body });
     }
     if (method === 'POST' && url.pathname === '/rest/api/3/issue') {

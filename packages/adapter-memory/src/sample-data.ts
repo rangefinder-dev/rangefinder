@@ -6,7 +6,9 @@ import {
   FLAG_NOTE_MARKER,
   type FlagStep,
   makeExample,
+  PlanSchema,
   PROOF_NOTE_MARKER,
+  planHash,
   type ReleaseVersion,
   type Slice,
   type SliceEvidence,
@@ -63,7 +65,7 @@ export const SAMPLE_TODAY = Date.parse('2026-11-23T00:00:00.000Z');
  */
 export function sampleData(
   today?: Date,
-  options: { groupedSlice?: boolean; release?: boolean } = {},
+  options: { groupedSlice?: boolean; groupedNotes?: boolean | 'retitled'; release?: boolean } = {},
 ): TrackerSeed {
   const seed = writtenSample();
   seed.history = sampleHistory(SAMPLE_TODAY);
@@ -71,6 +73,16 @@ export function sampleData(
   const moved = today === undefined ? Number.NaN : today.getTime() - SAMPLE_TODAY;
   // After the times are known: what is recorded in a note carries its own times.
   if (options.release === true) addReleaseSample(seed, Number.isNaN(moved) ? 0 : moved);
+  // With both: two of the slice's three stories go out with the next release, one of them dark,
+  // so that a release shows such a slice as one item and says which of its stories it holds.
+  if (options.release === true && options.groupedSlice === true && seed.releases) {
+    seed.releases.tickets['rel-2026-12']?.push('CLAIM-30', 'CLAIM-31');
+    seed.releases.dark.push('CLAIM-31');
+  }
+  // After the release sample, which writes the notes of its own slices.
+  if (options.groupedSlice === true && options.groupedNotes !== undefined && options.groupedNotes !== false) {
+    addGroupedNotes(seed, options.groupedNotes === 'retitled');
+  }
   if (Number.isNaN(moved) || moved === 0) return seed;
   for (const dated of [...seed.slices, ...(seed.defects ?? [])]) {
     if (dated.updatedAt !== null) {
@@ -146,6 +158,153 @@ function addGroupedSlice(seed: TrackerSeed): void {
       'in-build': ago(3),
       'in-review': ago(1),
     },
+  });
+}
+
+/**
+ * Notes on the slice shown from several stories, as they stand after its stories have changed:
+ * so that a demo shows what its page says then. Only added when asked for.
+ *
+ * The slice was first shown under CLAIM-29, a story that has since left scope: evidence recorded
+ * then is on CLAIM-29 and is still read, because the flag record on CLAIM-30 names it. And two
+ * of its stories hold a plan: an older one on CLAIM-30, which was approved, and a newer one on
+ * CLAIM-31, which was not.
+ */
+/** The title the sample slice's stories had before a typo in it was put right. */
+const TITLE_BEFORE = 'see a claim chnage status as it happens';
+
+function addGroupedNotes(seed: TrackerSeed, retitled = false): void {
+  const slice = seed.slices.find((one) => one.key === 'CLAIM-30');
+  const example = slice?.examples[0];
+  if (!slice || !example) return;
+  const now = ['CLAIM-30', 'CLAIM-31', 'CLAIM-32'];
+  const then = ['CLAIM-29', ...now];
+  const by = (name: string) => `Recorded by Rangefinder on behalf of ${name}.`;
+  const plan = (approach: string) => {
+    const made = PlanSchema.parse({
+      version: 1,
+      sliceKey: 'CLAIM-30',
+      approach,
+      examples: [{ id: example.id, hash: example.hash }],
+      tasks: [
+        {
+          id: 'T1',
+          title: 'Subscribe to status changes',
+          repo: 'insurer/ios-app',
+          changes: 'Listens for the change and redraws the claim.',
+          examples: [example.id],
+          mergesDark: true,
+          touches: ['ui'],
+        },
+      ],
+      flag: { name: 'claims.live-status', description: 'Hides live status until release.' },
+    });
+    return { text: JSON.stringify(made), hash: planHash(made) };
+  };
+  const older = plan('Poll the claim every thirty seconds on each platform.');
+  const newer = plan('One subscription on each platform, with polling as the fallback.');
+  // When each was written, a day apart: the order of the notes, and what a page says of when.
+  const written = { n: Date.parse('2026-11-10T09:00:00.000Z') - 86_400_000 };
+  const note = (
+    sliceKey: string,
+    marker: string,
+    text: string,
+    name: string,
+    stories: { under: string; members: string[] },
+  ): MemoryNote => {
+    written.n += 86_400_000;
+    return {
+      sliceKey,
+      marker,
+      text,
+      attribution: by(name),
+      written: written.n,
+      stories: {
+        // `retitled`: every note was made before the typo in the title was put right.
+        title: retitled ? TITLE_BEFORE : 'see a claim change status as it happens',
+        ...stories,
+        // And none of the stories has left: there is nothing but the title between them and the slice.
+        ...(retitled ? { under: 'CLAIM-30', members: now } : {}),
+      },
+    };
+  };
+  seed.notes = [
+    ...(seed.notes ?? []),
+    note(
+      'CLAIM-29',
+      `${PROOF_NOTE_MARKER}:test`,
+      structuredNoteText(`Proof for CLAIM-29 in test: results for 1 example.`, {
+        version: 2,
+        sliceKey: 'CLAIM-29',
+        environment: 'test',
+        entries: [
+          {
+            exampleId: example.id,
+            exampleHash: example.hash,
+            result: 'passed',
+            kind: 'person',
+            environment: 'test',
+            flag: 'on',
+            at: '2026-11-10T09:30:00.000Z',
+            by: 'Priya Shah',
+            note: 'Checked on the test build.',
+          },
+        ],
+        system: [],
+        history: [],
+        runs: [],
+      }),
+      'Priya Shah',
+      { under: 'CLAIM-29', members: then },
+    ),
+    note(
+      'CLAIM-30',
+      FLAG_NOTE_MARKER,
+      structuredNoteText('Flag for CLAIM-29: recorded as off by Priya Shah on 2026-11-11.', {
+        version: 1,
+        sliceKey: 'CLAIM-29',
+        steps: [
+          {
+            rung: 'off',
+            audience: null,
+            note: 'Merged dark on every platform.',
+            rehearsed: null,
+            rehearsalNote: '',
+            advice: [],
+            reason: null,
+            at: '2026-11-11T10:00:00.000Z',
+            by: 'Priya Shah',
+          },
+        ],
+        dropped: 0,
+      }),
+      'Priya Shah',
+      { under: 'CLAIM-29', members: then },
+    ),
+    note('CLAIM-30', 'plan', older.text, 'Ana Lima', { under: 'CLAIM-30', members: now }),
+    note(
+      'CLAIM-30',
+      'plan-approval',
+      `Plan ${older.hash} approved by Ana Lima on 2026-11-18.\nIf the plan changes, this approval no longer covers it.`,
+      'Ana Lima',
+      { under: 'CLAIM-30', members: now },
+    ),
+    note('CLAIM-31', 'plan', newer.text, 'Sam Okoro', { under: 'CLAIM-30', members: now }),
+  ];
+  if (retitled) {
+    // The story that left is not part of that sample: its evidence is told as CLAIM-30's.
+    for (const one of seed.notes) if (one.sliceKey === 'CLAIM-29') one.sliceKey = 'CLAIM-30';
+    return;
+  }
+  // A story that was another slice's before it was given this title: its plan is not this slice's.
+  const other = plan('Export every claim of the last year as one file.');
+  seed.notes.push({
+    sliceKey: 'CLAIM-32',
+    marker: 'plan',
+    text: other.text,
+    attribution: by('Sam Okoro'),
+    written: Date.parse('2026-10-20T09:00:00.000Z'),
+    stories: { title: 'export claims', under: 'CLAIM-32', members: ['CLAIM-32'] },
   });
 }
 

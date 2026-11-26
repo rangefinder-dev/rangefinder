@@ -1,3 +1,4 @@
+import type { NoteStories } from './slice-stories.js';
 import { MAX_NOTE_CHARS } from './tracker-writer.js';
 
 /**
@@ -69,9 +70,42 @@ export const NOTE_UNREADABLE =
  * has edited it. It is never treated as empty, and never written over.
  */
 export class NoteUnreadableError extends Error {
-  constructor(readonly marker: string) {
-    super(NOTE_UNREADABLE);
+  /**
+   * `story`: the ticket the note is on, when it is known: the message then names it and says
+   * what to do there.
+   */
+  constructor(
+    readonly marker: string,
+    readonly story?: string | undefined,
+  ) {
+    super(noteUnreadableOn(story));
     this.name = 'NoteUnreadableError';
+  }
+}
+
+/** The fixed words for a note that cannot be read, naming the ticket it is on when that is known. */
+export function noteUnreadableOn(story: string | undefined): string {
+  return story !== undefined && /^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(story)
+    ? `${NOTE_UNREADABLE} The note is on ${story}: repair it or remove it there, in the tracker, and then do this again.`
+    : NOTE_UNREADABLE;
+}
+
+/**
+ * A note is there that reads as a whole note of its kind and names another slice. It is not
+ * damaged and not of a newer version: it is somebody else's record, and is never written over.
+ * It is a kind of NoteUnreadableError so that whatever refuses to write over the one refuses to
+ * write over the other; its words are its own.
+ */
+export class NoteOfAnotherError extends NoteUnreadableError {
+  constructor(
+    marker: string,
+    story: string | undefined,
+    readonly key: string,
+  ) {
+    super(marker, story);
+    // Never written over, like a note that cannot be read; but it is not damaged, and is not said to be.
+    this.message = noteOfAnother(story, key);
+    this.name = 'NoteOfAnotherError';
   }
 }
 
@@ -87,11 +121,17 @@ export class NoteNotKeptError extends Error {
 
 /** Reads one note of a slice. The part of a tracker a reader of notes needs. */
 export interface NoteReader {
-  getNote(sliceKey: string, marker: string): Promise<{ text: string; by: string | null } | null>;
-  getNotes?(
-    sliceKey: string,
-    markers: readonly string[],
-  ): Promise<Record<string, { text: string; by: string | null } | null>>;
+  /** Drops what was read of notes a moment ago, where the reader holds any: see `Tracker.forgetNotes`. */
+  forgetNotes?(): void;
+  getNote(sliceKey: string, marker: string): Promise<ReadNote | null>;
+  getNotes?(sliceKey: string, markers: readonly string[]): Promise<Record<string, ReadNote | null>>;
+}
+
+/** A note as a reader gives it. `stories` only for a slice shown from several stories. */
+export interface ReadNote {
+  text: string;
+  by: string | null;
+  stories?: NoteStories | undefined;
 }
 
 /** Several notes of one slice, in one reading of the ticket where the tracker can do that. */
@@ -99,9 +139,9 @@ export async function readNotes(
   reader: NoteReader,
   sliceKey: string,
   markers: readonly string[],
-): Promise<Record<string, { text: string; by: string | null } | null>> {
+): Promise<Record<string, ReadNote | null>> {
   if (reader.getNotes) return reader.getNotes(sliceKey, markers);
-  const found: Record<string, { text: string; by: string | null } | null> = {};
+  const found: Record<string, ReadNote | null> = {};
   for (const marker of markers) found[marker] = await reader.getNote(sliceKey, marker);
   return found;
 }
@@ -112,7 +152,7 @@ export async function readNotes(
  * write, since what it holds is then out of date.
  */
 export function notesOnce(reader: NoteReader, markers: readonly string[]): NoteReader {
-  const read = new Map<string, Promise<Record<string, { text: string; by: string | null } | null>>>();
+  const read = new Map<string, Promise<Record<string, ReadNote | null>>>();
   const known = new Set(markers);
   return {
     async getNote(sliceKey, marker) {
@@ -192,4 +232,111 @@ export async function keepVerified<T>(steps: {
     return back;
   }
   throw new NoteNotKeptError();
+}
+
+/**
+ * Every counted note of one kind that a reader was answered with: the one written last first,
+ * then the others a slice shown from several stories holds on its other stories. A kind that is
+ * a list (a log, results, steps) is the union of them all. `on` is the story each is on, when the
+ * tracker says.
+ */
+export function everyNote(note: ReadNote | null | undefined): Array<{
+  on: string | undefined;
+  /** What the tracker knows the note by, where it says: for sparing one that could not be read. */
+  id: string | undefined;
+  text: string;
+  by: string | null;
+  at: string | null;
+  part: string | undefined;
+}> {
+  if (note === null || note === undefined) return [];
+  return [
+    {
+      on: note.stories?.on,
+      id: note.stories?.id,
+      text: note.text,
+      by: note.by,
+      at: note.stories?.at ?? null,
+      part: note.stories?.recorded?.part,
+    },
+    ...(note.stories?.others ?? []).map((other) => ({ ...other, id: other.id, part: other.part })),
+  ];
+}
+
+/**
+ * For a kind that is one thing at a time, where a tracker keeps a slice's notes on stories: the
+ * newest note of the kind that reads (by `ok`), answered as the note, and the notes that do not
+ * read, by story and id, for a page to name and a write to spare. With every note unreadable
+ * the note is null and `damaged` holds them all. For a tracker that says nothing of stories the
+ * note is handed back as it is: there is one note, and what it holds is the kind's to judge.
+ */
+export function newestReadable<T extends ReadNote>(
+  note: T | null | undefined,
+  ok: (text: string) => boolean,
+): { note: T | null; damaged: Array<{ on: string; id: string }> } {
+  if (note === null || note === undefined) return { note: null, damaged: [] };
+  const every = everyNote(note);
+  const stories = note.stories;
+  if (stories === undefined || every.some((one) => one.on === undefined || one.id === undefined)) {
+    return { note, damaged: [] };
+  }
+  const damaged: Array<{ on: string; id: string }> = [];
+  const good = every.filter((one) => {
+    if (ok(one.text)) return true;
+    damaged.push({ on: one.on as string, id: one.id as string });
+    return false;
+  });
+  const [first, ...rest] = good;
+  if (!first) return { note: null, damaged };
+  if (damaged.length === 0) return { note, damaged };
+  const line = stories.recorded;
+  return {
+    note: {
+      ...note,
+      text: first.text,
+      by: first.by,
+      stories: {
+        ...stories,
+        on: first.on as string,
+        id: first.id as string,
+        at: first.at,
+        // What the line of the note first found said is not this note's: only what is known of this one is kept.
+        ...(line
+          ? {
+              recorded: {
+                title: line.title,
+                under: line.under,
+                members: line.members,
+                ...(first.part !== undefined ? { part: first.part } : {}),
+              },
+            }
+          : {}),
+        also: [...new Set(rest.map((one) => one.on as string).filter((on) => on !== first.on))],
+        others: rest.map((one) => ({
+          on: one.on as string,
+          id: one.id as string,
+          text: one.text,
+          by: one.by,
+          at: one.at,
+          ...(one.part !== undefined ? { part: one.part } : {}),
+        })),
+      },
+    } as T,
+    damaged,
+  };
+}
+
+/** One of several notes of a kind that could not be read, by the story it is on. */
+export interface DamagedNote {
+  on: string;
+  id: string | undefined;
+}
+
+const A_KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+
+/** The fixed words for a note that reads as a whole note of its kind, of another slice. */
+export function noteOfAnother(story: string | undefined, key: string): string {
+  const where = story !== undefined && A_KEY.test(story) ? story : 'The ticket';
+  const named = A_KEY.test(key) ? key : 'another slice';
+  return `${where} holds a note of this kind that is not this slice\u2019s: it names ${named}. It is not counted, it is not written over, and nothing was written. If it was copied there by mistake, remove it from ${where === 'The ticket' ? 'the ticket' : where} in the tracker.`;
 }

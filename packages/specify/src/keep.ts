@@ -10,8 +10,10 @@ import {
 } from '@rangefinder-dev/core';
 import {
   MAX_NOTE_CHARS,
+  newestReadable,
   PortUnavailableError,
   plainText,
+  recordedFor,
   type Tracker,
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
@@ -253,13 +255,56 @@ function soundHistory(history: History, problems: string[]): History {
   };
 }
 
+/** The note under the marker is a whole specification of another slice. It is never written over. */
+/** What is said of a history note that cannot be read, on the page and when a change is refused for it. */
+export const damagedLog = (story: string): string =>
+  `${story} holds the decision log of this specification, and it could not be read (it is damaged, or was written by a newer version). It is left as it is. The decisions and sessions it held are not shown, and the specification cannot be changed until that comment is repaired or removed on ${story} in the tracker.`;
+
+/**
+ * The note that holds a specification's decisions and sessions cannot be read. It is never
+ * written over; and nothing is written beside it either, because a log begun now would stand
+ * for the whole history without what that note holds.
+ */
+export class DamagedLogError extends Error {
+  constructor(readonly story: string) {
+    super(damagedLog(story));
+    this.name = 'DamagedLogError';
+  }
+}
+
+export class OtherSpecificationError extends Error {
+  constructor(
+    readonly story: string,
+    readonly key: string,
+  ) {
+    super(specificationOfAnother(story, key));
+    this.name = 'OtherSpecificationError';
+  }
+}
+
+const KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+const keyOr = (value: string, otherwise: string): string => (KEY.test(value) ? value : otherwise);
+
+/** The fixed words for a specification on this ticket that is another slice's, naming the ticket and the key. */
+export const specificationOfAnother = (story: string, key: string): string =>
+  `${keyOr(story, 'This ticket')} already holds a specification that is not this slice\u2019s: it names ${keyOr(key, 'another slice')}. It is not written over, and nothing was written. If it was copied here by mistake, remove that note from ${keyOr(story, 'the ticket')} in the tracker.`;
+
 export type KeptSpecification =
-  /** The slice has no specification (or is not there to be seen). */
-  | { state: 'none' }
+  /**
+   * The slice has no specification (or is not there to be seen). `damaged`: notes under the
+   * marker on its stories that do not read as one; a specification started now goes beside them.
+   */
+  | { state: 'none'; damaged?: Array<{ on: string; id: string }> }
   /** There is a note under the marker, and it does not read as a specification for this slice. */
-  | { state: 'unreadable' }
+  /** `damaged`: that note, where the tracker knows it by an id: a write then goes beside it. */
+  | { state: 'unreadable'; damaged?: Array<{ on: string; id: string }> }
   /** There is a note under the marker written by a newer Rangefinder. It is not read, and never written over. */
   | { state: 'newer' }
+  /**
+   * There is a note under the marker that reads as a whole specification, of another slice: it
+   * names `key`. It is not this slice's, feeds nothing, and is never written over.
+   */
+  | { state: 'other'; key: string }
   | {
       state: 'kept';
       spec: Specification;
@@ -271,6 +316,13 @@ export type KeptSpecification =
       historyUnwritten?: true;
       /** What is wrong with what the ticket holds, as sentences a page can show. */
       problems: string[];
+      /** Other notes under the marker, on the slice's stories, that do not read as a specification: never written over. */
+      damaged?: Array<{ on: string; id: string }>;
+      /** True when it was written before notes said their slice and counts for a slice kept by its title; and the story it is on. */
+      legacy?: true;
+      legacyOn?: string;
+      /** The same for the second note, which holds the history. */
+      logDamaged?: Array<{ on: string; id: string }>;
     };
 
 /**
@@ -282,8 +334,30 @@ export async function readSpecification(
   sliceKey: string,
   options: { history?: boolean } = {},
 ): Promise<KeptSpecification> {
-  const kept = await tracker.getNote(sliceKey, SPEC_MARKER);
-  if (!kept) return { state: 'none' };
+  // Where a slice's notes are kept on stories and one of them does not read as a specification
+  // of this version (typed over, or a newer version's), the newest that does is the
+  // specification; the other is named and never written over.
+  const picked = newestReadable(await tracker.getNote(sliceKey, SPEC_MARKER), (text) => {
+    const data = machineOf(text);
+    return SpecificationSchema.safeParse(data).success || SplitSchema.safeParse(data).success;
+  });
+  const damaged = picked.damaged.length > 0 ? { damaged: picked.damaged } : {};
+  const kept = picked.note;
+  if (!kept) return { state: 'none', ...damaged };
+  // Written before notes said their slice, for a slice kept by its title: a write leaves it where it is.
+  const legacy =
+    kept.stories !== undefined &&
+    (kept.stories.recorded ?? null) === null &&
+    kept.stories.title !== undefined &&
+    !kept.stories.title.startsWith('=')
+      ? { legacy: true as const, legacyOn: kept.stories.on }
+      : {};
+  // Should this very note turn out not to be usable (two examples under one id), it is not
+  // written over either: where the tracker knows it by an id, a write goes beside it.
+  const unread =
+    kept.stories?.id !== undefined
+      ? { damaged: [...picked.damaged, { on: kept.stories.on, id: kept.stories.id }] }
+      : {};
   const machine = machineOf(kept.text);
   const version = (machine as { version?: unknown } | undefined)?.version;
   if (typeof version === 'number' && version > SPEC_VERSION) return { state: 'newer' };
@@ -304,37 +378,54 @@ export async function readSpecification(
 
   const whole = SpecificationSchema.safeParse(machine);
   if (whole.success) {
-    if (whole.data.sliceKey !== sliceKey) return { state: 'unreadable' };
+    // Kept for this slice: under its key, or under another of the stories it is shown from.
+    if (!recordedFor(kept, sliceKey, whole.data.sliceKey))
+      return { state: 'other', key: whole.data.sliceKey };
     const spec = { ...definitionOf(whole.data), ...soundHistory(whole.data, problems) };
     // Two different examples under one id: which is meant cannot be known, so none of it is used.
-    if (clashed) return { state: 'unreadable' };
-    return { state: 'kept', spec, split: false, logged: null, problems };
+    if (clashed) return { state: 'unreadable', ...unread };
+    return { state: 'kept', ...damaged, spec, split: false, logged: null, problems };
   }
   const split = SplitSchema.safeParse(machine);
-  if (!split.success || split.data.sliceKey !== sliceKey) return { state: 'unreadable' };
+  if (!split.success) return { state: 'unreadable', ...unread };
+  if (!recordedFor(kept, sliceKey, split.data.sliceKey)) return { state: 'other', key: split.data.sliceKey };
   const { history: expected, ...rest } = split.data;
   const definition = definitionOf(rest);
-  if (clashed) return { state: 'unreadable' };
+  if (clashed) return { state: 'unreadable', ...unread };
   // Whoever only wants the examples does not pay for a second reading of the ticket.
   if (options.history === false) {
     return {
       state: 'kept',
+      ...damaged,
+      ...legacy,
       spec: { ...definition, decisions: [], sessions: [] },
       split: true,
       logged: null,
       problems,
     };
   }
-  const logNote = await tracker.getNote(sliceKey, SPEC_LOG_MARKER);
+  // The second note, read the same way: one that does not read as a log is named and never written over.
+  const pickedLog = newestReadable(
+    await tracker.getNote(sliceKey, SPEC_LOG_MARKER),
+    (text) => LogSchema.safeParse(machineOf(text)).success,
+  );
+  const logNote = pickedLog.note;
+  const logDamaged = pickedLog.damaged.length > 0 ? { logDamaged: pickedLog.damaged } : {};
   const log = logNote ? LogSchema.safeParse(machineOf(logNote.text)) : null;
   const logged: History | null =
-    log?.success && log.data.sliceKey === sliceKey
+    // The log is the same specification's: it names the key the specification does.
+    log?.success &&
+    log.data.sliceKey === split.data.sliceKey &&
+    recordedFor(logNote, sliceKey, log.data.sliceKey)
       ? { decisions: log.data.decisions, sessions: log.data.sessions }
       : null;
   const empty: History = { decisions: [], sessions: [] };
   if (logged && contentHash(logged) === expected.hash) {
     return {
       state: 'kept',
+      ...damaged,
+      ...legacy,
+      ...logDamaged,
       spec: { ...definition, ...soundHistory(logged, problems) },
       split: true,
       logged,
@@ -351,6 +442,9 @@ export async function readSpecification(
   if (contentHash(merged) === expected.hash && HistorySchema.safeParse(merged).success) {
     return {
       state: 'kept',
+      ...damaged,
+      ...legacy,
+      ...logDamaged,
       spec: { ...definition, ...soundHistory(merged, problems) },
       split: true,
       logged,
@@ -363,6 +457,8 @@ export async function readSpecification(
   problems.push(HISTORY_MISMATCH);
   return {
     state: 'kept',
+    ...damaged,
+    ...logDamaged,
     spec: { ...definition, ...soundHistory(readable, problems) },
     split: true,
     logged,
@@ -411,14 +507,33 @@ export async function keepSpecification(
     before ??
     (options.tracker ? await readSpecification(options.tracker, sliceKey, { history: false }) : null);
   if (found?.state === 'newer') throw new NewerSpecificationError();
+  // A whole specification of another slice is somebody's record: it is not replaced by this one.
+  if (found?.state === 'other') throw new OtherSpecificationError(sliceKey, found.key);
+  // Its history is in a second note that cannot be read: refused once, before anything is written.
+  if (found?.state === 'kept' && found.split && (found.logDamaged?.length ?? 0) > 0) {
+    throw new DamagedLogError(found.logDamaged?.[0]?.on ?? sliceKey);
+  }
   const checked = SpecificationSchema.parse(spec);
   const wasSplit = found?.state === 'kept' && found.split;
   const logged = found?.state === 'kept' && found.split ? found.logged : null;
   const history = historyOf(checked);
   // Going from one note to two, the second is written whole first, so the first has nothing to carry.
   const notes = specNotes(checked, wasSplit ? logged : history);
+  // A note that did not read as a specification is somebody's, or damaged: never the one replaced.
+  const spare = (
+    found?.state === 'none' || found?.state === 'kept' || found?.state === 'unreadable'
+      ? (found.damaged ?? [])
+      : []
+  ).map((one) => one.id);
+  const spareLog = (found?.state === 'kept' ? (found.logDamaged ?? []) : []).map((one) => one.id);
   const write = async (marker: string, text: string): Promise<boolean> =>
-    (await writer.upsertNote(sliceKey, { marker, text, actor })) !== null;
+    (await writer.upsertNote(sliceKey, {
+      marker,
+      text,
+      actor,
+      ...(marker === SPEC_MARKER && spare.length > 0 ? { spare } : {}),
+      ...(marker === SPEC_LOG_MARKER && spareLog.length > 0 ? { spare: spareLog } : {}),
+    })) !== null;
 
   if (notes.single !== null) {
     if (!survives(notes.single, JSON.parse(machineLine(checked)))) throw new SpecTooLargeError('definition');

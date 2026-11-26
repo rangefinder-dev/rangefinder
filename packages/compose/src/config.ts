@@ -371,6 +371,14 @@ export const RangefinderConfigSchema = z
          * `tracker.platformStories` shows them with a real tracker: for a demo of moving such a slice.
          */
         groupedSlice: z.boolean().optional(),
+        /**
+         * With `groupedSlice`: adds notes to that slice as they stand after its stories have
+         * changed (a story that left scope whose notes are still read, and two plans on two of
+         * its stories, and a plan one story holds from when it had another title), for a demo of
+         * what its page then says and offers. `retitled`: the notes as they stand after the
+         * title was edited across its stories, for a demo of taking them up.
+         */
+        groupedNotes: z.union([z.boolean(), z.literal('retitled')]).optional(),
       }),
       JiraTrackerConfigSchema,
     ]),

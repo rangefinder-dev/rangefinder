@@ -135,9 +135,12 @@ const EPICS = [epic('CLAIM-101'), epic('CLAIM-102')];
 describe('the platformStories setting', () => {
   test('is off unless set, and is read as written', () => {
     expect(JiraTrackerConfigSchema.parse(base).platformStories).toBeUndefined();
-    expect(config().platformStories).toEqual({ platforms });
+    expect(config().platformStories).toEqual({ platforms, reusedTitleDays: 60 });
     const noRepo = config({ platformStories: { platforms: { web: { prefixes: [' [Web] '] } } } });
-    expect(noRepo.platformStories).toEqual({ platforms: { web: { prefixes: ['[Web]'], repo: null } } });
+    expect(noRepo.platformStories).toEqual({
+      platforms: { web: { prefixes: ['[Web]'], repo: null } },
+      reusedTitleDays: 60,
+    });
   });
 
   const refused = (platformStories: unknown): string => {
@@ -177,27 +180,14 @@ describe('the platformStories setting', () => {
 });
 
 describe('the platformStories setting and writes', () => {
-  test('are refused together: a slice shown from several stories is read-only for now', () => {
-    const result = JiraTrackerConfigSchema.safeParse({
-      ...base,
-      platformStories: { platforms },
-      writes: { enabled: true },
-    });
-    expect(result.success).toBe(false);
-    const said = result.error?.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('\n');
-    expect(said).toContain('platformStories: ');
-    expect(said).toContain('tracker.writes.enabled');
-    expect(said).toContain('read-only');
-    expect(said).toContain('twice');
-    // Either one alone is fine.
+  test('may be on together: notes are kept on the story a slice is shown under', () => {
+    for (const enabled of [true, false]) {
+      expect(
+        JiraTrackerConfigSchema.safeParse({ ...base, platformStories: { platforms }, writes: { enabled } })
+          .success,
+      ).toBe(true);
+    }
     expect(JiraTrackerConfigSchema.safeParse({ ...base, writes: { enabled: true } }).success).toBe(true);
-    expect(
-      JiraTrackerConfigSchema.safeParse({
-        ...base,
-        platformStories: { platforms },
-        writes: { enabled: false },
-      }).success,
-    ).toBe(true);
   });
 });
 
@@ -1078,7 +1068,7 @@ describe('the one reading of the stories', () => {
     expect(jira.calls.map((call) => [call.body.jql, call.body.fields])).toEqual([
       [
         'project = "CLAIM" AND issuetype = "Story" ORDER BY key DESC',
-        ['summary', 'status', 'issuetype', 'parent', 'updated', TEAM_FIELD, RANK_FIELD],
+        ['summary', 'status', 'issuetype', 'parent', 'updated', 'created', TEAM_FIELD, RANK_FIELD],
       ],
       // The lead and the story on its own: what a slice says. Not the released one.
       [

@@ -95,7 +95,8 @@ tracker:
   # story finished long ago while its sibling is still in flight, and the slice then changes key and
   # its notes and approved plan seem to be gone. Keep finished stories in scope longer than any piece
   # of work takes, for example: sprint in openSprints() OR updated >= -365d
-  # Not allowed together with writes.enabled: true (such slices are read-only for now).
+  # With writes.enabled: true, the notes of such a slice are kept on the story it is shown under;
+  # the tasks of an approved plan are not created for it. See docs/jira.md.
   # platformStories:
   #   platforms:
   #     ios:

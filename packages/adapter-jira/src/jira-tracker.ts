@@ -22,14 +22,20 @@ import {
   tallyDefects,
 } from '@rangefinder-dev/core';
 import {
+  answerFor,
   type DefectList,
   type DefectQuery,
   freshReadingsPerMinute,
+  gatherSliceNotes,
   NoteMarkerSchema,
+  type NotesApart,
+  notesApart,
+  POINTER_MARKER,
   PortUnavailableError,
   type RankSource,
   releasedWindowDays,
   type SliceList,
+  type SliceNotes,
   type SliceQuery,
   type StageHistoryList,
   type StageHistoryOptions,
@@ -46,8 +52,14 @@ import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { JiraHistory } from './jira-history.js';
 import { type JiraNames, readNames } from './names.js';
-import { accountOf, findOwnNote, findOwnNotes, readNote } from './notes.js';
-import { listed, type StoryGrouping, type StoryGroupingAnswer, sharedFeature } from './platform-stories.js';
+import { accountOf, findOwnNote, findOwnNotes, ownNotesOn, readNote } from './notes.js';
+import {
+  listed,
+  type StoryGrouping,
+  type StoryGroupingAnswer,
+  sharedFeature,
+  titleKeyOf,
+} from './platform-stories.js';
 import { listFields, RankFinder, type RankReading } from './rank-field.js';
 import { type SprintCall, SprintScope } from './sprint-scope.js';
 import { refineStage } from './stage-labels.js';
@@ -102,6 +114,8 @@ const NAMES_KEPT_MS = 5 * 60_000;
 const KEYS_PER_QUERY = 100;
 /** How many pairs of slices with nearly the same title are named in one answer; the rest are counted. */
 const MAX_NEAR_MISSES = 10;
+/** The most stories out of view that one asking reads to learn which slice each is a story of. */
+const MAX_STORIES_FOLLOWED = 20;
 const MAX_TEAM_NAME = 100;
 const MAX_STATUS_NAME = 100;
 
@@ -1019,6 +1033,7 @@ export class JiraTracker implements Tracker {
    */
   forget(): void {
     this.#scanned = null;
+    this.#notesHeld.clear();
     this.#history.forget();
   }
 
@@ -1044,6 +1059,12 @@ export class JiraTracker implements Tracker {
    * Not `fresh`: from the reading the boards already share, made only if there is none, exactly
    * as a board would make it.
    *
+   * `fresh` and `recent`: for the writing of a note. From the reading the boards share when one
+   * is held that was finished within the few seconds a board keeps it, and otherwise from a
+   * fresh one, bounded as above. So the several notes of one act (a specification, its log, a
+   * line of the gate log) go by one reading, and a note is never written by a grouping older
+   * than a board would show.
+   *
    * It never rejects: a reading that cannot be had, or that was cut short so that a group might
    * lack stories, is said as `unavailable`. `requests` is what the reading this answer came from
    * took of Jira, and nothing when it was already held. With the setting off every key is a
@@ -1051,7 +1072,7 @@ export class JiraTracker implements Tracker {
    */
   async storyGroupings(
     keys: readonly string[],
-    options: { fresh?: boolean } = {},
+    options: { fresh?: boolean; recent?: boolean; titles?: boolean } = {},
   ): Promise<StoryGroupingAnswer> {
     const all = (grouping: StoryGrouping, requests = 0): StoryGroupingAnswer => ({
       groupings: keys.map(() => grouping),
@@ -1061,7 +1082,11 @@ export class JiraTracker implements Tracker {
     let scan: Scan | 'busy';
     let requests: number;
     try {
-      if (options.fresh !== false) {
+      const held = this.#scanned;
+      if (options.fresh !== false && options.recent === true && held && this.#isKept(held)) {
+        scan = await held.reading;
+        requests = 0;
+      } else if (options.fresh !== false) {
         scan = await this.#freshScan();
         requests = scan === 'busy' ? 0 : (scan.requests ?? 0);
       } else {
@@ -1078,7 +1103,11 @@ export class JiraTracker implements Tracker {
     if (scan.degraded) return all({ kind: 'unavailable', why: 'Jira took too long' }, requests);
     const read = scan;
     const plain = new Set(read.plain.map((issue) => issue.key));
-    const cut: StoryGrouping = { kind: 'unavailable', why: 'not every story could be read' };
+    const cut: StoryGrouping = {
+      kind: 'unavailable',
+      why: 'not every story could be read',
+      ...(options.titles === true ? { cut: true } : {}),
+    };
     return {
       requests,
       groupings: keys.map((key): StoryGrouping => {
@@ -1091,11 +1120,14 @@ export class JiraTracker implements Tracker {
         // The oldest stories were not read: a group may lack some, and another story may lead it.
         if (read.cut) return cut;
         const slice = group.all[0].issue.key;
-        if (slice !== key) return { kind: 'member', slice };
-        if (group.all.length === 1) return { kind: 'single' };
+        // Only for whoever asks: the title the stories share, as titles are compared here.
+        const title = options.titles === true ? { title: group.all[0].groupKey } : {};
+        if (slice !== key) return { kind: 'member', slice, ...title };
+        if (group.all.length === 1) return { kind: 'single', ...title };
         return {
           kind: 'group',
           slice,
+          ...title,
           members: group.all.map((member) => ({ key: member.issue.key, platform: member.platform })),
         };
       }),
@@ -1170,6 +1202,11 @@ export class JiraTracker implements Tracker {
     return entry.reading;
   }
 
+  /** Whether a reading that is held was finished, and so lately that a board would still be shown it. */
+  #isKept(held: { until: number | null }): boolean {
+    return held.until !== null && this.#now() < held.until;
+  }
+
   /** The reading, or null when there is none to go by: Jira could not be read, or took too long. */
   async #scanOrNull(): Promise<Scan | null> {
     try {
@@ -1196,7 +1233,8 @@ export class JiraTracker implements Tracker {
     const call = await this.#scopeCall();
     // Settled before the reading, whoever asked for it: a slice's rank is taken from these stories.
     const rankField = (await this.#rank.find()).field;
-    const fields = ['summary', 'status', 'issuetype', 'parent', 'updated'];
+    // `created`: when each story was made, to notice a title used again for new work.
+    const fields = ['summary', 'status', 'issuetype', 'parent', 'updated', 'created'];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     if (rankField) fields.push(rankField);
     // Only when a label can say a stage: where a story stands is decided from this reading alone.
@@ -1627,6 +1665,8 @@ export class JiraTracker implements Tracker {
     const wanted = NoteMarkerSchema.parse(marker);
     const key = this.#ownKey(sliceKey);
     if (!key) return null;
+    const stories = await this.#noteStories(key);
+    if (stories) return this.#answer(await this.#heldNotes(stories), wanted, stories.incomplete);
     const account = await this.#account();
     const found = await findOwnNote(
       (path) => this.#request('GET', path, undefined, true),
@@ -1643,6 +1683,13 @@ export class JiraTracker implements Tracker {
     const none = Object.fromEntries(wanted.map((marker) => [marker, null]));
     const key = this.#ownKey(sliceKey);
     if (!key || wanted.length === 0) return none;
+    const stories = await this.#noteStories(key);
+    if (stories) {
+      const gathered = await this.#heldNotes(stories);
+      return Object.fromEntries(
+        wanted.map((marker) => [marker, this.#answer(gathered, marker, stories.incomplete)]),
+      );
+    }
     const account = await this.#account();
     const found = await findOwnNotes(
       (path) => this.#request('GET', path, undefined, true),
@@ -1657,6 +1704,251 @@ export class JiraTracker implements Tracker {
         return [marker, note ? readNote(note.body, marker) : null];
       }),
     );
+  }
+
+  /**
+   * The slice a key's notes are read for: its title key, and its stories, the one it is shown
+   * under first. Null with the setting off, and for a key that is no story at all: those are
+   * read exactly as they always were. Taken from the reading every answer about platform stories
+   * is made from, so the notes and the page cannot disagree about which stories a slice is; a
+   * story that reading does not hold (out of scope) is read for its own title and is the one
+   * story it always was. When the reading cannot be had it rejects: which tickets hold the
+   * slice's notes is then not known, and a note is never answered for from a guess.
+   */
+  async #noteStories(key: string): Promise<{ title: string; current: string[]; incomplete: boolean } | null> {
+    if (!this.#platforms) return null;
+    const platforms = this.#platforms;
+    const scan = await this.#scan();
+    if (scan.degraded) {
+      throw new PortUnavailableError(
+        'tracker',
+        new Error(
+          'Jira took too long to list the stories, so which of them hold the notes of a slice is not known',
+        ),
+      );
+    }
+    const group = scan.groupOf.get(key);
+    if (group) {
+      // The stories the slice is shown from, and no more: past those a slice's stories are not tasks either.
+      return {
+        title: titleKeyOf(text(group.all[0].issue.fields.summary), platforms, key),
+        current: group.members.map((member) => member.issue.key),
+        incomplete: scan.cut,
+      };
+    }
+    const plain = scan.plain.find((issue) => issue.key === key);
+    const summary = plain
+      ? text(plain.fields.summary)
+      : text((await this.#issue(key, ['summary', 'issuetype']))?.fields.summary);
+    if (summary === '') return null;
+    return { title: titleKeyOf(summary, platforms, key), current: [key], incomplete: false };
+  }
+
+  /** What one kind of note is answered as, saying when the stories read may not be all of them. */
+  #answer(gathered: SliceNotes, marker: string, incomplete: boolean): TrackerNote | null {
+    const answer = answerFor(gathered, marker);
+    if (!answer?.stories) return null;
+    return { ...answer, stories: { ...answer.stories, ...(incomplete ? { incomplete: true } : {}) } };
+  }
+
+  /** How long a reading of a slice's notes serves the other readers of the same page. */
+  static readonly #NOTES_KEPT_MS = 2_000;
+  /** Readings of slices' notes, by the key each slice is shown under: being made, or made a moment ago. */
+  readonly #notesHeld = new Map<string, { at: number; reading: Promise<SliceNotes> }>();
+
+  /**
+   * The notes of a slice, from a reading made within the last two seconds when there is one: a
+   * slice's page asks for its plan, its proof, its specification, its gate log and more, each in
+   * a request of its own, and they share one listing of each story's comments. Dropped by
+   * `forgetNotes`, which every write calls, so a note is read back as the ticket holds it.
+   */
+  #heldNotes(stories: { title: string; current: string[] }): Promise<SliceNotes> {
+    const name = `${stories.title}\u0001${stories.current.join(' ')}`;
+    const held = this.#notesHeld.get(name);
+    if (held && this.#now() - held.at < JiraTracker.#NOTES_KEPT_MS) return held.reading;
+    const reading = this.#gather(stories.title, stories.current);
+    this.#notesHeld.delete(name);
+    this.#notesHeld.set(name, { at: this.#now(), reading });
+    reading.catch(() => {
+      if (this.#notesHeld.get(name)?.reading === reading) this.#notesHeld.delete(name);
+    });
+    while (this.#notesHeld.size > 200) {
+      const oldest = this.#notesHeld.keys().next().value;
+      if (oldest === undefined) break;
+      this.#notesHeld.delete(oldest);
+    }
+    return reading;
+  }
+
+  /** One listing of comments for each story of the slice, and for each story its notes name that has left. */
+  async #gather(title: string, current: readonly string[]): Promise<SliceNotes> {
+    const account = await this.#account();
+    return gatherSliceNotes(title, current, (story) => {
+      // A story named by a note is only ever one of this project's: anything else holds nothing.
+      const own = this.#ownKey(story);
+      if (!own) return Promise.resolve('gone' as const);
+      return ownNotesOn((path) => this.#request('GET', path, undefined, true), own, account);
+    });
+  }
+
+  /**
+   * Every note found for the slice this key is a story of, read now and not from a moment ago:
+   * what the writer goes by to know which note it may replace. For a key that is no platform's
+   * story, the notes on that one story.
+   */
+  async sliceNotes(key: string): Promise<SliceNotes> {
+    const own = this.#ownKey(key);
+    const stories = own ? await this.#noteStories(own) : null;
+    if (!own || !stories)
+      return { title: '', current: [key], extra: [], over: false, gone: [], unreadable: [], notes: [] };
+    const gathered = await this.#gather(stories.title, stories.current);
+    const scan = await this.#scan();
+    return { ...gathered, carrying: (title) => this.#carrying(scan, title, gathered.current) };
+  }
+
+  /** The stories in scope, apart from `own`, that carry this title key by the reading given. */
+  #carrying(scan: Scan, title: string, own: readonly string[]): string[] {
+    const platforms = this.#platforms;
+    const carrying = title.startsWith('=')
+      ? scan.plain.filter((issue) => `=${issue.key}` === title).map((issue) => issue.key)
+      : scan.groups
+          .filter(
+            (group) =>
+              platforms && titleKeyOf(text(group.all[0].issue.fields.summary), platforms, '') === title,
+          )
+          .flatMap((group) => group.all.map((member) => member.issue.key));
+    return carrying.filter((story) => !own.includes(story)).slice(0, 20);
+  }
+
+  async slicesOf(tickets: ReadonlyArray<{ key: string; title: string }>): Promise<Array<string | null>> {
+    if (!this.#platforms) return tickets.map((ticket) => ticket.key);
+    const platforms = this.#platforms;
+    const scan = await this.#scan();
+    if (scan.degraded) {
+      throw new PortUnavailableError(
+        'tracker',
+        new Error('Jira took too long to list the stories, so which of them are one slice is not known'),
+      );
+    }
+    const answers: Array<string | null> = [];
+    let followed = 0;
+    for (const ticket of tickets) {
+      const key = this.#ownKey(ticket.key) ?? ticket.key;
+      const group = scan.groupOf.get(key);
+      if (group) {
+        answers.push(group.all[0].issue.key);
+        continue;
+      }
+      // Not among the stories read. One whose title names no platform is the one story it always was.
+      if (!platformTitle(ticket.title, platforms)) {
+        answers.push(key);
+        continue;
+      }
+      // A platform's story out of view: a note or a pointer on it says which slice it is a story
+      // of, when that slice has been written to. It belongs to that slice only if a slice of that
+      // title is in view and its own notes name this story back.
+      let slice: string | null = null;
+      if (followed < MAX_STORIES_FOLLOWED) {
+        followed += 1;
+        const account = await this.#account();
+        const own = await ownNotesOn((path) => this.#request('GET', path, undefined, true), key, account);
+        const titles =
+          own === 'gone' ? [] : own.flatMap((note) => (note.recorded ? [note.recorded.title] : []));
+        const there = scan.groups.find((one) => titles.includes(one.all[0].groupKey));
+        if (there) {
+          const lead = there.all[0].issue.key;
+          const stories = await this.#noteStories(lead);
+          const gathered = stories ? await this.#heldNotes(stories) : null;
+          if (gathered?.extra.includes(key)) slice = lead;
+        }
+      }
+      answers.push(slice);
+    }
+    return answers;
+  }
+
+  async titlesOf(sliceKeys: readonly string[]): Promise<Array<string | null>> {
+    const platforms = this.#platforms;
+    if (!platforms) return sliceKeys.map(() => null);
+    const scan = await this.#scan();
+    return sliceKeys.map((given) => {
+      const group = scan.groupOf.get(this.#ownKey(given) ?? given);
+      return group ? titleKeyOf(text(group.all[0].issue.fields.summary), platforms, given) : null;
+    });
+  }
+
+  /** Whether notes are kept by a slice's title here: only where stories are shown as one slice. */
+  get notesByTitle(): boolean {
+    return Boolean(this.#platforms);
+  }
+
+  async notesApart(sliceKey: string): Promise<NotesApart | null> {
+    const key = this.#ownKey(sliceKey);
+    if (!key) return null;
+    const stories = await this.#noteStories(key);
+    if (!stories) return null;
+    const apart = notesApart(await this.#heldNotes(stories), stories.incomplete);
+    // Which of the other titles some story in scope still carries: read from the stories as
+    // they were just read, with nothing more asked of Jira.
+    const scan = await this.#scan();
+    const alive: NotesApart['alive'] = [];
+    for (const title of new Set(
+      apart.notCounted.flatMap((note) => (note.title === null ? [] : [note.title])),
+    )) {
+      const others = this.#carrying(scan, title, apart.members);
+      if (others.length > 0) alive.push({ title, stories: others });
+    }
+    return { ...apart, alive, reused: this.#reused(scan, key, await this.#heldNotes(stories)) };
+  }
+
+  /**
+   * Stories of the slice whose records look like an earlier piece of work under the same title.
+   * Two signs, both from what was read already: a story that is released while another has not
+   * been started; and notes for the slice on a story that are older than the creation of the
+   * slice's newest story by more than `reusedTitleDays`. It only says: nothing is split.
+   */
+  #reused(scan: Scan, key: string, gathered: SliceNotes): NotesApart['reused'] {
+    const group = scan.groupOf.get(key);
+    if (!group) return [];
+    const day = (at: number): string => new Date(at).toISOString().slice(0, 10);
+    const time = (said: unknown): number => {
+      const at = typeof said === 'string' ? Date.parse(said) : Number.NaN;
+      return Number.isFinite(at) ? at : 0;
+    };
+    const found = new Map<string, NotesApart['reused'][number]>();
+    const waiting = group.all.some(
+      (member) => member.stage !== null && stageIndex(member.stage) < stageIndex('in-build'),
+    );
+    for (const member of group.all) {
+      if (!waiting || member.stage === null || !isReleased(member.stage)) continue;
+      const finished = time(member.issue.fields.updated);
+      found.set(member.issue.key, {
+        story: member.issue.key,
+        finished: finished > 0 ? day(finished) : null,
+        notes: null,
+        days: null,
+      });
+    }
+    const days = this.#config.platformStories?.reusedTitleDays ?? 60;
+    const newest = Math.max(0, ...group.all.map((member) => time(member.issue.fields.created)));
+    if (newest > 0) {
+      const latest = new Map<string, number>();
+      for (const note of gathered.notes) {
+        if (!note.counted || note.marker === POINTER_MARKER || note.at <= 0) continue;
+        latest.set(note.on, Math.max(latest.get(note.on) ?? 0, note.at));
+      }
+      for (const [story, at] of latest) {
+        if (found.has(story) || newest - at <= days * 86_400_000) continue;
+        // The newest story itself made no such notes: they were there before it was.
+        found.set(story, { story, finished: null, notes: day(at), days });
+      }
+    }
+    return [...found.values()].slice(0, 5);
+  }
+
+  /** Drops what is held of slices' notes: something was written, and it must be read back as it now is. */
+  forgetNotes(): void {
+    this.#notesHeld.clear();
   }
 
   #accountId: string | undefined;

@@ -63,6 +63,8 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 - `{ "kind": "memory" }`: the sample data.
 - `{ "kind": "jira", ... }`: a Jira Cloud project. Every setting is in [jira.md](jira.md).
 
+`tracker.platformStories` (several stories, one for each platform, shown as one slice) and `tracker.writes.enabled` may be on together. Everything Rangefinder keeps as a note then works for such a slice: each note records the slice's title key, and counts for the slice whose title key it records and for no other; the tasks of an approved plan are not created for it. The rule, worked examples, what it costs, and what happens when a slice's stories or title change are in "Notes on a slice shown from several stories" in [jira.md](jira.md). With `tracker.kind: memory`, `groupedSlice: true` adds one sample slice shown from three stories; `groupedNotes: true` with it adds notes as they stand after its stories have changed (a story that left, two plans, and a plan made under another title), and `groupedNotes: retitled` adds them as they stand after the title was edited on every story, with the offer to take them up (as copies). `tracker.platformStories.reusedTitleDays` (60) is how much older than the slice's newest story a story's notes may be before the page says the title may have been used again; it is set in the file only. `rangefinder check` says what is and is not available.
+
 ### `tracker.moves`
 
 Whether signed-in people may move work from the boards, each as themselves with their own Jira account. Only ever set in this file; left out, nothing can be moved and nothing changes. [moves.md](moves.md) has the whole of it.
@@ -262,7 +264,7 @@ Proof and release: see [release.md](release.md). Only read when `modules.release
 | `owners`       | `[]`                                 | Who may record the decision to release, by the address they sign in with. Letter case is ignored. Empty, nobody can; with local identity the one local person always can. At most 50.                                                                                     |
 | `flags`        | `{ kind: recorded }`                 | Where the state of a flag comes from. `recorded` is the only kind: a person records each step on the slice. A flag service will be another kind.                                                                                                                          |
 
-An address in `owners` counts only when the identity provider says it is verified, as for `admins` (and `identity.adminsNeedVerifiedEmail: false` relaxes both alike). With `tracker.writes.enabled` off, everything can be read and nothing can be recorded. `rangefinder check` says all of this under "Proof and release".
+An address in `owners` counts only when the identity provider says it is verified, as for `admins` (and `identity.adminsNeedVerifiedEmail: false` relaxes both alike). With `tracker.writes.enabled` off, everything can be read and nothing can be recorded. With `tracker.platformStories`, a release lists a slice shown from several stories once, with its stories. `rangefinder check` says all of this under "Proof and release".
 
 ## `documents` and `specify`
 

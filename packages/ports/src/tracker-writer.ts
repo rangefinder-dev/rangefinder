@@ -28,6 +28,52 @@ export const NoteInputSchema = z.strictObject({
   text: z.string().min(1).max(MAX_NOTE_CHARS),
   /** The signed-in person the note is written for. The adapter names them in what it writes. */
   actor: UserSchema,
+  /**
+   * Only meant for a slice a tracker shows from several stories; ignored for any other.
+   * `union`: the text holds everything every counted note of this kind held, on whichever of the
+   * slice's stories (a log, a list of results): it is written on the story the slice is shown
+   * under. Left out, the kind is one thing at a time (a plan, a specification): the note read as
+   * the slice's, the one written last, is the one replaced, where it is.
+   */
+  union: z.boolean().optional(),
+  /**
+   * Which of several notes of the kind this is, for a kind a slice may hold several of at once
+   * (an approval names the hash of the plan it is of). Only a note with the same part is replaced.
+   */
+  part: z
+    .string()
+    .regex(/^[A-Za-z0-9._:-]{1,80}$/)
+    .optional(),
+  /** With `part`, for a new note: the story to make it on, beside what it belongs to. */
+  beside: z.string().min(1).max(100).optional(),
+  /**
+   * A person's choice or taking up: exactly this note, on this story of the slice, is written
+   * again where it is, with the text given, as the slice's.
+   */
+  replace: z.strictObject({ on: z.string().min(1).max(100), id: z.string().min(1).max(100) }).optional(),
+  /**
+   * What the write was made from, for a kind that is one thing at a time: the note the caller
+   * read as the slice's (`id` null when it read none). When that is no longer the one written
+   * last, nothing is written: another act came between.
+   */
+  from: z.strictObject({ id: z.string().min(1).max(100).nullable() }).optional(),
+  /**
+   * The note is a copy of others, taken up for this slice: `of` names them (`STORY#id`) and is
+   * kept in the note for good. For a kind that is one thing at a time the copy also keeps who
+   * made the original (`by`) and when (`at`, milliseconds), and says who took it up: the actor.
+   * A list is its own record, by whoever wrote it last, and keeps only `of`.
+   */
+  copy: z
+    .strictObject({
+      by: z.string().max(100).nullable(),
+      at: z.number().int().min(0).nullable(),
+      of: z.array(z.string().min(3).max(210)).max(100),
+      /** The title the originals were made under: the writer refuses when a story in scope carries it at the write. */
+      under: z.string().min(1).max(300).optional(),
+    })
+    .optional(),
+  /** Notes of the kind that the caller found it could not read: never replaced by this write. */
+  spare: z.array(z.string().min(1).max(100)).max(200).optional(),
 });
 export type NoteInput = z.infer<typeof NoteInputSchema>;
 

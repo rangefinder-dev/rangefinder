@@ -1,6 +1,14 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomBytes } from 'node:crypto';
 import type { Deps } from '@rangefinder-dev/compose';
 import { brief, type GateEntry, type User } from '@rangefinder-dev/core';
-import { MAX_NOTE_CHARS } from '@rangefinder-dev/ports';
+import {
+  everyNote,
+  MAX_NOTE_CHARS,
+  PortUnavailableError,
+  type ReadNote,
+  SliceStoriesRefusedError,
+} from '@rangefinder-dev/ports';
 
 export type { GateEntry } from '@rangefinder-dev/core';
 
@@ -38,6 +46,134 @@ function parseLine(line: string): GateEntry | null {
   return by && what ? { at, by, what } : null;
 }
 
+const TIMED = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/;
+/** What tells one entry from another just like it, at the end of a line: written where a slice is shown from stories. */
+const ENTRY_ID = / \[#([0-9a-f]{8})\]$/;
+const withoutId = (text: string): string => text.replace(ENTRY_ID, '');
+
+/**
+ * The lines of the log as it is kept, oldest first. Where a slice shown from several stories
+ * holds a log on more than one of them, every line any of them holds, in the order of their
+ * times: no line is left out because another story's log is newer. A line is one entry by its
+ * id, which is carried when a log is written again elsewhere; a line with no id is one entry of
+ * the story it is on, so that two alike on two stories are two. One log is read exactly as it
+ * is written.
+ */
+function linesOf(note: ReadNote | null | undefined): string[] {
+  const every = everyNote(note).map((one) => ({
+    on: one.on ?? '',
+    lines: one.text
+      .split('\n')
+      .map((kept) => kept.trimEnd())
+      .filter((kept) => kept !== ''),
+  }));
+  if (every.length < 2) return every[0]?.lines ?? [];
+  const all: string[] = [];
+  const seen = new Set<string>();
+  let dropped = false;
+  // The oldest note first, so that lines with the same time keep the order they were written in.
+  for (const { on, lines } of every.reverse()) {
+    for (const line of lines) {
+      if (line === DROPPED_LINE) {
+        dropped = true;
+        continue;
+      }
+      const id = ENTRY_ID.exec(line)?.[1];
+      const identity = id !== undefined ? `#${id}` : `${on}\u0001${line}`;
+      if (seen.has(identity)) continue;
+      seen.add(identity);
+      all.push(line);
+    }
+  }
+  const time = (line: string): string => TIMED.exec(line)?.[0] ?? '';
+  const sorted = all
+    .map((line, at) => ({ line, at }))
+    .sort((a, b) => (time(a.line) < time(b.line) ? -1 : time(a.line) > time(b.line) ? 1 : a.at - b.at))
+    .map((one) => one.line);
+  return dropped ? [DROPPED_LINE, ...sorted] : sorted;
+}
+
+/** For each slice of each tracker: settled when every line begun for it has finished being written. */
+const turns = new WeakMap<object, Map<string, Promise<void>>>();
+
+/**
+ * Lines for one slice of one tracker go one at a time, in the order they were asked for, each
+ * reading the log only after the one before has finished writing it: the log is read and written
+ * back, and two at once would each write back what they read. `work` is begun when its turn
+ * comes; whoever comes next waits for `done`, which is the write itself, however long ago its
+ * caller stopped waiting for the answer. A caller whose turn has not come within `waitMs` gives
+ * up: its work is never begun, so it writes nothing, and it is answered with `gaveUp`.
+ */
+function inTurn<T>(
+  tracker: object,
+  sliceKey: string,
+  waitMs: number,
+  work: () => { answer: Promise<T>; done: Promise<unknown> },
+  gaveUp: () => T,
+): Promise<T> {
+  let held = turns.get(tracker);
+  if (!held) {
+    held = new Map();
+    turns.set(tracker, held);
+  }
+  const lines = held;
+  const before = lines.get(sliceKey) ?? Promise.resolve();
+  let finish: () => void = () => undefined;
+  const mine = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const tail = Promise.all([before, mine]).then(() => undefined);
+  lines.set(sliceKey, tail);
+  void tail.then(() => {
+    if (lines.get(sliceKey) === tail) lines.delete(sliceKey);
+  });
+  const turn = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), waitMs);
+    timer.unref?.();
+    void before.then(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+  return turn.then((came) => {
+    if (!came) {
+      finish();
+      return gaveUp();
+    }
+    const begun = work();
+    void begun.done.then(finish, finish);
+    return begun.answer;
+  });
+}
+
+/** What became of one line: written, not needed, or not written and why. */
+export type GateOutcome = { written: true } | { written: false; why: string | null };
+
+/** The lines that could not be written while one request was answered: for the answer to carry, and the log. */
+const unwritten = new AsyncLocalStorage<string[]>();
+
+/**
+ * Runs `work` and answers with the gate-log lines that could not be written while it ran, in
+ * plain words. A line that is not written is never silent: the act it records still stands, and
+ * whoever made it is told.
+ */
+export async function withGateNotices<T>(work: () => Promise<T>): Promise<{ answer: T; notices: string[] }> {
+  const notices: string[] = [];
+  const answer = await unwritten.run(notices, work);
+  return { answer, notices };
+}
+
+/**
+ * Something the act being answered has to say beside its answer, in plain words: carried the
+ * same way as a gate-log line that could not be written, and shown by the page the same way.
+ */
+export const sayBeside = (words: string): void => {
+  unwritten.getStore()?.push(words.slice(0, 600));
+};
+
+/** In a sentence: the act was recorded, and its line in the gate log was not. */
+export const gateNotice = (why: string): string => `Recorded; its gate-log line could not be written: ${why}`;
+
 /**
  * Adds one line to the slice's gate log. Best effort, and it never throws: the act being logged has
  * already happened, and must not be reported as failed because its log line was. True when the line
@@ -47,7 +183,9 @@ function parseLine(line: string): GateEntry | null {
  * header): each is made one bounded line, and the name loses its colons, so neither can pass for a
  * second entry or change who an entry is read as being by.
  *
- * It reads the note and writes it back, so two acts at the same instant can lose one of the two lines.
+ * It reads the note and writes it back, so the lines of one slice are written one after another
+ * in this process: two acts at the same instant both keep their line. Another process (a build
+ * reporting evidence) is not ordered with these.
  */
 export async function recordGate(
   deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
@@ -56,18 +194,46 @@ export async function recordGate(
   actor: User,
   options: { budgetMs?: number } = {},
 ): Promise<boolean> {
-  // The act is done and the person is waiting on it. A slow tracker costs them this long and no more;
-  // a line that lands after that is still a true line.
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => resolve(false), options.budgetMs ?? DEFAULT_BUDGET_MS);
-    timer.unref?.();
-  });
-  try {
-    return await Promise.race([write(deps, sliceKey, what, actor), late]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return (await recordGateLine(deps, sliceKey, what, actor, options)).written;
+}
+
+/**
+ * As `recordGate`, saying why when the line was not written. `why` null: there was nothing to
+ * write (no writer, or the very same line by the same person is already the last). Otherwise a
+ * sentence, which is also handed to whatever is answering the request (`withGateNotices`).
+ */
+export async function recordGateLine(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  sliceKey: string | null | undefined,
+  what: string,
+  actor: User,
+  options: { budgetMs?: number } = {},
+): Promise<GateOutcome> {
+  const budget = options.budgetMs ?? DEFAULT_BUDGET_MS;
+  // The act is done and the person is waiting on it. A slow tracker costs them the wait for the
+  // line's turn and then the wait for its write, each this long and no more. A write that was
+  // begun and outlasts its wait may still land, and that is what is said; a line whose turn
+  // never came was never begun, and that is what is said of it.
+  const begin = (): { answer: Promise<GateOutcome>; done: Promise<unknown> } => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<GateOutcome>((resolve) => {
+      timer = setTimeout(
+        () => resolve({ written: false, why: 'the tracker took too long. The line may still be written.' }),
+        budget,
+      );
+      timer.unref?.();
+    });
+    const done = write(deps, sliceKey, what, actor);
+    return { answer: Promise.race([done, late]).finally(() => clearTimeout(timer)), done };
+  };
+  const outcome = await (sliceKey
+    ? inTurn(deps.tracker, sliceKey, budget, begin, () => ({
+        written: false as const,
+        why: 'earlier lines for this slice were still being written when the wait for its turn ran out. This line was not written.',
+      }))
+    : begin().answer);
+  if (!outcome.written && outcome.why !== null) unwritten.getStore()?.push(gateNotice(outcome.why));
+  return outcome;
 }
 
 async function write(
@@ -75,26 +241,30 @@ async function write(
   sliceKey: string | null | undefined,
   what: string,
   actor: User,
-): Promise<boolean> {
+): Promise<GateOutcome> {
   try {
-    if (!deps.trackerWriter || !sliceKey) return false;
+    if (!deps.trackerWriter || !sliceKey) return { written: false, why: null };
     const said = oneLine(what, MAX_WHAT_CHARS);
-    if (said === '') return false;
+    if (said === '') return { written: false, why: null };
     // Colons of every kind go: in the raw note, a look-alike would read as the end of the name.
     const by =
       oneLine(actor.name.replace(/[:\uFF1A\uA789\u2236\uFE55]/g, ' '), MAX_BY_CHARS) || 'a signed-in person';
     const at = deps.clock.now().toISOString();
-    const line = `${at.slice(0, 10)} ${at.slice(11, 16)}  ${by}: ${said}`;
 
+    // Read to be written: never from what was read a moment ago.
+    deps.tracker.forgetNotes?.();
     const note = await deps.tracker.getNote(sliceKey, GATE_LOG_MARKER);
+    // Where the tracker shows stories as one slice, an entry carries an id: a log may be written
+    // again on another story, and the entry must be known for the same one there.
+    const ofStories =
+      note?.stories !== undefined ||
+      (note === null && ((await deps.tracker.notesApart?.(sliceKey)) ?? null) !== null);
+    const line = `${at.slice(0, 10)} ${at.slice(11, 16)}  ${by}: ${said}${ofStories ? ` [#${randomBytes(4).toString('hex')}]` : ''}`;
     // Lines that are not entries stay until they are the oldest: someone wrote them, and it is their ticket.
-    const lines = (note?.text ?? '')
-      .split('\n')
-      .map((kept) => kept.trimEnd())
-      .filter((kept) => kept !== '');
+    const lines = linesOf(note);
     // The same thing by the same person twice running adds nothing, and repeating it would push older lines out.
     const last = parseLine(lines.at(-1) ?? '');
-    if (last && last.by === by && last.what === said) return false;
+    if (last && last.by === by && withoutId(last.what) === said) return { written: false, why: null };
     let dropped = false;
     while (lines[0] === DROPPED_LINE) {
       lines.shift();
@@ -108,10 +278,26 @@ async function write(
       dropped = true;
     }
     const text = (dropped ? [DROPPED_LINE, ...lines] : lines).join('\n');
-    const written = await deps.trackerWriter.upsertNote(sliceKey, { marker: GATE_LOG_MARKER, text, actor });
-    return written !== null;
-  } catch {
-    return false;
+    // A union: every line every story's log held is in it.
+    const written = await deps.trackerWriter.upsertNote(sliceKey, {
+      marker: GATE_LOG_MARKER,
+      text,
+      actor,
+      union: true,
+    });
+    return written !== null
+      ? { written: true }
+      : { written: false, why: 'the slice is not there to be written to.' };
+  } catch (error) {
+    // Whatever stopped it is said in words of our own: a refusal's fixed phrase, or that the tracker failed.
+    if (error instanceof SliceStoriesRefusedError) return { written: false, why: error.reason };
+    return {
+      written: false,
+      why:
+        error instanceof PortUnavailableError
+          ? 'the tracker could not be reached or refused the write.'
+          : 'writing it failed.',
+    };
   }
 }
 
@@ -159,14 +345,14 @@ export async function readGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string)
   const note = await deps.tracker.getNote(sliceKey, GATE_LOG_MARKER);
   if (!note) return [];
   const entries: GateEntry[] = [];
-  for (const line of note.text.split('\n')) {
+  for (const line of linesOf(note)) {
     const entry = parseLine(line);
     // Whoever edited the note may have put anything on a line: what is handed on is bounded all the same.
     if (entry)
       entries.push({
         at: entry.at,
         by: oneLine(entry.by, MAX_BY_CHARS),
-        what: oneLine(entry.what, MAX_WHAT_CHARS),
+        what: oneLine(withoutId(entry.what), MAX_WHAT_CHARS),
       });
   }
   return entries.slice(-MAX_GATE_ENTRIES).reverse();
