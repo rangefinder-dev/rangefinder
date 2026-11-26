@@ -137,7 +137,12 @@ test('tests tagged with ids the slice had when evidence was last recorded are sa
     history: [],
     runs: [],
   });
-  await writer.upsertNote('CLAIM-30', { marker: 'proof:production', text, actor: { id: 'a', name: 'A', email: 'a@example.test' }, union: true });
+  await writer.upsertNote('CLAIM-30', {
+    marker: 'proof:production',
+    text,
+    actor: { id: 'a', name: 'A', email: 'a@example.test' },
+    union: true,
+  });
   const { err } = await report(d, 'CLAIM-30');
   expect(err).toContain(
     'Warning: evidence recorded before names CLAIM-31-E1, which this slice\u2019s examples no longer include: they are now CLAIM-30-E1. That evidence is kept and proves none of them. Tests still tagged with the old ids record nothing: tag them with the ids above.',

@@ -108,8 +108,8 @@ function NoteChoices({
   return (
     <div className="notice">
       <p>
-        Choosing writes that story’s note again as it is, in your name, so that it is the one used.
-        No other note is changed.
+        Choosing writes that story’s note again as it is, in your name, so that it is the one used. No other
+        note is changed.
       </p>
       <p>
         {choices.map((choice) => (

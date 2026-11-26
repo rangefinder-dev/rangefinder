@@ -61,7 +61,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 - `{ "kind": "memory" }`: the sample data.
 - `{ "kind": "jira", ... }`: a Jira Cloud project. Every setting is in [jira.md](jira.md).
 
-`tracker.platformStories` (several stories, one for each platform, shown as one slice) and `tracker.writes.enabled` may be on together. Everything Rangefinder keeps as a note is then kept on the story such a slice is shown under and read from all of its stories; the tasks of an approved plan are not created for it. What that costs, and what happens when the story a slice is shown under changes, is in "Notes on a slice shown from several stories" in [jira.md](jira.md). `rangefinder check` says what is and is not available.
+`tracker.platformStories` (several stories, one for each platform, shown as one slice) and `tracker.writes.enabled` may be on together. Everything Rangefinder keeps as a note then works for such a slice: each note says which stories its slice had, counts only for the slice it was made for, and is never written over unread; the tasks of an approved plan are not created for it. The rules, what they cost, and what happens when a slice's stories change are in "Notes on a slice shown from several stories" in [jira.md](jira.md). With `tracker.kind: memory`, `groupedSlice: true` adds one sample slice shown from three stories, and `groupedNotes: true` with it adds notes as they stand after its stories have changed. `rangefinder check` says what is and is not available.
 
 ### `tracker.moves`
 

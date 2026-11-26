@@ -73,7 +73,7 @@ A "Specification" section. While a specification is shown there, the page's own 
 
 ### A slice shown from several stories
 
-With `tracker.platformStories` ([jira.md](jira.md)), the specification of a slice shown from several platform stories is kept on the story the slice is shown under and read from all of them; the page no longer says that nothing can be recorded. **A specification keeps the key it was made under**: its examples stay `CLAIM-30-E1` when a story with a lower number comes to lead the slice, so tests tagged with those ids and the evidence recorded for them still match, and the slice's page says "This slice was CLAIM-30 when its specification was first kept." If that story later stops being one of the slice's stories, the specification names a ticket that is not the slice's and is shown as unreadable, never as another slice's.
+With `tracker.platformStories` ([jira.md](jira.md), "Notes on a slice shown from several stories"), a slice shown from several platform stories has one specification. It is the one written last among the specifications that were made for the slice, on whichever of its stories; each act replaces that note where it is, and a first specification is made on the story the slice is shown under. **A specification keeps the key it was made under**: its examples stay `CLAIM-30-E1` when a story with a lower number comes to lead the slice, and when CLAIM-30 itself leaves, so tests tagged with those ids and the evidence recorded for them still match; the slice's page says "This slice was CLAIM-30 when its specification was first kept." Where two of its stories hold differing specifications the page says which is used and a person can choose. A specification on one of its stories that was made when that story was a slice of its own is not the slice's: it is said, it feeds no examples, and it is never written over. A whole specification that names another slice is said to be that; "does not read as one" is said only of a note that does not parse or is of a newer version.
 
 ### With writing to the tracker off
 
@@ -215,7 +215,7 @@ Only that last line is read back. The words above it are for whoever opens the t
 ## What it costs the tracker
 
 - A specification's notes are held for five seconds after they are read, in the server's memory, and dropped when something is written from this server. So the several requests of one page share one reading. A change made by another server, or by hand in the tracker, can take up to five seconds to show.
-- Reading one slice costs one reading of the ticket's comments more than before (two when the specification is in two notes and the history is wanted). For a slice shown from several stories (`tracker.platformStories`) one reading is one listing for each of its stories.
+- Reading one slice costs one reading of the ticket's comments more than before (two when the specification is in two notes and the history is wanted). For a slice shown from several stories (`tracker.platformStories`) one reading is one listing for each of its stories, shared for two seconds by everything the slice's page asks for.
 - **A view of the walk** reads the specification of each slice in Ready or later, up to 20 of them, four at a time: with Jira, one listing of a ticket's comments for each (two for a specification kept in two notes). Twenty slices is twenty to forty requests the first time, and none for the next five seconds. The other boards and the slice list read no specification at all.
 
 ## On the boards

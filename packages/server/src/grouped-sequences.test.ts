@@ -475,3 +475,48 @@ describe('a specification that names a story the slice no longer has', () => {
     expect(w.stored('CLAIM-12')).toBe(before);
   });
 });
+
+describe('what it costs the tracker', () => {
+  test('a slice’s page lists each story’s comments once for everything on it; a write reads them once more and writes once', async () => {
+    const w = world([story('CLAIM-12', '[And] Status polling'), story('CLAIM-13', '[iOS] Status polling')]);
+    await w.keepPlan('CLAIM-12', 'A plan.');
+    await w.evidence('CLAIM-12', 'test');
+    const listings = () =>
+      w.fake.calls.filter((call) => call.method === 'GET' && call.path.includes('/comment')).length;
+    const scans = () =>
+      w.fake.calls.filter((call) =>
+        String((call.body as { jql?: string } | undefined)?.jql).endsWith('ORDER BY key DESC'),
+      ).length;
+    w.later();
+    const [before, scanned] = [listings(), scans()];
+    // Everything the page asks for, as the browser asks: at once.
+    await Promise.all([
+      w.slice('CLAIM-12'),
+      w.plan('CLAIM-12'),
+      w.proof('CLAIM-12'),
+      w.spec('CLAIM-12'),
+      w.gate('CLAIM-12'),
+    ]);
+    expect(listings() - before).toBe(2);
+    expect(scans() - scanned).toBe(1);
+
+    // One write of evidence: its own reading of the two stories, the write, the reading back,
+    // and the same again for its line in the gate log.
+    w.later();
+    const calls = w.fake.calls.length;
+    const at = listings();
+    await w.post('/api/slices/CLAIM-12/proof/evidence', {
+      exampleId: 'CLAIM-12-E1',
+      environment: 'production',
+      result: 'passed',
+      flag: 'on',
+      note: '',
+    });
+    const made = w.fake.calls.slice(calls);
+    expect(
+      made.filter((call) => call.method === 'POST' && call.path.endsWith('/comment')).length +
+        made.filter((call) => call.method === 'PUT').length,
+    ).toBe(2);
+    expect({ listings: listings() - at, requests: made.length }).toEqual({ listings: 14, requests: 23 });
+  });
+});

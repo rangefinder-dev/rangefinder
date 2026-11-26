@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { SlicePage } from './SlicePage';
 import { jsonResponse, mockFetch, sliceDetail } from './test/fixtures';
@@ -145,15 +145,22 @@ describe('SlicePage', () => {
           sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
           return jsonResponse(200, { kept: ['plan'] });
         }
-        return jsonResponse(200, sent.length > 0 ? { ...grouped, noteChoices: undefined, storyNotes: [] } : grouped);
+        return jsonResponse(
+          200,
+          sent.length > 0 ? { ...grouped, noteChoices: undefined, storyNotes: [] } : grouped,
+        );
       });
       renderPage();
       const button = await screen.findByRole('button', { name: 'Use the plan on CLAIM-1' });
       expect(sent).toEqual([]);
       await user.click(button);
-      expect(sent).toEqual([{ url: '/api/slices/CLAIM-1/notes/keep', body: { kind: 'plan', story: 'CLAIM-1' } }]);
+      expect(sent).toEqual([
+        { url: '/api/slices/CLAIM-1/notes/keep', body: { kind: 'plan', story: 'CLAIM-1' } },
+      ]);
       // The page is read again, and what it now says is what is shown.
-      await waitFor(() => expect(screen.queryByRole('button', { name: /Use the plan/ })).not.toBeInTheDocument());
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: /Use the plan/ })).not.toBeInTheDocument(),
+      );
     });
 
     it('a choice that is refused says why, in the server\u2019s words, and changes nothing', async () => {
@@ -161,7 +168,10 @@ describe('SlicePage', () => {
       const fetchMock = mockFetch();
       fetchMock.mockImplementation(async (_url, init) =>
         init?.method === 'POST'
-          ? jsonResponse(409, { error: 'no_such_note', reason: 'CLAIM-7 holds no note of this kind for this slice.' })
+          ? jsonResponse(409, {
+              error: 'no_such_note',
+              reason: 'CLAIM-7 holds no note of this kind for this slice.',
+            })
           : jsonResponse(200, {
               ...sliceDetail,
               slice: { ...sliceDetail.slice, grouped: { from: ['CLAIM-1', 'CLAIM-7'] } },

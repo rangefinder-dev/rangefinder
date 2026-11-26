@@ -9,6 +9,7 @@ import {
   FUTURE_SKEW_MS,
   flagState,
   isLinkUrl,
+  matchExampleTag,
   type ProofState,
   RELEASE_GROUP_WORDS,
   RELEASE_GROUPS,
@@ -16,7 +17,6 @@ import {
   RUNG_WORDS,
   type SliceProofResponse,
   shortHash,
-  matchExampleTag,
   type User,
   unknownExampleTags,
 } from '@rangefinder-dev/core';
@@ -37,7 +37,6 @@ import {
   parseJUnit,
   readEvidence,
 } from '@rangefinder-dev/release';
-import { SPEC_MARKER } from '@rangefinder-dev/specify';
 import {
   buildReleasePack,
   listReleaseVersions,
@@ -45,6 +44,7 @@ import {
   readSliceProof,
   recordGate,
 } from '@rangefinder-dev/server';
+import { SPEC_MARKER } from '@rangefinder-dev/specify';
 import { outDirRefusal, settled, writeFresh } from './audit-command.js';
 import { AUTOMATION, InputError, type Lines } from './plan-commands.js';
 
@@ -350,7 +350,14 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
   );
   if (gone.length > 0) {
     err.push(
-      `Warning: evidence recorded before names ${gone.slice(0, 5).join(', ')}${gone.length > 5 ? ' and others' : ''}, which this slice\u2019s examples no longer include: they are now ${slice.examples.length > 0 ? slice.examples.slice(0, 5).map((example) => example.id).join(', ') : 'none'}. That evidence is kept and proves none of them. Tests still tagged with the old ids record nothing: tag them with the ids above.`,
+      `Warning: evidence recorded before names ${gone.slice(0, 5).join(', ')}${gone.length > 5 ? ' and others' : ''}, which this slice\u2019s examples no longer include: they are now ${
+        slice.examples.length > 0
+          ? slice.examples
+              .slice(0, 5)
+              .map((example) => example.id)
+              .join(', ')
+          : 'none'
+      }. That evidence is kept and proves none of them. Tests still tagged with the old ids record nothing: tag them with the ids above.`,
     );
   }
   if (stories.length > 0 && (await deps.tracker.getNote(slice.key, SPEC_MARKER)) === null) {
