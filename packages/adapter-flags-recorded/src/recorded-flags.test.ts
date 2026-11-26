@@ -120,8 +120,17 @@ test('a record that cannot be read is said to be unreadable, and is never writte
     structuredNoteText('Flag', { version: 9, sliceKey: key, steps: [] }),
   ]) {
     await writer.upsertNote(key, { marker: FLAG_MARKER, text, actor });
-    expect(await flags.read(key)).toEqual({ source: 'recorded', steps: [], unreadable: true });
+    // A whole record of another slice is said to be that, with the key it names; anything else, unreadable.
+    expect(await flags.read(key)).toEqual({
+      source: 'recorded',
+      steps: [],
+      unreadable: true,
+      ...(text.includes('OTHER-1') ? { unreadableOn: key, ofAnother: 'OTHER-1' } : {}),
+    });
     await expect(flags.record?.(key, step(), actor, at)).rejects.toBeInstanceOf(NoteUnreadableError);
+    await expect(flags.record?.(key, step(), actor, at)).rejects.toThrow(
+      text.includes('OTHER-1') ? /is not this slice\u2019s: it names OTHER-1/ : /could not read/,
+    );
     await expect(flags.record?.(key, step({ rung: 'off' }), actor, at)).rejects.toBeInstanceOf(
       NoteUnreadableError,
     );
@@ -168,18 +177,43 @@ test('the record is read through a reader the caller has already filled, when on
   expect(reading.steps).toEqual([]);
 });
 
-test('a record kept when the slice was shown under another of its stories is still read; one for a key that is none of them is not', async () => {
-  const { tracker, flags, key } = await make();
-  await flags.record?.(key, step(), actor, at);
-  const under = (members: string[]) => ({
+test('records on two stories of a slice are one ladder: every step of both, each once, in the order they were made', async () => {
+  const { tracker, writer, flags } = await make();
+  const [first, second] = (await tracker.listSlices({})).slices.map((slice) => slice.key) as [string, string];
+  await flags.record?.(first, step({ rung: 'off', note: 'Dark.' }), actor, at);
+  await flags.record?.(second, step({ rung: 'testers' }), actor, new Date('2026-11-21T10:00:00.000Z'));
+  const both = {
     getNote: async (_key: string, marker: string) => {
-      const note = await tracker.getNote(key, marker);
-      return note ? { ...note, stories: { on: key, members, also: [] } } : null;
+      const [newer, older] = [await tracker.getNote(second, marker), await tracker.getNote(first, marker)];
+      if (!newer || !older) return newer ?? older;
+      return {
+        ...newer,
+        stories: {
+          on: second,
+          members: [first, second],
+          also: [first],
+          others: [{ on: first, text: older.text, by: older.by, at: null }],
+        },
+      };
     },
-  });
-  expect((await flags.read('CLAIM-900', under(['CLAIM-900', key]))).steps).toHaveLength(1);
-  expect(await flags.read('CLAIM-900', under(['CLAIM-900', 'CLAIM-901']))).toMatchObject({
+  };
+  expect((await flags.read(first, both)).steps.map((one) => one.rung)).toEqual(['off', 'testers']);
+  // One that cannot be read is said, with the story it is on.
+  const damaged = {
+    getNote: async (key: string, marker: string) => {
+      const note = await both.getNote(key, marker);
+      return note && 'stories' in note
+        ? {
+            ...note,
+            stories: { ...note.stories, others: [{ on: first, text: 'typed over', by: null, at: null }] },
+          }
+        : note;
+    },
+  };
+  expect(await flags.read(first, damaged)).toMatchObject({
     steps: [],
     unreadable: true,
+    unreadableOn: first,
   });
+  void writer;
 });

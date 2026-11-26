@@ -90,7 +90,7 @@ import {
 } from './settings.js';
 import { listSliceSummaries, listTeams } from './slices.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
-import { storyNotes } from './story-notes.js';
+import { keepNoteFrom, storyNotes } from './story-notes.js';
 import { buildUpstream } from './upstream.js';
 
 /** The largest thing sent is a pasted plan; this leaves room for one and no more. */
@@ -137,6 +137,14 @@ type Env = {
   Variables: { user: User; deps: Deps };
   Bindings: { incoming?: { socket?: { remoteAddress?: string } } };
 };
+
+const NoteKeepSchema = z.strictObject({
+  kind: z.enum(['plan', 'specification']),
+  story: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9_]*-\d+$/)
+    .max(100),
+});
 
 export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // What the app may not change is read from here, once: who people are, which modules are on,
@@ -282,20 +290,40 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (!slice) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
-    const several = (slice.grouped?.from.length ?? 0) > 1;
     const [taskList, feature, notes] = await Promise.all([
       c.get('deps').tracker.listTasks(slice.key),
       slice.featureKey ? c.get('deps').tracker.getFeature(slice.featureKey) : null,
-      // Only a slice shown from several stories has anything to say of where its notes are.
-      several ? storyNotes(c.get('deps'), slice) : null,
+      // Only a slice the tracker shows from stories has anything to say of where its notes are.
+      slice.grouped ? storyNotes(c.get('deps'), slice) : null,
     ]);
     return c.json<SliceDetailResponse>({
       slice,
       feature,
       tasks: taskList.tasks,
       problems: taskList.problems,
-      ...(notes === null ? {} : { storyNotes: notes }),
+      ...(notes === null ? {} : { storyNotes: notes.lines }),
+      ...(notes !== null && notes.choices.length > 0 && c.get('deps').trackerWriter !== null
+        ? { noteChoices: notes.choices }
+        : {}),
     });
+  });
+
+  // A person says which story's plan, or specification, is the slice's: see ./story-notes.ts.
+  app.post('/api/slices/:key/notes/keep', async (c) => {
+    if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = NoteKeepSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    if (c.get('deps').trackerWriter === null) return c.json<ErrorResponse>({ error: 'writes_off' }, 409);
+    const done = await keepNoteFrom(
+      c.get('deps'),
+      c.req.param('key'),
+      request.data.kind,
+      request.data.story,
+      c.get('user'),
+    );
+    return c.json(done);
   });
 
   app.get('/api/slices/:key/pull-requests', async (c) => {

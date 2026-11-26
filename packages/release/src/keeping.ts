@@ -5,6 +5,8 @@ import {
   type EvidenceRun,
   emptyEvidence,
   MAX_DECISIONS_KEPT,
+  MAX_EVIDENCE_HISTORY,
+  MAX_EVIDENCE_RUNS,
   mergeEvidence,
   PROOF_NOTE_MARKER,
   type ReleaseDecision,
@@ -15,8 +17,10 @@ import {
   withoutFuture,
 } from '@rangefinder-dev/core';
 import {
+  everyNote,
   type KeepOptions,
   keepVerified,
+  NoteOfAnotherError,
   type NoteReader,
   NoteUnreadableError,
   oneAtATime,
@@ -57,22 +61,91 @@ export interface EvidenceRead {
   evidence: SliceEvidence | null;
   /** The environments whose note is there and could not be read: never treated as empty. */
   unreadable: string[];
+  /** For each of those, the story the note is on, where the tracker says. */
+  unreadableOn?: Record<string, string>;
+  /**
+   * The environments (among `unreadable`) whose note is not damaged at all: it is a whole proof
+   * note that names another slice, by the key it names.
+   */
+  ofAnother?: Record<string, string>;
   /** How many results were left out for being dated in the future. */
   ignored: number;
 }
 
-type Parsed = { state: 'none' } | { state: 'unreadable' } | { state: 'read'; note: EvidenceNote };
+type Parsed =
+  | { state: 'none' }
+  | { state: 'unreadable'; on: string | undefined }
+  /** A whole proof note of this environment that names another slice. */
+  | { state: 'other'; on: string | undefined; key: string }
+  | { state: 'read'; note: EvidenceNote };
 
-/** One environment's note. A note that is there and is not this slice's proof of this environment is unreadable. */
+const sameAs = <T>(held: readonly T[], one: T): boolean => {
+  const text = JSON.stringify(one);
+  return held.some((other) => JSON.stringify(other) === text);
+};
+
+/**
+ * One environment's evidence. Where a slice shown from several stories holds a proof note on
+ * more than one of them, it is the union of them all: every result, by example, flag state and
+ * kind, the newest of each in force and the rest history. Nothing a story holds is left out
+ * because another story's note is newer. A note that is there and does not parse as this
+ * environment's proof is unreadable, and says which story it is on.
+ */
 function parseProof(note: ReadNote | null | undefined, sliceKey: string, environment: string): Parsed {
-  if (note === null || note === undefined) return { state: 'none' };
-  const read = EvidenceNoteSchema.safeParse(readStructuredNote(note.text));
-  // Recorded for this slice: under its key, or under another of the stories it is shown from.
-  return read.success &&
-    recordedFor(note, sliceKey, read.data.sliceKey) &&
-    read.data.environment === environment
-    ? { state: 'read', note: read.data }
-    : { state: 'unreadable' };
+  const every = everyNote(note);
+  if (every.length === 0) return { state: 'none' };
+  const parsed: EvidenceNote[] = [];
+  for (const one of every) {
+    const read = EvidenceNoteSchema.safeParse(readStructuredNote(one.text));
+    // Whose it is, is the tracker's to say: for a slice of stories it answers only with notes made for the slice.
+    if (!read.success || read.data.environment !== environment) return { state: 'unreadable', on: one.on };
+    if (!recordedFor(note, sliceKey, read.data.sliceKey)) {
+      return { state: 'other', on: one.on ?? sliceKey, key: read.data.sliceKey };
+    }
+    parsed.push(read.data);
+  }
+  const [first, ...others] = parsed as [EvidenceNote, ...EvidenceNote[]];
+  if (others.length === 0) return { state: 'read', note: first };
+  let all: SliceEvidence = {
+    sliceKey,
+    entries: first.entries,
+    system: first.system,
+    history: first.history,
+    runs: first.runs,
+  };
+  for (const other of others) {
+    all = mergeEvidence(all, sliceKey, { entries: other.entries, system: other.system });
+    const history = [...all.history];
+    for (const entry of other.history) if (!sameAs(history, entry)) history.push(entry);
+    const runs = [...all.runs];
+    for (const run of other.runs) {
+      if (
+        !runs.some(
+          (held) => held.at === run.at && held.environment === run.environment && held.flag === run.flag,
+        )
+      ) {
+        runs.push(run);
+      }
+    }
+    const byTime = (a: { at: string }, b: { at: string }) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+    all = {
+      ...all,
+      // The oldest history gives way first; a result in force never does.
+      history: history.sort(byTime).slice(-MAX_EVIDENCE_HISTORY),
+      runs: runs.sort(byTime).slice(-MAX_EVIDENCE_RUNS),
+    };
+  }
+  return {
+    state: 'read',
+    note: {
+      ...first,
+      sliceKey: first.sliceKey,
+      entries: all.entries,
+      system: all.system,
+      history: all.history,
+      runs: all.runs,
+    },
+  };
 }
 
 /**
@@ -90,9 +163,15 @@ export async function readEvidence(
   const notes = await readNotes(tracker, sliceKey, environments.map(proofMarker));
   let all: SliceEvidence | null = null;
   const unreadable: string[] = [];
+  const unreadableOn: Record<string, string> = {};
+  const ofAnother: Record<string, string> = {};
   for (const environment of environments) {
     const parsed = parseProof(notes[proofMarker(environment)], sliceKey, environment);
-    if (parsed.state === 'unreadable') unreadable.push(environment);
+    if (parsed.state === 'unreadable' || parsed.state === 'other') {
+      unreadable.push(environment);
+      if (parsed.on !== undefined) unreadableOn[environment] = parsed.on;
+      if (parsed.state === 'other') ofAnother[environment] = parsed.key;
+    }
     if (parsed.state !== 'read') continue;
     all ??= emptyEvidence(sliceKey);
     all.entries.push(...parsed.note.entries);
@@ -100,9 +179,13 @@ export async function readEvidence(
     all.history.push(...parsed.note.history);
     all.runs.push(...parsed.note.runs);
   }
-  if (all === null) return { evidence: null, unreadable, ignored: 0 };
+  const on = {
+    ...(Object.keys(unreadableOn).length > 0 ? { unreadableOn } : {}),
+    ...(Object.keys(ofAnother).length > 0 ? { ofAnother } : {}),
+  };
+  if (all === null) return { evidence: null, unreadable, ignored: 0, ...on };
   const { evidence, ignored } = withoutFuture(all, now);
-  return { evidence, unreadable, ignored };
+  return { evidence, unreadable, ignored, ...on };
 }
 
 function proofSummary(note: EvidenceNote): string {
@@ -160,8 +243,11 @@ async function proofForWrite(
   environment: string,
 ): Promise<EvidenceNote | null> {
   const marker = proofMarker(environment);
+  // Read to be written, and to be read back: never from what was read a moment ago.
+  tracker.forgetNotes?.();
   const parsed = parseProof(await tracker.getNote(sliceKey, marker), sliceKey, environment);
-  if (parsed.state === 'unreadable') throw new NoteUnreadableError(marker);
+  if (parsed.state === 'other') throw new NoteOfAnotherError(marker, parsed.on, parsed.key);
+  if (parsed.state === 'unreadable') throw new NoteUnreadableError(marker, parsed.on);
   return parsed.state === 'read' ? parsed.note : null;
 }
 
@@ -192,7 +278,8 @@ export async function addEvidence(
           environment,
           mergeEvidence(asEvidence(held, sliceKey), sliceKey, incoming),
         );
-        return (await writer.upsertNote(sliceKey, { marker, text, actor })) !== null;
+        // A union: everything every story's proof note held is in it.
+        return (await writer.upsertNote(sliceKey, { marker, text, actor, union: true })) !== null;
       },
       // Held, or since replaced by something newer in the same place: either way it was not lost.
       holds: (back) =>
@@ -253,7 +340,8 @@ export async function confirmWording(
           ...(asEvidence(held, sliceKey) as SliceEvidence),
           entries,
         });
-        return (await writer.upsertNote(sliceKey, { marker, text, actor })) !== null;
+        // A union: everything every story's proof note held is in it.
+        return (await writer.upsertNote(sliceKey, { marker, text, actor, union: true })) !== null;
       },
       holds: (back) => back !== null && !back.entries.some(waiting),
     });
@@ -265,16 +353,44 @@ export interface DecisionsRead {
   decisions: ReleaseDecision[];
   /** True when there is a note and it could not be read: not the same as no decision. */
   unreadable: boolean;
+  /** The story the note that could not be read is on, where the tracker says. */
+  on?: string;
+  /** Set when the note is not damaged: it is a whole decision note that names this other slice. */
+  ofAnother?: string;
 }
 
-/** The release decisions kept on a slice, as they were kept. */
+/**
+ * The release decisions kept on a slice. Where a slice shown from several stories holds a
+ * decision note on more than one of them, every decision any of them holds, each once, in the
+ * order they were made: none is left out because another story's note is newer.
+ */
 export async function readDecisions(tracker: NoteReader, sliceKey: string): Promise<DecisionsRead> {
   const note = await tracker.getNote(sliceKey, RELEASE_DECISION_MARKER);
-  if (!note) return { decisions: [], unreadable: false };
-  const read = ReleaseDecisionsNoteSchema.safeParse(readStructuredNote(note.text));
-  return read.success && recordedFor(note, sliceKey, read.data.sliceKey)
-    ? { decisions: read.data.decisions, unreadable: false }
-    : { decisions: [], unreadable: true };
+  const decisions: ReleaseDecision[] = [];
+  for (const one of everyNote(note)) {
+    const read = ReleaseDecisionsNoteSchema.safeParse(readStructuredNote(one.text));
+    if (!read.success) {
+      return { decisions: [], unreadable: true, ...(one.on !== undefined ? { on: one.on } : {}) };
+    }
+    if (!recordedFor(note, sliceKey, read.data.sliceKey)) {
+      return { decisions: [], unreadable: true, on: one.on ?? sliceKey, ofAnother: read.data.sliceKey };
+    }
+    for (const decision of read.data.decisions) if (!sameAs(decisions, decision)) decisions.push(decision);
+  }
+  decisions.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  if (everyNote(note).length < 2) return { decisions, unreadable: false };
+  // From several notes: a person's newer decision for a release stands in place of their older
+  // one, as it does within one note. Another person's is never displaced.
+  const newest = decisions.filter(
+    (one, at) =>
+      !decisions.some(
+        (later, place) =>
+          place > at &&
+          later.versionId === one.versionId &&
+          later.email.toLowerCase() === one.email.toLowerCase(),
+      ),
+  );
+  return { decisions: newest, unreadable: false };
 }
 
 /**
@@ -291,8 +407,12 @@ export async function keepDecision(
 ): Promise<boolean> {
   const words = `Release decision for ${decision.release}: ${decision.decision === 'release' ? 'release' : 'do not release'}, by ${decision.by} on ${decision.at.slice(0, 10)}.`;
   const readForWrite = async (): Promise<ReleaseDecision[] | null> => {
+    tracker.forgetNotes?.();
     const read = await readDecisions(tracker, sliceKey);
-    if (read.unreadable) throw new NoteUnreadableError(RELEASE_DECISION_MARKER);
+    if (read.ofAnother !== undefined) {
+      throw new NoteOfAnotherError(RELEASE_DECISION_MARKER, read.on, read.ofAnother);
+    }
+    if (read.unreadable) throw new NoteUnreadableError(RELEASE_DECISION_MARKER, read.on);
     return read.decisions;
   };
   const kept = await oneAtATime(`${sliceKey}\u0001${RELEASE_DECISION_MARKER}`, () =>
@@ -308,7 +428,14 @@ export async function keepDecision(
           .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
           .slice(-MAX_DECISIONS_KEPT);
         const text = structuredNoteText(words, { version: 1, sliceKey, decisions });
-        return (await writer.upsertNote(sliceKey, { marker: RELEASE_DECISION_MARKER, text, actor })) !== null;
+        return (
+          (await writer.upsertNote(sliceKey, {
+            marker: RELEASE_DECISION_MARKER,
+            text,
+            actor,
+            union: true,
+          })) !== null
+        );
       },
       holds: (back) =>
         (back ?? []).some(

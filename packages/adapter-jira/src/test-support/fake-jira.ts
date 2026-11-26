@@ -885,6 +885,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
             ...c,
             author: { accountId: authors.get(c.id) ?? 'someone-else' },
             updated: updatedAt.get(c.id),
+            created: createdAt.get(c.id),
           })),
         });
       }

@@ -311,3 +311,33 @@ export function writeTarget(
   }
   return target(lead, undefined);
 }
+
+/** What a slice's page is told of its notes beyond the notes themselves. */
+export interface NotesApart {
+  /** The slice's stories now, the one it is shown under first. */
+  members: string[];
+  /** Stories no longer shown as part of the slice whose notes are still read: a counted note names them. */
+  left: string[];
+  /** True when notes named more stories than are read. */
+  over: boolean;
+  /** True when more stories are in scope than are read, so the slice may have stories not looked on. */
+  incomplete: boolean;
+  /**
+   * Notes of Rangefinder's own on the slice's stories that were not made for this slice: made
+   * when the story was a slice of its own, or for stories the slice no longer has. They feed
+   * nothing. They are given so that a page can say they are there, and a person can take one up.
+   */
+  notCounted: Array<{ on: string; marker: string; text: string; by: string | null; at: string | null }>;
+}
+
+export function notesApart(gathered: SliceNotes, incomplete = false): NotesApart {
+  return {
+    members: [...gathered.current],
+    left: gathered.extra.filter((story) => gathered.notes.some((note) => note.on === story && note.counted)),
+    over: gathered.over,
+    incomplete,
+    notCounted: gathered.notes
+      .filter((note) => !note.counted)
+      .map((note) => ({ on: note.on, marker: note.marker, text: note.text, by: note.by, at: iso(note.at) })),
+  };
+}

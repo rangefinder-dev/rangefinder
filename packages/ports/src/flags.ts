@@ -17,6 +17,10 @@ export interface FlagReading {
    * state is then not known, and nothing is recorded over it.
    */
   unreadable?: boolean;
+  /** The ticket the record that cannot be read is on, where the tracker says. */
+  unreadableOn?: string;
+  /** Set when that record is not damaged: it is a whole record that names this other slice. */
+  ofAnother?: string;
 }
 
 /** A step a person says they made. Who and when are not theirs to say: the caller adds them. */

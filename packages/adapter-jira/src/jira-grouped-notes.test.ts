@@ -241,23 +241,39 @@ describe('which notes are a slice’s', () => {
     }
   });
 
-  test('a note made when its story was a slice of its own is never the slice’s, on a member or on the lead', async () => {
+  test('a note made when its story was a slice of its own is never the slice\u2019s, on a member or on the lead', async () => {
     const { fake, tracker } = make();
     fake.addComment('CLAIM-13', lined('13 alone.', 'plan', 'CLAIM-13', ['CLAIM-13']), FAKE_ACCOUNT);
     fake.addComment('CLAIM-12', lined('12 alone.', 'flag', 'CLAIM-12', ['CLAIM-12']), FAKE_ACCOUNT);
     expect(await tracker.getNotes('CLAIM-12', ['plan', 'flag'])).toEqual({ plan: null, flag: null });
-    // Beside one that counts, it is named as not counted and is never the answer, however new.
-    fake.addComment(
-      'CLAIM-12',
-      lined('The slice’s.', 'plan', 'CLAIM-12', C),
-      FAKE_ACCOUNT,
-      '2020-01-01T00:00:00.000Z',
-    );
+    expect(
+      (await tracker.notesApart('CLAIM-13'))?.notCounted.map((note) => [note.on, note.marker, note.text]),
+    ).toEqual([
+      ['CLAIM-12', 'flag', '12 alone.'],
+      ['CLAIM-13', 'plan', '13 alone.'],
+    ]);
+    // Beside one that counts, made after it, it is named as not counted and is never the answer.
+    fake.addComment('CLAIM-12', lined('The slice\u2019s.', 'plan', 'CLAIM-12', C), FAKE_ACCOUNT);
     tracker.forgetNotes();
     expect(await tracker.getNote('CLAIM-13', 'plan')).toMatchObject({
-      text: 'The slice’s.',
+      text: 'The slice\u2019s.',
       stories: { on: 'CLAIM-12', also: [], notCounted: ['CLAIM-13'] },
     });
+  });
+
+  test('what a slice kept while one of its two stories was out of scope counts again when the story is back', async () => {
+    const { fake, tracker, writer, change } = make();
+    await writer.upsertNote('CLAIM-12', say('flag', 'Kept under 12.'));
+    change('CLAIM-12', { labels: [] });
+    // CLAIM-13 goes on alone: what is kept now names CLAIM-13 and no other story.
+    await writer.upsertNote('CLAIM-13', say('plan', 'Kept while 13 stood alone.'));
+    expect(JSON.stringify(fake.comments('CLAIM-13'))).toContain('\\"members\\":[\\"CLAIM-13\\"]');
+    change('CLAIM-12', { labels: ['in-flight'] });
+    expect(await tracker.getNote('CLAIM-12', 'plan')).toMatchObject({
+      text: 'Kept while 13 stood alone.',
+      stories: { on: 'CLAIM-13' },
+    });
+    expect((await tracker.notesApart('CLAIM-12'))?.notCounted).toEqual([]);
   });
 
   test('a note of another slice, placed on one of this slice’s stories, is not this slice’s', async () => {

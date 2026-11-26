@@ -1,3 +1,4 @@
+import { type FoundNote, gatherSliceNotes, type SliceNotes, type StoriesLine } from '@rangefinder-dev/ports';
 import type { TrackerSeed } from './sample-data.js';
 
 /** A note as the in-memory tracker holds it. */
@@ -12,6 +13,13 @@ export interface MemoryNote {
    * with has none, and is older than any the writer wrote.
    */
   written?: number;
+  /** The order it was first made in. Never changed by a later write. */
+  made?: number;
+  /**
+   * For a slice shown from several stories: what the note says of the slice it was written for,
+   * as a real tracker's note says it in a line of its own.
+   */
+  stories?: StoriesLine;
 }
 
 export interface MemoryStore {
@@ -51,4 +59,33 @@ export function storiesOf(seed: TrackerSeed, key: string): string[] | null {
   const from = slice?.grouped?.from ?? [];
   if (!slice || from.length < 2) return null;
   return [slice.key, ...from.filter((story) => story !== slice.key)];
+}
+
+const ATTRIBUTION = /^Recorded by Rangefinder on behalf of (.+)\.$/;
+
+/**
+ * Every note found for a slice shown from several stories, by the rules every tracker shares:
+ * on its stories, and on the tickets the notes there name that are no longer among them.
+ */
+export function gatherMemoryNotes(store: MemoryStore, stories: readonly string[]): Promise<SliceNotes> {
+  return gatherSliceNotes(stories, async (story) =>
+    store.notes
+      .filter((note) => note.sliceKey === story)
+      // One note to a marker on a ticket: the first is the one the writer replaces.
+      .filter((note, at, all) => all.findIndex((one) => one.marker === note.marker) === at)
+      .map((note): FoundNote => {
+        const by = note.attribution.match(ATTRIBUTION)?.[1] ?? null;
+        return {
+          on: story,
+          marker: note.marker,
+          id: `${story}\u0001${note.marker}`,
+          text: note.text.slice(0, 30_000),
+          by: by !== null && by.length <= 80 ? by : null,
+          // The order of writing stands for the time: there is no clock here.
+          at: note.written ?? 0,
+          made: note.made ?? note.written ?? 0,
+          recorded: note.stories ?? null,
+        };
+      }),
+  );
 }

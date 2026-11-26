@@ -13,8 +13,9 @@ import {
   type TaskRefKey,
   type TrackerWriter,
   taskTitle,
+  writeTarget,
 } from '@rangefinder-dev/ports';
-import { type MemoryNote, type MemoryStore, storeOf, storiesOf } from './memory-store.js';
+import { gatherMemoryNotes, type MemoryNote, type MemoryStore, storeOf, storiesOf } from './memory-store.js';
 import type { InMemoryTracker } from './memory-tracker.js';
 
 export type { MemoryNote } from './memory-store.js';
@@ -46,20 +47,49 @@ export class InMemoryTrackerWriter implements TrackerWriter {
   }
 
   async upsertNote(sliceKey: string, input: NoteInput): Promise<NoteResult | null> {
-    const { marker, text, actor } = NoteInputSchema.parse(input);
+    const { marker, text, actor, union, choose } = NoteInputSchema.parse(input);
     this.#maybeFail();
     if (!this.#hasSlice(sliceKey)) return null;
     const body = plainText(text);
-    const note = this.#store.notes.find((n) => n.sliceKey === sliceKey && n.marker === marker);
     this.#store.writes += 1;
     const written = this.#store.writes;
+    const stories = storiesOf(this.#store.seed, sliceKey);
+    if (stories) {
+      // As a tracker that shows platform stories as one slice: the note goes where the shared
+      // rule says, in place of the note it names and no other, and says which stories the slice had.
+      const target = writeTarget(await gatherMemoryNotes(this.#store, stories), marker, { union, choose });
+      const line = { under: sliceKey, members: stories, first: target.first };
+      const held = this.#store.notes.find((n) => n.sliceKey === target.on && n.marker === marker);
+      if (target.replace !== null && held) {
+        Object.assign(held, { text: body, attribution: noteAttribution(actor), written, stories: line });
+        return { created: false, url: null };
+      }
+      this.#store.notes.push({
+        sliceKey: target.on,
+        marker,
+        text: body,
+        attribution: noteAttribution(actor),
+        written,
+        made: written,
+        stories: line,
+      });
+      return { created: true, url: null };
+    }
+    const note = this.#store.notes.find((n) => n.sliceKey === sliceKey && n.marker === marker);
     if (note) {
       note.text = body;
       note.attribution = noteAttribution(actor);
       note.written = written;
       return { created: false, url: null };
     }
-    this.#store.notes.push({ sliceKey, marker, text: body, attribution: noteAttribution(actor), written });
+    this.#store.notes.push({
+      sliceKey,
+      marker,
+      text: body,
+      attribution: noteAttribution(actor),
+      written,
+      made: written,
+    });
     return { created: true, url: null };
   }
 

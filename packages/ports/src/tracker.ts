@@ -1,5 +1,6 @@
 import type { Defect, DefectTally, Feature, Slice, Task, TrackerProblem } from '@rangefinder-dev/core';
 import { z } from 'zod';
+import type { NotesApart } from './slice-notes.js';
 import { MAX_NOTE_CHARS } from './tracker-writer.js';
 
 export interface SliceQuery {
@@ -170,6 +171,19 @@ export interface Tracker {
    * slice is not there. A tracker without this is asked with `getNote`, once per marker.
    */
   getNotes?(sliceKey: string, markers: readonly string[]): Promise<Record<string, TrackerNote | null>>;
+  /**
+   * Only a tracker that shows several stories as one slice has this. For such a slice (asked for
+   * by any of its stories' keys): which stories that have left it are still read for their notes,
+   * and which notes on its stories were not made for it and so count for nothing. Null for a
+   * key that is not such a slice.
+   */
+  notesApart?(sliceKey: string): Promise<NotesApart | null>;
+  /**
+   * Drops whatever the tracker holds of notes it read a moment ago, and nothing else: called
+   * before a note is read in order to be written, and to be read back. A tracker that holds
+   * none has no need of it.
+   */
+  forgetNotes?(): void;
   /**
    * The owning teams of the slices in flight, for a tracker that knows more of them than the slices
    * show: one that shows several tickets as one slice lists it for each of those tickets' teams, and

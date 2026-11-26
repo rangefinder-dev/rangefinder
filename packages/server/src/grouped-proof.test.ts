@@ -43,7 +43,12 @@ test('the page no longer says nothing can be recorded, and a person’s proof is
   const res = await post('/api/slices/CLAIM-30/proof/evidence', good);
   expect(res.status).toBe(200);
   const note = await deps.tracker.getNote('CLAIM-30', proofMarker('test'));
-  expect(note?.stories).toEqual({ on: 'CLAIM-30', members: ['CLAIM-30', 'CLAIM-31', 'CLAIM-32'], also: [] });
+  expect(note?.stories).toMatchObject({
+    on: 'CLAIM-30',
+    members: ['CLAIM-30', 'CLAIM-31', 'CLAIM-32'],
+    also: [],
+    recorded: { under: 'CLAIM-30' },
+  });
   // Read the same from any of its stories' keys.
   const fromAStory = await proof('CLAIM-31');
   expect(fromAStory.grid[0]?.cells.find((cell) => cell.environment === 'test')?.state).toBe('passed');

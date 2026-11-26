@@ -117,6 +117,20 @@ export const SliceDetailResponseSchema = z.object({
    * Empty when there is nothing to say; left out for any other slice.
    */
   storyNotes: z.array(z.string().max(1500)).max(10).optional(),
+  /**
+   * Only with `storyNotes`: the stories whose plan, or specification, a person may say is the
+   * slice's, where more than one story holds one or one was not made for this slice.
+   */
+  noteChoices: z
+    .array(
+      z.strictObject({
+        kind: z.enum(['plan', 'specification']),
+        story: z.string().min(1).max(100),
+        label: z.string().max(200),
+      }),
+    )
+    .max(10)
+    .optional(),
 });
 export type SliceDetailResponse = z.infer<typeof SliceDetailResponseSchema>;
 

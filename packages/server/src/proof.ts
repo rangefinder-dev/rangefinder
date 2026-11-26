@@ -27,11 +27,12 @@ import {
 import {
   type FlagReading,
   FlagRecordFullError,
-  NOTE_UNREADABLE,
   NoteNotKeptError,
+  NoteOfAnotherError,
   type NoteReader,
   NoteUnreadableError,
   notesOnce,
+  noteUnreadableOn,
   PortUnavailableError,
   StructuredNoteTooLongError,
 } from '@rangefinder-dev/ports';
@@ -69,6 +70,7 @@ type Code =
   | 'flag_advice'
   | 'record_full'
   | 'note_unreadable'
+  | 'note_of_another'
   | 'not_kept'
   | 'nothing_to_override'
   | 'nothing_to_confirm'
@@ -173,11 +175,22 @@ export function releaseNotesOnce(deps: Pick<Deps, 'tracker' | 'config'>): NoteRe
 }
 
 /** What a page says of notes it could not read and results it left out. Fixed words. */
-export function evidenceNotes(read: { unreadable: readonly string[]; ignored: number }): string[] {
-  const notes = read.unreadable.map(
-    (environment) =>
-      `There is a proof note for ${environment} on the ticket that Rangefinder could not read: it was written by a newer version, or it is damaged. It is not treated as empty, and nothing can be recorded for ${environment} until it is removed or repaired.`,
-  );
+export function evidenceNotes(read: {
+  unreadable: readonly string[];
+  ignored: number;
+  unreadableOn?: Record<string, string> | undefined;
+  ofAnother?: Record<string, string> | undefined;
+}): string[] {
+  const notes = read.unreadable.map((environment) => {
+    const on = read.unreadableOn?.[environment];
+    const where = on ? `on ${brief(on, 60)}` : 'on the ticket';
+    const other = read.ofAnother?.[environment];
+    // Not damaged: a whole proof note of another slice. It is said as that, never as unreadable.
+    if (other !== undefined) {
+      return `There is a proof note for ${environment} ${where} that is not this slice\u2019s: it names ${brief(other, 60)}. It is not counted and is never written over, and nothing can be recorded for ${environment} until it is removed from there.`;
+    }
+    return `There is a proof note for ${environment} ${where} that Rangefinder could not read: it was written by a newer version, or it is damaged. It is not treated as empty, and nothing can be recorded for ${environment} until it is removed or repaired${on ? ' there' : ''}.`;
+  });
   if (read.ignored > 0) {
     notes.push(
       `${read.ignored} result${read.ignored === 1 ? ' is' : 's are'} dated in the future and ${read.ignored === 1 ? 'was' : 'were'} left out.`,
@@ -197,8 +210,11 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
   const { evidence } = read;
   const notes = evidenceNotes(read);
   if (flag.unreadable === true) {
+    const where = flag.unreadableOn ? `on ${brief(flag.unreadableOn, 60)}` : 'on the ticket';
     notes.push(
-      'There is a record of the flag on the ticket that Rangefinder could not read, so where the flag stands is not known, and no step can be recorded until it is removed or repaired.',
+      flag.ofAnother !== undefined
+        ? `There is a record of a flag ${where} that is not this slice\u2019s: it names ${brief(flag.ofAnother, 60)}. It is not counted and is never written over; where this slice\u2019s flag stands is not known, and no step can be recorded until that record is removed from there.`
+        : `There is a record of the flag ${where} that Rangefinder could not read, so where the flag stands is not known, and no step can be recorded until it is removed or repaired${flag.unreadableOn ? ' there' : ''}.`,
     );
   }
   const taskKeys = taskList.tasks.map((task) => task.key).slice(0, 200);
@@ -256,8 +272,11 @@ const who = (user: User): string => brief(user.name, MAX_EVIDENCE_NAME) || 'a si
 
 /** What a write that could not be kept becomes for the person: a refusal that says why. Anything else is thrown on. */
 export function refuseUnkept(error: unknown): never {
+  // The message names the story the note is on, where that is known, and says what to do there.
+  if (error instanceof NoteOfAnotherError)
+    throw new ReleaseRequestError('note_of_another', 409, error.message);
   if (error instanceof NoteUnreadableError)
-    throw new ReleaseRequestError('note_unreadable', 409, NOTE_UNREADABLE);
+    throw new ReleaseRequestError('note_unreadable', 409, error.message);
   if (error instanceof NoteNotKeptError) throw new ReleaseRequestError('not_kept', 409, error.message);
   if (error instanceof EvidenceNoteFullError)
     throw new ReleaseRequestError('record_full', 409, error.message);
@@ -517,7 +536,9 @@ export async function recordFlagStep(
     flags.read(slice.key, notesReader),
     readEvidence(notesReader, slice.key, settings.environments, deps.clock.now()),
   ]);
-  if (reading.unreadable === true) throw new ReleaseRequestError('note_unreadable', 409, NOTE_UNREADABLE);
+  if (reading.unreadable === true) {
+    throw new ReleaseRequestError('note_unreadable', 409, noteUnreadableOn(reading.unreadableOn));
+  }
   const advice = flagAdvice({
     level: settings.flagLevel,
     steps: reading.steps,

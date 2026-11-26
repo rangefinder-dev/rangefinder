@@ -254,6 +254,24 @@ function soundHistory(history: History, problems: string[]): History {
   };
 }
 
+/** The note under the marker is a whole specification of another slice. It is never written over. */
+export class OtherSpecificationError extends Error {
+  constructor(
+    readonly story: string,
+    readonly key: string,
+  ) {
+    super(specificationOfAnother(story, key));
+    this.name = 'OtherSpecificationError';
+  }
+}
+
+const KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+const keyOr = (value: string, otherwise: string): string => (KEY.test(value) ? value : otherwise);
+
+/** The fixed words for a specification on this ticket that is another slice's, naming the ticket and the key. */
+export const specificationOfAnother = (story: string, key: string): string =>
+  `${keyOr(story, 'This ticket')} already holds a specification that is not this slice\u2019s: it names ${keyOr(key, 'another slice')}. It is not written over, and nothing was written. If it was copied here by mistake, remove that note from ${keyOr(story, 'the ticket')} in the tracker.`;
+
 export type KeptSpecification =
   /** The slice has no specification (or is not there to be seen). */
   | { state: 'none' }
@@ -261,6 +279,11 @@ export type KeptSpecification =
   | { state: 'unreadable' }
   /** There is a note under the marker written by a newer Rangefinder. It is not read, and never written over. */
   | { state: 'newer' }
+  /**
+   * There is a note under the marker that reads as a whole specification, of another slice: it
+   * names `key`. It is not this slice's, feeds nothing, and is never written over.
+   */
+  | { state: 'other'; key: string }
   | {
       state: 'kept';
       spec: Specification;
@@ -306,14 +329,16 @@ export async function readSpecification(
   const whole = SpecificationSchema.safeParse(machine);
   if (whole.success) {
     // Kept for this slice: under its key, or under another of the stories it is shown from.
-    if (!recordedFor(kept, sliceKey, whole.data.sliceKey)) return { state: 'unreadable' };
+    if (!recordedFor(kept, sliceKey, whole.data.sliceKey))
+      return { state: 'other', key: whole.data.sliceKey };
     const spec = { ...definitionOf(whole.data), ...soundHistory(whole.data, problems) };
     // Two different examples under one id: which is meant cannot be known, so none of it is used.
     if (clashed) return { state: 'unreadable' };
     return { state: 'kept', spec, split: false, logged: null, problems };
   }
   const split = SplitSchema.safeParse(machine);
-  if (!split.success || !recordedFor(kept, sliceKey, split.data.sliceKey)) return { state: 'unreadable' };
+  if (!split.success) return { state: 'unreadable' };
+  if (!recordedFor(kept, sliceKey, split.data.sliceKey)) return { state: 'other', key: split.data.sliceKey };
   const { history: expected, ...rest } = split.data;
   const definition = definitionOf(rest);
   if (clashed) return { state: 'unreadable' };
@@ -416,6 +441,8 @@ export async function keepSpecification(
     before ??
     (options.tracker ? await readSpecification(options.tracker, sliceKey, { history: false }) : null);
   if (found?.state === 'newer') throw new NewerSpecificationError();
+  // A whole specification of another slice is somebody's record: it is not replaced by this one.
+  if (found?.state === 'other') throw new OtherSpecificationError(sliceKey, found.key);
   const checked = SpecificationSchema.parse(spec);
   const wasSplit = found?.state === 'kept' && found.split;
   const logged = found?.state === 'kept' && found.split ? found.logged : null;

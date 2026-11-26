@@ -90,6 +90,25 @@ export function noteUnreadableOn(story: string | undefined): string {
     : NOTE_UNREADABLE;
 }
 
+/**
+ * A note is there that reads as a whole note of its kind and names another slice. It is not
+ * damaged and not of a newer version: it is somebody else's record, and is never written over.
+ * It is a kind of NoteUnreadableError so that whatever refuses to write over the one refuses to
+ * write over the other; its words are its own.
+ */
+export class NoteOfAnotherError extends NoteUnreadableError {
+  constructor(
+    marker: string,
+    story: string | undefined,
+    readonly key: string,
+  ) {
+    super(marker, story);
+    // Never written over, like a note that cannot be read; but it is not damaged, and is not said to be.
+    this.message = noteOfAnother(story, key);
+    this.name = 'NoteOfAnotherError';
+  }
+}
+
 /** What was written did not stay written: something else wrote the note at the same moment, every time it was tried. */
 export class NoteNotKeptError extends Error {
   constructor() {
@@ -102,6 +121,8 @@ export class NoteNotKeptError extends Error {
 
 /** Reads one note of a slice. The part of a tracker a reader of notes needs. */
 export interface NoteReader {
+  /** Drops what was read of notes a moment ago, where the reader holds any: see `Tracker.forgetNotes`. */
+  forgetNotes?(): void;
   getNote(sliceKey: string, marker: string): Promise<ReadNote | null>;
   getNotes?(sliceKey: string, markers: readonly string[]): Promise<Record<string, ReadNote | null>>;
 }
@@ -211,4 +232,29 @@ export async function keepVerified<T>(steps: {
     return back;
   }
   throw new NoteNotKeptError();
+}
+
+/**
+ * Every counted note of one kind that a reader was answered with: the one written last first,
+ * then the others a slice shown from several stories holds on its other stories. A kind that is
+ * a list (a log, results, steps) is the union of them all. `on` is the story each is on, when the
+ * tracker says.
+ */
+export function everyNote(
+  note: ReadNote | null | undefined,
+): Array<{ on: string | undefined; text: string; by: string | null; at: string | null }> {
+  if (note === null || note === undefined) return [];
+  return [
+    { on: note.stories?.on, text: note.text, by: note.by, at: note.stories?.at ?? null },
+    ...(note.stories?.others ?? []).map((other) => ({ ...other })),
+  ];
+}
+
+const A_KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+
+/** The fixed words for a note that reads as a whole note of its kind, of another slice. */
+export function noteOfAnother(story: string | undefined, key: string): string {
+  const where = story !== undefined && A_KEY.test(story) ? story : 'The ticket';
+  const named = A_KEY.test(key) ? key : 'another slice';
+  return `${where} holds a note of this kind that is not this slice\u2019s: it names ${named}. It is not counted, it is not written over, and nothing was written. If it was copied there by mistake, remove it from ${where === 'The ticket' ? 'the ticket' : where} in the tracker.`;
 }

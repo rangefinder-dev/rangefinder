@@ -106,17 +106,43 @@ test('a plan kept when the slice was shown under another of its stories is still
   );
 });
 
-test('a plan that names a ticket that is no story of the slice is no plan of it', async () => {
+test('two differing plans on two stories: the newest is shown, the other is said with whose it is, and an approval is never silently superseded', async () => {
   const { deps, app, page } = setup();
-  const foreign = PlanSchema.parse(plan({ sliceKey: 'CLAIM-2' }));
+  const older = PlanSchema.parse(plan({ approach: 'The older plan.' }));
+  const newer = PlanSchema.parse(plan({ approach: 'The newer plan.' }));
+  const stories = (on: string, also: string[]) => ({
+    on,
+    members: ['CLAIM-30', 'CLAIM-31', 'CLAIM-32'],
+    also,
+  });
   const inner = deps.tracker.getNote.bind(deps.tracker);
   deps.tracker.getNote = async (key, marker) => {
-    if (marker !== PLAN_MARKER) return inner(key, marker);
-    return {
-      text: JSON.stringify(foreign),
-      by: 'Ana Lima',
-      stories: { on: 'CLAIM-31', members: ['CLAIM-30', 'CLAIM-31', 'CLAIM-32'], also: [] },
-    };
+    if (marker === PLAN_MARKER) {
+      return {
+        text: JSON.stringify(newer),
+        by: 'Sam Okoro',
+        stories: {
+          ...stories('CLAIM-31', ['CLAIM-30']),
+          others: [
+            { on: 'CLAIM-30', text: JSON.stringify(older), by: 'Ana Lima', at: '2026-11-20T10:00:00.000Z' },
+          ],
+        },
+      };
+    }
+    if (marker === PLAN_APPROVAL_MARKER) {
+      return {
+        text: `Plan ${planHash(older)} approved by Ana Lima on 2026-11-20.`,
+        by: 'Ana Lima',
+        stories: stories('CLAIM-30', []),
+      };
+    }
+    return inner(key, marker);
   };
-  expect((await page(await app.request(BASE))).plan).toBeNull();
+  const read = await page(await app.request(BASE));
+  expect(read.plan?.plan.approach).toBe('The newer plan.');
+  // The approval is of the older plan: it is shown as not covering the one on the page.
+  expect(read.plan?.approval).toMatchObject({ hash: planHash(older), current: false });
+  expect(read.notices).toContain(
+    'An approved plan exists on CLAIM-30 (kept by Ana Lima on 2026-11-20); the plan shown is newer and is not approved. Nothing has been dropped: choose on this page which of the two is the slice\u2019s plan, or approve the one shown.',
+  );
 });

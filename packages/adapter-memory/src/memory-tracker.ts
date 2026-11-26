@@ -1,10 +1,14 @@
 import { type Feature, isReleased, type Slice } from '@rangefinder-dev/core';
 import {
+  answerFor,
   type DefectList,
   type DefectQuery,
   MAX_NOTE_CHARS,
   MAX_NOTE_NAME_CHARS,
   NoteMarkerSchema,
+  type NoteStories,
+  type NotesApart,
+  notesApart,
   PortUnavailableError,
   type RankSource,
   releasedWindowDays,
@@ -14,7 +18,13 @@ import {
   type Tracker,
   type TrackerNote,
 } from '@rangefinder-dev/ports';
-import { type MemoryNote, type MemoryStore, shareStore, storiesOf } from './memory-store.js';
+import {
+  gatherMemoryNotes,
+  type MemoryNote,
+  type MemoryStore,
+  shareStore,
+  storiesOf,
+} from './memory-store.js';
 import type { TrackerSeed } from './sample-data.js';
 
 /** The line `noteAttribution` writes, with the name it carries. */
@@ -128,26 +138,19 @@ export class InMemoryTracker implements Tracker {
       const note = on(sliceKey);
       return note ? read(note) : null;
     }
-    // A slice shown from several stories: the note is looked for on each of them, and of two the
-    // one written last is the slice's; written at the same moment, the earlier story's.
-    const holders = stories.flatMap((story) => {
-      const note = on(story);
-      return note ? [{ story, note }] : [];
-    });
-    let best = holders[0];
-    for (const holder of holders) {
-      if (best && (holder.note.written ?? 0) > (best.note.written ?? 0)) best = holder;
-    }
-    if (!best) return null;
-    const winner = best.story;
-    return {
-      ...read(best.note),
-      stories: {
-        on: winner,
-        members: stories,
-        also: holders.map((holder) => holder.story).filter((story) => story !== winner),
-      },
-    };
+    // A slice shown from several stories: by the rules every tracker shares for which notes are its own.
+    const answer = answerFor(await gatherMemoryNotes(this.#store, stories), wanted);
+    if (!answer) return null;
+    // The order of writing stood for the time: it is no time to hand on.
+    return { text: answer.text, by: answer.by, stories: timeless(answer.stories) };
+  }
+
+  async notesApart(sliceKey: string): Promise<NotesApart | null> {
+    this.#maybeFail();
+    const stories = storiesOf(this.#seed, sliceKey);
+    if (!stories) return null;
+    const apart = notesApart(await gatherMemoryNotes(this.#store, stories));
+    return { ...apart, notCounted: apart.notCounted.map((note) => ({ ...note, at: null })) };
   }
 
   /** Each marker's note as `getNote` gives it: there is no ticket to read, so nothing to read once. */
@@ -165,4 +168,14 @@ export class InMemoryTracker implements Tracker {
       throw new PortUnavailableError('tracker');
     }
   }
+}
+
+/** What a note says of where it was found, without the times: here they were only an order. */
+function timeless(stories: NoteStories | undefined): NoteStories | undefined {
+  if (!stories) return undefined;
+  const { at: _at, ...rest } = stories;
+  return {
+    ...rest,
+    ...(stories.others ? { others: stories.others.map((other) => ({ ...other, at: null })) } : {}),
+  };
 }

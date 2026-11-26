@@ -109,9 +109,11 @@ export async function specifyShowCommand(
   const head = spec
     ? [`Specification of ${key}: ${shown(slice.title, 200)}`, ...specLines(spec)]
     : [
-        kept.state === 'unreadable'
-          ? `${key} has a comment marked as its specification that does not read as one, so it is not used. Its examples are the ${slice.examples.length} in the ticket's description.`
-          : `${key} has no specification. Its examples are the ${slice.examples.length} in the ticket's description.`,
+        kept.state === 'other'
+          ? `${key} holds a specification that is not its own: it names ${brief(kept.key, 60)}. It is not used and is never written over. Its examples are the ${slice.examples.length} in the ticket's description.`
+          : kept.state === 'unreadable'
+            ? `${key} has a comment marked as its specification that does not read as one, so it is not used. Its examples are the ${slice.examples.length} in the ticket's description.`
+            : `${key} has no specification. Its examples are the ${slice.examples.length} in the ticket's description.`,
       ];
   return {
     out: [...head, '', 'Ready to build?', ...conditionLines(conditions)],

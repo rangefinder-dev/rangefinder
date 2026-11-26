@@ -13,11 +13,13 @@ import {
 } from '@rangefinder-dev/core';
 import { parsePlanText } from '@rangefinder-dev/plan';
 import {
+  everyNote,
   GROUPED_TASKS_REFUSED,
   MAX_NOTE_CHARS,
   MAX_TASKS_PER_CALL,
   type NewTask,
   NewTasksSchema,
+  noteOfAnother,
   plainText,
   recordedFor,
   SliceStoriesRefusedError,
@@ -61,6 +63,7 @@ type Code =
   | 'agent_cannot_explore'
   | 'no_checkout'
   | 'checkout_missing'
+  | 'plan_of_another'
   | 'checkout_unsafe'
   | 'draft_cancelled'
   | 'draft_running'
@@ -102,28 +105,66 @@ function writerOrFail(deps: Deps) {
   return deps.trackerWriter;
 }
 
+/** Another plan than the one shown, kept on another of the slice's stories. */
+export interface OtherPlan {
+  on: string;
+  by: string | null;
+  /** The day it was last written, when the tracker says. */
+  at: string | null;
+  hash: string;
+}
+
+export interface StoredPlan {
+  plan: Plan;
+  by: string | null;
+  /** The key the plan names, when that is not the key the slice is shown under now. */
+  was: string | null;
+  /** The story the plan is on, for a slice shown from several stories. */
+  on: string | null;
+  /** True when the tracker answered it as a note of a slice of stories: it was made for this slice, whatever key it names. */
+  vouched: boolean;
+  /** Plans that differ from this one, on other stories of the slice: older, and not used. */
+  others: OtherPlan[];
+}
+
 /** The plan kept on the slice, or null when there is none or the note no longer holds one. */
 export async function storedPlan(
   deps: Pick<Deps, 'tracker'>,
   slice: Pick<Slice, 'key'>,
-): Promise<{ plan: Plan; by: string | null; was: string | null } | null> {
+): Promise<StoredPlan | null> {
   const note = await deps.tracker.getNote(slice.key, PLAN_MARKER);
   if (!note) return null;
   const read = parsePlanText(note.text);
   // A note someone has edited by hand into something else is no plan. It is not a failure of the page.
-  // A plan for this slice names its key, or the key of another of the stories it is shown from:
-  // the slice was shown under that story when the plan was kept.
+  // A plan for this slice names its key; or, where the tracker shows several stories as one
+  // slice, it is one the tracker says was made for this slice, under whichever key it then had.
   if (!read.ok || !recordedFor(note, slice.key, read.plan.sliceKey)) return null;
-  return { plan: read.plan, by: note.by, was: wasKeptAs(note, slice.key, read.plan.sliceKey) };
+  const hash = planHash(read.plan);
+  const others = everyNote(note)
+    .slice(1)
+    .flatMap((other): OtherPlan[] => {
+      const older = parsePlanText(other.text);
+      if (!older.ok || other.on === undefined || planHash(older.plan) === hash) return [];
+      return [{ on: other.on, by: other.by, at: other.at?.slice(0, 10) ?? null, hash: planHash(older.plan) }];
+    });
+  return {
+    plan: read.plan,
+    by: note.by,
+    was: wasKeptAs(note, slice.key, read.plan.sliceKey),
+    on: note.stories?.on ?? null,
+    vouched: note.stories !== undefined,
+    others,
+  };
 }
 
 /**
- * The slice as a plan kept for it knows it: under the key the plan names, when that is one of the
- * stories the slice is shown from. The rules then check the plan against the slice's examples as
- * they are now, and do not refuse it for a key that has changed under it.
+ * The slice as a plan kept for it knows it: under the key the plan names, when the tracker
+ * vouches that the plan was made for this slice (`kept`), or the key is one of the stories the
+ * slice is shown from. The rules then check the plan against the slice's examples as they are
+ * now, and do not refuse it for a key that has changed under it.
  */
-function asPlanned(slice: Slice, plan: Pick<Plan, 'sliceKey'>): Slice {
-  return plan.sliceKey !== slice.key && slice.grouped?.from.includes(plan.sliceKey) === true
+function asPlanned(slice: Slice, plan: Pick<Plan, 'sliceKey'>, kept = false): Slice {
+  return plan.sliceKey !== slice.key && (kept || slice.grouped?.from.includes(plan.sliceKey) === true)
     ? { ...slice, key: plan.sliceKey }
     : slice;
 }
@@ -146,15 +187,31 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
   if (!stored) return { canWrite, notices: [], draft, plan: null };
   const hash = planHash(stored.plan);
   // Worked out now, not when the plan was written: the slice's examples may have changed since.
-  const { findings, routes } = checkPlanRules(asPlanned(slice, stored.plan), stored.plan);
+  const { findings, routes } = checkPlanRules(asPlanned(slice, stored.plan, stored.vouched), stored.plan);
   const approvalNote = await deps.tracker.getNote(slice.key, PLAN_APPROVAL_MARKER);
-  const approved = approvalNote?.text.match(/^Plan ([0-9a-f]{64}) approved\b/)?.[1];
+  // Every approval the slice's stories hold, the one written last first. An approval is of one
+  // plan, by its hash: the one that names the plan shown is the plan's, wherever it is.
+  const approvals = everyNote(approvalNote).flatMap((one) => {
+    const named = one.text.match(/^Plan ([0-9a-f]{64}) approved\b/)?.[1];
+    return named ? [{ hash: named, by: one.by, on: one.on }] : [];
+  });
+  const approval = approvals.find((one) => one.hash === hash) ?? approvals[0];
+  const approved = approval?.hash;
   const notices: string[] = [];
   if (stored.was !== null) {
     notices.push(wasLine(stored.was, slice.key, 'this plan was kept', 'the plan is still its plan'));
   }
-  // An approval names no slice: the story it is on says which key the slice had when it was given.
-  const approvedAs = approved ? wasKeptAs(approvalNote, slice.key, null) : null;
+  for (const other of stored.others.slice(0, 5)) {
+    const whose = `${other.by ? ` by ${brief(other.by, 80)}` : ''}${other.at ? ` on ${other.at}` : ''}`;
+    // An approval is never silently superseded by a newer plan that has none.
+    notices.push(
+      approvals.some((one) => one.hash === other.hash) && approved !== hash
+        ? `An approved plan exists on ${brief(other.on, 60)} (kept${whose}); the plan shown is newer and is not approved. Nothing has been dropped: choose on this page which of the two is the slice\u2019s plan, or approve the one shown.`
+        : `Another plan is kept on ${brief(other.on, 60)}${whose}. The plan shown${stored.on ? `, on ${brief(stored.on, 60)},` : ''} was kept last and is the one used; the other is left where it is. A person can choose on this page which is the slice\u2019s plan.`,
+    );
+  }
+  // An approval names no slice: its note says which key the slice had when it was given.
+  const approvedAs = approved === hash ? wasKeptAs(approvalNote, slice.key, null) : null;
   if (approvedAs !== null) {
     notices.push(
       wasLine(
@@ -175,9 +232,7 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
       submittedBy: stored.by,
       findings,
       routes,
-      approval: approved
-        ? { hash: approved, by: approvalNote?.by ?? null, current: approved === hash }
-        : null,
+      approval: approval ? { hash: approval.hash, by: approval.by, current: approval.hash === hash } : null,
     },
   };
 }
@@ -324,6 +379,12 @@ export async function keepPlan(deps: Deps, slice: Slice, plan: Plan, actor: User
   if (!back.ok || planHash(back.plan) !== hash) {
     throw new PlanRequestError('bad_plan', 400, 'it holds characters that cannot be kept on the ticket');
   }
+  // A whole plan of another slice on this ticket is somebody's record: it is not replaced by this one.
+  const there = await deps.tracker.getNote(slice.key, PLAN_MARKER);
+  const held = there ? parsePlanText(there.text) : null;
+  if (there && held?.ok && !recordedFor(there, slice.key, held.plan.sliceKey)) {
+    throw new PlanRequestError('plan_of_another', 409, noteOfAnother(slice.key, held.plan.sliceKey));
+  }
   const kept = await writer.upsertNote(slice.key, { marker: PLAN_MARKER, text: body, actor });
   if (!kept) throw new PlanRequestError('slice_not_found', 404);
 }
@@ -354,9 +415,11 @@ export async function approvePlan(
   slice: Slice,
   plan: Plan,
   person: User,
+  /** True when the plan is the one kept on the slice, which the tracker vouches was made for it. */
+  kept = false,
 ): Promise<ApprovalResult> {
   const writer = writerOrFail(deps);
-  const blocking = checkPlanRules(asPlanned(slice, plan), plan).findings.filter(
+  const blocking = checkPlanRules(asPlanned(slice, plan, kept), plan).findings.filter(
     (finding) => finding.code === 'wrong_slice' || finding.code === 'stale_plan',
   );
   if (blocking.length > 0) {
@@ -456,7 +519,7 @@ export async function approveStoredPlan(
   if (!stored) throw new PlanRequestError('no_plan', 409);
   // Approval is for exactly what was on the screen. If the plan was replaced meanwhile, look again.
   if (planHash(stored.plan) !== hash) throw new PlanRequestError('plan_changed', 409);
-  const result = await approvePlan(deps, slice, stored.plan, actor);
+  const result = await approvePlan(deps, slice, stored.plan, actor, stored.vouched);
   if (!result.recorded) {
     throw new PlanRequestError(
       'approval_not_recorded',

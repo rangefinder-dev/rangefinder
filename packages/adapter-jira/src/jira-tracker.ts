@@ -28,6 +28,8 @@ import {
   freshReadingsPerMinute,
   gatherSliceNotes,
   NoteMarkerSchema,
+  type NotesApart,
+  notesApart,
   PortUnavailableError,
   type RankSource,
   releasedWindowDays,
@@ -1738,6 +1740,14 @@ export class JiraTracker implements Tracker {
     if (!own) return { current: [key], extra: [], over: false, notes: [] };
     const stories = await this.#noteStories(own);
     return this.#gather(stories?.current ?? [own]);
+  }
+
+  async notesApart(sliceKey: string): Promise<NotesApart | null> {
+    const key = this.#ownKey(sliceKey);
+    if (!key) return null;
+    const stories = await this.#noteStories(key);
+    if (!stories) return null;
+    return notesApart(await this.#heldNotes(stories), stories.incomplete);
   }
 
   /** Drops what is held of slices' notes: something was written, and it must be read back as it now is. */

@@ -341,15 +341,86 @@ test('evidence and a decision recorded when the slice was shown under another of
   expect(await readDecisions(now, 'CLAIM-1')).toMatchObject({ unreadable: false, decisions: [decision()] });
 });
 
-test('what was recorded for a key that is no story of the slice is unreadable, wherever it is found', async () => {
+test('evidence and decisions on two stories of a slice are the union of both: nothing is left out because one is newer', async () => {
+  const at = make();
+  const other = { ...at, key: 'CLAIM-3' };
+  await add(at, 'test', { entries: [run({ environment: 'test', exampleId: 'CLAIM-2-E1' })] });
+  await add(other, 'test', {
+    entries: [run({ environment: 'test', exampleId: 'CLAIM-2-E2', at: '2026-11-21T10:00:00.000Z' })],
+  });
+  await keepDecision(
+    { tracker: at.tracker, writer: at.writer },
+    'CLAIM-2',
+    decision({ reason: 'First.' }),
+    actor,
+  );
+  await keepDecision(
+    { tracker: at.tracker, writer: at.writer },
+    'CLAIM-3',
+    decision({ reason: 'Second.', email: 'sam@example.test', at: '2026-11-25T10:00:00.000Z' }),
+    actor,
+  );
+  // As a tracker that shows the two as one slice answers: the newest, and the other with it.
+  const both = {
+    getNote: async (_key: string, marker: string) => {
+      const [newer, older] = [
+        await at.tracker.getNote('CLAIM-3', marker),
+        await at.tracker.getNote('CLAIM-2', marker),
+      ];
+      if (!newer || !older) return newer ?? older;
+      return {
+        ...newer,
+        stories: {
+          on: 'CLAIM-3',
+          members: ['CLAIM-2', 'CLAIM-3'],
+          also: ['CLAIM-2'],
+          others: [{ on: 'CLAIM-2', text: older.text, by: older.by, at: null }],
+        },
+      };
+    },
+  };
+  const evidence = await readEvidence(both, 'CLAIM-2', ENVS, NOW);
+  expect(evidence.unreadable).toEqual([]);
+  expect(evidence.evidence?.entries.map((entry) => entry.exampleId).sort()).toEqual([
+    'CLAIM-2-E1',
+    'CLAIM-2-E2',
+  ]);
+  expect((await readDecisions(both, 'CLAIM-2')).decisions.map((one) => one.reason)).toEqual([
+    'First.',
+    'Second.',
+  ]);
+});
+
+test('one of several proof notes that cannot be read makes the environment unreadable, and the story it is on is named', async () => {
   const at = make();
   await add(at, 'test', { entries: [run({ environment: 'test' })] });
-  await keepDecision({ tracker: at.tracker, writer: at.writer }, at.key, decision(), actor);
-  // The note is on one of the slice's stories, but says it is CLAIM-2's, which is none of them.
-  const foreign = asSlice(at.tracker, 'CLAIM-1', 'CLAIM-2', ['CLAIM-1', 'CLAIM-3']);
-  expect(await readEvidence(foreign, 'CLAIM-1', ENVS, NOW)).toMatchObject({
+  const damaged = {
+    getNote: async (_key: string, marker: string) => {
+      const note = await at.tracker.getNote(at.key, marker);
+      return note
+        ? {
+            ...note,
+            stories: {
+              on: 'CLAIM-2',
+              members: ['CLAIM-2', 'CLAIM-3'],
+              also: ['CLAIM-3'],
+              others: [{ on: 'CLAIM-3', text: 'typed over', by: null, at: null }],
+            },
+          }
+        : null;
+    },
+  };
+  expect(await readEvidence(damaged, 'CLAIM-2', ENVS, NOW)).toMatchObject({
     evidence: null,
     unreadable: ['test'],
+    unreadableOn: { test: 'CLAIM-3' },
   });
-  expect(await readDecisions(foreign, 'CLAIM-1')).toEqual({ decisions: [], unreadable: true });
+  const failed = await addEvidence(
+    { tracker: damaged, writer: at.writer },
+    'CLAIM-2',
+    'test',
+    { entries: [run({ environment: 'test' })] },
+    actor,
+  ).catch((error: unknown) => error);
+  expect((failed as Error).message).toMatch(/The note is on CLAIM-3: repair it or remove it there/);
 });

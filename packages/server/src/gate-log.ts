@@ -1,6 +1,6 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import { brief, type GateEntry, type User } from '@rangefinder-dev/core';
-import { MAX_NOTE_CHARS } from '@rangefinder-dev/ports';
+import { everyNote, MAX_NOTE_CHARS, type ReadNote } from '@rangefinder-dev/ports';
 
 export type { GateEntry } from '@rangefinder-dev/core';
 
@@ -36,6 +36,45 @@ function parseLine(line: string): GateEntry | null {
   const by = (match[3] ?? '').trim();
   const what = (match[4] ?? '').trim();
   return by && what ? { at, by, what } : null;
+}
+
+const TIMED = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/;
+
+/**
+ * The lines of the log as it is kept, oldest first. Where a slice shown from several stories
+ * holds a log on more than one of them, every line any of them holds, each once, in the order of
+ * their times: no line is left out because another story's log is newer. One log is read exactly
+ * as it is written.
+ */
+function linesOf(note: ReadNote | null | undefined): string[] {
+  const every = everyNote(note).map((one) =>
+    one.text
+      .split('\n')
+      .map((kept) => kept.trimEnd())
+      .filter((kept) => kept !== ''),
+  );
+  if (every.length < 2) return every[0] ?? [];
+  const all: string[] = [];
+  const seen = new Set<string>();
+  let dropped = false;
+  // The oldest note first, so that lines with the same time keep the order they were written in.
+  for (const lines of every.reverse()) {
+    for (const line of lines) {
+      if (line === DROPPED_LINE) {
+        dropped = true;
+        continue;
+      }
+      if (seen.has(line)) continue;
+      seen.add(line);
+      all.push(line);
+    }
+  }
+  const time = (line: string): string => TIMED.exec(line)?.[0] ?? '';
+  const sorted = all
+    .map((line, at) => ({ line, at }))
+    .sort((a, b) => (time(a.line) < time(b.line) ? -1 : time(a.line) > time(b.line) ? 1 : a.at - b.at))
+    .map((one) => one.line);
+  return dropped ? [DROPPED_LINE, ...sorted] : sorted;
 }
 
 /**
@@ -86,12 +125,11 @@ async function write(
     const at = deps.clock.now().toISOString();
     const line = `${at.slice(0, 10)} ${at.slice(11, 16)}  ${by}: ${said}`;
 
+    // Read to be written: never from what was read a moment ago.
+    deps.tracker.forgetNotes?.();
     const note = await deps.tracker.getNote(sliceKey, GATE_LOG_MARKER);
     // Lines that are not entries stay until they are the oldest: someone wrote them, and it is their ticket.
-    const lines = (note?.text ?? '')
-      .split('\n')
-      .map((kept) => kept.trimEnd())
-      .filter((kept) => kept !== '');
+    const lines = linesOf(note);
     // The same thing by the same person twice running adds nothing, and repeating it would push older lines out.
     const last = parseLine(lines.at(-1) ?? '');
     if (last && last.by === by && last.what === said) return false;
@@ -108,7 +146,13 @@ async function write(
       dropped = true;
     }
     const text = (dropped ? [DROPPED_LINE, ...lines] : lines).join('\n');
-    const written = await deps.trackerWriter.upsertNote(sliceKey, { marker: GATE_LOG_MARKER, text, actor });
+    // A union: every line every story's log held is in it.
+    const written = await deps.trackerWriter.upsertNote(sliceKey, {
+      marker: GATE_LOG_MARKER,
+      text,
+      actor,
+      union: true,
+    });
     return written !== null;
   } catch {
     return false;
@@ -159,7 +203,7 @@ export async function readGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string)
   const note = await deps.tracker.getNote(sliceKey, GATE_LOG_MARKER);
   if (!note) return [];
   const entries: GateEntry[] = [];
-  for (const line of note.text.split('\n')) {
+  for (const line of linesOf(note)) {
     const entry = parseLine(line);
     // Whoever edited the note may have put anything on a line: what is handed on is bounded all the same.
     if (entry)

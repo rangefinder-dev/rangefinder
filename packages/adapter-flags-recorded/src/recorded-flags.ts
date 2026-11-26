@@ -8,11 +8,13 @@ import {
   type User,
 } from '@rangefinder-dev/core';
 import {
+  everyNote,
   type FlagReading,
   FlagRecordFullError,
   type FlagStepInput,
   type Flags,
   keepVerified,
+  NoteOfAnotherError,
   type NoteReader,
   NoteUnreadableError,
   oneAtATime,
@@ -27,7 +29,10 @@ import {
 export const FLAG_MARKER = FLAG_NOTE_MARKER;
 const SOURCE = 'recorded';
 
-type Held = { state: 'none' } | { state: 'unreadable' } | { state: 'read'; record: FlagRecord };
+type Held =
+  | { state: 'none' }
+  | { state: 'unreadable'; on?: string | undefined; ofAnother?: string }
+  | { state: 'read'; record: FlagRecord };
 
 /**
  * Flag state as people record it: each step a person says they made is kept on the slice's
@@ -48,7 +53,15 @@ export class RecordedFlags implements Flags {
   async read(sliceKey: string, notes?: NoteReader): Promise<FlagReading> {
     const held = await this.#held(notes ?? this.#tracker, sliceKey);
     // A record that is there and cannot be read is not "nothing recorded": the state is not known.
-    if (held.state === 'unreadable') return { source: SOURCE, steps: [], unreadable: true };
+    if (held.state === 'unreadable') {
+      return {
+        source: SOURCE,
+        steps: [],
+        unreadable: true,
+        ...(held.on ? { unreadableOn: held.on } : {}),
+        ...(held.ofAnother ? { ofAnother: held.ofAnother } : {}),
+      };
+    }
     if (held.state === 'none') return { source: SOURCE, steps: [] };
     return {
       source: SOURCE,
@@ -57,14 +70,47 @@ export class RecordedFlags implements Flags {
     };
   }
 
-  /** A note typed over, copied from another slice or of a newer version is unreadable, not empty. */
+  /**
+   * A note typed over, copied from another slice or of a newer version is unreadable, not empty.
+   * Where a slice shown from several stories holds a record on more than one of them, the steps
+   * are those of every one, each once, in the order they were made: none is left out because
+   * another story's note is newer. Past what one record holds, the oldest go, and are counted.
+   */
   async #held(reader: NoteReader, sliceKey: string): Promise<Held> {
     const note = await reader.getNote(sliceKey, FLAG_MARKER);
-    if (!note) return { state: 'none' };
-    const read = FlagRecordSchema.safeParse(readStructuredNote(note.text));
-    return read.success && recordedFor(note, sliceKey, read.data.sliceKey)
-      ? { state: 'read', record: read.data }
-      : { state: 'unreadable' };
+    const every = everyNote(note);
+    if (every.length === 0) return { state: 'none' };
+    const records: FlagRecord[] = [];
+    for (const one of every) {
+      const read = FlagRecordSchema.safeParse(readStructuredNote(one.text));
+      if (!read.success) return { state: 'unreadable', on: one.on };
+      if (!recordedFor(note, sliceKey, read.data.sliceKey)) {
+        return { state: 'unreadable', on: one.on ?? sliceKey, ofAnother: read.data.sliceKey };
+      }
+      records.push(read.data);
+    }
+    const [first, ...others] = records as [FlagRecord, ...FlagRecord[]];
+    if (others.length === 0) return { state: 'read', record: first };
+    const steps = [...first.steps];
+    const seen = new Set(steps.map((step) => JSON.stringify(step)));
+    for (const other of others) {
+      for (const step of other.steps) {
+        const text = JSON.stringify(step);
+        if (seen.has(text)) continue;
+        seen.add(text);
+        steps.push(step);
+      }
+    }
+    steps.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    const over = Math.max(0, steps.length - MAX_FLAG_STEPS);
+    return {
+      state: 'read',
+      record: {
+        ...first,
+        steps: steps.slice(over),
+        dropped: Math.max(...records.map((record) => record.dropped)) + over,
+      },
+    };
   }
 
   /** The note for a record. Throws StructuredNoteTooLongError when it does not fit. */
@@ -124,8 +170,12 @@ export class RecordedFlags implements Flags {
     const kept = await oneAtATime(`${sliceKey}\u0001${FLAG_MARKER}`, () =>
       keepVerified<FlagRecord>({
         read: async () => {
+          this.#tracker.forgetNotes?.();
           const held = await this.#held(this.#tracker, sliceKey);
-          if (held.state === 'unreadable') throw new NoteUnreadableError(FLAG_MARKER);
+          if (held.state === 'unreadable' && held.ofAnother !== undefined) {
+            throw new NoteOfAnotherError(FLAG_MARKER, held.on, held.ofAnother);
+          }
+          if (held.state === 'unreadable') throw new NoteUnreadableError(FLAG_MARKER, held.on);
           const record = held.state === 'read' ? held.record : null;
           before ??= count(record);
           return record;
@@ -134,7 +184,10 @@ export class RecordedFlags implements Flags {
           // Written already by an earlier attempt and still there: nothing to add.
           if (count(held) > (before ?? 0)) return true;
           const { text } = this.#with(held, sliceKey, added);
-          return (await writer.upsertNote(sliceKey, { marker: FLAG_MARKER, text, actor })) !== null;
+          // A union: every step every story's record held is in it.
+          return (
+            (await writer.upsertNote(sliceKey, { marker: FLAG_MARKER, text, actor, union: true })) !== null
+          );
         },
         holds: (back) => count(back) > (before ?? 0),
       }),

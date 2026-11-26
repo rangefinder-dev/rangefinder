@@ -32,9 +32,11 @@ import {
   type KeptSpecification,
   keepSpecification,
   NewerSpecificationError,
+  OtherSpecificationError,
   readSpecification,
   readUpload,
   SpecTooLargeError,
+  specificationOfAnother,
   tidySourceText,
 } from '@rangefinder-dev/specify';
 import { recordGate } from './gate-log.js';
@@ -51,6 +53,7 @@ type Code =
   | 'writes_off'
   | 'specification_changed'
   | 'specification_newer'
+  | 'specification_of_another'
   | 'specify_refused'
   | 'specification_too_long'
   | 'gather_not_configured'
@@ -212,7 +215,7 @@ export class Specifying {
   async page(deps: Deps, sliceKey: string, user: User): Promise<SpecifyPageResponse> {
     const slice = await sliceOrFail(deps, sliceKey);
     const kept = await readSpecification(deps.tracker, slice.key);
-    return this.#page(deps, slice, specOf(kept), user, noticesOf(kept));
+    return this.#page(deps, slice, specOf(kept), user, noticesOf(kept, slice.key));
   }
 
   /** What drafted an item, as the server knows it from the gathering the operation points at; null when it cannot be tied to one. */
@@ -316,6 +319,9 @@ export class Specifying {
         }
         if (error instanceof NewerSpecificationError) {
           throw new SpecifyRequestError('specification_newer', 409, NEWER);
+        }
+        if (error instanceof OtherSpecificationError) {
+          throw new SpecifyRequestError('specification_of_another', 409, error.message);
         }
         throw error;
       } finally {
@@ -557,9 +563,10 @@ export class Specifying {
 
 const specOf = (kept: KeptSpecification): Specification | null => (kept.state === 'kept' ? kept.spec : null);
 
-function noticesOf(kept: KeptSpecification): string[] {
+function noticesOf(kept: KeptSpecification, sliceKey = ''): string[] {
   if (kept.state === 'unreadable') return [UNREADABLE];
   if (kept.state === 'newer') return [NEWER];
+  if (kept.state === 'other') return [specificationOfAnother(sliceKey, kept.key)];
   if (kept.state !== 'kept') return [];
   return [...(kept.historyUnwritten ? [HISTORY_UNWRITTEN] : []), ...kept.problems];
 }
