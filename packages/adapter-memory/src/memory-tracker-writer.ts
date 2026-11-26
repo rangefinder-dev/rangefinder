@@ -11,6 +11,10 @@ import {
   NoteInputSchema,
   type NoteResult,
   noteAttribution,
+  type PlacedRefKey,
+  type PlacedTask,
+  type PlacedTasksResult,
+  PlacedTasksSchema,
   POINTER_MARKER,
   PortUnavailableError,
   plainText,
@@ -29,6 +33,7 @@ import {
   sliceOfStory,
   storeOf,
   storiesOf,
+  storyPlatformsOf,
 } from './memory-store.js';
 import type { InMemoryTracker } from './memory-tracker.js';
 
@@ -43,6 +48,7 @@ export type { MemoryNote } from './memory-store.js';
 export class InMemoryTrackerWriter implements TrackerWriter {
   readonly #store: MemoryStore;
   #failNext = false;
+  #failAfter: number | null = null;
 
   constructor(tracker: InMemoryTracker) {
     const store = storeOf(tracker);
@@ -53,6 +59,11 @@ export class InMemoryTrackerWriter implements TrackerWriter {
   /** The next call rejects with PortUnavailableError, as a real tracker would during an outage. */
   failNextCall(): void {
     this.#failNext = true;
+  }
+
+  /** The next creating of tasks under stories fails once this many have been created, as a tracker that goes away part of the way. */
+  failAfter(created: number): void {
+    this.#failAfter = created;
   }
 
   /** The notes on a slice, oldest first. For tests: a copy, so changing it changes nothing. */
@@ -152,7 +163,7 @@ export class InMemoryTrackerWriter implements TrackerWriter {
     this.#maybeFail();
     if (!this.#hasSlice(sliceKey)) return null;
     // As a tracker that shows platform stories as one slice: which story should own a task is not
-    // the writer's to decide.
+    // the writer's to decide. It is told, task by task, through `createTasksUnder`.
     if (storiesOf(this.#store.seed, sliceKey)) throw new SliceStoriesRefusedError('grouped_tasks');
     const created: TaskRefKey[] = [];
     const existing: TaskRefKey[] = [];
@@ -180,6 +191,79 @@ export class InMemoryTrackerWriter implements TrackerWriter {
       created.push({ ref: task.ref, key });
     }
     return { created, existing };
+  }
+
+  async createTasksUnder(
+    sliceKey: string,
+    tasks: readonly PlacedTask[],
+    actor: User,
+  ): Promise<PlacedTasksResult | null> {
+    const wanted = PlacedTasksSchema.parse(tasks);
+    UserSchema.parse(actor);
+    this.#maybeFail();
+    if (!this.#hasSlice(sliceKey)) return null;
+    // As a tracker that shows platform stories as one slice: only for such a slice, asked for
+    // by the key it is shown under, and only under stories that are its own.
+    const stories = storiesOf(this.#store.seed, sliceKey);
+    if (!stories || stories[0] !== sliceKey) throw new SliceStoriesRefusedError('grouping_changed');
+    const platforms = storyPlatformsOf(this.#store.seed, sliceKey)?.stories ?? [];
+    const platformOf = (story: string) => platforms.find((one) => one.key === story)?.platform;
+    const of = (story: string) => {
+      const platform = platformOf(story);
+      return platform === undefined ? {} : { platform };
+    };
+    for (const task of wanted) {
+      if (!stories.includes(task.under))
+        throw new SliceStoriesRefusedError('not_a_story', { story: task.under });
+      // The story must be of the platform the task was placed for, as the stories are now.
+      if (platformOf(task.under) !== task.platform) {
+        throw new SliceStoriesRefusedError('story_platform_changed', { story: task.under });
+      }
+    }
+    const failAfter = this.#failAfter;
+    this.#failAfter = null;
+    const created: PlacedRefKey[] = [];
+    const existing: PlacedRefKey[] = [];
+    for (const [at, task] of wanted.entries()) {
+      // Remembered by the slice, whichever story it went under: the same task is never made again.
+      const remembered = `${sliceKey}\n${task.ref}`;
+      const known = this.#store.refs.get(remembered);
+      const held = this.#store.seed.tasks.find((one) => one.key === known);
+      // Only a task still among the slice's: one under a story that has left is not found, as a
+      // real tracker, which looks under the slice's stories, would not find it.
+      if (known !== undefined && held?.sliceKey === sliceKey) {
+        const under = held?.under ?? sliceKey;
+        existing.push({ ref: task.ref, key: known, under, ...of(under) });
+        continue;
+      }
+      if (failAfter !== null && created.length >= failAfter) {
+        if (created.length === 0) throw new PortUnavailableError('tracker');
+        const failed = wanted
+          .slice(at)
+          .filter((later) => {
+            const made = this.#store.refs.get(`${sliceKey}\n${later.ref}`);
+            return this.#store.seed.tasks.find((one) => one.key === made)?.sliceKey !== sliceKey;
+          })
+          .map((later) => later.ref);
+        return { created, existing, failed };
+      }
+      const key = this.#nextKey(sliceKey);
+      const platform = platforms.find((story) => story.key === task.under)?.platform;
+      this.#store.seed.tasks.push({
+        key,
+        sliceKey,
+        title: taskTitle(task.title, task.ref),
+        stage: 'backlog',
+        repo: task.repo,
+        blockers: [],
+        url: null,
+        ...(platform !== undefined ? { platform } : {}),
+        under: task.under,
+      });
+      this.#store.refs.set(remembered, key);
+      created.push({ ref: task.ref, key, under: task.under, ...of(task.under) });
+    }
+    return { created, existing, failed: [] };
   }
 
   #hasSlice(key: string): boolean {

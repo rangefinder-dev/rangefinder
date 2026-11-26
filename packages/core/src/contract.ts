@@ -279,6 +279,8 @@ export const BoardTaskSchema = z.object({
   blockers: z.array(BoardBlockerSchema).max(MAX_CARD_BLOCKERS),
   /** Every blocker the task has, listed or not. */
   blockerCount: z.number().int().min(0),
+  /** For a task of a slice shown from several stories: the platform of the story it is, or is under. */
+  platform: z.string().min(1).max(30).optional(),
   ...movable(),
 });
 export type BoardTask = z.infer<typeof BoardTaskSchema>;
@@ -692,6 +694,52 @@ export const CheckedPlanSchema = z.object({
       current: z.boolean(),
     })
     .nullable(),
+  /**
+   * Only for a slice the tracker shows from several stories, one for each platform: where each
+   * task of the plan would be created on approval. A task goes under the story whose platform
+   * has its repo; one with no such story, or more than one, has `under` null and `why` in plain
+   * words, and is created only under a story a person picks. An approval says this back, with
+   * the person's picks, so that nothing is created that was not shown.
+   */
+  placement: z
+    .object({
+      /** The slice's stories, the one it is shown under first, each with its platform. */
+      stories: z
+        .array(z.object({ key: z.string().min(1).max(100), platform: z.string().min(1).max(30) }))
+        .max(50),
+      tasks: z
+        .array(
+          z.object({
+            /** The plan's task id. */
+            ref: z.string().min(1).max(40),
+            under: z.string().min(1).max(100).nullable(),
+            platform: z.string().min(1).max(30).nullable(),
+            why: z.string().max(600).nullable(),
+            /**
+             * A task already created for this task id, as the gate log or an approval says:
+             * its key and the story it is under. `gone`: that story is no longer one of the
+             * slice's, so the task is out of view; it is then not created again unless the
+             * person asks for a second copy of it by name.
+             */
+            already: z
+              .object({
+                key: z.string().min(1).max(100),
+                under: z.string().min(1).max(100),
+                gone: z.boolean(),
+              })
+              .optional(),
+          }),
+        )
+        .max(100),
+      /**
+       * True when the gate log could not be read, so that a task already created under a story
+       * that has left may not be known: each task is then created only when asked for by name.
+       */
+      unchecked: z.boolean().optional(),
+      /** True when the plan is already approved: the tasks are created without approving again. */
+      approved: z.boolean().optional(),
+    })
+    .optional(),
 });
 export type CheckedPlan = z.infer<typeof CheckedPlanSchema>;
 

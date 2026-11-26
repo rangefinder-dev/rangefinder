@@ -44,6 +44,12 @@ export interface TrackerSeed {
    * now is known.
    */
   history?: StageHistory[];
+  /**
+   * For a seed with a slice shown from several stories, one for each platform: the title
+   * prefixes that mean each platform and the repos each platform has, as `tracker.platformStories`
+   * says them for a real tracker. Absent, the tracker has no platforms.
+   */
+  platforms?: Record<string, { prefixes: string[]; repos: string[] }>;
 }
 
 /**
@@ -130,12 +136,45 @@ function addGroupedSlice(seed: TrackerSeed): void {
     rank: '0|i0002f:',
     grouped: { from: ['CLAIM-30', 'CLAIM-31', 'CLAIM-32'] },
   });
+  // Which repos are whose: a task of the slice's plan goes under the story of the platform that
+  // has its repo. The claims service is no platform's, so a task for it has to be placed by hand.
+  seed.platforms = {
+    ios: { prefixes: ['[iOS]'], repos: ['insurer/ios-app'] },
+    android: { prefixes: ['[And]'], repos: ['insurer/android-app'] },
+    web: { prefixes: ['[Web]'], repos: ['insurer/web-app'] },
+  };
   const story = { sliceKey: 'CLAIM-30', blockers: [], url: null };
+  const ios = { platform: 'ios', repo: 'insurer/ios-app' };
+  const android = { platform: 'android', repo: 'insurer/android-app' };
   seed.tasks.push(
-    { ...story, key: 'CLAIM-30', title: `[iOS] ${title}`, stage: 'ready', repo: 'insurer/ios-app' },
-    { ...story, key: 'CLAIM-31', title: `[And] ${title}`, stage: 'ready', repo: 'insurer/android-app' },
+    { ...story, ...ios, key: 'CLAIM-30', title: `[iOS] ${title}`, stage: 'ready' },
+    { ...story, ...android, key: 'CLAIM-31', title: `[And] ${title}`, stage: 'ready' },
     // Ahead of the others: a move of the slice forward to a stage it has passed leaves it as it is.
-    { ...story, key: 'CLAIM-32', title: `[Web] ${title}`, stage: 'in-review', repo: 'insurer/web-app' },
+    {
+      ...story,
+      key: 'CLAIM-32',
+      title: `[Web] ${title}`,
+      stage: 'in-review',
+      repo: 'insurer/web-app',
+      platform: 'web',
+    },
+    // Real sub-tasks, each under the story of the platform that has its repo.
+    {
+      ...story,
+      ...ios,
+      key: 'CLAIM-33',
+      title: 'Redraw the claim screen',
+      stage: 'ready',
+      under: 'CLAIM-30',
+    },
+    {
+      ...story,
+      ...android,
+      key: 'CLAIM-34',
+      title: 'Redraw the claim screen',
+      stage: 'backlog',
+      under: 'CLAIM-31',
+    },
   );
   // The slice as shown stands where its least advanced story stands; it started when the first did.
   const ago = (days: number): string => new Date(SAMPLE_TODAY - days * 24 * 60 * 60 * 1000).toISOString();
@@ -180,7 +219,7 @@ function addGroupedNotes(seed: TrackerSeed, retitled = false): void {
   const now = ['CLAIM-30', 'CLAIM-31', 'CLAIM-32'];
   const then = ['CLAIM-29', ...now];
   const by = (name: string) => `Recorded by Rangefinder on behalf of ${name}.`;
-  const plan = (approach: string) => {
+  const plan = (approach: string, more: Array<{ id: string; title: string; repo: string }> = []) => {
     const made = PlanSchema.parse({
       version: 1,
       sliceKey: 'CLAIM-30',
@@ -196,13 +235,25 @@ function addGroupedNotes(seed: TrackerSeed, retitled = false): void {
           mergesDark: true,
           touches: ['ui'],
         },
+        ...more.map((task) => ({
+          ...task,
+          changes: 'Listens for the change and redraws the claim.',
+          examples: [example.id],
+          mergesDark: true,
+          touches: ['ui'],
+        })),
       ],
       flag: { name: 'claims.live-status', description: 'Hides live status until release.' },
     });
     return { text: JSON.stringify(made), hash: planHash(made) };
   };
   const older = plan('Poll the claim every thirty seconds on each platform.');
-  const newer = plan('One subscription on each platform, with polling as the fallback.');
+  // The plan shown: a task for each of two platforms, and one for a repo that is no platform's,
+  // so that the page shows a task that has to be placed by hand or left.
+  const newer = plan('One subscription on each platform, with polling as the fallback.', [
+    { id: 'T2', title: 'Subscribe to status changes on Android', repo: 'insurer/android-app' },
+    { id: 'T3', title: 'Publish a claim\u2019s status changes', repo: 'insurer/claims-service' },
+  ]);
   // When each was written, a day apart: the order of the notes, and what a page says of when.
   const written = { n: Date.parse('2026-11-10T09:00:00.000Z') - 86_400_000 };
   const note = (

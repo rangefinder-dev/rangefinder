@@ -51,9 +51,11 @@ import { DraftGate, draftPlan, readContextPack } from './plan-draft.js';
 import {
   approveStoredPlan,
   checkPlanText,
+  createStoredPlanTasks,
   PlanApproveSchema,
   PlanRequestError,
   PlanSubmitSchema,
+  PlanTasksSchema,
   readPlanPage,
   submitPlan,
 } from './plan-page.js';
@@ -607,6 +609,29 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         c.req.param('key'),
         request.data.hash,
         c.get('user'),
+        page(c),
+        request.data.story,
+        request.data.placing === undefined
+          ? undefined
+          : { placing: request.data.placing, byHand: request.data.byHand, again: request.data.again },
+      ),
+    );
+  });
+
+  // The tasks of a plan that is already approved, for a slice shown from several stories: the
+  // same confirmation as at approval, and no new approval.
+  app.post('/api/slices/:key/plan/tasks', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = PlanTasksSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<PlanPageResponse>(
+      await createStoredPlanTasks(
+        c.get('deps'),
+        c.req.param('key'),
+        request.data.hash,
+        c.get('user'),
+        { placing: request.data.placing, byHand: request.data.byHand, again: request.data.again },
         page(c),
         request.data.story,
       ),

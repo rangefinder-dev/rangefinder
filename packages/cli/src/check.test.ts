@@ -501,8 +501,11 @@ test('with stories shown as one slice, the tracker section says what can and can
   expect(text).toMatch(
     /the page offers to take the notes up: an act by a person that copies them .* an approval is not carried/,
   );
-  expect(text).toMatch(/Not available for such a slice: creating the tasks of an approved plan/);
-  expect(text).toMatch(/can still be kept, checked and approved/);
+  expect(text).toMatch(
+    /The tasks of an approved plan are created under the story of the platform that has each task\u2019s repo, once the person approving has seen where each goes/,
+  );
+  expect(text).toMatch(/is created only under a story that person picks, or is left/);
+  expect(text).toMatch(/From the command line no task is created for such a slice/);
   expect(text).toMatch(/at most 6 such readings a minute, for moves and notes together/);
   expect(text).toMatch(/The key of such a slice can change/);
   expect(text).toMatch(/Lists .* are everything those stories hold/);
@@ -513,13 +516,64 @@ test('with stories shown as one slice, the tracker section says what can and can
   expect(readOnly).toMatch(
     /Stories shown as one slice \(tracker\.platformStories\), with writes off: .*read from its stories, counting those that record its title.*nothing can be recorded/,
   );
-  expect(readOnly).not.toMatch(/Not available for such a slice/);
+  expect(readOnly).not.toMatch(/The tasks of an approved plan are created/);
 
   // With the setting off, nothing is said of it.
   const plain = config({ tracker: { ...jira, writes: { enabled: true } } });
   expect(section(await checkSetup(parts(plain)), 'tracker').lines.join('\n')).not.toMatch(
     /Stories shown as one slice/,
   );
+});
+
+test('with stories shown as one slice, the tracker section lists each platform\u2019s repos and warns of what would leave a task with no story', async () => {
+  const platformStories = {
+    platforms: {
+      ios: { prefixes: ['[iOS]'], repos: ['insurer/ios-app'] },
+      android: { prefixes: ['[And]'] },
+      web: { prefixes: ['[Web]'], repo: 'insurer/web-app' },
+      desktop: { prefixes: ['[Mac]'], repos: ['Insurer/*'] },
+    },
+  };
+  const given = config({
+    tracker: { ...jira, platformStories },
+    sourceControl: github(['insurer/ios-app', 'insurer-services/claims-service']),
+  });
+  const tracker = section(await checkSetup(parts(given)), 'tracker');
+  const text = tracker.lines.join('\n');
+  expect(text).toMatch(
+    /Tasks by repo \(tracker\.platformStories\): ios has insurer\/ios-app; android has no repos; web has insurer\/web-app; desktop has Insurer\/\*\./,
+  );
+  expect(text).toContain(
+    'Warning: the platform android has no repos (tracker.platformStories.platforms.android.repos), so no task of an approved plan is placed under its story unless a person picks it.',
+  );
+  expect(text).toContain(
+    'Warning: the repo insurer/ios-app is claimed by two platforms, ios and desktop (tracker.platformStories): a task for it is placed without asking only when the slice has a story for just one of the two; with a story for each, the person approving chooses. Leave it with one platform.',
+  );
+  expect(text).toContain(
+    'Warning: the repo insurer/web-app is claimed by two platforms, web and desktop (tracker.platformStories): a task for it is placed without asking only when the slice has a story for just one of the two; with a story for each, the person approving chooses. Leave it with one platform.',
+  );
+  expect(text).toContain(
+    'Warning: the configured repo insurer-services/claims-service is no platform\u2019s (tracker.platformStories): a task for it is placed under no story until a person picks one, or is left uncreated.',
+  );
+  // Warnings, not problems: every one of them leaves a person to place the task by hand.
+  expect(tracker.problems).toEqual([]);
+
+  // A mapping with nothing to say says only what it is.
+  const clean = config({
+    tracker: {
+      ...jira,
+      platformStories: {
+        platforms: {
+          ios: { prefixes: ['[iOS]'], repos: ['insurer/ios-app'] },
+          backend: { prefixes: ['[BE]'], repos: ['insurer-services/*'] },
+        },
+      },
+    },
+    sourceControl: github(['insurer/ios-app', 'insurer-services/claims-service']),
+  });
+  const quiet = section(await checkSetup(parts(clean)), 'tracker').lines.join('\n');
+  expect(quiet).toMatch(/Tasks by repo .*ios has insurer\/ios-app; backend has insurer-services\/\*\./);
+  expect(quiet).not.toMatch(/Warning: the (platform|repo|configured repo)/);
 });
 
 test('with writes on, the tracker section says so and that nothing was written', async () => {
