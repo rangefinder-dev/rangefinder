@@ -71,6 +71,10 @@ A "Specification" section. While a specification is shown there, the page's own 
 - A part that is empty is not shown. The decision log shows its newest five lines, the rest a press away; the newest three sessions are listed.
 - What you have typed into an open form, and the offers of your last gathering, are held in the tab's memory: they are still there after Refresh and after a request fails. They are never put in the browser's storage, and closing the tab loses them.
 
+### A slice shown from several stories
+
+With `tracker.platformStories` ([jira.md](jira.md)), the specification of a slice shown from several platform stories is kept on the story the slice is shown under and read from all of them; the page no longer says that nothing can be recorded. **A specification keeps the key it was made under**: its examples stay `CLAIM-30-E1` when a story with a lower number comes to lead the slice, so tests tagged with those ids and the evidence recorded for them still match, and the slice's page says "This slice was CLAIM-30 when its specification was first kept." If that story later stops being one of the slice's stories, the specification names a ticket that is not the slice's and is shown as unreadable, never as another slice's.
+
 ### With writing to the tracker off
 
 Everything can still be drafted, checked and copied, and the page says that it cannot be kept. Each act is applied to a draft held in that tab only (`POST /api/slices/:key/specify/try`, which writes nothing); the ready conditions are worked out for the draft; "Copy the draft as text" puts it on the clipboard.
@@ -211,7 +215,7 @@ Only that last line is read back. The words above it are for whoever opens the t
 ## What it costs the tracker
 
 - A specification's notes are held for five seconds after they are read, in the server's memory, and dropped when something is written from this server. So the several requests of one page share one reading. A change made by another server, or by hand in the tracker, can take up to five seconds to show.
-- Reading one slice costs one reading of the ticket's comments more than before (two when the specification is in two notes and the history is wanted).
+- Reading one slice costs one reading of the ticket's comments more than before (two when the specification is in two notes and the history is wanted). For a slice shown from several stories (`tracker.platformStories`) one reading is one listing for each of its stories.
 - **A view of the walk** reads the specification of each slice in Ready or later, up to 20 of them, four at a time: with Jira, one listing of a ticket's comments for each (two for a specification kept in two notes). Twenty slices is twenty to forty requests the first time, and none for the next five seconds. The other boards and the slice list read no specification at all.
 
 ## On the boards

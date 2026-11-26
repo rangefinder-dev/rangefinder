@@ -407,6 +407,8 @@ rangefinder plan tasks CLAIM-1 --file reply.md --apply
 - It refuses, and creates nothing, when the plan is for another slice or was written against examples that have since been reworded. Every other finding is advice you may overrule.
 - Approval is a person's act. `--apply` needs a config whose identity is `local` and names you, so it cannot be run by a pipeline.
 
+**A slice shown from several stories** (`tracker.platformStories`, see [jira.md](jira.md)). Its plan is kept, checked and approved like any other, on the story the slice is shown under. **Its tasks are not created**: which platform's story should own each sub-task is for a person to decide, so `--apply` and the page's "Approve" record the approval and say, in fixed words, "No task was created: this slice is shown from several stories, one for each platform, and which of them should own each task is for a person to decide in the tracker. The plan can still be kept, checked and approved here." Create the sub-tasks in the tracker. A plan kept when the slice was shown under another of its stories is still its plan, and so is its approval: the page says "This slice was CLAIM-30 when this plan was kept. It is shown under CLAIM-29 now; the plan is still its plan." A new plan has to name the key the slice is shown under now.
+
 ## The plan on the slice's page
 
 With `modules.plan` on, a slice's page in the web app has a "Plan" section.

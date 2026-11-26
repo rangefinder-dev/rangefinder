@@ -249,7 +249,7 @@ tracker:
 
 Between 1 and 10 platforms, each with 1 to 10 prefixes of up to 30 characters. A platform's name is a short plain word; it is only used in what Rangefinder reports. A prefix may be listed under one platform only. `repo` is `owner/name`.
 
-**It cannot be used with `tracker.writes.enabled: true`.** The config is refused at start-up, naming both settings. Slices shown from several stories are read-only for now: a note, an approved plan and its sub-tasks are kept on one story, the story a slice is kept on can change (see "The lead can change"), and the sub-tasks of a plan would be created a second time under the new one.
+**It can be used with `tracker.writes.enabled: true`.** Notes are then kept on such a slice like on any other; the tasks of an approved plan are not created for it. See "Notes on a slice shown from several stories" below.
 
 **Which stories match.** A story (the slice issue type) whose title starts with one of the prefixes. The longest prefix that fits wins. What is ignored when comparing:
 
@@ -278,13 +278,15 @@ A prefix that ends in a letter or a digit has to end where the word does: after 
 - **Opening any of the stories by its key** opens the slice, under the lead's key and made of the same stories as in the list.
 - **At most 50 stories** are shown as one slice, the 50 with the lowest numbers. Stories past the 50th are not tasks and their sub-tasks are not read, though they still count towards the slice's stage and whether it is done.
 
-**The lead can change.** The slice is known by its lead's key, and Rangefinder's own records about a slice (a note, an approved plan, the gate log) are kept under that key. When another story becomes the lead, the slice appears under a new key and those records appear to be missing; they are still where they were, and are found again if the old lead comes back. The lead changes when:
+**The lead can change.** The slice is known by its lead's key, and that key is the lowest issue number among the stories read. The lead changes when:
 
 - the lead story moves to a status in `ignoreStatuses`;
 - the lead story leaves `tracker.scope` (it loses the label, moves to another Epic, or stops satisfying the clause);
 - the lead story's title is edited so that it no longer matches its siblings;
 - a story with a lower number comes into the scope, or is given the same title;
 - there are more stories than are read (see below) and the lead is among the oldest.
+
+What that does to Rangefinder's own records about the slice is said under "Notes on a slice shown from several stories": while the old lead is still one of the slice's stories nothing is lost, and the page says the key changed; once it is no longer one of them, what was kept on it is no longer read.
 
 **A rolling scope does this by itself.** With `updated >= -180d`, or a scope of open sprints, a story that was finished first stops being read some time after nobody touches it, while its sibling is still in flight. If it was the lead, the slice changes key, and the slice loses a story that was released. Keep finished siblings in scope for longer than any piece of work takes: scope by something that does not move once a story is in (a label, a list of features, `created >= "2026-01-01"`), or add a long window to the rolling clause (`sprint in openSprints() OR updated >= -365d`).
 
@@ -355,6 +357,53 @@ At most 20 blockers are kept for an issue, a blocked status first, then the link
 
 Rangefinder only shows these. It never adds, removes or resolves a link or a flag.
 
+### Notes on a slice shown from several stories
+
+With `tracker.writes.enabled` as well, everything Rangefinder keeps as a note works for such a slice: its plan, the result of a plan check, the approval, the gate log, the specification, evidence, the steps of its flag and release decisions.
+
+**Where a note is written.** On the slice's lead story, and on no other. Before each write Rangefinder reads the story named (its type and title) and then asks which stories the slice is: of the reading of the stories the boards hold when that was finished within the 10 seconds a board keeps it, and otherwise of a fresh one (the same fresh reading a move uses, bounded for moves and notes together: see [moves.md](moves.md), "What `perMinute` counts"). So the several notes of one act go by one reading. Then:
+
+| What the reading says of the key that was asked for            | What happens                                                                                                          |
+| :------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| It leads a slice of several stories, or is a slice of one      | The note is written on it.                                                                                            |
+| It is a story of a slice shown under another key               | Nothing is written: "This slice is no longer shown under the key this was asked for: it is now CLAIM-29."             |
+| The stories could not be read, or not all, or too often lately | Nothing is written: "Which stories make up this slice could not be read just now".                                    |
+| It names a platform and the reading does not hold it           | Nothing is written: it is outside `tracker.scope` or in a status left out, so which slice it belongs to is not known. |
+| Its title names no platform                                    | Written as with the setting off, with no reading of the stories: such a story is in no slice of several.              |
+
+From before the stories are read to the end of the write, the slice's stories are held by the same lock a move holds, so a note is not written on a slice while it is being moved, and a move does not start while a note is being written: the second request is refused at once ("This slice is being moved or written to by another request just now") and writes nothing. Writes for one slice from this server go one after another. The lock is in the server's memory, as for moves; a build reporting evidence is another process and is ordered by reading back what it wrote ([release.md](release.md)).
+
+**Where a note is read.** On every story the slice is shown from (at most 50), never on any other ticket. For each kind of note, each story's own note is found by the rule in "Writing to Jira" (Rangefinder's account, the marker line last, the oldest such comment on that story). Where more than one story holds a note of one kind, **the one Jira says was written last is the slice's**; two written at the same moment, or with no time, go to the story with the lower number. The slice's page then says so: "This slice holds notes on more than one of its stories. Its plan is on CLAIM-29, and an older one on CLAIM-30." Nothing is ever copied or moved between stories: the older note stays where it is, unused. The same answer is given whichever of the slice's stories' keys it is asked by.
+
+"Written last" is decided among notes the account wrote and whose marker line is intact. It is not decided by whether the newer one can still be read: if the newest note of a kind is damaged, or was written by a newer version, that kind is unreadable for the slice (and never written over), as it is for any slice. Falling back to an older note on another story would quietly bring back an old record.
+
+**When the key changes.** A note says which slice it is for: its own data names a key (a plan, a specification, evidence, a flag record, release decisions), or the story it is on does (an approval, a plan check, the gate log), since a note is only ever written on the lead. A note counts for the slice when the key it names is the slice's, **or is another of the stories the slice is now shown from**. So when a story with a lower number becomes the lead:
+
+- what was kept under the old key is still read and still counts: the plan and who approved it, the evidence, the flag, the decisions;
+- the page says it: "This slice was CLAIM-30 when its plan was approved. It is shown under CLAIM-29 now. What was kept then is still read, from CLAIM-30, and still counts.";
+- a **specification keeps the name it was made under**, so the ids of its examples (`CLAIM-30-E1`) do not change, and the tags in test names and the evidence recorded for them still match. The next change to it is written on the new lead and still names CLAIM-30;
+- the next change to any other kind is written on the new lead under the new key, carrying forward what was read. The older note stays where it was.
+
+A note that names a key that is **no** story of the slice (copied from another ticket, or left behind after its story was retitled out of the slice) does not count: a plan is then no plan, and a note that holds data is unreadable.
+
+**What cannot be kept stable, said plainly.**
+
+- **The slice's key itself.** It is still the lowest number among the stories _read_, and still changes in every case listed under "The lead can change". Rangefinder does not look for stories with the same title outside the scope to find a lower one: Jira has no exact search by title, a search by words would be a guess, and it would have to be made for every slice on every board.
+- **A lead that leaves the slice takes its notes out of sight.** When the lead drops out of `tracker.scope`, is put in an ignored status or is retitled, it is no longer one of the slice's stories, and a note on a ticket that is not one of the slice's stories is never read as the slice's. The slice then appears under its next story's key with nothing kept. The notes are where they were and are read again if the story comes back. **The page cannot say this happened**: it does not know the story that left. Keep finished stories in scope for longer than a piece of work takes (see "A rolling scope does this by itself").
+- **Example ids without a specification.** A slice with no specification takes its examples, and their ids, from the lead's description, so after a change of lead they are the new lead's (`CLAIM-29-E1`), read from a different description. Evidence recorded for `CLAIM-30-E1` is still read and is for examples the slice no longer shows; the page says the slice was CLAIM-30 when it was recorded. Keep a specification to hold the ids steady.
+- **A build that still names the story that left.** `rangefinder evidence report --slice CLAIM-30`, after CLAIM-30 has left the scope, is refused ("it is not among the stories that are read ... Nothing was written") and does not write to that story on its own.
+
+**What stays refused: the tasks of an approved plan.** For a slice shown from more than one story no sub-task is created, because which story should own each is not Rangefinder's to decide. The plan can still be kept, checked and approved; the approval is recorded with the words "No task was created: this slice is shown from several stories, one for each platform, and which of them should own each task is for a person to decide in the tracker. The plan can still be kept, checked and approved here." Create the sub-tasks in Jira. A platform's story with no sibling is a slice of one and gets its tasks as any story does.
+
+**What it costs.** Reading the notes of such a slice lists the comments of each of its stories (four at a time) where another slice's cost one listing; readers that ask together share one reading, and nothing is held afterwards, because a note is read back straight after it is written. Which stories a slice is comes from the reading of the stories every page already shares, so no search is added to a read.
+
+- **A slice's page** makes about six readings of its notes (the plan and its approval, the gate log, the specification, the Proof section, and one for the lines about where its notes are): about six listings for each story, so 18 for a slice of three stories where a slice of one story costs six.
+- **A board** reads no notes and costs what it did. The walk's "Not ready by their specification" reads the specification of up to 20 slices: one listing for each story of each.
+- **A release's page** reads each of its story tickets as before (at most 30) and then each slice's notes once, however many of its stories carry the release: one listing for each story of the slice.
+- **A write** costs one read of the story, the reading of the stories unless one is a few seconds old, one listing of the lead's comments and the write. At most 6 fresh readings of the stories are made in a minute for the whole deployment (a tenth of `tracker.moves.perMinute`, and never fewer than six); past that a write is refused, not made by an old reading.
+
+`rangefinder check` says all of this in short when the setting is on.
+
 ## Writing to Jira
 
 Off by default. With `tracker.writes.enabled` left out or `false`, no write code is built at all: asking for the writer fails with an error naming `tracker.writes.enabled`.
@@ -375,12 +424,13 @@ Things to know:
 - **Do not remove the `rf-task-` labels.** They are the only record of which task was made for which plan task. Without one, the next run creates that task again.
 - **Only Rangefinder's own note is ever replaced.** A comment counts as the note when its last line is the marker line and it was written by the account Rangefinder uses. Someone else's comment is never touched, whatever it contains.
 - **Only the configured project,** and only issues of the slice type, are written to. Anything else is treated as not found and Jira is not asked.
+- **With `tracker.platformStories`,** a note of a slice shown from several stories goes on its lead story and no task is created for it: see "Notes on a slice shown from several stories".
 - **If Jira fails part of the way through creating tasks,** the ones made stay, and the next run creates only the rest.
 - A story with more than 5,000 comments cannot be given a note: Rangefinder stops looking and says so, so that it never adds a second one by mistake.
 
 **Reading a note back.** Rangefinder also reads its own notes, to show a slice's plan and who approved which version. This is part of reading, so it works with writes switched off, and it makes two kinds of request, both GET: which account it is (asked once) and the story's comments. The same rule decides which comment is the note: written by Rangefinder's account, with the marker line last; where there are several, the oldest. Anyone else's comment is ignored even if it ends with that line. What comes back is the note's words without the last two lines Rangefinder added (who it was recorded for, and the marker); if someone has edited the comment by hand it is read as it now stands, and cut at 30,000 characters. A story with more than 5,000 comments cannot be read for a note: Rangefinder says it could not look, and does not report that there is none. That Jira hands back a comment's blank lines and the spaces at the ends of its lines exactly as they were sent is an assumption, like the comment shapes themselves, not yet checked against a real site.
 
-The requests it makes, and no others: ask which account it is; read the story's type and its list of sub-tasks; read a sub-task's labels; list, add and edit comments on the story; search; create an issue.
+The requests it makes, and no others: ask which account it is; read the story's type and its list of sub-tasks (with `tracker.platformStories`, its title too); read a sub-task's labels; list, add and edit comments on the story; search; create an issue.
 
 ## Not yet proved
 

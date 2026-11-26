@@ -86,6 +86,7 @@ The underscore form is for languages whose test names cannot hold a hyphen. The 
 - Of the tests naming an example, one failure fails it; otherwise one pass passes it; when every one was skipped it was not run.
 - Tests that name no example of the slice are **counted and said, never guessed at**.
 - A test that names something shaped like an example of this slice that the slice does not have is **reported**, and nothing is recorded for it.
+- **A slice shown from several stories** (`tracker.platformStories`): `--slice` takes the key of any of its stories. The stories are read then, the evidence is recorded for the slice, and the first line says which slice that is ("CLAIM-31 is one of the stories of a slice shown from 3 stories (...). The evidence is recorded for that slice, CLAIM-30."). **A tag must use the example's id as the slice's page shows it**, which is named after one key only. A tag that uses another story's key (`[CLAIM-31-E1]`) is reported as naming a story, with the id to use, and nothing is recorded for it: which example a story's tag meant is never guessed. When the stories cannot be read, or the key names a platform's story that is outside the scope, nothing is recorded and the command says why (exit 5).
 - `--flag n/a` is for a slice with no flag. A pass recorded with it proves only where `release.flagLevel` is `none`; anywhere else the command warns, the pass proves nothing, and a failure still counts.
 - **The system with the flag off** is recorded only from `--flag off --whole-suite`: the build declares that these files are the whole suite. It is recorded with its numbers (tests, failures outside the slice's examples, skips, commit), as a pass when none of those failed and at least one ran. Without `--whole-suite` nothing is recorded about the system, and the command says why: one passing untagged test is not the system.
 - A flag-off pass is **pointed out, not blocked**, when its commit differs from that of the newest flag-on run in the same environment, or when it held fewer than half as many tests as that run.
@@ -172,7 +173,16 @@ Whoever assembles a release sees its tickets in three groups, each ticket with i
 
 The tickets grouped are the slices carrying the release, and the tasks carrying it whose slice does not: a sub-task that ships dark in this build while its slice completes in a later one. A task whose slice also carries the release is listed under that slice. Defects are listed apart, and a ticket of any other type is named in a note and is in no group.
 
-Slices that the tracker shows from several platform stories (`tracker.platformStories`) are listed story by story, and nothing can be recorded for them in this deployment yet. The slice's Proof section and the release's page each say so in a line.
+**A slice shown from several platform stories (`tracker.platformStories`) is one ticket here.** In Jira each platform's story carries the fix version on its own; the release's page folds the stories into their slice:
+
+- one item for the slice, under the key it is shown under, in one group, with its stories listed under it: "CLAIM-31 [And] ...: in this release, carries the dark label";
+- when only some of its stories carry the release the reason says which do and which do not: "Of its 3 stories, CLAIM-30 and CLAIM-31 carry this release; CLAIM-32 does not." The group is not changed by this: the page says it, and whoever assembles the release decides what it means;
+- **the slice is dark only when every one of its stories in the release carries the dark label.** Where some do and some do not, the reason says which, and the slice is placed as not dark: it has to be proved to be in "Proved and ready", and is otherwise in "Needs attention";
+- its stage is the slice's (the least advanced of its stories), and whether it is merged is asked of every one of its stories and their tasks in the release;
+- evidence, the flag and the decision are the slice's: read once, and a decision is written once, on the story the slice is shown under;
+- a sub-task under one of its stories counts as under the slice, whichever of the stories carry the release.
+
+The release's list of tickets, and so the pack's hash and what a decision records, still names every story.
 
 The page also lists:
 
@@ -234,6 +244,7 @@ rangefinder release pack <version> --out <dir>   # writes change-log.md, release
 
 - **A slice's Proof section:** one read of the slice, one reading of its comments (every note comes from that one reading), one list of its tasks and one search for the dark label.
 - **A release's page:** one search for the release's tickets; for each slice read in full (at most 30), one read of the slice and one reading of its comments; one search for their tasks; one read for each feature (at most 20); one search for open defects; one search of pull requests for each repo (at most 20); one request for each `compare:` line (at most five, each of up to three pages).
+- With `tracker.platformStories`, a slice's comments are one listing for each of its stories: the Proof section and each slice of a release's page cost that many where they cost one. See [jira.md](jira.md).
 - A pack is held for five seconds, so a page, its reload and a decision made from it do not each pay that again. It is dropped the moment anything is recorded through Rangefinder. A decision makes the pack once, not twice.
 
 ## Limits
@@ -246,7 +257,7 @@ rangefinder release pack <version> --out <dir>   # writes change-log.md, release
 - A slice's flag record holds at most 40 steps; the oldest are dropped first, and the page says how many.
 - The decision note holds the newest five decisions, one for each release and owner.
 - One evidence report reads at most 2,000 JUnit files, 200 MB in all, 20 MB a file and 50,000 test cases.
-- Where the tracker shows one slice from several stories (`tracker.platformStories`), nothing here can be recorded for such a slice yet.
+- Where the tracker shows one slice from several stories (`tracker.platformStories`), everything here is kept on the story the slice is shown under and read from all of its stories: see "Notes on a slice shown from several stories" in [jira.md](jira.md) for what happens when that story changes.
 
 ## Not yet proved
 

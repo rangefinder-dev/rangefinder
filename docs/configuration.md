@@ -61,6 +61,8 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 - `{ "kind": "memory" }`: the sample data.
 - `{ "kind": "jira", ... }`: a Jira Cloud project. Every setting is in [jira.md](jira.md).
 
+`tracker.platformStories` (several stories, one for each platform, shown as one slice) and `tracker.writes.enabled` may be on together. Everything Rangefinder keeps as a note is then kept on the story such a slice is shown under and read from all of its stories; the tasks of an approved plan are not created for it. What that costs, and what happens when the story a slice is shown under changes, is in "Notes on a slice shown from several stories" in [jira.md](jira.md). `rangefinder check` says what is and is not available.
+
 ### `tracker.moves`
 
 Whether signed-in people may move work from the boards, each as themselves with their own Jira account. Only ever set in this file; left out, nothing can be moved and nothing changes. [moves.md](moves.md) has the whole of it.
@@ -260,7 +262,7 @@ Proof and release: see [release.md](release.md). Only read when `modules.release
 | `owners`       | `[]`                                 | Who may record the decision to release, by the address they sign in with. Letter case is ignored. Empty, nobody can; with local identity the one local person always can. At most 50.                                                                                     |
 | `flags`        | `{ kind: recorded }`                 | Where the state of a flag comes from. `recorded` is the only kind: a person records each step on the slice. A flag service will be another kind.                                                                                                                          |
 
-An address in `owners` counts only when the identity provider says it is verified, as for `admins` (and `identity.adminsNeedVerifiedEmail: false` relaxes both alike). With `tracker.writes.enabled` off, everything can be read and nothing can be recorded. `rangefinder check` says all of this under "Proof and release".
+An address in `owners` counts only when the identity provider says it is verified, as for `admins` (and `identity.adminsNeedVerifiedEmail: false` relaxes both alike). With `tracker.writes.enabled` off, everything can be read and nothing can be recorded. With `tracker.platformStories`, a release lists a slice shown from several stories once, with its stories. `rangefinder check` says all of this under "Proof and release".
 
 ## `documents` and `specify`
 
