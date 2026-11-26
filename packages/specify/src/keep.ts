@@ -256,6 +256,22 @@ function soundHistory(history: History, problems: string[]): History {
 }
 
 /** The note under the marker is a whole specification of another slice. It is never written over. */
+/** What is said of a history note that cannot be read, on the page and when a change is refused for it. */
+export const damagedLog = (story: string): string =>
+  `${story} holds the decision log of this specification, and it could not be read (it is damaged, or was written by a newer version). It is left as it is. The decisions and sessions it held are not shown, and the specification cannot be changed until that comment is repaired or removed on ${story} in the tracker.`;
+
+/**
+ * The note that holds a specification's decisions and sessions cannot be read. It is never
+ * written over; and nothing is written beside it either, because a log begun now would stand
+ * for the whole history without what that note holds.
+ */
+export class DamagedLogError extends Error {
+  constructor(readonly story: string) {
+    super(damagedLog(story));
+    this.name = 'DamagedLogError';
+  }
+}
+
 export class OtherSpecificationError extends Error {
   constructor(
     readonly story: string,
@@ -421,6 +437,7 @@ export async function readSpecification(
   return {
     state: 'kept',
     ...damaged,
+    ...logDamaged,
     spec: { ...definition, ...soundHistory(readable, problems) },
     split: true,
     logged,
@@ -471,6 +488,10 @@ export async function keepSpecification(
   if (found?.state === 'newer') throw new NewerSpecificationError();
   // A whole specification of another slice is somebody's record: it is not replaced by this one.
   if (found?.state === 'other') throw new OtherSpecificationError(sliceKey, found.key);
+  // Its history is in a second note that cannot be read: refused once, before anything is written.
+  if (found?.state === 'kept' && found.split && (found.logDamaged?.length ?? 0) > 0) {
+    throw new DamagedLogError(found.logDamaged?.[0]?.on ?? sliceKey);
+  }
   const checked = SpecificationSchema.parse(spec);
   const wasSplit = found?.state === 'kept' && found.split;
   const logged = found?.state === 'kept' && found.split ? found.logged : null;

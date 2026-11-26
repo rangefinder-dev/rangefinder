@@ -5,6 +5,7 @@ import {
   copiedInto,
   type FoundNote,
   gatherSliceNotes,
+  lineOfWrite,
   MAX_EXTRA_STORIES,
   notesApart,
   POINTER_MARKER,
@@ -240,13 +241,17 @@ describe('where a note is written', () => {
     expect(error.reason).toMatch(/CLAIM-12 holds an older note.*CLAIM-9/);
   });
 
-  it('a person’s choice or take-up names exactly one note on one of the slice’s stories', async () => {
+  it('a person’s choice names exactly one note of the slice’s own on one of its stories', async () => {
     const theirs = note('CLAIM-13', 'plan', { id: 'own', recorded: line(['CLAIM-13'], 'export claims') });
     const g = await gather([note('CLAIM-12', 'plan', { id: 'old' }), theirs]);
-    expect(writeTarget(g, 'plan', { replace: { on: 'CLAIM-13', id: 'own' } })).toEqual({
-      on: 'CLAIM-13',
-      replace: 'own',
+    expect(writeTarget(g, 'plan', { replace: { on: 'CLAIM-12', id: 'old' } })).toEqual({
+      on: 'CLAIM-12',
+      replace: 'old',
     });
+    // One that records another title is never written again in place: that would re-home it.
+    expect(refused(() => writeTarget(g, 'plan', { replace: { on: 'CLAIM-13', id: 'own' } })).code).toBe(
+      'changed_since_read',
+    );
     expect(refused(() => writeTarget(g, 'plan', { replace: { on: 'CLAIM-13', id: 'nope' } })).code).toBe(
       'no_such_note',
     );
@@ -348,29 +353,33 @@ describe('third pass: copies, several notes of a kind on one story, and notes fr
     expect(answerFor(gathered, 'plan')?.stories?.others?.[0]).toMatchObject({ id: 'copy' });
   });
 
-  it('a note from before grouping on a story alone counts only until the slice has a note under its title; a story with no platform keeps its own', async () => {
+  it('a note from before grouping on a story alone counts until the slice has a note of its kind under its title; a story with no platform keeps its own', async () => {
     const old = note('CLAIM-13', 'plan', { id: 'old', recorded: null });
     const alone = await gather([old], ['CLAIM-13']);
     expect(answerFor(alone, 'plan')?.text).toBe('plan on CLAIM-13');
+    // Another kind under the title, or a pointer, changes nothing for the plan.
     const since = await gather(
-      [old, note('CLAIM-13', 'flag', { recorded: line(['CLAIM-13']) })],
+      [
+        old,
+        note('CLAIM-13', 'flag', { recorded: line(['CLAIM-13']) }),
+        note('CLAIM-13', POINTER_MARKER, { recorded: line(C) }),
+      ],
       ['CLAIM-13'],
     );
-    expect(answerFor(since, 'plan')).toBeNull();
-    expect(notesApart(since).notCounted.map((one) => [one.id, one.title])).toEqual([['old', null]]);
-    // Even a pointer under the title is enough: the slice has been written to as one of several.
-    const pointed = await gather(
-      [old, note('CLAIM-13', POINTER_MARKER, { recorded: line(C) })],
+    expect(answerFor(since, 'plan')?.text).toBe('plan on CLAIM-13');
+    const planned = await gather(
+      [old, note('CLAIM-13', 'plan', { id: 'new', recorded: line(['CLAIM-13']) })],
       ['CLAIM-13'],
     );
-    expect(answerFor(pointed, 'plan')).toBeNull();
+    expect(answerFor(planned, 'plan')?.stories?.id).toBe('new');
+    expect(notesApart(planned).notCounted.map((one) => [one.id, one.title])).toEqual([['old', null]]);
     // A story whose title names no platform is its ticket: its old notes stay its own beside new ones.
     const plain = await gather(
-      [old, note('CLAIM-13', 'flag', { recorded: line(['CLAIM-13'], '=CLAIM-13') })],
+      [old, note('CLAIM-13', 'plan', { id: 'new', at: 0, recorded: line(['CLAIM-13'], '=CLAIM-13') })],
       ['CLAIM-13'],
       '=CLAIM-13',
     );
-    expect(answerFor(plain, 'plan')?.text).toBe('plan on CLAIM-13');
+    expect(answerFor(plain, 'plan')?.stories?.others?.map((one) => one.id) ?? []).toContain('new');
   });
 
   it('a note that is not counted is said to be taken up once a counted note says it was copied from it', async () => {
@@ -423,5 +432,69 @@ describe('third pass: a story the notes name that cannot be read', () => {
     await expect(gatherSliceNotes(T, ['CLAIM-12', 'CLAIM-13'], load)).rejects.toBeInstanceOf(
       PortUnavailableError,
     );
+  });
+});
+
+describe('fourth pass', () => {
+  it('a note is written again in place only when it counts for the slice at the moment of writing: one that records another title is refused, as changed', async () => {
+    const other = note('CLAIM-12', 'plan', { id: 'p', recorded: { ...line(C), title: 'status poling' } });
+    const gathered = await gather([other]);
+    expect(() => writeTarget(gathered, 'plan', { replace: { on: 'CLAIM-12', id: 'p' } })).toThrow(
+      /What this was made from is no longer what the slice holds/,
+    );
+    const own = await gather([note('CLAIM-12', 'plan', { id: 'p' })]);
+    expect(writeTarget(own, 'plan', { replace: { on: 'CLAIM-12', id: 'p' } })).toEqual({
+      on: 'CLAIM-12',
+      replace: 'p',
+    });
+  });
+
+  it('a note from before grouping counts, kind by kind, until the slice has a note of that kind under its title; no other kind affects it', async () => {
+    const old = (marker: string, id: string) =>
+      note('CLAIM-13', marker, { id, recorded: null, text: `old ${marker}` });
+    const titled = (marker: string) => note('CLAIM-13', marker, { recorded: line(['CLAIM-13']) });
+    const legacy = [old('plan', 'p'), old('plan-approval', 'a'), old('gate-log', 'g')];
+    const kinds = async (notes: FoundNote[]) => {
+      const gathered = await gather(notes, ['CLAIM-13']);
+      return Object.fromEntries(
+        ['plan', 'plan-approval', 'gate-log'].map((marker) => [
+          marker,
+          answerFor(gathered, marker)?.text ?? null,
+        ]),
+      );
+    };
+    const all = { plan: 'old plan', 'plan-approval': 'old plan-approval', 'gate-log': 'old gate-log' };
+    expect(await kinds(legacy)).toEqual(all);
+    // A flag step, a pointer: nothing to do with a plan, an approval or the log.
+    expect(await kinds([...legacy, titled('flag'), titled(POINTER_MARKER)])).toEqual(all);
+    // An approval under the title: the old approval is no longer counted; the old plan still is.
+    expect(await kinds([...legacy, titled('plan-approval')])).toMatchObject({
+      plan: 'old plan',
+      'gate-log': 'old gate-log',
+    });
+    // A plan under the title: the old plan is an offer, and its approval goes with it.
+    expect(await kinds([...legacy, titled('plan')])).toEqual({
+      plan: 'plan on CLAIM-13',
+      'plan-approval': null,
+      'gate-log': 'old gate-log',
+    });
+  });
+
+  it('a first write of a kind under the title leaves the note from before grouping as it is: a new note goes beside it and says it carries it', async () => {
+    const old = note('CLAIM-13', 'gate-log', { id: 'g', recorded: null });
+    const gathered = await gather([old], ['CLAIM-13']);
+    expect(writeTarget(gathered, 'gate-log', { union: true })).toEqual({ on: 'CLAIM-13', replace: null });
+    expect(writeTarget(gathered, 'plan', {})).toEqual({ on: 'CLAIM-13', replace: null });
+    expect(
+      lineOfWrite(
+        gathered,
+        null,
+        { under: 'CLAIM-13', union: true, marker: 'gate-log' },
+        { name: 'Ana', today: '2026-11-26' },
+      ).of,
+    ).toEqual(['CLAIM-13#g']);
+    // A story with no platform is its ticket: its own note is replaced where it is, as always.
+    const plain = await gather([old], ['CLAIM-13'], '=CLAIM-13');
+    expect(writeTarget(plain, 'gate-log', { union: true })).toEqual({ on: 'CLAIM-13', replace: 'g' });
   });
 });

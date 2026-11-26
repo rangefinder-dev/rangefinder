@@ -27,6 +27,8 @@ import {
 } from '@rangefinder-dev/core';
 import { DocumentRefusedError, PortUnavailableError } from '@rangefinder-dev/ports';
 import {
+  DamagedLogError,
+  damagedLog,
   type GatherSource,
   gatherFromSources,
   type KeptSpecification,
@@ -320,6 +322,9 @@ export class Specifying {
         if (error instanceof NewerSpecificationError) {
           throw new SpecifyRequestError('specification_newer', 409, NEWER);
         }
+        if (error instanceof DamagedLogError) {
+          throw new SpecifyRequestError('specify_refused', 409, error.message);
+        }
         if (error instanceof OtherSpecificationError) {
           throw new SpecifyRequestError('specification_of_another', 409, error.message);
         }
@@ -575,6 +580,9 @@ function noticesOf(kept: KeptSpecification, sliceKey = ''): string[] {
       (one) =>
         `${one.on} holds a specification note that could not be read (it is damaged, or was written by a newer version). It is left as it is, and feeds nothing; this slice\u2019s specification is kept beside it.`,
     );
+  // The same for the note that holds its decisions and sessions: named with its story, for as long as it is there.
+  if (kept.state === 'kept')
+    for (const one of (kept.logDamaged ?? []).slice(0, 2)) unread.push(damagedLog(one.on));
   if (kept.state !== 'kept') return unread;
   return [...unread, ...(kept.historyUnwritten ? [HISTORY_UNWRITTEN] : []), ...kept.problems];
 }

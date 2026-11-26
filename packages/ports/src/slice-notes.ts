@@ -157,6 +157,17 @@ export function noteCounts(
   return note.named === null || note.named === note.on;
 }
 
+/**
+ * Kinds that are not a record by themselves but belong to another: a note of one from before
+ * notes said their slice counts only while the one it belongs to does. (The markers are the
+ * plan's and the specification's; they are named here because the rule is the same everywhere.)
+ */
+const LEGACY_WITH: Record<string, string> = {
+  'plan-approval': 'plan',
+  'plan-check': 'plan',
+  'specification-log-v1': 'specification-v1',
+};
+
 /** The most stories that are read on the word of a note, beyond the slice's current stories. */
 export const MAX_EXTRA_STORIES = 5;
 /** How many steps names are followed: a story a note names, and a story a note on that story names. */
@@ -262,12 +273,20 @@ export async function gatherSliceNotes(
       extra.push(story);
     }
   }
-  // Once a slice that is its title has a note under that title, a note from before notes said
-  // their slice is no longer taken for its own, alone or not: it would count and stop counting
-  // as stories come and go. It is then only ever something a person may take up. A story with
-  // no platform is its ticket, and keeps what it always held.
-  if (!title.startsWith('=') && notes.some((note) => note.counted && note.recorded !== null)) {
-    for (const note of notes) if (note.recorded === null) note.counted = false;
+  // A note from before notes said their slice, on a story alone in a slice that is its title,
+  // counts KIND BY KIND, until the slice has a note of that kind under its title: from then on
+  // the old one is only ever something a person may take up. No other kind affects it: a flag
+  // step or a pointer says nothing of a plan. A kind that belongs to another (an approval to its
+  // plan) goes when that one goes. A story with no platform is its ticket, and keeps what it held.
+  if (!title.startsWith('=')) {
+    const titled = new Set(
+      notes.filter((note) => note.counted && note.recorded !== null).map((note) => note.marker),
+    );
+    for (const note of notes) {
+      if (note.recorded !== null || !note.counted) continue;
+      const main = LEGACY_WITH[note.marker];
+      if (titled.has(note.marker) || (main !== undefined && titled.has(main))) note.counted = false;
+    }
   }
   return { title, current: [...current], extra, over, gone, unreadable, notes };
 }
@@ -457,11 +476,18 @@ export function writeTarget(
     if (!named || !gathered.current.includes(on)) {
       throw new SliceStoriesRefusedError('no_such_note', { story: on });
     }
+    // Written again in place only while it is the slice's, as read just now: if its stories were
+    // retitled since the page was read it records another title, and rewriting it here would
+    // carry another slice's note over to this one.
+    if (!named.counted) throw new SliceStoriesRefusedError('changed_since_read', { story: on });
     return { on, replace: id };
   }
   // A copy is a new note of the slice's own on the story it is shown under: nothing is replaced by it.
   if (how.copy !== undefined) return { on: lead, replace: null };
-  const counted = countedOf(gathered, marker).filter((note) => !spare.has(note.id));
+  const every = countedOf(gathered, marker).filter((note) => !spare.has(note.id));
+  // A note from before notes said their slice is never the one replaced for a slice that is its
+  // title: what is written goes beside it, and the old one stays as it was.
+  const counted = every.filter((note) => gathered.title.startsWith('=') || note.recorded !== null);
   if (how.part !== undefined) {
     const same = counted.find(
       (note) => note.recorded?.part === how.part && gathered.current.includes(note.on),
@@ -482,9 +508,11 @@ export function writeTarget(
   }
   const [winner] = whole;
   // Made from a note that is no longer the newest, or from none when there now is one: another
-  // act came between the reading and this write, and it is not written over unread.
-  if (how.from !== undefined && (winner?.id ?? null) !== how.from.id) {
-    throw new SliceStoriesRefusedError('changed_since_read', { story: winner?.on });
+  // act came between the reading and this write, and it is not written over unread. What it was
+  // made from may be a note from before grouping: read, and then left where it is.
+  const [read] = every.filter((note) => note.recorded?.part === undefined);
+  if (how.from !== undefined && (read?.id ?? null) !== how.from.id) {
+    throw new SliceStoriesRefusedError('changed_since_read', { story: read?.on });
   }
   if (winner && gathered.current.includes(winner.on)) return { on: winner.on, replace: winner.id };
   if (winner && onLead) {
@@ -534,10 +562,25 @@ export interface CopyOf {
 export function lineOfWrite(
   gathered: SliceNotes,
   replaced: string | null,
-  how: { under: string; part?: string | undefined; union?: boolean | undefined; copy?: CopyOf | undefined },
+  how: {
+    under: string;
+    marker?: string | undefined;
+    part?: string | undefined;
+    union?: boolean | undefined;
+    copy?: CopyOf | undefined;
+  },
   taker: { name: string; today: string },
 ): StoriesLine {
-  const of = [...new Set([...copiedInto(gathered, replaced), ...(how.copy?.of ?? [])])];
+  // A first write of a kind under the title carries what the notes of the kind from before
+  // grouping held (the kind's reader gave them to the writer with the rest), and says so: they
+  // stop counting with this write, and are marked as carried so that they are not offered again.
+  const carried =
+    how.marker === undefined || how.copy !== undefined || gathered.title.startsWith('=')
+      ? []
+      : gathered.notes
+          .filter((note) => note.marker === how.marker && note.counted && note.recorded === null)
+          .map((note) => copyOf(note.on, note.id));
+  const of = [...new Set([...copiedInto(gathered, replaced), ...carried, ...(how.copy?.of ?? [])])];
   const one = how.copy !== undefined && how.union !== true;
   return {
     title: gathered.title,

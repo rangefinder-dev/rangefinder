@@ -1855,3 +1855,43 @@ describe('what the boards cost with Specify on', () => {
     expect(listings).toEqual({ '/api/slices': 0, '/api/board': 5, '/api/upstream': 0, '/api/release': 0 });
   });
 });
+
+describe('fourth pass', () => {
+  test('C1: a damaged history note of the specification is named before any write, never written over, and a change is refused once in plain words', async () => {
+    const w = world(A());
+    const op = async (operation: Record<string, unknown>) => {
+      const { revision } = await w.spec('CLAIM-12');
+      const answer = await w.post('/api/slices/CLAIM-12/specify', { revision, operation });
+      w.later();
+      return answer;
+    };
+    for (let i = 0; i < 25; i += 1) {
+      const text = `Out of scope ${i}: ${'a long line that takes room on the ticket '.repeat(7)}`;
+      expect((await op({ type: 'add-out-of-scope', text, laterSlice: null })).status).toBe(200);
+    }
+    for (let i = 0; i < 21; i += 1) {
+      const what = `Decision ${i}: ${'because of something that takes room '.repeat(14)}`;
+      expect((await op({ type: 'add-decision', what, why: 'It was agreed.' })).status).toBe(200);
+    }
+    const log = w.fake
+      .comments('CLAIM-12')
+      .find((one) => JSON.stringify(one.body).includes('specification-log-v1'));
+    if (!log) throw new Error('the specification did not split into two notes');
+    expect((await w.spec('CLAIM-12')).specification?.decisions).toHaveLength(21);
+    const lines = adfToExactText(log.body).split('\n');
+    log.body = textToAdf(
+      ['Typed over by hand.', '{"version":99,"newer":true}', '', ...lines.slice(-3)].join('\n'),
+    );
+    const damaged = JSON.stringify(log);
+    w.later();
+    const NAMED =
+      'CLAIM-12 holds the decision log of this specification, and it could not be read (it is damaged, or was written by a newer version). It is left as it is. The decisions and sessions it held are not shown, and the specification cannot be changed until that comment is repaired or removed on CLAIM-12 in the tracker.';
+    expect((await w.spec('CLAIM-12')).notices).toContain(NAMED);
+    const refused = await op({ type: 'add-decision', what: 'One more.', why: '' });
+    expect(refused.status).toBe(409);
+    expect(String(refused.body.reason)).toBe(NAMED);
+    expect(JSON.stringify(w.fake.comments('CLAIM-12').find((one) => one.id === log.id))).toBe(damaged);
+    expect(w.stored('CLAIM-12').match(/rangefinder:specification-log-v1/g)).toHaveLength(1);
+    expect((await w.spec('CLAIM-12')).notices).toContain(NAMED);
+  });
+});

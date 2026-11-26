@@ -686,27 +686,34 @@ describe('where a note is written, and what is never written over', () => {
     ]);
   });
 
-  test('a person’s choice writes exactly the named note again where it is, under the slice’s title, and it is then the slice’s', async () => {
-    const { fake, tracker, writer, change } = make();
-    await writer.upsertNote('CLAIM-3', say('plan', 'The plan CLAIM-3 had of its own.'));
-    change('CLAIM-3', { summary: '[Web] Status polling' });
-    expect(await tracker.getNote('CLAIM-3', 'plan')).toBeNull();
-    const [held] = (await tracker.notesApart('CLAIM-3'))?.notCounted ?? [];
-    await writer.upsertNote('CLAIM-3', {
-      ...say('plan', 'The plan CLAIM-3 had of its own.'),
-      replace: { on: 'CLAIM-3', id: held?.id as string },
+  test('a person’s choice writes one of the slice’s own notes again where it is; a note that records another title is never rewritten in place', async () => {
+    const { fake, tracker, writer, change, writes } = make();
+    await writer.upsertNote('CLAIM-12', say('plan', 'The slice’s own plan.'));
+    const own = (await tracker.getNote('CLAIM-12', 'plan'))?.stories?.id as string;
+    await writer.upsertNote('CLAIM-12', {
+      ...say('plan', 'The slice’s own plan.'),
+      replace: { on: 'CLAIM-12', id: own },
     });
-    expect(text(fake.comments('CLAIM-3')).match(/rangefinder:plan/g)).toHaveLength(1);
-    expect(await tracker.getNote('CLAIM-12', 'plan')).toMatchObject({
-      text: 'The plan CLAIM-3 had of its own.',
-      stories: { on: 'CLAIM-3', recorded: { title: T, under: 'CLAIM-3' } },
-    });
+    expect(text(fake.comments('CLAIM-12')).match(/rangefinder:plan"/g)).toHaveLength(1);
+    // The stories are retitled after the page was read: the note now records another title than
+    // the slice's, and the write that names it is refused with nothing written.
+    change('CLAIM-12', { summary: '[And] Something else' });
+    change('CLAIM-13', { summary: '[iOS] Something else' });
+    const before = [text(fake.comments('CLAIM-12')), writes().length];
+    const refused = await refusal(
+      writer.upsertNote('CLAIM-12', {
+        ...say('plan', 'The slice’s own plan.'),
+        replace: { on: 'CLAIM-12', id: own },
+      }),
+    );
+    expect(refused.code).toBe('changed_since_read');
+    expect([text(fake.comments('CLAIM-12')), writes().length]).toEqual(before);
     for (const replace of [
-      { on: 'CLAIM-13', id: held?.id as string },
-      { on: 'CLAIM-3', id: 'nothing-there' },
-      { on: 'CLAIM-30', id: held?.id as string },
+      { on: 'CLAIM-13', id: own },
+      { on: 'CLAIM-12', id: 'nothing-there' },
+      { on: 'CLAIM-30', id: own },
     ]) {
-      expect((await refusal(writer.upsertNote('CLAIM-3', { ...say('plan', 'x'), replace }))).code).toBe(
+      expect((await refusal(writer.upsertNote('CLAIM-12', { ...say('plan', 'x'), replace }))).code).toBe(
         'no_such_note',
       );
     }

@@ -93,7 +93,7 @@ export class InMemoryTrackerWriter implements TrackerWriter {
           : lineOfWrite(
               found,
               replace,
-              { ...how, under: sliceKey },
+              { ...how, marker: kind, under: sliceKey },
               {
                 name: actor.name,
                 today: new Date().toISOString().slice(0, 10),
