@@ -166,7 +166,11 @@ function lineMarkdown(item: ReportItem, withDate: boolean): string {
     const key = mdText(ref.key, 100);
     // Checked again here, so that a link is never made from anything but a plain https address.
     const linked = ref.url !== null && isLinkUrl(ref.url) && !/[()\s<>]/.test(ref.url);
-    lead = `**${linked ? `[${key}](${ref.url})` : key}** ${mdText(ref.title, 200)}: `;
+    // A release is known by its name: its id is the tracker's own and means nothing to a reader.
+    lead =
+      ref.kind === 'release'
+        ? `**Release ${mdText(ref.title, 200)}**: `
+        : `**${linked ? `[${key}](${ref.url})` : key}** ${mdText(ref.title, 200)}: `;
   }
   const quoted = item.quoted.map((words) => ` "${mdText(words, MAX_QUOTED)}"`).join('');
   const by = !withDate ? '' : item.by ? ` By ${item.by}.` : ' No date known.';
@@ -205,12 +209,14 @@ export function columnSays(
   },
   countBy: 'task' | 'slice',
 ): string {
-  const what = `${countBy === 'task' ? 'tasks' : 'slices'}${(column.defects ?? 0) > 0 ? ' and defects' : ''}`;
+  const one = countBy === 'task' ? 'task' : 'slice';
+  const what = `${one}s${(column.defects ?? 0) > 0 ? ' and defects' : ''}`;
   const name = STAGE_NAMES[column.stage];
   if (column.limit === null) {
-    return column.count === 0
-      ? `${name}: none, and no limit.`
-      : `${name}: ${column.count} ${what}, and no limit.`;
+    if (column.count === 0) return `${name}: none, and no limit.`;
+    // One of something is one task, or one defect: never "1 tasks".
+    const counted = column.count === 1 ? ((column.defects ?? 0) > 0 ? 'defect' : one) : what;
+    return `${name}: ${column.count} ${counted}, and no limit.`;
   }
   const state = column.state === 'over' ? ', over the limit' : column.state === 'at' ? ', at the limit' : '';
   return `${name}: ${column.count} of ${column.limit} ${what}${state}.`;

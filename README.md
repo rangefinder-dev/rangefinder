@@ -22,7 +22,7 @@ A camera rangefinder focuses by bringing two images into alignment. Here the two
 
 It points things out; people decide. It never approves or merges, and it never moves a ticket by itself: where the config file allows it, a signed-in person can move their own work from the boards, as themselves, with their own Jira account ([docs/moves.md](docs/moves.md)).
 
-**Start with [the guide](docs/guide.md).** Then: [configuration](docs/configuration.md), [settings, admins and the vault](docs/settings.md), [Jira](docs/jira.md), [GitHub](docs/github.md), [walk the board](docs/board.md), [audit](docs/audit.md), [Microsoft Teams](docs/teams.md), [specify](docs/specify.md), [plan check](docs/plan-check.md), [review](docs/review.md), [agents and model APIs](docs/agents.md), [deploying](docs/deploy.md), [sign-in](docs/sign-in.md), [how the code is laid out](docs/architecture.md), [design and roadmap](docs/design/).
+**Start with [the guide](docs/guide.md).** Then: [configuration](docs/configuration.md), [settings, admins and the vault](docs/settings.md), [Jira](docs/jira.md), [GitHub](docs/github.md), [walk the board](docs/board.md), [reporting](docs/reporting.md), [audit](docs/audit.md), [Microsoft Teams](docs/teams.md), [specify](docs/specify.md), [plan check](docs/plan-check.md), [review](docs/review.md), [agents and model APIs](docs/agents.md), [deploying](docs/deploy.md), [sign-in](docs/sign-in.md), [how the code is laid out](docs/architecture.md), [design and roadmap](docs/design/).
 
 Not yet proved: the Jira, GitHub, Confluence, chat and identity-proxy adapters are tested against stand-ins and have not been run against the real systems, and no real agent has been run. Each guide says what to expect on first contact.
 
@@ -51,7 +51,7 @@ For web development with hot reload, run `serve` as above and, in another termin
 
 ## Layout
 
-Ports and adapters: `core` (the model and pure rules), `ports` (interfaces), modules (`plan`, `review`, `board-summary`, `release`), adapters (`adapter-*`), and `compose`, the one place that knows which adapters are in use. `server`, `cli` and `web` sit on top. See [docs/architecture.md](docs/architecture.md), including how to add an adapter for another system.
+Ports and adapters: `core` (the model and pure rules), `ports` (interfaces), modules (`plan`, `review`, `board-summary`, `release`, `reporting`), adapters (`adapter-*`), and `compose`, the one place that knows which adapters are in use. `server`, `cli` and `web` sit on top. See [docs/architecture.md](docs/architecture.md), including how to add an adapter for another system.
 
 ## Configuration
 

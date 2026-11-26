@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  columnSays,
   mdText,
   REPORT_BANNER,
   type Report,
@@ -89,6 +90,19 @@ describe('text from a ticket in Markdown', () => {
   });
 });
 
+describe('a column in words', () => {
+  it('says one task as one task, and what is over or at its limit', () => {
+    const column = { stage: 'in-review' as const, count: 1, limit: null, state: 'under' };
+    expect(columnSays(column, 'task')).toBe('In review: 1 task, and no limit.');
+    expect(columnSays({ ...column, defects: 1 }, 'task')).toBe('In review: 1 defect, and no limit.');
+    expect(columnSays({ ...column, count: 3 }, 'slice')).toBe('In review: 3 slices, and no limit.');
+    expect(columnSays({ ...column, count: 0 }, 'task')).toBe('In review: none, and no limit.');
+    expect(columnSays({ stage: 'in-build', count: 5, limit: 4, state: 'over', defects: 2 }, 'task')).toBe(
+      'In build: 5 of 4 tasks and defects, over the limit.',
+    );
+  });
+});
+
 describe('the report as Markdown', () => {
   it('has the five parts in order, the trends, and the banner once', () => {
     const text = reportMarkdown(report());
@@ -112,6 +126,25 @@ describe('the report as Markdown', () => {
     );
     expect(text).toContain('- Slices released: steady. 7 then 6 slices.');
     expect(text.endsWith('\n')).toBe(true);
+  });
+
+  it("names a release by its name, never by the tracker's id for it", () => {
+    const text = reportMarkdown(
+      report({
+        decisionsNeeded: {
+          lines: [
+            line({
+              ref: { kind: 'release', key: 'rel-10012', title: '2026.12', url: null },
+              says: 'Due.',
+              quoted: [],
+            }),
+          ],
+          notes: [],
+        },
+      }),
+    );
+    expect(text).toContain('- **Release 2026.12**: Due. By 2026-12-01.');
+    expect(text).not.toContain('rel-10012');
   });
 
   it('says so where a part holds nothing, and where no date is known', () => {

@@ -170,7 +170,7 @@ function Flow({ data }: { data: FlowResponse }) {
       {flow !== null && (
         <>
           <p className="muted">
-            {flow.historyWeeks} of {flow.weeks.length} whole weeks of history, to the week starting{' '}
+            {flow.historyWeeks} of {flow.weeks.length} whole weeks of history, up to Monday{' '}
             {flow.until.slice(0, 10)}. Weeks are Monday to Sunday in UTC. A dash is a week the history does
             not reach.
           </p>

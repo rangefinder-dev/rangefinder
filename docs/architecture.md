@@ -8,7 +8,7 @@ packages/
              `core/model` is the part that is safe to load in a browser.
   ports/     interfaces to outside systems, and nothing else:
              Tracker, SourceControl, AgentRuntime, Notifier, Identity, Clock,
-             Releases, Flags
+             Releases, Flags, Deployments (no adapter yet)
              Tracker, SourceControl, AgentRuntime, Notifier, Identity, Clock, Documents
 
   plan/            the context pack and the plan check
@@ -17,6 +17,8 @@ packages/
   board-summary/   the walk-the-board summary
   release/         proof and release: the JUnit reader, evidence from a run, the three documents,
                    and how proof and decisions are kept as notes on a slice
+  reporting/       the five-part report, built by rule from what was read. The flow measures
+                   it rests on are pure functions in core
              (modules: depend on core and ports, never on an adapter)
 
   adapter-memory/            tracker and source control held in memory, with sample data
@@ -46,6 +48,7 @@ packages/
 - `server`, `cli` and `web` never import an adapter. Only `compose` does.
 - Every adapter passes the same contract tests as the in-memory one.
 - Proof and release ([release.md](release.md)) keep their state in the tracker, as notes on the slice, and hold none of their own. Nothing in them moves a ticket, marks a release released or switches a flag: the `Releases` port only reads, the `Flags` port has no method that switches anything, and a test reads the server's source to keep it so. A run's evidence is written by the `evidence report` command alone; the server has no route for it.
+- Reporting ([reporting.md](reporting.md)) reads and nothing else: the history comes through `Tracker.stageHistory`, which is bounded and held by the adapter, the measures are pure functions of it, and no model is asked for any sentence of the report. A history has no field for a person, and its schema is strict, so nothing can be measured per person.
 - There is no code path that approves or merges: the ports have no method for it. A ticket is moved only through the `TrackerMoves` port, which is called from one place, inside a request a signed-in person made, with that person's own credential ([moves.md](moves.md)). Nothing scheduled and nothing a model says can reach it, and a test reads the source to keep it so.
 
 ## House rules for anything that touches the outside
@@ -67,10 +70,10 @@ The web app keeps what it has read from the server in memory, for that browser t
 - **Refresh** in the header reads everything on the page again; what is shown stays in view until the new answer arrives.
 - What is held is dropped when it is five minutes old, when anything is written from that tab (a plan approved, a review decision recorded, a specification changed), and when the tab is reloaded.
 - Failures are never kept, and a Retry always asks the server.
-- Kept: the slice list, a slice, its pull requests, gate log and proof, the boards, the morning summary, the release view, the list of releases and each release's page. Not kept: who is signed in, the teams menu, the plan and review pages, which each ask every time.
+- Kept: the slice list, a slice, its pull requests, gate log and proof, the boards, the morning summary, the release view, the list of releases and each release's page, and the Reporting page's measures and report (what a person changed in parts 4 and 5 of a report is held by that page alone, and is gone with it). Not kept: who is signed in, the teams menu, the plan and review pages, which each ask every time.
 - Kept: the slice list, a slice, its pull requests and gate log, the boards, the morning summary and the release view. Not kept: who is signed in, the teams menu, the plan, specification and review pages, which each ask every time.
 
-The server keeps nothing of its own beyond what each adapter documents (the Jira adapter holds its story scan for ten seconds when platform stories are grouped).
+The server keeps nothing of its own beyond what each adapter documents (the Jira adapter holds its story scan for ten seconds when platform stories are grouped, and its reading of the history for five minutes), except that the reporting module holds each team's measures and report for five minutes, in memory, so that a page many people open costs the tracker one reading.
 
 ## Adding an adapter for another system
 
