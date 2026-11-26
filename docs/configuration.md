@@ -9,7 +9,7 @@ Four rules hold everywhere:
 - **The file is the guard.** A few settings can also be changed while Rangefinder runs, by admins, from its Settings page ([settings.md](settings.md)); the file still gives their defaults. Everything that decides who people are, what Rangefinder connects to or whether it may write can only be set here.
 - **Nothing is guessed.** A tracker status with no mapping is hidden and reported, not put in a likely stage.
 
-Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine), `config/example.server-draft.yaml` (drafting a plan on a shared server), `config/demo.specify.yaml` (sample data with the Specify module on) `config/example.specify.yaml` (Specify on a shared server, with Confluence) and `config/demo.reporting.yaml` (sample data with flow measures and the report on).
+Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine), `config/example.server-draft.yaml` (drafting a plan on a shared server), `config/demo.specify.yaml` (sample data with the Specify module on) `config/example.specify.yaml` (Specify on a shared server, with Confluence) `config/demo.reporting.yaml` (sample data with flow measures and the report on) and `config/demo.gates.yaml` (sample data with moves and Specify on, a column at its limit and a slice that is not ready, to try the gates).
 
 The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder starts: each sample slice was last updated as long before then as it was written to be. So the demo shows the same stale slices, and one released slice and one closed slice inside the default `board.releasedWithinDays` and one released slice outside it, whatever the real date is. Left running for days, it ages like any tracker nobody touches; start it again for the sample as written. The sample pull requests keep the dates they were written with.
 
@@ -109,6 +109,8 @@ tracker:
 While `enabled` is true, `tracker.stageLabels` can only be set in this file: the Settings page shows it and cannot change it.
 
 Rangefinder never moves anything by itself, whatever is set here: a move is made only inside a request a signed-in person makes for one named issue.
+
+**Gates have no setting.** With moves on, a move of a slice that breaks a gate asks the person for a comment saying why, and with the comment it goes ahead ([moves.md](moves.md), "Gates"). Which gates there are follows from what is already set: `modules.specify` (on, there is a gate into Ready on the ready conditions; off, there is none) and `board.limits` (a column with a limit, set or suggested, has a gate on it; a column set to `null` has none). There is no key that switches a gate on or off by name, and none that makes a gate refuse a move: a config file that tries one (`gates: ...`, or a key under `tracker.moves`) is refused when it is loaded, as any unknown key is. **With no limits set, the book's suggested limits are the ones the gate uses** (Ready 6, In build 4, In testing 3): a deployment that says nothing under `board.limits` has those three gates. Setting a column's limit to `null` removes the gate for that column. Neither the comment on the ticket nor the gate-log line needs `tracker.writes.enabled`: both are written as the person, with their own connection.
 
 ## `identity`
 

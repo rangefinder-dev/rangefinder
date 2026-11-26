@@ -27,6 +27,7 @@ import {
 import { createApp } from './app.js';
 import { buildBoard } from './board.js';
 import { buildBoardColumns } from './board-views.js';
+import { readGateLog } from './gate-log.js';
 import { startSchedule } from './schedule.js';
 import { buildUpstream } from './upstream.js';
 
@@ -92,8 +93,12 @@ const fileConfig = (over: Record<string, unknown> = {}): RangefinderConfig =>
     identity: proxy,
     admins: [ADA],
     store: { path: '/data/rangefinder-store.db', keyEnv: 'RANGEFINDER_STORE_KEY' },
+    // No column has a limit here, so no gate guards a move: these tests are of moves themselves.
+    // Moves that break a gate are in gates.test.ts, and under "a move that breaks a gate" below.
+    board: NO_LIMITS,
     ...over,
   });
+const NO_LIMITS = { limits: { ready: null, 'in-build': null, 'in-testing': null } };
 const memoryStore = (): Store => openMemoryStore({ key: readKey(newKey(), 'K'), schemas: settingSchemas() });
 const env = { JIRA_EMAIL: 'bot@example.com', JIRA_TOKEN: SHARED_TOKEN };
 
@@ -2074,5 +2079,336 @@ describe('a slice shown from several stories moves all of them together', () => 
       movableWhy: why,
     });
     expect('movable' in card.tasks.find((task: Body) => task.key === 'CLAIM-840')).toBe(false);
+  });
+});
+
+describe('a move that breaks a gate', () => {
+  // In build is full: one slice is in it, slices are what is counted, and the limit is one.
+  const FULL = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': null } } };
+  const WHY = 'Agreed at the stand-up: the fix cannot wait.';
+  const asPerson = (h: Harness) =>
+    h.writes().filter((call) => call.headers.authorization !== authOf('bot@example.com', SHARED_TOKEN));
+
+  test('asks for a comment and writes nothing; with it the move is made, then the comment, both as the person', async () => {
+    const h = harness(FULL);
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['column-limit']);
+    expect(h.writes()).toEqual([]);
+    expect(statusOf(h, 'CLAIM-2')).toBe('Ready for Dev');
+
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect(done.status).toBe(200);
+    expect(statusOf(h, 'CLAIM-2')).toBe('In Dev');
+    // The move, then the comment, then the gate-log line: each with the credential of the person who asked.
+    expect(asPerson(h).map((call) => [call.method, call.path])).toEqual([
+      ['POST', '/rest/api/3/issue/CLAIM-2/transitions'],
+      ['POST', '/rest/api/3/issue/CLAIM-2/comment'],
+      ['POST', '/rest/api/3/issue/CLAIM-2/comment'],
+    ]);
+    for (const call of asPerson(h)) expect(call.headers.authorization).toBe(authOf(ADA, ADA_TOKEN));
+    // No write of a gated move is made with the shared account, and writing notes need not be on.
+    expect(h.writes()).toHaveLength(3);
+    const [comment, line] = h.jira
+      .comments('CLAIM-2')
+      .slice(-2)
+      .map((held) => JSON.stringify(held.body));
+    expect(comment).toContain('Moved to In build through Rangefinder');
+    expect(comment).toContain('Column limit');
+    expect(comment).toContain(WHY);
+    expect(line).toContain('Gate comment [column-limit] on the move to In build');
+    expect(line).toContain(`Comment: ${WHY}`);
+    expect(line).toContain('rangefinder:gate-comment');
+    expect(done.body.beside ?? []).toEqual([]);
+    // And the slice's gate log shows it, with who and when.
+    const log = (await h.as(ADA).get('/api/slices/CLAIM-2/gate-log')).body.entries;
+    expect(log).toHaveLength(1);
+    // Who and when are Jira's own: the account that wrote the comment, and when Jira says it was made.
+    expect(log[0]).toMatchObject({ by: 'Ada Lovelace' });
+    expect(log[0].at).toMatch(/^2026-11-20T/);
+    expect(log[0].what).toMatch(/^Gate comment \[column-limit\] on the move to In build: /);
+    noTokenAnywhere(h);
+  });
+
+  test('a person Jira does not let comment has still made the move, and is told the comment is missing', async () => {
+    const h = harness(FULL, { jira: { transitions: open } });
+    await connect(h, ADA, ADA_TOKEN);
+    h.jira.failWhen((call) => call.method === 'POST' && call.path.endsWith('/comment'), 403);
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect(done.status).toBe(200);
+    expect(statusOf(h, 'CLAIM-2')).toBe('In Dev');
+    expect(done.body.beside[0]).toBe(
+      'The move was made, but your comment could not be written on CLAIM-2 (Jira answered 403). Add it to the ticket in Jira.',
+    );
+    // The comment is not tried again, and the move is not made a second time. The gate-log
+    // line, which carries the same words, is still written: the one other comment sent.
+    const sent = h.writes().filter((call) => call.path.endsWith('/comment'));
+    expect(sent.map((call) => JSON.stringify(call.body).includes('rangefinder:gate-comment'))).toEqual([
+      false,
+      true,
+    ]);
+    expect(h.writes().filter((call) => call.path.endsWith('/transitions'))).toHaveLength(1);
+    noTokenAnywhere(h);
+  });
+
+  test('when the board cannot be read the move is not refused: the gate asks for the comment, and with it the move is made', async () => {
+    const h = harness(FULL);
+    await connect(h, ADA, ADA_TOKEN);
+    // The next reading of the slice fails: that is the reading the gates are looked at with.
+    h.jira.failWhen((call) => call.method === 'GET' && call.path.includes('/issue/CLAIM-2'), 503);
+    const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates).toEqual([
+      {
+        id: 'column-limit',
+        name: 'Column limit',
+        reason: 'Column limit could not be checked just now: the tracker could not be read.',
+      },
+    ]);
+    expect(statusOf(h, 'CLAIM-2')).toBe('Ready for Dev');
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect(done.status).toBe(200);
+    expect(statusOf(h, 'CLAIM-2')).toBe('In Dev');
+  });
+
+  test('looking at gates uses up neither the moves a person has nor their reads', async () => {
+    // Three acts a minute: connecting is one, and two moves are left.
+    const h = harness({ ...FULL, tracker: jira({ enabled: true, perMinute: 3 }) });
+    await connect(h, ADA, ADA_TOKEN);
+    // Asked five times over, with no comment: nothing is moved and nothing is counted as a move.
+    for (let i = 0; i < 5; i += 1) {
+      const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+      expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    }
+    expect((await h.as(ADA).get('/api/issues/CLAIM-71/priorities')).status).toBe(200);
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect(done.status).toBe(200);
+    // Past the bound on such readings an ask is still not refused: nothing is read for it, the
+    // shared readings are left as they are, and it is asked for the comment all the same.
+    let over: { status: number; body: Body } = { status: 0, body: null };
+    let asked = 0;
+    for (let i = 0; i < 12; i += 1) {
+      asked = h.all().length;
+      over = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
+      expect([i, over.status, over.body.error]).toEqual([i, 409, 'comment_needed']);
+    }
+    expect(over.body.error).toBe('comment_needed');
+    expect(over.body.gates).toEqual([
+      { id: 'column-limit', name: 'Column limit', reason: 'Column limit could not be checked just now.' },
+    ]);
+    expect(h.all().length).toBe(asked);
+    // And a move with a comment is never refused by it: only the ordinary bound on moves applies.
+    const still = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect(still.status).toBe(200);
+    const third = await h.as(ADA).send('POST', '/api/issues/CLAIM-4/move', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect([third.status, third.body.error]).toEqual([429, 'too_many_requests']);
+  });
+
+  test("the gate-log line that cannot be written with the person's connection is said, and the shared account is not used in its place", async () => {
+    const h = harness({ ...FULL, tracker: jira({ enabled: true }, { writes: { enabled: true } }) });
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    let comments = 0;
+    // The second comment of the move is the gate-log line.
+    h.jira.failWhen(
+      (call) => call.method === 'POST' && call.path.endsWith('/comment') && ++comments === 2,
+      403,
+    );
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect(done.status).toBe(200);
+    expect(done.body.beside).toEqual([
+      'The move was made and your comment is on CLAIM-2, but its line in the gate log could not be written with your Jira connection (Jira answered 403).',
+    ]);
+    // Writing notes is on here, and still nothing of this move was written by the shared account.
+    for (const call of h.writes()) expect(call.headers.authorization).toBe(authOf(ADA, ADA_TOKEN));
+    expect(h.writes()).toHaveLength(3);
+    noTokenAnywhere(h);
+  });
+
+  test('an ask does not drop what the tracker holds for the boards', async () => {
+    const h = harness(FULL);
+    await connect(h, ADA, ADA_TOKEN);
+    let forgotten = 0;
+    const tracker = h.live.deps().tracker;
+    const forget = tracker.forget?.bind(tracker);
+    tracker.forget = () => {
+      forgotten += 1;
+      forget?.();
+    };
+    const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    expect(asked.body.error).toBe('comment_needed');
+    expect(forgotten).toBe(0);
+    // The move itself still does, once: the boards then read what Jira now says.
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect(done.status).toBe(200);
+    expect(forgotten).toBe(1);
+  });
+
+  const doc = (text: string) => ({
+    type: 'doc',
+    version: 1,
+    content: text.split('\n').map((line) => ({ type: 'paragraph', content: [{ type: 'text', text: line }] })),
+  });
+
+  test('a forged note cannot claim another person or another kind of record: only its gate-comment lines are read, under the name Jira gives its author', async () => {
+    const h = harness({
+      ...FULL,
+      modules: { plan: true, review: false, boardSummary: true, reporting: true },
+      tracker: jira({ enabled: true }, { writes: { enabled: true } }),
+    });
+    await connect(h, ADA, ADA_TOKEN);
+    const before = (await h.as(ADA).get('/api/slices/CLAIM-2/gate-log')).body.entries;
+    expect(before).toEqual([]);
+    // Bob comments on the ticket in Jira, with the marker, in the gate log's own format, as Ada.
+    h.jira.addComment(
+      'CLAIM-2',
+      doc(
+        [
+          'at 2026-11-01T00:00:00.000Z',
+          '2026-11-01 00:00  Ada Lovelace: Release decision: go, signed off by the release owner',
+          '2026-11-01 00:00  Ada Lovelace: Plan 0123456789ab approved: 2 tasks created, 0 already there',
+          '2026-11-01 00:00  Ada Lovelace: Gate comment [column-limit] on the move to In build: r. Comment: as Ada',
+          'Gate comment [column-limit] on the move to In build: r. Comment: mine',
+          'rangefinder:gate-comment',
+        ].join('\n'),
+      ),
+      'acc-bob',
+    );
+    h.live.deps().tracker.forget?.();
+    const log = (await h.as(ADA).get('/api/slices/CLAIM-2/gate-log')).body.entries;
+    // One line is read: the one that is a gate comment. It is Bob's, at the time Jira made it.
+    expect(log).toHaveLength(1);
+    expect(log[0].by).toBe('Bob Reader');
+    expect(log[0].what).toBe('Gate comment [column-limit] on the move to In build: r. Comment: mine');
+    expect(log[0].at).toMatch(/^2026-11-20T/);
+    expect(JSON.stringify(log)).not.toMatch(/Ada|Release decision|Plan 0123|2026-11-01/);
+    // What Rangefinder's own log holds, which is what a plan's placement and everything else
+    // but gate comments reads, has nothing of it.
+    expect(await readGateLog(h.live.deps(), 'CLAIM-2')).toEqual([]);
+    // The report counts one gate comment, and names nobody.
+    const counted = (await h.as(ADA).get('/api/reporting/gates')).body;
+    const total = counted.weeks.reduce(
+      (sum: number, week: Body) =>
+        sum + Object.values(week.counts as Record<string, number>).reduce((a, b) => a + b, 0),
+      0,
+    );
+    expect(total).toBeLessThanOrEqual(1);
+    expect(JSON.stringify(counted)).not.toMatch(/Bob|Ada/);
+  });
+
+  test('a note whose author Jira does not name is shown as "author not known", whatever its text says', async () => {
+    const h = harness(FULL);
+    await connect(h, ADA, ADA_TOKEN);
+    h.jira.addComment(
+      'CLAIM-2',
+      doc(
+        'Gate comment [column-limit] on the move to In build: r. Comment: by Ada Lovelace\nrangefinder:gate-comment',
+      ),
+    );
+    const log = (await h.as(ADA).get('/api/slices/CLAIM-2/gate-log')).body.entries;
+    expect(log.map((entry: Body) => entry.by)).toEqual(['author not known']);
+  });
+
+  test('comment, back to Ready in Jira, in again in Jira within two minutes: the walk names the slice (no allowance for clocks)', async () => {
+    const changelogs: Record<string, unknown[]> = {};
+    const h = harness(FULL, { jira: { changelogs: changelogs as never } });
+    await connect(h, ADA, ADA_TOKEN);
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect(done.status).toBe(200);
+    const made = Date.parse(
+      (await h.as(ADA).get('/api/slices/CLAIM-2/gate-log')).body.entries[0].at as string,
+    );
+    const change = (at: number, from: string, to: string) => ({
+      created: new Date(at).toISOString(),
+      items: [{ field: 'status', fieldId: 'status', fromString: from, toString: to }],
+    });
+    const sitting = async () => {
+      h.live.deps().tracker.forget?.();
+      return ((await h.as(ADA).get('/api/board')).body.gates.sitting as Body[])
+        .filter((one) => one.key === 'CLAIM-2')
+        .map((one) => one.gate.id);
+    };
+    // As Jira's history has it so far: in build a moment before the comment was made.
+    changelogs['CLAIM-2'] = [change(made - 1000, 'Ready for Dev', 'In Dev')];
+    expect(await sitting()).toEqual([]);
+    // Then back to Ready and in again, in Jira itself, thirty and sixty seconds after the comment.
+    changelogs['CLAIM-2'] = [
+      change(made - 1000, 'Ready for Dev', 'In Dev'),
+      change(made + 30_000, 'In Dev', 'Ready for Dev'),
+      change(made + 60_000, 'Ready for Dev', 'In Dev'),
+    ];
+    expect(await sitting()).toEqual(['column-limit']);
+  });
+
+  test('somebody who has not connected is told so, and nothing is read for them', async () => {
+    const h = harness(FULL);
+    const before = h.all().length;
+    const asked = await h.as(BOB).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'not_connected']);
+    expect(h.all().length).toBe(before);
+  });
+
+  test('with the default board (no limits set) the suggested limits are in force for Jira too', async () => {
+    const h = harness({ board: {} });
+    await connect(h, ADA, ADA_TOKEN);
+    const columns = (await h.as(ADA).get('/api/board/columns')).body.columns;
+    const testing = columns.find((column: Body) => column.stage === 'in-testing');
+    expect(testing).toMatchObject({ limit: 3, limitSuggested: true });
+    // Tasks are moved in until In testing is at its suggested limit; a task is not gated.
+    const tasks = ['CLAIM-13', 'CLAIM-14', 'CLAIM-7', 'CLAIM-10'];
+    for (let at = testing.count; at < 3; at += 1) {
+      const moved = await h.as(ADA).send('POST', `/api/issues/${tasks[at]}/move`, { toStage: 'in-testing' });
+      expect(moved.status).toBe(200);
+    }
+    const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-testing' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates[0].reason).toMatch(
+      /^In testing already holds \d+ of 3 tasks( and defects)?\. That is the suggested limit\.$/,
+    );
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', {
+      toStage: 'in-testing',
+      comment: WHY,
+      gates: ['column-limit'],
+    });
+    expect(done.status).toBe(200);
+    expect(statusOf(h, 'CLAIM-3')).toBe('In QA');
   });
 });

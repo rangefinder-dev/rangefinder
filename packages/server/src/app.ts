@@ -15,6 +15,7 @@ import type {
   ConnectionResponse,
   ErrorResponse,
   FlowResponse,
+  GateCommentsResponse,
   GateLogResponse,
   MeResponse,
   PlanCheckResponse,
@@ -45,7 +46,8 @@ import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
 import { buildBoardColumns } from './board-views.js';
-import { readGateLog, withGateNotices } from './gate-log.js';
+import { readSliceGateLog, withGateNotices } from './gate-log.js';
+import { gateComments, gatesSitting } from './gates.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
 import { DraftGate, draftPlan, readContextPack } from './plan-draft.js';
 import {
@@ -424,7 +426,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (!slice) {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
-    return c.json<GateLogResponse>({ entries: await readGateLog(c.get('deps'), slice.key) });
+    return c.json<GateLogResponse>({ entries: await readSliceGateLog(c.get('deps'), slice.key) });
   });
 
   app.get('/api/board', async (c) => {
@@ -437,6 +439,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         // With the Specify module on, the walk also says which slices in Ready or later are not
         // ready by their specification. With it off the answer is exactly what it always was.
         ...(config.modules.specify === true ? { specify: (slices) => boardSpecify(deps, slices) } : {}),
+        // With moves on, the walk also points out the slices sitting past a gate with no comment
+        // recorded: what was moved in Jira itself. With moves off there are no gates at all.
+        ...(movesOf(live.file) ? { gates: (slices, team) => gatesSitting(deps, slices, team) } : {}),
       }),
     );
   });
@@ -871,6 +876,14 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     });
     app.get('/api/reporting/flow', async (c) =>
       c.json<FlowResponse>(await reporting.flow(c.get('deps'), chooseTeam(config, c.req.query('team')))),
+    );
+    // Gate comments by week and by gate, for one team: counted from the slices' gate logs, never by person.
+    app.get('/api/reporting/gates', async (c) =>
+      c.json<GateCommentsResponse>(
+        await gateComments(c.get('deps'), chooseTeam(config, c.req.query('team')), {
+          movesOn: movesOf(live.file) !== null,
+        }),
+      ),
     );
     app.get('/api/reporting/report', async (c) =>
       c.json<ReportResponse>(

@@ -2378,3 +2378,62 @@ test('a time limit a browser may not wait for is said plainly, and so is a confi
   expect(demo.status).toBe('problem');
   expect(demo.problems[0]?.message).toMatch(/rangefinder serve will not start.*demo is on/is);
 });
+
+const automationLines = (report: CheckReport): string[] =>
+  section(report, 'tracker').lines.filter((line) =>
+    /automation|Close tickets on release|Flag a defect with no team|Record when resolved/.test(line),
+  );
+
+test('the three Jira automations of the book: said to be there or missing only where the tracker could tell', async () => {
+  const stub: Tracker = {
+    ...stubTracker(),
+    listSlices: (query) => new InMemoryTracker(sampleData()).listSlices(query),
+    automations: async () => ({
+      'close-on-release': { state: 'present' },
+      'flag-defect-without-team': { state: 'missing' },
+      'record-resolved': { state: 'unreadable', reason: 'the token may not read automation rules' },
+    }),
+  };
+  const report = await checkSetup(
+    parts(config(), { tracker: () => ({ tracker: stub, trackerWriter: null }) }),
+  );
+  const lines = automationLines(report);
+  expect(lines[0]).toBe(
+    'The three Jira automations the book asks for (Rangefinder performs none of them; it only looks):',
+  );
+  expect(lines[1]).toBe('Close tickets on release: appears to be there.');
+  expect(lines[2]).toMatch(/^Flag a defect with no team: appears to be missing\. /);
+  expect(lines[3]).toMatch(
+    /^Record when resolved: could not be read \(the token may not read automation rules\)\. To look by hand: /,
+  );
+  // Rangefinder does not perform them, and their absence is no fault of the setup it checks.
+  expect(
+    section(report, 'tracker')
+      .problems.map((p) => p.message)
+      .join('\n'),
+  ).not.toMatch(/automation/i);
+});
+
+test('a tracker that cannot say reads as "could not be read" for all three, never as there or missing', async () => {
+  const cannot = await checkSetup(parts(config()));
+  const failing: Tracker = {
+    ...stubTracker(),
+    listSlices: (query) => new InMemoryTracker(sampleData()).listSlices(query),
+    automations: async () => {
+      throw new PortUnavailableError('tracker', new Error(`Jira answered 403 ${SECRET_TOKEN}`));
+    },
+  };
+  const failed = await checkSetup(
+    parts(config(), { tracker: () => ({ tracker: failing, trackerWriter: null }) }),
+  );
+  for (const report of [cannot, failed]) {
+    const lines = automationLines(report).slice(1);
+    expect(lines).toHaveLength(3);
+    for (const line of lines) {
+      expect(line).toMatch(/: could not be read \(.+\)\. To look by hand: /);
+      expect(line).not.toMatch(/appears to be/);
+    }
+  }
+  expect(automationLines(cannot)[1]).toContain('the sample data has no automation rules to read');
+  expect(words(failed)).not.toContain(SECRET_TOKEN);
+});

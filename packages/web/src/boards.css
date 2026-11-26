@@ -991,3 +991,30 @@ li:focus-within .move-ranks .button {
     min-height: 44px;
   }
 }
+
+/* The gates a move breaks, and the box for why: inside whichever question the move asks. */
+.move-gates {
+  margin: 0.4rem 0;
+}
+
+.move-gates-lede,
+.move-gates-list {
+  margin: 0 0 0.3rem;
+}
+
+.move-gates-list {
+  padding-left: 1.1rem;
+}
+
+.move-gates-label {
+  display: block;
+  font-weight: 600;
+}
+
+.move-gates-words {
+  display: block;
+  width: 100%;
+  max-width: 28rem;
+  margin: 0.2rem 0 0.4rem;
+  font: inherit;
+}

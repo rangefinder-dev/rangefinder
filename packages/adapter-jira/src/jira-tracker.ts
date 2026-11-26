@@ -22,6 +22,8 @@ import {
   tallyDefects,
 } from '@rangefinder-dev/core';
 import {
+  type AutomationFinding,
+  type AutomationReading,
   answerFor,
   type DefectList,
   type DefectQuery,
@@ -30,6 +32,8 @@ import {
   NoteMarkerSchema,
   type NotesApart,
   notesApart,
+  PERSON_GATE_MARKER,
+  type PersonGateNote,
   POINTER_MARKER,
   PortUnavailableError,
   type RankSource,
@@ -53,7 +57,7 @@ import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { JiraHistory } from './jira-history.js';
 import { type JiraNames, readNames } from './names.js';
-import { accountOf, findOwnNote, findOwnNotes, ownNotesOn, readNote } from './notes.js';
+import { accountOf, findMarkedTexts, findOwnNote, findOwnNotes, ownNotesOn, readNote } from './notes.js';
 import {
   listed,
   type StoryGrouping,
@@ -276,6 +280,25 @@ export class JiraTracker implements Tracker {
   /** Defects are read only where `tracker.defects` says what one is. */
   readsDefects(): boolean {
     return this.#config.defects !== undefined;
+  }
+
+  /**
+   * The book's three automations. Jira Cloud's automation rules are not part of the REST API at
+   * the site's own address, which is the only address this adapter calls: they are read through
+   * api.atlassian.com, with a token and a permission of their own. So nothing is asked, and each
+   * is said to be unreadable, with that as the reason. Never "present" or "missing" on a guess.
+   */
+  async automations(): Promise<AutomationReading> {
+    const unreadable: AutomationFinding = {
+      state: 'unreadable',
+      reason:
+        "Jira's automation rules are not readable at the site's own address with an API token: they are behind api.atlassian.com, which Rangefinder does not call",
+    };
+    return {
+      'close-on-release': unreadable,
+      'flag-defect-without-team': unreadable,
+      'record-resolved': unreadable,
+    };
   }
 
   /**
@@ -1038,6 +1061,7 @@ export class JiraTracker implements Tracker {
   forget(): void {
     this.#scanned = null;
     this.#notesHeld.clear();
+    this.#personGateHeld.clear();
     this.#history.forget();
   }
 
@@ -1714,6 +1738,38 @@ export class JiraTracker implements Tracker {
     return found === null || found === 'gone' ? null : readNote(found.body, wanted);
   }
 
+  /** The gate notes people wrote themselves, by ticket, as last listed: kept as briefly as the notes are. */
+  readonly #personGateHeld = new Map<string, { at: number; texts: Promise<PersonGateNote[]> }>();
+
+  /**
+   * The gate notes people wrote themselves on the slice's own ticket. Where a slice's notes are
+   * kept on its stories, the one listing of each story's comments that everything on the slice's
+   * page shares serves this too; otherwise it is one listing of the ticket's comments.
+   */
+  async personGateNotes(sliceKey: string): Promise<PersonGateNote[]> {
+    const key = this.#ownKey(sliceKey);
+    if (!key) return [];
+    const stories = await this.#noteStories(key);
+    if (stories) await this.#heldNotes(stories);
+    const held = this.#personGateHeld.get(key);
+    if (held && this.#now() - held.at < JiraTracker.#NOTES_KEPT_MS) return held.texts;
+    const texts = findMarkedTexts(
+      (path) => this.#request('GET', path, undefined, true),
+      key,
+      PERSON_GATE_MARKER,
+    );
+    this.#personGateHeld.set(key, { at: this.#now(), texts });
+    texts.catch(() => {
+      if (this.#personGateHeld.get(key)?.texts === texts) this.#personGateHeld.delete(key);
+    });
+    while (this.#personGateHeld.size > 200) {
+      const oldest = this.#personGateHeld.keys().next().value;
+      if (oldest === undefined) break;
+      this.#personGateHeld.delete(oldest);
+    }
+    return texts;
+  }
+
   async getNotes(sliceKey: string, markers: readonly string[]): Promise<Record<string, TrackerNote | null>> {
     const wanted = markers.map((marker) => NoteMarkerSchema.parse(marker));
     const none = Object.fromEntries(wanted.map((marker) => [marker, null]));
@@ -1823,7 +1879,18 @@ export class JiraTracker implements Tracker {
       // A story named by a note is only ever one of this project's: anything else holds nothing.
       const own = this.#ownKey(story);
       if (!own) return Promise.resolve('gone' as const);
-      return ownNotesOn((path) => this.#request('GET', path, undefined, true), own, account);
+      // The same pass finds the gate notes people wrote themselves on that story.
+      const into: PersonGateNote[] = [];
+      const listed = ownNotesOn((path) => this.#request('GET', path, undefined, true), own, account, {
+        marker: PERSON_GATE_MARKER,
+        into,
+      });
+      const texts = listed.then(() => into);
+      this.#personGateHeld.set(own, { at: this.#now(), texts });
+      texts.catch(() => {
+        if (this.#personGateHeld.get(own)?.texts === texts) this.#personGateHeld.delete(own);
+      });
+      return listed;
     });
   }
 
@@ -1985,6 +2052,7 @@ export class JiraTracker implements Tracker {
   /** Drops what is held of slices' notes: something was written, and it must be read back as it now is. */
   forgetNotes(): void {
     this.#notesHeld.clear();
+    this.#personGateHeld.clear();
   }
 
   #accountId: string | undefined;

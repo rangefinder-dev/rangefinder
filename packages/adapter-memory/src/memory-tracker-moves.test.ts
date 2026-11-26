@@ -235,3 +235,79 @@ test('the sample data carries a slice shown from several stories only when asked
   expect(nothing.code).toBe('nothing_to_move');
   expect(nothing.members.map((m) => m.outcome)).toEqual(['already', 'already', 'left']);
 });
+
+test('held, one issue is not moved: a comment is needed', async () => {
+  const { tracker, moves } = make();
+  expect(await code(moves.moveToStage('CLAIM-2', { stage: 'in-build', hold: true }, nobody))).toBe(
+    'comment_needed',
+  );
+  expect((await tracker.getSlice('CLAIM-2'))?.stage).toBe('ready');
+  // What would be refused without the hold is refused the same way with it.
+  expect(await code(moves.moveToStage('CLAIM-2', { stage: 'released', hold: true }, nobody))).toBe(
+    'stage_not_on_board',
+  );
+});
+
+test('held, a slice of several stories lists them first, and once confirmed still moves none', async () => {
+  const tracker = new InMemoryTracker(
+    sampleData(new Date('2026-11-23T00:00:00.000Z'), { groupedSlice: true }),
+  );
+  const moves = new InMemoryTrackerMoves(tracker);
+  let asked: MoveRefusedError | null = null;
+  try {
+    await moves.moveToStage('CLAIM-30', { stage: 'in-build', hold: true }, nobody);
+  } catch (error) {
+    asked = error as MoveRefusedError;
+  }
+  expect(asked?.code).toBe('confirm_group');
+  const confirmed = {
+    stage: 'in-build' as const,
+    hold: true,
+    confirmMembers: asked?.members.map((member) => member.key) ?? [],
+    confirmPlan: asked?.plan ?? '',
+  };
+  expect(await code(moves.moveToStage('CLAIM-30', confirmed, nobody))).toBe('comment_needed');
+  expect((await tracker.getSlice('CLAIM-30'))?.stage).toBe('ready');
+});
+
+test('a comment is kept with the sample data, and only for a ticket there is', async () => {
+  const { moves } = make();
+  await moves.addComment('CLAIM-2', 'Moved to In build. Why: because.', nobody);
+  expect(moves.comments('CLAIM-2')).toEqual(['Moved to In build. Why: because.']);
+  expect(await code(moves.addComment('CLAIM-999', 'x', nobody))).toBe('issue_not_found');
+});
+
+test("a gate note is kept as the person's own, and the tracker reads it back, apart from the shared gate log", async () => {
+  const { tracker, moves } = make();
+  await moves.addGateNote('CLAIM-2', 'line one', nobody);
+  await moves.addGateNote('CLAIM-2', 'line two', nobody);
+  expect(await tracker.personGateNotes('CLAIM-2')).toEqual([
+    { text: 'line one', author: 'the sample data', at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
+    { text: 'line two', author: 'the sample data', at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
+  ]);
+  expect(await tracker.personGateNotes('CLAIM-1')).toEqual([]);
+  expect(await tracker.getNote('CLAIM-2', 'gate-log')).toBeNull();
+  expect(await code(moves.addGateNote('CLAIM-999', 'x', nobody))).toBe('issue_not_found');
+});
+
+test('a move is recorded in the history with when it was made, so a later entry into a stage can be told from an earlier one', async () => {
+  let now = Date.parse('2026-11-24T09:00:00.000Z');
+  const tracker = new InMemoryTracker(sampleData(new Date(now)), { now: () => now });
+  const moves = new InMemoryTrackerMoves(tracker);
+  const entries = async () =>
+    (await tracker.stageHistory({}, { since: new Date(now - 7 * 86_400_000) })).items
+      .find((item) => item.key === 'CLAIM-2')
+      ?.transitions.slice(-3)
+      .map((step) => [step.stage, step.at]);
+  now += 60_000;
+  await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, nobody);
+  now += 60_000;
+  await moves.moveToStage('CLAIM-2', { stage: 'ready' }, nobody);
+  now += 60_000;
+  await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, nobody);
+  expect(await entries()).toEqual([
+    ['in-build', '2026-11-24T09:01:00.000Z'],
+    ['ready', '2026-11-24T09:02:00.000Z'],
+    ['in-build', '2026-11-24T09:03:00.000Z'],
+  ]);
+});

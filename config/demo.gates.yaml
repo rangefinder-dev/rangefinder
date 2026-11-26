@@ -1,0 +1,45 @@
+# The demo with gates to try: moves switched on, the Specify module on, and limits that put one
+# column at its limit. A move that breaks a gate asks for a comment saying why, and with the
+# comment it goes ahead: a gate never stops a move. See "Gates" in docs/moves.md.
+#
+# Two to try, on the Team board (/board/columns, with "Show backlog" on for the second):
+#   - move CLAIM-2 from Ready to In build: In build is at its limit, so it asks why;
+#   - move CLAIM-20 from Backlog to Ready: it has no specification, so its ready conditions are
+#     not met, and it asks why.
+# Everything a move changes is the sample data held in memory: nothing leaves this machine, and a
+# restart puts it all back.
+# "demo: true" switches safety checks off. Never use it with a real tracker.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: true
+  specify: true
+  reporting: true
+tracker:
+  kind: memory
+  # The sample data has no accounts to connect, so its moves are the one local person's, and the
+  # file has to say so. With a real tracker, leave useConfiguredAccount out: see docs/moves.md.
+  moves:
+    enabled: true
+    useConfiguredAccount: true
+  # One more sample slice, shown from three stories that move together: the list to confirm and
+  # the comment are then one confirmation.
+  groupedSlice: true
+board:
+  limits:
+    # Two tasks are in build in the sample data, so this puts In build at its limit.
+    in-build: 2
+identity:
+  kind: local
+  user:
+    id: demo
+    name: Demo User
+    email: demo@example.com
+defaultTeam: null
+demo: true
+sourceControl:
+  kind: memory

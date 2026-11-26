@@ -217,11 +217,13 @@ describe('moving a card from the keyboard', () => {
 });
 
 describe('a column limit', () => {
-  it('is pointed out before the move is made, and the person may still go ahead', async () => {
-    // Limits here count slices, so a slice moved into a column is one more against its limit.
-    const routes = await board(connected(), { ...boardColumns(), countBy: 'slice' });
-    routes.on('POST', '/api/issues/QUOTE-2/move', now('QUOTE-2', 'in-build'));
-    await chooseMove('QUOTE-2', 'In build');
+  const TASKS = { cards: 'tasks' };
+
+  it('for a task, is pointed out before the move is made, and the person may still go ahead', async () => {
+    // Limits here count tasks: In build holds five of four, and a task moved in is one more.
+    const routes = await board(connected(), boardColumns(), TASKS);
+    routes.on('POST', '/api/issues/CLAIM-14/move', now('CLAIM-14', 'in-build'));
+    await chooseMove('CLAIM-14', 'In build');
     expect(await screen.findByText('This takes In build to 6 of 4.')).toBeVisible();
     expect(routes.sent).toEqual([]);
     const go = screen.getByRole('button', { name: 'Move anyway' });
@@ -231,12 +233,12 @@ describe('a column limit', () => {
   });
 
   it('and may think better of it', async () => {
-    const routes = await board(connected(), { ...boardColumns(), countBy: 'slice' });
-    await chooseMove('QUOTE-2', 'In build');
+    const routes = await board(connected(), boardColumns(), TASKS);
+    await chooseMove('CLAIM-14', 'In build');
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(screen.queryByText(/This takes/)).not.toBeInTheDocument();
     expect(routes.sent).toEqual([]);
-    expect(await moveButton('QUOTE-2')).toHaveFocus();
+    expect(await moveButton('CLAIM-14')).toHaveFocus();
   });
 
   it('says nothing of a column under its limit, or of a card the limit does not count', async () => {
@@ -245,6 +247,31 @@ describe('a column limit', () => {
     await chooseMove('QUOTE-2', 'In review');
     expect(screen.queryByText(/This takes/)).not.toBeInTheDocument();
     expect(routes.sent).toHaveLength(1);
+  });
+
+  it('a slice is asked once, not twice: the move goes to the server, which asks for the comment with the gate', async () => {
+    // Limits here count slices, and In build is over its limit: the server says so, as a gate.
+    const routes = await board(connected(), { ...boardColumns(), countBy: 'slice' });
+    routes.on(
+      'POST',
+      '/api/issues/QUOTE-2/move',
+      refused(409, 'comment_needed', {
+        gates: [
+          { id: 'column-limit', name: 'Column limit', reason: 'In build already holds 5 of 4 slices.' },
+        ],
+      }),
+      now('QUOTE-2', 'in-build'),
+    );
+    await chooseMove('QUOTE-2', 'In build');
+    // Nothing is asked by the page first: no "Move anyway".
+    expect(routes.sent).toHaveLength(1);
+    const group = await screen.findByRole('group', { name: 'Moving QUOTE-2 to In build breaks a gate' });
+    expect(screen.queryByText(/This takes/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Move anyway' })).not.toBeInTheDocument();
+    expect(within(group).getByText(/In build already holds 5 of 4 slices\./)).toBeVisible();
+    await userEvent.type(within(group).getByRole('textbox'), 'ok');
+    await userEvent.click(within(group).getByRole('button', { name: 'Move with this comment' }));
+    expect(routes.sent).toHaveLength(2);
   });
 });
 
@@ -283,13 +310,13 @@ describe('dragging a card', () => {
     expect(routes.sent).toEqual([]);
   });
 
-  it('a drop into a column past its limit asks first, as the control does', async () => {
+  it('a drop of a slice into a column past its limit goes to the server at once, as the control does', async () => {
     const routes = await board(connected(), { ...boardColumns(), countBy: 'slice' });
     await moveButton('QUOTE-2');
     fireEvent.dragStart(within(column('Ready')).getByRole('listitem'));
     fireEvent.drop(column('In build').querySelector('.board-column-body') as HTMLElement);
-    expect(await screen.findByText('This takes In build to 6 of 4.')).toBeVisible();
-    expect(routes.sent).toEqual([]);
+    await waitFor(() => expect(routes.sent).toHaveLength(1));
+    expect(screen.queryByText(/This takes/)).not.toBeInTheDocument();
   });
 });
 
@@ -598,5 +625,158 @@ describe('what the page does with what the server says', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('a move that breaks a gate', () => {
+  const LIMIT = { id: 'column-limit', name: 'Column limit', reason: 'In review already holds 3 of 3 tasks.' };
+  const READY = {
+    id: 'ready-conditions',
+    name: 'Ready conditions',
+    reason: 'This slice has no specification, so none of its ready conditions is met.',
+  };
+  const MOVE = '/api/issues/QUOTE-2/move';
+  const asks = (...gates: unknown[]) => refused(409, 'comment_needed', { gates });
+  const ask = () => screen.findByRole('group', { name: 'Moving QUOTE-2 to In review breaks a gate' });
+
+  it('shows each gate and its reason with a comment box, and moves nothing until why is written', async () => {
+    const routes = await board();
+    routes.on('POST', MOVE, asks(LIMIT), now('QUOTE-2', 'in-review'));
+    await chooseMove('QUOTE-2', 'In review');
+    const group = await ask();
+    expect(within(group).getByText(/Column limit/)).toBeVisible();
+    expect(within(group).getByText(/In review already holds 3 of 3 tasks\./)).toBeVisible();
+    // It says that the move goes ahead with the comment: nothing here refuses it.
+    expect(within(group).getByText(/Say why, and the move goes ahead/)).toBeVisible();
+    const box = within(group).getByRole('textbox', { name: 'Why this move is made all the same' });
+    const go = within(group).getByRole('button', { name: 'Move with this comment' });
+    expect(go).toBeDisabled();
+    await userEvent.type(box, '   ');
+    expect(go).toBeDisabled();
+    expect(routes.sent).toHaveLength(1);
+    await userEvent.type(box, 'The call is tomorrow.');
+    expect(go).toBeEnabled();
+    await userEvent.click(go);
+    // The same request again, with the words and the gates they answer.
+    expect(routes.sent.at(-1)?.body).toEqual({
+      toStage: 'in-review',
+      comment: '   The call is tomorrow.',
+      gates: ['column-limit'],
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: /breaks a gate/ })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('Cancel sends nothing more, and gives the keyboard back to the card', async () => {
+    const routes = await board();
+    routes.on('POST', MOVE, asks(LIMIT));
+    await chooseMove('QUOTE-2', 'In review');
+    await userEvent.click(within(await ask()).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('group', { name: /breaks a gate/ })).not.toBeInTheDocument();
+    expect(routes.sent).toHaveLength(1);
+    expect(await moveButton('QUOTE-2')).toHaveFocus();
+  });
+
+  it('a gate broken since is shown as well, and what was written is kept', async () => {
+    const routes = await board();
+    routes.on('POST', MOVE, asks(LIMIT), asks(LIMIT, READY), now('QUOTE-2', 'in-review'));
+    await chooseMove('QUOTE-2', 'In review');
+    await userEvent.type(within(await ask()).getByRole('textbox'), 'Because.');
+    await userEvent.click(within(await ask()).getByRole('button', { name: 'Move with this comment' }));
+    const again = await screen.findByRole('group', { name: 'Moving QUOTE-2 to In review breaks 2 gates' });
+    expect(within(again).getByText(/none of its ready conditions is met/)).toBeVisible();
+    expect(within(again).getByRole('textbox')).toHaveValue('Because.');
+    await userEvent.click(within(again).getByRole('button', { name: 'Move with this comment' }));
+    expect(routes.sent.at(-1)?.body).toEqual({
+      toStage: 'in-review',
+      comment: 'Because.',
+      gates: ['column-limit', 'ready-conditions'],
+    });
+  });
+
+  it('a move that changes labels and breaks a gate is confirmed once, for both', async () => {
+    const routes = await board();
+    routes.on(
+      'POST',
+      MOVE,
+      refused(409, 'confirm_labels', { labels: { add: ['rf-review'], remove: [] }, gates: [LIMIT] }),
+      now('QUOTE-2', 'in-review'),
+    );
+    await chooseMove('QUOTE-2', 'In review');
+    expect(await screen.findByText(/changes its labels in Jira: adds label rf-review/)).toBeVisible();
+    expect(screen.getByText(/In review already holds 3 of 3 tasks\./)).toBeVisible();
+    const go = screen.getByRole('button', { name: 'Move and change the labels' });
+    expect(go).toBeDisabled();
+    await userEvent.type(screen.getByRole('textbox', { name: 'Why this move is made all the same' }), 'ok');
+    await userEvent.click(go);
+    expect(routes.sent.at(-1)?.body).toEqual({
+      toStage: 'in-review',
+      confirmLabels: true,
+      comment: 'ok',
+      gates: ['column-limit'],
+    });
+    expect(routes.sent).toHaveLength(2);
+  });
+
+  it('a drop on the board goes the same way', async () => {
+    const routes = await board();
+    routes.on('POST', MOVE, asks(LIMIT));
+    await moveButton('QUOTE-2');
+    fireEvent.dragStart(within(column('Ready')).getByRole('listitem'));
+    fireEvent.drop(column('In review').querySelector('.board-column-body') as HTMLElement);
+    expect(await ask()).toBeVisible();
+    expect(routes.sent).toHaveLength(1);
+  });
+
+  it('a move that was made says what could not be written beside it, and is not shown as refused', async () => {
+    const routes = await board();
+    const beside =
+      'The move was made, but your comment could not be written on QUOTE-2 (Jira answered 403). Add it to the ticket in Jira.';
+    routes.on(
+      'POST',
+      MOVE,
+      asks(LIMIT),
+      jsonResponse(200, {
+        now: { key: 'QUOTE-2', stage: 'in-review', status: 'x', priority: null, rank: null },
+        beside: [beside],
+      }),
+    );
+    await chooseMove('QUOTE-2', 'In review');
+    await userEvent.type(within(await ask()).getByRole('textbox'), 'ok');
+    await userEvent.click(within(await ask()).getByRole('button', { name: 'Move with this comment' }));
+    expect(await screen.findByText(beside)).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('says how long a comment may be, and shows the plain reason when the server refuses a body', async () => {
+    const routes = await board();
+    routes.on(
+      'POST',
+      MOVE,
+      asks(LIMIT),
+      jsonResponse(400, {
+        error: 'bad_request',
+        reason: 'A comment can be at most 1,000 characters: this one is 1,001.',
+      }),
+    );
+    await chooseMove('QUOTE-2', 'In review');
+    const group = await ask();
+    expect(within(group).getByText('At most 1,000 characters.')).toBeVisible();
+    expect(within(group).getByRole('textbox')).toHaveAttribute('maxlength', '1000');
+    await userEvent.type(within(group).getByRole('textbox'), 'ok');
+    await userEvent.click(within(group).getByRole('button', { name: 'Move with this comment' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The move was not made: A comment can be at most 1,000 characters: this one is 1,001.',
+    );
+  });
+
+  it('a comment of nothing that can be seen does not make the button ready', async () => {
+    const routes = await board();
+    routes.on('POST', MOVE, asks(LIMIT));
+    await chooseMove('QUOTE-2', 'In review');
+    const group = await ask();
+    await userEvent.type(within(group).getByRole('textbox'), '\u3164\u2800');
+    expect(within(group).getByRole('button', { name: 'Move with this comment' })).toBeDisabled();
   });
 });

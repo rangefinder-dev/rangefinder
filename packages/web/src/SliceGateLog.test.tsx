@@ -105,3 +105,16 @@ describe('addresses in the gate log', () => {
     expect(link.closest('td')).toHaveTextContent('Released, see https://example.com/notes.');
   });
 });
+
+describe('a gate comment in the gate log', () => {
+  it('is shown on the slice page like any other line: the gate, the reason, the words, who and when', async () => {
+    const what =
+      'Gate comment [column-limit] on the move to In build: In build already holds 4 of 4 tasks. That is the limit the team set. Comment: Agreed at the stand-up.';
+    renderWith(() =>
+      jsonResponse(200, { entries: [{ at: '2026-11-25T10:12:00.000Z', by: 'Ana Lima', what }] }),
+    );
+    const region = await screen.findByRole('region', { name: 'Gate log' });
+    const cells = within(within(region).getAllByRole('row')[1] as HTMLElement).getAllByRole('cell');
+    expect(cells.map((cell) => cell.textContent)).toEqual(['2026-11-25 10:12 UTC', 'Ana Lima', what]);
+  });
+});

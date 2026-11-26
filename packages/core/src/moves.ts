@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_PRIORITY_NAME } from './defect.js';
+import { BrokenGateSchema, MAX_BROKEN_GATES } from './gates.js';
 import { RankSchema } from './rank.js';
 import { LinkUrlSchema, MAX_GROUPED_FROM } from './slice.js';
 import { STAGES, type Stage, StageSchema, stageIndex } from './stage.js';
@@ -157,6 +158,7 @@ export const MOVE_REFUSALS = [
   'grouping_busy',
   'jira_busy',
   'changed_meanwhile',
+  'comment_needed',
 ] as const;
 export type MoveRefusal = (typeof MOVE_REFUSALS)[number];
 
@@ -199,6 +201,7 @@ export const MOVE_PHRASES: Record<MoveRefusal, string> = {
   jira_busy: 'Jira is taking too many requests just now and did not make this change: try again shortly.',
   changed_meanwhile:
     'This ticket was changed in Jira while the move was being made, so it was left as it now is.',
+  comment_needed: 'This move breaks a gate. Say why in a comment, and the move goes ahead.',
 };
 
 /** A status or transition name as Jira gave it: untrusted, one bounded line, only ever shown as text. */
@@ -318,6 +321,11 @@ export const MoveResponseSchema = z.object({
   written: z.string().max(400).default(''),
   /** For a slice shown from several stories: every ticket, and what became of it. */
   members: z.array(GroupMemberSchema).max(GROUP_MOVE_CAP).default([]),
+  /**
+   * What there is to say beside a move that was made, in plain sentences: a gate comment that
+   * could not be written on the ticket, a gate-log line that was not written. Empty when nothing.
+   */
+  beside: z.array(z.string().max(600)).max(10).default([]),
 });
 export type MoveResponse = z.infer<typeof MoveResponseSchema>;
 
@@ -346,6 +354,12 @@ export const MoveRefusedResponseSchema = z.object({
    * then reads the board again. False for a refusal made before any write.
    */
   changed: z.boolean().default(false),
+  /**
+   * The gates the move breaks, each with its reason, where a comment is needed before it is made:
+   * with `comment_needed`, and with `confirm_group` and `confirm_labels` so that one confirmation
+   * answers both. Nothing was moved. Sent back as `gates` (the ids) with `comment`.
+   */
+  gates: z.array(BrokenGateSchema).max(MAX_BROKEN_GATES).default([]),
 });
 export type MoveRefusedResponse = z.infer<typeof MoveRefusedResponseSchema>;
 

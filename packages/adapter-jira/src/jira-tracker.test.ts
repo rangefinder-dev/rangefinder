@@ -1620,3 +1620,29 @@ describe('recently released slices', () => {
     });
   });
 });
+
+test('the automations of the book are never guessed: Jira says nothing of them here, and nothing is asked', async () => {
+  const fake = fakeJira(sampleData());
+  const tracker = new JiraTracker(
+    JiraTrackerConfigSchema.parse({
+      kind: 'jira',
+      baseUrl: 'https://example.atlassian.net',
+      projectKey: 'CLAIM',
+      auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+      statusMap: { 'In Dev': 'in-build' },
+    }),
+    { email: 'bot@example.com', token: 'MARKER-token' },
+    { fetch: fake.fetch },
+  );
+  const found = await tracker.automations();
+  expect(Object.keys(found).sort()).toEqual([
+    'close-on-release',
+    'flag-defect-without-team',
+    'record-resolved',
+  ]);
+  for (const one of Object.values(found)) {
+    expect(one.state).toBe('unreadable');
+    expect(one.state === 'unreadable' ? one.reason : '').toMatch(/api\.atlassian\.com/);
+  }
+  expect(fake.calls).toEqual([]);
+});

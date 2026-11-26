@@ -950,16 +950,28 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           total: all.length,
           comments: all.slice(startAt, startAt + size).map((c) => ({
             ...c,
-            author: { accountId: authors.get(c.id) ?? 'someone-else' },
+            author: {
+              accountId: authors.get(c.id) ?? 'someone-else',
+              // Jira names the account that wrote a comment, where it is one the site knows.
+              ...((): { displayName?: string } => {
+                const known = Object.values(options.accounts ?? {}).find(
+                  (held) => held.accountId === authors.get(c.id),
+                );
+                return known ? { displayName: known.displayName } : {};
+              })(),
+            },
             updated: updatedAt.get(c.id),
             created: createdAt.get(c.id),
           })),
         });
       }
       if (method === 'POST') {
+        // A person who may not write may not comment either.
+        if (account?.readOnly)
+          return json(403, { errorMessages: ['You do not have permission. secret detail'] });
         const refused = commentProblem(body);
         if (refused) return json(400, { errorMessages: [refused] });
-        const id = addComment(key, body.body, FAKE_ACCOUNT);
+        const id = addComment(key, body.body, account?.accountId ?? FAKE_ACCOUNT);
         return json(201, { id, body: body.body });
       }
     }
