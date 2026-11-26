@@ -32,6 +32,9 @@
       "path": "../release"
     },
     {
+      "path": "../reporting"
+    },
+    {
       "path": "../review"
     },
     {

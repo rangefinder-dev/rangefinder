@@ -9,6 +9,7 @@ import { ModulesContext } from './modules';
 import { MovesEnabledContext } from './moves';
 import { ReleasePage } from './ReleasePage';
 import { ReleasesPage } from './ReleasesPage';
+import { ReportingPage } from './ReportingPage';
 import { ReviewPage } from './ReviewPage';
 import { SettingsPage } from './SettingsPage';
 import { SlicePage } from './SlicePage';
@@ -139,6 +140,12 @@ export function App() {
                       {label}
                     </Link>
                   ))}
+                {/* Only where the module is on: with it off there is no tab and nothing is asked. */}
+                {modules?.reporting === true && (
+                  <Link to="/reporting" aria-current={pathname === '/reporting' ? 'page' : undefined}>
+                    Reporting
+                  </Link>
+                )}
                 {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
                 <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
                   Settings
@@ -177,6 +184,7 @@ export function App() {
               <Route path="/releases" element={<ReleasesPage />} />
               <Route path="/releases/:id" element={<ReleasesPage />} />
               <Route path="/walk" element={<BoardPage />} />
+              <Route path="/reporting" element={<ReportingPage />} />
               <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFoundPage />} />

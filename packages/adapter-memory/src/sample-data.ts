@@ -12,10 +12,12 @@ import {
   type ReleaseVersion,
   type Slice,
   type SliceEvidence,
+  type StageHistory,
   type Task,
 } from '@rangefinder-dev/core';
 import { structuredNoteText } from '@rangefinder-dev/ports';
 import type { MemoryNote } from './memory-store.js';
+import { historyOf, sampleHistory } from './sample-history.js';
 
 /** The releases a seeded tracker knows, which tickets carry each, and which carry the dark label. */
 export interface ReleaseSeed {
@@ -36,6 +38,12 @@ export interface TrackerSeed {
   releases?: ReleaseSeed;
   /** Notes already on tickets when the tracker starts, as Rangefinder's writer would have left them. */
   notes?: MemoryNote[];
+  /**
+   * When slices and defects entered each stage, for the flow measures. It may know of work the
+   * lists above no longer hold (slices released long ago). Absent, only where each ticket stands
+   * now is known.
+   */
+  history?: StageHistory[];
 }
 
 /**
@@ -60,6 +68,7 @@ export function sampleData(
   options: { groupedSlice?: boolean; groupedNotes?: boolean; release?: boolean } = {},
 ): TrackerSeed {
   const seed = writtenSample();
+  seed.history = sampleHistory(SAMPLE_TODAY);
   if (options.groupedSlice === true) addGroupedSlice(seed);
   const moved = today === undefined ? Number.NaN : today.getTime() - SAMPLE_TODAY;
   // After the times are known: what is recorded in a note carries its own times.
@@ -76,6 +85,14 @@ export function sampleData(
   for (const dated of [...seed.slices, ...(seed.defects ?? [])]) {
     if (dated.updatedAt !== null) {
       dated.updatedAt = new Date(Date.parse(dated.updatedAt) + moved).toISOString();
+    }
+  }
+  const later = (at: string): string => new Date(Date.parse(at) + moved).toISOString();
+  for (const item of seed.history ?? []) {
+    for (const step of item.transitions) step.at = later(step.at);
+    for (const [stage, at] of Object.entries(item.firstEntered ?? {})) {
+      if (item.firstEntered && at !== undefined)
+        item.firstEntered[stage as keyof typeof item.firstEntered] = later(at);
     }
   }
   return seed;
@@ -118,6 +135,28 @@ function addGroupedSlice(seed: TrackerSeed): void {
     // Ahead of the others: a move of the slice forward to a stage it has passed leaves it as it is.
     { ...story, key: 'CLAIM-32', title: `[Web] ${title}`, stage: 'in-review', repo: 'insurer/web-app' },
   );
+  // The slice as shown stands where its least advanced story stands; it started when the first did.
+  const ago = (days: number): string => new Date(SAMPLE_TODAY - days * 24 * 60 * 60 * 1000).toISOString();
+  seed.history?.push({
+    ...historyOf(
+      'CLAIM-30',
+      'slice',
+      'claims',
+      [
+        ['proposed', 14],
+        ['committed', 9],
+        ['ready', 4],
+      ],
+      SAMPLE_TODAY,
+    ),
+    firstEntered: {
+      proposed: ago(14),
+      committed: ago(9),
+      ready: ago(5),
+      'in-build': ago(3),
+      'in-review': ago(1),
+    },
+  });
 }
 
 /**
@@ -265,6 +304,27 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
 
   // The claims slice is further along here: built, deployed dark, and being switched on.
   slice('CLAIM-1').stage = 'in-release-testing';
+  const told = seed.history?.findIndex((one) => one.key === 'CLAIM-1') ?? -1;
+  if (seed.history && told >= 0) {
+    // Its history goes with it. Written as of the sample's own day: the caller moves every time together.
+    seed.history[told] = historyOf(
+      'CLAIM-1',
+      'slice',
+      'claims',
+      [
+        ['proposed', 60],
+        ['being-sliced', 55],
+        ['committed', 48],
+        ['ready', 30],
+        ['in-build', 21],
+        ['in-review', 12],
+        ['in-testing', 8],
+        ['ready-for-release', 5],
+        ['in-release-testing', 3],
+      ],
+      SAMPLE_TODAY,
+    );
+  }
   for (const task of seed.tasks.filter((one) => one.sliceKey === 'CLAIM-1')) {
     task.stage = task.key === 'CLAIM-11' || task.key === 'CLAIM-12' ? 'released' : 'ready-for-release';
     task.blockers = [];

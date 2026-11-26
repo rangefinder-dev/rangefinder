@@ -47,6 +47,7 @@ import {
   releasePackCommand,
   releaseShowCommand,
 } from './release-commands.js';
+import { flowCommand, reportCommand } from './reporting-commands.js';
 import { reviewCommand } from './review-command.js';
 import { specifyCheckCommand, specifyShowCommand } from './specify-commands.js';
 
@@ -82,6 +83,11 @@ Commands:
   release show <version>       Print a release (a fix version): proved and ready, dark and safe, neither
   release pack <version>       Print the release's three documents; --out writes them as files.
                                Decides nothing: the decision is the release owner's, in the app
+  report                       Print the five-part report as Markdown: delivered, in progress, forecast,
+                               decisions needed, what has changed. --out writes it to a file.
+                               Needs modules.reporting. Reads only
+  flow                         Print the flow measures: throughput, cycle time, work in progress,
+                               ageing, rework, the DORA five and a forecast. Needs modules.reporting
   settings export              Print the settings that can be changed in the app, as in use now, as YAML
                                that could be pasted into the config file. Never a secret
   store new-key                Print a fresh key for the store (docs/settings.md). Keep it somewhere safe:
@@ -94,7 +100,9 @@ Options:
                      the others fall back to the demo in config/demo.yaml
   --guidance <dir>   A checked-out repo whose .rangefinder/ guidance to include. Repeatable
   --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
-  --team <name>      With "slices", "board" and "audit": the team to show; "*" for every team.
+  --since <day>      With "report": the first day of the period, as YYYY-MM-DD. Default: the start
+                     of the last whole week (a Monday, in UTC)
+  --team <name>      With "slices", "board", "audit", "report" and "flow": the team to show; "*" for every team.
                      Default: defaultTeam from the config
   --slice <key>      With "review": the slice the change belongs to, when it cannot be found.
                      With "evidence report": the slice the evidence is for
@@ -113,6 +121,7 @@ Options:
   --apply            With "plan tasks": create the tasks
   --no-model         With "plan check" and "review": run the rules only
   --out <dir>        With "audit": also write audit.csv and audit.md there. Not inside a repository.
+                     With "report": the FILE to write the report to instead of printing it
                      With "release pack": write the three documents there instead of printing them
   --no-source-control  With "audit": read the tracker only, not pull requests
   --send             With "board": post the summary through the configured notifier
@@ -120,7 +129,7 @@ Options:
   --color, --no-color  With "check": colour the report, or do not, whatever the terminal and the
                      environment say. Otherwise: coloured for a terminal, plain when piped,
                      and NO_COLOR, FORCE_COLOR and TERM=dumb are honoured
-  --json             With "slices", "check", "board", "audit", "plan check", "specify" and "review":
+  --json             With "slices", "check", "board", "audit", "flow", "plan check", "specify" and "review":
                      print JSON
   --help             Show this help
   --version          Show the version`;
@@ -345,6 +354,15 @@ export async function run(argv: string[], io: Io): Promise<number> {
         err: board.problems.map((p) => `Warning: ${p.message}`),
       });
     }
+    if (command === 'report' || command === 'flow') {
+      if (rest.length > 0) return usage(`${command} takes no arguments.`);
+      const deps = demoDeps();
+      const team = chooseTeam(deps.config, values.team);
+      if (command === 'flow') return emit(await flowCommand(deps, { team, json: values.json }));
+      const lines = await reportCommand(deps, { team, since: values.since, out: values.out });
+      emit(lines);
+      return lines.writeFailed ? EXIT.input : EXIT.ok;
+    }
     if (command === 'audit') {
       if (rest.length > 0) return usage('audit takes no arguments.');
       const deps = demoDeps();
@@ -553,6 +571,7 @@ function parse(argv: string[]) {
       'whole-suite': { type: 'boolean', default: false },
       at: { type: 'string' },
       team: { type: 'string' },
+      since: { type: 'string' },
       out: { type: 'string' },
       'no-source-control': { type: 'boolean', default: false },
       color: { type: 'boolean', default: false },

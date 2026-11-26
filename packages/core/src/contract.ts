@@ -17,6 +17,8 @@ export const ModulesSchema = z.object({
   release: z.boolean().optional(),
   /** The Specify module. Left out, it is off, and an answer that names the modules is as it always was. */
   specify: z.boolean().optional(),
+  /** Flow measures and the five-part report. Left out, it is off, and nothing of it is there. */
+  reporting: z.boolean().optional(),
 });
 export type Modules = z.infer<typeof ModulesSchema>;
 

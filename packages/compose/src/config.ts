@@ -18,7 +18,14 @@ import {
   type RepoPattern,
   repoAllowed,
 } from '@rangefinder-dev/checkouts';
-import { AuditConfigSchema, ModulesSchema, UserSchema } from '@rangefinder-dev/core';
+import {
+  AuditConfigSchema,
+  DEFAULT_HISTORY_WEEKS,
+  MAX_HISTORY_WEEKS,
+  MIN_FORECAST_WEEKS,
+  ModulesSchema,
+  UserSchema,
+} from '@rangefinder-dev/core';
 import { TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
 import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
@@ -321,6 +328,16 @@ export type SpecifyConfig = z.infer<typeof SpecifyConfigSchema>;
 /** The limits in use when the config says nothing of them. */
 export const DEFAULT_SPECIFY_LIMITS = SpecifyConfigSchema.parse({}).limits;
 
+/**
+ * The reporting module's one setting. Only in the config file: how much history is read is what
+ * the module costs the tracker.
+ */
+export const ReportingConfigSchema = z.strictObject({
+  /** How many whole weeks of history the measures rest on. Weeks are Monday to Sunday, in UTC. */
+  weeks: z.number().int().min(MIN_FORECAST_WEEKS).max(MAX_HISTORY_WEEKS).default(DEFAULT_HISTORY_WEEKS),
+});
+export type ReportingConfig = z.infer<typeof ReportingConfigSchema>;
+
 export const RangefinderConfigSchema = z
   .strictObject({
     server: z
@@ -448,6 +465,8 @@ export const RangefinderConfigSchema = z
     documents: ConfluenceConfigSchema.optional(),
     /** The Specify module's limits. Left out, the defaults are in use. */
     specify: SpecifyConfigSchema.optional(),
+    /** Flow measures and the report (docs/reporting.md). Only read when modules.reporting is on. */
+    reporting: ReportingConfigSchema.optional(),
   })
   .superRefine((config, ctx) => {
     if (config.demo && config.store) {

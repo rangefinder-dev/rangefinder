@@ -1,4 +1,12 @@
-import type { Defect, DefectTally, Feature, Slice, Task, TrackerProblem } from '@rangefinder-dev/core';
+import type {
+  Defect,
+  DefectTally,
+  Feature,
+  Slice,
+  StageHistory,
+  Task,
+  TrackerProblem,
+} from '@rangefinder-dev/core';
 import { z } from 'zod';
 import type { NotesApart } from './slice-notes.js';
 import { MAX_NOTE_CHARS } from './tracker-writer.js';
@@ -75,6 +83,43 @@ export interface DefectList {
    * means "cannot be known" and not "needs routing". Left out, teams are known.
    */
   teamsKnown?: boolean;
+}
+
+export interface StageHistoryQuery {
+  /**
+   * That team's slices and that team's defects. A defect no team owns is nobody's yet, so it is in
+   * no team's history; it is in the history of every team together. Omitted means every team.
+   */
+  owningTeam?: string;
+}
+
+export interface StageHistoryOptions {
+  /**
+   * How far back the reading goes. A tracker holds it to its own bounds (never more than
+   * MAX_HISTORY_WEEKS whole weeks) and says in `since` what it used.
+   */
+  since: Date;
+}
+
+export interface StageHistoryList {
+  /**
+   * The slices and defects that changed in the window or are still in flight, each with the times
+   * it entered each stage, in key order. A time before the window is kept where the tracker has
+   * it: a span that began earlier is measured from where it began.
+   */
+  items: StageHistory[];
+  /** The start of the window actually read. */
+  since: string;
+  /**
+   * Whatever makes the history less than whole, as plain sentences: a cap that was reached, a
+   * status that is not mapped to a stage (named, never guessed), changes the tracker no longer has.
+   */
+  notes: string[];
+  /**
+   * Whether defects were read at all. False where the tracker is not set up to read them: no
+   * defect in `items` then means "not read", never "none raised".
+   */
+  defectsRead: boolean;
 }
 
 /** The longest name a note is read as recorded for: the writer never writes a longer one. */
@@ -218,6 +263,19 @@ export interface Tracker {
    * has no defects.
    */
   listDefects?(query: DefectQuery): Promise<DefectList>;
+  /**
+   * Whether this tracker reads defects: true only where it is set up to. Where it is not,
+   * `listDefects` answers with none, and that must never be read as "there are none". A tracker
+   * without this is taken to read defects exactly when it has `listDefects`.
+   */
+  readsDefects?(): boolean;
+  /**
+   * When slices and defects entered each stage, from the tracker's own record of changes, for the
+   * flow measures. Bounded in every direction (a window, a cap on issues, a cap on pages) and held
+   * for minutes, so a page that asks often costs the tracker one reading. Nothing in the answer
+   * names a person. A tracker without this has no history, and every measure says so.
+   */
+  stageHistory?(query: StageHistoryQuery, options: StageHistoryOptions): Promise<StageHistoryList>;
   /**
    * Drops whatever the tracker holds of its own earlier readings, so that the next read asks
    * afresh: called after something was changed in the tracker. A tracker that holds nothing has

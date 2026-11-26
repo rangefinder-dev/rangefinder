@@ -1,12 +1,16 @@
 import {
   type BoardColumnsResponse,
   BoardColumnsResponseSchema,
+  type FlowResponse,
+  FlowResponseSchema,
   type GateLogResponse,
   GateLogResponseSchema,
   type MeResponse,
   MeResponseSchema,
   type ReleaseResponse,
   ReleaseResponseSchema,
+  type ReportResponse,
+  ReportResponseSchema,
   type SliceDetailResponse,
   SliceDetailResponseSchema,
   type SlicePullRequestsResponse,
@@ -90,4 +94,14 @@ export const api = {
   /** The upstream board: the slices in flight and those released lately. */
   getUpstream: (teamQuery = ''): Promise<UpstreamResponse> =>
     get(`/api/upstream${teamQuery}`, UpstreamResponseSchema),
+  /** The flow measures: the reporting module's. */
+  getFlow: (teamQuery = ''): Promise<FlowResponse> =>
+    get(`/api/reporting/flow${teamQuery}`, FlowResponseSchema),
+  /** The five-part report, from `since` (a day, or empty for the last whole week) to now. */
+  getReport: (teamQuery = '', since = ''): Promise<ReportResponse> => {
+    const query = new URLSearchParams(teamQuery.replace(/^\?/, ''));
+    if (since !== '') query.set('since', since);
+    const text = query.toString();
+    return get(`/api/reporting/report${text === '' ? '' : `?${text}`}`, ReportResponseSchema);
+  },
 };

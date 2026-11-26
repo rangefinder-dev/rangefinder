@@ -32,6 +32,7 @@ import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-no
 import type {
   AgentRuntime,
   Clock,
+  Deployments,
   Documents,
   Flags,
   Identity,
@@ -88,6 +89,11 @@ export interface Deps {
   flags?: Flags | null;
   /** Null (or absent) unless `documents` is set in the config file: no link to a page is then read. */
   documents?: Documents | null;
+  /**
+   * Where deployments to production are recorded, for the DORA measures. There is no adapter yet,
+   * so nothing composes one: absent, every DORA measure says n/a and what it would need.
+   */
+  deployments?: Deployments | null;
 }
 
 export type Env = Record<string, string | undefined>;

@@ -96,8 +96,30 @@ export interface JiraIssue {
   fields: Record<string, unknown>;
 }
 
+/** One entry of an issue's changelog, as the bulk fetch is believed to give it. From memory; not verified. */
+export interface FakeChange {
+  /** Milliseconds, seconds or an ISO time: the adapter reads all three. */
+  created: number | string;
+  author?: Record<string, unknown>;
+  items: Array<{
+    field: string;
+    fieldId?: string;
+    /** The ids of the two values, as Jira gives them for a status. */
+    from?: string | null;
+    to?: string | null;
+    fromString: string | null;
+    toString: string | null;
+  }>;
+}
+
 export interface FakeJiraOptions {
   pageSize?: number;
+  /** Each issue's changelog, by key, for POST /rest/api/3/changelog/bulkfetch. */
+  changelogs?: Record<string, FakeChange[]>;
+  /** How many changes one page of the bulk fetch holds. Default: 1000. */
+  changelogPageSize?: number;
+  /** What the bulk fetch answers with instead, whatever its shape. */
+  changelogAnswer?: unknown;
   /** Extra raw issues, for cases the seed cannot express (odd statuses, odd shapes). */
   extraIssues?: JiraIssue[];
   /** The status Jira gives a newly created issue. Default: Backlog. */
@@ -802,10 +824,45 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       const wanted: string[] = body.fields ?? [];
       return json(200, {
         issues: page.map((i) => ({
+          id: String(10_000 + issues.indexOf(i)),
           key: i.key,
           fields: Object.fromEntries(Object.entries(i.fields).filter(([name]) => wanted.includes(name))),
         })),
         ...(next < matches.length ? { nextPageToken: String(next) } : { isLast: true }),
+      });
+    }
+    // The changes of many issues at once. From memory of Jira Cloud's REST API v3; not verified.
+    if (method === 'POST' && url.pathname === '/rest/api/3/changelog/bulkfetch') {
+      const unknown = Object.keys(body).filter(
+        (name) => !['issueIdsOrKeys', 'fieldIds', 'maxResults', 'nextPageToken'].includes(name),
+      );
+      if (unknown.length) throw new Error(`fake Jira: unexpected changelog request ${unknown.join(', ')}`);
+      if (options.changelogAnswer !== undefined) return json(200, options.changelogAnswer);
+      const asked: string[] = body.issueIdsOrKeys ?? [];
+      if (asked.length === 0 || asked.length > 1000)
+        return json(400, { errorMessages: ['issueIdsOrKeys must hold 1 to 1000 issues'] });
+      const wanted: string[] = (body.fieldIds ?? []).map((id: string) => id.toLowerCase());
+      const flat: Array<{ issueId: string; change: FakeChange }> = [];
+      for (const idOrKey of asked) {
+        const issue = issues.find((i, at) => i.key === idOrKey || String(10_000 + at) === idOrKey);
+        if (!issue) continue;
+        for (const change of options.changelogs?.[issue.key] ?? []) {
+          const items = change.items.filter(
+            (item) => wanted.length === 0 || wanted.includes((item.fieldId ?? item.field).toLowerCase()),
+          );
+          if (items.length > 0)
+            flat.push({ issueId: String(10_000 + issues.indexOf(issue)), change: { ...change, items } });
+        }
+      }
+      const start = body.nextPageToken ? Number(body.nextPageToken) : 0;
+      const size = Math.min(options.changelogPageSize ?? 1000, body.maxResults ?? 1000);
+      const grouped = new Map<string, FakeChange[]>();
+      for (const { issueId, change } of flat.slice(start, start + size)) {
+        grouped.set(issueId, [...(grouped.get(issueId) ?? []), change]);
+      }
+      return json(200, {
+        issueChangeLogs: [...grouped].map(([issueId, changeHistories]) => ({ issueId, changeHistories })),
+        ...(start + size < flat.length ? { nextPageToken: String(start + size) } : {}),
       });
     }
     const board = url.pathname.match(/^\/rest\/agile\/1\.0\/board\/(\d+)(\/sprint)?$/);
