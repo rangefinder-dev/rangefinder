@@ -172,9 +172,26 @@ export function putSetting(live: Live, user: User, key: string, body: unknown): 
     });
     if (wrong.length > 0) throw new SettingsRequestError(400, 'invalid_setting', wrong);
   }
+  // A value may be written another way that means the same (a stage by its newer name): it is
+  // read here, what is wrong with it is said as it was written, and what it reads as is kept.
+  let value: unknown = sent.data.value;
+  if (setting.stored) {
+    const read = setting.stored.safeParse(value);
+    if (!read.success) {
+      throw new SettingsRequestError(
+        400,
+        'invalid_setting',
+        read.error.issues.slice(0, 20).map((issue) => ({
+          path: issue.path.map(String).join('.').slice(0, 200),
+          message: issue.message.slice(0, 300),
+        })),
+      );
+    }
+    value = read.data;
+  }
   guarded(() => {
     try {
-      store.settings.set(setting.key, sent.data.value, actor(user));
+      store.settings.set(setting.key, value, actor(user));
     } catch (error) {
       if (error instanceof SettingRejectedError) {
         if (error.code === 'unknown_setting') throw new SettingsRequestError(404, 'unknown_setting');

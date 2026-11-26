@@ -40,6 +40,8 @@ export const SettingSchema = z.object({
   value: z.unknown(),
   fileValue: z.unknown(),
   source: z.enum(['file', 'app']),
+  /** The parts of the value nobody set: the book's suggestions. Absent when there are none, and from an older server. */
+  suggested: z.array(z.string().max(100)).max(50).optional(),
   by: ActorSchema.nullable(),
   at: z.string().nullable(),
   applies: z.boolean(),

@@ -29,7 +29,7 @@ tracker:
     # The book's upstream stages (docs/jira-setup.md, "The upstream board's stages"). All four are
     # optional: uncomment the ones your workflow has a status for, with your own status names.
     # Proposed: proposed
-    # Being Shaped: being-sliced
+    # Being Shaped: being-shaped
     # Committed: committed
     To Do: ready
     Ready for Dev: ready

@@ -122,6 +122,14 @@ function whyRefused(error: unknown): string {
 const when = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
 
 /** A key of a setting as words: "in-build" is "In build". */
+/** Where a value that the app did not change came from: the file, or for some parts the book's suggestion. */
+function sourceOfFile(suggested: readonly string[]): string {
+  if (suggested.length === 0) return 'From the config file.';
+  const names = suggested.map(words);
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return `${list}: suggested by the book, in use because no limit is set for ${names.length === 1 ? 'it' : 'them'}. The rest: from the config file.`;
+}
+
 function words(key: string): string {
   // The stage's identifier keeps its first spelling; the book now calls it being shaped.
   if (key === 'being-sliced') return 'Being shaped';
@@ -952,7 +960,7 @@ function SettingSection({
           <p className="muted">
             {setting.source === 'app'
               ? `Changed in the app by ${setting.by?.name ?? 'someone'} on ${(setting.at ?? '').slice(0, 10)}.`
-              : 'From the config file.'}
+              : sourceOfFile(setting.suggested ?? [])}
           </p>
           {allowed && <p className="muted">{allowed}</p>}
           {canEdit && (

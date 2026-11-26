@@ -48,6 +48,22 @@ describe('walk the board', () => {
     expect(cells).toEqual(['In testing', 'Handover', 'In review', 'In build', 'Ready']);
   });
 
+  it('calls a limit nobody set the suggested limit: over it, at it, and under it', async () => {
+    const columns = [
+      { stage: 'in-testing', count: 5, limit: 3, state: 'over', limitSuggested: true },
+      { stage: 'in-build', count: 4, limit: 4, state: 'at', limitSuggested: true },
+      { stage: 'ready', count: 2, limit: 6, state: 'under', limitSuggested: true },
+      { stage: 'in-review', count: 3, limit: 2, state: 'over' },
+    ];
+    mockFetch(jsonResponse(200, { ...board, summary: { ...board.summary, columns } }));
+    renderBoard();
+    expect(await screen.findByText('5 of 3, over the suggested limit')).toBeVisible();
+    expect(screen.getByText('4 of 4, at the suggested limit')).toBeVisible();
+    expect(screen.getByText('2 of 6, suggested limit')).toBeVisible();
+    // A limit the team set is the limit, as before.
+    expect(screen.getByText('3 of 2, over the limit')).toBeVisible();
+  });
+
   it('says in words when a column is at or over its limit, never by colour alone', async () => {
     mockFetch(jsonResponse(200, board));
     renderBoard();

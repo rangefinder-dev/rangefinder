@@ -2,6 +2,7 @@ import {
   BoardSummarySchema,
   boardSettings,
   findStatusMismatches,
+  SUGGESTED_LIMITS,
   summariseBoard,
 } from '@rangefinder-dev/board-summary';
 import type { Deps } from '@rangefinder-dev/compose';
@@ -222,6 +223,10 @@ export async function buildBoard(
       now: clock.now(),
       // The summary says nothing of which limits are suggestions, and takes none of that.
       config: boardSettings(config.board),
+      // Only a limit that is the book's own number is called its suggestion, whatever the config says.
+      suggestedLimits: config.board.suggestedLimits.filter(
+        (column) => config.board.limits[column] === SUGGESTED_LIMITS[column],
+      ),
       ...(merged ? { mismatches: findStatusMismatches({ tasks: taskList.tasks, merged }) } : {}),
       ...(flagged ? { flagMismatches: flagged } : {}),
       // Counted and listed as the Team board counts and lists them: see `countAgainstLimits`.

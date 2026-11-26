@@ -304,6 +304,8 @@ A move writes no note of Rangefinder's own on the ticket. The only way Rangefind
 
 The first start of a version with this feature moves the store to schema version 4 (a table for people's own connections), whether or not `tracker.moves` is set. An older version of Rangefinder refuses a store written by a newer one, and there is no way back down: **back up the store's file before upgrading** ([settings.md](settings.md), "Backup and restore"), and to roll back, restore that backup with the older version. Connections made since the backup are lost with it; people connect again.
 
+Notes on tickets changed in one way in the version that made the decision logs add-only: a decision in a specification that replaces another carries `replaces`, and a release decision that has been replaced carries `replaced`. A Rangefinder older than that change cannot read a note that holds either: it says the note cannot be read, shows nothing from it and never writes over it. Notes with no replaced decision read as before. So do not run an older version against tickets a newer one has written to.
+
 ## Later: signing in with Atlassian instead of pasting a token
 
 The moves ask a `PersonCredential` for the authorisation of each request and know nothing of what is behind it. An OAuth (3LO) connection can be added as another kind of credential without the moves changing: [moves-oauth.md](moves-oauth.md) is the design note. It is not built.

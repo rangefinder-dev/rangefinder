@@ -258,6 +258,31 @@ test('the Jira settings apply to a Jira tracker and are built into its config', 
   });
 });
 
+test('a kept tracker.stageLabels that names the stage being-shaped is read as the one setting; the form still has one box for it', () => {
+  for (const spelling of ['being-shaped', 'being-sliced']) {
+    const { config, settings, problems } = effectiveConfig(jira(), {
+      overrides: [override('tracker.stageLabels', { [spelling]: 'rf-shaping', committed: 'rf-committed' })],
+      problems: [],
+    });
+    expect(problems).toEqual([]);
+    expect(config.tracker.kind === 'jira' && config.tracker.stageLabels).toEqual({
+      'being-sliced': 'rf-shaping',
+      committed: 'rf-committed',
+    });
+    expect(find(settings, 'tracker.stageLabels')).toMatchObject({
+      source: 'app',
+      value: { 'being-sliced': 'rf-shaping', committed: 'rf-committed' },
+      hint: { kind: 'text-map', keys: ['proposed', 'being-sliced', 'committed', 'closed'] },
+    });
+  }
+  // Both at once is still left out and said.
+  const both = effectiveConfig(jira(), {
+    overrides: [override('tracker.stageLabels', { 'being-shaped': 'a', 'being-sliced': 'b' })],
+    problems: [],
+  });
+  expect(both.problems).toEqual([{ key: 'tracker.stageLabels', message: 'no longer fits the setting' }]);
+});
+
 test('a setting that does not apply here says why, and a stored value for it changes nothing', () => {
   const memory = effectiveConfig(base(), {
     overrides: [override('tracker.stageLabels', { committed: 'x' })],
@@ -287,7 +312,8 @@ test('the effective values can be written out in the shape of the config file', 
   });
   expect(settingsAsConfig(settings)).toEqual({
     board: {
-      limits: { ready: 6, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
+      // The book's suggestions are not written as limits: pasted into a file they stay suggestions.
+      limits: { 'in-review': null, handover: null },
       releasedWithinDays: 14,
       upstreamLimit: 4,
     },
@@ -297,6 +323,53 @@ test('the effective values can be written out in the shape of the config file', 
   expect(settingsAsConfig(effectiveConfig(base(), none).settings)).toEqual({
     board: expect.any(Object),
   });
+});
+
+test("a limit nobody set is said to be the book's suggestion, not the file's; exported and read back it is still a suggestion", () => {
+  const file = base({ board: { limits: { ready: 5 } } });
+  const { settings } = effectiveConfig(file, none);
+  expect(find(settings, 'board.limits')).toMatchObject({
+    source: 'file',
+    value: { ready: 5, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
+    suggested: ['in-build', 'in-testing'],
+  });
+  // No other setting has parts that are suggestions.
+  expect(settings.filter((one) => one.suggested !== undefined).map((one) => one.key)).toEqual([
+    'board.limits',
+  ]);
+  const exported = settingsAsConfig(settings) as { board: { limits: Record<string, number | null> } };
+  expect(exported.board.limits).toEqual({ ready: 5, 'in-review': null, handover: null });
+  // Export, then import: the same limits in use, the same ones suggested.
+  const back = base({ board: exported.board });
+  expect(back.board.limits).toEqual(file.board.limits);
+  expect(back.board.suggestedLimits).toEqual(['in-build', 'in-testing']);
+  // Limits saved from the app are every column's, and none of them is a suggestion.
+  const app = effectiveConfig(file, {
+    overrides: [
+      override('board.limits', {
+        ready: 6,
+        'in-build': 4,
+        'in-review': null,
+        handover: null,
+        'in-testing': 3,
+      }),
+    ],
+    problems: [],
+  });
+  expect(find(app.settings, 'board.limits')).not.toHaveProperty('suggested');
+  expect((settingsAsConfig(app.settings) as typeof exported).board.limits).toEqual({
+    ready: 6,
+    'in-build': 4,
+    'in-review': null,
+    handover: null,
+    'in-testing': 3,
+  });
+  // With every limit set in the file there is nothing suggested to say.
+  const set = effectiveConfig(
+    base({ board: { limits: { ready: 5, 'in-build': 3, 'in-testing': 2 } } }),
+    none,
+  );
+  expect(find(set.settings, 'board.limits')).not.toHaveProperty('suggested');
 });
 
 // --- config: admins and store ---

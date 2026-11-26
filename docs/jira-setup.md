@@ -74,7 +74,7 @@ Four of those stages are new to most workflows. Which of them a slice is at is J
 tracker:
   statusMap:
     Proposed: proposed
-    Being Shaped: being-sliced
+    Being Shaped: being-shaped
     Committed: committed
     Closed: closed
 ```

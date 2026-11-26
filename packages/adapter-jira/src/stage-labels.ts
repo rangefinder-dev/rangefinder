@@ -17,7 +17,36 @@ const LabelSchema = z
     'must be one Jira label: 1 to 255 characters, no spaces',
   );
 
-/** `tracker.stageLabels`: a label name for any of the stages a label may say. */
+/**
+ * One label for two stages would make the stage an accident of the order they are read in. Each
+ * clash is reported on the later stage, naming the earlier one; `written` gives each stage's name
+ * as the person wrote it.
+ */
+function sameLabelTwice(
+  setting: Partial<Record<LabelStage, string>>,
+  ctx: z.RefinementCtx,
+  written: (stage: LabelStage) => string = (stage) => stage,
+): boolean {
+  const owner = new Map<string, LabelStage>();
+  let clashed = false;
+  for (const stage of LABEL_STAGES) {
+    const label = setting[stage]?.toLowerCase();
+    if (label === undefined) continue;
+    const other = owner.get(label);
+    if (other === undefined) owner.set(label, stage);
+    else {
+      clashed = true;
+      ctx.addIssue({
+        code: 'custom',
+        path: [written(stage)],
+        message: `the same label is also given for ${written(other)}: a label names one stage (labels ignore letter case)`,
+      });
+    }
+  }
+  return clashed;
+}
+
+/** `tracker.stageLabels` as it is held: a label name for any of the stages a label may say. */
 export const StageLabelsSchema = z
   .strictObject({
     proposed: LabelSchema.optional(),
@@ -26,28 +55,15 @@ export const StageLabelsSchema = z
     closed: LabelSchema.optional(),
   })
   .superRefine((setting, ctx) => {
-    // One label for two stages would make the stage an accident of the order they are read in.
-    const owner = new Map<string, LabelStage>();
-    for (const stage of LABEL_STAGES) {
-      const label = setting[stage]?.toLowerCase();
-      if (label === undefined) continue;
-      const other = owner.get(label);
-      if (other === undefined) owner.set(label, stage);
-      else {
-        ctx.addIssue({
-          code: 'custom',
-          path: [stage],
-          message: `the same label is also given for ${other}: a label names one stage (labels ignore letter case)`,
-        });
-      }
-    }
+    sameLabelTwice(setting, ctx);
   });
 export type StageLabels = z.infer<typeof StageLabelsSchema>;
 
 /**
- * `tracker.stageLabels` as a config file may write it: the stage the book now calls "being
- * shaped" is written `being-shaped`. `being-sliced`, the spelling from before the rename, still
- * reads, and is what the setting is held as.
+ * `tracker.stageLabels` as a person may write it, in a config file or in a value kept by the app:
+ * the stage the book now calls "being shaped" is written `being-shaped`. `being-sliced`, the
+ * spelling from before the rename, still reads, and is what the setting is held as. What is
+ * wrong with it is said in the spelling the person wrote.
  */
 export const StageLabelsFileSchema = z
   .strictObject({
@@ -57,8 +73,8 @@ export const StageLabelsFileSchema = z
     committed: LabelSchema.optional(),
     closed: LabelSchema.optional(),
   })
-  .transform(({ 'being-shaped': shaped, ...rest }, ctx): z.input<typeof StageLabelsSchema> => {
-    if (shaped === undefined) return rest;
+  .transform(({ 'being-shaped': shaped, ...rest }, ctx): StageLabels => {
+    if (shaped === undefined) return sameLabelTwice(rest, ctx) ? z.NEVER : rest;
     if (rest['being-sliced'] !== undefined) {
       ctx.addIssue({
         code: 'custom',
@@ -69,9 +85,10 @@ export const StageLabelsFileSchema = z
     }
     // In the place the stage has in every list, so that nothing downstream sees a new order.
     const { proposed, ...after } = rest;
-    return { ...(proposed === undefined ? {} : { proposed }), 'being-sliced': shaped, ...after };
-  })
-  .pipe(StageLabelsSchema);
+    const held = { ...(proposed === undefined ? {} : { proposed }), 'being-sliced': shaped, ...after };
+    const clashed = sameLabelTwice(held, ctx, (stage) => (stage === 'being-sliced' ? 'being-shaped' : stage));
+    return clashed ? z.NEVER : held;
+  });
 
 /**
  * The stage of a slice once its labels have had their say. A label only refines what the status

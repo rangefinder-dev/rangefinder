@@ -166,14 +166,14 @@ function lede(
   if (over) {
     return {
       defects: before,
-      rest: `${inFlight} ${stageLabel(over.stage)} is over its limit: finish something before starting anything new.`,
+      rest: `${inFlight} ${stageLabel(over.stage)} is over its ${over.limitSuggested ? 'suggested limit' : 'limit'}: finish something before starting anything new.`,
     };
   }
   const at = [...columns].reverse().find((column) => column.state === 'at');
   if (at) {
     return {
       defects: before,
-      rest: `${inFlight} ${stageLabel(at.stage)} is at its limit: start nothing new there until it clears.`,
+      rest: `${inFlight} ${stageLabel(at.stage)} is at its ${at.limitSuggested ? 'suggested limit' : 'limit'}: start nothing new there until it clears.`,
     };
   }
   return { defects: before, rest: inFlight };

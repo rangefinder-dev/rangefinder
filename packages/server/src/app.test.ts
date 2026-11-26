@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { InMemorySourceControl, InMemoryTracker } from '@rangefinder-dev/adapter-memory';
-import { ConfigError, compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
+import {
+  ConfigError,
+  compose,
+  type Deps,
+  loadConfig,
+  RangefinderConfigSchema,
+} from '@rangefinder-dev/compose';
 import {
   MeResponseSchema,
   SliceDetailResponseSchema,
@@ -367,6 +373,25 @@ test('the board uses the configured clock, team and limits', async () => {
   expect(body.summary.stuck.map((s) => s.key)).toContain('CLAIM-1');
   expect(body.summary.stuck.every((s) => s.key.startsWith('CLAIM'))).toBe(true);
   expect(body.summary.columns.find((c) => c.stage === 'in-build')).toMatchObject({ state: 'at', defects: 1 });
+});
+
+test("the board summary says which limits are the book's suggestions; one the team set is not called that", async () => {
+  const deps = demoDeps();
+  const suggested = async (config: typeof deps.config) => {
+    const app = createApp({
+      ...deps,
+      config: { ...config, modules: { ...config.modules, boardSummary: true } },
+    });
+    const body = BoardResponseSchema.parse(await (await app.request('/api/board')).json());
+    return body.summary.columns.filter((c) => c.limitSuggested === true).map((c) => c.stage);
+  };
+  // The demo config sets no limits.
+  expect((await suggested(deps.config)).sort()).toEqual(['in-build', 'in-testing', 'ready']);
+  const set = RangefinderConfigSchema.parse({
+    ...deps.config,
+    board: { limits: { ready: 6, 'in-build': 2 } },
+  });
+  expect(await suggested(set)).toEqual(['in-testing']);
 });
 
 // --- pull requests for a slice ---

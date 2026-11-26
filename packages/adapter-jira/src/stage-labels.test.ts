@@ -99,6 +99,26 @@ describe('tracker.stageLabels in the config', () => {
     expect(JSON.stringify(result.error?.issues)).not.toContain('upe');
   });
 
+  test('the error for one label on two stages names the stage as the person wrote it', () => {
+    const issues = (stageLabels: unknown) =>
+      parse(stageLabels).error?.issues.map((issue) => [issue.path.at(-1), issue.message]);
+    const SAME = (stage: string) =>
+      `the same label is also given for ${stage}: a label names one stage (labels ignore letter case)`;
+    expect(issues({ 'being-shaped': 'same', committed: 'Same' })).toEqual([
+      ['committed', SAME('being-shaped')],
+    ]);
+    expect(issues({ proposed: 'same', 'being-shaped': 'Same' })).toEqual([
+      ['being-shaped', SAME('proposed')],
+    ]);
+    // Written the old way, it is named the old way.
+    expect(issues({ 'being-sliced': 'same', committed: 'Same' })).toEqual([
+      ['committed', SAME('being-sliced')],
+    ]);
+    expect(issues({ proposed: 'same', 'being-sliced': 'Same' })).toEqual([
+      ['being-sliced', SAME('proposed')],
+    ]);
+  });
+
   test('a blocked stage must not be closed either', () => {
     expect(JiraTrackerConfigSchema.safeParse({ ...base, blockedStage: 'closed' }).success).toBe(false);
     expect(JiraTrackerConfigSchema.safeParse({ ...base, blockedStage: 'committed' }).success).toBe(true);

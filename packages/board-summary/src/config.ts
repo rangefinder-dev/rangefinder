@@ -65,8 +65,12 @@ export const BoardSummaryFileSchema = z.strictObject({
  * The board's settings in use: every column has its limit, the team's or the book's suggestion,
  * and `suggestedLimits` names the columns whose limit is a suggestion nobody set, so that a board
  * can say so. It is worked out: the columns the file gives no limit, of those the book suggests
- * one for. A config in use carries it, and reads back as itself; given by hand it can only name
- * a column whose limit is the book's, never one the team changed.
+ * one for.
+ *
+ * A file has no need to give `suggestedLimits`, and may only repeat what would be worked out:
+ * exactly those columns. One other form is read, because it is how a config in use looks when it
+ * is written down whole: every column's limit given, and each named column at the book's number.
+ * Anything else is refused.
  */
 export const BoardSummaryConfigSchema = BoardSummaryFileSchema.transform((file, ctx) => {
   const set = (column: BoardColumn) => file.limits[column] !== undefined;
@@ -77,17 +81,23 @@ export const BoardSummaryConfigSchema = BoardSummaryFileSchema.transform((file, 
     ]),
   ) as Record<BoardColumn, number | null>;
   const worked = BOARD_COLUMNS.filter((column) => !set(column) && SUGGESTED_LIMITS[column] !== null);
-  if (file.suggestedLimits === undefined) return { ...file, limits, suggestedLimits: worked };
-  for (const column of file.suggestedLimits) {
-    if (SUGGESTED_LIMITS[column] === null || limits[column] !== SUGGESTED_LIMITS[column]) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['suggestedLimits'],
-        message: `names ${column}, whose limit is not the book's suggestion. Leave suggestedLimits out: it is worked out from board.limits`,
-      });
-    }
+  const given = file.suggestedLimits;
+  if (given === undefined) return { ...file, limits, suggestedLimits: worked };
+  const named = new Set(given);
+  // A config in use, written down whole: every limit is there, the suggested ones at the book's number.
+  const whole =
+    BOARD_COLUMNS.every(set) &&
+    named.size === given.length &&
+    given.every((column) => SUGGESTED_LIMITS[column] !== null && limits[column] === SUGGESTED_LIMITS[column]);
+  const exact =
+    named.size === given.length && named.size === worked.length && worked.every((c) => named.has(c));
+  if (!whole && !exact) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['suggestedLimits'],
+      message: `must be exactly the columns the book suggests a limit for and board.limits sets none: here that is ${worked.length > 0 ? worked.join(', ') : 'none'}. Leave suggestedLimits out: Rangefinder works it out and writes it, and it is not for editing by hand`,
+    });
   }
-  const named = new Set(file.suggestedLimits);
   return { ...file, limits, suggestedLimits: BOARD_COLUMNS.filter((column) => named.has(column)) };
 });
 export type BoardSummaryConfig = z.infer<typeof BoardSummaryConfigSchema>;

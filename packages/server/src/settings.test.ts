@@ -62,11 +62,15 @@ interface Harness {
 }
 
 /** An app whose signed-in person is whoever the x-test-email header names: what an identity proxy does. */
-function harness(over: Record<string, unknown> = {}, store: Store | null = memoryStore()): Harness {
+function harness(
+  over: Record<string, unknown> = {},
+  store: Store | null = memoryStore(),
+  env: Record<string, string> = {},
+): Harness {
   const logged: string[] = [];
   const seen: string[] = [];
   const fileConfig = config(over);
-  const live = composeLive(fileConfig, {}, { store, logError: (line) => logged.push(line) });
+  const live = composeLive(fileConfig, env, { store, logError: (line) => logged.push(line) });
   const identity = {
     identify: async ({ headers }: { headers: Record<string, string | undefined> }) => {
       if (fileConfig.identity.kind === 'local') return { ...fileConfig.identity.user };
@@ -403,6 +407,59 @@ test("nothing but the registry's own settings can be set, whatever the address o
   expect(h.live.deps().config).toEqual(file);
   expect(h.store?.audit.list()).toHaveLength(before ?? -1);
   expect(h.store?.settings.all().overrides).toEqual([]);
+});
+
+test('tracker.stageLabels may be sent with the stage written being-shaped: it is kept as the one setting, and what is wrong is said as written', async () => {
+  // A Jira tracker that is built and never asked anything: only the settings are read and written.
+  const h = harness(
+    {
+      tracker: {
+        kind: 'jira',
+        baseUrl: 'https://example.atlassian.net',
+        projectKey: 'CLAIM',
+        auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+        statusMap: { 'To Do': 'ready' },
+      },
+    },
+    memoryStore(),
+    { JIRA_EMAIL: 'bot@example.com', JIRA_TOKEN: 'not-a-real-token' },
+  );
+  const put = await h
+    .as(ADA)
+    .send('PUT', '/api/settings/tracker.stageLabels', { value: { 'being-shaped': 'rf-shaping' } });
+  expect(put.status).toBe(200);
+  expect(settingIn(put.body, 'tracker.stageLabels')).toMatchObject({
+    source: 'app',
+    value: { 'being-sliced': 'rf-shaping' },
+  });
+  expect(h.store?.settings.all().overrides.map((one) => one.value)).toEqual([
+    { 'being-sliced': 'rf-shaping' },
+  ]);
+  // The old spelling is taken as before.
+  const old = await h
+    .as(ADA)
+    .send('PUT', '/api/settings/tracker.stageLabels', { value: { 'being-sliced': 'rf-other' } });
+  expect(settingIn(old.body, 'tracker.stageLabels').value).toEqual({ 'being-sliced': 'rf-other' });
+  // One label for two stages: the stage is named as it was written. Nothing is kept.
+  const twice = await h.as(ADA).send('PUT', '/api/settings/tracker.stageLabels', {
+    value: { 'being-shaped': 'same', committed: 'Same' },
+  });
+  expect(twice.status).toBe(400);
+  expect(twice.body).toEqual({
+    error: 'invalid_setting',
+    issues: [
+      {
+        path: 'committed',
+        message:
+          'the same label is also given for being-shaped: a label names one stage (labels ignore letter case)',
+      },
+    ],
+  });
+  const both = await h.as(ADA).send('PUT', '/api/settings/tracker.stageLabels', {
+    value: { 'being-shaped': 'a', 'being-sliced': 'b' },
+  });
+  expect(both.status).toBe(400);
+  expect(h.store?.settings.all().overrides.map((one) => one.value)).toEqual([{ 'being-sliced': 'rf-other' }]);
 });
 
 test('a setting that does not apply to this deployment cannot be set', async () => {

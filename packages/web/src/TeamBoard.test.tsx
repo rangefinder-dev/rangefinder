@@ -553,6 +553,25 @@ describe("the Team board: a limit the team did not set is the book's suggestion,
     expect(screen.getByText(NOTE)).toBeVisible();
   });
 
+  it('the line under the heading of the page says over, or at, its suggested limit', async () => {
+    await renderBoard(boardOf(two, { stage: 'in-build', count: 2, limit: 1, limitSuggested: true }));
+    expect(document.querySelector('.board-lede')?.textContent).toMatch(
+      /In build is over its suggested limit: finish something before starting anything new\.$/,
+    );
+  });
+
+  it('at a suggested limit the line says so; a limit the team set is its limit, as before', async () => {
+    await renderBoard(boardOf(two, { stage: 'in-build', count: 2, limit: 2, limitSuggested: true }));
+    expect(document.querySelector('.board-lede')?.textContent).toMatch(
+      /In build is at its suggested limit: start nothing new there until it clears\.$/,
+    );
+  });
+
+  it('a limit the team set is its limit in that line, as before', async () => {
+    await renderBoard(boardOf(two, { stage: 'in-build', count: 2, limit: 1 }));
+    expect(document.querySelector('.board-lede')?.textContent).toMatch(/In build is over its limit: finish/);
+  });
+
   it('says nothing of suggestions where the team set the limit', async () => {
     await renderBoard(boardOf(two, { stage: 'in-build', count: 2, limit: 3 }));
     expect(head('In build')).toBe('In build2 tasks · 2 of 3 tasks');
