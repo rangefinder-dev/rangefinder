@@ -66,3 +66,32 @@ const subscribe = (listener: () => void) => {
 
 /** The notices answers have carried since the page was opened. */
 export const useNotices = (): string[] => useSyncExternalStore(subscribe, () => notices);
+
+const INSTALLED = Symbol.for('rangefinder.apiFetch');
+
+/**
+ * Puts both of the above under every request the app makes, once: a writing request for a slice
+ * whose page was told what the slice is carries that back, and a notice an answer carries is
+ * heard, whichever part of the app asked and however it calls fetch. The parts that write for a
+ * slice add the header themselves as well; this is so that one added later cannot forget to.
+ */
+export function installApiFetch(): void {
+  const under = globalThis.fetch as typeof fetch & { [INSTALLED]?: true };
+  if (under[INSTALLED] === true) return;
+  const wrapped = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const extra = method === 'GET' || method === 'HEAD' ? {} : shownHeaders(path);
+    let sent = init;
+    if (Object.keys(extra).length > 0) {
+      const headers = new Headers(init?.headers);
+      for (const [name, value] of Object.entries(extra)) headers.set(name, value);
+      sent = { ...init, headers };
+    }
+    const response = await under(input, sent);
+    heedNotice(response);
+    return response;
+  }) as typeof fetch & { [INSTALLED]?: true };
+  wrapped[INSTALLED] = true;
+  globalThis.fetch = wrapped;
+}

@@ -5,6 +5,8 @@ import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { errorMessage, LoadError, Loading, useLoad, usePageTitle } from './load';
+import { Notices } from './Notices';
+import { heedNotice } from './slice-shown';
 
 const DecisionSchema = z.object({
   decision: z.enum(['must-fix', 'comment', 'dismissed']),
@@ -66,6 +68,7 @@ async function call(path: string, body?: unknown): Promise<ReviewPageData> {
   } catch {
     throw new ApiError(0, 'network');
   }
+  heedNotice(response);
   const answer: unknown = await response.json().catch(() => undefined);
   // Something may have been written: what other pages hold about this slice may now be wrong.
   if (body !== undefined) forgetAfterWrite();
@@ -284,6 +287,7 @@ export function ReviewPage() {
   return (
     <article>
       <h1>{pullRequest.title}</h1>
+      <Notices />
       <p className="muted">
         {pullRequest.url ? (
           <a href={pullRequest.url} rel="noreferrer">

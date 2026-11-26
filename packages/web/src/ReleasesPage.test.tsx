@@ -395,6 +395,31 @@ describe('the release page', () => {
     expect(screen.queryByRole('button', { name: 'Record my decision' })).toBeNull();
   });
 
+  it('shows the notice an answer carries when a gate-log line could not be written', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) === '/api/releases') return jsonResponse(200, versions);
+      if (init?.method !== 'POST') return jsonResponse(200, pack);
+      return new Response(JSON.stringify(pack), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'x-rangefinder-notice': encodeURIComponent(
+            'Recorded; its gate-log line could not be written: the tracker took too long.',
+          ),
+        },
+      });
+    });
+    show();
+    await user.click(await screen.findByRole('radio', { name: 'Release' }));
+    await user.type(screen.getByLabelText('Your reason'), 'Go.');
+    await user.click(screen.getByRole('button', { name: 'Record my decision' }));
+    expect(
+      await screen.findByText('Recorded; its gate-log line could not be written: the tracker took too long.'),
+    ).toBeVisible();
+  });
+
   it('says which tickets a decision is not written on, and why, beside the decision', async () => {
     answering(() =>
       jsonResponse(200, {

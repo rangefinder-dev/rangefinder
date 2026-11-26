@@ -11,6 +11,7 @@ import { Link, useParams } from 'react-router';
 import { ApiError } from './api';
 import { Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
+import { Notices } from './Notices';
 import { ReleaseList } from './ReleaseMarks';
 import { explainRelease, releaseApi } from './release-api';
 import { DarkMark } from './SliceProof';
@@ -245,6 +246,8 @@ function Decision({
   return (
     <section className="release-decision">
       <h2>Decision</h2>
+      {/* An act that was recorded while its line in a gate log could not be written. */}
+      <Notices />
       {decisions.length === 0 ? (
         <p>No decision is recorded for this release.</p>
       ) : (

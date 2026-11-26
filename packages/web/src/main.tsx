@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from './App';
+import { installApiFetch } from './slice-shown';
 import { applyTheme, rememberedTheme } from './theme';
 // Only the latin subsets, and only the weights the stylesheet uses. They are bundled and served by
 // the app itself: the server's Content-Security-Policy allows nothing from anywhere else.
@@ -17,6 +18,9 @@ applyTheme(rememberedTheme());
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');
+
+// Every request the app makes: what a slice's page showed goes back with its writes, and notices are heard.
+installApiFetch();
 
 createRoot(root).render(
   <StrictMode>

@@ -5,13 +5,14 @@ import { api } from './api';
 import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
+import { Notices } from './Notices';
 import { SliceGateLog } from './SliceGateLog';
 import { SliceIntent } from './SliceIntent';
 import { SlicePlan } from './SlicePlan';
 import { SliceProof } from './SliceProof';
 import { SlicePullRequests } from './SlicePullRequests';
 import { SliceSpecification } from './SliceSpecification';
-import { forgetNotices, heedNotice, setSliceShown, shownHeaders, useNotices } from './slice-shown';
+import { forgetNotices, heedNotice, setSliceShown, shownHeaders } from './slice-shown';
 import { TrackerLink } from './TrackerLink';
 
 /**
@@ -182,7 +183,6 @@ function SliceDetail({
 }: SliceDetailResponse & { onChosen: () => void }) {
   // What this page showed the slice to be: every write from it says so (see ./slice-shown).
   setSliceShown(slice.key, sliceShown);
-  const notices = useNotices();
   /** How many times something has been recorded for the slice from this page: the gate log reads again. */
   const [recorded, setRecorded] = useState(0);
   const noteRecorded = useCallback(() => setRecorded((count) => count + 1), []);
@@ -215,12 +215,6 @@ function SliceDetail({
           onChosen={onChosen}
         />
       )}
-      {/* An act that was recorded while its line in the gate log could not be written. */}
-      {notices.map((notice) => (
-        <p className="notice notice-warning" role="status" key={notice}>
-          {notice}
-        </p>
-      ))}
 
       <dl className="facts">
         <div>
@@ -388,6 +382,8 @@ export function SlicePage() {
         ) : (
           <LoadError error={state.error} onRetry={retry} />
         ))}
+      {/* An act that was recorded while its line in the gate log could not be written: kept while the page reads again. */}
+      <Notices />
       {/* After a choice every section reads again: the page is made anew from what the tracker now holds. */}
       {state.status === 'loaded' && (
         <SliceDetail

@@ -93,15 +93,24 @@ function linesOf(note: ReadNote | null | undefined): string[] {
   return dropped ? [DROPPED_LINE, ...sorted] : sorted;
 }
 
-/** The writing of a line under way for each slice of each tracker: the next one waits for it. */
-const turns = new WeakMap<object, Map<string, Promise<unknown>>>();
+/** For each slice of each tracker: settled when every line begun for it has finished being written. */
+const turns = new WeakMap<object, Map<string, Promise<void>>>();
 
 /**
- * Runs `work` after the line being written for the same slice of the same tracker, so that two
- * acts at once do not each write back the log they read. It waits for the one before no longer
- * than `waitMs`: a tracker that never answers must not hold up every later line for good.
+ * Lines for one slice of one tracker go one at a time, in the order they were asked for, each
+ * reading the log only after the one before has finished writing it: the log is read and written
+ * back, and two at once would each write back what they read. `work` is begun when its turn
+ * comes; whoever comes next waits for `done`, which is the write itself, however long ago its
+ * caller stopped waiting for the answer. A caller whose turn has not come within `waitMs` gives
+ * up: its work is never begun, so it writes nothing, and it is answered with `gaveUp`.
  */
-function inTurn<T>(tracker: object, sliceKey: string, waitMs: number, work: () => Promise<T>): Promise<T> {
+function inTurn<T>(
+  tracker: object,
+  sliceKey: string,
+  waitMs: number,
+  work: () => { answer: Promise<T>; done: Promise<unknown> },
+  gaveUp: () => T,
+): Promise<T> {
   let held = turns.get(tracker);
   if (!held) {
     held = new Map();
@@ -109,30 +118,32 @@ function inTurn<T>(tracker: object, sliceKey: string, waitMs: number, work: () =
   }
   const lines = held;
   const before = lines.get(sliceKey) ?? Promise.resolve();
-  const waited = new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, waitMs);
+  let finish: () => void = () => undefined;
+  const mine = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const tail = Promise.all([before, mine]).then(() => undefined);
+  lines.set(sliceKey, tail);
+  void tail.then(() => {
+    if (lines.get(sliceKey) === tail) lines.delete(sliceKey);
+  });
+  const turn = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), waitMs);
     timer.unref?.();
-    void before.then(
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-    );
+    void before.then(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
   });
-  const mine = waited.then(work);
-  const settled = mine.then(
-    () => undefined,
-    () => undefined,
-  );
-  lines.set(sliceKey, settled);
-  void settled.then(() => {
-    if (lines.get(sliceKey) === settled) lines.delete(sliceKey);
+  return turn.then((came) => {
+    if (!came) {
+      finish();
+      return gaveUp();
+    }
+    const begun = work();
+    void begun.done.then(finish, finish);
+    return begun.answer;
   });
-  return mine;
 }
 
 /** What became of one line: written, not needed, or not written and why. */
@@ -190,30 +201,31 @@ export async function recordGateLine(
   actor: User,
   options: { budgetMs?: number } = {},
 ): Promise<GateOutcome> {
-  // The act is done and the person is waiting on it. A slow tracker costs them this long and no more;
-  // a line that lands after that is still a true line.
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<GateOutcome>((resolve) => {
-    timer = setTimeout(
-      () => resolve({ written: false, why: 'the tracker took too long. The line may still be written.' }),
-      options.budgetMs ?? DEFAULT_BUDGET_MS,
-    );
-    timer.unref?.();
-  });
-  // One line at a time for one slice in this process: the log is read and written back, and two
-  // acts at once would each write back what they read, and one of the two lines would be lost.
-  const queued = sliceKey
-    ? inTurn(deps.tracker, sliceKey, options.budgetMs ?? DEFAULT_BUDGET_MS, () =>
-        write(deps, sliceKey, what, actor),
-      )
-    : write(deps, sliceKey, what, actor);
-  try {
-    const outcome = await Promise.race([queued, late]);
-    if (!outcome.written && outcome.why !== null) unwritten.getStore()?.push(gateNotice(outcome.why));
-    return outcome;
-  } finally {
-    clearTimeout(timer);
-  }
+  const budget = options.budgetMs ?? DEFAULT_BUDGET_MS;
+  // The act is done and the person is waiting on it. A slow tracker costs them the wait for the
+  // line's turn and then the wait for its write, each this long and no more. A write that was
+  // begun and outlasts its wait may still land, and that is what is said; a line whose turn
+  // never came was never begun, and that is what is said of it.
+  const begin = (): { answer: Promise<GateOutcome>; done: Promise<unknown> } => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<GateOutcome>((resolve) => {
+      timer = setTimeout(
+        () => resolve({ written: false, why: 'the tracker took too long. The line may still be written.' }),
+        budget,
+      );
+      timer.unref?.();
+    });
+    const done = write(deps, sliceKey, what, actor);
+    return { answer: Promise.race([done, late]).finally(() => clearTimeout(timer)), done };
+  };
+  const outcome = await (sliceKey
+    ? inTurn(deps.tracker, sliceKey, budget, begin, () => ({
+        written: false as const,
+        why: 'earlier lines for this slice were still being written when the wait for its turn ran out. This line was not written.',
+      }))
+    : begin().answer);
+  if (!outcome.written && outcome.why !== null) unwritten.getStore()?.push(gateNotice(outcome.why));
+  return outcome;
 }
 
 async function write(
