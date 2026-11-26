@@ -1,0 +1,166 @@
+import { z } from 'zod';
+import type { Stage } from './stage.js';
+
+/**
+ * Gates. A gate is a named rule looked at when a person asks to move a slice through
+ * Rangefinder. A move that breaks one needs a comment saying why; with the comment the move goes
+ * ahead. A gate never refuses a move, and nothing can be set that makes one refuse.
+ */
+
+/** A gate's stable id: what a request answers by, and what the gate log and the report count by. */
+export const GATE_ID = /^[a-z][a-z0-9-]{0,39}$/;
+export const GateIdSchema = z.string().regex(GATE_ID);
+
+/** The most a person's comment may hold. Its length is the only thing bounded: never what it says. */
+export const MAX_GATE_COMMENT = 1000;
+/** The most gates one move can break at once, and so the most one answer names. */
+export const MAX_BROKEN_GATES = 10;
+export const MAX_GATE_REASON = 300;
+
+/** One gate a move breaks: which, its plain name, and why, in a sentence made from what was read. */
+export const BrokenGateSchema = z.object({
+  id: GateIdSchema,
+  name: z.string().min(1).max(100),
+  reason: z.string().min(1).max(MAX_GATE_REASON),
+});
+export type BrokenGate = z.infer<typeof BrokenGateSchema>;
+
+/**
+ * Whether a comment counts: it has something in it that is not white space or an invisible
+ * character. There is no other test of a comment, and there is not meant to be.
+ */
+export function commentCounts(comment: string | null | undefined): boolean {
+  return typeof comment === 'string' && comment.replace(/[\s\p{Cf}\p{Cc}]+/gu, '') !== '';
+}
+
+const STAGE_SAID: Record<Stage, string> = {
+  backlog: 'Backlog',
+  proposed: 'Proposed',
+  'being-sliced': 'Being shaped',
+  committed: 'Committed',
+  ready: 'Ready',
+  'in-build': 'In build',
+  'in-review': 'In review',
+  handover: 'Handover',
+  'in-testing': 'In testing',
+  'ready-for-release': 'Ready for release',
+  'in-release-testing': 'In release testing',
+  released: 'Released',
+  closed: 'Closed',
+};
+/** A stage as a column's heading says it. */
+export const stageSaid = (stage: Stage): string => STAGE_SAID[stage];
+
+/** What one entry of a gate log may hold of what happened: the log keeps one bounded line. */
+const MAX_LINE = 300;
+const MAX_LINE_REASON = 140;
+const flat = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+const cut = (text: string, max: number): string =>
+  text.length > max ? `${text.slice(0, Math.max(0, max - 1))}…` : text;
+
+/**
+ * What a gate comment leaves in the slice's gate log: one line for each gate, with the gate's id,
+ * the move, the reason and the person's words. Who and when are the log's own. The words are cut
+ * to what one line of the log holds; the comment on the ticket has all of them.
+ */
+export function gateCommentLine(input: {
+  gate: BrokenGate;
+  toStage: Stage;
+  comment: string;
+  /** Only part of the move was made (a slice of several tickets that stopped half way). */
+  partly?: boolean;
+}): string {
+  const reason = cut(flat(input.gate.reason), MAX_LINE_REASON);
+  const head = `Gate comment [${input.gate.id}] on the move to ${stageSaid(input.toStage)}${
+    input.partly === true ? ' (only part of it was made)' : ''
+  }: ${reason} Comment: `;
+  return `${head}${cut(flat(input.comment), Math.max(1, MAX_LINE - head.length))}`;
+}
+
+const GATE_LINE = /^Gate comment \[([a-z][a-z0-9-]{0,39})\] (on the move|follow-up)/;
+
+/** Which gate a line of the gate log is a comment for. Null for a line that is not one. */
+export function readGateComment(what: string): { gate: string; followUp: boolean } | null {
+  const found = GATE_LINE.exec(what);
+  return found?.[1] ? { gate: found[1], followUp: found[2] === 'follow-up' } : null;
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+/** The Monday, in UTC, of the week a moment is in. */
+function mondayOf(ms: number): number {
+  const date = new Date(ms);
+  const day = (date.getUTCDay() + 6) % 7;
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - day);
+}
+
+export const GateWeekSchema = z.strictObject({
+  /** The Monday the week starts on, in UTC. */
+  week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  /** How many gate comments were recorded in the week, by gate id. A gate with none is not named. */
+  counts: z.record(GateIdSchema, z.number().int().min(1)),
+});
+export type GateWeek = z.infer<typeof GateWeekSchema>;
+
+/**
+ * Gate comments by week and by gate, from entries of gate logs. It takes who wrote each entry
+ * and gives back nothing of them: the count is of the team's system, never of a person.
+ */
+export function gateCommentsByWeek(
+  entries: ReadonlyArray<{ at: string; what: string }>,
+  period: { since: Date; until: Date },
+): GateWeek[] {
+  const first = mondayOf(period.since.getTime());
+  const weeks = new Map<number, Map<string, number>>();
+  for (let start = first; start < period.until.getTime(); start += WEEK_MS) weeks.set(start, new Map());
+  for (const entry of entries) {
+    const gate = readGateComment(entry.what);
+    const at = Date.parse(entry.at);
+    if (!gate || gate.followUp || Number.isNaN(at)) continue;
+    const held = weeks.get(mondayOf(at));
+    if (held) held.set(gate.gate, (held.get(gate.gate) ?? 0) + 1);
+  }
+  return [...weeks].map(([start, counts]) => ({
+    week: new Date(start).toISOString().slice(0, 10),
+    counts: Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : 1))),
+  }));
+}
+
+/** A slice the walk points out: it sits past a gate, and no comment for that gate is recorded on it. */
+export const SittingGateSchema = z.object({
+  key: z.string().min(1).max(100),
+  /** As the tracker gave it: untrusted, only ever shown as text. */
+  title: z.string().max(500),
+  /** A stage's identifier: where the slice sits. */
+  stage: z.string().min(1).max(40),
+  gate: BrokenGateSchema,
+});
+export type SittingGate = z.infer<typeof SittingGateSchema>;
+
+/**
+ * What the walk of the board says of gates: the slices sitting where a move through Rangefinder
+ * would have asked for a comment, with none recorded. A move made in Jira itself is not seen at
+ * the time; this is where it is pointed out afterwards. It advises, and moves and blocks nothing.
+ */
+export const BoardGatesSchema = z.object({
+  sitting: z.array(SittingGateSchema).max(20),
+  /** How many more there are than are listed. */
+  more: z.number().int().min(0),
+  /** How many slices were not looked at: more than are read for one walk. */
+  notLookedAt: z.number().int().min(0),
+});
+export type BoardGates = z.infer<typeof BoardGatesSchema>;
+
+/** Gate comments by week and gate for one team (or all): what the Reporting page shows. Never by person. */
+export const GateCommentsResponseSchema = z.strictObject({
+  team: z.string().max(200).nullable(),
+  generatedAt: z.iso.datetime(),
+  /** Every gate there is, so that a gate with no comment can be said to have none. */
+  gates: z.array(z.strictObject({ id: GateIdSchema, name: z.string().min(1).max(100) })).max(20),
+  /** Oldest first: each whole week read, and the week under way last. */
+  weeks: z.array(GateWeekSchema).max(60),
+  /** How many slices' gate logs the counts are made from. */
+  slicesRead: z.number().int().min(0),
+  /** What weakens the counts, in plain sentences: slices not read, logs that keep only so much. */
+  notes: z.array(z.string().max(600)).max(10),
+});
+export type GateCommentsResponse = z.infer<typeof GateCommentsResponseSchema>;

@@ -1074,3 +1074,51 @@ describe('small things the review asked for', () => {
     ]);
   });
 });
+
+describe('held: a move asked for only to know what it would come to', () => {
+  test('one issue that is held is not moved: a comment is needed, and nothing was written', async () => {
+    const { raw, writes, jira } = make();
+    const held = await refusal(raw.moveToStage('CLAIM-2', { stage: 'in-build', hold: true }, ada));
+    expect(held.code).toBe('comment_needed');
+    expect(held.wrote).toBe(false);
+    expect(writes()).toEqual([]);
+    expect((jira.issue('CLAIM-2')?.fields.status as { name: string } | undefined)?.name).toBe(
+      'Ready for Dev',
+    );
+  });
+
+  test('what would be asked first without the hold is still asked first', async () => {
+    const { raw, writes } = make();
+    // No such move for this person: said as it is, not as a comment to write.
+    const none = await refusal(raw.moveToStage('CLAIM-2', { stage: 'released', hold: true }, ada));
+    expect(none.code).toBe('stage_not_on_board');
+    expect(writes()).toEqual([]);
+  });
+});
+
+describe('a comment as the person', () => {
+  test('is added to the ticket with their own credential, as plain paragraphs', async () => {
+    const { raw, writes, jira } = make();
+    await raw.addComment('CLAIM-2', 'Moved to Ready.\nWhy: the call is tomorrow.', ada);
+    expect(writes().map((call) => [call.method, call.path])).toEqual([
+      ['POST', '/rest/api/3/issue/CLAIM-2/comment'],
+    ]);
+    expect(writes()[0]?.headers.authorization).toBe(
+      `Basic ${Buffer.from(`ada@example.com:${ADA_TOKEN}`).toString('base64')}`,
+    );
+    expect(JSON.stringify(jira.comments('CLAIM-2').at(-1)?.body)).toContain('Why: the call is tomorrow.');
+  });
+
+  test('a key of another project is refused before anything is sent', async () => {
+    const { raw, jira } = make();
+    expect((await refusal(raw.addComment('OTHER-1', 'x', ada))).code).toBe('bad_issue_key');
+    expect(jira.calls).toEqual([]);
+  });
+
+  test("a person who may not write is told so, in fixed words and none of Jira's", async () => {
+    const { raw } = make();
+    const refused = await refusal(raw.addComment('CLAIM-2', 'x', bob));
+    expect(refused.code).toBe('not_allowed_by_jira');
+    expect(JSON.stringify(refused)).not.toContain('secret detail');
+  });
+});

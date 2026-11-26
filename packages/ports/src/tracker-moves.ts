@@ -202,12 +202,20 @@ export interface MoveTo {
   confirmMembers?: readonly string[];
   /** With `confirmMembers`: what stood for the list the person confirmed (`plan` of the refusal). */
   confirmPlan?: string;
+  /**
+   * Nothing is to be written: the move is asked for only to know what it would come to. Every
+   * check is made and every question asked as without it (the list to confirm, the labels, the
+   * ways the workflow offers, each refusal); where the move would then be made, it is a
+   * `comment_needed` refusal in its place, with nothing written. For a move that breaks a gate
+   * and has no comment yet.
+   */
+  hold?: boolean;
 }
 
 /**
  * The three things a person may change in the tracker from a board, each for one issue and each
  * as that person: where it stands in the workflow, where it stands in the order of priority, and
- * a defect's priority.
+ * a defect's priority. And the comment that goes with a move that broke a gate.
  *
  * It is a port of its own, apart from `Tracker` and `TrackerWriter`: nothing here is ever called
  * but from a request a signed-in person made for one named issue, and every method takes that
@@ -249,4 +257,10 @@ export interface TrackerMoves {
   priorities(key: string, as: PersonCredential): Promise<{ current: string | null; allowed: string[] }>;
   /** Sets a defect's priority to one of those `priorities` lists. */
   setPriority(key: string, priority: string, as: PersonCredential): Promise<MoveDone>;
+  /**
+   * Adds a comment to the issue, as the person: their own words on why a move of theirs broke a
+   * gate, written beside that move. Plain text, one paragraph for each line. Never called but
+   * from the request that made the move.
+   */
+  addComment(key: string, text: string, as: PersonCredential): Promise<void>;
 }

@@ -232,3 +232,44 @@ test('the sample data carries a slice shown from several stories only when asked
   expect(nothing.code).toBe('nothing_to_move');
   expect(nothing.members.map((m) => m.outcome)).toEqual(['already', 'already', 'left']);
 });
+
+test('held, one issue is not moved: a comment is needed', async () => {
+  const { tracker, moves } = make();
+  expect(await code(moves.moveToStage('CLAIM-2', { stage: 'in-build', hold: true }, nobody))).toBe(
+    'comment_needed',
+  );
+  expect((await tracker.getSlice('CLAIM-2'))?.stage).toBe('ready');
+  // What would be refused without the hold is refused the same way with it.
+  expect(await code(moves.moveToStage('CLAIM-2', { stage: 'released', hold: true }, nobody))).toBe(
+    'stage_not_on_board',
+  );
+});
+
+test('held, a slice of several stories lists them first, and once confirmed still moves none', async () => {
+  const tracker = new InMemoryTracker(
+    sampleData(new Date('2026-11-23T00:00:00.000Z'), { groupedSlice: true }),
+  );
+  const moves = new InMemoryTrackerMoves(tracker);
+  let asked: MoveRefusedError | null = null;
+  try {
+    await moves.moveToStage('CLAIM-30', { stage: 'in-build', hold: true }, nobody);
+  } catch (error) {
+    asked = error as MoveRefusedError;
+  }
+  expect(asked?.code).toBe('confirm_group');
+  const confirmed = {
+    stage: 'in-build' as const,
+    hold: true,
+    confirmMembers: asked?.members.map((member) => member.key) ?? [],
+    confirmPlan: asked?.plan ?? '',
+  };
+  expect(await code(moves.moveToStage('CLAIM-30', confirmed, nobody))).toBe('comment_needed');
+  expect((await tracker.getSlice('CLAIM-30'))?.stage).toBe('ready');
+});
+
+test('a comment is kept with the sample data, and only for a ticket there is', async () => {
+  const { moves } = make();
+  await moves.addComment('CLAIM-2', 'Moved to In build. Why: because.', nobody);
+  expect(moves.comments('CLAIM-2')).toEqual(['Moved to In build. Why: because.']);
+  expect(await code(moves.addComment('CLAIM-999', 'x', nobody))).toBe('issue_not_found');
+});

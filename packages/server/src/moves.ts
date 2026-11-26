@@ -7,18 +7,26 @@ import {
   movesOf,
 } from '@rangefinder-dev/compose';
 import {
+  type BrokenGate,
   CONNECTION_REFUSALS,
   type ConnectionRefusal,
   type ConnectionResponse,
+  commentCounts,
+  GateIdSchema,
   GROUP_MOVE_CAP,
   type GroupMember,
   GroupPlanSchema,
+  gateCommentLine,
+  MAX_BROKEN_GATES,
+  MAX_GATE_COMMENT,
   MOVE_PHRASES,
   type MoveRefusal,
   type MoveRefusedResponse,
   type MoveResponse,
   type PrioritiesResponse,
+  type Stage,
   StageSchema,
+  stageSaid,
   type User,
 } from '@rangefinder-dev/core';
 import {
@@ -33,6 +41,8 @@ import {
 } from '@rangefinder-dev/ports';
 import { type Store, StoreError, VaultError } from '@rangefinder-dev/store';
 import { z } from 'zod';
+import { recordGateLine } from './gate-log.js';
+import { brokenGates, gatesGuarding } from './gates.js';
 
 /**
  * Moving work from the boards, and each person's own connection to the tracker.
@@ -89,6 +99,13 @@ const MoveBodySchema = z.strictObject({
   confirmMembers: z.array(z.string().regex(ISSUE_KEY)).min(1).max(GROUP_MOVE_CAP).optional(),
   /** What stood for the list that was confirmed: `plan` of the answer that listed it. */
   confirmPlan: GroupPlanSchema.optional(),
+  /**
+   * Why, in the person's own words, where the move breaks a gate. Only its length is bounded:
+   * whether it has anything in it is asked when a gate is broken, and nothing else ever is.
+   */
+  comment: z.string().max(MAX_GATE_COMMENT).optional(),
+  /** The gates the comment answers: the ids the answer that asked for it named. */
+  gates: z.array(GateIdSchema).max(MAX_BROKEN_GATES).optional(),
 });
 const KeySchema = z.string().regex(ISSUE_KEY);
 /** Exactly one of the two. */
@@ -126,6 +143,7 @@ const STATUS: Record<MoveRefusal, 400 | 403 | 404 | 409 | 429 | 502> = {
   grouping_busy: 429,
   jira_busy: 502,
   changed_meanwhile: 409,
+  comment_needed: 409,
 };
 const CONNECTION_STATUS: Record<ConnectionRefusal, 400 | 404 | 409 | 429 | 502 | 503> = {
   moves_off: 404,
@@ -163,7 +181,10 @@ function refusedConnection(code: ConnectionRefusal): MovesRequestError {
 function refusedMove(
   code: MoveRefusal,
   detail: Partial<
-    Pick<MoveRefusedResponse, 'url' | 'choices' | 'cause' | 'labels' | 'changed' | 'members' | 'plan'>
+    Pick<
+      MoveRefusedResponse,
+      'url' | 'choices' | 'cause' | 'labels' | 'changed' | 'members' | 'plan' | 'gates'
+    >
   > & {
     message?: string;
   } = {},
@@ -178,6 +199,7 @@ function refusedMove(
     members: detail.members ?? [],
     plan: detail.plan ?? null,
     changed: detail.changed === true,
+    gates: detail.gates ?? [],
   };
   return new MovesRequestError(STATUS[code], body);
 }
@@ -216,7 +238,22 @@ function memberSaid(member: MoveMember): GroupMember {
 }
 
 /** What a move that was made is answered with. The tickets are listed only where there were several. */
-export type MoveSaid = Omit<MoveResponse, 'members'> & { members?: GroupMember[] };
+export type MoveSaid = Omit<MoveResponse, 'members' | 'beside'> & {
+  members?: GroupMember[];
+  beside?: string[];
+};
+
+/**
+ * The answers a move that is held for a comment may be given, each carrying the gates to answer:
+ * the plain one, and the three questions a move asks first, so that one answer from the person
+ * serves both. Any other refusal is of a move that cannot be made, and says nothing of gates.
+ */
+const ASKS_WITH_GATES: readonly MoveRefusal[] = [
+  'comment_needed',
+  'confirm_group',
+  'confirm_labels',
+  'choose_transition',
+];
 
 const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
@@ -280,6 +317,8 @@ export class Moves {
   readonly #asked = new Map<string, number[]>();
   /** The same for reads made as the person, which are counted apart. */
   readonly #read = new Map<string, number[]>();
+  /** And for the readings made to look at gates, which use up neither a person's moves nor their reads. */
+  readonly #gateReads = new Map<string, number[]>();
   /** What each person's moves asked of Jira lately, in requests: when, and how many. Newest last. */
   readonly #calls = new Map<string, Array<{ at: number; calls: number }>>();
 
@@ -459,11 +498,143 @@ export class Moves {
         : { confirmMembers: sent.data.confirmMembers.map((name) => this.#issueKey(name)) }),
       ...(sent.data.confirmPlan === undefined ? {} : { confirmPlan: sent.data.confirmPlan }),
     };
-    return this.#said(
-      await this.#as(deps, user, (tracker, credential) =>
-        tracker.moveToStage(own, to, credential, this.#budget(user)),
-      ),
-    );
+    // The gates the move breaks, from a reading made now. A move that breaks one is held until
+    // the request carries a comment and answers every gate broken: asked for exactly as it would
+    // be made, with nothing written, so that whatever else it has to ask is asked in the same
+    // answer. With the comment it goes ahead: a gate never refuses a move.
+    const stage = sent.data.toStage;
+    const gates = await this.#gates(deps, user, own, stage);
+    const comment = sent.data.comment ?? '';
+    const answered = new Set(sent.data.gates ?? []);
+    const held =
+      gates.length > 0 && !(commentCounts(comment) && gates.every((gate) => answered.has(gate.id)));
+    let done: MoveDone;
+    try {
+      done = await this.#as(
+        deps,
+        user,
+        (tracker, credential) =>
+          tracker.moveToStage(own, held ? { ...to, hold: true } : to, credential, this.#budget(user)),
+        true,
+        held ? gates : [],
+      );
+    } catch (error) {
+      // Part of a slice was moved past a gate: what was said of it is written all the same.
+      if (
+        !held &&
+        gates.length > 0 &&
+        error instanceof MovesRequestError &&
+        error.body.error === 'move_partial'
+      ) {
+        const beside = await this.#written(deps, user, own, stage, gates, comment, true);
+        if (beside.length > 0) {
+          error.body.message = `${String(error.body.message)} ${beside.join(' ')}`.slice(0, 600);
+        }
+      }
+      throw error;
+    }
+    const said = this.#said(done);
+    if (gates.length === 0) return said;
+    // The move is made first, and what goes beside it after: see `#written` for why.
+    const beside = await this.#written(deps, user, own, stage, gates, comment, false);
+    return beside.length > 0 ? { ...said, beside } : said;
+  }
+
+  /**
+   * The gates a move of this issue to that stage breaks, each with its reason. None for a stage
+   * no gate guards here (nothing is then read), and none for anything but a slice: a gate is a
+   * rule about moving a slice. Read afresh, with the account the boards are read with, and
+   * counted against the person's bound on reads so that asking again and again asks little.
+   */
+  async #gates(deps: Deps, user: User, key: string, stage: Stage): Promise<BrokenGate[]> {
+    if (gatesGuarding(deps.config, stage).length === 0) return [];
+    // Somebody who cannot move anything is told so before anything is read for them.
+    await this.#credential(deps, user);
+    this.#count(user, 'gate');
+    try {
+      deps.tracker.forget?.();
+      const slice = await deps.tracker.getSlice(key);
+      if (!slice || slice.stage === stage) return [];
+      return await brokenGates(deps, {
+        slice,
+        stage,
+        team: slice.owningTeam ?? deps.config.defaultTeam,
+        sitting: false,
+      });
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      // The reading failed, so it is not known whether a gate is broken. That never refuses the
+      // move: the gates that guard the stage ask for the comment, and say that they could not be
+      // checked. Whether Jira takes the move is then Jira's to say, when it is tried.
+      this.#logError(error);
+      return gatesGuarding(deps.config, stage).map((gate) => ({
+        id: gate.id,
+        name: gate.name,
+        reason: `${gate.name} could not be checked just now: the tracker could not be read.`,
+      }));
+    }
+  }
+
+  /**
+   * What is written beside a move that broke a gate, after the move: the person's comment on the
+   * ticket, as the person, and a line for each gate in the slice's gate log. Answers with what
+   * there is to say when one of them was not written.
+   *
+   * The order is the move, then the comment, then the log, because that loses least. A move
+   * that fails has then left nothing behind: no comment claims a move that was not made. A
+   * comment that fails does not undo or hold up the move (nothing is ever prevented): the person
+   * is told plainly, and the gate-log line, which carries their words too, is still attempted.
+   * The other order would either let a failed comment stop a move, or leave on the ticket a
+   * statement that is not true. Nothing here is tried twice, and a move is never made again.
+   */
+  async #written(
+    deps: Deps,
+    user: User,
+    key: string,
+    stage: Stage,
+    gates: readonly BrokenGate[],
+    comment: string,
+    partly: boolean,
+  ): Promise<string[]> {
+    const beside: string[] = [];
+    const made = partly ? 'Part of the move was made' : 'The move was made';
+    const text = [
+      `${partly ? 'Partly moved' : 'Moved'} to ${stageSaid(stage)} through Rangefinder, with a comment because the move breaks ${gates.length === 1 ? 'a gate' : `${gates.length} gates`}.`,
+      ...gates.map((gate) => `Gate: ${gate.name}. ${gate.reason}`),
+      `Why: ${comment.trim()}`,
+    ].join('\n');
+    try {
+      await this.#tracker(deps).addComment(key, text, await this.#credential(deps, user));
+    } catch (error) {
+      let why: string;
+      if (error instanceof MoveRefusedError) why = error.why ?? MOVE_PHRASES[error.code];
+      else if (error instanceof MovesRequestError) why = String(error.body.message ?? 'it was refused');
+      else if (error instanceof PortUnavailableError) why = causeOf(error) ?? 'Jira could not be reached';
+      else why = 'writing it failed';
+      // What failed is logged as it is; what is said is a few words of our own.
+      this.#logError(error);
+      beside.push(
+        `${made}, but your comment could not be written on ${key} (${why.replace(/\.$/, '')}). Add it to the ticket in Jira.`,
+      );
+    }
+    if (!deps.trackerWriter) {
+      beside.push(
+        'No line was written in the gate log: writing notes to the tracker is not switched on here (tracker.writes).',
+      );
+      return beside;
+    }
+    for (const gate of gates) {
+      const line = await recordGateLine(
+        deps,
+        key,
+        gateCommentLine({ gate, toStage: stage, comment, partly }),
+        user,
+      );
+      if (!line.written && line.why !== null) {
+        beside.push(`The gate-log line for ${gate.name} could not be written: ${line.why}`);
+      }
+    }
+    return beside.map((words) => words.slice(0, 600)).slice(0, 10);
   }
 
   /** A move that was made, as the page is told of it: with each ticket, where it was a slice of several. */
@@ -633,10 +804,12 @@ export class Moves {
    * Moves and checks of a connection share `tracker.moves.perMinute`; reads made as the person
    * are counted apart, against a bound several times as large.
    */
-  #count(user: User, kind: 'move' | 'connection' | 'read'): () => void {
+  #count(user: User, kind: 'move' | 'connection' | 'read' | 'gate'): () => void {
     const perMinute = this.#moves?.perMinute ?? 1;
-    const limit = kind === 'read' ? perMinute * READS_PER_MOVE : perMinute;
-    const counted = kind === 'read' ? this.#read : this.#asked;
+    // A gated move asks twice (to be told of the gate, then with the comment), and may ask again
+    // for a list or a choice: its readings are bounded as reads are, in a count of their own.
+    const limit = kind === 'read' || kind === 'gate' ? perMinute * READS_PER_MOVE : perMinute;
+    const counted = kind === 'read' ? this.#read : kind === 'gate' ? this.#gateReads : this.#asked;
     const now = this.#now();
     const recent = (counted.get(user.id) ?? []).filter((at) => now - at < WINDOW_MS);
     if (recent.length >= limit) {
@@ -675,6 +848,8 @@ export class Moves {
     user: User,
     work: (tracker: NonNullable<Deps['trackerMoves']>, credential: PersonCredential) => Promise<T>,
     changes = true,
+    /** The gates a held move is to answer: said with whatever the move asks first. */
+    gates: readonly BrokenGate[] = [],
   ): Promise<T> {
     const tracker = this.#tracker(deps);
     const credential = await this.#credential(deps, user);
@@ -698,7 +873,10 @@ export class Moves {
         // the bound on moves. What it asked of Jira stays counted against the bound on requests.
         if (
           !error.wrote &&
-          (error.code === 'confirm_group' || (error.code === 'choose_transition' && error.members.length > 0))
+          (error.code === 'confirm_group' ||
+            // Held for a comment: nothing was changed, and nothing could have been.
+            error.code === 'comment_needed' ||
+            (error.code === 'choose_transition' && error.members.length > 0))
         ) {
           uncount();
         }
@@ -710,6 +888,9 @@ export class Moves {
           members: error.members.slice(0, GROUP_MOVE_CAP).map(memberSaid),
           plan: error.plan,
           changed: error.wrote,
+          ...(gates.length > 0 && !error.wrote && ASKS_WITH_GATES.includes(error.code)
+            ? { gates: [...gates] }
+            : {}),
           ...(error.code === 'move_partial' && error.members.length > 0
             ? { message: partlySaid(error.members) }
             : {}),

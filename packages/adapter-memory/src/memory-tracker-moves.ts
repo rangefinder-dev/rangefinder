@@ -39,6 +39,7 @@ const URGENT: readonly string[] = ['Highest', 'High'];
  */
 export class InMemoryTrackerMoves implements TrackerMoves {
   readonly #seed: TrackerSeed;
+  readonly #comments: Array<{ key: string; text: string }> = [];
 
   constructor(tracker: InMemoryTracker) {
     const store = storeOf(tracker);
@@ -67,6 +68,8 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     ) {
       throw new MoveRefusedError('stage_not_on_board');
     }
+    // Held: everything was checked, and this is where it would be made.
+    if (to.hold === true) throw new MoveRefusedError('comment_needed');
     found.issue.stage = to.stage;
     return { now: this.#now(key), written: `The sample data now has it at ${to.stage}.` };
   }
@@ -114,6 +117,17 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     defect.priority = priority;
     defect.urgent = URGENT.includes(priority);
     return { now: this.#now(key), written: `The sample data now has its priority as ${priority}.` };
+  }
+
+  /** Kept with the sample data, in memory: there is no account to write it as. */
+  async addComment(key: string, text: string, _as: PersonCredential): Promise<void> {
+    this.#find(key);
+    this.#comments.push({ key, text });
+  }
+
+  /** The comments added to a ticket, oldest first. For tests and the demo: a copy. */
+  comments(key: string): string[] {
+    return this.#comments.filter((held) => held.key === key).map((held) => held.text);
   }
 
   /** The slice a task is one of the stories of, when it is one. */
@@ -170,6 +184,7 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     if (!sameTickets || to.confirmPlan !== plan) {
       throw new MoveRefusedError('confirm_group', { members, plan });
     }
+    if (to.hold === true) throw new MoveRefusedError('comment_needed', { members, plan });
     for (const [at, task] of tasks.entries()) if (members[at]?.outcome === 'will_move') task.stage = target;
     // The slice then stands where the least advanced of its stories does.
     slice.stage = tasks.reduce<Stage>(
