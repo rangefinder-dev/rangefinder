@@ -681,6 +681,10 @@ function writtenSample(): TrackerSeed {
     { key: 'QUOTE', title: 'Get a quote and buy', url: null },
     { key: 'CLAIM', title: 'Make a claim', url: null },
     { key: 'RENEW', title: 'Renew a policy', url: null },
+    // Asked for and not begun: every slice of it is still proposed. The roadmap's Later.
+    { key: 'END', title: 'Cancel a policy', url: null },
+    // A bare noun: nobody has named a first slice. The roadmap points it out.
+    { key: 'MONTHLY', title: 'Pay monthly', url: null },
   ];
 
   const slices: Slice[] = [
@@ -1056,6 +1060,36 @@ function writtenSample(): TrackerSeed {
       blockers: [],
       url: null,
       rank: '0|i0002v:',
+      grouped: null,
+    },
+    {
+      key: 'END-1',
+      title: 'Cancel a policy online, with the refund shown first',
+      featureKey: 'END',
+      stage: 'proposed',
+      intent: '',
+      intentBlocks: [],
+      examples: [],
+      owningTeam: 'sales',
+      updatedAt: '2026-11-09T01:00:00.000Z',
+      blockers: [],
+      url: null,
+      rank: '0|i0002z:',
+      grouped: null,
+    },
+    {
+      key: 'END-2',
+      title: 'Cancel within the cooling-off period for a full refund',
+      featureKey: 'END',
+      stage: 'proposed',
+      intent: '',
+      intentBlocks: [],
+      examples: [],
+      owningTeam: 'sales',
+      updatedAt: '2026-11-09T01:05:00.000Z',
+      blockers: [],
+      url: null,
+      rank: '0|i00033:',
       grouped: null,
     },
     {

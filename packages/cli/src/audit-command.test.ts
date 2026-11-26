@@ -47,7 +47,7 @@ test('audit --json prints the report and nothing else', async () => {
   expect(await run(['audit', '--json'], t.value)).toBe(0);
   const report = AuditReportSchema.parse(JSON.parse(t.out.join('\n')));
   expect(report.searched.sourceControl).toBe('searched');
-  expect(report.searched.slices).toBe(15);
+  expect(report.searched.slices).toBe(17);
 });
 
 test('audit --no-source-control reads the tracker only', async () => {
@@ -192,7 +192,7 @@ test('a write that fails after the audit has run still prints the report, and ex
     expect(await run(['audit', '--out', dir, ...flags], t.value)).toBe(5);
     const said = t.out.join('\n');
     if (flags.length === 0) expect(said).toMatch(/Findings by kind/);
-    else expect(AuditReportSchema.parse(JSON.parse(said)).searched.slices).toBe(15);
+    else expect(AuditReportSchema.parse(JSON.parse(said)).searched.slices).toBe(17);
     expect(t.err.join('\n')).toMatch(/Could not write audit\.md to .*The report is printed/);
     expect(t.err.join('\n')).not.toMatch(/^Wrote audit\.csv and audit\.md/m);
   }
