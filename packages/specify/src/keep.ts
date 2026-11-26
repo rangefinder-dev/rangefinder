@@ -80,8 +80,10 @@ function historyLines(history: History): string[] {
     const shown = history.decisions.slice(-READABLE_DECISIONS);
     lines.push('', 'Latest decisions');
     for (const decision of shown) {
+      // A decision is never edited: one that another stands in place of is still listed, and says so.
+      const later = history.decisions.find((one) => one.replaces === decision.id);
       lines.push(
-        `- ${day(decision.at)}: ${decision.what}${decision.why ? ` Why: ${decision.why}` : ''} (${decision.by})`,
+        `- ${day(decision.at)}: ${decision.what}${decision.why ? ` Why: ${decision.why}` : ''} (${decision.by})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
       );
     }
     const earlier = history.decisions.length - shown.length;

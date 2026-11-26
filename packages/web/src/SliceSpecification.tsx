@@ -154,8 +154,9 @@ function asText(spec: Specification): string {
   if (spec.decisions.length > 0) {
     lines.push('', 'Decisions');
     for (const decision of spec.decisions) {
+      const later = spec.decisions.find((one) => one.replaces === decision.id);
       lines.push(
-        `- ${day(decision.at)} ${decision.what}${decision.why ? ` Why: ${decision.why}` : ''} (${decision.by})`,
+        `- ${day(decision.at)} ${decision.what}${decision.why ? ` Why: ${decision.why}` : ''} (${decision.by})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
       );
     }
   }
@@ -182,7 +183,7 @@ type Open =
   | { form: 'example'; edit?: SpecExample; offer?: Offer & { kind: 'example' } }
   | { form: 'scope' }
   | { form: 'question'; offer?: Offer & { kind: 'gap' | 'challenge' } }
-  | { form: 'decision'; offer?: Offer & { kind: 'decision' } }
+  | { form: 'decision'; offer?: Offer & { kind: 'decision' }; replaces?: { id: string; day: string } }
   | { form: 'answer'; id: string }
   | { form: 'session' }
   | { form: 'gather' };
@@ -190,6 +191,7 @@ type Open =
 /** Names an open form, so that what is typed into it can be found again. */
 function formName(open: NonNullable<Open>): string {
   if (open.form === 'example') return `example:${open.edit?.id ?? open.offer?.id ?? 'new'}`;
+  if (open.form === 'decision' && open.replaces) return `decision:in-place-of:${open.replaces.id}`;
   if (open.form === 'question' || open.form === 'decision') return `${open.form}:${open.offer?.id ?? 'new'}`;
   if (open.form === 'answer') return `answer:${open.id}`;
   return open.form;
@@ -1016,7 +1018,12 @@ function SpecificationSection({
           {spec && spec.decisions.length > 0 && (
             <>
               <h3>Decision log</h3>
-              <DecisionLog decisions={spec.decisions} />
+              <DecisionLog
+                decisions={spec.decisions}
+                onReplace={(decision) =>
+                  openForm({ form: 'decision', replaces: { id: decision.id, day: day(decision.at) } })
+                }
+              />
             </>
           )}
 
@@ -1207,6 +1214,11 @@ function SpecificationSection({
                     Answering {open.id} records a decision in the log, in your name. Whoever puts their name
                     to it is responsible for it.
                   </p>
+                ) : open.replaces ? (
+                  <p className="muted">
+                    The decision of {open.replaces.day} stays in the log as it was written, shown as replaced.
+                    What you record here stands in its place, in your name.
+                  </p>
                 ) : undefined
               }
               fields={[
@@ -1234,7 +1246,13 @@ function SpecificationSection({
                 if (open.form === 'answer') await act({ type: 'answer-question', id: open.id, what, why });
                 else {
                   const offer = open.offer;
-                  await act({ type: 'add-decision', what, why, ...(offer ? draftedOf(offer) : {}) });
+                  await act({
+                    type: 'add-decision',
+                    what,
+                    why,
+                    ...(offer ? draftedOf(offer) : {}),
+                    ...(open.replaces ? { replaces: open.replaces.id } : {}),
+                  });
                   if (offer) withoutOffer(offer);
                 }
                 closeForm();
@@ -1401,25 +1419,46 @@ function SpecificationSection({
 }
 
 /** The newest few decisions; the rest are a press away, so a long log does not bury the page. */
-function DecisionLog({ decisions }: { decisions: Specification['decisions'] }) {
+function DecisionLog({
+  decisions,
+  onReplace,
+}: {
+  decisions: Specification['decisions'];
+  /** A decision is never edited: one that stands can have another recorded in its place. */
+  onReplace: (decision: Specification['decisions'][number]) => void;
+}) {
   const SHOWN = 5;
   const newest = decisions.slice(-SHOWN).reverse();
   const older = decisions.slice(0, -SHOWN).reverse();
-  const row = (decision: Specification['decisions'][number]) => (
-    <li key={decision.id}>
-      <time dateTime={decision.at}>{day(decision.at)}</time> <LinkedText text={decision.what} />
-      {decision.why && (
-        <>
-          {' '}
-          Why: <LinkedText text={decision.why} />
-        </>
-      )}{' '}
-      <span className="muted">
-        Decided by {decision.by}
-        {decision.drafted && `, from a draft by ${decision.drafted.draftedBy}`}
-      </span>
-    </li>
-  );
+  const row = (decision: Specification['decisions'][number]) => {
+    const later = decisions.find((one) => one.replaces === decision.id);
+    const earlier = decisions.find((one) => one.id === decision.replaces);
+    return (
+      <li key={decision.id} className={later ? 'spec-replaced' : undefined}>
+        {later && <strong>Replaced on {day(later.at)} by a later decision. </strong>}
+        <time dateTime={decision.at}>{day(decision.at)}</time> <LinkedText text={decision.what} />
+        {decision.why && (
+          <>
+            {' '}
+            Why: <LinkedText text={decision.why} />
+          </>
+        )}{' '}
+        <span className="muted">
+          Decided by {decision.by}
+          {decision.drafted && `, from a draft by ${decision.drafted.draftedBy}`}
+          {earlier && `. Replaces the decision of ${day(earlier.at)} (${earlier.what.slice(0, 80)}).`}
+        </span>
+        {!later && (
+          <>
+            {' '}
+            <button type="button" className="button button-quiet" onClick={() => onReplace(decision)}>
+              Replace <span className="visually-hidden">the decision of {day(decision.at)}</span>
+            </button>
+          </>
+        )}
+      </li>
+    );
+  };
   return (
     <>
       <ul aria-label="Decision log" className="spec-list">

@@ -321,6 +321,58 @@ describe('one act at a time', () => {
     });
   });
 
+  const twoDecisions = () =>
+    spec({
+      decisions: [
+        { id: 'D1', what: 'Cap at 500', why: 'Pilot risk', by: 'Ben', at, drafted: null },
+        {
+          id: 'D2',
+          what: 'No cap',
+          why: 'The pilot is over',
+          by: 'Priya',
+          at: '2026-11-25T09:00:00.000Z',
+          drafted: null,
+          replaces: 'D1',
+        },
+      ],
+      counters: { example: 2, outOfScope: 1, question: 1, decision: 2 },
+    });
+
+  it('shows a replaced decision as it was written, marked as replaced, and the one that stands in its place', async () => {
+    start(() => jsonResponse(200, pageOf({ specification: twoDecisions() })));
+    await section();
+    const rows = within(screen.getByRole('list', { name: 'Decision log' }))
+      .getAllByRole('listitem')
+      .map((li) => li.textContent?.replace(/\s+/g, ' ').trim());
+    expect(rows).toEqual([
+      '2026-11-25 No cap Why: The pilot is over Decided by Priya. Replaces the decision of 2026-11-23 (Cap at 500). Replace the decision of 2026-11-25',
+      'Replaced on 2026-11-25 by a later decision. 2026-11-23 Cap at 500 Why: Pilot risk Decided by Ben',
+    ]);
+    // Only the decision that stands can be replaced.
+    expect(screen.getAllByRole('button', { name: /^Replace/ })).toHaveLength(1);
+  });
+
+  it('changes a decision by recording another in its place: the request names the one replaced, and edits nothing', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf({ specification: twoDecisions() })));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Replace the decision of 2026-11-25' }));
+    expect(
+      screen.getByText(
+        'The decision of 2026-11-25 stays in the log as it was written, shown as replaced. What you record here stands in its place, in your name.',
+      ),
+    ).toBeVisible();
+    await userEvent.type(screen.getByLabelText('What was decided'), 'Cap at 900');
+    await userEvent.type(screen.getByLabelText('Why'), 'Asked again');
+    await userEvent.click(screen.getByRole('button', { name: 'Record the decision' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toEqual({
+      type: 'add-decision',
+      what: 'Cap at 900',
+      why: 'Asked again',
+      replaces: 'D2',
+    });
+  });
+
   it('starts a session naming who holds each view, and shows a refusal in the server’s words', async () => {
     const { posts } = start((_u, init) =>
       init?.method === 'POST'

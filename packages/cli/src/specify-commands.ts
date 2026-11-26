@@ -69,8 +69,9 @@ export function specLines(spec: Specification): string[] {
   if (spec.decisions.length > 0) {
     lines.push('', 'Decision log');
     for (const decision of spec.decisions) {
+      const later = spec.decisions.find((one) => one.replaces === decision.id);
       lines.push(
-        `  ${day(decision.at)}  ${shown(decision.what)}${decision.why ? ` Why: ${shown(decision.why)}` : ''} (${shown(decision.by, 80)})`,
+        `  ${day(decision.at)}  ${shown(decision.what)}${decision.why ? ` Why: ${shown(decision.why)}` : ''} (${shown(decision.by, 80)})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
       );
     }
   }

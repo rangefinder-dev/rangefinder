@@ -64,6 +64,33 @@ describe('rangefinder specify show', () => {
     );
   });
 
+  test('a decision that was replaced is still printed as it was written, and says it was replaced', async () => {
+    const { applySpecOperation, SpecOperationSchema, startSpecification } = await import(
+      '@rangefinder-dev/core'
+    );
+    const { specLines } = await import('./specify-commands.js');
+    const started = startSpecification({ key: 'CLAIM-9', examples: [] });
+    if (!started.ok) throw new Error(started.reason);
+    let spec = started.spec;
+    const ops = [
+      ['2026-11-24T00:00:00Z', { type: 'add-decision', what: 'Cap at 500', why: 'Pilot' }],
+      ['2026-11-26T00:00:00Z', { type: 'add-decision', what: 'No cap', why: '', replaces: 'D1' }],
+    ] as const;
+    for (const [at, op] of ops) {
+      const done = applySpecOperation(spec, SpecOperationSchema.parse(op), {
+        actor: 'Dee',
+        now: new Date(at),
+      });
+      if (!done.ok) throw new Error(done.reason);
+      spec = done.spec;
+    }
+    const lines = specLines(spec);
+    expect(lines.slice(lines.indexOf('Decision log') + 1, lines.indexOf('Decision log') + 3)).toEqual([
+      '  2026-11-24  Cap at 500 Why: Pilot (Dee) [replaced on 2026-11-26 by a later decision]',
+      '  2026-11-26  No cap (Dee)',
+    ]);
+  });
+
   test('--json gives the specification and the conditions in the API’s shapes', async () => {
     const t = io();
     expect(await run(['specify', 'show', 'CLAIM-1', '--json'], t.value)).toBe(0);
