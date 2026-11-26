@@ -57,6 +57,19 @@ export const NoteInputSchema = z.strictObject({
    * last, nothing is written: another act came between.
    */
   from: z.strictObject({ id: z.string().min(1).max(100).nullable() }).optional(),
+  /**
+   * The note is a copy of others, taken up for this slice: `of` names them (`STORY#id`) and is
+   * kept in the note for good. For a kind that is one thing at a time the copy also keeps who
+   * made the original (`by`) and when (`at`, milliseconds), and says who took it up: the actor.
+   * A list is its own record, by whoever wrote it last, and keeps only `of`.
+   */
+  copy: z
+    .strictObject({
+      by: z.string().max(100).nullable(),
+      at: z.number().int().min(0).nullable(),
+      of: z.array(z.string().min(3).max(210)).max(100),
+    })
+    .optional(),
   /** Notes of the kind that the caller found it could not read: never replaced by this write. */
   spare: z.array(z.string().min(1).max(100)).max(200).optional(),
 });

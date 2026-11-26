@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   answerFor,
+  copiedInto,
   type FoundNote,
   gatherSliceNotes,
   MAX_EXTRA_STORIES,
@@ -283,5 +284,112 @@ describe('pointers', () => {
 
   it('a slice of one story needs none', async () => {
     expect(pointersWanted(await gather([], ['CLAIM-12']), 'CLAIM-12')).toEqual([]);
+  });
+});
+
+describe('third pass: copies, several notes of a kind on one story, and notes from before grouping', () => {
+  it('the line can say when the record was made, who took it up, and which notes it was copied from', () => {
+    const full = {
+      title: T,
+      under: 'CLAIM-12',
+      members: C,
+      at: 1_700_000_000_000,
+      taken: { by: 'Ana Lima', on: '2026-11-26' },
+      of: ['CLAIM-12#10001', 'CLAIM-13#10002'],
+    };
+    expect(parseStoriesLine(storiesLine(full))).toEqual(full);
+    for (const bad of [
+      { ...full, at: -1 },
+      { ...full, at: 'yesterday' },
+      { ...full, taken: { by: 'Ana' } },
+      { ...full, taken: { by: 'Ana', on: 'not a day' } },
+      { ...full, of: ['no id'] },
+      { ...full, of: Array.from({ length: 101 }, (_, i) => `CLAIM-1#${i}`) },
+    ]) {
+      expect(parseStoriesLine(`rangefinder-stories: ${JSON.stringify(bad)}`), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('every note of a kind and title on one story is kept, not only the oldest: the newest is the answer and the other is given', async () => {
+    const gathered = await gather([
+      note('CLAIM-12', 'flag', { id: 'damaged', text: 'typed over', at: 1 }),
+      note('CLAIM-12', 'flag', { id: 'good', text: 'good', at: 2 }),
+    ]);
+    expect(gathered.notes.map((one) => one.id)).toEqual(['damaged', 'good']);
+    const answer = answerFor(gathered, 'flag');
+    expect(answer?.text).toBe('good');
+    expect(answer?.stories?.others?.map((one) => [one.on, one.id])).toEqual([['CLAIM-12', 'damaged']]);
+    // A write that spares the damaged one replaces the good one, and with only the damaged one makes a new note.
+    expect(writeTarget(gathered, 'flag', { union: true, spare: ['damaged'] })).toEqual({
+      on: 'CLAIM-12',
+      replace: 'good',
+    });
+    const only = await gather([note('CLAIM-12', 'flag', { id: 'damaged' })]);
+    for (const how of [{ union: true }, {}]) {
+      expect(writeTarget(only, 'flag', { ...how, spare: ['damaged'] })).toEqual({
+        on: 'CLAIM-12',
+        replace: null,
+      });
+    }
+  });
+
+  it('a record’s own time, where its line says one, orders it: a copy written today of a plan made long ago is not the newest', async () => {
+    const gathered = await gather([
+      note('CLAIM-12', 'plan', { id: 'own', text: 'made by the slice', at: 500 }),
+      note('CLAIM-13', 'plan', {
+        id: 'copy',
+        text: 'copied today',
+        at: 9_000,
+        recorded: { ...line(C), at: 100 },
+      }),
+    ]);
+    expect(answerFor(gathered, 'plan')?.text).toBe('made by the slice');
+    expect(answerFor(gathered, 'plan')?.stories?.others?.[0]).toMatchObject({ id: 'copy' });
+  });
+
+  it('a note from before grouping on a story alone counts only until the slice has a note under its title; a story with no platform keeps its own', async () => {
+    const old = note('CLAIM-13', 'plan', { id: 'old', recorded: null });
+    const alone = await gather([old], ['CLAIM-13']);
+    expect(answerFor(alone, 'plan')?.text).toBe('plan on CLAIM-13');
+    const since = await gather(
+      [old, note('CLAIM-13', 'flag', { recorded: line(['CLAIM-13']) })],
+      ['CLAIM-13'],
+    );
+    expect(answerFor(since, 'plan')).toBeNull();
+    expect(notesApart(since).notCounted.map((one) => [one.id, one.title])).toEqual([['old', null]]);
+    // Even a pointer under the title is enough: the slice has been written to as one of several.
+    const pointed = await gather(
+      [old, note('CLAIM-13', POINTER_MARKER, { recorded: line(C) })],
+      ['CLAIM-13'],
+    );
+    expect(answerFor(pointed, 'plan')).toBeNull();
+    // A story whose title names no platform is its ticket: its old notes stay its own beside new ones.
+    const plain = await gather(
+      [old, note('CLAIM-13', 'flag', { recorded: line(['CLAIM-13'], '=CLAIM-13') })],
+      ['CLAIM-13'],
+      '=CLAIM-13',
+    );
+    expect(answerFor(plain, 'plan')?.text).toBe('plan on CLAIM-13');
+  });
+
+  it('a note that is not counted is said to be taken up once a counted note says it was copied from it', async () => {
+    const other = { ...line(C), title: 'status poling' };
+    const gathered = await gather([
+      note('CLAIM-12', 'plan', { id: 'a', recorded: other }),
+      note('CLAIM-13', 'flag', { id: 'b', recorded: other }),
+      note('CLAIM-12', 'plan', { id: 'c', recorded: { ...line(C), of: ['CLAIM-12#a'] } }),
+    ]);
+    expect(notesApart(gathered).notCounted.map((one) => [one.id, one.taken])).toEqual([
+      ['a', true],
+      ['b', false],
+    ]);
+  });
+
+  it('what a note was copied from is carried when it is written again', async () => {
+    const gathered = await gather([
+      note('CLAIM-12', 'gate-log', { id: 'log', recorded: { ...line(C), of: ['CLAIM-13#9'] } }),
+    ]);
+    expect(copiedInto(gathered, 'log')).toEqual(['CLAIM-13#9']);
+    expect(copiedInto(gathered, null)).toEqual([]);
   });
 });

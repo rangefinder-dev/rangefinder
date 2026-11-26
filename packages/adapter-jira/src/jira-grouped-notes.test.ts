@@ -758,6 +758,72 @@ describe('where a note is written, and what is never written over', () => {
   });
 });
 
+describe('a copy: taking a note up for a slice', () => {
+  test('is a new note of the slice’s own that keeps who made the original and when, says who took it up, and names what it was copied from; the original is untouched', async () => {
+    const { fake, tracker, writer } = make();
+    fake.addComment(
+      'CLAIM-13',
+      lined('Made under the old title.', 'plan', 'status poling', 'CLAIM-12', C),
+      FAKE_ACCOUNT,
+      '2026-11-01T00:00:00.000Z',
+    );
+    const [old] = (await tracker.notesApart('CLAIM-12'))?.notCounted ?? [];
+    expect(old).toMatchObject({
+      on: 'CLAIM-13',
+      by: 'Priya Shah',
+      at: '2026-11-01T00:00:00.000Z',
+      taken: false,
+    });
+    const before = text(fake.comments('CLAIM-13')[0]);
+    await writer.upsertNote('CLAIM-12', {
+      ...say('plan', 'Made under the old title.'),
+      actor: { ...ACTOR, name: 'Sam Okoro' },
+      copy: { by: old?.by ?? null, at: Date.parse(old?.at ?? ''), of: [`CLAIM-13#${old?.id}`] },
+    });
+    expect(text(fake.comments('CLAIM-13')[0])).toBe(before);
+    const stored = text(fake.comments('CLAIM-12'));
+    expect(stored).toContain('Recorded by Rangefinder on behalf of Priya Shah.');
+    expect(stored).not.toContain('on behalf of Sam Okoro.');
+    expect(await tracker.getNote('CLAIM-13', 'plan')).toMatchObject({
+      text: 'Made under the old title.',
+      by: 'Priya Shah',
+      stories: {
+        on: 'CLAIM-12',
+        at: '2026-11-01T00:00:00.000Z',
+        recorded: {
+          title: T,
+          at: Date.parse('2026-11-01T00:00:00.000Z'),
+          taken: { by: 'Sam Okoro', on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
+          of: [`CLAIM-13#${old?.id}`],
+        },
+      },
+    });
+    expect((await tracker.notesApart('CLAIM-12'))?.notCounted.map((note) => note.taken)).toEqual([true]);
+  });
+
+  test('a list that holds copies still says so after it is written again, and after another copy is merged into it', async () => {
+    const { fake, tracker, writer } = make();
+    await writer.upsertNote('CLAIM-12', {
+      ...say('gate-log', 'line 1'),
+      union: true,
+      copy: { by: null, at: null, of: ['CLAIM-13#1'] },
+    });
+    await writer.upsertNote('CLAIM-12', { ...say('gate-log', 'line 1\nline 2'), union: true });
+    await writer.upsertNote('CLAIM-12', {
+      ...say('gate-log', 'line 1\nline 2\nline 3'),
+      union: true,
+      copy: { by: null, at: null, of: ['CLAIM-13#2'] },
+    });
+    expect((await tracker.getNote('CLAIM-12', 'gate-log'))?.stories?.recorded?.of).toEqual([
+      'CLAIM-13#1',
+      'CLAIM-13#2',
+    ]);
+    // A list is its own record: it is by whoever wrote it last, and has no time but its own.
+    expect(text(fake.comments('CLAIM-12'))).toContain(`on behalf of ${ACTOR.name}.`);
+    expect((await tracker.getNote('CLAIM-12', 'gate-log'))?.stories?.recorded?.at).toBeUndefined();
+  });
+});
+
 describe('the tasks of a plan', () => {
   const task = { ref: 'T1', title: 'Do it', description: '', repo: null };
 

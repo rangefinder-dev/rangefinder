@@ -1,7 +1,8 @@
 import { type PlatformPrefixes, platformTitle, type User, UserSchema } from '@rangefinder-dev/core';
 import {
   type CreateTasksResult,
-  knownStories,
+  copyBy,
+  lineOfWrite,
   type NewTask,
   NewTasksSchema,
   type NoteInput,
@@ -179,13 +180,25 @@ export class JiraTrackerWriter implements TrackerWriter {
           // Everything found for the slice, read now: it says which note this may replace.
           const found = await this.#found(key, titleKey, stories);
           const target = writeTarget(found, note.marker, note);
-          const members = knownStories(found);
-          const line = (part?: string) =>
-            storiesLine({ title: titleKey, under: key, members, ...(part !== undefined ? { part } : {}) });
-          const written = await this.#writeNote(target.on, note, {
-            line: line(note.part),
-            replace: target.replace,
-          });
+          const written = await this.#writeNote(
+            target.on,
+            note,
+            {
+              line: storiesLine(
+                lineOfWrite(
+                  found,
+                  target.replace,
+                  { ...note, under: key },
+                  {
+                    name: note.actor.name,
+                    today: new Date().toISOString().slice(0, 10),
+                  },
+                ),
+              ),
+              replace: target.replace,
+            },
+            copyBy(note),
+          );
           // Every other story of a slice of several holds a pointer to where its notes are, so
           // that a story that later leaves is still found. Written once, and again only when
           // the stories it names have grown.
@@ -227,6 +240,8 @@ export class JiraTrackerWriter implements TrackerWriter {
     key: string,
     { marker, text, actor }: Pick<NoteInput, 'marker' | 'text' | 'actor'>,
     as: { line: string; replace: string | null } | null,
+    /** For a copy of one thing: who made the original, which is who the note is recorded for. */
+    by?: string | null,
   ): Promise<NoteResult | null> {
     const comments = `/rest/api/3/issue/${encodeURIComponent(key)}/comment`;
     let found: string | null;
@@ -241,7 +256,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     // recorded for, and the marker last of all: the note reads as written.
     const body = {
       body: textToAdf(
-        `${plainText(text)}\n\n${as === null ? '' : `${as.line}\n`}${noteAttribution(actor)}\n${noteMarkerLine(marker)}`,
+        `${plainText(text)}\n\n${as === null ? '' : `${as.line}\n`}${noteAttribution(by == null ? actor : { ...actor, name: by })}\n${noteMarkerLine(marker)}`,
       ),
     };
     const written = parse(

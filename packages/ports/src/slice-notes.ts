@@ -36,7 +36,27 @@ export interface StoriesLine {
    * An approval is of one plan, and names that plan's hash here.
    */
   part?: string | undefined;
+  /**
+   * When the record was made, in milliseconds, where that is not when the note was written: a
+   * copy keeps the time of what it was copied from, so that copying never makes it the newest.
+   */
+  at?: number | undefined;
+  /** For a copy: who took it up, and the day. Who the record is by stays who made the original. */
+  taken?: { by: string; on: string } | undefined;
+  /**
+   * The notes this one holds a copy of, each as `STORY#id`: taken up from another title, or from
+   * before notes said their slice. Carried each time the note is written again, so that what
+   * has been taken up is known for good.
+   */
+  of?: string[] | undefined;
 }
+
+const MAX_OF = 100;
+const OF = /^[A-Za-z][A-Za-z0-9_]*-\d+#[A-Za-z0-9._:-]{1,100}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** How an original is named in `of`. */
+export const copyOf = (story: string, id: string): string => `${story}#${id}`;
 
 /** The line as it is written, above the line that says who the note was recorded for. */
 export const storiesLine = (line: StoriesLine): string =>
@@ -45,6 +65,9 @@ export const storiesLine = (line: StoriesLine): string =>
     under: line.under,
     members: line.members.slice(0, MAX_MEMBERS),
     ...(line.part !== undefined ? { part: line.part } : {}),
+    ...(line.at !== undefined ? { at: line.at } : {}),
+    ...(line.taken !== undefined ? { taken: { by: line.taken.by.slice(0, 100), on: line.taken.on } } : {}),
+    ...(line.of !== undefined && line.of.length > 0 ? { of: line.of.slice(-MAX_OF) } : {}),
   })}`;
 
 /** What the line says, or null for anything that is not exactly such a line. */
@@ -57,7 +80,7 @@ export function parseStoriesLine(text: string): StoriesLine | null {
     return null;
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
-  const { title, under, members, part, ...more } = value as Record<string, unknown>;
+  const { title, under, members, part, at, taken, of, ...more } = value as Record<string, unknown>;
   if (Object.keys(more).length > 0) return null;
   if (typeof title !== 'string' || title === '' || title.length > MAX_TITLE) return null;
   if (typeof under !== 'string' || !KEY.test(under)) return null;
@@ -66,7 +89,28 @@ export function parseStoriesLine(text: string): StoriesLine | null {
     return null;
   }
   if (part !== undefined && (typeof part !== 'string' || !PART.test(part))) return null;
-  return { title, under, members, ...(part !== undefined ? { part } : {}) };
+  if (at !== undefined && (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0)) return null;
+  let who: { by: string; on: string } | undefined;
+  if (taken !== undefined) {
+    if (taken === null || typeof taken !== 'object' || Array.isArray(taken)) return null;
+    const { by, on, ...rest } = taken as Record<string, unknown>;
+    if (Object.keys(rest).length > 0 || typeof by !== 'string' || by === '' || by.length > 100) return null;
+    if (typeof on !== 'string' || !DAY.test(on)) return null;
+    who = { by, on };
+  }
+  if (of !== undefined) {
+    if (!Array.isArray(of) || of.length === 0 || of.length > MAX_OF) return null;
+    if (!of.every((one): one is string => typeof one === 'string' && OF.test(one))) return null;
+  }
+  return {
+    title,
+    under,
+    members,
+    ...(part !== undefined ? { part } : {}),
+    ...(at !== undefined ? { at } : {}),
+    ...(who !== undefined ? { taken: who } : {}),
+    ...(of !== undefined ? { of: of as string[] } : {}),
+  };
 }
 
 /** One of Rangefinder's own notes, as it was found on one story. A story may hold several of one kind. */
@@ -159,14 +203,13 @@ export async function gatherSliceNotes(
       const batch = await Promise.all(wave.slice(at, at + STORIES_AT_A_TIME).map(load));
       for (const each of batch) {
         if (each === 'gone') continue;
-        const seen = new Set<string>();
+        // Every own note, however many of one kind a story holds: a kind's reader takes those
+        // it can read, and a writer replaces only the one it read. A record's own time, where
+        // its line says one, is the time it is ordered by.
         for (const note of each) {
-          // One note to a kind, a title and a part on one story: the oldest, which the writer replaces.
-          const identity = `${note.marker}\u0001${note.recorded?.title ?? '\u0000'}\u0001${note.recorded?.part ?? ''}`;
-          if (seen.has(identity)) continue;
-          seen.add(identity);
           found.push({
             ...note,
+            at: note.recorded?.at ?? note.at,
             counted: noteCounts({ ...note, named: namedIn(note.text) }, title, current),
           });
         }
@@ -192,7 +235,20 @@ export async function gatherSliceNotes(
       extra.push(story);
     }
   }
+  // Once a slice that is its title has a note under that title, a note from before notes said
+  // their slice is no longer taken for its own, alone or not: it would count and stop counting
+  // as stories come and go. It is then only ever something a person may take up. A story with
+  // no platform is its ticket, and keeps what it always held.
+  if (!title.startsWith('=') && notes.some((note) => note.counted && note.recorded !== null)) {
+    for (const note of notes) if (note.recorded === null) note.counted = false;
+  }
   return { title, current: [...current], extra, over, notes };
+}
+
+/** What the note about to be replaced says it was copied from: carried into what replaces it. */
+export function copiedInto(gathered: SliceNotes, replaced: string | null): string[] {
+  if (replaced === null) return [];
+  return gathered.notes.find((note) => note.id === replaced && note.counted)?.recorded?.of ?? [];
 }
 
 const iso = (at: number): string | null => (at > 0 ? new Date(at).toISOString() : null);
@@ -274,11 +330,14 @@ export interface NotesApart {
     text: string;
     by: string | null;
     at: string | null;
+    /** True once a note of this slice's own says it holds a copy of this one. */
+    taken: boolean;
   }>;
 }
 
 export function notesApart(gathered: SliceNotes, incomplete = false): NotesApart {
   const records = gathered.notes.filter((note) => note.marker !== POINTER_MARKER);
+  const copied = new Set(gathered.notes.flatMap((note) => (note.counted ? (note.recorded?.of ?? []) : [])));
   return {
     title: gathered.title,
     members: [...gathered.current],
@@ -297,6 +356,7 @@ export function notesApart(gathered: SliceNotes, incomplete = false): NotesApart
         text: note.text,
         by: note.by,
         at: iso(note.at),
+        taken: copied.has(copyOf(note.on, note.id)),
       })),
   };
 }
@@ -397,3 +457,41 @@ export function pointersWanted(
 /** The words of a pointer: for whoever reads the ticket. Only its line of stories is ever read back. */
 export const pointerText = (members: readonly string[]): string =>
   `Rangefinder shows this story as part of one slice with others (${members.slice(0, 20).join(', ')}) and keeps that slice's notes on them. This note only says where to look. Please leave it in place.`;
+
+/** What a write says of a copy it makes: see `NoteInput.copy`. */
+export interface CopyOf {
+  by: string | null;
+  at: number | null;
+  of: readonly string[];
+}
+
+/**
+ * The line of a note about to be written for a slice: its title, where it was written from,
+ * every story known, and what it holds copies of (what the note it replaces said, and what this
+ * write adds). A copy of one thing keeps the time of its original and says who took it up.
+ */
+export function lineOfWrite(
+  gathered: SliceNotes,
+  replaced: string | null,
+  how: { under: string; part?: string | undefined; union?: boolean | undefined; copy?: CopyOf | undefined },
+  taker: { name: string; today: string },
+): StoriesLine {
+  const of = [...new Set([...copiedInto(gathered, replaced), ...(how.copy?.of ?? [])])];
+  const one = how.copy !== undefined && how.union !== true;
+  return {
+    title: gathered.title,
+    under: how.under,
+    members: knownStories(gathered),
+    ...(how.part !== undefined ? { part: how.part } : {}),
+    ...(one && how.copy?.at != null ? { at: how.copy.at } : {}),
+    ...(one ? { taken: { by: taker.name.slice(0, 100) || 'a signed-in person', on: taker.today } } : {}),
+    ...(of.length > 0 ? { of } : {}),
+  };
+}
+
+/** The name a copy of one thing is recorded for: who made the original, when that is known. */
+export const copyBy = (how: {
+  union?: boolean | undefined;
+  copy?: CopyOf | undefined;
+}): string | null | undefined =>
+  how.copy !== undefined && how.union !== true ? (how.copy.by ?? 'a person who was not recorded') : undefined;

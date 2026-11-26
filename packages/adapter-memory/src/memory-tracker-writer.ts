@@ -1,7 +1,9 @@
 import { type User, UserSchema } from '@rangefinder-dev/core';
 import {
   type CreateTasksResult,
+  copyBy,
   knownStories,
+  lineOfWrite,
   type NewTask,
   NewTasksSchema,
   type NoteInput,
@@ -79,18 +81,25 @@ export class InMemoryTrackerWriter implements TrackerWriter {
         replace: string | null,
         kind: string,
         words: string,
-        part?: string,
+        pointer = false,
       ): boolean => {
         const written = stamp();
-        const stories = {
-          title: slice.title,
-          under: sliceKey,
-          members,
-          ...(part !== undefined ? { part } : {}),
-        };
+        const stories = pointer
+          ? { title: slice.title, under: sliceKey, members }
+          : lineOfWrite(
+              found,
+              replace,
+              { ...how, under: sliceKey },
+              {
+                name: actor.name,
+                today: new Date().toISOString().slice(0, 10),
+              },
+            );
+        const by = pointer ? undefined : copyBy(how);
+        const attribution = noteAttribution(by == null ? actor : { ...actor, name: by });
         const held = replace === null ? undefined : this.#store.notes.find((n) => n.id === replace);
         if (held) {
-          Object.assign(held, { text: words, attribution: noteAttribution(actor), written, stories });
+          Object.assign(held, { text: words, attribution, written, stories });
           return false;
         }
         this.#store.notes.push({
@@ -98,15 +107,15 @@ export class InMemoryTrackerWriter implements TrackerWriter {
           sliceKey: on,
           marker: kind,
           text: words,
-          attribution: noteAttribution(actor),
+          attribution,
           written,
           stories,
         });
         return true;
       };
-      const created = put(target.on, target.replace, marker, body, how.part);
+      const created = put(target.on, target.replace, marker, body);
       for (const pointer of pointersWanted(found, target.on)) {
-        put(pointer.on, pointer.replace, POINTER_MARKER, pointerText(pointer.members));
+        put(pointer.on, pointer.replace, POINTER_MARKER, pointerText(pointer.members), true);
       }
       return { created, url: null };
     }
