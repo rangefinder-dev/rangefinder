@@ -35,8 +35,9 @@ import {
 } from '@rangefinder-dev/ports';
 
 /**
- * Proof and release decisions are kept in the tracker, as notes on the slice, replaced in place:
- * the same way the plan is. Proof is one note to an environment, so that one busy environment
+ * Proof and release decisions are kept in the tracker, as notes on the slice, each note written
+ * again in place the same way the plan is. What a note holds is only added to: a decision that a
+ * later one replaces stays in it, marked. Proof is one note to an environment, so that one busy environment
  * cannot use up another's room. Rangefinder keeps none of it anywhere else.
  */
 export const proofMarker = (environment: string): string => `${PROOF_NOTE_MARKER}:${environment}`;
@@ -432,32 +433,42 @@ export async function readDecisions(tracker: NoteReader, sliceKey: string): Prom
     }
     read += 1;
     dropped = Math.max(dropped, parsed.data.dropped ?? 0);
-    for (const decision of parsed.data.decisions) if (!sameAs(decisions, decision)) decisions.push(decision);
+    for (const decision of parsed.data.decisions) decisions.push(decision);
   }
   if (every.length > 0 && read === 0) {
     return { decisions: [], unreadable: true, ...(damaged[0] ? { on: damaged[0].on, damaged } : {}) };
   }
-  decisions.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const extra = { ...(dropped > 0 ? { dropped } : {}), ...(damaged.length > 0 ? { damaged } : {}) };
-  if (every.length < 2) return { decisions, unreadable: false, ...extra };
-  // From several notes: a person's newer decision for a release stands in place of their older
-  // one, as it does within one note. Another person's is never displaced.
-  const newest = decisions.filter(
-    (one, at) =>
-      !decisions.some(
-        (later, place) =>
-          place > at &&
-          later.versionId === one.versionId &&
-          later.email.toLowerCase() === one.email.toLowerCase(),
-      ),
+  return { decisions: standing(decisions), unreadable: false, ...extra };
+}
+
+const byTime = (a: ReleaseDecision, b: ReleaseDecision) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+const sameOwner = (a: ReleaseDecision, b: ReleaseDecision) =>
+  a.versionId === b.versionId && a.email.toLowerCase() === b.email.toLowerCase();
+
+/**
+ * Every decision once, in the order they were made, each marked for what it is now: a person's
+ * newer decision for a release stands in place of their older ones, which are kept as they were
+ * made and marked as replaced. Another person's is never displaced. Worked out from the decisions
+ * themselves, whatever marks they carried, so that several notes read as one would.
+ */
+function standing(held: readonly ReleaseDecision[]): ReleaseDecision[] {
+  const each: ReleaseDecision[] = [];
+  for (const { replaced: _mark, ...decision } of held) if (!sameAs(each, decision)) each.push(decision);
+  each.sort(byTime);
+  return each.map((one, at) =>
+    each.some((later, place) => place > at && sameOwner(later, one))
+      ? { ...one, replaced: true as const }
+      : one,
   );
-  return { decisions: newest, unreadable: false, ...extra };
 }
 
 /**
- * Keeps a decision on one slice: the newest of this person for its release, beside the other
- * decisions held (the newest MAX_DECISIONS_KEPT in all, fewer when they would not fit one note; what
- * is let go is counted, and never a decision on the pack this one is made on), and makes sure it stayed. False when the slice is not there. Rejects
+ * Keeps a decision on one slice as a new entry. Nothing held is changed or removed to make way
+ * for it: an earlier decision of this person for the release stays as it was made, marked as
+ * replaced, beside the other decisions held (the newest MAX_DECISIONS_KEPT in all, fewer when they
+ * would not fit one note; what is let go is counted, replaced entries first, and never a decision
+ * that stands on the pack this one is made on), and makes sure it stayed. False when the slice is not there. Rejects
  * with NoteUnreadableError when the note there cannot be read, and NoteNotKeptError when the
  * write never stayed.
  */
@@ -496,17 +507,19 @@ export async function keepDecision(
     keepVerified<ReleaseDecision[]>({
       read: readForWrite,
       write: async (held) => {
-        // The newest decision of each person for each release: two owners who decide differently are both kept.
-        const others = (held ?? []).filter(
-          (one) =>
-            one.versionId !== decision.versionId || one.email.toLowerCase() !== decision.email.toLowerCase(),
-        );
-        let decisions = [...others, decision].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+        // Added to what is held, never in place of it: this person's earlier decisions for the
+        // release stay, marked as replaced, and two owners who decide differently are both kept.
+        let decisions = standing([...(held ?? []), decision]);
         let dropped = droppedBefore;
-        // Past what one note holds the oldest go, and are counted; never one made on the pack
-        // this decision is made on, which is the pack a release owner is looking at.
+        // Past what one note holds the oldest go, and are counted: first what has been replaced
+        // and is of another pack, then the oldest of another pack, then the oldest replaced one
+        // of this pack. Never a decision that stands on the pack this one is made on, which is
+        // the pack a release owner is looking at.
         const letGo = (): boolean => {
-          const at = decisions.findIndex((one) => one.packHash !== decision.packHash);
+          const other = (one: ReleaseDecision) => one.packHash !== decision.packHash;
+          let at = decisions.findIndex((one) => one.replaced === true && other(one));
+          if (at === -1) at = decisions.findIndex(other);
+          if (at === -1) at = decisions.findIndex((one) => one.replaced === true);
           if (at === -1) return false;
           decisions = decisions.filter((_, place) => place !== at);
           dropped += 1;

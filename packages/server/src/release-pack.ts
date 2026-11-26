@@ -325,7 +325,8 @@ function decisionsShown(
 ): ReleaseDecisionShown[] {
   const found = new Map<string, { decision: ReleaseDecision; slices: number }>();
   for (const decisions of held) {
-    for (const decision of decisions) {
+    // Whether one has been replaced is worked out below, across every slice of the release.
+    for (const { replaced: _mark, ...decision } of decisions) {
       if (decision.versionId !== versionId) continue;
       const identity = JSON.stringify([
         decision.at,
@@ -339,15 +340,28 @@ function decisionsShown(
       else found.set(identity, { decision, slices: 1 });
     }
   }
-  return [...found.values()]
-    .sort((a, b) => (a.decision.at < b.decision.at ? 1 : a.decision.at > b.decision.at ? -1 : 0))
-    .slice(0, MAX_DECISIONS_SHOWN)
-    .map(({ decision, slices }, place) => {
-      const samePack = decision.packHash === hash;
-      // Only the newest can be current, and never while some slice of the release does not hold
-      // it (it is then partly recorded) or while it is of another pack.
-      return { ...decision, samePack, slices, of, current: place === 0 && samePack && slices === of };
-    });
+  // Newest first; of two made at the same instant, the one read later is the newer.
+  const newestFirst = [...found.values()]
+    .reverse()
+    .sort((a, b) => (a.decision.at < b.decision.at ? 1 : a.decision.at > b.decision.at ? -1 : 0));
+  return newestFirst.slice(0, MAX_DECISIONS_SHOWN).map(({ decision, slices }, place) => {
+    const samePack = decision.packHash === hash;
+    // A decision is never removed to make way for another: one the same person has since
+    // replaced is still shown, as it was made, and says so.
+    const replaced = newestFirst
+      .slice(0, place)
+      .some((later) => later.decision.email.toLowerCase() === decision.email.toLowerCase());
+    // Only the newest can be current, and never while some slice of the release does not hold
+    // it (it is then partly recorded) or while it is of another pack.
+    return {
+      ...decision,
+      ...(replaced ? { replaced: true as const } : {}),
+      samePack,
+      slices,
+      of,
+      current: place === 0 && samePack && slices === of,
+    };
+  });
 }
 
 async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
@@ -928,9 +942,10 @@ export async function recordReleaseDecision(
     );
   }
   // What was just written is known: the pack is not read a second time to say so.
-  // This person's earlier decision for the release is replaced; another owner's stays, and is no longer the newest.
-  const others = pack.response.decisions.filter(
-    (one) => one.email.toLowerCase() !== decision.email.toLowerCase(),
+  // This person's earlier decisions for the release stay, marked as replaced; another owner's
+  // stays as it is. None of them is the newest any more.
+  const others = pack.response.decisions.map((one) =>
+    one.email.toLowerCase() === decision.email.toLowerCase() ? { ...one, replaced: true as const } : one,
   );
   return shown(
     deps,

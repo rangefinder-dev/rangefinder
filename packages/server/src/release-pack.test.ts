@@ -453,6 +453,36 @@ test('a decision that is not on every slice of the release is shown as partly re
   ]);
 });
 
+test('an owner who decides again: the new decision is a new entry, and the earlier one is kept as made and shown as replaced', async () => {
+  const { post, pack, deps } = setup();
+  let minute = 0;
+  deps.clock = { now: () => new Date(Date.UTC(2026, 10, 26, 9, (minute += 1))) };
+  const shown = await pack();
+  const decide = async (decision: string, reason: string) => {
+    const res = await post(`${RELEASE}/decision`, { decision, reason, packHash: shown.hash });
+    expect(res.status).toBe(200);
+    return ReleasePackResponseSchema.parse(await res.json());
+  };
+  await decide('release', 'Proved.');
+  const after = await decide('do-not-release', 'A defect came in.');
+  const told = (page: typeof after) =>
+    page.decisions.map((d) => [d.decision, d.reason, d.replaced ?? false, d.current, d.slices]);
+  expect(told(after)).toEqual([
+    ['do-not-release', 'A defect came in.', false, true, 3],
+    ['release', 'Proved.', true, false, 3],
+  ]);
+  // Read afresh it says the same, and every slice of the release holds both, the earlier one marked.
+  expect(told(await pack())).toEqual(told(after));
+  for (const key of ['CLAIM-1', 'QUOTE-3', 'QUOTE-4']) {
+    expect(
+      (await readDecisions(deps.tracker, key)).decisions.map((d) => [d.reason, d.replaced ?? false]),
+    ).toEqual([
+      ['Proved.', true],
+      ['A defect came in.', false],
+    ]);
+  }
+});
+
 test('two owners who decide differently are both shown, newest first, and only the newest can be current', async () => {
   const ana = { id: 'u-ana', name: 'Ana Lima', email: 'ana@example.test', emailVerified: true };
   const bo = { id: 'u-bo', name: 'Bo Chen', email: 'bo@example.test', emailVerified: true };

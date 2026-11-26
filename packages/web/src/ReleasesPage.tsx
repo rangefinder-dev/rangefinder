@@ -255,6 +255,7 @@ function Decision({
           <ul className="plain-list" aria-label="Decisions recorded">
             {decisions.map((decision) => (
               <li key={`${decision.email}:${decision.at}:${decision.packHash}`}>
+                {decision.replaced && <strong>Replaced by a later decision of {decision.by}. </strong>}
                 {decision.decision === 'release' ? 'Release' : 'Do not release'}, by {decision.by} on{' '}
                 {decision.at.slice(0, 10)}. <span className="muted">{decision.reason}</span>{' '}
                 {decision.current

@@ -293,14 +293,18 @@ test('a decision is kept per release, the newest for each, and reads back as kep
   });
   await keep(second);
   const kept = (await readDecisions(tracker, key)).decisions;
-  expect(kept).toHaveLength(2);
-  expect(kept.find((d) => d.versionId === 'v-2026-11')).toEqual(second);
+  // The earlier decision for the release is still there, as it was made, and marked as replaced.
+  expect(kept).toHaveLength(3);
+  expect(kept.filter((d) => d.versionId === 'v-2026-11')).toEqual([
+    { ...decision(), replaced: true },
+    second,
+  ]);
   expect(writer.notes(key).filter((note) => note.marker === RELEASE_DECISION_MARKER)).toHaveLength(1);
   // Another owner decides differently on the same release: both are kept.
   await keep(decision({ by: 'Bo Chen', email: 'bo@example.test', at: '2026-11-26T10:00:00.000Z' }));
   expect(
     (await readDecisions(tracker, key)).decisions.filter((d) => d.versionId === 'v-2026-11').map((d) => d.by),
-  ).toEqual(['Ana Lima', 'Bo Chen']);
+  ).toEqual(['Ana Lima', 'Ana Lima', 'Bo Chen']);
   // Twenty are kept. Beyond that the oldest goes, the page is told how many have, and it is
   // never one made on the pack this decision is on.
   const D = 'd'.repeat(64);
@@ -311,7 +315,7 @@ test('a decision is kept per release, the newest for each, and reads back as kep
   }
   const full = await readDecisions(tracker, key);
   expect(full.decisions).toHaveLength(20);
-  expect(full.dropped).toBe(3);
+  expect(full.dropped).toBe(4);
   expect(full.decisions.map((d) => d.versionId)).not.toContain('v-2026-11');
   for (let i = 0; i < 22; i += 1) {
     const one = { by: `Owner ${i}`, email: `o${i}@example.test`, at: '2027-01-02T10:00:00.000Z' };
@@ -321,7 +325,54 @@ test('a decision is kept per release, the newest for each, and reads back as kep
   const many = await readDecisions(tracker, key);
   expect(many.decisions.filter((d) => d.packHash === E)).toHaveLength(22);
   expect(many.decisions.filter((d) => d.packHash !== E)).toHaveLength(0);
-  expect(many.dropped).toBe(23);
+  expect(many.dropped).toBe(24);
+});
+
+test('the decision note never edits: deciding again writes a new entry, and the earlier one is kept as made and shown as replaced', async () => {
+  const { tracker, writer, key } = make();
+  const keep = (d: ReleaseDecision) => keepDecision({ tracker, writer }, key, d, actor);
+  const first = decision();
+  const other = decision({ by: 'Bo Chen', email: 'bo@example.test', at: '2026-11-24T11:00:00.000Z' });
+  const second = decision({
+    decision: 'do-not-release',
+    at: '2026-11-25T10:00:00.000Z',
+    reason: 'A defect.',
+  });
+  const third = decision({ at: '2026-11-26T10:00:00.000Z', reason: 'The defect is fixed.' });
+  await keep(first);
+  await keep(other);
+  await keep(second);
+  await keep(third);
+  // Every entry, in the order it was made: nothing was changed but the mark, and nothing removed.
+  expect((await readDecisions(tracker, key)).decisions).toEqual([
+    { ...first, replaced: true },
+    other,
+    { ...second, replaced: true },
+    third,
+  ]);
+  // The same decision kept twice (a write that is tried again) is one entry.
+  await keep(third);
+  expect((await readDecisions(tracker, key)).decisions).toHaveLength(4);
+  // The note on the ticket holds them all, the replaced ones marked.
+  const note = writer.notes(key).find((one) => one.marker === RELEASE_DECISION_MARKER)?.text ?? '';
+  expect(note.match(/"replaced":true/g)).toHaveLength(2);
+  expect(note).toContain('"reason":"Proved, and the pilot ran clean."');
+});
+
+test('deciding again and again on one pack never fails for want of room: the oldest replaced entries are let go, and counted', async () => {
+  const { tracker, writer, key } = make();
+  for (let i = 0; i < 30; i += 1) {
+    const at = `2026-12-01T10:${String(i).padStart(2, '0')}:00.000Z`;
+    await keepDecision({ tracker, writer }, key, decision({ at, reason: `Take ${i}` }), actor);
+  }
+  const read = await readDecisions(tracker, key);
+  expect(read.decisions).toHaveLength(20);
+  expect(read.dropped).toBe(10);
+  // The one that stands is the newest, and it is never the one let go.
+  expect(read.decisions.at(-1)).toMatchObject({ reason: 'Take 29' });
+  expect(read.decisions.at(-1)).not.toHaveProperty('replaced');
+  expect(read.decisions.slice(0, -1).every((d) => d.replaced === true)).toBe(true);
+  expect(read.decisions[0]).toMatchObject({ reason: 'Take 10' });
 });
 
 test('a decision note that cannot be read is said to be unreadable, and is not written over', async () => {

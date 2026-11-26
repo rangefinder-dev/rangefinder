@@ -395,6 +395,49 @@ describe('the release page', () => {
     expect(screen.queryByRole('button', { name: 'Record my decision' })).toBeNull();
   });
 
+  it('a decision the same owner has since replaced is still shown, as made, and says it was replaced', async () => {
+    const one = {
+      ...made,
+      by: 'Ana Lima',
+      email: 'ana@example.test',
+      packHash: pack.hash,
+      tickets: pack.tickets,
+      samePack: true,
+      slices: 3,
+      of: 3,
+    };
+    answering(() =>
+      jsonResponse(200, {
+        ...pack,
+        decisions: [
+          {
+            ...one,
+            decision: 'do-not-release' as const,
+            reason: 'A defect came in.',
+            at: '2026-11-25T10:00:00.000Z',
+            current: true,
+          },
+          {
+            ...one,
+            decision: 'release' as const,
+            reason: 'Proved.',
+            at: '2026-11-24T10:00:00.000Z',
+            current: false,
+            replaced: true as const,
+          },
+        ],
+      }),
+    );
+    show();
+    const lines = within(await screen.findByRole('list', { name: 'Decisions recorded' })).getAllByRole(
+      'listitem',
+    );
+    expect(lines.map((line) => line.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      'Do not release, by Ana Lima on 2026-11-25. A defect came in. Recorded on every slice of the release, on this pack.',
+      'Replaced by a later decision of Ana Lima. Release, by Ana Lima on 2026-11-24. Proved. Recorded on all 3 slices, on this pack.',
+    ]);
+  });
+
   it('shows the notice an answer carries when a gate-log line could not be written', async () => {
     const user = userEvent.setup();
     const fetchMock = mockFetch();

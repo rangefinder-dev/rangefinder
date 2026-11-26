@@ -560,15 +560,20 @@ export function buildReport(input: ReportInput): Report {
     for (const made of spec.decisions) {
       if (!inPeriod(made.at)) continue;
       const reason = made.why.trim();
+      // The log is only ever added to: a decision recorded in place of an earlier one names it,
+      // and the earlier one is still there, as it was written.
+      const earlier = spec.decisions.find((one) => one.id === made.replaces);
+      const later = spec.decisions.find((one) => one.replaces === made.id);
       changed.push({
         at: made.at,
         line: {
-          rule: 'decision',
+          rule: earlier ? 'reversal' : 'decision',
           ref: refOf(slice),
-          says: `Decided on ${day(made.at)}${reason === '' ? ', with no reason recorded' : ''}.`,
+          says: `Decided on ${day(made.at)}${earlier ? `, in place of the decision of ${day(earlier.at)}` : ''}${reason === '' ? ', with no reason recorded' : ''}.${later ? ` Replaced on ${day(later.at)} by a later decision.` : ''}`,
           quoted: [
             made.what,
             ...(reason === '' ? [] : [`Why: ${clip(reason, 500)}`]),
+            ...(earlier ? [`In place of: ${clip(earlier.what, 500)}`] : []),
             `Recorded by ${clip(made.by, 200)}`,
           ],
         },
@@ -615,7 +620,7 @@ export function buildReport(input: ReportInput): Report {
       neededNotes.push(words);
     }
     changedNotes.push(
-      'A reversal is told for release decisions only: a decision in a specification does not say which earlier one it replaces.',
+      'A decision in a specification is told as a change only where it was recorded in place of an earlier one.',
     );
   }
 
