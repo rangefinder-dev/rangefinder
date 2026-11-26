@@ -1,4 +1,5 @@
 import {
+  columnSays,
   type Defect,
   type FlagLevel,
   type FlowColumn,
@@ -9,6 +10,7 @@ import {
   isReleased,
   MAX_REPORT_LINES,
   MAX_REPORT_NOTES,
+  MIN_SHARE_ITEMS,
   type ReleaseDecision,
   type ReleaseVersion,
   type Report,
@@ -94,6 +96,13 @@ export interface ReportInput {
   countBy: 'task' | 'slice';
   /** What is blocked, as the morning summary lists it. */
   blocked: readonly ReportBlocked[];
+  /** Whether this tracker reads defects at all. Where it does not, unplanned work cannot be told apart. */
+  defectsRead: boolean;
+  /**
+   * The code base's own name for a stage, in the lower case it is said in mid-sentence. Handed in,
+   * so that the report has no stage names of its own to fall out of step.
+   */
+  stageLabel(stage: Stage): string;
   /** Null when the Specify module is off. */
   specify: ReportSpecify | null;
   /** Null when the release module is off. */
@@ -103,7 +112,6 @@ export interface ReportInput {
 }
 
 const day = (at: string | number | Date): string => new Date(at).toISOString().slice(0, 10);
-const stageWords = (stage: Stage): string => stage.replace(/-/g, ' ');
 const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 const byKey = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
@@ -122,6 +130,7 @@ const DECISION_WORDS = { release: 'release', 'do-not-release': 'do not release' 
 const RULE_ORDER = ['release-undecided', 'blocked', 'open-question'];
 
 export function buildReport(input: ReportInput): Report {
+  const stageWords = input.stageLabel;
   const since = input.period.since.getTime();
   const until = input.period.until.getTime();
   const inPeriod = (at: string): boolean => {
@@ -224,19 +233,36 @@ export function buildReport(input: ReportInput): Report {
   // --- 2. In progress ---
   const progressNotes: string[] = [];
   const progress: ReportLine[] = [];
-  const unit = input.countBy === 'task' ? 'tasks' : 'slices';
   if (input.columns === null) progressNotes.push("The board's counts against its limits could not be read.");
   for (const column of input.columns ?? []) {
-    const what = `${unit}${(column.defects ?? 0) > 0 ? ' and defects' : ''}`;
-    const name = capital(stageWords(column.stage));
-    const says =
-      column.limit === null
-        ? column.count === 0
-          ? `${name}: none, and no limit.`
-          : `${name}: ${column.count} ${what}, and no limit.`
-        : `${name}: ${column.count} of ${column.limit} ${what}${column.state === 'over' ? ', over the limit' : column.state === 'at' ? ', at the limit' : ''}.`;
-    progress.push({ rule: 'column', ref: null, says, quoted: [] });
+    progress.push({ rule: 'column', ref: null, says: columnSays(column, input.countBy), quoted: [] });
   }
+  // Unplanned work, as what happened: of what the team finished in the period, how much was
+  // not planned. Nothing is set aside for it beforehand, so nothing is compared with a reserve.
+  const done = stageIndex('ready-for-release');
+  const doneWords = stageWords('ready-for-release');
+  let unplanned: string;
+  if (input.history === null) unplanned = 'n/a: the history of the tracker could not be read.';
+  else if (!input.defectsRead) {
+    unplanned = 'n/a: this tracker reads no defects, so unplanned work cannot be told from planned.';
+  } else {
+    const finished = input.history.filter((item) => {
+      if (item.kind === 'task') return false;
+      const first = item.transitions.find((step) => stageIndex(step.stage) >= done);
+      return first !== undefined && inPeriod(first.at);
+    });
+    const defectsDone = finished.filter((item) => item.kind === 'defect').length;
+    unplanned =
+      finished.length === 0
+        ? `n/a: nothing reached ${doneWords} in the period, so there is no share to give.`
+        : `${defectsDone} of the ${finished.length} items the team finished in the period${
+            finished.length >= MIN_SHARE_ITEMS
+              ? ` (${Math.round((defectsDone / finished.length) * 100)}%)`
+              : ''
+          } ${defectsDone === 1 ? 'was a defect' : 'were defects'}. Finished means reaching ${doneWords}. Only defects can be counted as unplanned: the tracker carries no mark of urgency on a slice.`;
+  }
+  progress.push({ rule: 'unplanned', ref: null, says: `Unplanned work: ${unplanned}`, quoted: [] });
+
   const ages = new Map((input.flow?.ageing.items ?? []).map((item) => [item.key, item]));
   const aged = (key: string, stage: Stage): string => {
     const age = ages.get(key);

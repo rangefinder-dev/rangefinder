@@ -152,14 +152,18 @@ test('the report of the sample has the five parts, each line traced to a slice, 
     'CLAIM-3',
     'CLAIM-1',
   ]);
+  expect(made.inProgress.lines.find((one) => one.rule === 'unplanned')?.says).toMatch(
+    /^Unplanned work: \d+ of the \d+ items the team finished in the period/,
+  );
   expect(made.forecast.why).toBeNull();
   expect(made.forecast.lines.length).toBeGreaterThan(3);
   expect(made.decisionsNeeded.lines.map((one) => one.rule)).toContain('blocked');
-  expect(made.trends).toHaveLength(6);
+  expect(made.trends).toHaveLength(7);
   expect(made.missing).toEqual([]);
   for (const line of allLines(made)) {
     expect(line.rule.length).toBeGreaterThan(0);
-    if (line.rule !== 'column') expect(line.ref).not.toBeNull();
+    // A line about a whole column, or about all the work finished, comes from no one ticket.
+    if (line.rule !== 'column' && line.rule !== 'unplanned') expect(line.ref).not.toBeNull();
   }
   const text = reportMarkdown(made);
   expect(text).toContain('## 1. Delivered');

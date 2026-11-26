@@ -52,7 +52,7 @@ describe('the sample history', () => {
     expect(flow.throughput.released.weeks.every((n) => n !== null)).toBe(true);
     expect(flow.throughput.released.total).toBeGreaterThanOrEqual(12);
     expect(flow.cycleTime.committedToReleased.why).toBeNull();
-    expect(flow.cycleTime.readyToTeamDone.why).toBeNull();
+    expect(flow.cycleTime.buildToTeamDone.why).toBeNull();
     expect(flow.rework.defectsRaised.total).toBeGreaterThan(0);
     expect(flow.rework.wentBackwards.count).toBeGreaterThan(0);
     expect(flow.trends.every((trend) => trend.word !== 'n/a')).toBe(true);

@@ -1,0 +1,167 @@
+/* The Reporting page: small plain charts, each with its numbers, and the five-part report. */
+
+.reporting-banner {
+  font-weight: 500;
+}
+
+.reporting-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px 16px;
+  margin: 0 0 10px;
+}
+
+.reporting-figure {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.reporting-figure figcaption {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.reporting-figure p {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+/* A chart takes the page's own colours: text for the marks, the border colour for what is behind
+   them. Nothing in one is told apart by colour: every bar carries its number, a limit is a dashed
+   line with the word beside it, and a week that is not known is a dash. */
+svg.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 150px;
+  color: var(--text);
+}
+
+svg.chart .chart-bar {
+  fill: currentColor;
+  opacity: 0.55;
+}
+
+svg.chart .chart-axis {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+svg.chart .chart-limit {
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+svg.chart text {
+  fill: currentColor;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+svg.chart .chart-unknown,
+svg.chart .chart-week {
+  fill: var(--muted);
+}
+
+.reporting-numbers {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.reporting-numbers table {
+  min-width: 0;
+}
+
+.reporting-stat {
+  margin: 0 0 6px;
+}
+
+.report-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.report-form label {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.report-form input[type="date"] {
+  font: inherit;
+  min-height: var(--control);
+  padding: 4px 8px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.report-part {
+  margin: 0 0 6px;
+}
+
+.report-lines {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 10px;
+}
+
+.report-lines > li {
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.report-lines .quoted {
+  color: var(--muted);
+}
+
+.report-line-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: 8px;
+}
+
+.report-line-actions .button,
+.report-add .button {
+  min-height: 26px;
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+.report-edit,
+.report-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: start;
+}
+
+.report-edit textarea,
+.report-add input[type="text"] {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .report-line-actions {
+    display: flex;
+    margin: 4px 0 0;
+  }
+
+  .report-line-actions .button,
+  .report-add .button {
+    min-height: var(--control);
+  }
+}

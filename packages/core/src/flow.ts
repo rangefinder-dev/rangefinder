@@ -65,7 +65,11 @@ const When = z.iso.datetime();
  */
 export const StageHistorySchema = z.strictObject({
   key: z.string().min(1).max(100),
-  kind: z.enum(['slice', 'defect']),
+  /**
+   * A task is carried only for the team's throughput (tasks reaching ready for release), and only
+   * by a tracker whose history has them: it is in no other measure.
+   */
+  kind: z.enum(['slice', 'defect', 'task']),
   owningTeam: z.string().min(1).max(200).nullable(),
   /**
    * Oldest first. The first says where the item stood when it was created (or, when `partial`,
@@ -203,6 +207,7 @@ export const WeekSeriesSchema = z.strictObject({
 export type WeekSeries = z.infer<typeof WeekSeriesSchema>;
 
 export const TREND_IDS = [
+  'team-done',
   'released',
   'work-in-progress',
   'ageing',
@@ -285,12 +290,23 @@ export const FlowMeasuresSchema = z.strictObject({
   weeks: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(MAX_HISTORY_WEEKS),
   /** How many of those weeks the history reaches: from the week of the first thing it knows. */
   historyWeeks: z.number().int().min(0).max(MAX_HISTORY_WEEKS),
-  throughput: z.strictObject({ released: WeekSeriesSchema, teamDone: WeekSeriesSchema }),
+  throughput: z.strictObject({
+    /** The team's throughput: slices reaching ready for release each week. */
+    teamDone: WeekSeriesSchema,
+    /** The same for tasks, where the history has them; otherwise n/a and why. */
+    tasksTeamDone: WeekSeriesSchema,
+    /** The slice's own measure, beside it: slices released each week. */
+    released: WeekSeriesSchema,
+  }),
   cycleTime: z.strictObject({
     /** Days from the first time at committed (or beyond) to the first time released. */
     committedToReleased: DistributionSchema,
-    /** Days from the first time at ready (or beyond) to the first time at ready for release (or beyond). */
-    readyToTeamDone: DistributionSchema,
+    /**
+     * The team's cycle time: days from entering in build (the first time at it or beyond) to
+     * entering ready for release (the first time at it or beyond). Not from ready: waiting to
+     * start is not the team's building time.
+     */
+    buildToTeamDone: DistributionSchema,
   }),
   wip: z.strictObject({
     columns: z
@@ -369,7 +385,7 @@ interface Step {
 }
 interface Read {
   key: string;
-  kind: 'slice' | 'defect';
+  kind: 'slice' | 'defect' | 'task';
   steps: Step[];
   first: Partial<Record<Stage, number>> | null;
   partial: boolean;
@@ -440,10 +456,13 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
   for (let at = Math.max(since, until - MAX_HISTORY_WEEKS * WEEK_MS); at < until; at += WEEK_MS)
     starts.push(at);
   const from = starts[0] ?? until;
-  const items = [...input.history]
+  const everything = [...input.history]
     .map(read)
     .filter((item) => item.steps.length > 0)
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  // Tasks are counted for the team's throughput and nowhere else.
+  const tasks = everything.filter((item) => item.kind === 'task');
+  const items = everything.filter((item) => item.kind !== 'task');
   const slices = items.filter((item) => item.kind === 'slice');
   const defects = items.filter((item) => item.kind === 'defect');
 
@@ -474,6 +493,14 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
 
   const released = series(firstOf(slices, 'released'));
   const teamDone = series(firstOf(slices, 'ready-for-release'));
+  const tasksTeamDone: WeekSeries =
+    tasks.length === 0
+      ? {
+          weeks: starts.map(() => null),
+          total: null,
+          why: 'n/a: the history read holds no tasks, so tasks reaching ready for release cannot be counted.',
+        }
+      : series(firstOf(tasks, 'ready-for-release'));
 
   // --- cycle time ---
   const span = (
@@ -506,7 +533,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
     };
   };
   const committed = span('committed', 'released', 'slices released');
-  const team = span('ready', 'ready-for-release', 'slices reaching ready for release');
+  const team = span('in-build', 'ready-for-release', 'slices reaching ready for release');
 
   // --- work in progress at the end of each week ---
   const atStage = (at: number): Map<Stage, Read[]> => {
@@ -554,7 +581,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
   const aged = items
     .flatMap((item) => {
       const here = item.steps.at(-1);
-      if (!here || !isFlowColumn(here.stage) || here.at > now) return [];
+      if (!here || item.kind === 'task' || !isFlowColumn(here.stage) || here.at > now) return [];
       const p85 = stageStays.find((one) => one.stage === here.stage)?.stay.p85 ?? null;
       const age = round1(days(now - here.at));
       return [
@@ -678,6 +705,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
   };
   const each = `${TREND_HALF_WEEKS} weeks against the ${TREND_HALF_WEEKS} before`;
   const trends: Trend[] = [
+    counted('team-done', 'Slices reaching ready for release', `slices, ${each}`, teamDone.weeks, 'sum'),
     counted('released', 'Slices released', `slices, ${each}`, released.weeks, 'sum'),
     counted(
       'work-in-progress',
@@ -716,8 +744,8 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
     until: new Date(until).toISOString(),
     weeks: starts.map(dateOf),
     historyWeeks,
-    throughput: { released, teamDone },
-    cycleTime: { committedToReleased: committed.all, readyToTeamDone: team.all },
+    throughput: { teamDone, tasksTeamDone, released },
+    cycleTime: { committedToReleased: committed.all, buildToTeamDone: team.all },
     wip: { columns },
     ageing: {
       items: aged.slice(0, MAX_AGEING_ITEMS),

@@ -141,6 +141,9 @@ function input(more: Partial<ReportInput> = {}): ReportInput {
     ],
     countBy: 'task',
     blocked: [],
+    defectsRead: true,
+    // The label helper of the code base is handed in: the report has no stage names of its own.
+    stageLabel: (stage) => `«${stage}»`,
     specify: null,
     release: null,
     missing: [],
@@ -253,7 +256,7 @@ describe('part 1, delivered', () => {
 describe('part 2, in progress', () => {
   it('holds each column against its limit, in what the limit counts, and says what is over', () => {
     const report = buildReport(input());
-    expect(texts(report.inProgress.lines).slice(0, 5)).toEqual([
+    expect(texts(report.inProgress.lines.filter((one) => one.rule === 'column'))).toEqual([
       'Ready: 1 of 6 tasks.',
       'In build: 5 of 4 tasks and defects, over the limit.',
       'In review: none, and no limit.',
@@ -266,9 +269,70 @@ describe('part 2, in progress', () => {
     const report = buildReport(input());
     const worked = report.inProgress.lines.filter((one) => one.rule === 'in-flight');
     expect(worked.map((one) => [one.ref?.key, one.says])).toEqual([
-      ['CLAIM-4', 'In testing for 2 days.'],
-      ['CLAIM-1', 'In build for 12 days.'],
+      ['CLAIM-4', '«in-testing» for 2 days.'],
+      ['CLAIM-1', '«in-build» for 12 days.'],
     ]);
+  });
+
+  const finished = (key: string, days: number, kind: 'slice' | 'defect'): StageHistory =>
+    history(
+      key,
+      [
+        ['in-build', days + 3],
+        ['ready-for-release', days],
+      ],
+      kind,
+    );
+  const unplanned = (report: ReturnType<typeof buildReport>) =>
+    report.inProgress.lines.find((one) => one.rule === 'unplanned');
+
+  it('shows unplanned work as a share of what the team finished in the period: what happened, not a reserve', () => {
+    const report = buildReport(
+      input({
+        history: [
+          finished('S-1', 2, 'slice'),
+          finished('S-2', 3, 'slice'),
+          finished('D-1', 4, 'defect'),
+          // Finished before the period: not this report's.
+          finished('D-2', 30, 'defect'),
+          // Not finished: still in build.
+          history('D-3', [['in-build', 2]], 'defect'),
+        ],
+      }),
+    );
+    expect(unplanned(report)).toEqual({
+      rule: 'unplanned',
+      ref: null,
+      says: 'Unplanned work: 1 of the 3 items the team finished in the period was a defect. Finished means reaching «ready-for-release». Only defects can be counted as unplanned: the tracker carries no mark of urgency on a slice.',
+      quoted: [],
+    });
+  });
+
+  it('gives the share as a percentage as well once enough was finished for one to mean something', () => {
+    const report = buildReport(
+      input({
+        history: [
+          ...[1, 2, 3, 4].map((n) => finished(`S-${n}`, n, 'slice')),
+          finished('D-1', 2, 'defect'),
+          finished('D-2', 3, 'defect'),
+        ],
+      }),
+    );
+    expect(unplanned(report)?.says).toMatch(
+      /^Unplanned work: 2 of the 6 items the team finished in the period \(33%\) were defects\./,
+    );
+  });
+
+  it('says n/a, and why, where unplanned work cannot be known', () => {
+    expect(unplanned(buildReport(input({ history: null, flow: null, forecast: null })))?.says).toBe(
+      'Unplanned work: n/a: the history of the tracker could not be read.',
+    );
+    expect(unplanned(buildReport(input({ defectsRead: false })))?.says).toBe(
+      'Unplanned work: n/a: this tracker reads no defects, so unplanned work cannot be told from planned.',
+    );
+    expect(unplanned(buildReport(input({ history: [history('S-1', [['in-build', 2]])] })))?.says).toBe(
+      'Unplanned work: n/a: nothing reached «ready-for-release» in the period, so there is no share to give.',
+    );
   });
 
   it('says so when the counts could not be read', () => {
@@ -287,7 +351,7 @@ describe('part 3, the forecast', () => {
     expect(report.forecast.lines.map((one) => one.ref?.key)).toEqual(['CLAIM-4', 'CLAIM-1', 'CLAIM-2']);
     for (const line of report.forecast.lines) {
       expect(line.says).toMatch(
-        /^Number \d in line, now [a-z ]+: 50% by \d{4}-\d{2}-\d{2}, 85% by \d{4}-\d{2}-\d{2}\.$/,
+        /^Number \d in line, now «[a-z-]+»: 50% by \d{4}-\d{2}-\d{2}, 85% by \d{4}-\d{2}-\d{2}\.$/,
       );
     }
   });
@@ -418,7 +482,7 @@ describe('part 4, decisions needed', () => {
           title: 'Title of CLAIM-2',
           url: 'https://jira.example/browse/CLAIM-2',
         },
-        says: 'Blocked while ready, by 3 things. The first:',
+        says: 'Blocked while «ready», by 3 things. The first:',
         quoted: ['OPS-7 Look into the old export'],
         by: null,
       },

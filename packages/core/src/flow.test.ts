@@ -219,6 +219,37 @@ describe('the measures', () => {
     expect(flow.historyWeeks).toBe(4);
   });
 
+  it("counts the team's throughput as what reached ready for release: slices, and tasks apart where the history has them", () => {
+    const task = (key: string, at: number): StageHistory =>
+      item(
+        key,
+        [
+          ['in-build', at - 2 * DAY],
+          ['ready-for-release', at],
+        ],
+        { kind: 'task' },
+      );
+    const slices = [releasedAt('A-1', MONDAY - WEEK + 3 * DAY)];
+    const without = measure(slices);
+    expect(without.throughput.teamDone.weeks.at(-1)).toBe(1);
+    expect(without.throughput.tasksTeamDone.total).toBeNull();
+    expect(without.throughput.tasksTeamDone.why).toBe(
+      'n/a: the history read holds no tasks, so tasks reaching ready for release cannot be counted.',
+    );
+    const withTasks = measure([
+      ...slices,
+      task('T-1', MONDAY - WEEK + DAY),
+      task('T-2', MONDAY - WEEK + 2 * DAY),
+    ]);
+    expect(withTasks.throughput.tasksTeamDone.weeks.at(-1)).toBe(2);
+    // A task is never counted as a slice, as work in progress against a slice's column, or in cycle time.
+    expect(withTasks.throughput.teamDone.weeks.at(-1)).toBe(1);
+    expect(withTasks.throughput.released.total).toBe(1);
+    expect(withTasks.wip).toEqual(without.wip);
+    expect(withTasks.cycleTime).toEqual(without.cycleTime);
+    expect(withTasks.ageing).toEqual(without.ageing);
+  });
+
   it('does not count what happened in the week still under way, or before the window', () => {
     const flow = measure(
       [
@@ -235,7 +266,8 @@ describe('the measures', () => {
     const history = [1, 2, 3, 4, 5].map((n) => releasedAt(`A-${n}`, MONDAY - n * WEEK + DAY));
     const flow = measure(history);
     expect(flow.cycleTime.committedToReleased).toEqual({ n: 5, median: 6, p85: 6, why: null });
-    expect(flow.cycleTime.readyToTeamDone).toEqual({ n: 5, median: 4, p85: 4, why: null });
+    // The clock starts when it enters in build and stops when it enters ready for release: not at ready.
+    expect(flow.cycleTime.buildToTeamDone).toEqual({ n: 5, median: 3, p85: 3, why: null });
   });
 
   it('takes the first time at or past a stage, so a slice that skips stages is still measured', () => {
@@ -250,7 +282,8 @@ describe('the measures', () => {
     expect(flow.cycleTime.committedToReleased.n).toBe(5);
     // 3 days for the one that skipped, 6 for the rest.
     expect(flow.cycleTime.committedToReleased.median).toBe(6);
-    expect(flow.cycleTime.readyToTeamDone.n).toBe(5);
+    expect(flow.cycleTime.buildToTeamDone.n).toBe(5);
+    expect(flow.cycleTime.buildToTeamDone.median).toBe(3);
   });
 
   it('counts a slice that went backwards once, and measures it from its first start to its first release', () => {
@@ -368,8 +401,8 @@ describe('the measures', () => {
     );
     const flow = measure([grouped, ...[1, 2, 3, 4].map((n) => releasedAt(`A-${n}`, released - n * DAY))]);
     expect(flow.cycleTime.committedToReleased.p85).toBe(30);
-    // From the first story reaching ready or beyond (25 days before), to the slice being released.
-    expect(flow.cycleTime.readyToTeamDone.p85).toBe(25);
+    // From the first story entering build (25 days before), to the slice as shown being released.
+    expect(flow.cycleTime.buildToTeamDone.p85).toBe(25);
   });
 
   it('leaves out of cycle time a slice whose beginning the tracker no longer has, and says how many', () => {
@@ -407,6 +440,7 @@ describe('the measures', () => {
     const released = flow.trends.find((trend) => trend.id === 'released');
     expect(released).toMatchObject({ word: 'rising', earlier: 4, later: 12, why: null });
     expect(flow.trends.map((trend) => trend.id)).toEqual([
+      'team-done',
       'released',
       'work-in-progress',
       'ageing',

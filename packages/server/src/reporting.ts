@@ -1,3 +1,4 @@
+import { stageLabel } from '@rangefinder-dev/board-summary';
 import { type Deps, releaseSettings } from '@rangefinder-dev/compose';
 import {
   compareRank,
@@ -453,6 +454,8 @@ export class Reporting {
         columns: base.columns,
         countBy: config.board.countBy,
         blocked: base.blocked,
+        defectsRead: Boolean(tracker.listDefects),
+        stageLabel,
         specify: specifyOn
           ? { read: specs, notRead, unreadable: [...new Set(unreadable)].sort(compareSliceKeys) }
           : null,

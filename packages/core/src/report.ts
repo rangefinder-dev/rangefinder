@@ -173,6 +173,49 @@ function lineMarkdown(item: ReportItem, withDate: boolean): string {
   return `- ${lead}${item.says}${quoted}${by}`;
 }
 
+/** A line as plain words, for a person to change in their page: nothing is escaped, nothing is markup. */
+export function linePlain(line: ReportLine, withDate: boolean): string {
+  const lead = line.ref
+    ? `${line.ref.kind === 'release' ? 'Release ' : `${line.ref.key} `}${line.ref.title}: `
+    : '';
+  const quoted = line.quoted.map((words) => ` "${words}"`).join('');
+  const by = !withDate ? '' : line.by ? ` By ${line.by}.` : ' No date known.';
+  return `${lead}${line.says}${quoted}${by}`.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ');
+}
+
+const STAGE_NAMES: Record<(typeof FLOW_COLUMNS)[number], string> = {
+  ready: 'Ready',
+  'in-build': 'In build',
+  'in-review': 'In review',
+  handover: 'Handover',
+  'in-testing': 'In testing',
+};
+
+/**
+ * One column of the Team board against its limit, in words: the same sentence in the report and
+ * on the page. `countBy` is what the board's limits count.
+ */
+export function columnSays(
+  column: {
+    stage: (typeof FLOW_COLUMNS)[number];
+    count: number;
+    limit: number | null;
+    state: string;
+    defects?: number | undefined;
+  },
+  countBy: 'task' | 'slice',
+): string {
+  const what = `${countBy === 'task' ? 'tasks' : 'slices'}${(column.defects ?? 0) > 0 ? ' and defects' : ''}`;
+  const name = STAGE_NAMES[column.stage];
+  if (column.limit === null) {
+    return column.count === 0
+      ? `${name}: none, and no limit.`
+      : `${name}: ${column.count} ${what}, and no limit.`;
+  }
+  const state = column.state === 'over' ? ', over the limit' : column.state === 'at' ? ', at the limit' : '';
+  return `${name}: ${column.count} of ${column.limit} ${what}${state}.`;
+}
+
 export const REPORT_PARTS = {
   delivered: ['1. Delivered', 'What users can now do that they could not before.'],
   inProgress: ['2. In progress', 'The slices being worked on, against the limits.'],
