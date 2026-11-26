@@ -20,11 +20,17 @@ import {
   type NewTask,
   NewTasksSchema,
   newestReadable,
+  type PlacedRefKey,
+  PortUnavailableError,
+  placeTasks,
   plainText,
   type ReadNote,
   recordedFor,
   SliceStoriesRefusedError,
+  type StoryPlatforms,
+  type TaskPlacement,
   type TaskRefKey,
+  unplacedWords,
   wasKeptAs,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
@@ -70,7 +76,22 @@ export const PlanApproveSchema = z.strictObject({
   hash: z.string().regex(/^[0-9a-f]{64}$/),
   /** The story the plan shown is on, where the page was told one. */
   story: STORY.nullable().optional(),
+  /**
+   * For a slice shown from several stories: for every task of the plan, by its id, the story it
+   * is to be created under, or null to leave it uncreated. What the page showed for the tasks
+   * that have a story, and the person's own pick for each that has none. Left out, the plan is
+   * approved and no task is created for such a slice.
+   */
+  placing: z
+    .record(z.string().regex(/^[A-Za-z0-9._-]{1,40}$/), STORY.nullable())
+    .refine((placing) => Object.keys(placing).length <= MAX_TASKS_PER_CALL, 'names too many tasks')
+    .optional(),
 });
+export type Placing = Record<string, string | null>;
+
+/** The fixed words for an approval whose placing of the tasks is not what the slice now gives. */
+export const PLACEMENT_CHANGED =
+  'Where the tasks of this plan would go is not what this approval says: the plan, the stories of the slice or the repos of a platform have changed since the page was read, or a task was given no choice. Nothing was created and nothing was approved. Read the page again and approve there.';
 
 /** The fixed words for a save or an approval made from a plan the slice no longer holds as its own. */
 export const PLAN_CHANGED =
@@ -84,6 +105,8 @@ type Code =
   | 'no_plan'
   | 'plan_changed'
   | 'plan_not_for_slice'
+  | 'placement_changed'
+  | 'tasks_not_all_created'
   | 'approval_not_recorded'
   | 'draft_not_configured'
   | 'agent_cannot_explore'
@@ -259,7 +282,7 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
   // plan, by its hash: the one that names the plan shown is the plan's, wherever it is.
   const approvals = everyNote(approvalNote).flatMap((one) => {
     const named = one.text.match(/^Plan ([0-9a-f]{64}) approved\b/)?.[1];
-    return named ? [{ hash: named, by: one.by, on: one.on }] : [];
+    return named ? [{ hash: named, by: one.by, on: one.on, text: one.text }] : [];
   });
   const approval = approvals.find((one) => one.hash === hash) ?? approvals[0];
   const approved = approval?.hash;
@@ -313,6 +336,21 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
       ),
     );
   }
+  // A story that has left the slice took its tasks with it: said, with where they are. Never moved.
+  if (approval !== undefined && approved === hash) notices.push(...outOfView(slice, approval.text));
+  // Where each task would be created, for a slice shown from several stories: shown before
+  // anything is created, and said back by the approval.
+  let placement: { platforms: StoryPlatforms; tasks: TaskPlacement[] } | null = null;
+  if (fromSeveralStories(slice) && approved !== hash) {
+    try {
+      placement = await placementOf(deps, slice, stored.plan, false);
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      notices.push(
+        'Where each task of this plan would go could not be read just now: the stories of this slice could not be read. Read the page again before approving; approved as it is, no task would be created.',
+      );
+    }
+  }
   return {
     canWrite,
     notices,
@@ -325,8 +363,67 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
       findings,
       routes,
       approval: approval ? { hash: approval.hash, by: approval.by, current: approval.hash === hash } : null,
+      ...(placement
+        ? {
+            placement: {
+              stories: placement.platforms.stories.map(({ key, platform }) => ({ key, platform })),
+              tasks: placement.tasks.map((one) => ({
+                ref: one.ref,
+                under: one.under,
+                platform: one.under === null ? null : one.platform,
+                why: one.under === null ? unplacedWords(one) : null,
+              })),
+            },
+          }
+        : {}),
     },
   };
+}
+
+/**
+ * Where each task of a plan would go for a slice shown from several stories, by the stories'
+ * platforms and each platform's repos; null where the tracker does not say (it never shows a
+ * slice that way, or this is no such slice now). A repo that is no `owner/name` is no
+ * platform's. Rejects when the stories cannot be read.
+ */
+async function placementOf(
+  deps: Pick<Deps, 'tracker'>,
+  slice: Pick<Slice, 'key'>,
+  plan: Plan,
+  fresh: boolean,
+): Promise<{ platforms: StoryPlatforms; tasks: TaskPlacement[] } | null> {
+  const platforms = (await deps.tracker.storyPlatforms?.(slice.key, { fresh })) ?? null;
+  if (!platforms || platforms.stories.length < 2) return null;
+  return {
+    platforms,
+    tasks: placeTasks(
+      platforms,
+      plan.tasks.map((task) => ({ ref: task.id, repo: task.repo })),
+    ),
+  };
+}
+
+/** A line of an approval's list of tasks: `  CLAIM-41 (T2) under CLAIM-31`, with or without `, placed by hand`. */
+const TASK_UNDER =
+  /^\s*([A-Za-z][A-Za-z0-9_]*-\d+) \(([A-Za-z0-9._-]{1,40})\) under ([A-Za-z][A-Za-z0-9_]*-\d+)(?:, placed by hand)?$/;
+
+/**
+ * What to say when tasks the approval names sit under a story that is no longer one of the
+ * slice's stories: they went with it, and are no longer among the slice's tasks. One sentence
+ * for each such story, naming the tasks and where they are. Nothing is moved, ever.
+ */
+function outOfView(slice: Pick<Slice, 'key' | 'grouped'>, approval: string): string[] {
+  const now = new Set(slice.grouped?.from ?? [slice.key]);
+  const gone = new Map<string, string[]>();
+  for (const line of approval.split('\n')) {
+    const [, key, ref, story] = TASK_UNDER.exec(line) ?? [];
+    if (key === undefined || ref === undefined || story === undefined || now.has(story)) continue;
+    gone.set(story, [...(gone.get(story) ?? []), `${ref} (${key})`]);
+  }
+  return [...gone].slice(0, 5).map(([story, tasks]) => {
+    const many = tasks.length > 1;
+    return `${many ? 'Tasks' : 'A task'} named in the approved plan ${many ? 'are' : 'is'} no longer in view here: ${tasks.slice(0, 20).join(', ')} ${many ? 'are' : 'is'} under ${brief(story, 60)}, which is no longer one of this slice\u2019s stories. ${many ? 'They are' : 'It is'} still there in the tracker, under that story. Rangefinder never moves a task from one story to another.`;
+  });
 }
 
 /** The plan on a slice and what the rules say of it now. Reads only. */
@@ -542,6 +639,18 @@ const clip = (text: string): string =>
     ? text
     : `${text.slice(0, MAX_NOTE_CHARS - 40)}\n(cut: too long to keep whole)`;
 
+/** What became of the tasks of a plan approved for a slice shown from several stories. */
+export interface PlacedTasks {
+  created: PlacedRefKey[];
+  existing: PlacedRefKey[];
+  /** The task ids a person placed by hand: the plan's repo led to no one story. */
+  byHand: string[];
+  /** The tasks the person left uncreated, each with why it had no story. */
+  left: Array<{ ref: string; why: string }>;
+  /** Each of the slice's stories with its platform, as they were read for the approval. */
+  stories: ReadonlyArray<{ key: string; platform: string }>;
+}
+
 export interface ApprovalResult {
   hash: string;
   created: TaskRefKey[];
@@ -550,13 +659,129 @@ export interface ApprovalResult {
   recorded: boolean;
   /** True when no task was created because the slice is shown from several stories. */
   noTasks?: boolean;
+  /** For a slice shown from several stories whose tasks were placed: which went under which story. */
+  placed?: PlacedTasks;
 }
+
+const refused = (reason: string = PLACEMENT_CHANGED): PlanRequestError =>
+  new PlanRequestError('placement_changed', 409, reason);
+
+/** `T1 is CLAIM-41 under CLAIM-30 (ios)`: one task, the story it is under and that story's platform. */
+const placedWords = (task: PlacedRefKey, stories: PlacedTasks['stories']): string => {
+  const platform = stories.find((story) => story.key === task.under)?.platform;
+  return `${task.ref} is ${task.key} under ${task.under}${platform ? ` (${platform})` : ''}`;
+};
+
+/** Lines of at most `max` characters, each begun with `lead`, that between them say every part. */
+function linesOf(lead: string, parts: readonly string[], max = 280): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const part of parts) {
+    if (line !== '' && lead.length + line.length + part.length + 2 > max) {
+      lines.push(`${lead}${line}`);
+      line = '';
+    }
+    line = line === '' ? part : `${line}; ${part}`;
+  }
+  if (line !== '') lines.push(`${lead}${line}`);
+  return lines;
+}
+
+/**
+ * The tasks of a plan for a slice shown from several stories, each created under the story the
+ * approval names for it. The approval must say, for every task, what the slice gives now: the
+ * one story whose platform has the task's repo, or, for a task with no such story, the person's
+ * own pick of a story of the slice, or null to leave it. Anything else and nothing is created.
+ * When the tracker fails part of the way the approval is not recorded: it is said which tasks
+ * were created and which were not, in the answer and in the gate log, and approving again
+ * creates the rest and nothing twice.
+ */
+async function createPlaced(
+  deps: Deps,
+  slice: Slice,
+  plan: Plan,
+  hash: string,
+  wanted: readonly NewTask[],
+  placing: Placing,
+  person: User,
+): Promise<PlacedTasks> {
+  const writer = writerOrFail(deps);
+  if (!fromSeveralStories(slice) || writer.createTasksUnder === undefined) throw refused();
+  // Read now: what the page showed may be minutes old.
+  const found = await placementOf(deps, slice, plan, true);
+  if (!found) throw refused();
+  const stories = new Set(found.platforms.stories.map((story) => story.key));
+  const known = new Set(found.tasks.map((task) => task.ref));
+  if (Object.keys(placing).some((ref) => !known.has(ref))) throw refused();
+  const under = new Map<string, string>();
+  const byHand: string[] = [];
+  const left: PlacedTasks['left'] = [];
+  for (const task of found.tasks) {
+    // Every task is spoken for, one way or the other: none is created, or left, by default.
+    if (!Object.hasOwn(placing, task.ref)) throw refused();
+    const chosen = placing[task.ref] ?? null;
+    if (task.under !== null) {
+      if (chosen !== task.under) throw refused();
+      under.set(task.ref, task.under);
+    } else if (chosen === null) {
+      left.push({ ref: task.ref, why: unplacedWords(task) });
+    } else {
+      if (!stories.has(chosen)) throw refused();
+      under.set(task.ref, chosen);
+      byHand.push(task.ref);
+    }
+  }
+  const create = wanted.flatMap((task) => {
+    const story = under.get(task.ref);
+    return story === undefined ? [] : [{ ...task, under: story }];
+  });
+  const placed: PlacedTasks = { created: [], existing: [], byHand, left, stories: found.platforms.stories };
+  if (create.length === 0) return placed;
+  let made: Awaited<ReturnType<NonNullable<typeof writer.createTasksUnder>>>;
+  try {
+    made = await writer.createTasksUnder(slice.key, create, person);
+  } catch (error) {
+    // The stories changed between the reading and the write: the writer created nothing.
+    if (
+      error instanceof SliceStoriesRefusedError &&
+      ['not_a_story', 'grouping_changed'].includes(error.code)
+    ) {
+      throw refused(`${error.reason} Nothing was created and nothing was approved.`);
+    }
+    throw error;
+  }
+  if (!made) throw new PlanRequestError('slice_not_found', 404);
+  placed.created = made.created;
+  placed.existing = made.existing;
+  if (made.failed.length > 0) {
+    const there = [...made.created, ...made.existing].map((task) => placedWords(task, placed.stories));
+    const not = made.failed.map((ref) => brief(ref, 40)).join(', ');
+    for (const line of linesOf(`Plan ${hash.slice(0, 12)} approval not finished: `, [
+      ...there,
+      `not created: ${not}`,
+    ])) {
+      await recordGate(deps, slice.key, line, person);
+    }
+    throw new PlanRequestError(
+      'tasks_not_all_created',
+      502,
+      `Created: ${keysUnder(made.created) || 'none'}. Not created, because the tracker failed part of the way: ${not}. The approval was not recorded. Approve again: a task already created is never created twice.`,
+    );
+  }
+  return placed;
+}
+
+const keysUnder = (tasks: readonly PlacedRefKey[]): string =>
+  tasks.map((task) => `${task.key} (${task.ref}) under ${task.under}`).join(', ');
 
 /**
  * One person approves one plan: its tasks are created under the slice and the approval is recorded
  * on the ticket with the plan's hash. Refused when the plan is not a plan for this slice as it is
  * now; every other finding is advice the person may overrule. Sets no status, assigns nobody, and
  * leaves alone any task already created for the plan.
+ *
+ * For a slice shown from several stories no task is created unless the approval says where each
+ * goes (`placing`): then each is created under the story named for it, as `createPlaced` has it.
  */
 export async function approvePlan(
   deps: Deps,
@@ -565,6 +790,7 @@ export async function approvePlan(
   person: User,
   /** True when the plan is the one kept on the slice, which the tracker vouches was made for it. */
   kept = false,
+  placing?: Placing,
 ): Promise<ApprovalResult> {
   const writer = writerOrFail(deps);
   const blocking = checkPlanRules(asPlanned(slice, plan, kept), plan).findings.filter(
@@ -582,11 +808,17 @@ export async function approvePlan(
   }
   const hash = planHash(plan);
   const wanted = tasksOrFail(plan, hash);
-  // For a slice shown from several stories no task is created: which story should own each is a
-  // person's to decide. The tracker's writer refuses too, should the stories have changed since.
+  // For a slice shown from several stories no task is created by the plain way: which story
+  // owns each is said by the approval, or nothing is created. The tracker's writer refuses too,
+  // should the stories have changed since.
   let result: Awaited<ReturnType<typeof writer.createTasks>>;
   let noTasks = fromSeveralStories(slice);
-  if (noTasks) {
+  let placed: PlacedTasks | null = null;
+  if (placing !== undefined) {
+    placed = await createPlaced(deps, slice, plan, hash, wanted, placing, person);
+    noTasks = false;
+    result = { created: placed.created, existing: placed.existing };
+  } else if (noTasks) {
     result = { created: [], existing: [] };
   } else {
     try {
@@ -607,6 +839,32 @@ export async function approvePlan(
   const spare = everyNote(await deps.tracker.getNote(slice.key, PLAN_APPROVAL_MARKER)).flatMap((one) =>
     one.id !== undefined && !/^Plan [0-9a-f]{64} approved\b/.test(one.text) ? [one.id] : [],
   );
+  const tasksSaid = (): string[] => {
+    if (noTasks) return [GROUPED_TASKS_REFUSED];
+    if (placed === null) {
+      return [
+        'Tasks:',
+        ...[...result.created, ...result.existing].map((task) => `  ${task.key} (${task.ref})`),
+      ];
+    }
+    // Which task is under which story: what the slice's page reads when a story later leaves.
+    const hand = new Set(placed.byHand);
+    const there = [...placed.created, ...placed.existing];
+    return [
+      ...(there.length > 0
+        ? [
+            'Tasks:',
+            ...there.map(
+              (task) =>
+                `  ${task.key} (${task.ref}) under ${task.under}${hand.has(task.ref) ? ', placed by hand' : ''}`,
+            ),
+          ]
+        : ['No task was created.']),
+      ...(placed.left.length > 0
+        ? [`Left uncreated: ${placed.left.map((one) => `${one.ref} (${one.why})`).join('; ')}.`]
+        : []),
+    ];
+  };
   const approval = await writer.upsertNote(slice.key, {
     marker: PLAN_APPROVAL_MARKER,
     part: hash,
@@ -618,12 +876,7 @@ export async function approvePlan(
         `Plan ${hash} approved by ${brief(person.name, 80)} on ${deps.clock.now().toISOString().slice(0, 10)}.`,
         'If the plan changes, this approval no longer covers it.',
         '',
-        ...(noTasks
-          ? [GROUPED_TASKS_REFUSED]
-          : [
-              'Tasks:',
-              ...[...result.created, ...result.existing].map((task) => `  ${task.key} (${task.ref})`),
-            ]),
+        ...tasksSaid(),
       ].join('\n'),
     ),
   });
@@ -634,9 +887,33 @@ export async function approvePlan(
       slice.key,
       noTasks
         ? `Plan ${hash.slice(0, 12)} approved: no task created (the slice is shown from several stories)`
-        : `Plan ${hash.slice(0, 12)} approved: ${plural(result.created.length)} created, ${result.existing.length} already there`,
+        : `Plan ${hash.slice(0, 12)} approved: ${plural(result.created.length)} created, ${result.existing.length} already there${
+            placed !== null && placed.left.length > 0 ? `, ${placed.left.length} left uncreated` : ''
+          }`,
       person,
     );
+    // For a slice shown from several stories: which task went under which story, which were
+    // placed by hand and by whom, and which were left.
+    if (placed !== null) {
+      const { stories } = placed;
+      const hand = new Set(placed.byHand);
+      const there = [...placed.created, ...placed.existing];
+      const lines = [
+        ...linesOf(
+          `Tasks of plan ${hash.slice(0, 12)}: `,
+          there.filter((task) => !hand.has(task.ref)).map((task) => placedWords(task, stories)),
+        ),
+        ...linesOf(
+          `Placed by hand by ${brief(person.name.replace(/[:\uFF1A\uA789\u2236\uFE55]/g, ' '), 80)}: `,
+          there.filter((task) => hand.has(task.ref)).map((task) => placedWords(task, stories)),
+        ),
+        ...linesOf(
+          'Left uncreated: ',
+          placed.left.map((one) => `${one.ref} (${one.why})`),
+        ),
+      ];
+      for (const line of lines) await recordGate(deps, slice.key, line, person);
+    }
   }
   return {
     hash,
@@ -644,6 +921,7 @@ export async function approvePlan(
     existing: result.existing,
     recorded: approval !== null,
     ...(noTasks ? { noTasks: true } : {}),
+    ...(placed !== null ? { placed } : {}),
   };
 }
 
@@ -651,7 +929,9 @@ const plural = (n: number): string => `${n} task${n === 1 ? '' : 's'}`;
 
 /** What an approval did, in sentences. A task already there for its id is never changed, and that is said. */
 export function approvalNotices(result: ApprovalResult): string[] {
-  const keys = (tasks: TaskRefKey[]) => tasks.map((task) => `${task.key} (${task.ref})`).join(', ');
+  const { placed } = result;
+  const keys = (tasks: TaskRefKey[]) =>
+    placed ? keysUnder(tasks as PlacedRefKey[]) : tasks.map((task) => `${task.key} (${task.ref})`).join(', ');
   const lines: string[] = [];
   if (result.noTasks === true) return [GROUPED_TASKS_REFUSED];
   if (result.created.length > 0)
@@ -659,6 +939,12 @@ export function approvalNotices(result: ApprovalResult): string[] {
   if (result.existing.length > 0) {
     lines.push(
       `${result.created.length === 0 ? 'No task was created. ' : ''}Already there for the same task ids, and left as they are: ${keys(result.existing)}. If this plan changes what they do, edit them in the tracker.`,
+    );
+  }
+  if (placed && placed.left.length > 0) {
+    const one = placed.left.length === 1;
+    lines.push(
+      `Not created, as you chose: ${placed.left.map((task) => `${task.ref} (${task.why})`).join('; ')}. Create ${one ? 'it' : 'them'} in the tracker if ${one ? 'it is' : 'they are'} wanted.`,
     );
   }
   return lines;
@@ -672,6 +958,8 @@ export async function approveStoredPlan(
   actor: User,
   options: PageOptions = {},
   story?: string | null,
+  /** For a slice shown from several stories: where each task goes, as the page showed and the person chose. */
+  placing?: Placing,
 ): Promise<PlanPageResponse> {
   const slice = await sliceOrFail(deps, sliceKey);
   writerOrFail(deps);
@@ -684,7 +972,7 @@ export async function approveStoredPlan(
   if (story != null && stored.on !== null && story !== stored.on) {
     throw new PlanRequestError('plan_changed', 409, PLAN_CHANGED);
   }
-  const result = await approvePlan(deps, slice, stored.plan, actor, stored.vouched);
+  const result = await approvePlan(deps, slice, stored.plan, actor, stored.vouched, placing);
   if (!result.recorded) {
     throw new PlanRequestError(
       'approval_not_recorded',

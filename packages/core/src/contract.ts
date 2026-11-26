@@ -279,6 +279,8 @@ export const BoardTaskSchema = z.object({
   blockers: z.array(BoardBlockerSchema).max(MAX_CARD_BLOCKERS),
   /** Every blocker the task has, listed or not. */
   blockerCount: z.number().int().min(0),
+  /** For a task of a slice shown from several stories: the platform of the story it is, or is under. */
+  platform: z.string().min(1).max(30).optional(),
   ...movable(),
 });
 export type BoardTask = z.infer<typeof BoardTaskSchema>;
@@ -692,6 +694,32 @@ export const CheckedPlanSchema = z.object({
       current: z.boolean(),
     })
     .nullable(),
+  /**
+   * Only for a slice the tracker shows from several stories, one for each platform: where each
+   * task of the plan would be created on approval. A task goes under the story whose platform
+   * has its repo; one with no such story, or more than one, has `under` null and `why` in plain
+   * words, and is created only under a story a person picks. An approval says this back, with
+   * the person's picks, so that nothing is created that was not shown.
+   */
+  placement: z
+    .object({
+      /** The slice's stories, the one it is shown under first, each with its platform. */
+      stories: z
+        .array(z.object({ key: z.string().min(1).max(100), platform: z.string().min(1).max(30) }))
+        .max(50),
+      tasks: z
+        .array(
+          z.object({
+            /** The plan's task id. */
+            ref: z.string().min(1).max(40),
+            under: z.string().min(1).max(100).nullable(),
+            platform: z.string().min(1).max(30).nullable(),
+            why: z.string().max(600).nullable(),
+          }),
+        )
+        .max(100),
+    })
+    .optional(),
 });
 export type CheckedPlan = z.infer<typeof CheckedPlanSchema>;
 

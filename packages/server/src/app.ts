@@ -609,6 +609,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         c.get('user'),
         page(c),
         request.data.story,
+        request.data.placing,
       ),
     );
   });
