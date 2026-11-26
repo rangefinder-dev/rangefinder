@@ -451,6 +451,32 @@ test('an unmapped status reported in other words is passed on as it is', async (
   expect(tracker.problems[1]?.fix).toMatch(/tracker\.statusMap/);
 });
 
+test('with stories shown as one slice, the tracker section says what can and cannot be kept on such a slice', async () => {
+  const platformStories = { platforms: { ios: { prefixes: ['[iOS]'] }, android: { prefixes: ['[And]'] } } };
+  const on = config({ tracker: { ...jira, writes: { enabled: true }, platformStories } });
+  const text = section(await checkSetup(parts(on)), 'tracker').lines.join('\n');
+  expect(text).toMatch(
+    /Stories shown as one slice \(tracker\.platformStories\), with writes on: .*plan.*check.*approval.*gate log.*specification.*evidence.*flag.*release decision.*kept on the story the slice is shown under.*read from every one of its stories/,
+  );
+  expect(text).toMatch(/Not available for such a slice: creating the tasks of an approved plan/);
+  expect(text).toMatch(/can still be kept, checked and approved/);
+  expect(text).toMatch(/at most 6 such readings a minute, for moves and notes together/);
+  expect(text).toMatch(/The key of such a slice can change/);
+
+  const off = config({ tracker: { ...jira, platformStories } });
+  const readOnly = section(await checkSetup(parts(off)), 'tracker').lines.join('\n');
+  expect(readOnly).toMatch(
+    /Stories shown as one slice \(tracker\.platformStories\), with writes off: .*read from every one of its stories.*nothing can be recorded/,
+  );
+  expect(readOnly).not.toMatch(/Not available for such a slice/);
+
+  // With the setting off, nothing is said of it.
+  const plain = config({ tracker: { ...jira, writes: { enabled: true } } });
+  expect(section(await checkSetup(parts(plain)), 'tracker').lines.join('\n')).not.toMatch(
+    /Stories shown as one slice/,
+  );
+});
+
 test('with writes on, the tracker section says so and that nothing was written', async () => {
   const given = config({ tracker: { ...jira, writes: { enabled: true } } });
   const text = section(await checkSetup(parts(given)), 'tracker').lines.join('\n');

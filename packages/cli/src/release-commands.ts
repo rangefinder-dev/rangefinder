@@ -17,8 +17,14 @@ import {
   type SliceProofResponse,
   shortHash,
   type User,
+  unknownExampleTags,
 } from '@rangefinder-dev/core';
-import { NOTE_UNREADABLE, NoteNotKeptError, NoteUnreadableError } from '@rangefinder-dev/ports';
+import {
+  NOTE_UNREADABLE,
+  NoteNotKeptError,
+  NoteUnreadableError,
+  SliceStoriesRefusedError,
+} from '@rangefinder-dev/ports';
 import {
   addEvidence,
   EvidenceNoteFullError,
@@ -273,15 +279,26 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
     }
     if (error instanceof EvidenceNoteFullError || error instanceof NoteNotKeptError)
       throw new InputError(error.message);
+    // For a slice shown from several stories: its stories could not be read, or are not what
+    // they were. Nothing was written, and the fixed phrase says so.
+    if (error instanceof SliceStoriesRefusedError) throw new InputError(error.reason);
     if (error instanceof EvidenceFullError) throw new InputError(`${error.message}.`);
     throw error;
   }
   if (!kept) throw new InputError(`Slice ${brief(options.slice, 60)} could not be written to.`);
 
   const flagWords = options.flag === 'n/a' ? 'with no flag state (n/a)' : `with the flag ${options.flag}`;
-  const out = [
+  const stories = slice.grouped && slice.grouped.from.length > 1 ? slice.grouped.from : [];
+  const out: string[] = [];
+  // The key given was a story of the slice, not the key it is shown under: say where this went.
+  if (stories.length > 0 && options.slice.trim().toUpperCase() !== slice.key.toUpperCase()) {
+    out.push(
+      `${brief(options.slice.trim().toUpperCase(), 60)} is one of the stories of a slice shown from ${stories.length} stories (${stories.slice(0, 12).join(', ')}${stories.length > 12 ? ', ...' : ''}). The evidence is recorded for that slice, ${slice.key}.`,
+    );
+  }
+  out.push(
     `${slice.key}: evidence recorded for ${options.environment}, ${flagWords}, from ${count(files.length, 'file')} (${count(cases.length, 'test')}).`,
-  ];
+  );
   const width = Math.max(0, ...slice.examples.map((example) => example.id.length));
   const err: string[] = [];
   for (const example of slice.examples) {
@@ -322,6 +339,7 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
       `Warning: a test names an example the slice does not have: ${read.run.unknown.join(', ')}. Nothing was recorded for it.`,
     );
   }
+  err.push(...storyTagWarnings(slice, stories, cases));
   if (slice.examples.length === 0)
     err.push('Warning: the slice has no acceptance examples, so no test can prove one.');
   const tally = (result: string) => read.entries.filter((entry) => entry.result === result).length;
@@ -337,6 +355,46 @@ export async function evidenceReportCommand(deps: Deps, options: EvidenceReportO
     AUTOMATION,
   );
   return { out, err };
+}
+
+/** The most tags naming a story that one report warns of. */
+const MAX_STORY_TAGS = 20;
+
+/**
+ * For a slice shown from several stories: the tags in the run that are shaped like an example of
+ * one of its OTHER stories. An example's id is named after one key only (the key the slice was
+ * shown under when its examples were given their ids), and a test proves an example only by that
+ * id. A tag with another story's key proves nothing, and is said, with the id to use: evidence is
+ * never attached by guessing which example a story's tag meant.
+ */
+function storyTagWarnings(
+  slice: { key: string; examples: ReadonlyArray<{ id: string }> },
+  stories: readonly string[],
+  cases: readonly JUnitCase[],
+): string[] {
+  if (stories.length === 0) return [];
+  const ids = slice.examples.map((example) => example.id);
+  // What the ids are named after: the part before the last hyphen of the first, or the slice's key.
+  const namedAfter = ids[0]?.replace(/-[^-]*$/, '') || slice.key;
+  const found = new Set<string>();
+  for (const story of stories) {
+    if (story.toUpperCase() === namedAfter.toUpperCase() || story.toUpperCase() === slice.key.toUpperCase())
+      continue;
+    for (const one of cases) {
+      for (const tag of unknownExampleTags(`${one.suite} ${one.name}`, story, ids)) {
+        if (found.size < MAX_STORY_TAGS) found.add(`${story.toUpperCase()}\u0001${tag}`);
+      }
+    }
+  }
+  return [...found].map((entry) => {
+    const [story = '', tag = ''] = entry.split('\u0001');
+    const wanted = `${namedAfter}${tag.slice(story.length)}`;
+    const known = ids.find((id) => id.toUpperCase() === wanted.toUpperCase());
+    const use = known
+      ? `The id to use is ${known}.`
+      : `The slice has no example ${brief(wanted, 100)}: its examples are ${ids.length > 0 ? ids.slice(0, 20).join(', ') : 'none'}.`;
+    return `Warning: a test names ${brief(tag, 100)}. ${story} is one of the stories of this slice, not the slice: its examples are named after ${namedAfter}. Nothing was recorded for that tag. ${use}`;
+  });
 }
 
 const refusal = (error: unknown, what: string): never => {

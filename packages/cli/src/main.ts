@@ -13,7 +13,7 @@ import {
   type RangefinderConfig,
 } from '@rangefinder-dev/compose';
 import type { SlicesResponse } from '@rangefinder-dev/core';
-import { PortUnavailableError } from '@rangefinder-dev/ports';
+import { PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
 import {
   boardMessage,
   buildBoard,
@@ -390,6 +390,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     if (error instanceof InputError) {
       io.err(error.message);
+      return EXIT.input;
+    }
+    // Something not written for a slice shown from several stories: the fixed phrase says why.
+    if (error instanceof SliceStoriesRefusedError) {
+      io.err(error.reason);
       return EXIT.input;
     }
     if (error instanceof ConfigError) {

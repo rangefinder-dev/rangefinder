@@ -10,7 +10,7 @@ import {
   parsePlanText,
   readGuidance,
 } from '@rangefinder-dev/plan';
-import { MAX_NOTE_CHARS } from '@rangefinder-dev/ports';
+import { GROUPED_TASKS_REFUSED, MAX_NOTE_CHARS } from '@rangefinder-dev/ports';
 import {
   type ApprovalResult,
   approvePlan,
@@ -245,8 +245,25 @@ export async function planTasksCommand(
       `No tasks were created: the plan was refused because ${error.reason ?? error.code}.`,
     );
   }
-  if (!result.recorded)
-    notes.push('Note: the tasks were created, but the approval could not be recorded on the slice.');
+  if (!result.recorded) {
+    notes.push(
+      result.noTasks === true
+        ? 'Note: the approval could not be recorded on the slice.'
+        : 'Note: the tasks were created, but the approval could not be recorded on the slice.',
+    );
+  }
+  // A slice shown from several stories: approved, and no task created. The fixed phrase says why.
+  if (result.noTasks === true) {
+    return {
+      out: [
+        GROUPED_TASKS_REFUSED,
+        ...(result.recorded
+          ? [`Recorded that ${brief(person.name, 80)} approved plan ${hash.slice(0, 12)} for ${slice.key}.`]
+          : []),
+      ],
+      err: notes,
+    };
+  }
 
   return {
     out: [

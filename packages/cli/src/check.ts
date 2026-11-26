@@ -28,6 +28,8 @@ import {
   type AgentRuntime,
   agentFailureOf,
   type Documents,
+  freshReadingsPerMinute,
+  GROUPED_TASKS_REFUSED,
   type Notifier,
   PortUnavailableError,
   type RankSource,
@@ -781,6 +783,7 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
         ? 'Writes are switched on (tracker.writes.enabled). This check did not try to write, so it does not show whether writing works.'
         : 'Writes are off (tracker.writes.enabled): Rangefinder only reads this tracker.',
     );
+    if (config.tracker.platformStories) lines.push(...storiesAndWrites(config.tracker));
   }
   const result = section('tracker', lines, problems);
   return {
@@ -788,6 +791,27 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     ...(unmapped.length > 0 ? { unmappedStatuses: unmapped } : {}),
     ...(defectCounts ? { defects: defectCounts } : {}),
   };
+}
+
+/**
+ * What can and cannot be kept on a slice shown from several stories, for a config that shows
+ * stories that way. Fixed words: nothing is asked of the tracker to say them.
+ */
+function storiesAndWrites(tracker: {
+  writes: { enabled: boolean };
+  moves?: { perMinute: number } | undefined;
+}): string[] {
+  if (!tracker.writes.enabled) {
+    return [
+      'Stories shown as one slice (tracker.platformStories), with writes off: the notes of such a slice are read from every one of its stories, and nothing can be recorded.',
+    ];
+  }
+  return [
+    'Stories shown as one slice (tracker.platformStories), with writes on: every note of such a slice (its plan, its plan check, its approval, its gate log, its specification, its evidence, the steps of its flag and its release decisions) is kept on the story the slice is shown under, and read from every one of its stories. A release lists such a slice once, with its stories. `rangefinder evidence report --slice` takes the key of any of its stories.',
+    `  Before each write the stories are read, to know which story that is: from the reading the boards hold when it is a few seconds old, and otherwise afresh (at most ${freshReadingsPerMinute(tracker.moves)} such readings a minute, for moves and notes together). When they cannot be read, or the slice is no longer shown under the key asked for, nothing is written.`,
+    `  Not available for such a slice: creating the tasks of an approved plan. ${GROUPED_TASKS_REFUSED}`,
+    '  The key of such a slice can change (it is the lowest issue number among its stories in scope). What was kept under an earlier key still counts for as long as that story is one of its stories, and its page says so; once that story is out of tracker.scope its notes are no longer read. Keep finished stories in scope: see docs/jira.md.',
+  ];
 }
 
 /** For a GitHub App: asks which installation covers a repo's owner, minting a token for it on the way. */

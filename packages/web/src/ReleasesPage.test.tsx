@@ -192,6 +192,47 @@ describe('the release page', () => {
     expect(screen.getByText(/neither a slice, a task nor a defect/)).toBeVisible();
   });
 
+  it('a slice shown from several stories is one ticket, with each of its stories and what it is to the release', async () => {
+    const grouped: ReleasePackResponse = {
+      ...pack,
+      items: [
+        {
+          ...item,
+          key: 'CLAIM-30',
+          title: 'See a claim change status',
+          group: 'attention',
+          reason:
+            'Not dark, and not proved in production. Of its 3 stories, CLAIM-30 and CLAIM-31 carry this release; CLAIM-32 does not.',
+          stories: [
+            {
+              key: 'CLAIM-30',
+              title: '[iOS] See a claim <b>change</b>',
+              url: null,
+              inRelease: true,
+              dark: false,
+            },
+            { key: 'CLAIM-31', title: '[And] See a claim change', url: null, inRelease: true, dark: true },
+            { key: 'CLAIM-32', title: '[Web] See a claim change', url: null, inRelease: false, dark: null },
+          ],
+        },
+      ],
+    };
+    answering(() => jsonResponse(200, grouped));
+    show();
+    const attention = await screen.findByRole('region', { name: 'Needs attention (1)' });
+    expect(within(attention).getAllByRole('link', { name: 'CLAIM-30' })).toHaveLength(1);
+    const stories = within(attention).getByRole('list', { name: 'The stories of CLAIM-30' });
+    const lines = within(stories)
+      .getAllByRole('listitem')
+      .map((line) => line.textContent);
+    expect(lines).toEqual([
+      'CLAIM-30 [iOS] See a claim <b>change</b>: in this release',
+      'CLAIM-31 [And] See a claim change: in this release, carries the dark label',
+      'CLAIM-32 [Web] See a claim change: not in this release',
+    ]);
+    expect(within(attention).getByText(/Shown as one slice from 3 stories/)).toBeVisible();
+  });
+
   it('shows each document as text, to copy or to download', async () => {
     const user = userEvent.setup();
     const copied: string[] = [];

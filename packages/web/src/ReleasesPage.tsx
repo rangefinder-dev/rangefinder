@@ -35,6 +35,24 @@ function Item({ item }: { item: ReleaseItem }) {
       </span>
       {/* The reason says where it stands, and for anything not merged or not known, that too. */}
       <p className="release-item-reason">{item.reason}</p>
+      {/* A slice the tracker holds as several stories: one ticket here, and each story said. */}
+      {item.stories && (
+        <>
+          <p className="release-item-reason">
+            Shown as one slice from {plural(item.stories.length, 'story', 'stories')}. In the tracker they are
+            separate stories:
+          </p>
+          <ul className="release-item-stories" aria-label={`The stories of ${item.key}`}>
+            {item.stories.map((story) => (
+              <li key={story.key}>
+                <span className="key">{story.key}</span> {story.title}:{' '}
+                {story.inRelease ? 'in this release' : 'not in this release'}
+                {story.dark === true ? ', carries the dark label' : ''}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {item.darkTasks.length > 0 && (
         <p className="release-item-reason">Dark tasks in this release: {item.darkTasks.join(', ')}.</p>
       )}
