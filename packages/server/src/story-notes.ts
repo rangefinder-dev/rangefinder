@@ -14,7 +14,7 @@ import {
   wasKeptAs,
 } from '@rangefinder-dev/ports';
 import { proofMarker, RELEASE_DECISION_MARKER } from '@rangefinder-dev/release';
-import { SPEC_LOG_MARKER, SPEC_MARKER } from '@rangefinder-dev/specify';
+import { SPEC_LOG_MARKER, SPEC_MARKER, specificationReads } from '@rangefinder-dev/specify';
 import { GATE_LOG_MARKER, recordGate } from './gate-log.js';
 import { PLAN_APPROVAL_MARKER, PLAN_MARKER } from './plan-page.js';
 
@@ -47,6 +47,8 @@ interface Kind {
   union?: boolean;
   /** For the kinds a person can choose between. */
   choose?: 'plan' | 'specification';
+  /** For those kinds: whether a note's text reads as one. One that does not is never offered, and never chosen. */
+  reads?: (text: string) => boolean;
   /** False for a kind that is never copied: an approval is only ever the act of whoever approved. */
   carried?: boolean;
   /** A kind that belongs to another (the check of a plan, the log of a specification) and goes where it goes. */
@@ -61,7 +63,14 @@ const inData = (text: string): string | null => {
 
 function kindsOf(environments: readonly string[]): Kind[] {
   return [
-    { marker: PLAN_MARKER, noun: 'its plan', when: 'its plan was kept', recorded: inData, choose: 'plan' },
+    {
+      marker: PLAN_MARKER,
+      noun: 'its plan',
+      when: 'its plan was kept',
+      recorded: inData,
+      choose: 'plan',
+      reads: (text) => parsePlanText(text).ok,
+    },
     {
       marker: PLAN_APPROVAL_MARKER,
       noun: 'the approval of its plan',
@@ -81,6 +90,7 @@ function kindsOf(environments: readonly string[]): Kind[] {
       when: 'its specification was first kept',
       recorded: inData,
       choose: 'specification',
+      reads: specificationReads,
     },
     {
       marker: SPEC_LOG_MARKER,
@@ -318,8 +328,19 @@ export async function storyNotes(deps: Pick<Deps, 'tracker' | 'config'>, slice: 
     const note = notes[kind.marker];
     if (!note?.stories) continue;
     const { on, also } = note.stories;
-    const others = (note.stories.others ?? []).filter((other) => other.part === undefined);
-    if (others.length > 0 && kind.union !== true && kind.choose) {
+    // One that cannot be read is nothing to choose: it is named as damaged where its kind is read.
+    const reads = kind.reads ?? (() => true);
+    const whole = (note.stories.others ?? []).filter((other) => other.part === undefined);
+    const others = whole.filter((other) => reads(other.text));
+    if (kind.choose) {
+      const unread = [...new Set(whole.filter((other) => !reads(other.text)).map((other) => other.on))];
+      if (unread.length > 0) {
+        lines.push(
+          `${and(unread.slice(0, 5).map(key))} ${unread.length === 1 ? 'holds' : 'hold'} an older ${WORDS[kind.choose]} that cannot be read (it is damaged, or was written by a newer version). It is left as it is, is not used, and cannot be chosen.`,
+        );
+      }
+    }
+    if (others.length > 0 && kind.union !== true && kind.choose && reads(note.text)) {
       const elsewhere = [...new Set(others.map((other) => other.on))];
       held.push(
         `${kind.noun} is on ${key(on)}, and ${others.length === 1 ? 'an older one' : 'older ones'} on ${and(elsewhere.slice(0, 5).map(key))}`,
@@ -421,6 +442,7 @@ export async function storyNotes(deps: Pick<Deps, 'tracker' | 'config'>, slice: 
   for (const note of untaken) {
     const kind = kinds.find((one) => one.marker === note.marker);
     if (!kind?.choose || (apart && carrying(apart, note.title).length > 0)) continue;
+    if (kind.reads && !kind.reads(note.text)) continue;
     if (choices.some((one) => one.id === note.id && one.story === note.on)) continue;
     choices.push({
       kind: kind.choose,
@@ -530,6 +552,10 @@ export async function keepNoteFrom(
   const counted = everyNote(notes[main]).find((one) => one.on === story && one.id === id);
   const other = apart?.notCounted.find((one) => one.on === story && one.id === id && one.marker === main);
   if (!counted && !other) throw new SliceStoriesRefusedError('no_such_note', { story });
+  // Whatever the page offered: a note that cannot be read is never made the slice's.
+  const reads = kind === 'plan' ? (text: string) => parsePlanText(text).ok : specificationReads;
+  if (!reads((counted ?? other)?.text ?? ''))
+    throw new SliceStoriesRefusedError('unreadable_note', { story });
   if (other && apart) {
     const still = carrying(apart, other.title);
     if (still.length > 0) throw new SliceStoriesRefusedError('title_still_used', { stories: still });

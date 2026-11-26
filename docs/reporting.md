@@ -131,7 +131,7 @@ The five parts are always in the book's order.
    - Releases due by 14 days after the period's end with no decision to release, or not to, recorded on any of their slices (`modules.release`). A release with no date is not "due".
    - What is blocked, with the first thing in its way, as the morning summary lists it. A blocked defect is called a defect. The summary lists ten; how many more are blocked is said.
    - The date is the release date of a due release the slice is in. Rangefinder holds no other needed-by date.
-5. **What has changed.** Decisions recorded in specifications' decision logs in the period, each with its why (or that none was recorded) and who recorded it; release decisions in the period; and **reversals**: a release decision that differs from the one before it for the same release. A reversal is told for release decisions only: a decision in a specification does not say which earlier one it replaces.
+5. **What has changed.** Decisions recorded in specifications' decision logs in the period, each with its why (or that none was recorded) and who recorded it; release decisions in the period; and **reversals**: a release decision that differs from the one before it for the same release, and a decision in a specification that was recorded in place of an earlier one ("Decided on 2026-11-26, in place of the decision of 2026-11-23", with the one it replaced). The earlier decision is still listed where it falls in the period, and says it was replaced. A decision in a specification is told as a change only where it was recorded in place of an earlier one.
 
 Then **Trends**: the words above, with their figures.
 

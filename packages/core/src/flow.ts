@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { STAGES, type Stage, StageSchema, stageIndex } from './stage.js';
 
 /**
- * Flow measures (the book's chapters 12 and 17): throughput and cycle time in place of points and
+ * Flow measures (the book's chapters 14 and 21): throughput and cycle time in place of points and
  * velocity, work in progress, ageing and rework beside them, and a forecast as a range.
  *
  * Everything here is pure and is worked out from the tracker's own record of when work entered

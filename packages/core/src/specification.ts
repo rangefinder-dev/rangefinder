@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * The specification of a slice (the book's chapter 7): what it must do, said as examples someone
+ * The specification of a slice (the book's chapter 8): what it must do, said as examples someone
  * could run; what it will not do; what nobody has decided yet; what was decided and why; and the
  * sessions in which three perspectives challenged the draft. It is kept in the tracker, on the
  * slice's own ticket, and nowhere else.
@@ -105,7 +105,11 @@ export const SpecQuestionSchema = z.strictObject({
 });
 export type SpecQuestion = z.infer<typeof SpecQuestionSchema>;
 
-/** One line of the decision log: what was decided, when, why, and who put their name to it. */
+/**
+ * One line of the decision log: what was decided, when, why, and who put their name to it. A line
+ * is never changed and never removed. A decision is changed by recording another that names it
+ * in `replaces`: the earlier one stays as it was written, and is shown as replaced.
+ */
 export const SpecDecisionSchema = z.strictObject({
   id: id('D'),
   what: text(MAX_SPEC_LINE),
@@ -114,6 +118,8 @@ export const SpecDecisionSchema = z.strictObject({
   at: when,
   /** Set when a model found it in a source and the person named in `by` accepted it. */
   drafted: DraftedFromSchema.nullable(),
+  /** The earlier decision this one stands in place of. Left out when it replaces none. */
+  replaces: id('D').optional(),
 });
 export type SpecDecision = z.infer<typeof SpecDecisionSchema>;
 
@@ -254,6 +260,11 @@ export const SpecOperationSchema = z.discriminatedUnion('type', [
     what: text(MAX_SPEC_LINE),
     why: line(MAX_SPEC_LINE).default(''),
     drafted: DraftedRefSchema.optional(),
+    /**
+     * The decision this one replaces: how an answer, or any decision, is changed. The earlier
+     * line is kept as it was written, and a question it answered is answered by this one.
+     */
+    replaces: id('D').optional(),
   }),
   z.strictObject({
     type: z.literal('start-session'),

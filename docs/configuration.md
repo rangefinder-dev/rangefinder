@@ -218,11 +218,11 @@ Run a harness read-only and sandboxed; the presets do. A model API whose key is 
 
 See [board.md](board.md). Among the `board` settings:
 
-| Setting                    | Meaning                                                                                                                                                                                                                                  |
-| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `board.upstreamLimit`      | The book's limit on the Upstream board's In delivery column: the most slices that may be in delivery at once. A whole number from 1 to 1000, or `null` (the default) for no limit. With it the heading says "5 of 4 slices, over limit". |
-| `board.releasedWithinDays` | How long a released or closed slice stays on the Upstream and Release boards: 1 to 90 days, default 14.                                                                                                                                  |
-| `board.limits`             | The Team board's work-in-progress limits, by column.                                                                                                                                                                                     |
+| Setting                    | Meaning                                                                                                                                                                                                                                                                      |
+| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `board.upstreamLimit`      | The book's limit on the Upstream board's In delivery column: the most slices that may be in delivery at once. A whole number from 1 to 1000, or `null` (the default) for no limit. With it the heading says "5 of 4 slices, over limit".                                     |
+| `board.releasedWithinDays` | How long a released or closed slice stays on the Upstream and Release boards: 1 to 90 days, default 14.                                                                                                                                                                      |
+| `board.limits`             | The Team board's work-in-progress limits, by column. A column left out takes the book's suggested limit (Ready 6, In build 4, In testing 3), and the board says it is a suggestion; In review and Handover have none until one is set. See [board.md](board.md), "Settings". |
 
 ```yaml
 board:

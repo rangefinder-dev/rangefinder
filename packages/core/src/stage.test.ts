@@ -1,6 +1,15 @@
 import { expect, test } from 'vitest';
 import { TrackerProblemSchema } from './contract.js';
-import { isNotStarted, isReleased, isTeamDone, STAGES, StageSchema, stageIndex } from './stage.js';
+import {
+  isNotStarted,
+  isReleased,
+  isTeamDone,
+  STAGES,
+  StageSchema,
+  StageWrittenSchema,
+  stageIndex,
+  stageWritten,
+} from './stage.js';
 
 test('in release testing sits between ready for release and released', () => {
   expect(STAGES.slice(-4, -1)).toEqual(['ready-for-release', 'in-release-testing', 'released']);
@@ -48,4 +57,13 @@ test('not started is every stage before ready, and nothing from ready on', () =>
 
 test('released, for every rule that says so, is released and closed alike', () => {
   expect(STAGES.filter(isReleased)).toEqual(['released', 'closed']);
+});
+
+test('the stage is written "being-shaped"; the spelling from before the rename is still read', () => {
+  expect(stageWritten('being-sliced')).toBe('being-shaped');
+  for (const stage of STAGES.filter((s) => s !== 'being-sliced')) expect(stageWritten(stage)).toBe(stage);
+  expect(StageWrittenSchema.parse('being-shaped')).toBe('being-sliced');
+  expect(StageWrittenSchema.parse('being-sliced')).toBe('being-sliced');
+  expect(StageWrittenSchema.parse('in-build')).toBe('in-build');
+  expect(StageWrittenSchema.safeParse('shaped').success).toBe(false);
 });

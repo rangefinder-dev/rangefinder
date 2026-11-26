@@ -17,6 +17,7 @@ import { expect, test } from 'vitest';
 import {
   addEvidence,
   confirmWording,
+  DecisionNoteFullError,
   EvidenceNoteFullError,
   keepDecision,
   proofMarker,
@@ -293,14 +294,18 @@ test('a decision is kept per release, the newest for each, and reads back as kep
   });
   await keep(second);
   const kept = (await readDecisions(tracker, key)).decisions;
-  expect(kept).toHaveLength(2);
-  expect(kept.find((d) => d.versionId === 'v-2026-11')).toEqual(second);
+  // The earlier decision for the release is still there, as it was made, and marked as replaced.
+  expect(kept).toHaveLength(3);
+  expect(kept.filter((d) => d.versionId === 'v-2026-11')).toEqual([
+    { ...decision(), replaced: true },
+    second,
+  ]);
   expect(writer.notes(key).filter((note) => note.marker === RELEASE_DECISION_MARKER)).toHaveLength(1);
   // Another owner decides differently on the same release: both are kept.
   await keep(decision({ by: 'Bo Chen', email: 'bo@example.test', at: '2026-11-26T10:00:00.000Z' }));
   expect(
     (await readDecisions(tracker, key)).decisions.filter((d) => d.versionId === 'v-2026-11').map((d) => d.by),
-  ).toEqual(['Ana Lima', 'Bo Chen']);
+  ).toEqual(['Ana Lima', 'Ana Lima', 'Bo Chen']);
   // Twenty are kept. Beyond that the oldest goes, the page is told how many have, and it is
   // never one made on the pack this decision is on.
   const D = 'd'.repeat(64);
@@ -311,7 +316,7 @@ test('a decision is kept per release, the newest for each, and reads back as kep
   }
   const full = await readDecisions(tracker, key);
   expect(full.decisions).toHaveLength(20);
-  expect(full.dropped).toBe(3);
+  expect(full.dropped).toBe(4);
   expect(full.decisions.map((d) => d.versionId)).not.toContain('v-2026-11');
   for (let i = 0; i < 22; i += 1) {
     const one = { by: `Owner ${i}`, email: `o${i}@example.test`, at: '2027-01-02T10:00:00.000Z' };
@@ -321,7 +326,54 @@ test('a decision is kept per release, the newest for each, and reads back as kep
   const many = await readDecisions(tracker, key);
   expect(many.decisions.filter((d) => d.packHash === E)).toHaveLength(22);
   expect(many.decisions.filter((d) => d.packHash !== E)).toHaveLength(0);
-  expect(many.dropped).toBe(23);
+  expect(many.dropped).toBe(24);
+});
+
+test('the decision note never edits: deciding again writes a new entry, and the earlier one is kept as made and shown as replaced', async () => {
+  const { tracker, writer, key } = make();
+  const keep = (d: ReleaseDecision) => keepDecision({ tracker, writer }, key, d, actor);
+  const first = decision();
+  const other = decision({ by: 'Bo Chen', email: 'bo@example.test', at: '2026-11-24T11:00:00.000Z' });
+  const second = decision({
+    decision: 'do-not-release',
+    at: '2026-11-25T10:00:00.000Z',
+    reason: 'A defect.',
+  });
+  const third = decision({ at: '2026-11-26T10:00:00.000Z', reason: 'The defect is fixed.' });
+  await keep(first);
+  await keep(other);
+  await keep(second);
+  await keep(third);
+  // Every entry, in the order it was made: nothing was changed but the mark, and nothing removed.
+  expect((await readDecisions(tracker, key)).decisions).toEqual([
+    { ...first, replaced: true },
+    other,
+    { ...second, replaced: true },
+    third,
+  ]);
+  // The same decision kept twice (a write that is tried again) is one entry.
+  await keep(third);
+  expect((await readDecisions(tracker, key)).decisions).toHaveLength(4);
+  // The note on the ticket holds them all, the replaced ones marked.
+  const note = writer.notes(key).find((one) => one.marker === RELEASE_DECISION_MARKER)?.text ?? '';
+  expect(note.match(/"replaced":true/g)).toHaveLength(2);
+  expect(note).toContain('"reason":"Proved, and the pilot ran clean."');
+});
+
+test('deciding again and again on one pack never fails for want of room: the oldest replaced entries are let go, and counted', async () => {
+  const { tracker, writer, key } = make();
+  for (let i = 0; i < 30; i += 1) {
+    const at = `2026-12-01T10:${String(i).padStart(2, '0')}:00.000Z`;
+    await keepDecision({ tracker, writer }, key, decision({ at, reason: `Take ${i}` }), actor);
+  }
+  const read = await readDecisions(tracker, key);
+  expect(read.decisions).toHaveLength(20);
+  expect(read.dropped).toBe(10);
+  // The one that stands is the newest, and it is never the one let go.
+  expect(read.decisions.at(-1)).toMatchObject({ reason: 'Take 29' });
+  expect(read.decisions.at(-1)).not.toHaveProperty('replaced');
+  expect(read.decisions.slice(0, -1).every((d) => d.replaced === true)).toBe(true);
+  expect(read.decisions[0]).toMatchObject({ reason: 'Take 10' });
 });
 
 test('a decision note that cannot be read is said to be unreadable, and is not written over', async () => {
@@ -460,4 +512,95 @@ test('one of several proof notes that cannot be read does not hide the others: t
     actor,
   ).catch((error: unknown) => error);
   expect((failed as Error).message).toMatch(/The note is on CLAIM-3: repair it or remove it there/);
+});
+
+test('a full note lets go of replaced entries first, oldest first, and never a standing decision while a replaced one is held; it says which', async () => {
+  const { tracker, writer, key } = make();
+  // Fifteen standing decisions by fifteen owners, for earlier releases.
+  const standingOnes: ReleaseDecision[] = [];
+  for (let i = 0; i < 15; i += 1) {
+    const one = decision({
+      versionId: `v-old-${i}`,
+      release: `2026.${i}`,
+      by: `Owner ${i}`,
+      email: `o${i}@example.test`,
+      at: `2026-10-${String(i + 1).padStart(2, '0')}T10:00:00.000Z`,
+      packHash: 'b'.repeat(64),
+    });
+    standingOnes.push(one);
+    await keepDecision({ tracker, writer }, key, one, actor);
+  }
+  // Then one owner decides twelve times on the release in hand.
+  const told: ReleaseDecision[][] = [];
+  for (let i = 0; i < 12; i += 1) {
+    const at = `2026-12-01T10:${String(i).padStart(2, '0')}:00.000Z`;
+    await keepDecision({ tracker, writer }, key, decision({ at, reason: `Take ${i}` }), actor, {
+      letGo: (gone) => told.push(gone),
+    });
+  }
+  const read = await readDecisions(tracker, key);
+  expect(read.decisions).toHaveLength(20);
+  expect(read.dropped).toBe(7);
+  // Every standing decision of the other owners is still there.
+  expect(read.decisions.filter((d) => d.replaced !== true && d.versionId !== 'v-2026-11')).toEqual(
+    standingOnes,
+  );
+  // What went was replaced, the oldest first, and each write said which.
+  expect(read.decisions.filter((d) => d.versionId === 'v-2026-11').map((d) => d.reason)).toEqual([
+    'Take 7',
+    'Take 8',
+    'Take 9',
+    'Take 10',
+    'Take 11',
+  ]);
+  expect(
+    told.map((gone) => gone.map((d) => [d.by, d.release, d.at.slice(0, 16), d.replaced ?? false])),
+  ).toEqual([
+    ...Array.from({ length: 5 }, () => []),
+    ...Array.from({ length: 7 }, (_, i) => [['Ana Lima', '2026.11 Claims', `2026-12-01T10:0${i}`, true]]),
+  ]);
+});
+
+test('with nothing replaced to let go, the oldest standing decision of another pack goes, and is named', async () => {
+  const { tracker, writer, key } = make();
+  const told: ReleaseDecision[][] = [];
+  for (let i = 0; i < 21; i += 1) {
+    const one = decision({
+      versionId: `v-${i}`,
+      release: `R${i}`,
+      by: `Owner ${i}`,
+      email: `o${i}@example.test`,
+      at: `2026-10-${String(i + 1).padStart(2, '0')}T10:00:00.000Z`,
+      packHash: i === 20 ? 'c'.repeat(64) : 'b'.repeat(64),
+    });
+    await keepDecision({ tracker, writer }, key, one, actor, { letGo: (gone) => told.push(gone) });
+  }
+  expect(told.at(-1)?.map((d) => [d.by, d.release, d.at.slice(0, 10)])).toEqual([
+    ['Owner 0', 'R0', '2026-10-01'],
+  ]);
+  expect(told.slice(0, -1).every((gone) => gone.length === 0)).toBe(true);
+});
+
+test('a note that cannot hold one more standing decision for the pack in hand refuses it in plain words and writes nothing', async () => {
+  const { tracker, writer, key } = make();
+  const big = 'x'.repeat(1000);
+  let refused: unknown = null;
+  let before = '';
+  let count = 0;
+  for (let i = 0; i < 60 && refused === null; i += 1) {
+    before = JSON.stringify(writer.notes(key));
+    count = (await readDecisions(tracker, key)).decisions.length;
+    const one = decision({ by: `Owner ${i}`, email: `o${i}@example.test`, reason: big });
+    refused = await keepDecision({ tracker, writer }, key, one, actor).then(
+      () => null,
+      (error: unknown) => error,
+    );
+  }
+  expect(refused).toBeInstanceOf(DecisionNoteFullError);
+  expect((refused as Error).message).toBe(
+    'The decision note on this slice is full of decisions that stand for the release as it is now, and none of them is let go to make room. Nothing was written.',
+  );
+  expect(count).toBeGreaterThan(20);
+  expect(JSON.stringify(writer.notes(key))).toBe(before);
+  expect((await readDecisions(tracker, key)).decisions).toHaveLength(count);
 });

@@ -390,7 +390,7 @@ describe('moving to a stage', () => {
 describe('a stage said by a label', () => {
   const stageLabels = {
     proposed: 'rf-proposed',
-    'being-sliced': 'rf-slicing',
+    'being-sliced': 'rf-shaping',
     committed: 'rf-committed',
     closed: 'rf-closed',
   };
@@ -812,7 +812,7 @@ describe('a move that Jira accepted is never reported as refused', () => {
 describe('a move that will change labels says which, before anything is written', () => {
   const stageLabels = {
     proposed: 'rf-proposed',
-    'being-sliced': 'rf-slicing',
+    'being-sliced': 'rf-shaping',
     committed: 'rf-committed',
     closed: 'rf-closed',
   };

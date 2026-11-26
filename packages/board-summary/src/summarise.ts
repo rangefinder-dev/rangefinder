@@ -59,6 +59,8 @@ export const ColumnSummarySchema = z.object({
   defectsNotCounted: z.number().int().min(1).optional(),
   /** null when the column has no limit. */
   limit: z.number().int().min(1).nullable(),
+  /** True when the limit is the book's suggestion, in use because none was set. Absent otherwise. */
+  limitSuggested: z.literal(true).optional(),
   /** An unlimited column is always 'under'. */
   state: z.enum(['under', 'at', 'over']),
 });
@@ -197,6 +199,11 @@ export interface SummariseBoardInput {
   now: Date;
   config?: BoardSummaryConfigInput;
   /**
+   * The columns whose limit is the book's suggestion and not one that was set, where the caller
+   * holds the config in use and knows. Left out, no column is called that.
+   */
+  suggestedLimits?: readonly BoardColumn[];
+  /**
    * The result of `findStatusMismatches`, when the caller has looked at source control.
    * Leave it out when it has not: the summary then says nothing about evidence at all.
    */
@@ -265,6 +272,7 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
       ...(at.defects > 0 ? { defects: at.defects } : {}),
       ...(at.defectsNotCounted > 0 ? { defectsNotCounted: at.defectsNotCounted } : {}),
       limit,
+      ...(limit !== null && input.suggestedLimits?.includes(stage) ? { limitSuggested: true as const } : {}),
       state,
     };
   });
@@ -529,7 +537,7 @@ function headline(
 const STAGE_LABELS: Record<Stage, string> = {
   backlog: 'backlog',
   proposed: 'proposed',
-  'being-sliced': 'being sliced',
+  'being-sliced': 'being shaped',
   committed: 'committed',
   ready: 'ready',
   'in-build': 'in build',

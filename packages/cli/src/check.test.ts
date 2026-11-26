@@ -15,7 +15,7 @@ import {
   RangefinderConfigSchema,
   UnconfiguredAgent,
 } from '@rangefinder-dev/compose';
-import { STAGES } from '@rangefinder-dev/core';
+import { STAGES, stageWritten } from '@rangefinder-dev/core';
 import {
   AgentFailure,
   type AgentFailureCode,
@@ -126,6 +126,42 @@ test('config says which file was loaded and which modules are on', async () => {
     'Note: modules.boardSummary is off, so the Upstream, Team board and Release tabs are hidden.',
   );
   expect(text).not.toMatch(/Features|Walk the board tab/);
+});
+
+test('config points out a missing In review limit, and which limits are the suggested ones', async () => {
+  const REVIEW =
+    'Note: In review has no limit (board.limits.in-review). The book suggests the team sets one; there is no suggested number for it.';
+  const unset = section(await checkSetup(parts(config())), 'config').lines;
+  expect(unset).toContain(REVIEW);
+  expect(unset).toContain(
+    'Limits: Ready 6, In build 4 and In testing 3 are the book\u2019s suggested limits, in use because board.limits sets none for those columns. The Team board says so beside each. Limits only advise: nothing is refused.',
+  );
+  // Lifted on purpose is still no limit, and still worth saying.
+  const lifted = section(
+    await checkSetup(parts(config({ board: { limits: { 'in-review': null } } }))),
+    'config',
+  ).lines;
+  expect(lifted).toContain(REVIEW);
+  const set = section(
+    await checkSetup(
+      parts(config({ board: { limits: { ready: 5, 'in-build': 3, 'in-review': 2, 'in-testing': 3 } } })),
+    ),
+    'config',
+  ).lines;
+  expect(set.join('\n')).not.toMatch(/In review has no limit|suggested/);
+  const one = section(
+    await checkSetup(parts(config({ board: { limits: { ready: 5, 'in-build': 3, 'in-review': 2 } } }))),
+    'config',
+  ).lines;
+  expect(one).toContain(
+    'Limits: In testing 3 is the book\u2019s suggested limit, in use because board.limits sets none for that column. The Team board says so beside it. Limits only advise: nothing is refused.',
+  );
+  // With the boards off there is nothing a limit is shown on.
+  const off = section(
+    await checkSetup(parts(config({ modules: { plan: true, review: true, boardSummary: false } }))),
+    'config',
+  ).lines;
+  expect(off.join('\n')).not.toMatch(/In review has no limit|suggested/);
 });
 
 test('config points out a plan module that cannot write', async () => {
@@ -319,7 +355,7 @@ test('statuses that are not mapped are one problem, with the lines to paste and 
     '  "true": <stage>',
     '  "On hold: legal": <stage>',
     '  "Won\'t do": <stage>',
-    `The stages are: ${STAGES.join(', ')}.`,
+    `The stages are: ${STAGES.map(stageWritten).join(', ')}.`,
     'A status that is not a stage goes elsewhere: tracker.ignoreStatuses for one whose tickets should be left out altogether (a bin), tracker.blockedStatuses for one that means blocked. docs/jira.md, "Statuses that are not stages", describes both.',
   ]);
   // The other problems are as they were.
@@ -341,7 +377,7 @@ test('statuses that are not mapped are one problem, with the lines to paste and 
     expect.arrayContaining([
       '    To fix: Add these lines to tracker.statusMap in the config, putting a stage in place of each <stage>:',
       '        Bin: <stage>',
-      `      The stages are: ${STAGES.join(', ')}.`,
+      `      The stages are: ${STAGES.map(stageWritten).join(', ')}.`,
     ]),
   );
 });
@@ -1806,7 +1842,7 @@ test('for Jira with every stage mapped, it says so; a stage reached only by a bl
   expect(lines.join('\n')).not.toContain('Stages with no Jira status mapped');
   // The upstream stages are optional, and are said on a line of their own.
   expect(lines).toContain(
-    "Optional stages with no status or label: proposed, being-sliced, committed, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
+    "Optional stages with no status or label: proposed, being-shaped, committed, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
   );
 });
 
@@ -1836,11 +1872,11 @@ test('the optional stages are never listed among the stages with no status, and 
     stageLabels: { proposed: 'rf-proposed' },
   });
   expect(some).toContain(
-    "Optional stages with no status or label: being-sliced, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
+    "Optional stages with no status or label: being-shaped, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
   );
   const all = await linesFor({
     statusMap: { ...every, Committed: 'committed', Closed: 'closed' },
-    stageLabels: { proposed: 'rf-proposed', 'being-sliced': 'rf-slicing' },
+    stageLabels: { proposed: 'rf-proposed', 'being-sliced': 'rf-shaping' },
   });
   expect(all).toContain('Every stage has a Jira status or a label mapped to it.');
   expect(all.join('\n')).not.toContain('Optional stages');
@@ -1855,13 +1891,13 @@ test('the optional stages are never listed among the stages with no status, and 
   );
   // No status maps to released there, so the closed label can never apply: closed is not reached.
   expect(few).toContain(
-    "Optional stages with no status or label: proposed, being-sliced, committed, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
+    "Optional stages with no status or label: proposed, being-shaped, committed, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
   );
   // A label for an early stage reaches nothing either when no status puts a ticket before ready.
   const { Backlog: _none, ...noBacklog } = every;
   const stranded = await linesFor({ statusMap: noBacklog, stageLabels: { committed: 'rf-committed' } });
   expect(stranded.join('\n')).toMatch(
-    /Optional stages with no status or label: proposed, being-sliced, committed, closed\./,
+    /Optional stages with no status or label: proposed, being-shaped, committed, closed\./,
   );
   // A workflow that says "proposed" needs no plain backlog as well.
   const book = await linesFor({ statusMap: { ...noBacklog, Proposed: 'proposed' } });

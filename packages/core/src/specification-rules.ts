@@ -16,6 +16,7 @@ import {
   type ReadyCondition,
   SPEC_VERSION,
   type SpecActiveSession,
+  type SpecDecision,
   type SpecExample,
   type Specification,
   type SpecOperation,
@@ -230,6 +231,14 @@ export interface SpecActor {
   now: Date;
 }
 
+/**
+ * The decision that stands in place of the one named, or null while it stands itself. A decision
+ * that has been replaced is still in the log, as it was written: it is shown as replaced.
+ */
+export function replacedBy(decisions: readonly SpecDecision[], id: string): SpecDecision | null {
+  return decisions.find((decision) => decision.replaces === id) ?? null;
+}
+
 const said = (text: string, max = 80): string => `"${brief(text, max)}"`;
 const no = (reason: string): SpecOperationResult => ({ ok: false, reason });
 
@@ -398,18 +407,42 @@ export function applySpecOperation(
       return done(`question removed (${said(removed?.question ?? '')})`);
     }
     case 'add-decision': {
+      // In place of an earlier one: the log is only ever added to, so the earlier line stays as
+      // it was written and this one names it.
+      const earlier =
+        op.replaces === undefined ? undefined : spec.decisions.find((d) => d.id === op.replaces);
+      if (op.replaces !== undefined) {
+        if (!earlier) return no('That decision is no longer in the log.');
+        const standing = replacedBy(spec.decisions, earlier.id);
+        if (standing) {
+          // The same replacement sent again (a retry after a lost reply) is the act already done.
+          if (standing.what === op.what.trim() && standing.why === op.why.trim()) {
+            return { ok: true, spec: current, did: null };
+          }
+          return no('That decision has already been replaced. Replace the one that stands in its place.');
+        }
+      }
       if (spec.decisions.length >= MAX_SPEC_DECISIONS) {
         return no(`The decision log holds at most ${MAX_SPEC_DECISIONS} decisions.`);
       }
       spec.counters.decision += 1;
+      const decisionId = `D${spec.counters.decision}`;
       spec.decisions.push({
-        id: `D${spec.counters.decision}`,
+        id: decisionId,
         what: op.what.trim(),
         why: op.why.trim(),
         by,
         at,
         drafted: drafted ?? null,
+        ...(earlier ? { replaces: earlier.id } : {}),
       });
+      if (earlier) {
+        // A question the earlier decision answered is answered by this one now.
+        for (const question of spec.openQuestions) {
+          if (question.decisionId === earlier.id) question.decisionId = decisionId;
+        }
+        return done(`decision of ${earlier.at.slice(0, 10)} replaced: ${said(op.what)}`);
+      }
       return done(
         `decision ${drafted ? `accepted from a draft by ${brief(drafted.draftedBy, 60)}` : 'recorded'}: ${said(op.what)}`,
       );

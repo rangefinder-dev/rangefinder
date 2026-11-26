@@ -24,7 +24,7 @@ Copy `config/example.jira.yaml` and change it. It lives outside this repository,
 | `tracker.statusMap`                               | Each Jira status name and the stage it means. Letter case is ignored.                                                                                            |
 | `tracker.ignoreStatuses`                          | Statuses whose tickets are left out altogether, such as a bin. Optional. See "Statuses that are not stages".                                                     |
 | `tracker.blockedStatuses`, `tracker.blockedStage` | Statuses that mean "blocked", and the stage their tickets are shown in (default `in-build`). Optional. Same section.                                             |
-| `tracker.stageLabels`                             | A label that says an upstream stage (proposed, being sliced, committed, closed) where the workflow has no status for it. Optional. See "Stages said by a label". |
+| `tracker.stageLabels`                             | A label that says an upstream stage (proposed, being shaped, committed, closed) where the workflow has no status for it. Optional. See "Stages said by a label". |
 | `tracker.owningTeamField`                         | The field id of the team field, such as `customfield_10001`. Leave it out for no team filter.                                                                    |
 | `tracker.blockedByLinkName`                       | The name of the link that means "blocked", as shown on the blocked issue. Default `is blocked by`. See "Blockers".                                               |
 | `tracker.flaggedField`                            | The field id of Jira's "Flagged" field, such as `customfield_10021`. Leave it out to ignore flags.                                                               |
@@ -36,7 +36,9 @@ Copy `config/example.jira.yaml` and change it. It lives outside this repository,
 | `tracker.writes.enabled`                          | Whether Rangefinder may write to the project at all. Default `false`. See "Writing to Jira".                                                                     |
 | `defaultTeam` (top level)                         | The team shown until a person chooses another. Exact match against the team field.                                                                               |
 
-The stages are the book's: `backlog`, `proposed`, `being-sliced`, `committed`, `ready`, `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `in-release-testing`, `released`, `closed`. `proposed`, `being-sliced`, `committed` and `closed` are the upstream board's own and are optional: a status is mapped to one like any other stage, and a workflow with no such status maps nothing to it, or says it with a label (see "Stages said by a label"). `backlog` means "not ready, and Jira says no more than that". Work at any stage before `ready` has not started: it is never called stuck or stale and no limit counts it. `closed` is released work that has since been reviewed: wherever this page says "released", closed work is treated the same way. Map "ready for release" to `ready-for-release`, not to `released`: it is done for the team, and the wait for a release should not count against them. `in-release-testing` is for a status that means the release owner is testing the slice for release (a "Release Testing", "UAT" or "Staging" column): the slice is still done for the team, it is never called stuck or stale there, and the column has no limit. A workflow with no such status simply maps nothing to it.
+The stages are the book's: `backlog`, `proposed`, `being-shaped`, `committed`, `ready`, `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `in-release-testing`, `released`, `closed`. `proposed`, `being-shaped`, `committed` and `closed` are the upstream board's own and are optional: a status is mapped to one like any other stage, and a workflow with no such status maps nothing to it, or says it with a label (see "Stages said by a label"). `backlog` means "not ready, and Jira says no more than that". Work at any stage before `ready` has not started: it is never called stuck or stale and no limit counts it. `closed` is released work that has since been reviewed: wherever this page says "released", closed work is treated the same way. Map "ready for release" to `ready-for-release`, not to `released`: it is done for the team, and the wait for a release should not count against them. `in-release-testing` is for a status that means the release owner is testing the slice for release (a "Release Testing", "UAT" or "Staging" column): the slice is still done for the team, it is never called stuck or stale there, and the column has no limit. A workflow with no such status simply maps nothing to it.
+
+The stage the book now calls being shaped is written `being-shaped`. Before the rename it was `being-sliced`: a config file that still says `being-sliced`, in `statusMap`, `blockedStage` or `stageLabels`, is read as before, and there is no need to change it. Give one spelling or the other in `stageLabels`, not both. Rangefinder still holds the stage under its first name, so `being-sliced` is what a stored setting, a stored history and the app's own API carry.
 
 ## Statuses that are not stages
 
@@ -61,7 +63,7 @@ List only statuses your site has. Jira may reject a query that names a status it
 
 ## Stages said by a label
 
-The book's upstream board has four stages most Jira workflows have no status for: proposed, being sliced, committed and closed. The state lives in Jira, never in Rangefinder, and the best place for it is a status (see "The upstream board's stages" in [jira-setup.md](jira-setup.md)). Where the workflow cannot be changed, a label can say it instead:
+The book's upstream board has four stages most Jira workflows have no status for: proposed, being shaped, committed and closed. The state lives in Jira, never in Rangefinder, and the best place for it is a status (see "The upstream board's stages" in [jira-setup.md](jira-setup.md)). Where the workflow cannot be changed, a label can say it instead:
 
 ```yaml
 tracker:
@@ -71,7 +73,7 @@ tracker:
     Released: released
   stageLabels:
     proposed: rf-proposed
-    being-sliced: rf-slicing
+    being-shaped: rf-shaping
     committed: rf-committed
     closed: rf-closed
 ```
@@ -80,7 +82,7 @@ Each of the four is optional; any other name is refused, so a label can never sa
 
 **A label refines the stage the status gives. It does two things and no others:**
 
-- **Before ready.** A ticket whose status maps to `backlog`, `proposed`, `being-sliced` or `committed` takes the furthest-along of those stages named by its status or by its labels. With the config above, a story in "Backlog" carrying `rf-committed` is committed; carrying both `rf-proposed` and `rf-slicing` it is being sliced; carrying neither it stays backlog.
+- **Before ready.** A ticket whose status maps to `backlog`, `proposed`, `being-shaped` or `committed` takes the furthest-along of those stages named by its status or by its labels. With the config above, a story in "Backlog" carrying `rf-committed` is committed; carrying both `rf-proposed` and `rf-shaping` it is being shaped; carrying neither it stays backlog.
 - **Released to closed.** A ticket whose status maps to `released` and that carries the `closed` label is closed.
 
 **What a label cannot do:**

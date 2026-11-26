@@ -2045,3 +2045,118 @@ describe('fourth pass', () => {
     expect(w.stored('CLAIM-12')).not.toContain('Old line');
   });
 });
+
+describe('leftovers of the fourth pass: a specification from before grouping, and one that cannot be read', () => {
+  /** The specification note on a story, as it is stored. */
+  const specNote = (w: World, key: string) => {
+    const found = w.fake
+      .comments(key)
+      .filter((one) => adfToExactText(one.body).trimEnd().endsWith('rangefinder:specification-v1'));
+    if (found.length !== 1) throw new Error(`${found.length} specification notes on ${key}`);
+    return found[0] as (typeof found)[number];
+  };
+
+  test('editing a whole specification from before grouping, on one platform story, says in its answer that a new one is kept beside it', async () => {
+    const w = world([story('CLAIM-12', '[And] Status polling')]);
+    await w.specify('CLAIM-12', 'Kept before grouping');
+    // As a version before grouping left it: with no line saying which stories it is for.
+    const comment = specNote(w, 'CLAIM-12');
+    comment.body = textToAdf(
+      adfToExactText(comment.body)
+        .split('\n')
+        .filter((line) => !line.startsWith('rangefinder-stories: '))
+        .join('\n'),
+    );
+    w.later();
+    const before = w.each('CLAIM-12').filter((one) => one.includes('specification-v1'));
+    const page = await w.spec('CLAIM-12');
+    // It is one note, not split in two, and it still counts while its story is alone.
+    expect(page.specification?.outOfScope.map((item) => item.text)).toEqual(['Kept before grouping']);
+    const answer = await w.post('/api/slices/CLAIM-12/specify', {
+      revision: page.revision,
+      operation: { type: 'add-out-of-scope', text: 'Added after', laterSlice: null },
+    });
+    expect(answer.status).toBe(200);
+    expect(answer.notice).toBe(
+      'The specification this slice had was written before notes said which slice they were for. What was just kept is a new note beside it, holding all of it and this change; the earlier one is left as it is on CLAIM-12, and is named on the slice’s page.',
+    );
+    w.later();
+    untouched(w, 'CLAIM-12', before);
+    expect((await w.spec('CLAIM-12')).specification?.outOfScope.map((item) => item.text)).toEqual([
+      'Kept before grouping',
+      'Added after',
+    ]);
+  });
+
+  /** A slice whose specification holds two different examples under one id: none of it can be used. */
+  const clashed = async () => {
+    const w = world(A());
+    const example = (title: string) => ({
+      type: 'add-example',
+      title,
+      given: `Given ${title}`,
+      when: 'When it is asked',
+      then: 'Then it answers',
+    });
+    for (const title of ['one', 'two']) {
+      const { revision } = await w.spec('CLAIM-12');
+      await w.post('/api/slices/CLAIM-12/specify', { revision, operation: example(title) });
+      w.later();
+    }
+    const comment = specNote(w, 'CLAIM-12');
+    const text = adfToExactText(comment.body);
+    const ids = [...text.matchAll(/"id":"(CLAIM-12-E\d+)"/g)].map((found) => found[1] as string);
+    const [first, second] = [...new Set(ids)].slice(-2) as [string, string];
+    comment.body = textToAdf(text.replaceAll(`"id":"${second}"`, `"id":"${first}"`));
+    w.later();
+    // The damaged note itself, as it is stored: nothing may change it.
+    return { w, id: comment.id, before: [JSON.stringify(comment)] };
+  };
+
+  test('with a specification that cannot be read, the page says a new one is written beside it, and it is', async () => {
+    const { w, before } = await clashed();
+    const page = await w.spec('CLAIM-12');
+    expect(page.specification).toBeNull();
+    expect(page.notices).toEqual([
+      "A comment on the ticket is marked as this slice's specification but does not read as one (it may have been edited by hand). It is not used, and the examples are the ones in the ticket's description. Starting a specification here writes a new one beside that comment, which is left as it is.",
+    ]);
+    expect(page.notices.join(' ')).not.toMatch(/replaces that comment/);
+    await w.specify('CLAIM-12', 'Started again');
+    untouched(w, 'CLAIM-12', before);
+    expect(w.stored('CLAIM-12').match(/rangefinder:specification-v1/g)).toHaveLength(2);
+    expect((await w.spec('CLAIM-13')).specification?.outOfScope.map((item) => item.text)).toEqual([
+      'Started again',
+    ]);
+  });
+
+  test('the spared note that cannot be read is not offered as a choice, and choosing it by hand is refused with nothing written', async () => {
+    const { w, id } = await clashed();
+    await w.specify('CLAIM-12', 'Started again');
+    const detail = await w.slice('CLAIM-12');
+    // Nothing to choose between: one specification reads, and the other is named as damaged.
+    expect(detail.noteChoices).toBeUndefined();
+    expect(detail.storyNotes?.join(' ') ?? '').not.toMatch(/A person can choose/);
+    expect(detail.storyNotes).toContain(
+      'CLAIM-12 holds an older specification that cannot be read (it is damaged, or was written by a newer version). It is left as it is, is not used, and cannot be chosen.',
+    );
+    const before = w.each('CLAIM-12');
+    const log = await w.gate('CLAIM-12');
+    const refused = await w.post('/api/slices/CLAIM-12/notes/keep', {
+      kind: 'specification',
+      story: 'CLAIM-12',
+      id,
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.body).toEqual({
+      error: 'unreadable_note',
+      reason:
+        'The note chosen on CLAIM-12 cannot be read (it is damaged, or was written by a newer version), so it cannot be the slice’s. Nothing was written.',
+    });
+    w.later();
+    expect(w.each('CLAIM-12')).toEqual(before);
+    expect(await w.gate('CLAIM-12')).toEqual(log);
+    expect((await w.spec('CLAIM-12')).specification?.outOfScope.map((item) => item.text)).toEqual([
+      'Started again',
+    ]);
+  });
+});

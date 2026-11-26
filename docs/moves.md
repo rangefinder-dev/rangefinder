@@ -144,7 +144,7 @@ A card can be dragged to another column, and every card has a small **Move** but
 | Board    | Which cards         | From                                              | To                                                                           |
 | :------- | :------------------ | :------------------------------------------------ | :--------------------------------------------------------------------------- |
 | Team     | slice, task, defect | backlog and every stage up to ready for release   | Backlog, Ready, In build, In review, Handover, In testing, Ready for release |
-| Upstream | slice               | backlog, proposed, being sliced, committed, ready | Proposed, Being sliced, Committed                                            |
+| Upstream | slice               | backlog, proposed, being shaped, committed, ready | Proposed, Being shaped, Committed                                            |
 | Upstream | slice               | released, closed                                  | Released, Closed                                                             |
 | Release  | slice               | ready for release, in release testing, released   | Ready for release, In release testing, Released                              |
 | Release  | defect              | ready for release, in release testing             | Ready for release, In release testing                                        |
@@ -303,6 +303,8 @@ A move writes no note of Rangefinder's own on the ticket. The only way Rangefind
 ## Upgrading
 
 The first start of a version with this feature moves the store to schema version 4 (a table for people's own connections), whether or not `tracker.moves` is set. An older version of Rangefinder refuses a store written by a newer one, and there is no way back down: **back up the store's file before upgrading** ([settings.md](settings.md), "Backup and restore"), and to roll back, restore that backup with the older version. Connections made since the backup are lost with it; people connect again.
+
+Notes on tickets changed in one way in the version that made the decision logs add-only: a decision in a specification that replaces another carries `replaces`, and a release decision that has been replaced carries `replaced`. A Rangefinder older than that change cannot read a note that holds either: it says the note cannot be read, shows nothing from it and never writes over it. Notes with no replaced decision read as before. So do not run an older version against tickets a newer one has written to.
 
 ## Later: signing in with Atlassian instead of pasting a token
 

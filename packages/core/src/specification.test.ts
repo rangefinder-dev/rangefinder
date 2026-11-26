@@ -7,6 +7,7 @@ import {
   exampleShapeProblems,
   notReadyWords,
   readyConditions,
+  replacedBy,
   specExamples,
   specExamplesHash,
   specRevision,
@@ -546,5 +547,124 @@ describe('after review', () => {
     expect(
       SpecOperationSchema.safeParse({ ...example, drafted: { draftedBy: 'trust me', source: null } }).success,
     ).toBe(false);
+  });
+});
+
+describe('the decision log never edits', () => {
+  const question = { type: 'add-question', question: 'Cap?', whoKnows: 'PO', changesBuild: true };
+  const answered = () =>
+    after([question], [{ type: 'answer-question', id: 'Q1', what: 'Cap at 500', why: 'Pilot' }]);
+  const apply = (spec: ReturnType<typeof answered>, op: unknown, by = { actor: 'Ben Okoro', now: at(30) }) =>
+    applySpecOperation(spec, SpecOperationSchema.parse(op), by);
+
+  it('no operation changes or removes a decision: the only way to change one is to record another in its place', () => {
+    const types = SpecOperationSchema.options.map((option) => option.shape.type.value);
+    expect(types.filter((type) => /decision/.test(type))).toEqual(['add-decision']);
+    for (const type of ['edit-decision', 'remove-decision', 'edit-answer']) {
+      expect(SpecOperationSchema.safeParse({ type, id: 'D1', what: 'x', why: '' }).success).toBe(false);
+    }
+  });
+
+  it('changing an answer writes a new entry that replaces the old one; the old one is kept, word for word, and is shown as replaced', () => {
+    const spec = answered();
+    const old = spec.decisions[0];
+    const changed = apply(spec, {
+      type: 'add-decision',
+      what: 'No cap',
+      why: 'Pilot is over',
+      replaces: 'D1',
+    });
+    if (!changed.ok) throw new Error(changed.reason);
+    // The old entry is still there, exactly as it was written, by whoever wrote it.
+    expect(changed.spec.decisions[0]).toEqual(old);
+    expect(changed.spec.decisions).toHaveLength(2);
+    expect(changed.spec.decisions[1]).toEqual({
+      id: 'D2',
+      what: 'No cap',
+      why: 'Pilot is over',
+      by: 'Ben Okoro',
+      at: at(30).toISOString(),
+      drafted: null,
+      replaces: 'D1',
+    });
+    // The question's answer is now the new entry.
+    expect(changed.spec.openQuestions[0]).toMatchObject({ state: 'answered', decisionId: 'D2' });
+    expect(changed.did).toBe('Specification: decision of 2026-11-25 replaced: "No cap"');
+    expect(replacedBy(changed.spec.decisions, 'D1')?.id).toBe('D2');
+    expect(replacedBy(changed.spec.decisions, 'D2')).toBeNull();
+    expect(SpecificationSchema.parse(changed.spec)).toEqual(changed.spec);
+    // The log's order is the order things were decided in: nothing was moved.
+    expect(changed.spec.decisions.map((d) => d.id)).toEqual(['D1', 'D2']);
+  });
+
+  it('a decision recorded on its own is replaced the same way, and a replacement can itself be replaced', () => {
+    const spec = after([{ type: 'add-decision', what: 'Weekly', why: '' }]);
+    const second = apply(spec, { type: 'add-decision', what: 'Daily', why: '', replaces: 'D1' });
+    if (!second.ok) throw new Error(second.reason);
+    const third = apply(second.spec, { type: 'add-decision', what: 'Hourly', why: '', replaces: 'D2' });
+    if (!third.ok) throw new Error(third.reason);
+    expect(third.spec.decisions.map((d) => [d.id, d.what, d.replaces ?? null])).toEqual([
+      ['D1', 'Weekly', null],
+      ['D2', 'Daily', 'D1'],
+      ['D3', 'Hourly', 'D2'],
+    ]);
+  });
+
+  it('a decision that is not there, or has already been replaced, is not replaced; the same replacement sent twice is one entry', () => {
+    const spec = answered();
+    expect(apply(spec, { type: 'add-decision', what: 'No cap', why: '', replaces: 'D9' })).toEqual({
+      ok: false,
+      reason: 'That decision is no longer in the log.',
+    });
+    const changed = apply(spec, { type: 'add-decision', what: 'No cap', why: '', replaces: 'D1' });
+    if (!changed.ok) throw new Error(changed.reason);
+    // A lost reply, sent again: the act already done.
+    expect(apply(changed.spec, { type: 'add-decision', what: 'No cap', why: '', replaces: 'D1' })).toEqual({
+      ok: true,
+      spec: changed.spec,
+      did: null,
+    });
+    // Someone else's replacement, made from a page that still showed D1 as standing.
+    expect(
+      apply(changed.spec, { type: 'add-decision', what: 'Cap at 900', why: '', replaces: 'D1' }),
+    ).toEqual({
+      ok: false,
+      reason: 'That decision has already been replaced. Replace the one that stands in its place.',
+    });
+    expect(changed.spec.decisions).toHaveLength(2);
+  });
+
+  it('answering an answered question again is still refused: an answer is changed by replacing its decision, in sight of it', () => {
+    const spec = answered();
+    expect(apply(spec, { type: 'answer-question', id: 'Q1', what: 'No cap', why: '' })).toMatchObject({
+      ok: false,
+    });
+    expect(spec.decisions).toHaveLength(1);
+  });
+
+  it('a full decision log lets nothing go, replaced or standing: one more is refused, in words, and the log is as it was', () => {
+    let spec = after([{ type: 'add-decision', what: 'First', why: '' }]);
+    // Each replaces the one before: fifty-nine replaced entries and one that stands.
+    for (let i = 1; i < 60; i += 1) {
+      const done = apply(spec, { type: 'add-decision', what: `Take ${i}`, why: '', replaces: `D${i}` });
+      if (!done.ok) throw new Error(done.reason);
+      spec = done.spec;
+    }
+    expect(spec.decisions).toHaveLength(60);
+    for (const op of [
+      { type: 'add-decision', what: 'One more', why: '' },
+      { type: 'add-decision', what: 'One more', why: '', replaces: 'D60' },
+    ]) {
+      expect(apply(spec, op)).toEqual({ ok: false, reason: 'The decision log holds at most 60 decisions.' });
+    }
+    expect(spec.decisions.map((d) => d.id)).toEqual(Array.from({ length: 60 }, (_, i) => `D${i + 1}`));
+  });
+
+  it('a specification kept before decisions could be replaced reads as it did, with nothing added to it', () => {
+    const spec = answered();
+    expect(spec.decisions[0]).not.toHaveProperty('replaces');
+    expect(JSON.parse(JSON.stringify(SpecificationSchema.parse(spec)))).toEqual(
+      JSON.parse(JSON.stringify(spec)),
+    );
   });
 });

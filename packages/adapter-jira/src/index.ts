@@ -6,4 +6,5 @@ export * from './jira-tracker-writer.js';
 export type { JiraNames } from './names.js';
 export * from './person-credential.js';
 export type { StoryGrouping, StoryGroupingAnswer } from './platform-stories.js';
+export { StageLabelsFileSchema, StageLabelsSchema } from './stage-labels.js';
 export * from './story-locks.js';

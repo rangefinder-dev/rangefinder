@@ -283,6 +283,11 @@ export const ReleaseDecisionSchema = z.strictObject({
   packHash: z.string().regex(/^[0-9a-f]{64}$/),
   /** The tickets in the release at that moment. */
   tickets: z.array(z.string().min(1).max(100)).max(MAX_RELEASE_TICKETS),
+  /**
+   * True once the same person has recorded a later decision for the release. A decision is never
+   * changed and never removed to make way for another: it stays as it was made, with this mark.
+   */
+  replaced: z.literal(true).optional(),
 });
 export type ReleaseDecision = z.infer<typeof ReleaseDecisionSchema>;
 
@@ -298,7 +303,7 @@ export const ReleaseDecisionShownSchema = ReleaseDecisionSchema.extend({
 });
 export type ReleaseDecisionShown = z.infer<typeof ReleaseDecisionShownSchema>;
 
-/** The decisions kept on one slice: the newest for each release, for the last few releases. */
+/** The decisions kept on one slice, those that stand and those since replaced, for the last few releases. */
 export const MAX_DECISIONS_KEPT = 20;
 /**
  * The most a note may hold and still be read. More than MAX_DECISIONS_KEPT only when they are

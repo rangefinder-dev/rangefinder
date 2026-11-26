@@ -591,7 +591,7 @@ export function formatRelease(pack: ReleasePackResponse): string[] {
       ? 'on this pack, on every slice'
       : `${decision.slices < decision.of ? `recorded on ${decision.slices} of ${decision.of} slices` : `on all ${decision.of} slices`}${decision.samePack ? '' : ', made on an older pack'}`;
     lines.push(
-      `Decision: ${decision.decision === 'release' ? 'release' : 'do not release'}, by ${brief(decision.by, 80)} on ${decision.at.slice(0, 10)} (${standing}). ${brief(decision.reason, 600)}`,
+      `Decision${decision.replaced ? `, since replaced by a later one of ${brief(decision.by, 80)}` : ''}: ${decision.decision === 'release' ? 'release' : 'do not release'}, by ${brief(decision.by, 80)} on ${decision.at.slice(0, 10)} (${standing}). ${brief(decision.reason, 600)}`,
     );
   }
   for (const note of pack.notes) lines.push(`Note: ${brief(note, 600)}`);

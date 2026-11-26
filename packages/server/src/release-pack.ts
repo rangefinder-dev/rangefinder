@@ -38,6 +38,7 @@ import {
 } from '@rangefinder-dev/ports';
 import {
   buildDocuments,
+  DecisionNoteFullError,
   keepDecision,
   type PackChanges,
   type PackPullRequest,
@@ -47,7 +48,7 @@ import {
   readEvidence,
 } from '@rangefinder-dev/release';
 import { z } from 'zod';
-import { recordGate } from './gate-log.js';
+import { recordGate, sayBeside } from './gate-log.js';
 import { evidenceNotes, ReleaseRequestError, releaseNotesOnce } from './proof.js';
 import { compareSliceKeys, inBatches } from './slices.js';
 
@@ -325,7 +326,8 @@ function decisionsShown(
 ): ReleaseDecisionShown[] {
   const found = new Map<string, { decision: ReleaseDecision; slices: number }>();
   for (const decisions of held) {
-    for (const decision of decisions) {
+    // Whether one has been replaced is worked out below, across every slice of the release.
+    for (const { replaced: _mark, ...decision } of decisions) {
       if (decision.versionId !== versionId) continue;
       const identity = JSON.stringify([
         decision.at,
@@ -339,15 +341,28 @@ function decisionsShown(
       else found.set(identity, { decision, slices: 1 });
     }
   }
-  return [...found.values()]
-    .sort((a, b) => (a.decision.at < b.decision.at ? 1 : a.decision.at > b.decision.at ? -1 : 0))
-    .slice(0, MAX_DECISIONS_SHOWN)
-    .map(({ decision, slices }, place) => {
-      const samePack = decision.packHash === hash;
-      // Only the newest can be current, and never while some slice of the release does not hold
-      // it (it is then partly recorded) or while it is of another pack.
-      return { ...decision, samePack, slices, of, current: place === 0 && samePack && slices === of };
-    });
+  // Newest first; of two made at the same instant, the one read later is the newer.
+  const newestFirst = [...found.values()]
+    .reverse()
+    .sort((a, b) => (a.decision.at < b.decision.at ? 1 : a.decision.at > b.decision.at ? -1 : 0));
+  return newestFirst.slice(0, MAX_DECISIONS_SHOWN).map(({ decision, slices }, place) => {
+    const samePack = decision.packHash === hash;
+    // A decision is never removed to make way for another: one the same person has since
+    // replaced is still shown, as it was made, and says so.
+    const replaced = newestFirst
+      .slice(0, place)
+      .some((later) => later.decision.email.toLowerCase() === decision.email.toLowerCase());
+    // Only the newest can be current, and never while some slice of the release does not hold
+    // it (it is then partly recorded) or while it is of another pack.
+    return {
+      ...decision,
+      ...(replaced ? { replaced: true as const } : {}),
+      samePack,
+      slices,
+      of,
+      current: place === 0 && samePack && slices === of,
+    };
+  });
 }
 
 async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
@@ -898,24 +913,53 @@ export async function recordReleaseDecision(
     tickets: pack.response.tickets,
   };
   const words = `Release ${brief(decision.release, 80)}: decided ${request.decision === 'release' ? 'to release' : 'not to release'}, on pack ${decision.packHash.slice(0, 12)}`;
+  // A note with no room for one more standing decision of this pack: said in the refusal.
+  let full: string | null = null;
   const written = await inBatches(pack.sliceKeys, READS_AT_ONCE, async (key) => {
-    const done = await keepDecision({ tracker: deps.tracker, writer }, key, decision, actor).catch(
-      (error: unknown) => {
-        // A slice it could not be kept on is one it is not on: counted, and said.
-        if (
-          error instanceof PortUnavailableError ||
-          error instanceof NoteUnreadableError ||
-          error instanceof NoteNotKeptError ||
-          // Refused for a slice shown from several stories (its stories could not be read, or
-          // changed under the decision): it is not on that slice.
-          error instanceof SliceStoriesRefusedError
-        ) {
-          return false;
-        }
-        throw error;
+    let gone: ReleaseDecision[] = [];
+    const done = await keepDecision({ tracker: deps.tracker, writer }, key, decision, actor, {
+      letGo: (those) => {
+        gone = those;
       },
-    );
+    }).catch((error: unknown) => {
+      if (error instanceof DecisionNoteFullError) {
+        full = `${brief(key, 60)}: ${error.message}`;
+        return false;
+      }
+      // A slice it could not be kept on is one it is not on: counted, and said.
+      if (
+        error instanceof PortUnavailableError ||
+        error instanceof NoteUnreadableError ||
+        error instanceof NoteNotKeptError ||
+        // Refused for a slice shown from several stories (its stories could not be read, or
+        // changed under the decision): it is not on that slice.
+        error instanceof SliceStoriesRefusedError
+      ) {
+        return false;
+      }
+      throw error;
+    });
     if (done) await recordGate(deps, key, words, actor);
+    // Never silent: which decisions the note let go to make room, to the person and in the log.
+    if (done && gone.length > 0) {
+      const named = gone
+        .slice(0, 5)
+        .map(
+          (one) =>
+            `${one.decision === 'release' ? 'release' : 'do not release'}, by ${brief(one.by, 80)} for ${brief(one.release, 80)} on ${one.at.slice(0, 10)}${one.replaced ? ' (since replaced)' : ''}`,
+        )
+        .join('; ');
+      const more = gone.length > 5 ? `; and ${gone.length - 5} more` : '';
+      sayBeside(
+        `To make room on ${brief(key, 60)}, ${gone.length} older release decision${gone.length === 1 ? ' is' : 's are'} no longer kept there: ${named}${more}.`,
+      );
+      await recordGate(
+        deps,
+        key,
+        `Release decisions no longer kept on this slice, to make room: ${named}${more}`,
+        actor,
+      );
+    }
     return done;
   });
   forgetReleasePacks(deps);
@@ -924,13 +968,14 @@ export async function recordReleaseDecision(
     throw new ReleaseRequestError(
       'decision_partly_recorded',
       502,
-      `The decision was recorded on ${count} of the ${pack.sliceKeys.length} slices of the release. It is shown as partly recorded until it is on all of them: record it again.`,
+      `The decision was recorded on ${count} of the ${pack.sliceKeys.length} slices of the release. It is shown as partly recorded until it is on all of them: record it again.${full === null ? '' : ` ${full}`}`,
     );
   }
   // What was just written is known: the pack is not read a second time to say so.
-  // This person's earlier decision for the release is replaced; another owner's stays, and is no longer the newest.
-  const others = pack.response.decisions.filter(
-    (one) => one.email.toLowerCase() !== decision.email.toLowerCase(),
+  // This person's earlier decisions for the release stay, marked as replaced; another owner's
+  // stays as it is. None of them is the newest any more.
+  const others = pack.response.decisions.map((one) =>
+    one.email.toLowerCase() === decision.email.toLowerCase() ? { ...one, replaced: true as const } : one,
   );
   return shown(
     deps,

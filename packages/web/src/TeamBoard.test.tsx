@@ -512,7 +512,7 @@ const head = (name: string) =>
 /** A board of one column's worth: the server's count at one stage, and the cards given. */
 const boardOf = (
   cards: ReturnType<typeof card>[],
-  column: { stage: 'in-build' | 'ready'; count: number; limit: number | null },
+  column: { stage: 'in-build' | 'ready'; count: number; limit: number | null; limitSuggested?: true },
   countBy: 'task' | 'slice' = 'task',
 ) => ({
   ...boardColumns(),
@@ -532,6 +532,52 @@ const boardOf = (
     },
   ],
   cards,
+});
+
+describe("the Team board: a limit the team did not set is the book's suggestion, and says so", () => {
+  const two = [
+    card('CLAIM-1', 'in-build', {
+      tasks: [boardTask('T-1', 'in-build'), boardTask('T-2', 'in-build')],
+    }),
+  ];
+  const NOTE =
+    /A suggested limit is the book’s, shown because no limit is set for that column \(board\.limits\)\./;
+
+  it.each([
+    [3, 'In build2 tasks · 2 of 3 tasks, suggested limit'],
+    [2, 'In build2 tasks · 2 of 2 tasks, at suggested limit'],
+    [1, 'In build2 tasks · 2 of 1 task, over suggested limit'],
+  ])('against a suggested limit of %i the heading reads %s', async (limit, text) => {
+    await renderBoard(boardOf(two, { stage: 'in-build', count: 2, limit, limitSuggested: true }));
+    expect(head('In build')).toBe(text);
+    expect(screen.getByText(NOTE)).toBeVisible();
+  });
+
+  it('the line under the heading of the page says over, or at, its suggested limit', async () => {
+    await renderBoard(boardOf(two, { stage: 'in-build', count: 2, limit: 1, limitSuggested: true }));
+    expect(document.querySelector('.board-lede')?.textContent).toMatch(
+      /In build is over its suggested limit: finish something before starting anything new\.$/,
+    );
+  });
+
+  it('at a suggested limit the line says so; a limit the team set is its limit, as before', async () => {
+    await renderBoard(boardOf(two, { stage: 'in-build', count: 2, limit: 2, limitSuggested: true }));
+    expect(document.querySelector('.board-lede')?.textContent).toMatch(
+      /In build is at its suggested limit: start nothing new there until it clears\.$/,
+    );
+  });
+
+  it('a limit the team set is its limit in that line, as before', async () => {
+    await renderBoard(boardOf(two, { stage: 'in-build', count: 2, limit: 1 }));
+    expect(document.querySelector('.board-lede')?.textContent).toMatch(/In build is over its limit: finish/);
+  });
+
+  it('says nothing of suggestions where the team set the limit', async () => {
+    await renderBoard(boardOf(two, { stage: 'in-build', count: 2, limit: 3 }));
+    expect(head('In build')).toBe('In build2 tasks · 2 of 3 tasks');
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    expect(screen.queryByText(/suggested/)).not.toBeInTheDocument();
+  });
 });
 
 describe('the Team board: a limit that counts more than the page shows', () => {

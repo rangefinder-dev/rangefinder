@@ -102,8 +102,12 @@ const NO_AGENT =
   'No agent is configured, so sources cannot be gathered here. Write the specification by hand, or set "agent" in the config file.';
 const NO_DOCUMENTS =
   'Links to pages are not set up here, so no link was read. Paste the text, or upload it, instead.';
-const UNREADABLE =
-  "A comment on the ticket is marked as this slice's specification but does not read as one (it may have been edited by hand). It is not used, and the examples are the ones in the ticket's description. Starting a specification here replaces that comment.";
+const UNREADABLE_START =
+  "A comment on the ticket is marked as this slice's specification but does not read as one (it may have been edited by hand). It is not used, and the examples are the ones in the ticket's description.";
+/** Where the tracker does not say which comment it is, a write is made in its place. */
+const UNREADABLE = `${UNREADABLE_START} Starting a specification here replaces that comment.`;
+/** Where it does, the comment is spared: the new specification goes beside it. */
+const UNREADABLE_SPARED = `${UNREADABLE_START} Starting a specification here writes a new one beside that comment, which is left as it is.`;
 const NEWER =
   'The specification on this ticket was kept by a newer version of Rangefinder than this one, so it is not shown or changed here. Upgrade this deployment.';
 const HISTORY_UNWRITTEN =
@@ -576,7 +580,7 @@ export class Specifying {
 const specOf = (kept: KeptSpecification): Specification | null => (kept.state === 'kept' ? kept.spec : null);
 
 function noticesOf(kept: KeptSpecification, sliceKey = ''): string[] {
-  if (kept.state === 'unreadable') return [UNREADABLE];
+  if (kept.state === 'unreadable') return [(kept.damaged?.length ?? 0) > 0 ? UNREADABLE_SPARED : UNREADABLE];
   if (kept.state === 'newer') return [NEWER];
   if (kept.state === 'other') return [specificationOfAnother(sliceKey, kept.key)];
   // A note under the marker that does not read as a specification, beside the slice's own or

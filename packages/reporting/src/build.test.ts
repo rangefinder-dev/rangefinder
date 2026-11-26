@@ -668,6 +668,47 @@ describe('part 5, what has changed', () => {
     expect(report.changed.notes.join(' ')).toMatch(/could not be read: CLAIM-9/);
   });
 
+  it('tells a decision recorded in place of an earlier one as a change, with the one it replaced; the earlier one is still listed in its own period', () => {
+    const report = buildReport(
+      input({
+        specify: {
+          read: new Map([
+            [
+              'CLAIM-2',
+              {
+                openQuestions: [],
+                decisions: [decision('D1', 3), decision('D2', 1, { replaces: 'D1' })],
+              },
+            ],
+          ]),
+          notRead: 0,
+          unreadable: [],
+        },
+      }),
+    );
+    expect(report.changed.lines.map((one) => [one.rule, one.says, ...one.quoted])).toEqual([
+      [
+        'reversal',
+        `Decided on ${ago(1).slice(0, 10)}, in place of the decision of ${ago(3).slice(0, 10)}.`,
+        'Decision D2',
+        'Why: Because the old export is enough',
+        'In place of: Decision D1',
+        'Recorded by Asha Rao',
+      ],
+      [
+        'decision',
+        `Decided on ${ago(3).slice(0, 10)}. Replaced on ${ago(1).slice(0, 10)} by a later decision.`,
+        'Decision D1',
+        'Why: Because the old export is enough',
+        'Recorded by Asha Rao',
+      ],
+    ]);
+    expect(report.changed.notes).toContain(
+      'A decision in a specification is told as a change only where it was recorded in place of an earlier one.',
+    );
+    expect(report.changed.notes.join(' ')).not.toMatch(/does not say which earlier one it replaces/);
+  });
+
   it('lists a release decision once however many slices hold it, and tells a reversal from the one before', () => {
     const first = releaseDecision(20, { decision: 'release' });
     const second = releaseDecision(2, {

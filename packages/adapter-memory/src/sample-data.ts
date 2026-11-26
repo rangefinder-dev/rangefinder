@@ -979,7 +979,7 @@ function writtenSample(): TrackerSeed {
       key: 'RENEW-3',
       title: 'Tell a customer why their renewal price changed',
       featureKey: 'RENEW',
-      // The slicing conversation is under way: no examples and no estimate yet.
+      // The shaping conversation is under way: no examples and no estimate yet.
       stage: 'being-sliced',
       intent: 'A customer whose price has gone up or down is told the main reason in plain words.',
       intentBlocks: [],

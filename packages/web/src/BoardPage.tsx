@@ -30,6 +30,8 @@ const BoardResponseSchema = z.object({
         defects: z.number().optional(),
         defectsNotCounted: z.number().optional(),
         limit: z.number().nullable(),
+        /** True when the limit is the book's suggestion and not one the team set. */
+        limitSuggested: z.literal(true).optional(),
         state: z.enum(['under', 'at', 'over']),
       }),
     ),
@@ -120,9 +122,11 @@ function columnText(column: Column): string {
 function countText(column: Column): string {
   if (column.limit === null) return `${column.count}, no limit`;
   const base = `${column.count} of ${column.limit}`;
-  if (column.state === 'over') return `${base}, over the limit`;
-  if (column.state === 'at') return `${base}, at the limit`;
-  return base;
+  // A limit nobody set is the book's suggestion, and is called that.
+  const limit = column.limitSuggested ? 'suggested limit' : 'limit';
+  if (column.state === 'over') return `${base}, over the ${limit}`;
+  if (column.state === 'at') return `${base}, at the ${limit}`;
+  return column.limitSuggested ? `${base}, ${limit}` : base;
 }
 
 /** What the count holds of defects and what it leaves out, as the Team board's headings say it. */

@@ -13,7 +13,7 @@ import { isLinkUrl, LinkUrlSchema } from './slice.js';
 import { StageSchema } from './stage.js';
 
 /**
- * The five-part report (the book's chapter 17): delivered, in progress, forecast, decisions needed,
+ * The five-part report (the book's chapter 21): delivered, in progress, forecast, decisions needed,
  * what has changed, and a short block of trends. It is the channel for reporting upward, so that
  * the board stays the team's own.
  *

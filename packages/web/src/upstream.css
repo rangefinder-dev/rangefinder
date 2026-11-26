@@ -266,3 +266,24 @@
   font-size: 13px;
   color: var(--muted, #586172);
 }
+
+/* Which Committed slice is first, under the Committed heading; on a phone, under the list of counts. */
+.upstream-head-note,
+.upstream-top-next {
+  margin: 0 0 var(--gap, 8px);
+  font-size: 12px;
+  color: var(--muted, #586172);
+  overflow-wrap: anywhere;
+}
+
+.upstream-head-note {
+  margin: 0;
+}
+
+/* The one Committed slice that is first in the order of work: a mark, not a warning. */
+.upstream-chip-next {
+  background: transparent;
+  border: 1px solid currentColor;
+  color: inherit;
+  font-weight: 600;
+}

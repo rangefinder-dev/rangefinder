@@ -369,6 +369,11 @@ export const BoardColumnSchema = z.object({
   defectsUrgent: z.number().int().min(0).default(0),
   /** Null when the column has no limit. */
   limit: z.number().int().min(1).nullable(),
+  /**
+   * True when the limit is the book's suggestion, in use because the team set none for the
+   * column. Absent when the team set the limit, and when there is none.
+   */
+  limitSuggested: z.literal(true).optional(),
   /** An unlimited column is always 'under'. */
   state: z.enum(['under', 'at', 'over']),
 });

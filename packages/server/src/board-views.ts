@@ -1,3 +1,4 @@
+import { SUGGESTED_LIMITS } from '@rangefinder-dev/board-summary';
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   type BoardBlocker,
@@ -122,7 +123,7 @@ export async function buildBoardColumns(
     readBoardDefects(tracker, team, options),
   ]);
   const now = clock.now();
-  const { limits, staleAfterDays, countBy } = config.board;
+  const { limits, staleAfterDays, countBy, suggestedLimits } = config.board;
 
   // What a limit is held against is decided in one place, which the morning summary asks too.
   const countAt = countAgainstLimits({
@@ -146,6 +147,13 @@ export async function buildBoardColumns(
       defectsNotCounted,
       defectsUrgent: urgentAt.get(stage) ?? 0,
       limit,
+      // Said only where it is so: a limit nobody set, which is the book's suggestion.
+      // Checked against the number too: a limit that is not the book's is never called its suggestion.
+      ...((suggestedLimits as readonly Stage[]).includes(stage) &&
+      limit !== null &&
+      limit === (SUGGESTED_LIMITS as Partial<Record<Stage, number | null>>)[stage]
+        ? { limitSuggested: true as const }
+        : {}),
       state,
     };
   });

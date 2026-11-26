@@ -139,6 +139,19 @@ test("while moves are on, the labels that say a stage are the file's alone: a st
   expect(before.problems).toEqual([]);
 });
 
+test('the labels the file has are said by the stage as it is now written: being-shaped', async () => {
+  const { effectiveConfig } = await import('./settings.js');
+  for (const spelling of ['being-shaped', 'being-sliced']) {
+    const on = RangefinderConfigSchema.parse(
+      raw({ tracker: { ...jira({ enabled: true }), stageLabels: { [spelling]: 'rf-shaping' } }, store }),
+    );
+    const setting = effectiveConfig(on, { overrides: [], problems: [] }).settings.find(
+      (one) => one.key === 'tracker.stageLabels',
+    );
+    expect(setting?.whyNot).toMatch(/The config file has: being-shaped is rf-shaping\.$/);
+  }
+});
+
 test('every other setting the app can change is still one with moves on', async () => {
   const { effectiveConfig } = await import('./settings.js');
   const on = RangefinderConfigSchema.parse(

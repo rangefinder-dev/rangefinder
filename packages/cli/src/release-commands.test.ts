@@ -18,6 +18,7 @@ import { InputError } from './plan-commands.js';
 import {
   evidenceReportCommand,
   evidenceShowCommand,
+  formatRelease,
   releasePackCommand,
   releaseShowCommand,
 } from './release-commands.js';
@@ -318,6 +319,45 @@ test("release show prints the three groups, by the release's name or its id", as
   await expect(releaseShowCommand(deps(), 'no such release', { json: false })).rejects.toBeInstanceOf(
     InputError,
   );
+});
+
+test('release show prints a decision that was replaced as it was made, and says it was replaced', async () => {
+  const shown = JSON.parse((await releaseShowCommand(deps(), '2026.11', { json: true })).out.join('\n'));
+  const one = {
+    release: '2026.11',
+    versionId: 'rel-2026-11',
+    by: 'Ana Lima',
+    email: 'ana@example.test',
+    packHash: shown.hash,
+    tickets: shown.tickets,
+    samePack: true,
+    slices: 3,
+    of: 3,
+  };
+  const lines = formatRelease({
+    ...shown,
+    decisions: [
+      {
+        ...one,
+        decision: 'do-not-release',
+        reason: 'A defect.',
+        at: '2026-11-25T10:00:00.000Z',
+        current: true,
+      },
+      {
+        ...one,
+        decision: 'release',
+        reason: 'Proved.',
+        at: '2026-11-24T10:00:00.000Z',
+        current: false,
+        replaced: true,
+      },
+    ],
+  }).filter((line) => line.startsWith('Decision'));
+  expect(lines).toEqual([
+    'Decision: do not release, by Ana Lima on 2026-11-25 (on this pack, on every slice). A defect.',
+    'Decision, since replaced by a later one of Ana Lima: release, by Ana Lima on 2026-11-24 (on all 3 slices). Proved.',
+  ]);
 });
 
 test('release pack prints the three documents, or writes them to a directory outside any repository', async () => {

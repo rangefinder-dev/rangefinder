@@ -127,6 +127,32 @@ const adminReads = (over: Record<string, unknown> = {}) => ({
 const sectionOf = async (name: string) => screen.findByRole('region', { name });
 
 describe('the settings page, for everyone', () => {
+  it("says which limits are the book's suggestions and not the config file's", async () => {
+    start({
+      '/api/settings': settings({ admin: false }, { 'board.limits': { suggested: ['ready', 'in-testing'] } }),
+    });
+    const wip = await sectionOf('Work-in-progress limits');
+    expect(
+      within(wip).getByText(
+        'Ready and In testing: suggested by the book, in use because no limit is set for them. The rest: from the config file.',
+      ),
+    ).toBeVisible();
+    expect(within(wip).queryByText('From the config file.')).toBeNull();
+    // A setting with nothing suggested says where it came from as before.
+    const upstream = await sectionOf('Limit on slices in delivery');
+    expect(within(upstream).getByText('From the config file.')).toBeVisible();
+  });
+
+  it('with one suggested limit, says it of the one', async () => {
+    start({ '/api/settings': settings({ admin: false }, { 'board.limits': { suggested: ['in-build'] } }) });
+    const wip = await sectionOf('Work-in-progress limits');
+    expect(
+      within(wip).getByText(
+        'In build: suggested by the book, in use because no limit is set for it. The rest: from the config file.',
+      ),
+    ).toBeVisible();
+  });
+
   it('shows each setting with its label, what it does, its value and where the value came from', async () => {
     start({
       '/api/settings': settings(
@@ -324,10 +350,10 @@ describe('the settings page, for an admin', () => {
     const group = within(labels).getByRole('group', { name: 'Labels that say a stage' });
     expect(within(group).getByRole('textbox', { name: 'Committed' })).toHaveValue('rf-committed');
     await user.clear(within(group).getByRole('textbox', { name: 'Committed' }));
-    await user.type(within(group).getByRole('textbox', { name: 'Being sliced' }), 'rf-slicing');
+    await user.type(within(group).getByRole('textbox', { name: 'Being shaped' }), 'rf-shaping');
     await user.click(within(labels).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]?.body).toEqual({ value: { 'being-sliced': 'rf-slicing' } });
+    expect(sent[0]?.body).toEqual({ value: { 'being-sliced': 'rf-shaping' } });
   });
 
   it('says in plain words what is wrong with a number before sending anything', async () => {

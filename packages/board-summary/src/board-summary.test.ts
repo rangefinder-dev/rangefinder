@@ -46,7 +46,107 @@ describe('config', () => {
       countBy: 'task',
       releasedWithinDays: 14,
       upstreamLimit: null,
+      // Nobody set these three: they are the book's suggestions, and the config says so.
+      suggestedLimits: ['ready', 'in-build', 'in-testing'],
     });
+  });
+
+  it("says which limits are the book's suggestions: those of a column the team gave no limit", () => {
+    const suggested = (limits: Record<string, number | null>) =>
+      BoardSummaryConfigSchema.parse({ limits }).suggestedLimits;
+    expect(suggested({})).toEqual(['ready', 'in-build', 'in-testing']);
+    // A limit the team wrote is the team's, even when it is the number the book suggests.
+    expect(suggested({ ready: 6 })).toEqual(['in-build', 'in-testing']);
+    // A limit lifted is a choice too, and a column the book suggests nothing for is never named.
+    expect(suggested({ 'in-build': null, 'in-review': 2, handover: null })).toEqual(['ready', 'in-testing']);
+    expect(suggested({ ready: 2, 'in-build': 9, 'in-testing': 1 })).toEqual([]);
+    const config = BoardSummaryConfigSchema.parse({ limits: { ready: 2 } });
+    expect(config.limits).toEqual({
+      ready: 2,
+      'in-build': 4,
+      'in-review': null,
+      handover: null,
+      'in-testing': 3,
+    });
+  });
+
+  it('suggestedLimits in a file must be exactly the columns with a book default and no limit set; anything else is refused in plain words', () => {
+    const MESSAGE =
+      'must be exactly the columns the book suggests a limit for and board.limits sets none: here that is in-build, in-testing. Leave suggestedLimits out: Rangefinder works it out and writes it, and it is not for editing by hand';
+    const refused = (given: unknown) => {
+      const parsed = BoardSummaryConfigSchema.safeParse(given);
+      return parsed.success
+        ? null
+        : parsed.error.issues.map((issue) => `${issue.path.join('.')} ${issue.message}`);
+    };
+    // Exactly the set: accepted, and nothing changes.
+    expect(
+      BoardSummaryConfigSchema.parse({ limits: { ready: 2 }, suggestedLimits: ['in-build', 'in-testing'] }),
+    ).toEqual(BoardSummaryConfigSchema.parse({ limits: { ready: 2 } }));
+    expect(
+      BoardSummaryConfigSchema.parse({ suggestedLimits: ['in-testing', 'ready', 'in-build'] })
+        .suggestedLimits,
+    ).toEqual(['ready', 'in-build', 'in-testing']);
+    // Empty, or short, when limits are missing.
+    expect(refused({ limits: { ready: 2 }, suggestedLimits: [] })).toEqual([`suggestedLimits ${MESSAGE}`]);
+    expect(refused({ limits: { ready: 2 }, suggestedLimits: ['in-build'] })).toEqual([
+      `suggestedLimits ${MESSAGE}`,
+    ]);
+    // Naming a column whose limit is set: changed, or even set to the book's own number.
+    expect(refused({ limits: { ready: 5 }, suggestedLimits: ['ready', 'in-build', 'in-testing'] })).toEqual([
+      `suggestedLimits ${MESSAGE}`,
+    ]);
+    expect(refused({ limits: { ready: 6 }, suggestedLimits: ['ready', 'in-build', 'in-testing'] })).toEqual([
+      `suggestedLimits ${MESSAGE}`,
+    ]);
+    // A column the book suggests nothing for, a stage that is no column, and a name twice.
+    expect(refused({ suggestedLimits: ['ready', 'in-build', 'in-testing', 'in-review'] })).not.toBeNull();
+    expect(refused({ suggestedLimits: ['backlog'] })).not.toBeNull();
+    expect(refused({ suggestedLimits: ['ready', 'ready', 'in-build', 'in-testing'] })).not.toBeNull();
+    // With every limit set there is nothing to suggest, and the message says so.
+    expect(
+      refused({ limits: { ready: 6, 'in-build': 4, 'in-testing': 3 }, suggestedLimits: ['ready'] })?.[0],
+    ).toMatch(/here that is none\./);
+  });
+
+  it('a config in use, written down whole, reads back as itself: the one other form suggestedLimits may take', () => {
+    // Every column's limit given, as a config in use has them, and each named column at the book's number.
+    const inUse = BoardSummaryConfigSchema.parse({ limits: { ready: 6 } });
+    expect(BoardSummaryConfigSchema.parse(JSON.parse(JSON.stringify(inUse)))).toEqual(inUse);
+    const none = BoardSummaryConfigSchema.parse({});
+    expect(BoardSummaryConfigSchema.parse(none)).toEqual(none);
+    // Not with a named column at any other number, and not with a column left out.
+    expect(
+      BoardSummaryConfigSchema.safeParse({ ...none, limits: { ...none.limits, ready: 5 } }).success,
+    ).toBe(false);
+    const { handover: _left, ...partial } = none.limits;
+    expect(BoardSummaryConfigSchema.safeParse({ ...none, limits: { ...partial, ready: 6 } }).success).toBe(
+      false,
+    );
+  });
+
+  it("a column whose limit is the book's suggestion says so in the summary, and no other does", () => {
+    const of = (summary: ReturnType<typeof summariseBoard>) =>
+      summary.columns.map((c) => [c.stage, c.limit, c.limitSuggested ?? false]);
+    const told = summariseBoard({
+      slices: [],
+      tasks: [],
+      now: NOW,
+      config: { limits: { ready: 2 } },
+      // Whoever holds the config in use says which: here in build, and handover, which has no limit to call suggested.
+      suggestedLimits: ['in-build', 'handover'],
+    });
+    expect(of(told)).toEqual([
+      ['ready', 2, false],
+      ['in-build', 4, true],
+      ['in-review', null, false],
+      ['handover', null, false],
+      ['in-testing', 3, false],
+    ]);
+    expect(told.columns[0]).not.toHaveProperty('limitSuggested');
+    // Not told, it says nothing: a summary made from settings alone does not guess.
+    const untold = summariseBoard({ slices: [], tasks: [], now: NOW });
+    expect(untold.columns.every((c) => !('limitSuggested' in c))).toBe(true);
   });
 
   it('keeps the other defaults when one limit is changed or lifted', () => {
@@ -520,7 +620,8 @@ describe("the book's upstream stages", () => {
     const summary = summariseBoard({ slices: [held, sliced], tasks: [], now: NOW });
     const text = renderBoardSummary(summary, { format: 'text' });
     expect(text).toContain('committed');
-    expect(text).toContain('being sliced');
+    expect(text).toContain('being shaped');
+    expect(text).not.toContain('being sliced');
     expect(text).not.toContain('being-sliced');
   });
 

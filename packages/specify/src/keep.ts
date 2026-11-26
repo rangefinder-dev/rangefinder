@@ -80,8 +80,10 @@ function historyLines(history: History): string[] {
     const shown = history.decisions.slice(-READABLE_DECISIONS);
     lines.push('', 'Latest decisions');
     for (const decision of shown) {
+      // A decision is never edited: one that another stands in place of is still listed, and says so.
+      const later = history.decisions.find((one) => one.replaces === decision.id);
       lines.push(
-        `- ${day(decision.at)}: ${decision.what}${decision.why ? ` Why: ${decision.why}` : ''} (${decision.by})`,
+        `- ${day(decision.at)}: ${decision.what}${decision.why ? ` Why: ${decision.why}` : ''} (${decision.by})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
       );
     }
     const earlier = history.decisions.length - shown.length;
@@ -326,6 +328,26 @@ export type KeptSpecification =
     };
 
 /**
+ * Whether a note's text reads as a specification that can be used: whole, or the first of two
+ * notes, of a version this Rangefinder reads, with no two different items under one id. One that
+ * does not is never the slice's, and never something a person is offered.
+ */
+export function specificationReads(text: string): boolean {
+  const machine = machineOf(text);
+  const whole = SpecificationSchema.safeParse(machine);
+  const read = whole.success ? whole : SplitSchema.safeParse(machine);
+  if (!read.success) return false;
+  let clashed = false;
+  const noClash = () => {
+    clashed = true;
+  };
+  withoutRepeats(read.data.examples, (e) => e.id, noClash);
+  withoutRepeats(read.data.outOfScope, (o) => o.id, noClash);
+  withoutRepeats(read.data.openQuestions, (q) => q.id, noClash);
+  return !clashed;
+}
+
+/**
  * The specification kept on a slice. Never throws on what is stored: a note someone has edited
  * into something else is "unreadable", not a failure. Rejects only as the tracker does.
  */
@@ -384,7 +406,7 @@ export async function readSpecification(
     const spec = { ...definitionOf(whole.data), ...soundHistory(whole.data, problems) };
     // Two different examples under one id: which is meant cannot be known, so none of it is used.
     if (clashed) return { state: 'unreadable', ...unread };
-    return { state: 'kept', ...damaged, spec, split: false, logged: null, problems };
+    return { state: 'kept', ...damaged, ...legacy, spec, split: false, logged: null, problems };
   }
   const split = SplitSchema.safeParse(machine);
   if (!split.success) return { state: 'unreadable', ...unread };

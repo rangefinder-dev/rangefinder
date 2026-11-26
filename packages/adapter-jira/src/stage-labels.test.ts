@@ -5,7 +5,7 @@ import { refineStage, StageLabelsSchema, stagesByLabel } from './stage-labels.js
 
 const setting = StageLabelsSchema.parse({
   proposed: 'rf-proposed',
-  'being-sliced': 'rf-slicing',
+  'being-sliced': 'rf-shaping',
   committed: 'rf-committed',
   closed: 'rf-closed',
 });
@@ -21,9 +21,9 @@ describe('a label refines the stage a status gives', () => {
 
   test.each([
     ['backlog', ['rf-proposed'], 'proposed'],
-    ['backlog', ['rf-slicing'], 'being-sliced'],
+    ['backlog', ['rf-shaping'], 'being-sliced'],
     ['backlog', ['rf-committed'], 'committed'],
-    ['backlog', ['rf-proposed', 'rf-committed', 'rf-slicing'], 'committed'],
+    ['backlog', ['rf-proposed', 'rf-committed', 'rf-shaping'], 'committed'],
     ['proposed', ['rf-committed'], 'committed'],
     ['being-sliced', ['rf-committed'], 'committed'],
     ['backlog', ['other', 'RF-Committed'], 'committed'],
@@ -46,7 +46,7 @@ describe('a label refines the stage a status gives', () => {
   });
 
   test('work at ready or beyond is never moved by an upstream label', () => {
-    const labels = ['rf-proposed', 'rf-slicing', 'rf-committed'];
+    const labels = ['rf-proposed', 'rf-shaping', 'rf-committed'];
     const from: Stage[] = STAGES.filter((s) => STAGES.indexOf(s) >= STAGES.indexOf('ready'));
     for (const stage of from) expect(refineStage(stage, labels, setting)).toBe(stage);
   });
@@ -99,8 +99,54 @@ describe('tracker.stageLabels in the config', () => {
     expect(JSON.stringify(result.error?.issues)).not.toContain('upe');
   });
 
+  test('the error for one label on two stages names the stage as the person wrote it', () => {
+    const issues = (stageLabels: unknown) =>
+      parse(stageLabels).error?.issues.map((issue) => [issue.path.at(-1), issue.message]);
+    const SAME = (stage: string) =>
+      `the same label is also given for ${stage}: a label names one stage (labels ignore letter case)`;
+    expect(issues({ 'being-shaped': 'same', committed: 'Same' })).toEqual([
+      ['committed', SAME('being-shaped')],
+    ]);
+    expect(issues({ proposed: 'same', 'being-shaped': 'Same' })).toEqual([
+      ['being-shaped', SAME('proposed')],
+    ]);
+    // Written the old way, it is named the old way.
+    expect(issues({ 'being-sliced': 'same', committed: 'Same' })).toEqual([
+      ['committed', SAME('being-sliced')],
+    ]);
+    expect(issues({ proposed: 'same', 'being-sliced': 'Same' })).toEqual([
+      ['being-sliced', SAME('proposed')],
+    ]);
+  });
+
   test('a blocked stage must not be closed either', () => {
     expect(JiraTrackerConfigSchema.safeParse({ ...base, blockedStage: 'closed' }).success).toBe(false);
     expect(JiraTrackerConfigSchema.safeParse({ ...base, blockedStage: 'committed' }).success).toBe(true);
+  });
+
+  test('the stage is written being-shaped in the file; the spelling from before the rename is still read', () => {
+    const old = { ...base, statusMap: { Backlog: 'backlog', Shaping: 'being-sliced' } };
+    const now = { ...base, statusMap: { Backlog: 'backlog', Shaping: 'being-shaped' } };
+    expect(JiraTrackerConfigSchema.parse(now).statusMap).toEqual(
+      JiraTrackerConfigSchema.parse(old).statusMap,
+    );
+    expect(JiraTrackerConfigSchema.parse(now).statusMap.Shaping).toBe('being-sliced');
+    expect(JiraTrackerConfigSchema.parse({ ...base, blockedStage: 'being-shaped' }).blockedStage).toBe(
+      'being-sliced',
+    );
+    expect(parse({ 'being-shaped': 'rf-shaping' }).data?.stageLabels).toEqual({
+      'being-sliced': 'rf-shaping',
+    });
+    expect(parse({ 'being-sliced': 'rf-shaping' }).data?.stageLabels).toEqual({
+      'being-sliced': 'rf-shaping',
+    });
+    // Both spellings at once would leave which label counts to chance.
+    const both = parse({ 'being-shaped': 'a', 'being-sliced': 'b' });
+    expect(both.success).toBe(false);
+    expect(both.error?.issues[0]?.message).toBe(
+      'is the same stage as being-sliced, the spelling from before the rename: give one of them',
+    );
+    // A label for two stages is still refused when one is given by the new spelling.
+    expect(parse({ 'being-shaped': 'same', committed: 'Same' }).success).toBe(false);
   });
 });

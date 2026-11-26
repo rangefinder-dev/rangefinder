@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { refreshEverything } from './cache';
 import { ModulesContext } from './modules';
+import { quote } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
 import { card, rankedUpstream, sixColumns, upstream } from './test/upstream-fixtures';
 import { UpstreamPage } from './UpstreamPage';
@@ -104,7 +105,7 @@ describe('the upstream board', () => {
     ]);
     expect(heads).toEqual([
       ['Proposed', '1 slice'],
-      ['Being sliced', '0 slices'],
+      ['Being shaped', '0 slices'],
       ['Committed', '1 slice'],
       ['In delivery', '7 slices'],
       ['Released, last 14 days', '2 slices'],
@@ -120,7 +121,7 @@ describe('the upstream board', () => {
     expect(hrefs(quote.getByRole('list', { name: 'Proposed: Get a quote and buy' }))).toEqual([
       '/slices/RENEW-4',
     ]);
-    expect(hrefs(quote.getByRole('list', { name: 'Being sliced: Get a quote and buy' }))).toEqual([
+    expect(hrefs(quote.getByRole('list', { name: 'Being shaped: Get a quote and buy' }))).toEqual([
       '/slices/RENEW-3',
     ]);
     expect(hrefs(quote.getByRole('list', { name: 'Closed: Get a quote and buy' }))).toEqual([
@@ -135,12 +136,12 @@ describe('the upstream board', () => {
     ]);
     expect(
       screen.getByText(
-        '4 features, 15 slices: 2 proposed, 1 being sliced, 2 committed, 7 in delivery, 2 released in the last 14 days, 1 closed in the last 14 days.',
+        '4 features, 15 slices: 2 proposed, 1 being shaped, 2 committed, 7 in delivery, 2 released in the last 14 days, 1 closed in the last 14 days.',
       ),
     ).toBeVisible();
     expect(
       within(row('Get a quote and buy')).getByText(
-        '5 slices: 1 proposed, 1 being sliced, 1 committed, 1 in delivery, 1 closed',
+        '5 slices: 1 proposed, 1 being shaped, 1 committed, 1 in delivery, 1 closed',
       ),
     ).toBeVisible();
   });
@@ -299,7 +300,7 @@ describe('the upstream board', () => {
   });
 
   describe('hiding columns', () => {
-    it('shows every column unless told otherwise; "Show proposed" hides Proposed and Being sliced, "Show released" Released and Closed, remembered', async () => {
+    it('shows every column unless told otherwise; "Show proposed" hides Proposed and Being shaped, "Show released" Released and Closed, remembered', async () => {
       const first = await renderUpstream();
       expect(screen.queryByRole('checkbox', { name: 'Show backlog' })).not.toBeInTheDocument();
       const backlog = screen.getByRole('checkbox', { name: 'Show proposed' });
@@ -309,7 +310,7 @@ describe('the upstream board', () => {
 
       await userEvent.click(backlog);
       expect(screen.queryByRole('heading', { level: 2, name: 'Proposed' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('heading', { level: 2, name: 'Being sliced' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { level: 2, name: 'Being shaped' })).not.toBeInTheDocument();
       expect(screen.getByRole('heading', { level: 2, name: 'Committed' })).toBeVisible();
       expect(screen.queryByRole('link', { name: /OPS-7/ })).not.toBeInTheDocument();
       // The row is still there, and still says what it holds.
@@ -481,6 +482,120 @@ describe('the order of commitment', () => {
       .map((a) => a.querySelector('.board-key')?.textContent);
   const order = () => screen.getByRole('group', { name: 'Order' });
   const orderSaid = () => document.querySelector('.upstream-order')?.textContent;
+
+  describe('the Committed column says which slice is first, and only where that is known', () => {
+    const LINE = 'Committed is worked in rank order. The slice marked Next is first.';
+    const UNRANKED = 'Some committed slices have no rank, so the order of work is not known here.';
+    const headNotes = () =>
+      [...document.querySelectorAll('.upstream-head')].map((head) => [
+        head.querySelector('h2')?.textContent,
+        head.querySelector('.upstream-head-note')?.textContent ?? null,
+      ]);
+    /** The keys of the chips marked Next. */
+    const marked = () =>
+      [...document.querySelectorAll('.upstream-chip-next')].map(
+        (mark) => mark.closest('li')?.querySelector('.board-key')?.textContent,
+      );
+    /**
+     * Feature A (Make a claim) comes first, for a slice in build that outranks everything, and
+     * its committed slice ranks below feature B's: the top Committed chip on the page is not the
+     * one that is next.
+     */
+    const twoFeatures = (over: { claim20?: string | null; quote2?: string | null } = {}) => ({
+      ...upstream(),
+      cards: [
+        card('CLAIM-1', 'in-build', { title: 'Claim with a photo', rank: '0|a:' }),
+        card('CLAIM-20', 'committed', {
+          title: 'Photos of the damage',
+          rank: over.claim20 === undefined ? '0|x:' : over.claim20,
+        }),
+        card('QUOTE-2', 'ready', {
+          featureKey: 'QUOTE',
+          feature: quote,
+          title: 'Pay monthly',
+          rank: over.quote2 === undefined ? '0|c:' : over.quote2,
+        }),
+      ],
+    });
+
+    it('marks the one best-ranked Committed slice Next, though another feature’s Committed slice is higher on the page', async () => {
+      await renderUpstreamAt('Make a claim', twoFeatures());
+      // Feature A's row is first, so its committed slice is the top one in the column.
+      expect(rowNames()).toEqual(['Make a claim', 'Get a quote and buy']);
+      expect(keysIn('Make a claim', 'Committed')).toEqual(['CLAIM-20']);
+      // And it is feature B's that is next.
+      expect(marked()).toEqual(['QUOTE-2']);
+      expect(document.querySelector('.upstream-chip-next')?.textContent).toBe('Next');
+      expect(headNotes()).toEqual([
+        ['Proposed', null],
+        ['Being shaped', null],
+        ['Committed', LINE],
+        ['In delivery', null],
+        ['Released, last 14 days', null],
+        ['Closed, last 14 days', null],
+      ]);
+      expect(screen.queryByText(/top is next/i)).toBeNull();
+    });
+
+    it('in key order says nothing and marks nothing; back in rank order it says it again', async () => {
+      await renderUpstreamAt('Make a claim', twoFeatures());
+      await userEvent.click(within(order()).getByRole('radio', { name: 'Key' }));
+      expect(marked()).toEqual([]);
+      expect(headNotes().every(([, note]) => note === null)).toBe(true);
+      await userEvent.click(within(order()).getByRole('radio', { name: 'Rank' }));
+      expect(marked()).toEqual(['QUOTE-2']);
+      expect(screen.getByText(LINE)).toBeVisible();
+    });
+
+    it('with a Committed slice that has no rank, marks nothing and says the order of work is not known', async () => {
+      await renderUpstreamAt('Make a claim', twoFeatures({ claim20: null }));
+      expect(orderSaid()).toMatch(/^In the tracker's rank order/);
+      expect(marked()).toEqual([]);
+      expect(screen.queryByText(LINE)).toBeNull();
+      expect(headNotes().find(([name]) => name === 'Committed')?.[1]).toBe(UNRANKED);
+    });
+
+    it('with no Committed slice, says nothing and marks nothing', async () => {
+      const board = twoFeatures();
+      await renderUpstreamAt('Make a claim', { ...board, cards: board.cards.slice(0, 1) });
+      expect(orderSaid()).toBe("In the tracker's rank order");
+      expect(marked()).toEqual([]);
+      expect(headNotes().every(([, note]) => note === null)).toBe(true);
+    });
+
+    it('when the tracker gave no rank at all, says nothing and marks nothing', async () => {
+      await renderUpstream();
+      expect(marked()).toEqual([]);
+      expect(headNotes().every(([, note]) => note === null)).toBe(true);
+      expect(screen.queryByText(UNRANKED)).toBeNull();
+    });
+
+    it('with the Next slice left out by the filter, the line is not said: there is no slice marked to point at', async () => {
+      await renderUpstreamAt('Make a claim', twoFeatures());
+      await filterBy('damage');
+      expect(marked()).toEqual([]);
+      expect(screen.queryByText(LINE)).toBeNull();
+    });
+
+    it('on a phone the line is under the counts, and the chip is marked the same', async () => {
+      narrow();
+      mockFetch(jsonResponse(200, twoFeatures()));
+      renderPage();
+      await screen.findByRole('list', { name: 'Slices in each column' });
+      expect(document.querySelector('.upstream-heads')).toBeNull();
+      expect(screen.getByText(LINE)).toBeVisible();
+      expect(marked()).toEqual(['QUOTE-2']);
+    });
+
+    it('on a phone with an unranked Committed slice, the same words say the order is not known', async () => {
+      narrow();
+      mockFetch(jsonResponse(200, twoFeatures({ quote2: null })));
+      renderPage();
+      await screen.findByRole('list', { name: 'Slices in each column' });
+      expect(screen.getByText(UNRANKED)).toBeVisible();
+      expect(marked()).toEqual([]);
+    });
+  });
 
   describe('when the tracker gave no rank', () => {
     it('is in key order, says so and why, and offers no choice of order', async () => {
@@ -903,7 +1018,7 @@ describe('the upstream board on a phone', () => {
         .map((li) => li.textContent),
     ).toEqual([
       'Proposed: 1 slice',
-      'Being sliced: 0 slices',
+      'Being shaped: 0 slices',
       'Committed: 1 slice',
       'In delivery: 7 slices',
       'Released, last 14 days: 2 slices',
@@ -911,7 +1026,7 @@ describe('the upstream board on a phone', () => {
     ]);
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show proposed' }));
     expect(within(counts).queryByText(/^Proposed/)).not.toBeInTheDocument();
-    expect(within(counts).queryByText(/^Being sliced/)).not.toBeInTheDocument();
+    expect(within(counts).queryByText(/^Being shaped/)).not.toBeInTheDocument();
     expect(within(counts).getByText(/^Committed/)).toBeVisible();
   });
 

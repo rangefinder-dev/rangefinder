@@ -229,6 +229,41 @@ describe('one act by one person', () => {
     ).toEqual(['gate-log', SPEC_MARKER]);
   });
 
+  it('the decision log never edits: a changed answer is a new entry in place of the old one, which is kept and marked as replaced', async () => {
+    const { act, page, notes, post, read } = setup();
+    await act({ type: 'add-question', question: 'Is there a cap?', whoKnows: 'PO', changesBuild: true });
+    await act({ type: 'answer-question', id: 'Q1', what: 'Cap at 500', why: 'Pilot' });
+    const before = (await read()).specification?.decisions[0];
+    const after = await page(
+      await act(
+        { type: 'add-decision', what: 'No cap', why: 'The pilot is over', replaces: 'D1' },
+        BASE,
+        'ben',
+      ),
+    );
+    // The old entry is as it was written; the new one names it, in the name of whoever changed it.
+    expect(after.specification?.decisions).toEqual([
+      before,
+      expect.objectContaining({ id: 'D2', what: 'No cap', by: 'Person ben', replaces: 'D1' }),
+    ]);
+    expect(after.specification?.openQuestions[0]).toMatchObject({ state: 'answered', decisionId: 'D2' });
+    // On the ticket both are there to read, the old one marked.
+    const kept = notes().find((n) => n.marker === SPEC_MARKER)?.text ?? '';
+    expect(kept).toMatch(
+      /- \d{4}-\d\d-\d\d: Cap at 500 Why: Pilot \(Ana Lima\) \[replaced on \d{4}-\d\d-\d\d by a later decision\]/,
+    );
+    expect(kept).toMatch(/- \d{4}-\d\d-\d\d: No cap Why: The pilot is over \(Person ben\)\n/);
+    // There is no request that edits or removes a line of the log.
+    const { revision } = await read();
+    for (const operation of [
+      { type: 'edit-decision', id: 'D1', what: 'Cap at 900', why: '' },
+      { type: 'remove-decision', id: 'D1' },
+    ]) {
+      expect((await post(BASE, { revision, operation })).status).toBe(400);
+    }
+    expect((await read()).specification?.decisions).toEqual(after.specification?.decisions);
+  });
+
   it('is refused when the specification changed since the person read it', async () => {
     const { read, post, act } = setup();
     const { revision } = await read();

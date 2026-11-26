@@ -29,7 +29,7 @@ tracker:
     # The book's upstream stages (docs/jira-setup.md, "The upstream board's stages"). All four are
     # optional: uncomment the ones your workflow has a status for, with your own status names.
     # Proposed: proposed
-    # Being Sliced: being-sliced
+    # Being Shaped: being-shaped
     # Committed: committed
     To Do: ready
     Ready for Dev: ready
@@ -47,11 +47,11 @@ tracker:
     # Closed: closed
   # No status for an upstream stage, and the workflow cannot be changed? A label can say it
   # (docs/jira.md, "Stages said by a label"). A label only refines the status: it moves a story
-  # that has not started forward among backlog, proposed, being sliced and committed, and marks a
+  # that has not started forward among backlog, proposed, being shaped and committed, and marks a
   # released story closed. It never moves work at ready or beyond, and never moves it backwards.
   # stageLabels:
   #   proposed: rf-proposed
-  #   being-sliced: rf-slicing
+  #   being-shaped: rf-shaping
   #   committed: rf-committed
   #   closed: rf-closed
   # Statuses that are not stages (docs/jira.md, "Statuses that are not stages"). Both are optional.

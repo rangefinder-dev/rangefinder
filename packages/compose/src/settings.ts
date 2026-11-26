@@ -1,3 +1,5 @@
+import { StageLabelsFileSchema, StageLabelsSchema } from '@rangefinder-dev/adapter-jira';
+import { BoardSummaryFileSchema } from '@rangefinder-dev/board-summary';
 import type {
   Actor,
   SecretPurpose,
@@ -50,6 +52,13 @@ export interface SettingDefinition {
    * the value checks that each is in the vault for that purpose; whoever uses it checks again.
    */
   secrets?(value: unknown): NamedSecret[];
+  /**
+   * What a value sent to the app may be, where that is more than `schema` takes: another spelling
+   * that reads as the same value. What it reads as is what is kept. Left out, it is `schema`.
+   */
+  stored?: z.ZodType;
+  /** The parts of the config's value for this setting that nobody set: the book's suggestions. */
+  suggested?(config: RangefinderConfig): string[];
 }
 
 export interface NamedSecret {
@@ -69,6 +78,8 @@ function define<S extends z.ZodType>(entry: {
   check?(file: RangefinderConfig, value: z.output<S>): SettingProblem[];
   hint?: SettingHint;
   secrets?(value: z.output<S>): NamedSecret[];
+  suggested?(config: RangefinderConfig): string[];
+  stored?: z.ZodType<z.output<S>>;
 }): SettingDefinition {
   const { check, secrets } = entry;
   return {
@@ -83,7 +94,7 @@ function define<S extends z.ZodType>(entry: {
 
 // The schemas are the config file's own, taken from where it defines them, so that the app and
 // the file can never disagree about what a value may be.
-const board = RangefinderConfigSchema.shape.board.unwrap().shape;
+const board = BoardSummaryFileSchema.shape;
 const jira = RangefinderConfigSchema.shape.tracker.options[2].shape;
 
 /**
@@ -100,7 +111,7 @@ const wholeLimits = z.strictObject(
 /** Why the labels cannot be changed in the app while moves are on, with what the file has, so the page still shows them. */
 function fileOnlyLabels(labels: Record<string, string | undefined>): string {
   const held = Object.entries(labels).flatMap(([stage, label]) =>
-    label === undefined ? [] : [`${stage} is ${label}`],
+    label === undefined ? [] : [`${stage === 'being-sliced' ? 'being-shaped' : stage} is ${label}`],
   );
   return `It is set in the config file while moves are on (tracker.moves): a move writes these labels to Jira as the person who makes it, so which labels they are is not something the app can change. The config file has: ${
     held.length === 0 ? 'no label for any stage' : held.join(', ')
@@ -127,7 +138,10 @@ export const SETTINGS: readonly SettingDefinition[] = [
     description: 'The most work each column of the Team board may hold; empty means no limit.',
     schema: wholeLimits,
     read: (config) => ({ value: config.board.limits }),
-    write: (config, limits) => ({ ...config, board: { ...config.board, limits } }),
+    // The columns nobody set a limit for: their value is the book's suggestion, not the file's.
+    suggested: (config) => [...config.board.suggestedLimits],
+    // Every column is given, so every limit is one somebody set: none is the book's suggestion now.
+    write: (config, limits) => ({ ...config, board: { ...config.board, limits, suggestedLimits: [] } }),
   }),
   define({
     key: 'board.releasedWithinDays',
@@ -173,7 +187,11 @@ export const SETTINGS: readonly SettingDefinition[] = [
     label: 'Labels that say a stage',
     description:
       'A Jira label for each upstream stage the workflow has no status for; empty means no label says it.',
-    schema: jira.stageLabels.unwrap(),
+    // As it is held, by the stage's identifier, which is what the form is made from.
+    schema: StageLabelsSchema,
+    // A value kept by the app may name the stage either way, as a file may: being-shaped, or
+    // being-sliced from before the rename. It is read as the one above.
+    stored: StageLabelsFileSchema,
     read: (config) => {
       if (config.tracker.kind !== 'jira') return { whyNot: NOT_JIRA };
       // With moves on these labels are what a move writes to Jira, as whoever makes it. Which
@@ -328,6 +346,12 @@ export interface EffectiveSetting {
   /** What the config file alone gives: what "return to the config file's value" returns to. */
   fileValue: unknown;
   source: 'file' | 'app';
+  /**
+   * The parts of the value that neither the file nor the app set: defaults the book suggests,
+   * named so that a page does not call them the file's and an export does not write them as set.
+   * Left out when there are none.
+   */
+  suggested?: string[];
   /** Who changed it in the app and when; null when the value is the file's. */
   by: Actor | null;
   at: string | null;
@@ -388,18 +412,21 @@ export function effectiveConfig(
       };
     }
     const file_ = { ...common, fileValue: fromFile.value, applies: true, whyNot: null };
-    if (!override) return { ...file_, value: fromFile.value, source: 'file', by: null, at: null };
+    const suggested = setting.suggested?.(file) ?? [];
+    const fromFile_ = { ...file_, ...(suggested.length > 0 ? { suggested } : {}) };
+    if (!override) return { ...fromFile_, value: fromFile.value, source: 'file', by: null, at: null };
     // Checked again here, whatever the store did: this is the last step before a value is in use.
-    const parsed = setting.schema.safeParse(override.value);
+    // Read as it may be written: another spelling that means the same value becomes that value.
+    const parsed = (setting.stored ?? setting.schema).safeParse(override.value);
     if (!parsed.success) {
       problems.push({ key: setting.key, message: 'no longer fits the setting' });
-      return { ...file_, value: fromFile.value, source: 'file', by: null, at: null };
+      return { ...fromFile_, value: fromFile.value, source: 'file', by: null, at: null };
     }
     // And against the file's own bounds, which a value in the store cannot move: one that points
     // somewhere the file does not allow is left out, however it came to be there.
     if (setting.check && setting.check(file, parsed.data).length > 0) {
       problems.push({ key: setting.key, message: 'points somewhere the config file does not allow' });
-      return { ...file_, value: fromFile.value, source: 'file', by: null, at: null };
+      return { ...fromFile_, value: fromFile.value, source: 'file', by: null, at: null };
     }
     config = setting.write(config, parsed.data);
     return { ...file_, value: parsed.data, source: 'app', by: override.by, at: override.at };
@@ -423,7 +450,15 @@ export function settingsAsConfig(settings: readonly EffectiveSetting[]): Record<
         at = made;
       }
     }
-    at[path.at(-1) ?? setting.key] = setting.value;
+    // A part that is the book's suggestion is not written as if it had been set: left out, a
+    // file that takes this in still has it as a suggestion.
+    const value =
+      setting.suggested && typeof setting.value === 'object' && setting.value !== null
+        ? Object.fromEntries(
+            Object.entries(setting.value).filter(([part]) => !setting.suggested?.includes(part)),
+          )
+        : setting.value;
+    at[path.at(-1) ?? setting.key] = value;
   }
   return root;
 }

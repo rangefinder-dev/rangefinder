@@ -108,6 +108,8 @@ export type SliceStoriesRefusal =
   | 'not_the_newest'
   /** A choice named a story that holds no note of the kind. */
   | 'no_such_note'
+  /** A choice named a note that cannot be read: it is never the slice's, by anyone's choice. */
+  | 'unreadable_note'
   /** The note a write was made from is no longer the slice's newest: another act came between. */
   | 'changed_since_read'
   /** Notes made under another title cannot be taken up: a story in scope still carries that title. */
@@ -163,6 +165,8 @@ const PHRASES: Record<
     `${story ?? 'A story'} is named as part of this slice and could not be read just now, so what it holds of this list is not known and nothing was written: writing now could leave its entries out. Try again shortly.`,
   damaged_note: ({ story }) =>
     `${story ?? 'The story this slice is shown under'} holds a note of this kind that Rangefinder cannot read (it is damaged, or was written by a newer version), and this slice\u2019s own could not be kept beside it. Nothing was written. Delete that comment on ${story ?? 'the story'} in the tracker, and record this again.`,
+  unreadable_note: ({ story }) =>
+    `The note chosen on ${story ?? 'that story'} cannot be read (it is damaged, or was written by a newer version), so it cannot be the slice\u2019s. Nothing was written.`,
   no_such_note: ({ story }) =>
     `${story ?? 'That story'} holds no note of this kind for this slice. Nothing was written. Open the slice again: its notes may have changed.`,
 };
