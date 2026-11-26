@@ -3,6 +3,9 @@
 #
 # Proof and release and the Specify module are on as well, so that the report has release
 # decisions, flags and open questions to draw on. With them off it says so and is shorter.
+#
+# The roadmap (docs/roadmap.md) is on because the boards are, and with reporting on its Now band
+# carries forecast ranges.
 
 server:
   host: 127.0.0.1
