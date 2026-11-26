@@ -53,6 +53,7 @@ const measured = flowMeasures({
   now,
   limits: { ready: 6, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
   countBy: 'slice',
+  defectsRead: true,
 });
 const evil = '<img src=x onerror=alert(1)>';
 
@@ -94,8 +95,9 @@ const line = (more: Partial<ReportLine> = {}): ReportLine => ({
 });
 const report = (more: Partial<Report> = {}): { report: Report } => ({
   report: {
-    period: { since: '2026-11-16T00:00:00.000Z', until: now.toISOString() },
+    period: { since: '2026-11-16T00:00:00.000Z', until: '2026-11-23T00:00:00.000Z', note: null },
     team: null,
+    unknown: null,
     generatedAt: now.toISOString(),
     delivered: {
       groups: [
@@ -113,6 +115,9 @@ const report = (more: Partial<Report> = {}): { report: Report } => ({
         },
       ],
       notSwitchedOn: null,
+      unlisted: [],
+      rework:
+        'Rework in the same period: 1 defect raised; 0 moves back to an earlier stage; 0 slices reopened after release.',
       notes: [],
     },
     inProgress: {
@@ -232,11 +237,13 @@ describe('the Reporting page', () => {
       0,
     );
     // The limit is a dashed line with the word beside it, and is in the chart's name.
+    // The charts fold away on a phone (and here, where no screen size is known): there, but folded.
     expect(
       screen.getByRole('img', {
         name: /^In build: slices and defects at the end of each week.*The limit is 4\.$/,
+        hidden: true,
       }),
-    ).toBeVisible();
+    ).toBeInTheDocument();
     expect(screen.getByText('limit 4')).toBeInTheDocument();
   });
 
@@ -272,7 +279,8 @@ describe('the Reporting page', () => {
     show();
     const table = await screen.findByRole('table', { name: 'Forecast' });
     const row = within(table).getByRole('row', { name: /B-1/ });
-    expect(within(row).getAllByText(/^\d{4}-\d{2}-\d{2}$/)).toHaveLength(2);
+    // Half the trials by one date; the 85-in-a-hundred cell is never a second copy of it.
+    expect(within(row).getAllByText(/^\d{4}-\d{2}-\d{2}$/)).toHaveLength(1);
     expect(within(row).getByRole('link', { name: 'B-1' })).toHaveAttribute('href', '/slices/B-1');
     expect(row).toHaveTextContent(evil);
     expect(document.querySelector('img')).toBeNull();
@@ -310,8 +318,10 @@ describe('the Reporting page', () => {
     expect(screen.getByRole('link', { name: 'QUOTE-6' })).toHaveAttribute('href', '/slices/QUOTE-6');
     // A release has a page only where the release module is on: here it is plain words.
     expect(screen.queryByRole('link', { name: 'rel-1' })).not.toBeInTheDocument();
-    expect(screen.getByText('"Who approves a claim over the limit?"')).toBeVisible();
-    expect(screen.getAllByText(/^By 2026-12-0\d\.$/)).toHaveLength(2);
+    // Once at the top of the page, and once in part 4.
+    expect(screen.getAllByText('"Who approves a claim over the limit?"').length).toBeGreaterThan(1);
+    // Two dated decisions, each said at the top of the page and in part 4.
+    expect(screen.getAllByText(/^By 2026-12-0\d\.$/)).toHaveLength(4);
     expect(document.querySelector('img')).toBeNull();
     expect(markdown()).toContain('## 4. Decisions needed from you');
     expect(markdown()).toContain('\\<img');
@@ -340,9 +350,10 @@ describe('the Reporting page', () => {
     await user.click(within(part).getAllByRole('button', { name: /^Change/ })[0] as HTMLElement);
     const box = within(part).getByRole('textbox', { name: 'The line as it will read' });
     await user.clear(box);
-    await user.type(box, 'Release 2026.12: decide by Thursday');
+    await user.type(box, 'decide by Thursday');
     await user.click(within(part).getByRole('button', { name: 'Keep the change' }));
-    expect(markdown()).toContain('- Release 2026.12: decide by Thursday');
+    // The words are the person's; the release the line came from stays at its head.
+    expect(markdown()).toContain('- **Release 2026.12** decide by Thursday');
     expect(markdown()).not.toContain('No decision to release');
 
     const changed = screen.getByRole('region', { name: '5. What has changed' });
@@ -365,7 +376,7 @@ describe('the Reporting page', () => {
     URL.revokeObjectURL = vi.fn();
     const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
     show();
-    await user.click(await screen.findByRole('button', { name: 'Copy the report' }));
+    await user.click(await screen.findByRole('button', { name: 'Copy the report as Markdown' }));
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText.mock.calls[0]?.[0]).toContain('## 1. Delivered');
     expect(await screen.findByText('Copied.')).toBeVisible();
@@ -426,5 +437,246 @@ describe('the Reporting page', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByRole('link', { name: 'Reporting' })).toHaveAttribute('href', '/reporting');
+  });
+
+  // --- after review ---
+
+  it('puts the decisions needed first, above the charts, each linked to part 4', async () => {
+    serve();
+    show();
+    const first = await screen.findByRole('region', { name: 'Decisions needed from you (2)' });
+    expect(
+      within(first).getByText(/An open question whose answer would change what gets built/),
+    ).toBeVisible();
+    expect(within(first).getByRole('link', { name: 'See part 4 of the report' })).toHaveAttribute(
+      'href',
+      '#decisions-needed',
+    );
+    expect(document.getElementById('decisions-needed')).not.toBeNull();
+    // Above the measures.
+    const flowHeading = screen.getByRole('heading', { name: 'Flow' });
+    expect(first.compareDocumentPosition(flowHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('says when what is shown was read', async () => {
+    serve();
+    show();
+    expect((await screen.findAllByText(/Read at 2026-11-25 09:00 UTC/)).length).toBeGreaterThan(0);
+  });
+
+  it('shows what weakens the figures beside them: under throughput, cycle time and work in progress', async () => {
+    const caveat = '2 tickets have in their past "Waiting", a status that is not mapped.';
+    serve({ flow: flow({ notes: [caveat] }) });
+    show();
+    await screen.findByRole('heading', { name: 'Throughput' });
+    for (const name of ['Throughput', 'Cycle time', 'Work in progress']) {
+      const section = screen.getByRole('heading', { name }).parentElement as HTMLElement;
+      expect(within(section).getByText(caveat)).toBeInTheDocument();
+    }
+  });
+
+  it('says beside a figure how many were left out of it', async () => {
+    const weakened = structuredClone(measured);
+    weakened.throughput.released.leftOut = 2;
+    weakened.cycleTime.buildToTeamDone.leftOut =
+      '3 slices left out: their histories show no entry into in build, so there is nowhere to start their clocks.';
+    serve({ flow: flow({ flow: weakened }) });
+    show();
+    expect(
+      await screen.findByText(
+        /2 not counted: created already at or past released, so their histories show no entry/,
+      ),
+    ).toBeVisible();
+    expect(screen.getByText(/3 slices left out: their histories show no entry into in build/)).toBeVisible();
+  });
+
+  it('says n/a for defects, and draws no chart of noughts, where the tracker reads none', async () => {
+    const none = flowMeasures({
+      history,
+      since,
+      now,
+      limits: { ready: 6, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
+      countBy: 'slice',
+      defectsRead: false,
+    });
+    serve({ flow: flow({ flow: none }) });
+    show();
+    expect((await screen.findAllByText('n/a: this tracker reads no defects.')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('img', { name: /^Defects raised each week/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the days an item was blocked, or that it is not known', async () => {
+    const withBlocked = structuredClone(measured);
+    const [first] = withBlocked.ageing.items;
+    if (!first) throw new Error('nothing in flight');
+    first.blockedDays = 2.5;
+    serve({ flow: flow({ flow: withBlocked }) });
+    show();
+    const table = await screen.findByRole('table', { name: 'Items in flight by age' });
+    expect(within(table).getByRole('columnheader', { name: 'Blocked days' })).toBeVisible();
+    expect(within(table).getByRole('cell', { name: '2.5' })).toBeVisible();
+  });
+
+  it('keeps the work-in-progress charts in a part that folds, with the numbers now in its heading', async () => {
+    serve();
+    show();
+    await screen.findByRole('heading', { name: 'Work in progress' });
+    const fold = screen.getByText('Each week, column by column').closest('details');
+    expect(fold).not.toBeNull();
+    // What is in each column now is said whether or not the charts are open.
+    expect(screen.getAllByText(/In build: 5 of 4 tasks and defects, over the limit/).length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it('shows rework under what was delivered, the period really covered, and what is overdue', async () => {
+    serve({
+      report: report({
+        period: {
+          since: '2026-11-16T00:00:00.000Z',
+          until: '2026-11-23T00:00:00.000Z',
+          note: 'The period asked for began on 2026-06-01. The history is read from 2026-08-31.',
+        },
+        decisionsNeeded: { lines: [line({ by: '2026-11-20' })], notes: [] },
+      }),
+    });
+    show();
+    expect(await screen.findByText(/^Rework in the same period: 1 defect raised/)).toBeVisible();
+    expect(screen.getByText(/2026-11-16 to 2026-11-22, for every team/)).toBeVisible();
+    expect(screen.getAllByText(/The period asked for began on 2026-06-01/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('By 2026-11-20 (overdue).').length).toBeGreaterThan(0);
+    expect(markdown()).toContain('By 2026-11-20 (overdue).');
+  });
+
+  it('names the slices known only from the history, and never says nothing was released beside them', async () => {
+    serve({
+      report: report({
+        delivered: {
+          groups: [],
+          notSwitchedOn: null,
+          unlisted: [
+            line({
+              rule: 'delivered-unlisted',
+              ref: { kind: 'slice', key: 'CLAIM-85', title: '', url: null },
+              says: 'Released on 2026-11-18. Known from the history alone.',
+              quoted: [],
+              by: undefined,
+            }),
+          ],
+          rework: 'Rework in the same period: n/a.',
+          notes: [],
+        },
+      }),
+    });
+    show();
+    expect(
+      await screen.findByRole('heading', { name: 'Released, and no longer listed by the tracker' }),
+    ).toBeVisible();
+    expect(
+      screen.getAllByText(/Released on 2026-11-18\. Known from the history alone\./).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText('Nothing was released in the period.')).not.toBeInTheDocument();
+  });
+
+  it('says a team is not known, never that it did nothing', async () => {
+    const unknown =
+      'Nothing is known for the team "Claims": no ticket carries that name. The teams that exist: claims, sales.';
+    serve({
+      flow: flow({ flow: null, columns: null, forecast: null, queue: [], missing: [unknown] }),
+      report: report({
+        team: 'Claims',
+        unknown,
+        delivered: {
+          groups: [],
+          notSwitchedOn: null,
+          unlisted: [],
+          rework: 'Rework in the same period: n/a: nothing is known for this team.',
+          notes: [`What was delivered is not known for this team. ${unknown}`],
+        },
+        inProgress: { lines: [], notes: [`What is in progress is not known for this team. ${unknown}`] },
+        forecast: { basis: '', why: 'n/a: nothing is known for this team.', lines: [], notes: [] },
+        decisionsNeeded: { lines: [], notes: [] },
+        changed: { lines: [], notes: [] },
+        trends: [],
+      }),
+    });
+    show();
+    expect((await screen.findAllByText(/no ticket carries that name/)).length).toBeGreaterThan(0);
+    for (const never of [
+      'Nothing was released in the period.',
+      'Nothing is being worked on.',
+      'None found.',
+      'Nothing recorded in the period.',
+    ]) {
+      expect(screen.queryByText(never)).not.toBeInTheDocument();
+    }
+    expect(screen.getAllByText('Not known for this team.').length).toBe(2);
+    expect(screen.queryByRole('region', { name: /^Decisions needed from you/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the link to the ticket when a line's words are changed, on the page and in the Markdown", async () => {
+    serve();
+    const user = userEvent.setup();
+    show();
+    const part = await screen.findByRole('region', { name: '4. Decisions needed from you' });
+    await user.click(within(part).getAllByRole('button', { name: /^Change/ })[0] as HTMLElement);
+    const box = within(part).getByRole('textbox', { name: 'The line as it will read' });
+    // What is changed is the line's words: the ticket it leads with is not typed over.
+    expect((box as HTMLTextAreaElement).value).toMatch(
+      /^An open question whose answer would change what gets built\./,
+    );
+    await user.clear(box);
+    await user.click(box);
+    await user.paste('Ask the claims manager by Friday');
+    await user.click(within(part).getByRole('button', { name: 'Keep the change' }));
+    expect(within(part).getByRole('link', { name: 'CLAIM-2' })).toHaveAttribute('href', '/slices/CLAIM-2');
+    expect(markdown()).toContain(
+      '- **[CLAIM-2](https://jira.example/browse/CLAIM-2)** Ask the claims manager by Friday',
+    );
+  });
+
+  it('copies the report as plain text too, with no escapes and an ampersand left as it is', async () => {
+    serve({
+      report: report({
+        decisionsNeeded: { lines: [line({ quoted: ['Terms & conditions [draft]'] })], notes: [] },
+      }),
+    });
+    const user = userEvent.setup();
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Copy the report as plain text' }));
+    const copied = writeText.mock.calls[0]?.[0] ?? '';
+    expect(copied).toContain('"Terms & conditions [draft]"');
+    expect(copied).not.toMatch(/&amp;|\\\[|\*\*/);
+    expect(await screen.findByText('Copied as plain text.')).toBeVisible();
+  });
+
+  it('says in words what went wrong when the report could not be made or too many were asked for', async () => {
+    for (const [status, error, words] of [
+      [500, 'report_invalid', /could not be made: something in it did not fit/],
+      [429, 'too_many_reports', /too many reports/i],
+    ] as const) {
+      forgetEverything();
+      globalThis.fetch = vi.fn<typeof fetch>(async (input) =>
+        String(input).startsWith('/api/reporting/flow')
+          ? jsonResponse(200, flow())
+          : jsonResponse(status, { error }),
+      );
+      const view = show();
+      expect(await screen.findByText(words)).toBeVisible();
+      view.unmount();
+    }
+  });
+
+  it('gives the forecast as a range, says it is not a commitment, and never gives one date as if it were two', async () => {
+    serve();
+    show();
+    expect(await screen.findByText(/not a commitment/)).toBeVisible();
+    const table = screen.getByRole('table', { name: 'Forecast' });
+    // One a week, every week: the history is too regular to give a range, and the table says so.
+    expect(
+      within(table).getAllByText(/the same: the history was too regular to give a range/).length,
+    ).toBeGreaterThan(0);
   });
 });

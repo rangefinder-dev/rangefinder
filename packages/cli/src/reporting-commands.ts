@@ -77,25 +77,36 @@ export async function reportCommand(
   }
 }
 
-const weekly = (series: WeekSeries): string =>
-  series.why ?? `${series.weeks.map((n) => n ?? '-').join(', ')} (${series.total} in all)`;
+/** A weekly figure, with what was left out of it said beside it. */
+const weekly = (series: WeekSeries, entered = ''): string => {
+  if (series.why !== null) return series.why;
+  const left =
+    series.leftOut > 0 && entered !== ''
+      ? ` ${series.leftOut} not counted: created already at or past ${entered}, so ${series.leftOut === 1 ? 'its history shows' : 'their histories show'} no entry.`
+      : '';
+  return `${series.weeks.map((n) => n ?? '-').join(', ')} (${series.total} in all).${left}`;
+};
 const spread = (stat: Distribution): string =>
   stat.median === null || stat.p85 === null
     ? (stat.why ?? 'n/a')
-    : `median ${stat.median} days, 85th percentile ${stat.p85} days, from ${stat.n} slices.${stat.why ? ` ${stat.why}` : ''}`;
+    : `median ${stat.median} days, 85th percentile ${stat.p85} days, from ${stat.n} ${stat.n === 1 ? 'slice' : 'slices'}.${stat.leftOut ? ` ${stat.leftOut}` : ''}`;
 
 /** The measures in words. Every figure says what it rests on, or says n/a and why. */
 export function formatFlow(data: FlowResponse): string[] {
-  const out = [REPORT_BANNER, ''];
+  const out = [REPORT_BANNER, `Read at ${data.generatedAt.slice(0, 16).replace('T', ' ')} UTC.`, ''];
   const { flow } = data;
   if (flow === null) out.push('The flow measures are n/a: there is no history to work them out from.', '');
   else {
     out.push(
       `${flow.historyWeeks} of ${flow.weeks.length} whole weeks of history, from the week starting ${flow.weeks[0] ?? '-'}. Weeks are Monday to Sunday in UTC; "-" is a week the history does not reach.`,
       '',
-      `Slices reaching ready for release each week (the team's throughput): ${weekly(flow.throughput.teamDone)}`,
-      `Tasks reaching ready for release each week: ${weekly(flow.throughput.tasksTeamDone)}`,
-      `Slices released each week (the slice's own measure): ${weekly(flow.throughput.released)}`,
+      // What weakens the figures is said with them, before the first of them.
+      ...(data.notes.length > 0
+        ? ['The figures below are weakened by this:', ...data.notes.map((note) => `  ${note}`), '']
+        : []),
+      `Slices reaching ready for release each week (the team's throughput): ${weekly(flow.throughput.teamDone, 'ready for release')}`,
+      `Tasks reaching ready for release each week: ${weekly(flow.throughput.tasksTeamDone, 'ready for release')}`,
+      `Slices released each week (the slice's own measure): ${weekly(flow.throughput.released, 'released')}`,
       '',
       `The team's cycle time, in build to ready for release: ${spread(flow.cycleTime.buildToTeamDone)}`,
       `The slice's cycle time, committed to released: ${spread(flow.cycleTime.committedToReleased)}`,
@@ -160,6 +171,6 @@ export async function flowCommand(
   moduleOrFail(deps);
   const err: string[] = [];
   const data = await reporting(err).flow(deps, options.team);
-  for (const note of [...data.missing, ...data.notes]) err.push(`Warning: ${note}`);
+  for (const note of data.missing) err.push(`Warning: ${note}`);
   return { out: options.json ? [JSON.stringify(data, null, 2)] : formatFlow(data), err };
 }

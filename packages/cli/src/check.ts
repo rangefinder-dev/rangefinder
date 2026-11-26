@@ -1517,6 +1517,8 @@ async function checkReporting(parts: CheckParts, timeoutMs: number): Promise<Che
   const seconds = Math.round(timeoutMs / 1000);
   try {
     const { tracker } = parts.tracker();
+    // Whether defects are read is the tracker's to say: none read is never "none raised".
+    const defectsRead = tracker.readsDefects ? tracker.readsDefects() : Boolean(tracker.listDefects);
     if (!tracker.stageHistory) {
       lines.push(
         'The history cannot be reached: this tracker gives no record of changes, so every flow measure, the forecast and what was delivered say n/a.',
@@ -1529,7 +1531,7 @@ async function checkReporting(parts: CheckParts, timeoutMs: number): Promise<Che
         );
         const count = (kind: string): number => read.items.filter((item) => item.kind === kind).length;
         lines.push(
-          `The history can be read: ${count('slice')} slices and ${count('defect')} defects that changed in the window or are in flight.`,
+          `The history can be read: ${count('slice')} slices${defectsRead ? ` and ${count('defect')} defects` : ''} that changed in the window or are in flight.`,
           count('task') > 0
             ? `Tasks are in the history: ${count('task')} of them, counted for the team's throughput.`
             : "Tasks are not in the history, so the team's throughput counts slices, and says n/a for tasks.",
@@ -1545,9 +1547,9 @@ async function checkReporting(parts: CheckParts, timeoutMs: number): Promise<Che
       }
     }
     lines.push(
-      tracker.listDefects
+      defectsRead
         ? 'Defects are read, so defects raised and unplanned work can be counted.'
-        : 'Defects cannot be reached: this tracker reads none (for Jira, set tracker.defects), so defects raised and unplanned work say n/a.',
+        : 'Defects cannot be reached: this tracker reads no defects (for Jira, set tracker.defects), so defects raised, its trend and unplanned work say "n/a: this tracker reads no defects", never 0.',
     );
   } catch (error) {
     const problem = otherFailure(error, 'Setting up the tracker', 0);

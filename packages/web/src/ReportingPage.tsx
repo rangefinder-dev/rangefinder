@@ -3,21 +3,28 @@ import {
   type Distribution,
   deliveredEmpty,
   type FlowResponse,
+  isOverdue,
   isOwnLine,
   linePlain,
+  periodDays,
   REPORT_BANNER,
   REPORT_EMPTY,
   REPORT_PARTS,
+  REPORT_UNKNOWN,
   type Report,
   type ReportItem,
   type ReportLine,
+  type ReportRef,
   reportMarkdown,
+  reportPlain,
   TREND_RULE,
+  type WeekSeries,
 } from '@rangefinder-dev/core/model';
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import type { ApiError } from './api';
 import { api } from './api';
-import { LoadError, Loading, TableRegion, useLoad, usePageTitle } from './load';
+import { LoadError, Loading, type LoadState, TableRegion, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
@@ -27,6 +34,8 @@ import './reporting.css';
 
 const UNKNOWN = 'not known';
 const days = (n: number): string => `${n} ${n === 1 ? 'day' : 'days'}`;
+/** When something was read, to the minute, in the one zone the weeks are counted in. */
+const readAt = (at: string): string => `Read at ${at.slice(0, 16).replace('T', ' ')} UTC`;
 
 /**
  * One figure a week as bars. The chart is a picture for the eye only: its numbers are in its own
@@ -145,9 +154,15 @@ function WeekTable({
 }
 
 /** A median and an 85th percentile with the count they rest on, or n/a and why. Never a mean alone. */
-function spread(stat: Distribution, of: string): string {
+function spread(stat: Distribution): string {
   if (stat.median === null || stat.p85 === null) return stat.why ?? 'n/a';
-  return `median ${days(stat.median)}, 85th percentile ${days(stat.p85)}, from ${stat.n} ${of}.${stat.why ? ` ${stat.why}` : ''}`;
+  return `median ${days(stat.median)}, 85th percentile ${days(stat.p85)}, from ${stat.n} ${stat.n === 1 ? 'slice' : 'slices'}.`;
+}
+
+/** What was left out of a weekly figure, said beside it: tickets created already at or past the stage. */
+function leftOutOf(series: WeekSeries, stage: string): string | null {
+  if (series.why !== null || series.leftOut === 0) return null;
+  return `${series.leftOut} not counted: created already at or past ${stage}, so ${series.leftOut === 1 ? 'its history shows' : 'their histories show'} no entry.`;
 }
 
 function Notes({ notes, warning = false }: { notes: readonly string[]; warning?: boolean }) {
@@ -161,12 +176,34 @@ function Notes({ notes, warning = false }: { notes: readonly string[]; warning?:
   );
 }
 
+/** What weakens the figures of a section, said in that section and not at the foot of the page. */
+function Weakened({ notes }: { notes: readonly string[] }) {
+  if (notes.length === 0) return null;
+  return (
+    <ul className="notice notice-warning reporting-weakened">
+      {notes.map((note) => (
+        <li key={note}>{note}</li>
+      ))}
+    </ul>
+  );
+}
+
+/** Whether the screen is wide enough to open the folded charts to begin with. A phone starts them folded. */
+function startsWide(): boolean {
+  try {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 641px)').matches;
+  } catch {
+    return false;
+  }
+}
+
 function Flow({ data }: { data: FlowResponse }) {
   const { flow, forecast, queue } = data;
+  const [wide] = useState(startsWide);
   return (
     <>
+      <p className="muted">{readAt(data.generatedAt)}.</p>
       <Notes notes={data.missing} warning />
-      <Notes notes={data.notes} />
       {flow !== null && (
         <>
           <p className="muted">
@@ -175,63 +212,88 @@ function Flow({ data }: { data: FlowResponse }) {
             not reach.
           </p>
 
-          <h3>Throughput</h3>
-          <div className="reporting-figures">
-            <figure className="reporting-figure">
-              <figcaption>Slices reaching ready for release each week (the team's throughput)</figcaption>
-              {flow.throughput.teamDone.why === null ? (
-                <WeekChart
-                  title="Slices reaching ready for release each week"
-                  weeks={flow.weeks}
-                  values={flow.throughput.teamDone.weeks}
-                />
-              ) : (
-                <p>{flow.throughput.teamDone.why}</p>
-              )}
-              <p className="muted">
-                Tasks reaching ready for release:{' '}
-                {flow.throughput.tasksTeamDone.why ?? `${flow.throughput.tasksTeamDone.total} in the window.`}
-              </p>
-            </figure>
-            <figure className="reporting-figure">
-              <figcaption>Slices released each week (the slice's own measure, beside it)</figcaption>
-              {flow.throughput.released.why === null ? (
-                <WeekChart
-                  title="Slices released each week"
-                  weeks={flow.weeks}
-                  values={flow.throughput.released.weeks}
-                />
-              ) : (
-                <p>{flow.throughput.released.why}</p>
-              )}
-            </figure>
-          </div>
-          <WeekTable
-            name="Throughput each week"
-            weeks={flow.weeks}
-            columns={[
-              { heading: 'Slices reaching ready for release', values: flow.throughput.teamDone.weeks },
-              ...(flow.throughput.tasksTeamDone.why === null
-                ? [
-                    {
-                      heading: 'Tasks reaching ready for release',
-                      values: flow.throughput.tasksTeamDone.weeks,
-                    },
-                  ]
-                : []),
-              { heading: 'Slices released', values: flow.throughput.released.weeks },
-            ]}
-          />
+          <section>
+            <h3>Throughput</h3>
+            <Weakened notes={data.notes} />
+            <div className="reporting-figures">
+              <figure className="reporting-figure">
+                <figcaption>Slices reaching ready for release each week (the team's throughput)</figcaption>
+                {flow.throughput.teamDone.why === null ? (
+                  <WeekChart
+                    title="Slices reaching ready for release each week"
+                    weeks={flow.weeks}
+                    values={flow.throughput.teamDone.weeks}
+                  />
+                ) : (
+                  <p>{flow.throughput.teamDone.why}</p>
+                )}
+                {leftOutOf(flow.throughput.teamDone, 'ready for release') !== null && (
+                  <p>{leftOutOf(flow.throughput.teamDone, 'ready for release')}</p>
+                )}
+                <p className="muted">
+                  Tasks reaching ready for release:{' '}
+                  {flow.throughput.tasksTeamDone.why ??
+                    `${flow.throughput.tasksTeamDone.total} in the window.`}
+                </p>
+              </figure>
+              <figure className="reporting-figure">
+                <figcaption>Slices released each week (the slice's own measure, beside it)</figcaption>
+                {flow.throughput.released.why === null ? (
+                  <WeekChart
+                    title="Slices released each week"
+                    weeks={flow.weeks}
+                    values={flow.throughput.released.weeks}
+                  />
+                ) : (
+                  <p>{flow.throughput.released.why}</p>
+                )}
+                {leftOutOf(flow.throughput.released, 'released') !== null && (
+                  <p>{leftOutOf(flow.throughput.released, 'released')}</p>
+                )}
+              </figure>
+            </div>
+            <WeekTable
+              name="Throughput each week"
+              weeks={flow.weeks}
+              columns={[
+                { heading: 'Slices reaching ready for release', values: flow.throughput.teamDone.weeks },
+                ...(flow.throughput.tasksTeamDone.why === null
+                  ? [
+                      {
+                        heading: 'Tasks reaching ready for release',
+                        values: flow.throughput.tasksTeamDone.weeks,
+                      },
+                    ]
+                  : []),
+                { heading: 'Slices released', values: flow.throughput.released.weeks },
+              ]}
+            />
+          </section>
 
-          <h3>Cycle time</h3>
-          <p className="reporting-stat">
-            The team's, from in build to ready for release: {spread(flow.cycleTime.buildToTeamDone, 'slices')}
-          </p>
-          <p className="reporting-stat">
-            The slice's, from committed to released: {spread(flow.cycleTime.committedToReleased, 'slices')}
-          </p>
+          <section>
+            <h3>Cycle time</h3>
+            <Weakened notes={data.notes} />
+            <p className="reporting-stat">
+              The team's, from in build to ready for release: {spread(flow.cycleTime.buildToTeamDone)}
+            </p>
+            {flow.cycleTime.buildToTeamDone.median !== null && flow.cycleTime.buildToTeamDone.leftOut && (
+              <p className="reporting-stat">{flow.cycleTime.buildToTeamDone.leftOut}</p>
+            )}
+            <p className="reporting-stat">
+              The slice's, from committed to released: {spread(flow.cycleTime.committedToReleased)}
+            </p>
+            {flow.cycleTime.committedToReleased.median !== null &&
+              flow.cycleTime.committedToReleased.leftOut && (
+                <p className="reporting-stat">{flow.cycleTime.committedToReleased.leftOut}</p>
+              )}
+          </section>
+        </>
+      )}
 
+      {(flow !== null || data.columns !== null) && (
+        <section>
           <h3>Work in progress</h3>
+          <Weakened notes={data.notes} />
           {data.columns === null ? (
             <p className="muted">What is in each column now could not be read.</p>
           ) : (
@@ -241,39 +303,51 @@ function Flow({ data }: { data: FlowResponse }) {
               ))}
             </ul>
           )}
-          <div className="reporting-figures">
-            {flow.wip.columns.map((column) => (
-              <figure key={column.stage} className="reporting-figure">
-                <figcaption>
-                  {stageLabel(column.stage)}: slices and defects at the end of each week
-                </figcaption>
-                <WeekChart
-                  title={`${stageLabel(column.stage)}: slices and defects at the end of each week`}
-                  weeks={flow.weeks}
-                  values={column.weeks}
-                  limit={column.comparable ? column.limit : null}
-                />
-                {column.why !== null && <p className="muted">{column.why}</p>}
-              </figure>
-            ))}
-          </div>
-          <WeekTable
-            name="Work in progress at the end of each week"
-            weeks={flow.weeks}
-            columns={flow.wip.columns.map((column) => ({
-              heading: stageLabel(column.stage),
-              values: column.weeks,
-            }))}
-          />
+          {flow !== null && (
+            // Five charts are a long way to scroll on a phone: there they start folded, with the
+            // numbers now in the list above.
+            <details className="reporting-fold" open={wide}>
+              <summary>Each week, column by column</summary>
+              <div className="reporting-figures">
+                {flow.wip.columns.map((column) => (
+                  <figure key={column.stage} className="reporting-figure">
+                    <figcaption>
+                      {stageLabel(column.stage)}: slices and defects at the end of each week
+                    </figcaption>
+                    <WeekChart
+                      title={`${stageLabel(column.stage)}: slices and defects at the end of each week`}
+                      weeks={flow.weeks}
+                      values={column.weeks}
+                      limit={column.comparable ? column.limit : null}
+                    />
+                    {column.why !== null && <p className="muted">{column.why}</p>}
+                  </figure>
+                ))}
+              </div>
+              <WeekTable
+                name="Work in progress at the end of each week"
+                weeks={flow.weeks}
+                columns={flow.wip.columns.map((column) => ({
+                  heading: stageLabel(column.stage),
+                  values: column.weeks,
+                }))}
+              />
+            </details>
+          )}
+        </section>
+      )}
 
+      {flow !== null && (
+        <>
           <h3>Ageing</h3>
           {flow.ageing.items.length === 0 ? (
             <p className="muted">Nothing is in flight.</p>
           ) : (
             <>
               <p className="reporting-stat">
-                {flow.ageing.items.length + flow.ageing.notListed} in flight; {flow.ageing.over} longer in
-                their stage than 85 in a hundred finished stays there.
+                {flow.ageing.items.length + flow.ageing.notListed} in flight; {flow.ageing.over} longer in{' '}
+                {flow.ageing.over === 1 ? 'its' : 'their'} stage than 85 in a hundred finished stays there.
+                The clock is not stopped while an item is blocked.
               </p>
               <TableRegion label="Items in flight by age">
                 <table aria-label="Items in flight by age">
@@ -282,6 +356,7 @@ function Flow({ data }: { data: FlowResponse }) {
                       <th scope="col">Item</th>
                       <th scope="col">Stage</th>
                       <th scope="col">Days in it</th>
+                      <th scope="col">Blocked days</th>
                       <th scope="col">85th percentile there</th>
                       <th scope="col">Past it</th>
                     </tr>
@@ -298,6 +373,7 @@ function Flow({ data }: { data: FlowResponse }) {
                         </th>
                         <td>{stageLabel(item.stage)}</td>
                         <td>{item.days}</td>
+                        <td>{item.blockedDays ?? UNKNOWN}</td>
                         <td>{item.p85 ?? 'n/a: too few finished stays'}</td>
                         <td>{item.over === null ? 'n/a' : item.over ? 'Yes' : 'No'}</td>
                       </tr>
@@ -305,7 +381,9 @@ function Flow({ data }: { data: FlowResponse }) {
                   </tbody>
                 </table>
               </TableRegion>
-              {flow.ageing.notListed > 0 && <p className="muted">and {flow.ageing.notListed} more.</p>}
+              {flow.ageing.notListed > 0 && (
+                <p className="muted">{flow.ageing.notListed} more in flight are not listed.</p>
+              )}
             </>
           )}
 
@@ -337,12 +415,19 @@ function Flow({ data }: { data: FlowResponse }) {
             Slices that went back to an earlier stage after build began:{' '}
             {flow.rework.wentBackwards.share === null
               ? `${flow.rework.wentBackwards.count} of ${flow.rework.wentBackwards.of}. ${flow.rework.wentBackwards.why ?? ''}`
-              : `${flow.rework.wentBackwards.count} of ${flow.rework.wentBackwards.of} (${Math.round(flow.rework.wentBackwards.share * 100)}%).`}
+              : `${flow.rework.wentBackwards.count} of the ${flow.rework.wentBackwards.of} that were in build or beyond in the window (${Math.round(flow.rework.wentBackwards.share * 100)}%).`}
           </p>
           <p className="reporting-stat">
             Slices reopened after release: {flow.rework.reopened.count} of {flow.rework.reopened.of} the
             history knows to have been released.
           </p>
+          {flow.rework.storiesJoined > 0 && (
+            <p className="reporting-stat">
+              {flow.rework.storiesJoined}{' '}
+              {flow.rework.storiesJoined === 1 ? 'step back was' : 'steps back were'} another story joining a
+              slice shown from several: counted in neither of the two above.
+            </p>
+          )}
         </>
       )}
 
@@ -386,10 +471,11 @@ function Flow({ data }: { data: FlowResponse }) {
       ) : (
         <>
           <p className="muted">
-            From the slices released in each of the last {forecast.weeksOfHistory} whole weeks (
-            {forecast.released} in all), by {forecast.trials.toLocaleString('en')} seeded trials: the same
-            history always gives the same dates. Each date is the end of a week. It is a range, never one
-            date.
+            A range worked out from the weeks that have been, not a commitment. From the slices released in
+            each of the last {forecast.weeksOfHistory} whole weeks ({forecast.released} in all), by{' '}
+            {forecast.trials.toLocaleString('en')} seeded trials: the same history always gives the same
+            dates. Each date is the end of a week. The week now under way is not counted, so a date may be up
+            to a week late.
           </p>
           <TableRegion label="Forecast">
             <table aria-label="Forecast">
@@ -397,8 +483,8 @@ function Flow({ data }: { data: FlowResponse }) {
                 <tr>
                   <th scope="col">Slice</th>
                   <th scope="col">Now</th>
-                  <th scope="col">50% by</th>
-                  <th scope="col">85% by</th>
+                  <th scope="col">Half the trials by</th>
+                  <th scope="col">85 in a hundred by</th>
                 </tr>
               </thead>
               <tbody>
@@ -413,8 +499,16 @@ function Flow({ data }: { data: FlowResponse }) {
                         {slice.title}
                       </th>
                       <td>{stageLabel(slice.stage)}</td>
-                      <td>{item?.p50 ?? 'n/a'}</td>
-                      <td>{item?.p85 ?? (item?.why ? 'n/a: past the horizon' : 'n/a')}</td>
+                      <td>{item?.p50 ?? 'no date within the horizon'}</td>
+                      <td>
+                        {!item || item.p50 === null
+                          ? 'n/a'
+                          : item.p85 === null
+                            ? 'no end within the horizon'
+                            : item.p85 === item.p50
+                              ? 'the same: the history was too regular to give a range'
+                              : item.p85}
+                      </td>
                     </tr>
                   );
                 })}
@@ -427,11 +521,9 @@ function Flow({ data }: { data: FlowResponse }) {
   );
 }
 
-/** Where a line came from, as a link: a slice's page, a release's page where there is one, a defect's ticket. */
-function Ref({ line }: { line: ReportLine }) {
+/** The ticket or release a line came from, as a link: a slice's page, a release's page where there is one, a defect's ticket. */
+function RefLink({ from: ref }: { from: ReportRef }) {
   const modules = useModules();
-  const { ref } = line;
-  if (!ref) return null;
   if (ref.kind === 'release') {
     return (
       <>
@@ -441,7 +533,6 @@ function Ref({ line }: { line: ReportLine }) {
         ) : (
           ref.title
         )}
-        :{' '}
       </>
     );
   }
@@ -455,16 +546,28 @@ function Ref({ line }: { line: ReportLine }) {
             {ref.key}
           </TrackerLink>
         )}
-      </span>{' '}
-      {ref.title}:{' '}
+      </span>
+      {ref.title === '' ? '' : ` ${ref.title}`}
     </>
   );
 }
 
-function LineText({ line, withDate = false }: { line: ReportLine; withDate?: boolean }) {
+function LineText({
+  line,
+  withDate = false,
+  generatedAt,
+}: {
+  line: ReportLine;
+  withDate?: boolean;
+  generatedAt: string;
+}) {
   return (
     <>
-      <Ref line={line} />
+      {line.ref && (
+        <>
+          <RefLink from={line.ref} />:{' '}
+        </>
+      )}
       {line.says}
       {/* As recorded in the tracker: shown as the text it is, in quotation marks. */}
       {line.quoted.map((words) => (
@@ -473,12 +576,34 @@ function LineText({ line, withDate = false }: { line: ReportLine; withDate?: boo
           <span>"{words}"</span>
         </span>
       ))}
-      {withDate && <> {line.by ? <span>By {line.by}.</span> : <span>No date known.</span>}</>}
+      {withDate && (
+        <>
+          {' '}
+          {line.by ? (
+            <span>
+              By {line.by}
+              {isOverdue(line.by, generatedAt) ? ' (overdue)' : ''}.
+            </span>
+          ) : (
+            <span>No date known.</span>
+          )}
+        </>
+      )}
     </>
   );
 }
 
-function Lines({ lines, empty }: { lines: readonly ReportLine[]; empty: string | null }) {
+function Lines({
+  lines,
+  empty,
+  generatedAt,
+  withDate = false,
+}: {
+  lines: readonly ReportLine[];
+  empty: string | null;
+  generatedAt: string;
+  withDate?: boolean;
+}) {
   if (lines.length === 0) return empty === null ? null : <p className="muted">{empty}</p>;
   return (
     <ul className="report-lines">
@@ -486,7 +611,7 @@ function Lines({ lines, empty }: { lines: readonly ReportLine[]; empty: string |
         // A part may hold the same sentence twice (two columns with nothing in them): the place tells them apart.
         // biome-ignore lint/suspicious/noArrayIndexKey: the lines of a report are never reordered
         <li key={`${index}:${line.rule}:${line.ref?.key ?? ''}`}>
-          <LineText line={line} />
+          <LineText line={line} generatedAt={generatedAt} withDate={withDate} />
         </li>
       ))}
     </ul>
@@ -507,6 +632,8 @@ function OwnPart({
   withDate,
   empty,
   notes,
+  generatedAt,
+  anchor,
 }: {
   part: 'decisionsNeeded' | 'changed';
   number: 4 | 5;
@@ -515,6 +642,8 @@ function OwnPart({
   withDate: boolean;
   empty: string;
   notes: readonly string[];
+  generatedAt: string;
+  anchor?: string;
 }) {
   const headingId = useId();
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
@@ -523,8 +652,14 @@ function OwnPart({
     event.preventDefault();
     if (!editing) return;
     const text = editing.text.trim();
-    if (text !== '')
-      onChange(held.map((one) => (one.id === editing.id ? { id: one.id, item: { text } } : one)));
+    if (text !== '') {
+      onChange(
+        held.map((one) =>
+          // The words change; the ticket the line came from stays with it.
+          one.id === editing.id ? { id: one.id, item: { text, ref: one.item.ref ?? null } } : one,
+        ),
+      );
+    }
     setEditing(null);
   };
   const add = (event: FormEvent) => {
@@ -535,7 +670,7 @@ function OwnPart({
     setAdding('');
   };
   return (
-    <section className="report-part" aria-labelledby={headingId}>
+    <section className="report-part" aria-labelledby={headingId} id={anchor}>
       <h3 id={headingId}>{REPORT_PARTS[part][0]}</h3>
       <p className="muted">{REPORT_PARTS[part][1]}</p>
       {held.length === 0 ? (
@@ -545,6 +680,11 @@ function OwnPart({
           {held.map(({ id, item }, index) =>
             editing?.id === id ? (
               <li key={id}>
+                {item.ref && (
+                  <>
+                    <RefLink from={item.ref} />{' '}
+                  </>
+                )}
                 <form className="report-edit" onSubmit={keep}>
                   <textarea
                     aria-label="The line as it will read"
@@ -563,14 +703,28 @@ function OwnPart({
               </li>
             ) : (
               <li key={id}>
-                {isOwnLine(item) ? item.text : <LineText line={item} withDate={withDate} />}
+                {isOwnLine(item) ? (
+                  <>
+                    {item.ref && (
+                      <>
+                        <RefLink from={item.ref} />{' '}
+                      </>
+                    )}
+                    {item.text}
+                  </>
+                ) : (
+                  <LineText line={item} withDate={withDate} generatedAt={generatedAt} />
+                )}
                 <span className="report-line-actions">
                   <button
                     type="button"
                     className="button"
                     aria-label={`Change line ${index + 1} of part ${number}`}
                     onClick={() =>
-                      setEditing({ id, text: isOwnLine(item) ? item.text : linePlain(item, withDate) })
+                      setEditing({
+                        id,
+                        text: isOwnLine(item) ? item.text : linePlain(item, withDate, generatedAt),
+                      })
                     }
                   >
                     Change
@@ -619,18 +773,15 @@ function ReportBody({ report }: { report: Report }) {
     setChanged(asHeld(report.changed.lines));
   }, [report]);
   const [said, setSaid] = useState('');
-  const text = useMemo(
-    () =>
-      reportMarkdown(report, {
-        decisionsNeeded: needed.map((one) => one.item),
-        changed: changed.map((one) => one.item),
-      }),
-    [report, needed, changed],
+  const own = useMemo(
+    () => ({ decisionsNeeded: needed.map((one) => one.item), changed: changed.map((one) => one.item) }),
+    [needed, changed],
   );
-  const copy = async () => {
+  const text = useMemo(() => reportMarkdown(report, own), [report, own]);
+  const copy = async (words: string, done: string) => {
     try {
-      await navigator.clipboard.writeText(text);
-      setSaid('Copied.');
+      await navigator.clipboard.writeText(words);
+      setSaid(done);
     } catch {
       setSaid('It could not be copied: select the text and copy it by hand.');
     }
@@ -640,18 +791,20 @@ function ReportBody({ report }: { report: Report }) {
     const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `report-${report.period.until.slice(0, 10)}.md`;
+    link.download = `report-${periodDays(report.period).slice(-10)}.md`;
     link.click();
     URL.revokeObjectURL(url);
   };
   const empty = deliveredEmpty(report);
+  const at = report.generatedAt;
+  const known = report.unknown === null;
   return (
     <>
       <p className="muted">
-        {report.period.since.slice(0, 10)} to {report.period.until.slice(0, 10)}, for{' '}
-        {report.team ?? 'every team'}. Every line is made by a rule from what the tracker holds, and links to
-        where it came from; nothing here is written by a model.
+        {periodDays(report.period)}, for {report.team ?? 'every team'}. {readAt(at)}. Every line is made by a
+        rule from what the tracker holds, and links to where it came from; nothing here is written by a model.
       </p>
+      {report.period.note !== null && <p className="notice notice-warning">{report.period.note}</p>}
       <Notes notes={report.missing} warning />
 
       <section className="report-part">
@@ -661,31 +814,47 @@ function ReportBody({ report }: { report: Report }) {
         {report.delivered.groups.map((group) => (
           <div key={group.feature ?? ''}>
             <h4>{group.feature ?? 'No feature'}</h4>
-            <Lines lines={group.lines} empty={null} />
+            <Lines lines={group.lines} empty={null} generatedAt={at} />
           </div>
         ))}
         {report.delivered.notSwitchedOn !== null && (
           <>
             <h4>Deployed, not yet switched on</h4>
-            <Lines lines={report.delivered.notSwitchedOn} empty={REPORT_EMPTY.notSwitchedOn} />
+            <Lines
+              lines={report.delivered.notSwitchedOn}
+              empty={REPORT_EMPTY.notSwitchedOn}
+              generatedAt={at}
+            />
           </>
         )}
-        <Notes notes={report.delivered.notes} />
+        {report.delivered.unlisted.length > 0 && (
+          <>
+            <h4>Released, and no longer listed by the tracker</h4>
+            <Lines lines={report.delivered.unlisted} empty={null} generatedAt={at} />
+          </>
+        )}
+        {/* Rework beside output, for the same period. */}
+        <p>{report.delivered.rework}</p>
+        <Weakened notes={report.delivered.notes} />
       </section>
 
       <section className="report-part">
         <h3>{REPORT_PARTS.inProgress[0]}</h3>
         <p className="muted">{REPORT_PARTS.inProgress[1]}</p>
-        <Lines lines={report.inProgress.lines} empty={REPORT_EMPTY.inProgress} />
-        <Notes notes={report.inProgress.notes} />
+        <Lines
+          lines={report.inProgress.lines}
+          empty={report.inProgress.notes.length > 0 ? null : REPORT_EMPTY.inProgress}
+          generatedAt={at}
+        />
+        <Weakened notes={report.inProgress.notes} />
       </section>
 
       <section className="report-part">
         <h3>{REPORT_PARTS.forecast[0]}</h3>
         <p className="muted">{REPORT_PARTS.forecast[1]}</p>
         <p>{report.forecast.why ?? report.forecast.basis}</p>
-        <Lines lines={report.forecast.lines} empty={null} />
-        <Notes notes={report.forecast.notes} />
+        <Lines lines={report.forecast.lines} empty={null} generatedAt={at} />
+        <Weakened notes={report.forecast.notes} />
       </section>
 
       <p className="notice">
@@ -699,8 +868,10 @@ function ReportBody({ report }: { report: Report }) {
         held={needed}
         onChange={setNeeded}
         withDate
-        empty={REPORT_EMPTY.decisionsNeeded}
+        empty={known ? REPORT_EMPTY.decisionsNeeded : REPORT_UNKNOWN}
         notes={report.decisionsNeeded.notes}
+        generatedAt={at}
+        anchor="decisions-needed"
       />
       <OwnPart
         part="changed"
@@ -708,8 +879,9 @@ function ReportBody({ report }: { report: Report }) {
         held={changed}
         onChange={setChanged}
         withDate={false}
-        empty={REPORT_EMPTY.changed}
+        empty={known ? REPORT_EMPTY.changed : REPORT_UNKNOWN}
         notes={report.changed.notes}
+        generatedAt={at}
       />
 
       <section className="report-part">
@@ -728,16 +900,33 @@ function ReportBody({ report }: { report: Report }) {
         )}
       </section>
 
-      <h3>The report as Markdown</h3>
+      <h3>The report to copy</h3>
       <div className="release-document-actions">
-        <button type="button" className="button" aria-label="Copy the report" onClick={() => void copy()}>
-          Copy
+        <button
+          type="button"
+          className="button"
+          aria-label="Copy the report as Markdown"
+          onClick={() => void copy(text, 'Copied.')}
+        >
+          Copy as Markdown
+        </button>
+        <button
+          type="button"
+          className="button"
+          aria-label="Copy the report as plain text"
+          onClick={() => void copy(reportPlain(report, own), 'Copied as plain text.')}
+        >
+          Copy as plain text
         </button>
         <button type="button" className="button" aria-label="Download the report" onClick={download}>
           Download
         </button>
         <span role="status">{said}</span>
       </div>
+      <p className="muted">
+        Markdown is for where Markdown is drawn. Where it would arrive as stray marks (an email, a chat that
+        draws none), copy it as plain text.
+      </p>
       {/* Shown as the text it is: Markdown to copy, never drawn as markup. */}
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable to be scrolled by keyboard */}
       <section className="release-document" aria-label="The report as Markdown" tabIndex={0}>
@@ -747,36 +936,82 @@ function ReportBody({ report }: { report: Report }) {
   );
 }
 
-function ReportSection() {
-  const { query } = useTeam();
-  const [since, setSince] = useState('');
-  const [typed, setTyped] = useState('');
+/** The heart of the report, first: what needs deciding, above everything else on the page. */
+function DecisionsFirst({ report }: { report: Report }) {
+  const headingId = useId();
+  const { lines } = report.decisionsNeeded;
+  if (report.unknown !== null || lines.length === 0) return null;
+  return (
+    <section className="notice reporting-first" aria-labelledby={headingId}>
+      <h2 id={headingId}>Decisions needed from you ({lines.length})</h2>
+      <Lines lines={lines} empty={null} generatedAt={report.generatedAt} withDate />
+      <p>
+        <a href="#decisions-needed" aria-label="See part 4 of the report">
+          Part 4 of the report, below
+        </a>
+        , is where these can be changed before the report is copied.
+      </p>
+    </section>
+  );
+}
+
+/** Why a report could not be made, in words a person can act on, where the usual message would not say. */
+function reportFailure(error: ApiError): ReactNode | null {
+  if (error.code === 'bad_period') {
+    return 'A report cannot start from that day: choose a day in the last 26 weeks that is not after today.';
+  }
+  if (error.code === 'report_invalid') {
+    return "The report could not be made: something in it did not fit the shape a report has. Nothing wrong is shown in its place. The server's log says what did not fit.";
+  }
+  if (error.code === 'too_many_reports') {
+    return 'You have asked for too many reports in a few minutes. The ones already made can still be opened; wait a little before asking for another period.';
+  }
+  if (error.code === 'cross_site') {
+    return 'The request did not come from this page, so no report was made. Reload and try again.';
+  }
+  return null;
+}
+
+function ReportSection({
+  state,
+  retry,
+  typed,
+  onTyped,
+  onSince,
+}: {
+  state: LoadState<{ report: Report }>;
+  retry(): void;
+  typed: string;
+  onTyped(day: string): void;
+  onSince(day: string): void;
+}) {
   const dayId = useId();
-  const load = useCallback(() => api.getReport(query, since), [query, since]);
-  const { state, retry } = useLoad(load);
   return (
     <>
       <form
         className="report-form"
         onSubmit={(event) => {
           event.preventDefault();
-          setSince(typed);
+          onSince(typed);
         }}
       >
         <label htmlFor={dayId}>
           From
-          <input id={dayId} type="date" value={typed} onChange={(event) => setTyped(event.target.value)} />
+          <input id={dayId} type="date" value={typed} onChange={(event) => onTyped(event.target.value)} />
         </label>
         <button type="submit" className="button">
           Make the report
         </button>
-        <span className="muted">Left empty: from the start of the last whole week (a Monday, in UTC).</span>
+        <span className="muted">
+          Left empty: the last whole week, Monday to Sunday in UTC, so a report made each week never lists a
+          delivery twice. With a day: from that day to now.
+        </span>
       </form>
       {state.status === 'loading' && <Loading>Making the report</Loading>}
       {state.status === 'failed' &&
-        (state.error.code === 'bad_period' ? (
+        (reportFailure(state.error) !== null ? (
           <p className="notice notice-warning" role="alert">
-            A report cannot start from that day: choose a day in the last 26 weeks that is not after today.
+            {reportFailure(state.error)}
           </p>
         ) : (
           <LoadError error={state.error} onRetry={retry} />
@@ -799,7 +1034,31 @@ function FlowSection() {
   );
 }
 
-/** Flow measures as small plain charts, then the five-part report. Reads only. */
+function Reporting() {
+  const { query } = useTeam();
+  const [since, setSince] = useState('');
+  const [typed, setTyped] = useState('');
+  const load = useCallback(() => api.getReport(query, since), [query, since]);
+  const { state, retry } = useLoad(load);
+  return (
+    <section>
+      <h1>Reporting</h1>
+      <p className="notice reporting-banner">{REPORT_BANNER}</p>
+      <p className="muted">
+        What is shown is read from the tracker and held for five minutes, so reading it again sooner costs the
+        tracker nothing and shows nothing new; anything recorded or moved from here is read afresh. Anyone
+        signed in can read any team's measures and report.
+      </p>
+      {state.status === 'loaded' && <DecisionsFirst report={state.data.report} />}
+      <h2>Flow</h2>
+      <FlowSection />
+      <h2>Report</h2>
+      <ReportSection state={state} retry={retry} typed={typed} onTyped={setTyped} onSince={setSince} />
+    </section>
+  );
+}
+
+/** What needs deciding, then the flow measures as small plain charts, then the five-part report. Reads only. */
 export function ReportingPage() {
   usePageTitle('Reporting');
   const modules = useModules();
@@ -812,18 +1071,5 @@ export function ReportingPage() {
       </section>
     );
   }
-  return (
-    <section>
-      <h1>Reporting</h1>
-      <p className="notice reporting-banner">{REPORT_BANNER}</p>
-      <p className="muted">
-        What is shown is read from the tracker and held for five minutes, so reading it again sooner costs the
-        tracker nothing and shows nothing new.
-      </p>
-      <h2>Flow</h2>
-      <FlowSection />
-      <h2>Report</h2>
-      <ReportSection />
-    </section>
-  );
+  return <Reporting />;
 }

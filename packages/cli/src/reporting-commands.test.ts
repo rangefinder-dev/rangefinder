@@ -8,11 +8,12 @@ import {
   type RangefinderConfig,
   RangefinderConfigSchema,
 } from '@rangefinder-dev/compose';
-import { FlowResponseSchema, REPORT_BANNER } from '@rangefinder-dev/core';
+import { FlowResponseSchema, flowMeasures, historySince, REPORT_BANNER } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { type CheckParts, checkSetup } from './check.js';
 import { type Io, run } from './main.js';
+import { formatFlow } from './reporting-commands.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const REPORTING = fileURLToPath(new URL('../../../config/demo.reporting.yaml', import.meta.url));
@@ -207,4 +208,118 @@ test('the check reports a history that cannot be read as a problem, with what to
   expect(section?.status).toBe('problem');
   expect(section?.problems[0]?.message).toMatch(/The history could not be read: Jira answered 403/);
   expect(report.ok).toBe(false);
+});
+
+// --- after review ---
+
+test('the check says n/a, never 0, of defects where the tracker reads none', async () => {
+  const report = await checkSetup(
+    parts(loadConfig(REPORTING), (deps) => ({
+      ...deps,
+      tracker: new Proxy(deps.tracker, {
+        get(target, property) {
+          if (property === 'readsDefects') return () => false;
+          const value = Reflect.get(target, property, target) as unknown;
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      }),
+    })),
+  );
+  const said = report.sections.find((one) => one.name === 'reporting')?.lines.join('\n') ?? '';
+  expect(said).toMatch(/Defects cannot be reached: this tracker reads no defects/);
+  expect(said).toMatch(/say "n\/a: this tracker reads no defects", never 0/);
+  expect(said).not.toMatch(/and \d+ defects that changed/);
+});
+
+test('flow says beside each figure what was left out of it, and gets one slice right', () => {
+  const lines = formatFlow({
+    team: null,
+    generatedAt: '2026-11-25T09:00:00.000Z',
+    flow: {
+      ...sampleFlow(),
+      cycleTime: {
+        buildToTeamDone: {
+          n: 1,
+          median: null,
+          p85: null,
+          why: 'n/a: 1 slice reaching ready for release in the window, and at least 5 are needed.',
+          leftOut: null,
+        },
+        committedToReleased: {
+          n: 6,
+          median: 9,
+          p85: 12,
+          why: null,
+          leftOut:
+            '2 slices left out: their histories show no entry into committed, so there is nowhere to start their clocks.',
+        },
+      },
+    },
+    columns: null,
+    countBy: 'task',
+    dora: [],
+    forecast: null,
+    queue: [],
+    notes: ['3 tickets have in their past "Waiting", a status that is not mapped.'],
+    missing: [],
+  });
+  const text = lines.join('\n');
+  expect(text).toContain(
+    "The slice's cycle time, committed to released: median 9 days, 85th percentile 12 days, from 6 slices. 2 slices left out: their histories show no entry into committed",
+  );
+  // What weakens the figures is said with them, at the top of the figures, not after everything else.
+  const caveat = lines.findIndex((line) => line.includes('3 tickets have in their past'));
+  const throughput = lines.findIndex((line) => line.startsWith('Slices reaching ready for release'));
+  expect(caveat).toBeGreaterThan(-1);
+  expect(caveat).toBeLessThan(throughput);
+  expect(text).toMatch(
+    /2 not counted: created already at or past ready for release, so their histories show no entry/,
+  );
+  expect(text).toMatch(/Read at 2026-11-25 09:00 UTC/);
+});
+
+function sampleFlow() {
+  const now = new Date('2026-11-25T09:00:00.000Z');
+  const made = flowMeasures({
+    history: [
+      {
+        key: 'A-1',
+        kind: 'slice',
+        owningTeam: null,
+        transitions: [{ stage: 'ready-for-release', at: '2026-11-17T00:00:00.000Z' }],
+      },
+      {
+        key: 'A-2',
+        kind: 'slice',
+        owningTeam: null,
+        transitions: [{ stage: 'released', at: '2026-11-17T00:00:00.000Z' }],
+      },
+    ],
+    since: historySince(now, 12),
+    now,
+    limits: { ready: 6, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
+    countBy: 'task',
+    defectsRead: true,
+  });
+  return made;
+}
+
+test('report covers the last whole week unless told otherwise, and says when it was read', async () => {
+  const t = io();
+  expect(await run(['report'], t.value)).toBe(0);
+  const [heading] = t.out;
+  const found = /^# Report for every team: (\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})$/.exec(heading ?? '');
+  expect(found).not.toBeNull();
+  expect(new Date(`${found?.[1]}T00:00:00Z`).getUTCDay()).toBe(1);
+  expect(new Date(`${found?.[2]}T00:00:00Z`).getUTCDay()).toBe(0);
+  expect(t.out.join('\n')).toMatch(/_Read at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\._/);
+});
+
+test('report for a team no ticket names says so, with the teams there are', async () => {
+  const t = io();
+  expect(await run(['report', '--team', 'Claims'], t.value)).toBe(0);
+  const text = t.out.join('\n');
+  expect(text).toContain('no ticket carries that name');
+  expect(text).toContain('there is a team "claims"');
+  expect(text).not.toMatch(/Nothing was released|Nothing is being worked on|None found/);
 });
