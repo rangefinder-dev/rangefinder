@@ -13,8 +13,11 @@ import {
   UnconfiguredAgent,
 } from '@rangefinder-dev/compose';
 import {
+  brief,
+  DEFAULT_HISTORY_WEEKS,
   defectOnReleaseBoard,
   defectOnTeamBoard,
+  historySince,
   isReleased,
   RUNG_WORDS,
   rungsFor,
@@ -58,7 +61,8 @@ export type CheckSectionName =
   | 'notifier'
   | 'identity'
   | 'settings'
-  | 'release';
+  | 'release'
+  | 'reporting';
 
 export interface CheckProblem {
   /** What went wrong, in words, with the adapter's own short cause where there is one. */
@@ -173,6 +177,7 @@ const TITLES: Record<CheckSectionName, string> = {
   identity: 'Identity',
   settings: 'Settings and store',
   release: 'Proof and release',
+  reporting: 'Reporting',
 };
 
 class GaveUp extends Error {}
@@ -1497,6 +1502,70 @@ async function checkRelease(parts: CheckParts, timeoutMs: number): Promise<Check
   return section('release', lines, problems);
 }
 
+/**
+ * What the reporting module can and cannot reach, with the module on: how much history it reads,
+ * one reading of that history to show the tracker gives it, and which of the things the report
+ * draws on are there to be read.
+ */
+async function checkReporting(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const weeks = config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS;
+  const lines = [
+    `${weeks} whole weeks of history are read (reporting.weeks); weeks are Monday to Sunday in UTC.`,
+  ];
+  const problems: CheckProblem[] = [];
+  const seconds = Math.round(timeoutMs / 1000);
+  try {
+    const { tracker } = parts.tracker();
+    if (!tracker.stageHistory) {
+      lines.push(
+        'The history cannot be reached: this tracker gives no record of changes, so every flow measure, the forecast and what was delivered say n/a.',
+      );
+    } else {
+      try {
+        const read = await before(
+          Date.now() + timeoutMs,
+          tracker.stageHistory({}, { since: historySince(new Date(), weeks) }),
+        );
+        const count = (kind: string): number => read.items.filter((item) => item.kind === kind).length;
+        lines.push(
+          `The history can be read: ${count('slice')} slices and ${count('defect')} defects that changed in the window or are in flight.`,
+          count('task') > 0
+            ? `Tasks are in the history: ${count('task')} of them, counted for the team's throughput.`
+            : "Tasks are not in the history, so the team's throughput counts slices, and says n/a for tasks.",
+          ...read.notes.slice(0, 10).map((note) => brief(note, 600)),
+        );
+      } catch (error) {
+        problems.push(
+          otherFailure(error, 'Reading the history', seconds) ?? {
+            message: `The history could not be read: ${causeOf(error) || 'the tracker did not answer'}.`,
+            fix: "For Jira, the tracker account needs to browse the project and read its issues' change history: docs/reporting.md says what is asked for.",
+          },
+        );
+      }
+    }
+    lines.push(
+      tracker.listDefects
+        ? 'Defects are read, so defects raised and unplanned work can be counted.'
+        : 'Defects cannot be reached: this tracker reads none (for Jira, set tracker.defects), so defects raised and unplanned work say n/a.',
+    );
+  } catch (error) {
+    const problem = otherFailure(error, 'Setting up the tracker', 0);
+    if (problem) problems.push(problem);
+  }
+  lines.push(
+    'Deployments cannot be reached: there is no source of them yet, so the five DORA measures say n/a and what each would need.',
+    config.modules.specify === true
+      ? 'Open questions and decisions in specifications are read (modules.specify is on).'
+      : 'modules.specify is off, so the report has no open questions and no decisions from specifications.',
+    config.modules.release === true
+      ? 'Release decisions, release dates and flags are read (modules.release is on).'
+      : 'modules.release is off, so the report has no release decisions and no release dates, and every slice released counts as delivered.',
+    "These are measures of the team's system: they are not targets, and nothing is measured per person.",
+  );
+  return section('reporting', lines, problems);
+}
+
 /** A section that failed in a way nobody planned for is still a section, so the others are still read. */
 async function guarded(
   name: CheckSectionName,
@@ -1525,6 +1594,9 @@ export async function checkSetup(parts: CheckParts): Promise<CheckReport> {
     // Only with the module on: with it off the report is the seven sections it always was.
     ...(parts.config.modules.release === true
       ? [guarded('release', () => checkRelease(parts, timeoutMs))]
+      : []),
+    ...(parts.config.modules.reporting === true
+      ? [guarded('reporting', () => checkReporting(parts, timeoutMs))]
       : []),
   ]);
   return { ok: sections.every((s) => s.status !== 'problem'), sections };
