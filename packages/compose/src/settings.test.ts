@@ -155,6 +155,27 @@ test("with nothing stored, every setting is the file's own", () => {
   });
 });
 
+test("limits changed in the app are the team's: none of them is called the book's suggestion", () => {
+  const file = base({ board: { limits: { ready: 5 } } });
+  expect(file.board.suggestedLimits).toEqual(['in-build', 'in-testing']);
+  const { config } = effectiveConfig(file, {
+    overrides: [
+      override('board.limits', {
+        ready: 6,
+        'in-build': 4,
+        'in-review': null,
+        handover: null,
+        'in-testing': 3,
+      }),
+    ],
+    problems: [],
+  });
+  expect(config.board.suggestedLimits).toEqual([]);
+  // Another setting changed in the app leaves what the file left unset as it was.
+  const other = effectiveConfig(file, { overrides: [override('board.upstreamLimit', 4)], problems: [] });
+  expect(other.config.board.suggestedLimits).toEqual(['in-build', 'in-testing']);
+});
+
 test('a stored value overrides the file, and says who changed it and when', () => {
   const file = base({ board: { releasedWithinDays: 21 } });
   const { config, settings } = effectiveConfig(file, {

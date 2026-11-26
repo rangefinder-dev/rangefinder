@@ -95,9 +95,11 @@ export function countText(column: BoardColumn, here: string, countBy: 'task' | '
   const counted =
     column.defects > 0 ? `${plural(column.limit, countBy)} and defects` : plural(column.limit, countBy);
   const against = `${column.count} of ${counted}`;
-  if (column.state === 'over') return `${here} · ${against}, over limit`;
-  if (column.state === 'at') return `${here} · ${against}, at limit`;
-  return `${here} · ${against}`;
+  // A limit nobody set is the book's suggestion, and is called that wherever it is shown.
+  const limit = column.limitSuggested ? 'suggested limit' : 'limit';
+  if (column.state === 'over') return `${here} · ${against}, over ${limit}`;
+  if (column.state === 'at') return `${here} · ${against}, at ${limit}`;
+  return column.limitSuggested ? `${here} · ${against}, ${limit}` : `${here} · ${against}`;
 }
 
 /** A column's name and its count against its limit: the top of a column, or of the lanes. */

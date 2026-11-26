@@ -46,7 +46,37 @@ describe('config', () => {
       countBy: 'task',
       releasedWithinDays: 14,
       upstreamLimit: null,
+      // Nobody set these three: they are the book's suggestions, and the config says so.
+      suggestedLimits: ['ready', 'in-build', 'in-testing'],
     });
+  });
+
+  it("says which limits are the book's suggestions: those of a column the team gave no limit", () => {
+    const suggested = (limits: Record<string, number | null>) =>
+      BoardSummaryConfigSchema.parse({ limits }).suggestedLimits;
+    expect(suggested({})).toEqual(['ready', 'in-build', 'in-testing']);
+    // A limit the team wrote is the team's, even when it is the number the book suggests.
+    expect(suggested({ ready: 6 })).toEqual(['in-build', 'in-testing']);
+    // A limit lifted is a choice too, and a column the book suggests nothing for is never named.
+    expect(suggested({ 'in-build': null, 'in-review': 2, handover: null })).toEqual(['ready', 'in-testing']);
+    expect(suggested({ ready: 2, 'in-build': 9, 'in-testing': 1 })).toEqual([]);
+    const config = BoardSummaryConfigSchema.parse({ limits: { ready: 2 } });
+    expect(config.limits).toEqual({
+      ready: 2,
+      'in-build': 4,
+      'in-review': null,
+      handover: null,
+      'in-testing': 3,
+    });
+    // A config in use reads back as itself, with what was worked out still said.
+    const untouched = BoardSummaryConfigSchema.parse({ limits: { ready: 6 } });
+    expect(BoardSummaryConfigSchema.parse(untouched)).toEqual(untouched);
+    // Given by hand it cannot call a limit the team changed, or a column with no suggestion, suggested.
+    expect(() =>
+      BoardSummaryConfigSchema.parse({ limits: { ready: 5 }, suggestedLimits: ['ready'] }),
+    ).toThrow(/names ready, whose limit is not the book's suggestion/);
+    expect(() => BoardSummaryConfigSchema.parse({ suggestedLimits: ['in-review'] })).toThrow();
+    expect(() => BoardSummaryConfigSchema.parse({ suggestedLimits: ['backlog'] })).toThrow();
   });
 
   it('keeps the other defaults when one limit is changed or lifted', () => {

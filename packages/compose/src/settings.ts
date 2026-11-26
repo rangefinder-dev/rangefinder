@@ -1,4 +1,5 @@
 import { StageLabelsSchema } from '@rangefinder-dev/adapter-jira';
+import { BoardSummaryFileSchema } from '@rangefinder-dev/board-summary';
 import type {
   Actor,
   SecretPurpose,
@@ -84,7 +85,7 @@ function define<S extends z.ZodType>(entry: {
 
 // The schemas are the config file's own, taken from where it defines them, so that the app and
 // the file can never disagree about what a value may be.
-const board = RangefinderConfigSchema.shape.board.unwrap().shape;
+const board = BoardSummaryFileSchema.shape;
 const jira = RangefinderConfigSchema.shape.tracker.options[2].shape;
 
 /**
@@ -128,7 +129,8 @@ export const SETTINGS: readonly SettingDefinition[] = [
     description: 'The most work each column of the Team board may hold; empty means no limit.',
     schema: wholeLimits,
     read: (config) => ({ value: config.board.limits }),
-    write: (config, limits) => ({ ...config, board: { ...config.board, limits } }),
+    // Every column is given, so every limit is one somebody set: none is the book's suggestion now.
+    write: (config, limits) => ({ ...config, board: { ...config.board, limits, suggestedLimits: [] } }),
   }),
   define({
     key: 'board.releasedWithinDays',

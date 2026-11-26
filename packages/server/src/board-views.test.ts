@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { InMemoryTracker, InMemoryTrackerWriter, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
+import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
 import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
 import {
   type Blocker,
@@ -227,6 +228,26 @@ test('a card carries its feature, its progress and where it is in the tracker, a
   });
   expect(card).not.toHaveProperty('intent');
   expect(body.cards.find((c) => c.key === 'CLAIM-3')).toMatchObject({ featureKey: null, feature: null });
+});
+
+test("a limit nobody set is the book's suggestion, and the column says so; one the team set does not", async () => {
+  // The demo config sets no limits.
+  const untouched = await setup().columns();
+  const suggested = (body: typeof untouched) =>
+    body.columns.map((c) => [c.stage, c.limit, c.limitSuggested ?? false] as const);
+  expect(suggested(untouched).filter(([, limit]) => limit !== null)).toEqual([
+    ['ready', 6, true],
+    ['in-build', 4, true],
+    ['in-testing', 3, true],
+  ]);
+  // A column with no limit has nothing to call suggested.
+  expect(suggested(untouched).filter(([, limit, said]) => limit === null && said)).toEqual([]);
+  // With a limit set for ready (to the book's own number) and in build, only in testing is suggested.
+  const set = await setup({
+    board: BoardSummaryConfigSchema.parse({ limits: { ready: 6, 'in-build': 2 } }),
+  }).columns();
+  expect(suggested(set).filter(([, , said]) => said)).toEqual([['in-testing', 3, true]]);
+  expect(set.columns.find((c) => c.stage === 'ready')).not.toHaveProperty('limitSuggested');
 });
 
 test('a column counts what the board config counts, against its limit, and says when it is over', async () => {

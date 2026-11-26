@@ -128,6 +128,42 @@ test('config says which file was loaded and which modules are on', async () => {
   expect(text).not.toMatch(/Features|Walk the board tab/);
 });
 
+test('config points out a missing In review limit, and which limits are the suggested ones', async () => {
+  const REVIEW =
+    'Note: In review has no limit (board.limits.in-review). The book suggests the team sets one; there is no suggested number for it.';
+  const unset = section(await checkSetup(parts(config())), 'config').lines;
+  expect(unset).toContain(REVIEW);
+  expect(unset).toContain(
+    'Limits: Ready 6, In build 4 and In testing 3 are the book\u2019s suggested limits, in use because board.limits sets none for those columns. The Team board says so beside each. Limits only advise: nothing is refused.',
+  );
+  // Lifted on purpose is still no limit, and still worth saying.
+  const lifted = section(
+    await checkSetup(parts(config({ board: { limits: { 'in-review': null } } }))),
+    'config',
+  ).lines;
+  expect(lifted).toContain(REVIEW);
+  const set = section(
+    await checkSetup(
+      parts(config({ board: { limits: { ready: 5, 'in-build': 3, 'in-review': 2, 'in-testing': 3 } } })),
+    ),
+    'config',
+  ).lines;
+  expect(set.join('\n')).not.toMatch(/In review has no limit|suggested/);
+  const one = section(
+    await checkSetup(parts(config({ board: { limits: { ready: 5, 'in-build': 3, 'in-review': 2 } } }))),
+    'config',
+  ).lines;
+  expect(one).toContain(
+    'Limits: In testing 3 is the book\u2019s suggested limit, in use because board.limits sets none for that column. The Team board says so beside it. Limits only advise: nothing is refused.',
+  );
+  // With the boards off there is nothing a limit is shown on.
+  const off = section(
+    await checkSetup(parts(config({ modules: { plan: true, review: true, boardSummary: false } }))),
+    'config',
+  ).lines;
+  expect(off.join('\n')).not.toMatch(/In review has no limit|suggested/);
+});
+
 test('config points out a plan module that cannot write', async () => {
   const off = await checkSetup(parts(config()));
   expect(words(off)).toMatch(/plans can be read but not submitted or approved/);

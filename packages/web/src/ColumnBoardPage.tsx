@@ -793,6 +793,8 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         <MovesNote /> Work past ready for release is the release owner's, and is not on this board. Limits
         count {board.countBy}s
         {board.columns.some((column) => column.defects > 0) && ', and each defect once at its stage'}.
+        {board.columns.some((column) => column.limitSuggested) &&
+          ' A suggested limit is the book’s, shown because no limit is set for that column (board.limits).'}
         {board.columns.some((column) => column.defectsNotCounted > 0) &&
           ' A defect with no team is shown to every team and is not counted against one team’s limits.'}{' '}
         A slice or a defect is called not updated after {plural(board.staleAfterDays, 'day')} without a change

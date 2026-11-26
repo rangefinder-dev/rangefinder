@@ -321,6 +321,28 @@ function checkConfig(parts: CheckParts): CheckSection {
   );
   if (!config.modules.boardSummary) {
     lines.push('Note: modules.boardSummary is off, so the Upstream, Team board and Release tabs are hidden.');
+  } else {
+    // The limits in use: which of them nobody set, and the one column the book gives no number for.
+    const names: Record<string, string> = {
+      ready: 'Ready',
+      'in-build': 'In build',
+      'in-testing': 'In testing',
+    };
+    const suggested = config.board.suggestedLimits.map(
+      (column) => `${names[column] ?? column} ${config.board.limits[column]}`,
+    );
+    if (suggested.length > 0) {
+      const many = suggested.length > 1;
+      const list = many ? `${suggested.slice(0, -1).join(', ')} and ${suggested.at(-1)}` : suggested[0];
+      lines.push(
+        `Limits: ${list} ${many ? 'are the book\u2019s suggested limits' : 'is the book\u2019s suggested limit'}, in use because board.limits sets none for ${many ? 'those columns' : 'that column'}. The Team board says so beside ${many ? 'each' : 'it'}. Limits only advise: nothing is refused.`,
+      );
+    }
+    if (config.board.limits['in-review'] === null) {
+      lines.push(
+        'Note: In review has no limit (board.limits.in-review). The book suggests the team sets one; there is no suggested number for it.',
+      );
+    }
   }
   if (!config.modules.review)
     lines.push('Note: modules.review is off, so the review of pull requests is hidden.');

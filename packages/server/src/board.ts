@@ -1,4 +1,9 @@
-import { BoardSummarySchema, findStatusMismatches, summariseBoard } from '@rangefinder-dev/board-summary';
+import {
+  BoardSummarySchema,
+  boardSettings,
+  findStatusMismatches,
+  summariseBoard,
+} from '@rangefinder-dev/board-summary';
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   type BoardSpecify,
@@ -215,7 +220,8 @@ export async function buildBoard(
       slices: list.slices,
       tasks: taskList.tasks,
       now: clock.now(),
-      config: config.board,
+      // The summary says nothing of which limits are suggestions, and takes none of that.
+      config: boardSettings(config.board),
       ...(merged ? { mismatches: findStatusMismatches({ tasks: taskList.tasks, merged }) } : {}),
       ...(flagged ? { flagMismatches: flagged } : {}),
       // Counted and listed as the Team board counts and lists them: see `countAgainstLimits`.
