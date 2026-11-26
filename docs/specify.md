@@ -39,7 +39,7 @@ Nothing a person wrote in a specification is ever cut to make it fit: it is refu
 - Starting a specification carries the description's examples over **exactly**: the same ids and the same words, so their wording hashes are unchanged and a plan or evidence recorded against them still stands. If one cannot be carried over as it is (longer than 600 characters, a line break in it, more than 40 of them), starting is refused, the reason names the example and what to change in the ticket, and nothing is written.
 - From then on the description's examples are not read for that slice: change them in the specification.
 - An example is identified by its wording, exactly as before (a hash of its Given, When and Then). Reword one and a plan written against the old wording is stale, the session that went through it no longer covers it, and the tester's statement lapses. A title is a label: changing it invalidates nothing.
-- A specification comment that cannot be read (someone edited it into something else, or two different examples share an id) is not used: the description's examples stand, and the page says so.
+- A specification comment that cannot be read (someone edited it into something else, or two different examples share an id) is not used: the description's examples stand, and the page says so. Starting a specification then writes a new one beside that comment, which is left as it is, where the tracker says which comment it is (Jira does); the page says which of the two will happen. The comment that cannot be read is never offered as a choice of which specification is the slice's, and a request that names it is refused with nothing written.
 
 ## The five ready conditions
 
