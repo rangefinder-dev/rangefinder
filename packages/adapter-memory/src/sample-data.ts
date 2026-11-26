@@ -15,7 +15,7 @@ import {
   type StageHistory,
   type Task,
 } from '@rangefinder-dev/core';
-import { structuredNoteText } from '@rangefinder-dev/ports';
+import { type BookAutomation, structuredNoteText } from '@rangefinder-dev/ports';
 import type { MemoryNote } from './memory-store.js';
 import { historyOf, sampleHistory } from './sample-history.js';
 
@@ -36,6 +36,11 @@ export interface TrackerSeed {
   defects?: Defect[];
   /** Absent, the tracker has no releases. */
   releases?: ReleaseSeed;
+  /**
+   * For tests: which of the book's three automations this pretend tracker has. One left out
+   * cannot be read, as none can in the sample data.
+   */
+  automations?: Partial<Record<BookAutomation, 'present' | 'missing'>>;
   /** Notes already on tickets when the tracker starts, as Rangefinder's writer would have left them. */
   notes?: MemoryNote[];
   /**

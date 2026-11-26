@@ -22,6 +22,8 @@ import {
   tallyDefects,
 } from '@rangefinder-dev/core';
 import {
+  type AutomationFinding,
+  type AutomationReading,
   answerFor,
   type DefectList,
   type DefectQuery,
@@ -273,6 +275,25 @@ export class JiraTracker implements Tracker {
   /** Defects are read only where `tracker.defects` says what one is. */
   readsDefects(): boolean {
     return this.#config.defects !== undefined;
+  }
+
+  /**
+   * The book's three automations. Jira Cloud's automation rules are not part of the REST API at
+   * the site's own address, which is the only address this adapter calls: they are read through
+   * api.atlassian.com, with a token and a permission of their own. So nothing is asked, and each
+   * is said to be unreadable, with that as the reason. Never "present" or "missing" on a guess.
+   */
+  async automations(): Promise<AutomationReading> {
+    const unreadable: AutomationFinding = {
+      state: 'unreadable',
+      reason:
+        "Jira's automation rules are not readable at the site's own address with an API token: they are behind api.atlassian.com, which Rangefinder does not call",
+    };
+    return {
+      'close-on-release': unreadable,
+      'flag-defect-without-team': unreadable,
+      'record-resolved': unreadable,
+    };
   }
 
   /**

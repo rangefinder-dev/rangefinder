@@ -1,5 +1,6 @@
+import { fileURLToPath } from 'node:url';
 import type { InMemoryTrackerMoves } from '@rangefinder-dev/adapter-memory';
-import { composeLive, type Live, RangefinderConfigSchema } from '@rangefinder-dev/compose';
+import { composeLive, type Live, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import { MOVE_PHRASES } from '@rangefinder-dev/core';
 import { MoveRefusedError, PortUnavailableError, type TrackerMoves } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
@@ -463,5 +464,37 @@ describe('the report', () => {
   test('with the reporting module off the route is not there', async () => {
     const { get } = make();
     expect((await get('/api/reporting/gates')).status).toBe(404);
+  });
+});
+
+describe('the sample data, to try both gates on', () => {
+  const GATES_DEMO = fileURLToPath(new URL('../../../config/demo.gates.yaml', import.meta.url));
+
+  test('config/demo.gates.yaml has a column at its limit and a slice that is not ready, and each asks for a comment', async () => {
+    const live = composeLive(loadConfig(GATES_DEMO), {});
+    const app = createApp(live.deps(), { live });
+    const columns = await (await app.request('/api/board/columns')).json();
+    expect(columns.columns.find((column: Body) => column.stage === 'in-build')).toMatchObject({
+      state: 'at',
+    });
+    const move = async (key: string, body: unknown) => {
+      const res = await app.request(`/api/issues/${key}/move`, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as Body };
+    };
+    const limit = await move('CLAIM-2', { toStage: 'in-build' });
+    expect(limit.body.gates.map((gate: Body) => gate.id)).toEqual(['column-limit']);
+    const ready = await move('CLAIM-20', { toStage: 'ready' });
+    expect(ready.body.gates.map((gate: Body) => gate.id)).toEqual(['ready-conditions']);
+    // And neither is stopped: with a comment each goes ahead.
+    expect(
+      (await move('CLAIM-2', { toStage: 'in-build', comment: 'ok', gates: ['column-limit'] })).status,
+    ).toBe(200);
+    expect(
+      (await move('CLAIM-20', { toStage: 'ready', comment: 'ok', gates: ['ready-conditions'] })).status,
+    ).toBe(200);
   });
 });

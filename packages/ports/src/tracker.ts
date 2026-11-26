@@ -193,6 +193,24 @@ export type RankSource = { from: string } | { from: null; why: string; settable?
  *
  * Every method rejects with PortUnavailableError when the system cannot be reached.
  */
+/**
+ * The three automations the book asks a tracker to have. Rangefinder performs none of them: it
+ * can only say whether the tracker appears to have them, where the tracker can be asked.
+ */
+export const BOOK_AUTOMATIONS = ['close-on-release', 'flag-defect-without-team', 'record-resolved'] as const;
+export type BookAutomation = (typeof BOOK_AUTOMATIONS)[number];
+
+/**
+ * What a tracker says of one of them. `unreadable` whenever it cannot tell, with why in a few
+ * words of the adapter's own: an adapter never answers "present" or "missing" on a guess.
+ */
+export type AutomationFinding =
+  | { state: 'present' }
+  | { state: 'missing' }
+  | { state: 'unreadable'; reason: string };
+
+export type AutomationReading = Record<BookAutomation, AutomationFinding>;
+
 export interface Tracker {
   /**
    * Slices in flight: every slice that is not yet released. With `query.released`, the slices
@@ -301,4 +319,9 @@ export interface Tracker {
    * no need of it.
    */
   forget?(): void;
+  /**
+   * Whether the tracker appears to have the book's three automations. Reads only. Left out by a
+   * tracker that has no way to be asked; `unreadable` for each one an adapter cannot tell.
+   */
+  automations?(): Promise<AutomationReading>;
 }

@@ -177,13 +177,16 @@ function show(modules: Record<string, boolean> = { reporting: true }) {
   );
 }
 /** Answers each request by its address, however many times it is asked. */
-function serve(answers: { flow?: unknown; report?: unknown } = {}) {
+function serve(answers: { flow?: unknown; report?: unknown; gates?: unknown } = {}) {
   const asked: string[] = [];
   globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
     const path = String(input);
     asked.push(path);
     if (path.startsWith('/api/reporting/flow')) return jsonResponse(200, answers.flow ?? flow());
     if (path.startsWith('/api/reporting/report')) return jsonResponse(200, answers.report ?? report());
+    if (path.startsWith('/api/reporting/gates') && answers.gates !== undefined) {
+      return jsonResponse(200, answers.gates);
+    }
     return jsonResponse(404, { error: 'not_found' });
   });
   return asked;
@@ -678,5 +681,72 @@ describe('the Reporting page', () => {
     expect(
       within(table).getAllByText(/the same week: the history was too regular to give a range/).length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe('gate comments', () => {
+  const gates = {
+    team: null,
+    generatedAt: '2026-11-26T09:00:00.000Z',
+    gates: [
+      { id: 'ready-conditions', name: 'Ready conditions' },
+      { id: 'column-limit', name: 'Column limit' },
+    ],
+    weeks: [
+      { week: '2026-11-09', counts: {} },
+      { week: '2026-11-16', counts: { 'column-limit': 2 } },
+      { week: '2026-11-23', counts: { 'column-limit': 1, 'ready-conditions': 3 } },
+    ],
+    slicesRead: 14,
+    notes: ['Counted from the gate logs on the slices.'],
+  };
+
+  it('are counted by week and by gate, with a nought where there were none, and nobody is named', async () => {
+    const asked = serve({ gates });
+    show();
+    const table = within(await screen.findByRole('region', { name: 'Gate comments by week' })).getByRole(
+      'table',
+    );
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent),
+    ).toEqual(['Week starting', 'Ready conditions', 'Column limit']);
+    expect(
+      within(table)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) =>
+          within(row)
+            .getAllByRole('cell')
+            .map((cell) => cell.textContent),
+        ),
+    ).toEqual([
+      ['0', '0'],
+      ['0', '2'],
+      ['3', '1'],
+    ]);
+    expect(
+      within(table)
+        .getAllByRole('rowheader')
+        .map((cell) => cell.textContent),
+    ).toEqual(['2026-11-09', '2026-11-16', '2026-11-23']);
+    expect(screen.getByRole('heading', { level: 2, name: 'Gate comments' })).toBeVisible();
+    expect(screen.getByText(/moves that broke a gate and went ahead with a comment/)).toBeVisible();
+    expect(screen.getByText(/never by person/)).toBeVisible();
+    expect(screen.getByText(/From the gate logs of 14 slices\./)).toBeVisible();
+    expect(screen.getByText('Counted from the gate logs on the slices.')).toBeVisible();
+    expect(asked.some((path) => path.startsWith('/api/reporting/gates'))).toBe(true);
+    // There is no column, row or cell for a person.
+    expect(table.textContent).not.toMatch(/who|by person|name/i);
+  });
+
+  it('a server that has no such count shows nothing of it, and no error', async () => {
+    serve();
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Report' });
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { level: 2, name: 'Gate comments' })).not.toBeInTheDocument(),
+    );
   });
 });

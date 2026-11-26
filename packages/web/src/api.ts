@@ -3,6 +3,8 @@ import {
   BoardColumnsResponseSchema,
   type FlowResponse,
   FlowResponseSchema,
+  type GateCommentsResponse,
+  GateCommentsResponseSchema,
   type GateLogResponse,
   GateLogResponseSchema,
   type MeResponse,
@@ -97,6 +99,9 @@ export const api = {
   /** The flow measures: the reporting module's. */
   getFlow: (teamQuery = ''): Promise<FlowResponse> =>
     get(`/api/reporting/flow${teamQuery}`, FlowResponseSchema),
+  /** Gate comments by week and by gate: the reporting module's. Never by person. */
+  getGateComments: (teamQuery = ''): Promise<GateCommentsResponse> =>
+    get(`/api/reporting/gates${teamQuery}`, GateCommentsResponseSchema),
   /** The five-part report, from `since` (a day, or empty for the last whole week) to now. */
   getReport: (teamQuery = '', since = ''): Promise<ReportResponse> => {
     const query = new URLSearchParams(teamQuery.replace(/^\?/, ''));

@@ -215,3 +215,64 @@ describe('the walk of the board', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe('the walk of the board, of gates', () => {
+  it('points out a slice sitting past a gate with no comment recorded, in words, with nothing to press', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        gates: {
+          sitting: [
+            {
+              key: 'CLAIM-2',
+              title: 'See the status <b>of a claim</b>',
+              stage: 'ready',
+              gate: {
+                id: 'ready-conditions',
+                name: 'Ready conditions',
+                reason: 'This slice has no specification, so none of its ready conditions is met.',
+              },
+            },
+            {
+              key: 'CLAIM-1',
+              title: 'Claim for one item',
+              stage: 'in-build',
+              gate: {
+                id: 'column-limit',
+                name: 'Column limit',
+                reason: 'In build holds 5 of 4 tasks: over the limit the team set.',
+              },
+            },
+          ],
+          more: 2,
+          notLookedAt: 3,
+        },
+      }),
+    );
+    renderBoard();
+    const heading = await screen.findByRole('heading', { name: 'Past a gate with no comment recorded' });
+    const section = heading.closest('section') as HTMLElement;
+    const items = within(section).getAllByRole('listitem');
+    expect(items[0]).toHaveTextContent(
+      'CLAIM-2 See the status <b>of a claim</b>: in Ready. Ready conditions: This slice has no specification, so none of its ready conditions is met.',
+    );
+    expect(items[1]).toHaveTextContent(
+      'CLAIM-1 Claim for one item: in build. Column limit: In build holds 5 of 4 tasks: over the limit the team set.',
+    );
+    expect(within(section).getByRole('link', { name: 'CLAIM-2' })).toHaveAttribute('href', '/slices/CLAIM-2');
+    expect(section).toHaveTextContent('And 2 more.');
+    expect(section).toHaveTextContent('3 more slices were not looked at.');
+    expect(section).toHaveTextContent(
+      'A move made in Jira itself is not seen when it is made. This advises: nothing is blocked or moved by it.',
+    );
+    expect(section.querySelector('b')).toBeNull();
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says nothing when no slice sits past a gate, and nothing where there are no gates', async () => {
+    mockFetch(jsonResponse(200, { ...board, gates: { sitting: [], more: 0, notLookedAt: 0 } }));
+    renderBoard();
+    await screen.findByText(board.summary.headline);
+    expect(screen.queryByRole('heading', { name: /Past a gate/ })).not.toBeInTheDocument();
+  });
+});

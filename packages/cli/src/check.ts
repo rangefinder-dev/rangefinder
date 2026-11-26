@@ -30,7 +30,10 @@ import {
 import {
   type AgentFailure,
   type AgentRuntime,
+  type AutomationFinding,
   agentFailureOf,
+  BOOK_AUTOMATIONS,
+  type BookAutomation,
   type Documents,
   freshReadingsPerMinute,
   GROUPED_TASKS_REFUSED,
@@ -804,6 +807,8 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
       problems.push(otherFailure(error, doing, seconds) ?? trackerFailure(config, causeOf(error), doing));
     }
   }
+
+  lines.push(...(await automationLines(tracker, deadline)));
 
   if (config.tracker.kind === 'jira') {
     lines.push(
@@ -1615,6 +1620,61 @@ async function checkReporting(parts: CheckParts, timeoutMs: number): Promise<Che
     "These are measures of the team's system: they are not targets, and nothing is measured per person.",
   );
   return section('reporting', lines, problems);
+}
+
+/** Each of the book's three automations: its plain name, and what to look for in Jira by hand. */
+const AUTOMATIONS: Record<BookAutomation, { name: string; byHand: string }> = {
+  'close-on-release': {
+    name: 'Close tickets on release',
+    byHand:
+      "in Jira, under the project's settings, Automation, a rule that moves the tickets of a version to their closed status when the version is released",
+  },
+  'flag-defect-without-team': {
+    name: 'Flag a defect with no team',
+    byHand:
+      "in Jira, under the project's settings, Automation, a rule that flags or comments on a defect created with no owning team",
+  },
+  'record-resolved': {
+    name: 'Record when resolved',
+    byHand:
+      'in Jira, a rule or a post function of the workflow that sets the resolution, and so the resolved date, when a ticket reaches its last status',
+  },
+};
+
+/**
+ * Whether the tracker appears to have the book's three automations. Rangefinder performs none
+ * of them and this only reads. Where the tracker cannot tell, the line says "could not be read"
+ * with why and what to look for by hand: never "there" or "missing" on a guess. Lines only: a
+ * rule Rangefinder does not run is no fault of the setup this checks.
+ */
+async function automationLines(tracker: Tracker, deadline: number): Promise<string[]> {
+  const unreadable = (reason: string): AutomationFinding => ({ state: 'unreadable', reason });
+  let found: Partial<Record<BookAutomation, AutomationFinding>> = {};
+  let why = 'this tracker cannot be asked about automation rules';
+  if (tracker.automations) {
+    try {
+      found = await before(deadline, tracker.automations());
+      why = 'the tracker did not say';
+    } catch {
+      // Why is not repeated: what an adapter fails with is not ours to print here.
+      why = 'the tracker could not be asked just now';
+    }
+  }
+  const lines = [
+    'The three Jira automations the book asks for (Rangefinder performs none of them; it only looks):',
+  ];
+  for (const id of BOOK_AUTOMATIONS) {
+    const { name, byHand } = AUTOMATIONS[id];
+    const one = found[id] ?? unreadable(why);
+    lines.push(
+      one.state === 'present'
+        ? `${name}: appears to be there.`
+        : one.state === 'missing'
+          ? `${name}: appears to be missing. To look by hand: ${byHand}.`
+          : `${name}: could not be read (${oneLine(one.reason, 240)}). To look by hand: ${byHand}.`,
+    );
+  }
+  return lines;
 }
 
 /** A section that failed in a way nobody planned for is still a section, so the others are still read. */

@@ -576,3 +576,47 @@ describe('a column limit', () => {
     expect(routes.sent).toHaveLength(1);
   });
 });
+
+describe('a slice of several tickets whose move breaks a gate', () => {
+  const LIMIT = { id: 'column-limit', name: 'Column limit', reason: 'In review already holds 3 of 3 tasks.' };
+
+  it('is confirmed once: the list and the comment together, in one request', async () => {
+    const routes = await board();
+    routes.on(
+      'POST',
+      MOVE,
+      refused(409, 'confirm_group', { members: three(), plan: PLAN, gates: [LIMIT] }),
+      done(three().map((m) => ({ ...m, outcome: 'moved' }))),
+    );
+    await chooseMove('QUOTE-2', 'In review');
+    const list = await confirmList();
+    // The tickets and the gate in the one list to confirm.
+    expect(within(list).getAllByRole('listitem').length).toBeGreaterThanOrEqual(3);
+    expect(within(list).getByText(/In review already holds 3 of 3 tasks\./)).toBeVisible();
+    const go = within(list).getByRole('button', { name: 'Move 3 tickets' });
+    expect(go).toBeDisabled();
+    expect(within(list).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await userEvent.type(
+      within(list).getByRole('textbox', { name: 'Why this move is made all the same' }),
+      'Agreed.',
+    );
+    await userEvent.click(go);
+    expect(routes.sent).toHaveLength(2);
+    expect(routes.sent.at(-1)?.body).toEqual({
+      toStage: 'in-review',
+      confirmMembers: STORIES,
+      confirmPlan: PLAN,
+      comment: 'Agreed.',
+      gates: ['column-limit'],
+    });
+  });
+
+  it('with no gate broken the list is as it was: no comment box, and the button is ready', async () => {
+    const routes = await board();
+    routes.on('POST', MOVE, toConfirm());
+    await chooseMove('QUOTE-2', 'In review');
+    const list = await confirmList();
+    expect(within(list).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'Move 3 tickets' })).toBeEnabled();
+  });
+});

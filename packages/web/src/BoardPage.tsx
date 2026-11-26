@@ -1,4 +1,9 @@
-import { BoardSpecifySchema, StageSchema, TrackerProblemSchema } from '@rangefinder-dev/core/model';
+import {
+  BoardGatesSchema,
+  BoardSpecifySchema,
+  StageSchema,
+  TrackerProblemSchema,
+} from '@rangefinder-dev/core/model';
 import { type ReactNode, useCallback, useId } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
@@ -88,6 +93,8 @@ const BoardResponseSchema = z.object({
   problems: z.array(TrackerProblemSchema),
   /** Only where the Specify module is on: the slices in Ready or later that are not ready by their specification. */
   specify: BoardSpecifySchema.optional(),
+  /** Only where moves are on: the slices sitting past a gate with no comment recorded for it. */
+  gates: BoardGatesSchema.optional(),
 });
 type BoardResponse = z.infer<typeof BoardResponseSchema>;
 type Column = BoardResponse['summary']['columns'][number];
@@ -201,7 +208,40 @@ function NotReady({ specify, level }: { specify: NonNullable<BoardResponse['spec
   );
 }
 
-function Board({ summary, problems, specify, level }: BoardResponse & { level: Level }) {
+/**
+ * Slices sitting where a move through Rangefinder would have asked for a comment, with none
+ * recorded: what was moved in Jira itself. Words and links only: there is nothing in it to press.
+ */
+function PastGates({ gates, level }: { gates: NonNullable<BoardResponse['gates']>; level: Level }) {
+  if (gates.sitting.length === 0) return null;
+  const label = (stage: string): string => {
+    const known = StageSchema.safeParse(stage);
+    return known.success ? inStage(stageLabel(known.data)) : `in ${stage}`;
+  };
+  return (
+    <section>
+      <Heading level={level}>Past a gate with no comment recorded</Heading>
+      <ul className="plain-list">
+        {gates.sitting.map((slice) => (
+          <li key={`${slice.key}:${slice.gate.id}`}>
+            <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>{' '}
+            <LinkedText text={slice.title} />: {label(slice.stage)}. {slice.gate.name}:{' '}
+            <LinkedText text={slice.gate.reason} />
+          </li>
+        ))}
+      </ul>
+      <p className="muted">
+        {gates.more > 0 && `And ${gates.more} more. `}
+        {gates.notLookedAt > 0 &&
+          `${gates.notLookedAt} more ${gates.notLookedAt === 1 ? 'slice was' : 'slices were'} not looked at. `}
+        A move made in Jira itself is not seen when it is made. This advises: nothing is blocked or moved by
+        it.
+      </p>
+    </section>
+  );
+}
+
+function Board({ summary, problems, specify, gates, level }: BoardResponse & { level: Level }) {
   const nothingNewId = useId();
   // A board is read from the right: what is nearest to done comes first.
   const columns = [...summary.columns].reverse();
@@ -257,6 +297,7 @@ function Board({ summary, problems, specify, level }: BoardResponse & { level: L
       )}
 
       {specify && <NotReady specify={specify} level={level} />}
+      {gates && <PastGates gates={gates} level={level} />}
 
       <section>
         <Heading level={level}>Columns, nearest to done first</Heading>

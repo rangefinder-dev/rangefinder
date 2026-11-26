@@ -1034,6 +1034,67 @@ function FlowSection() {
   );
 }
 
+/**
+ * Gate comments by week and by gate: how often a move broke a gate and went ahead with a
+ * comment. A count of the team's system, never of a person. A server that has no such count
+ * (an older one) shows nothing here.
+ */
+function GateCommentsSection() {
+  const { query } = useTeam();
+  const load = useCallback(() => api.getGateComments(query), [query]);
+  const { state, retry } = useLoad(load);
+  if (state.status === 'loading') return null;
+  if (state.status === 'failed') {
+    if (state.error.status === 404) return null;
+    return (
+      <>
+        <h2>Gate comments</h2>
+        <LoadError error={state.error} onRetry={retry} />
+      </>
+    );
+  }
+  const { gates, weeks, slicesRead, notes } = state.data;
+  return (
+    <>
+      <h2>Gate comments</h2>
+      <p className="muted">
+        How many moves that broke a gate and went ahead with a comment, in each week, by gate. A gate asks for
+        a comment and never stops a move. This is a count for the team, never by person. From the gate logs of{' '}
+        {slicesRead} {slicesRead === 1 ? 'slice' : 'slices'}.
+      </p>
+      <TableRegion label="Gate comments by week">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Week starting</th>
+              {gates.map((gate) => (
+                <th scope="col" key={gate.id}>
+                  {gate.name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {weeks.map((week) => (
+              <tr key={week.week}>
+                <th scope="row">{week.week}</th>
+                {gates.map((gate) => (
+                  <td key={gate.id}>{week.counts[gate.id] ?? 0}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableRegion>
+      {notes.map((note) => (
+        <p className="muted" key={note}>
+          {note}
+        </p>
+      ))}
+    </>
+  );
+}
+
 function Reporting() {
   const { query } = useTeam();
   const [since, setSince] = useState('');
@@ -1052,6 +1113,7 @@ function Reporting() {
       {state.status === 'loaded' && <DecisionsFirst report={state.data.report} />}
       <h2>Flow</h2>
       <FlowSection />
+      <GateCommentsSection />
       <h2>Report</h2>
       <ReportSection state={state} retry={retry} typed={typed} onTyped={setTyped} onSince={setSince} />
     </section>
