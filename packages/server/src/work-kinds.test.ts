@@ -68,7 +68,11 @@ describe('a spike and enabling work on the boards', () => {
     const asked = await move('CLAIM-15', { toStage: 'ready' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
     expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['column-limit']);
-    const done = await move('CLAIM-15', { toStage: 'ready', comment: 'Two days, agreed.', gates: ['column-limit'] });
+    const done = await move('CLAIM-15', {
+      toStage: 'ready',
+      comment: 'Two days, agreed.',
+      gates: ['column-limit'],
+    });
     expect(done.status).toBe(200);
     expect(await ready()).toBe(2);
   });
@@ -79,7 +83,10 @@ describe('a spike and enabling work against the ready conditions', () => {
     const { move, get } = make();
     // A slice with no specification is asked; the spike and the enabling work are not.
     const slice = await move('CLAIM-20', { toStage: 'ready' });
-    expect([slice.status, slice.body.gates?.map((gate: Body) => gate.id)]).toEqual([409, ['ready-conditions']]);
+    expect([slice.status, slice.body.gates?.map((gate: Body) => gate.id)]).toEqual([
+      409,
+      ['ready-conditions'],
+    ]);
     expect((await move('CLAIM-15', { toStage: 'ready' })).status).toBe(200);
     expect((await move('CLAIM-16', { toStage: 'ready' })).status).toBe(200);
     // And sitting in Ready, the walk does not hold them to the conditions, count them as unspecified,
@@ -114,11 +121,24 @@ describe('a spike and enabling work on the roadmap and in reporting', () => {
   test('the names of a designer and a technical lead are in no answer of the roadmap or of reporting', async () => {
     const { get, post } = make({ reporting: true });
     for (const key of ['CLAIM-2', 'CLAIM-20', 'CLAIM-3', 'QUOTE-2']) {
-      await post(`/api/slices/${key}/shape`, { type: 'set-name', role: 'designer', name: 'Zadie Quillfeather' });
-      await post(`/api/slices/${key}/shape`, { type: 'set-name', role: 'technical-lead', name: 'Orrin Vandermolen' });
+      await post(`/api/slices/${key}/shape`, {
+        type: 'set-name',
+        role: 'designer',
+        name: 'Zadie Quillfeather',
+      });
+      await post(`/api/slices/${key}/shape`, {
+        type: 'set-name',
+        role: 'technical-lead',
+        name: 'Orrin Vandermolen',
+      });
     }
     const answers = await Promise.all(
-      ['/api/roadmap?team=*', '/api/roadmap?team=claims', '/api/reporting/flow?team=*', '/api/reporting/report?team=*'].map(get),
+      [
+        '/api/roadmap?team=*',
+        '/api/roadmap?team=claims',
+        '/api/reporting/flow?team=*',
+        '/api/reporting/report?team=*',
+      ].map(get),
     );
     for (const answer of answers) {
       expect(answer.status, answer.text.slice(0, 200)).toBe(200);

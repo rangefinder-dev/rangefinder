@@ -122,8 +122,8 @@ import {
   ShapeRequestError,
   shapesFor,
 } from './shape.js';
-import { listSliceSummaries, listTeams } from './slices.js';
 import { shapedAhead, shapedOver } from './shaped-ahead.js';
+import { listSliceSummaries, listTeams } from './slices.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
 import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } from './story-notes.js';
 import { buildUpstream } from './upstream.js';

@@ -733,6 +733,57 @@ describe('gather from sources', () => {
     });
   });
 
+  it('the states nobody drew, and what appears to go against a decision record, are each under their own heading and accepted as open questions', async () => {
+    const more = {
+      ...offers,
+      challenges: [
+        ...offers.challenges,
+        { id: 'c1', kind: 'state', question: 'What is shown when the queue is empty?', about: 'CLAIM-1-E1' },
+        {
+          id: 'c2',
+          kind: 'decision-record',
+          record: 'ADR 7: every claim in the pilot is assessed by a person',
+          question: 'E2 lets a claim through with no person named: does that go against the record?',
+          about: null,
+        },
+      ],
+    };
+    const { posts } = start((url, init) => {
+      if (url.endsWith('/gather')) return jsonResponse(200, more);
+      return init?.method === 'POST' ? jsonResponse(200, withGather()) : jsonResponse(200, withGather());
+    });
+    await gather();
+    // The tester's own question stays where it was, alone.
+    expect(
+      within(screen.getByRole('list', { name: 'What a sceptical tester would ask' })).getAllByRole(
+        'listitem',
+      ),
+    ).toHaveLength(1);
+    const states = screen.getByRole('list', { name: 'The states nobody drew' });
+    expect(states).toHaveTextContent('What is shown when the queue is empty? (about CLAIM-1-E1)');
+    const against = screen.getByRole('list', { name: 'Against a decision record of the feature' });
+    expect(against).toHaveTextContent(
+      'E2 lets a claim through with no person named: does that go against the record?',
+    );
+    expect(against).toHaveTextContent(
+      'Decision record: ADR 7: every claim in the pilot is assessed by a person. Only its label was given to the agent: the record itself was not read.',
+    );
+    // Offered, never applied: nothing is sent until a person accepts one, and then it is one open question.
+    expect(posts()).toHaveLength(1);
+    await userEvent.click(within(states).getByRole('radio', { name: 'Yes' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Accept question: What is shown when the queue is empty?' }),
+    );
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]?.body.operation).toEqual({
+      type: 'add-question',
+      question: 'What is shown when the queue is empty?',
+      whoKnows: '',
+      changesBuild: true,
+      drafted: { gather: GATHER, offer: 'c1' },
+    });
+  });
+
   it('a decision whose passage was not found is folded away under its own heading, which says why', async () => {
     start(handler());
     await gather();

@@ -22,9 +22,9 @@ import {
   type SpecOperation,
   specRevision,
   stageIndex,
-  workKind,
   startSpecification,
   type User,
+  workKind,
 } from '@rangefinder-dev/core';
 import { DocumentRefusedError, PortUnavailableError } from '@rangefinder-dev/ports';
 import {
@@ -44,7 +44,7 @@ import {
 } from '@rangefinder-dev/specify';
 import { recordGate, sayBeside } from './gate-log.js';
 import { agentLabel } from './plan-draft.js';
-import { shapeForReady } from './shape.js';
+import { shapeForReady, shapeLinksFor } from './shape.js';
 
 /*
  * The Specify module's routes: reading a slice's specification, one person's one act on it, and
@@ -523,7 +523,10 @@ export class Specifying {
       };
       let outcome: Awaited<ReturnType<typeof gatherFromSources>>;
       try {
-        outcome = await gatherFromSources({ slice, spec, sources, agent });
+        // The links kept for the slice and its feature: their labels and addresses, which are
+        // text already held. No link is followed and no page behind one is read, here or anywhere.
+        const links = await shapeLinksFor(deps, slice);
+        outcome = await gatherFromSources({ slice, spec, sources, agent, links });
       } catch (error) {
         giveBack();
         throw error;

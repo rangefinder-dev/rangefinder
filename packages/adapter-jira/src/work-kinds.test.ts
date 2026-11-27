@@ -121,12 +121,16 @@ describe('recognised by an issue type', () => {
   test('a note can be kept on it, as on any slice', async () => {
     const { writer, tracker, retype } = make(SPIKE);
     retype('CLAIM-2', 'Spike');
-    expect((await writer.upsertNote('CLAIM-2', { actor: ACTOR, marker: 'gate-log', text: 'one' }))?.created).toBe(true);
+    expect(
+      (await writer.upsertNote('CLAIM-2', { actor: ACTOR, marker: 'gate-log', text: 'one' }))?.created,
+    ).toBe(true);
     expect((await tracker.getNote('CLAIM-2', 'gate-log'))?.text).toBe('one');
   });
 
   test('its history is read, and says what kind of work it is, so a report can count it apart', async () => {
-    const { tracker, retype, label } = make({ workKinds: { spike: { issueType: 'Spike' }, enabling: { label: 'enabling' } } });
+    const { tracker, retype, label } = make({
+      workKinds: { spike: { issueType: 'Spike' }, enabling: { label: 'enabling' } },
+    });
     retype('CLAIM-2', 'Spike');
     label('CLAIM-3', 'enabling');
     const history = await tracker.stageHistory({}, { since: new Date(Date.now() - 14 * 24 * 3600_000) });

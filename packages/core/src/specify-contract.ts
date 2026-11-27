@@ -24,7 +24,16 @@ export const GATHER_BOUNDS = {
 /** The longest passage of a source that an offer may quote. */
 export const MAX_PASSAGE_CHARS = 300;
 /** The most a model may offer of each kind in one answer. More is left out and counted. */
-export const MAX_OFFERS = { examples: 12, decisions: 12, undecided: 12, challenges: 8 } as const;
+export const MAX_OFFERS = {
+  examples: 12,
+  decisions: 12,
+  undecided: 12,
+  challenges: 8,
+  /** States nobody drew: offered among the challenges. */
+  states: 8,
+  /** Where a decision record linked on the feature appears to be contradicted: offered among the challenges. */
+  contradictions: 5,
+} as const;
 
 const line = (max: number) => z.string().max(max);
 
@@ -86,6 +95,14 @@ export const OfferedChallengeSchema = z.strictObject({
   question: line(MAX_SPEC_LINE),
   /** The example it is about, when it is about one. */
   about: z.string().max(100).nullable(),
+  /**
+   * What kind of question it is, when it is not the tester's own. `state`: a state or case the
+   * examples imply that none covers ("the states nobody drew"). `decision-record`: a decision
+   * record linked on the feature appears to be contradicted by an example or a decision here.
+   */
+  kind: z.enum(['state', 'decision-record']).optional(),
+  /** For `decision-record`: the record, by its label, or its address when it has no label. Never its content. */
+  record: z.string().min(1).max(500).optional(),
 });
 export type OfferedChallenge = z.infer<typeof OfferedChallengeSchema>;
 
@@ -121,7 +138,9 @@ export const SpecifyGatherResponseSchema = z.object({
    */
   decisionsNotFound: z.array(OfferedDecisionSchema).max(MAX_OFFERS.decisions).default([]),
   undecided: z.array(OfferedGapSchema).max(MAX_OFFERS.undecided),
-  challenges: z.array(OfferedChallengeSchema).max(MAX_OFFERS.challenges),
+  challenges: z
+    .array(OfferedChallengeSchema)
+    .max(MAX_OFFERS.challenges + MAX_OFFERS.states + MAX_OFFERS.contradictions),
   /** What the person should know: items left out because they were not in the form asked for, say. */
   notices: z.array(z.string().max(600)).max(10).default([]),
   /** How many more the person may ask for today. Null when it is not counted or not known. */

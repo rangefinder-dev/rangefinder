@@ -31,12 +31,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
-import {
-  isSliceIssueType,
-  JiraConfigError,
-  type JiraCredentials,
-  type JiraTrackerConfig,
-} from './config.js';
+import { isSliceIssueType, JiraConfigError, type JiraCredentials, type JiraTrackerConfig } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { accountOf, COMMENT_ID, findOwnNote, noteMarkerLine } from './notes.js';
 import { type StoryGrouping, type StoryGroupingAnswer, titleKeyOf } from './platform-stories.js';

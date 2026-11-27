@@ -726,7 +726,12 @@ describe('spikes and enabling work in the measures', () => {
 
   it('are counted apart from slices in throughput: a series of their own, and never a slice reaching ready for release or released', () => {
     const slices = [releasedAt('A-1', last)];
-    const flow = measure([...slices, done('S-1', last, 'spike'), done('E-1', last, 'enabling'), done('E-2', last - WEEK, 'enabling')]);
+    const flow = measure([
+      ...slices,
+      done('S-1', last, 'spike'),
+      done('E-1', last, 'enabling'),
+      done('E-2', last - WEEK, 'enabling'),
+    ]);
     expect(flow.throughput.teamDone.weeks.at(-1)).toBe(1);
     expect(flow.throughput.released.weeks.at(-1)).toBe(1);
     expect(flow.throughput.otherWorkTeamDone?.weeks.slice(-2)).toEqual([1, 2]);

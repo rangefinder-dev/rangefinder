@@ -280,7 +280,8 @@ export class JiraHistory {
     };
     await list('slice', config.issueTypes.slice, 'stories');
     // Work of a type of its own (a spike, enabling work) is read as the stories are, under the same scope.
-    for (const type of sliceIssueTypes(config).slice(1)) await list('slice', type, `issues of the type ${type}`);
+    for (const type of sliceIssueTypes(config).slice(1))
+      await list('slice', type, `issues of the type ${type}`);
     if (config.defects) await list('defect', config.defects.issueType, 'defects');
 
     // --- the changes, a hundred tickets at a time ---

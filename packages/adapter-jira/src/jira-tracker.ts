@@ -535,7 +535,8 @@ export class JiraTracker implements Tracker {
         // Checked again here, so that an answer looser than the question cannot list a ticket that
         // is not released, is not a story of this project, or was last touched long ago. A time
         // that is missing or cannot be read is not evidence that the release was recent.
-        if (this.#ownKey(issue.key) !== issue.key || !isSliceIssueType(this.#config, typeName(issue))) return true;
+        if (this.#ownKey(issue.key) !== issue.key || !isSliceIssueType(this.#config, typeName(issue)))
+          return true;
         if (!this.#isReleased(issue) || updatedMs(issue) < since) return true;
         if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
         found.push(issue);

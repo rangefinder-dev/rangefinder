@@ -20,7 +20,9 @@ function setup(over: { specify?: boolean; shapedLimit?: number | null; boardSumm
     ...(over.shapedLimit === undefined ? {} : { board: { shapedLimit: over.shapedLimit } }),
   });
   const deps: Deps = compose(config);
-  deps.identity = { identify: async (): Promise<User | null> => ({ id: 'u', name: 'Ana Lima', email: 'a@example.test' }) };
+  deps.identity = {
+    identify: async (): Promise<User | null> => ({ id: 'u', name: 'Ana Lima', email: 'a@example.test' }),
+  };
   // Every reading of a note is counted, whoever asks.
   const read = { notes: 0 };
   const inner = deps.tracker;
@@ -82,7 +84,9 @@ describe('slices shaped and not started', () => {
 
   test('a slice before Ready that meets every ready condition is shaped, and counts; one in build or later never does', async () => {
     const { shaped, post, app } = setup({ specify: true });
-    expect((await shaped('claims')).teams).toEqual([{ team: 'claims', count: 1, keys: ['CLAIM-2'], over: false }]);
+    expect((await shaped('claims')).teams).toEqual([
+      { team: 'claims', count: 1, keys: ['CLAIM-2'], over: false },
+    ]);
     // CLAIM-20 is Committed. It is specified and shaped, and still not started.
     const spec = '/api/slices/CLAIM-20/specify';
     for (const operation of [
@@ -97,8 +101,16 @@ describe('slices shaped and not started', () => {
     }
     // Specified and not yet shaped: not counted.
     expect((await shaped('claims')).teams[0]?.keys).toEqual(['CLAIM-2']);
-    await post('/api/slices/CLAIM-20/shape', { type: 'set-link', what: 'design', url: 'https://design.example/c20' });
-    await post('/api/slices/CLAIM-20/shape', { type: 'none-needed', what: 'solution-design', why: 'Nothing new.' });
+    await post('/api/slices/CLAIM-20/shape', {
+      type: 'set-link',
+      what: 'design',
+      url: 'https://design.example/c20',
+    });
+    await post('/api/slices/CLAIM-20/shape', {
+      type: 'none-needed',
+      what: 'solution-design',
+      why: 'Nothing new.',
+    });
     expect((await shaped('claims')).teams).toEqual([
       { team: 'claims', count: 2, keys: ['CLAIM-2', 'CLAIM-20'], over: false },
     ]);

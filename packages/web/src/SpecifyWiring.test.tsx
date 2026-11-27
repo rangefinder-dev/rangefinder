@@ -18,13 +18,11 @@ const conditions = [
   'why',
   'design',
   'solution-design',
-].map(
-  (id) => ({
-    id,
-    met: false,
-    reason: 'Not yet.',
-  }),
-);
+].map((id) => ({
+  id,
+  met: false,
+  reason: 'Not yet.',
+}));
 const specifyPage = {
   canWrite: true,
   specification: null,

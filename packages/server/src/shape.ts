@@ -139,6 +139,43 @@ export async function shapeForReady(
   return kept.note ?? (kept.problem ? 'unreadable' : null);
 }
 
+/**
+ * The links kept for a slice and its feature, as text: each one's label and address. For a
+ * model that is asked about the specification. Reads the two notes and nothing else: no link is
+ * followed. A note that cannot be read, or a tracker that cannot be reached, gives no links.
+ */
+export async function shapeLinksFor(
+  deps: Pick<Deps, 'tracker'>,
+  slice: Pick<Slice, 'key' | 'featureKey'>,
+): Promise<{
+  decisionRecords: Array<{ url: string; label?: string | undefined }>;
+  journey?: { url: string; label?: string | undefined };
+  design?: { url: string; label?: string | undefined };
+  solutionDesign?: { url: string; label?: string | undefined };
+}> {
+  const plain = (link: { url: string; label?: string | undefined }) => ({
+    url: link.url,
+    ...(link.label ? { label: link.label } : {}),
+  });
+  const quiet = async <T>(read: () => Promise<Kept<T>>): Promise<T | null> => {
+    try {
+      return (await read()).note;
+    } catch (error) {
+      if (error instanceof PortUnavailableError) return null;
+      throw error;
+    }
+  };
+  const own = await quiet(() => readKept(deps, slice.key));
+  const featureKey = slice.featureKey;
+  const feature = featureKey === null ? null : await quiet(() => readKeptFeature(deps, featureKey));
+  return {
+    decisionRecords: (feature?.decisionRecords ?? []).map(plain),
+    ...(feature?.journey ? { journey: plain(feature.journey) } : {}),
+    ...(own?.design ? { design: plain(own.design) } : {}),
+    ...(own?.solutionDesign ? { solutionDesign: plain(own.solutionDesign) } : {}),
+  };
+}
+
 const actorName = (user: User): string =>
   brief(user.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), 80) || 'a signed-in person';
 
