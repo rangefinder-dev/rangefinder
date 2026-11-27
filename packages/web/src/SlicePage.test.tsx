@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { forgetEverything } from './cache';
 import { SlicePage } from './SlicePage';
 import { jsonResponse, mockFetch, sliceDetail } from './test/fixtures';
 
@@ -62,6 +63,8 @@ describe('SlicePage', () => {
       screen.getByText('Spike: a time-boxed question. It is not held to the ready conditions, and it is on no roadmap.'),
     ).toBeVisible();
     first.unmount();
+    // Read again, not from what this tab holds.
+    forgetEverything();
     mockFetch(jsonResponse(200, sliceDetail));
     renderPage();
     await screen.findByRole('heading', { name: /Claim for one item with a photo of the receipt/ });
