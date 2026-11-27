@@ -5,9 +5,11 @@ import {
   SPEC_VERSION,
   type Specification,
   SpecificationSchema,
+  specHasWhy,
   specRevision,
   type User,
 } from '@rangefinder-dev/core';
+import type { PackWhys } from '@rangefinder-dev/plan';
 import {
   MAX_NOTE_CHARS,
   newestReadable,
@@ -488,6 +490,23 @@ export async function readSpecification(
     split: true,
     logged,
     problems,
+  };
+}
+
+/**
+ * The whys of the slice's specification, for a context pack: each example's by its id, and the
+ * out-of-scope lines in order with theirs. Null when the slice has no specification that can be
+ * read, or none of its lines says why: the pack is then exactly what it is without.
+ */
+export async function packWhys(
+  tracker: Pick<Tracker, 'getNote'>,
+  sliceKey: string,
+): Promise<PackWhys | null> {
+  const kept = await readSpecification(tracker, sliceKey, { history: false });
+  if (kept.state !== 'kept' || !specHasWhy(kept.spec)) return null;
+  return {
+    examples: Object.fromEntries(kept.spec.examples.flatMap((e) => (e.why ? [[e.id, e.why]] : []))),
+    outOfScope: kept.spec.outOfScope.map((o) => ({ text: o.text, ...(o.why ? { why: o.why } : {}) })),
   };
 }
 

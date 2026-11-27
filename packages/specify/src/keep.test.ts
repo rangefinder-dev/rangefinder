@@ -12,6 +12,7 @@ import {
   keepSpecification,
   NewerSpecificationError,
   OtherSpecificationError,
+  packWhys,
   readSpecification,
   SPEC_LOG_MARKER,
   SPEC_MARKER,
@@ -512,5 +513,32 @@ describe('a why on a line, in the note', () => {
     await keepSpecification(w.writer, 'CLAIM-1', next, back, ana);
     expect((await kept(w.tracker)).spec).toEqual(next);
     expect(w.writer.notes('CLAIM-1').filter((n) => n.marker === SPEC_MARKER)).toHaveLength(1);
+  });
+});
+
+describe('the whys of a specification, for a context pack', () => {
+  it('are null when there is no specification or none of its lines says why, and otherwise each why by its line', async () => {
+    const w = world();
+    expect(await packWhys(w.tracker, 'CLAIM-1')).toBeNull();
+    const plain = await specFor(w.tracker, scope);
+    await keepSpecification(w.writer, 'CLAIM-1', plain, null, ana);
+    expect(await packWhys(w.tracker, 'CLAIM-1')).toBeNull();
+    const first = plain.examples[0]?.id ?? '';
+    const withWhys = applied(
+      plain,
+      { type: 'set-why', on: 'example', id: first, why: 'A rule.' },
+      { type: 'add-out-of-scope', text: 'Refunds', why: 'Later.' },
+    );
+    await keepSpecification(
+      w.writer,
+      'CLAIM-1',
+      withWhys,
+      await readSpecification(w.tracker, 'CLAIM-1'),
+      ana,
+    );
+    expect(await packWhys(w.tracker, 'CLAIM-1')).toEqual({
+      examples: { [first]: 'A rule.' },
+      outOfScope: [{ text: 'Automatic approval' }, { text: 'Refunds', why: 'Later.' }],
+    });
   });
 });

@@ -19,6 +19,7 @@ import {
   keepPlan,
   PlanRequestError,
 } from '@rangefinder-dev/server';
+import { packWhys } from '@rangefinder-dev/specify';
 
 /** Something wrong with what the person gave us: a slice that is not there, a file that is not a plan. */
 export class InputError extends Error {
@@ -44,12 +45,16 @@ async function sliceOrFail(deps: Deps, key: string) {
 /** The pack a driver hands to their agent to get a plan back. */
 export async function contextCommand(deps: Deps, sliceKey: string, guidanceDirs: string[]): Promise<Lines> {
   const slice = await sliceOrFail(deps, sliceKey);
-  const [feature, guidance] = await Promise.all([
+  const [feature, guidance, whys] = await Promise.all([
     slice.featureKey ? deps.tracker.getFeature(slice.featureKey).catch(() => null) : null,
     readGuidance(guidanceDirs),
+    // Only with the Specify module on: with it off no specification is read for a pack.
+    deps.config.modules.specify === true ? packWhys(deps.tracker, slice.key) : null,
   ]);
   return {
-    out: [buildContextPack({ slice, feature, guidance: guidance.files, marker: newMarker() }).trimEnd()],
+    out: [
+      buildContextPack({ slice, feature, guidance: guidance.files, marker: newMarker(), whys }).trimEnd(),
+    ],
     err: guidance.problems.map((p) => `Note: ${p}`),
   };
 }

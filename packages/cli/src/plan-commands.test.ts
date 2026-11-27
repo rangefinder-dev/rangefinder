@@ -359,3 +359,16 @@ test('the existing plan commands are as they were: check and tasks still need --
   expect(errors()).toContain('plan check needs --file <path>.');
   expect(await run(['plan', 'nope', 'CLAIM-1'], value)).toBe(2);
 });
+
+test('context carries the whys of the specification where the Specify module is on, and none where it is off', async () => {
+  const SPECIFY = fileURLToPath(new URL('../../../config/demo.specify.yaml', import.meta.url));
+  const on = io({ RANGEFINDER_CONFIG: SPECIFY });
+  expect(await run(['context', 'CLAIM-1'], on.value)).toBe(0);
+  expect(on.text()).toContain(
+    '  Why (the reason for this example, not a further requirement): A claim nobody can find again',
+  );
+  expect(on.text()).toContain('It is not an extra requirement, so plan nothing for it.');
+  const off = io();
+  expect(await run(['context', 'CLAIM-1'], off.value)).toBe(0);
+  expect(off.text()).not.toMatch(/Why \(the reason|"Why" under an example/);
+});

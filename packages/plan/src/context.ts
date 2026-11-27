@@ -20,6 +20,20 @@ export interface ContextPackInput {
    * business of the model's, and is never in the prompt.
    */
   repoTools?: readonly string[] | undefined;
+  /**
+   * The whys the slice's specification holds, when it holds any. Left out, null, or with no why
+   * in it, the pack is exactly what it is without: nothing is added, not even a heading.
+   */
+  whys?: PackWhys | null | undefined;
+}
+
+/**
+ * Why the lines of a specification are there: each example's why by the example's id, and the
+ * out-of-scope lines in order, each with its why where it has one.
+ */
+export interface PackWhys {
+  examples: Readonly<Record<string, string>>;
+  outOfScope: ReadonlyArray<{ text: string; why?: string | undefined }>;
 }
 
 export interface RepoToRead {
@@ -109,6 +123,43 @@ export function sliceText(slice: Slice): string {
   return `Intent:\n${slice.intent || '(none recorded)'}\n\n${examples}`;
 }
 
+/** Whether there is any why to carry. */
+const hasWhys = (whys: PackWhys | null | undefined): whys is PackWhys =>
+  !!whys &&
+  (Object.values(whys.examples).some((why) => oneLine(why, 300) !== '') ||
+    whys.outOfScope.some((item) => oneLine(item.why ?? '', 300) !== ''));
+
+/**
+ * The slice as `sliceText` gives it, with each why under the line it belongs to, marked as the
+ * reason. Out-of-scope lines are listed only when one of them says why. Everything here is
+ * people's words from the tracker, and goes inside the slice's fence.
+ */
+function sliceTextWithWhys(slice: Slice, whys: PackWhys): string {
+  const examples = slice.examples.length
+    ? slice.examples
+        .map((e) => {
+          const why = oneLine(whys.examples[e.id] ?? '', 300);
+          return `Example ${e.id}\n  Given ${e.given}\n  When ${e.when}\n  Then ${e.then}${
+            why ? `\n  Why (the reason for this example, not a further requirement): ${why}` : ''
+          }`;
+        })
+        .join('\n\n')
+    : 'This slice has no agreed examples yet.';
+  const scoped = whys.outOfScope.some((item) => oneLine(item.why ?? '', 300) !== '')
+    ? `\n\nOut of scope for this slice:\n${whys.outOfScope
+        .map((item) => {
+          const why = oneLine(item.why ?? '', 300);
+          return `- ${oneLine(item.text, 600)}${why ? `\n  Why (the reason, not a further requirement): ${why}` : ''}`;
+        })
+        .join('\n')}`
+    : '';
+  return `Intent:\n${slice.intent || '(none recorded)'}\n\n${examples}${scoped}`;
+}
+
+/** What the agent is told a why is for. Rangefinder's own words, outside every fence. */
+const WHY_RULE =
+  'A "Why" under an example or an out-of-scope line is the reason it is there: the rule, the risk, the cost or the number it serves. It is not an extra requirement, so plan nothing for it. Use it to tell when following the letter of a line would defeat its purpose; where it would, say so as an open question and do not guess.';
+
 /**
  * What a driver gives their agent to get a plan back: the slice, the standing guidance, and the
  * format the plan must come in. The agent plans; it builds nothing until a person approves the plan.
@@ -121,7 +172,9 @@ export function buildContextPack({
   tasks,
   repos,
   repoTools,
+  whys,
 }: ContextPackInput): string {
+  const reasons = hasWhys(whys) ? whys : null;
   const parts = [
     '# Plan a slice',
     'You are planning, not building. Produce a plan for this slice and nothing else. Do not change any file.',
@@ -129,9 +182,10 @@ export function buildContextPack({
     '## The slice',
     fence(
       'slice',
-      `Slice ${slice.key}: ${slice.title}\n${feature ? `Feature: ${feature.title}\n` : ''}\n${sliceText(slice)}`,
+      `Slice ${slice.key}: ${slice.title}\n${feature ? `Feature: ${feature.title}\n` : ''}\n${reasons ? sliceTextWithWhys(slice, reasons) : sliceText(slice)}`,
       marker,
     ),
+    ...(reasons ? [WHY_RULE] : []),
     ...(tasks === undefined
       ? []
       : [

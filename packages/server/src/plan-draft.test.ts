@@ -57,6 +57,8 @@ function checkout(guidance = 'Reuse the photo picker.'): string {
 type Explore = (request: ExploreRequest) => Promise<{ text: string }>;
 
 interface Options {
+  /** With the Specify module on: the sample specification of CLAIM-1 is then what is read. */
+  specify?: boolean;
   /** What the agent does when asked to explore. Absent: the agent cannot explore. */
   explore?: Explore | null;
   checkouts?: Record<string, string> | null;
@@ -76,7 +78,7 @@ function setup(options: Options = {}) {
       : options.checkouts;
   const deps: Deps = compose({
     ...base,
-    modules: { ...base.modules, plan: options.plan ?? true },
+    modules: { ...base.modules, plan: options.plan ?? true, ...(options.specify ? { specify: true } : {}) },
     agent: (options.agent ?? { kind: 'command', preset: 'claude-code', timeoutMs: 1000, env: [] }) as never,
     plan: checkouts === null ? {} : { draft: { checkouts, timeoutSeconds: 120 } },
   });
@@ -714,4 +716,27 @@ test('with writing switched off a plan is still drafted, and the page says draft
   expect(state.canWrite).toBe(false);
   expect(state.draft.available).toBe(true);
   expect((await draft()).status).toBe(200);
+});
+
+test('the whys of the specification are in the pack, for a person’s own agent and for a draft alike; with Specify off or no why there is none', async () => {
+  const WHY =
+    '  Why (the reason for this example, not a further requirement): A claim nobody can find again is a complaint to the regulator, and each one costs a week.';
+  const on = setup({ specify: true });
+  const text = async (app: typeof on.app, key: string) =>
+    PlanContextResponseSchema.parse(await (await app.request(`/api/slices/${key}/context`)).json()).text;
+  const pack = await text(on.app, 'CLAIM-1');
+  expect(pack).toContain(WHY);
+  expect(pack).toContain('Out of scope for this slice:\n- Automatic approval of small claims.');
+  expect(pack).toContain('  Why (the reason, not a further requirement): Approving without a person needs');
+  expect(pack).toContain('It is not an extra requirement, so plan nothing for it.');
+  // The sample says why on its first example and not on its second.
+  expect(pack.match(/Why \(the reason for this example/g)).toHaveLength(1);
+  await on.draft('CLAIM-1');
+  expect(on.calls[0]?.prompt).toContain(WHY);
+  // A slice with no specification, and any slice with the module off, has the pack it always had.
+  expect(await text(on.app, 'CLAIM-2')).not.toMatch(/Why \(the reason|"Why" under an example/);
+  const off = setup();
+  expect(await text(off.app, 'CLAIM-1')).not.toMatch(
+    /Why \(the reason|"Why" under an example|Out of scope for this slice/,
+  );
 });

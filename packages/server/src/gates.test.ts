@@ -177,6 +177,57 @@ describe('into Ready without the ready conditions', () => {
     expect(await stageOf('CLAIM-20')).toBe('ready');
   });
 
+  /** A specification on CLAIM-20 that meets the book's five conditions, with or without a why. */
+  const specified = async (app: ReturnType<typeof make>['app'], why: string | null) => {
+    const path = '/api/slices/CLAIM-20/specify';
+    const acts = [
+      { type: 'start-session', business: 'Ana', technical: 'Ben', testing: 'Cy' },
+      { type: 'add-example', title: 'One', given: 'a claim', when: 'it is sent', then: 'it is listed' },
+      { type: 'add-out-of-scope', text: 'Refunds', ...(why === null ? {} : { why }) },
+      { type: 'end-session' },
+      { type: 'declare-scenarios' },
+    ];
+    for (const operation of acts) {
+      const { revision } = await (await app.request(path)).json();
+      const res = await app.request(path, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ revision, operation }),
+      });
+      expect(res.status, JSON.stringify(operation)).toBe(200);
+    }
+    const page = await (await app.request(path)).json();
+    return (page.conditions as Body[]).filter((one) => !one.met).map((one) => one.id);
+  };
+  const WRITES = SPECIFY;
+
+  test('a slice whose specification fails only "says why" is asked for a comment like any other, and then moves', async () => {
+    const { app, move, stageOf } = make(WRITES);
+    expect(await specified(app, null)).toEqual(['why']);
+    const asked = await move('CLAIM-20', { toStage: 'ready' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates).toEqual([
+      {
+        id: 'ready-conditions',
+        name: 'Ready conditions',
+        reason:
+          'No example and no out-of-scope line says why it is there. Write down the rule, the risk, the cost or the number that at least one of them serves.',
+      },
+    ]);
+    expect(await stageOf('CLAIM-20')).toBe('committed');
+    const done = await move('CLAIM-20', { toStage: 'ready', comment: WHY, gates: ['ready-conditions'] });
+    expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-20')).toBe('ready');
+  });
+
+  test('with one why on one line the same slice moves into Ready with nothing asked', async () => {
+    const { app, move, stageOf } = make(WRITES);
+    expect(await specified(app, 'They need the payments slice first.')).toEqual([]);
+    const done = await move('CLAIM-20', { toStage: 'ready' });
+    expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-20')).toBe('ready');
+  });
+
   test('with the module off the gate does not exist, and nothing is said', async () => {
     const { move, comments, log } = make();
     const done = await move('CLAIM-20', { toStage: 'ready' });
