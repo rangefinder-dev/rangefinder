@@ -85,7 +85,7 @@ test('failNextCall fails one call and writes nothing', async () => {
   expect((await writer.upsertNote('CLAIM-1', { actor: ACTOR, marker: 'm', text: 'x' }))?.created).toBe(true);
 });
 
-test('the writer has no method beyond a note, the tasks of a plan (under a slice, or under its stories) and its test helpers', () => {
+test("the writer has no method beyond a note (on a slice, or on a feature's own ticket), the tasks of a plan (under a slice, or under its stories) and its test helpers", () => {
   expect(Object.getOwnPropertyNames(InMemoryTrackerWriter.prototype).sort()).toEqual([
     'constructor',
     'createTasks',
@@ -93,6 +93,34 @@ test('the writer has no method beyond a note, the tasks of a plan (under a slice
     'failAfter',
     'failNextCall',
     'notes',
+    'upsertFeatureNote',
     'upsertNote',
   ]);
+});
+
+test("a note on a feature's ticket: written on a feature only, read back as written, replaced in place, and never mixed with a slice's notes", async () => {
+  const { tracker, writer } = make();
+  const feature = (await tracker.listFeatures()).features[0]?.feature.key ?? '';
+  expect(await tracker.getFeatureNote(feature, 'feature-shape')).toBeNull();
+  expect(
+    await writer.upsertFeatureNote(feature, { actor: ACTOR, marker: 'feature-shape', text: 'one' }),
+  ).toEqual({
+    created: true,
+    url: null,
+  });
+  expect(await tracker.getFeatureNote(feature, 'feature-shape')).toEqual({ text: 'one', by: ACTOR.name });
+  expect(
+    (await writer.upsertFeatureNote(feature, { actor: ACTOR, marker: 'feature-shape', text: 'two' }))
+      ?.created,
+  ).toBe(false);
+  expect((await tracker.getFeatureNote(feature, 'feature-shape'))?.text).toBe('two');
+  // A slice is not a feature, and a key that is nothing is not one either: nothing is written.
+  expect(
+    await writer.upsertFeatureNote('CLAIM-1', { actor: ACTOR, marker: 'feature-shape', text: 'x' }),
+  ).toBeNull();
+  expect(
+    await writer.upsertFeatureNote('NOPE-1', { actor: ACTOR, marker: 'feature-shape', text: 'x' }),
+  ).toBeNull();
+  expect(await tracker.getFeatureNote('CLAIM-1', 'feature-shape')).toBeNull();
+  expect(writer.notes('CLAIM-1')).toEqual([]);
 });

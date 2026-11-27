@@ -389,6 +389,22 @@ describe('part 2, in progress', () => {
     });
   });
 
+  it('a spike and enabling work are not slices: neither is in the count of slices finished, nor in the share', () => {
+    const report = buildReport(
+      input({
+        history: [
+          finished('S-1', 2, 'slice'),
+          finished('D-1', 4, 'defect'),
+          { ...finished('K-1', 2, 'slice'), kind: 'spike' },
+          { ...finished('K-2', 3, 'slice'), kind: 'enabling' },
+        ],
+      }),
+    );
+    expect(unplanned(report)?.says).toMatch(
+      /^Unplanned work: of the 1 slice and 1 defect that reached «ready-for-release» in the period, the 1 defect was unplanned\./,
+    );
+  });
+
   it('counts as reaching it only what its history shows entering it, and no task', () => {
     const report = buildReport(
       input({

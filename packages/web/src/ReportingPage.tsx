@@ -235,6 +235,15 @@ function Flow({ data }: { data: FlowResponse }) {
                   {flow.throughput.tasksTeamDone.why ??
                     `${flow.throughput.tasksTeamDone.total} in the window.`}
                 </p>
+                {/* Only where the history holds such work: counted apart, and said to be. */}
+                {flow.throughput.otherWorkTeamDone && (
+                  <p className="muted">
+                    Spikes and enabling work reaching ready for release:{' '}
+                    {flow.throughput.otherWorkTeamDone.why ??
+                      `${flow.throughput.otherWorkTeamDone.total} in the window.`}{' '}
+                    Counted apart: they are in no count of slices.
+                  </p>
+                )}
               </figure>
               <figure className="reporting-figure">
                 <figcaption>Slices released each week (the slice's own measure, beside it)</figcaption>
@@ -262,6 +271,14 @@ function Flow({ data }: { data: FlowResponse }) {
                       {
                         heading: 'Tasks reaching ready for release',
                         values: flow.throughput.tasksTeamDone.weeks,
+                      },
+                    ]
+                  : []),
+                ...(flow.throughput.otherWorkTeamDone && flow.throughput.otherWorkTeamDone.why === null
+                  ? [
+                      {
+                        heading: 'Spikes and enabling work reaching ready for release',
+                        values: flow.throughput.otherWorkTeamDone.weeks,
                       },
                     ]
                   : []),
@@ -365,10 +382,15 @@ function Flow({ data }: { data: FlowResponse }) {
                     {flow.ageing.items.map((item) => (
                       <tr key={item.key}>
                         <th scope="row" className="key">
-                          {item.kind === 'slice' ? (
-                            <Link to={`/slices/${encodeURIComponent(item.key)}`}>{item.key}</Link>
-                          ) : (
+                          {item.kind === 'defect' ? (
                             `${item.key} (defect)`
+                          ) : (
+                            // A slice, a spike or enabling work: each has a page, and the last two say what they are.
+                            <>
+                              <Link to={`/slices/${encodeURIComponent(item.key)}`}>{item.key}</Link>
+                              {item.kind === 'spike' && ' (spike)'}
+                              {item.kind === 'enabling' && ' (enabling work)'}
+                            </>
                           )}
                         </th>
                         <td>{stageLabel(item.stage)}</td>

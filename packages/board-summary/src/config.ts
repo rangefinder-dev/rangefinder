@@ -55,6 +55,13 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   upstreamLimit: z.number().int().min(1).max(1000).nullable().default(null),
   /**
+   * The most slices one team may have shaped and not started: sitting in Ready, or meeting every
+   * ready condition, and not yet in build. The book's number is two, because shaping far ahead is
+   * waste. More is pointed out on the Upstream board and in the walk of the board; it advises and
+   * is no gate. Null turns the advice off.
+   */
+  shapedLimit: z.number().int().min(1).max(1000).nullable().default(2),
+  /**
    * Not something to set: Rangefinder works it out and writes it when a config in use is written
    * down, so that reading it back gives the same config. See `BoardSummaryConfigSchema`.
    */
@@ -108,6 +115,6 @@ export type BoardSummaryConfigInput = z.input<typeof BoardSummaryConfigSchema>;
  * use, each given, and nothing that was worked out.
  */
 export function boardSettings(config: BoardSummaryConfig): BoardSummaryConfigInput {
-  const { limits, staleAfterDays, countBy, releasedWithinDays, upstreamLimit } = config;
-  return { limits, staleAfterDays, countBy, releasedWithinDays, upstreamLimit };
+  const { limits, staleAfterDays, countBy, releasedWithinDays, upstreamLimit, shapedLimit } = config;
+  return { limits, staleAfterDays, countBy, releasedWithinDays, upstreamLimit, shapedLimit };
 }

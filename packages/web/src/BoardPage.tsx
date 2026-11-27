@@ -1,7 +1,9 @@
 import {
   BoardGatesSchema,
   BoardSpecifySchema,
+  ShapedAheadSchema,
   StageSchema,
+  shapedAheadWords,
   TrackerProblemSchema,
 } from '@rangefinder-dev/core/model';
 import { type ReactNode, useCallback, useId } from 'react';
@@ -95,6 +97,8 @@ const BoardResponseSchema = z.object({
   specify: BoardSpecifySchema.optional(),
   /** Only where moves are on: the slices sitting past a gate with no comment recorded for it. */
   gates: BoardGatesSchema.optional(),
+  /** Only when a team has more slices shaped and not started than the limit: those teams. */
+  shaped: ShapedAheadSchema.optional(),
 });
 type BoardResponse = z.infer<typeof BoardResponseSchema>;
 type Column = BoardResponse['summary']['columns'][number];
@@ -209,6 +213,38 @@ function NotReady({ specify, level }: { specify: NonNullable<BoardResponse['spec
 }
 
 /**
+ * Teams with more slices shaped and not started than the limit: the book's "shaping far ahead is
+ * waste". Words and links only: it advises, it is no gate, and there is nothing in it to press.
+ */
+function ShapedAhead({ shaped, level }: { shaped: NonNullable<BoardResponse['shaped']>; level: Level }) {
+  const limit = shaped.limit;
+  if (limit === null || shaped.teams.length === 0) return null;
+  return (
+    <section>
+      <Heading level={level}>Shaped and not started</Heading>
+      <ul className="plain-list">
+        {shaped.teams.map((one) => (
+          <li key={one.team ?? ''}>
+            {shapedAheadWords(one, limit, true)}{' '}
+            {one.keys.map((key) => (
+              <span key={key}>
+                <Link to={`/slices/${encodeURIComponent(key)}`}>{key}</Link>{' '}
+              </span>
+            ))}
+            {one.count > one.keys.length && `and ${one.count - one.keys.length} more.`}
+          </li>
+        ))}
+      </ul>
+      <p className="muted">
+        {shaped.notLookedAt > 0 &&
+          `${shaped.notLookedAt} more ${shaped.notLookedAt === 1 ? 'slice' : 'slices'} before Ready were not looked at. `}
+        This advises: it is not a gate, and nothing is blocked or moved by it.
+      </p>
+    </section>
+  );
+}
+
+/**
  * Slices sitting where a move through Rangefinder would have asked for a comment, with none
  * recorded: what was moved in Jira itself. Words and links only: there is nothing in it to press.
  */
@@ -247,7 +283,7 @@ function PastGates({ gates, level }: { gates: NonNullable<BoardResponse['gates']
   );
 }
 
-function Board({ summary, problems, specify, gates, level }: BoardResponse & { level: Level }) {
+function Board({ summary, problems, specify, gates, shaped, level }: BoardResponse & { level: Level }) {
   const nothingNewId = useId();
   // A board is read from the right: what is nearest to done comes first.
   const columns = [...summary.columns].reverse();
@@ -302,6 +338,7 @@ function Board({ summary, problems, specify, gates, level }: BoardResponse & { l
         </section>
       )}
 
+      {shaped && <ShapedAhead shaped={shaped} level={level} />}
       {specify && <NotReady specify={specify} level={level} />}
       {gates && <PastGates gates={gates} level={level} />}
 

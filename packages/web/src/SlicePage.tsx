@@ -12,6 +12,7 @@ import { SlicePlan } from './SlicePlan';
 import { SlicePositionWhy } from './SlicePositionWhy';
 import { SliceProof } from './SliceProof';
 import { SlicePullRequests } from './SlicePullRequests';
+import { SliceShape } from './SliceShape';
 import { SliceSpecification } from './SliceSpecification';
 import { forgetNotices, heedNotice, setSliceShown, shownHeaders } from './slice-shown';
 import { TrackerLink } from './TrackerLink';
@@ -187,6 +188,7 @@ function SliceDetail({
   /** How many times something has been recorded for the slice from this page: the gate log reads again. */
   const [recorded, setRecorded] = useState(0);
   const noteRecorded = useCallback(() => setRecorded((count) => count + 1), []);
+  const [shapeChanges, setShapeChanges] = useState(0);
   // The page's own list of examples is left out only while the Specification section has really
   // read a specification and is showing it, with where each example came from. With the module
   // off, with no specification yet, or when that section cannot be read, the list stays.
@@ -218,6 +220,17 @@ function SliceDetail({
       )}
 
       <dl className="facts">
+        {/* Only for work that is not a slice: said in words, with what follows from it. */}
+        {slice.kind && (
+          <div>
+            <dt>Kind of work</dt>
+            <dd>
+              {slice.kind === 'spike'
+                ? 'Spike: a time-boxed question. It is not held to the ready conditions, and it is on no roadmap.'
+                : 'Enabling work: it delivers no user outcome, and makes later slices possible. It is not held to the ready conditions, and it is on no roadmap.'}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Feature</dt>
           <dd>
@@ -261,7 +274,20 @@ function SliceDetail({
             <SliceIntent intent={slice.intent} blocks={slice.intentBlocks} />
           </section>
 
+          {/* What is kept of the shaping: links, and two names. Not there unless Specify is on. */}
+          <SliceShape
+            sliceKey={slice.key}
+            onRecorded={() => {
+              noteRecorded();
+              // The ready conditions under Specification take two from the shape: read them again.
+              setShapeChanges((count) => count + 1);
+            }}
+          />
+
           <SliceSpecification
+            // Made again when the shape changes, so that what it shows of the conditions is read
+            // afresh. What a person has typed there is held for the tab, and comes back.
+            key={`specification-${shapeChanges}`}
             sliceKey={slice.key}
             onRecorded={noteRecorded}
             onShown={setSpecificationShown}

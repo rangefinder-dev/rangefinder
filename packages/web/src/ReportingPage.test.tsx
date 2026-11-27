@@ -750,3 +750,66 @@ describe('gate comments', () => {
     );
   });
 });
+
+describe('spikes and enabling work on the Reporting page', () => {
+  const withWork = flowMeasures({
+    history: [
+      ...history,
+      {
+        key: 'K-1',
+        kind: 'spike',
+        owningTeam: 'claims',
+        transitions: [
+          { stage: 'in-build', at: new Date(monday - WEEK + DAY).toISOString() },
+          { stage: 'ready-for-release', at: new Date(monday - WEEK + 2 * DAY).toISOString() },
+        ],
+      },
+      {
+        key: 'K-2',
+        kind: 'enabling',
+        owningTeam: 'claims',
+        transitions: [{ stage: 'in-build', at: new Date(monday - 8 * DAY).toISOString() }],
+      },
+    ],
+    since,
+    now,
+    limits: { ready: 6, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
+    countBy: 'slice',
+    defectsRead: true,
+  });
+
+  it('are counted apart from slices, and the page says so in words and in the table', async () => {
+    serve({ flow: flow({ flow: withWork }) });
+    show();
+    await screen.findByRole('heading', { name: 'Flow' });
+    expect(
+      screen.getByText(
+        'Spikes and enabling work reaching ready for release: 1 in the window. Counted apart: they are in no count of slices.',
+      ),
+    ).toBeVisible();
+    const table = screen.getByRole('table', { name: 'Throughput each week', hidden: true });
+    expect(
+      within(table).getByRole('columnheader', {
+        name: 'Spikes and enabling work reaching ready for release',
+        hidden: true,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('one that is ageing in a column says what it is, and is never called a defect', async () => {
+    serve({ flow: flow({ flow: withWork }) });
+    show();
+    await screen.findByRole('heading', { name: 'Flow' });
+    const row = screen.getByRole('rowheader', { name: /K-2/, hidden: true });
+    expect(row).toHaveTextContent('K-2 (enabling work)');
+    expect(row).not.toHaveTextContent('defect');
+    expect(within(row).getByRole('link', { hidden: true })).toHaveAttribute('href', '/slices/K-2');
+  });
+
+  it('with none in the history the page says nothing of them', async () => {
+    serve();
+    show();
+    await screen.findByRole('heading', { name: 'Flow' });
+    expect(screen.queryByText(/Spikes and enabling work/)).not.toBeInTheDocument();
+  });
+});

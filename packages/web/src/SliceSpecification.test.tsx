@@ -67,6 +67,13 @@ const conditions = [
   { id: 'open-questions', met: false, reason: '1 open question would change what gets built.' },
   { id: 'scenarios', met: false, reason: 'The tester has not said that test scenarios are drafted.' },
   { id: 'why', met: false, reason: 'No example and no out-of-scope line says why it is there.' },
+  { id: 'design', met: true, reason: 'A design is linked: Claim photo screens.' },
+  {
+    id: 'solution-design',
+    met: false,
+    reason:
+      'No solution design is linked, and nothing says why none is needed. Link the solution design, or say in a line why this slice needs none.',
+  },
 ];
 const gatherOn = { available: true, agent: 'some-model', reason: null, documents: null, leftToday: null };
 const gatherOff = {
@@ -135,7 +142,7 @@ describe('reading', () => {
     );
   });
 
-  it('shows what is out of scope, the open questions and the six ready conditions with their reasons', async () => {
+  it('shows what is out of scope, the open questions and the eight ready conditions with their reasons', async () => {
     start(() => jsonResponse(200, pageOf()));
     await section();
     expect(screen.getByRole('list', { name: 'Out of scope' })).toHaveTextContent(
@@ -146,12 +153,16 @@ describe('reading', () => {
     expect(questions).toHaveTextContent('Who would know: Head of claims');
     expect(questions).toHaveTextContent('Its answer would change what gets built');
     const ready = within(screen.getByRole('list', { name: 'Ready to build?' })).getAllByRole('listitem');
-    expect(ready).toHaveLength(6);
+    expect(ready).toHaveLength(8);
     expect(ready[5]).toHaveTextContent('Not met: The specification says why');
+    // The last two say whether the slice is shaped: ready means shaped and specified.
+    expect(ready[6]).toHaveTextContent('Met: The slice has a design');
+    expect(ready[6]).toHaveTextContent('A design is linked: Claim photo screens.');
+    expect(ready[7]).toHaveTextContent('Not met: The slice has a solution design');
     expect(ready[0]).toHaveTextContent('Not met: The three perspectives have been through it together');
     expect(ready[0]).toHaveTextContent('No three-perspectives session has been held.');
     expect(ready[1]).toHaveTextContent('Met: Every acceptance criterion is an example someone could run');
-    expect(screen.getByText(/2 of 6 ready conditions are met/)).toBeVisible();
+    expect(screen.getByText(/3 of 8 ready conditions are met/)).toBeVisible();
   });
 
   it('shows nothing that is empty', async () => {
@@ -719,6 +730,57 @@ describe('gather from sources', () => {
       what: 'Claims over 500 go to a person',
       why: '',
       drafted: { gather: GATHER, offer: 'd0' },
+    });
+  });
+
+  it('the states nobody drew, and what appears to go against a decision record, are each under their own heading and accepted as open questions', async () => {
+    const more = {
+      ...offers,
+      challenges: [
+        ...offers.challenges,
+        { id: 'c1', kind: 'state', question: 'What is shown when the queue is empty?', about: 'CLAIM-1-E1' },
+        {
+          id: 'c2',
+          kind: 'decision-record',
+          record: 'ADR 7: every claim in the pilot is assessed by a person',
+          question: 'E2 lets a claim through with no person named: does that go against the record?',
+          about: null,
+        },
+      ],
+    };
+    const { posts } = start((url, init) => {
+      if (url.endsWith('/gather')) return jsonResponse(200, more);
+      return init?.method === 'POST' ? jsonResponse(200, withGather()) : jsonResponse(200, withGather());
+    });
+    await gather();
+    // The tester's own question stays where it was, alone.
+    expect(
+      within(screen.getByRole('list', { name: 'What a sceptical tester would ask' })).getAllByRole(
+        'listitem',
+      ),
+    ).toHaveLength(1);
+    const states = screen.getByRole('list', { name: 'The states nobody drew' });
+    expect(states).toHaveTextContent('What is shown when the queue is empty? (about CLAIM-1-E1)');
+    const against = screen.getByRole('list', { name: 'Against a decision record of the feature' });
+    expect(against).toHaveTextContent(
+      'E2 lets a claim through with no person named: does that go against the record?',
+    );
+    expect(against).toHaveTextContent(
+      'Decision record: ADR 7: every claim in the pilot is assessed by a person. Only its label was given to the agent: the record itself was not read.',
+    );
+    // Offered, never applied: nothing is sent until a person accepts one, and then it is one open question.
+    expect(posts()).toHaveLength(1);
+    await userEvent.click(within(states).getByRole('radio', { name: 'Yes' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Accept question: What is shown when the queue is empty?' }),
+    );
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]?.body.operation).toEqual({
+      type: 'add-question',
+      question: 'What is shown when the queue is empty?',
+      whoKnows: '',
+      changesBuild: true,
+      drafted: { gather: GATHER, offer: 'c1' },
     });
   });
 

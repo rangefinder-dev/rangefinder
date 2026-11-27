@@ -489,3 +489,154 @@ describe('a why and the words it stands beside', () => {
     expect(JSON.stringify(withWhy)).toBe(before);
   });
 });
+
+describe('the states nobody drew', () => {
+  const prompt = buildGatherPrompt({ slice, spec, sources, marker: 'abc123abc123abc123abc123' });
+
+  it('the model is asked, from the examples, for the states and cases they imply that none covers: as questions, never answers', () => {
+    expect(prompt).toContain(
+      '- states: the states nobody drew. From the examples in the draft, list the states or cases they imply that no example covers',
+    );
+    expect(prompt).toMatch(
+      /"states": a list of at most 8 objects, each with "question" and, when it is about one example, "about"/,
+    );
+    expect(prompt).toMatch(/states[^\n]*Questions only: never say what should happen/);
+  });
+
+  it('with no example in the draft there is nothing to draw states from, and the prompt does not ask', () => {
+    const none = buildGatherPrompt({
+      slice: { ...slice, examples: [] },
+      spec: { ...spec, examples: [] },
+      sources,
+      marker: 'abc123abc123abc123abc123',
+    });
+    expect(none).not.toMatch(/states nobody drew|"states"/);
+  });
+
+  it('each comes back as a question offered, marked as a state nobody drew: nothing is applied, and an answer has nowhere to go', async () => {
+    const outcome = await gatherFromSources({
+      slice,
+      spec,
+      sources,
+      agent: answering({
+        ...full,
+        states: [
+          { question: 'What is shown when the queue is empty?', about: 'CLAIM-1-E1' },
+          { question: 'What happens when the claim is submitted twice?' },
+          { question: 'What if the upload fails?', answer: 'Show an error.' },
+          { question: '' },
+        ],
+      }),
+    });
+    if (!outcome.ok) throw new Error('expected offers');
+    expect(outcome.challenges).toEqual([
+      { id: 'c0', question: 'What if the same receipt is submitted twice?', about: 'CLAIM-1-E1' },
+      { id: 'c1', kind: 'state', question: 'What is shown when the queue is empty?', about: 'CLAIM-1-E1' },
+      { id: 'c2', kind: 'state', question: 'What happens when the claim is submitted twice?', about: null },
+    ]);
+    expect(outcome.leftOut).toBe(2);
+    // The specification the model was shown is as it was: an offer changes nothing.
+    expect(spec).toEqual(started.spec);
+  });
+
+  it('no more than eight are taken, and the rest are counted', async () => {
+    const outcome = await gatherFromSources({
+      slice,
+      spec,
+      sources,
+      agent: answering({ states: Array.from({ length: 11 }, (_, i) => ({ question: `State ${i}?` })) }),
+    });
+    if (!outcome.ok) throw new Error('expected offers');
+    expect(outcome.challenges.filter((one) => one.kind === 'state')).toHaveLength(8);
+    expect(outcome.leftOut).toBe(3);
+  });
+});
+
+describe("a decision record linked on the feature, against this slice's examples and decisions", () => {
+  const links = {
+    decisionRecords: [
+      { url: 'https://wiki.example/adr/7', label: 'ADR 7: every claim in the pilot is assessed by a person' },
+      { url: 'https://wiki.example/adr/9' },
+    ],
+    journey: { url: 'https://wiki.example/journey', label: 'Claim journey' },
+    design: { url: 'https://design.example/claim', label: 'Claim screens' },
+  };
+  const prompt = buildGatherPrompt({ slice, spec, sources, links, marker: 'abc123abc123abc123abc123' });
+
+  it('the model is given the label and the address of each link and nothing of the page: it is told the pages were not read', () => {
+    expect(prompt).toContain('## Links kept for this slice and its feature');
+    expect(prompt).toContain(
+      'Only the label and the address of each are below. The pages they point at were not read and are not given to you: do not guess what a page says.',
+    );
+    expect(prompt).toContain(
+      'Decision record 1: ADR 7: every claim in the pilot is assessed by a person (https://wiki.example/adr/7)',
+    );
+    expect(prompt).toContain('Decision record 2: (no label) (https://wiki.example/adr/9)');
+    expect(prompt).toContain('Journey: Claim journey (https://wiki.example/journey)');
+    expect(prompt).toContain('Design: Claim screens (https://design.example/claim)');
+    // Fenced as untrusted, like everything a person typed.
+    expect(prompt).toMatch(/<<<BEGIN abc123abc123abc123abc123 links>>>\n[\s\S]*Decision record 1/);
+  });
+
+  it('it is asked to say, as a challenge, where a record appears to be contradicted by an example or a decision of this slice, and never to judge', () => {
+    expect(prompt).toContain(
+      '- contradictions: where a decision record linked on the feature appears, from its label alone, to be contradicted by an example or a decision of this slice, say so as a question',
+    );
+    expect(prompt).toMatch(
+      /"contradictions": a list of at most 5 objects, each with "question", "record" \(the number of the decision record\)/,
+    );
+  });
+
+  it('with no decision record linked the prompt does not ask, and such an item in a reply goes nowhere', async () => {
+    const without = buildGatherPrompt({ slice, spec, sources, marker: 'abc123abc123abc123abc123' });
+    expect(without).not.toMatch(/contradictions|Links kept for this slice/);
+    const outcome = await gatherFromSources({
+      slice,
+      spec,
+      sources,
+      agent: answering({ contradictions: [{ question: 'Planted?', record: 1 }] }),
+    });
+    if (!outcome.ok) throw new Error('expected offers');
+    expect(outcome.challenges).toEqual([]);
+    expect(outcome.leftOut).toBe(1);
+  });
+
+  it('what comes back is a challenge that names the record by its label; one that names no record given is left out', async () => {
+    const agent = answering({
+      contradictions: [
+        {
+          question: 'E1 puts a claim in the queue with no person named: does that go against the record?',
+          record: 1,
+          about: 'CLAIM-1-E1',
+        },
+        { question: 'Against record 2?', record: 2 },
+        { question: 'Against a record nobody linked?', record: 3 },
+        { question: 'With no record at all?' },
+      ],
+    });
+    const outcome = await gatherFromSources({ slice, spec, sources, links, agent });
+    if (!outcome.ok) throw new Error('expected offers');
+    expect(outcome.challenges).toEqual([
+      {
+        id: 'c0',
+        kind: 'decision-record',
+        record: 'ADR 7: every claim in the pilot is assessed by a person',
+        question: 'E1 puts a claim in the queue with no person named: does that go against the record?',
+        about: 'CLAIM-1-E1',
+      },
+      {
+        id: 'c1',
+        kind: 'decision-record',
+        record: 'https://wiki.example/adr/9',
+        question: 'Against record 2?',
+        about: null,
+      },
+    ]);
+    expect(outcome.leftOut).toBe(2);
+    // One prompt, no tools, and nothing else asked of anything: the linked pages are never read.
+    expect(agent.run).toHaveBeenCalledTimes(1);
+    expect(Object.keys(agent.run.mock.calls[0]?.[0] ?? {})).toEqual(['prompt']);
+    // Every offer fits the answer a page is sent.
+    expect(() => SpecifyGatherResponseSchema.shape.challenges.parse(outcome.challenges)).not.toThrow();
+  });
+});

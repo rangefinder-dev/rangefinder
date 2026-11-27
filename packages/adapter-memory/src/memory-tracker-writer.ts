@@ -71,6 +71,32 @@ export class InMemoryTrackerWriter implements TrackerWriter {
     return structuredClone(this.#store.notes.filter((note) => note.sliceKey === sliceKey));
   }
 
+  /** A note on a feature's own ticket: one per marker, replaced in place. Nothing for a key that is no feature. */
+  async upsertFeatureNote(
+    featureKey: string,
+    input: Pick<NoteInput, 'marker' | 'text' | 'actor'>,
+  ): Promise<NoteResult | null> {
+    const { marker, text, actor } = NoteInputSchema.parse(input);
+    this.#maybeFail();
+    if (!this.#store.seed.features.some((feature) => feature.key === featureKey)) return null;
+    this.#store.writes += 1;
+    const written = this.#store.writes;
+    const held = this.#store.notes.find((n) => n.sliceKey === featureKey && n.marker === marker);
+    if (held) {
+      Object.assign(held, { text: plainText(text), attribution: noteAttribution(actor), written });
+      return { created: false, url: null };
+    }
+    this.#store.notes.push({
+      id: `note-${written}`,
+      sliceKey: featureKey,
+      marker,
+      text: plainText(text),
+      attribution: noteAttribution(actor),
+      written,
+    });
+    return { created: true, url: null };
+  }
+
   async upsertNote(sliceKey: string, input: NoteInput): Promise<NoteResult | null> {
     const { marker, text, actor, ...how } = NoteInputSchema.parse(input);
     this.#maybeFail();

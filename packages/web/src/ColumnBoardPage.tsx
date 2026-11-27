@@ -8,6 +8,7 @@ import {
   STAGES,
   type Stage,
   StageSchema,
+  workKindSaid,
 } from '@rangefinder-dev/core/model';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -205,6 +206,8 @@ function Card({ card, inLane = false }: { card: BoardCard; inLane?: boolean }) {
         <Link className="board-key" to={`/slices/${encodeURIComponent(card.key)}`}>
           {card.key}
         </Link>
+        {/* A spike or enabling work says so, in words: it is not a slice. */}
+        {workKindSaid(card) && <span className="board-feature">{workKindSaid(card)}</span>}
         {/* Inside a lane the lane says which feature: once is enough. */}
         {!inLane && (card.feature || card.featureKey) && (
           <span className="board-feature">{card.feature?.title ?? card.featureKey}</span>

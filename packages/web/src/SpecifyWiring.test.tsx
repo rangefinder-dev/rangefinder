@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BoardPage } from './BoardPage';
@@ -9,13 +10,20 @@ import { jsonResponse, mockFetch, sliceDetail } from './test/fixtures';
 
 beforeEach(() => forgetEverything());
 
-const conditions = ['perspectives', 'examples', 'out-of-scope', 'open-questions', 'scenarios', 'why'].map(
-  (id) => ({
-    id,
-    met: false,
-    reason: 'Not yet.',
-  }),
-);
+const conditions = [
+  'perspectives',
+  'examples',
+  'out-of-scope',
+  'open-questions',
+  'scenarios',
+  'why',
+  'design',
+  'solution-design',
+].map((id) => ({
+  id,
+  met: false,
+  reason: 'Not yet.',
+}));
 const specifyPage = {
   canWrite: true,
   specification: null,
@@ -136,6 +144,111 @@ const renderBoard = () =>
       <BoardPage />
     </MemoryRouter>,
   );
+
+describe('the slice page, when the shape changes', () => {
+  it('reads the specification again, so that the ready conditions under it are the ones that hold now', async () => {
+    const unmet = {
+      id: 'design',
+      met: false,
+      reason: 'No design is linked, and nothing says why none is needed.',
+    };
+    const met = {
+      id: 'design',
+      met: true,
+      reason: 'No design is linked. The shape note says why none is needed: "No user interface."',
+    };
+    const other = { id: 'solution-design', met: false, reason: 'No solution design is linked.' };
+    let shaped = false;
+    const shapePage = () => ({
+      canWrite: true,
+      shape: shaped
+        ? {
+            version: 1,
+            sliceKey: 'CLAIM-1',
+            designNotNeeded: 'No user interface.',
+            by: 'Ana Lima',
+            at: '2026-11-25T09:00:00.000Z',
+          }
+        : null,
+      conditions: [shaped ? met : unmet, other],
+      feature: null,
+      notices: [],
+    });
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/shape')) {
+        if (init?.method === 'POST') shaped = true;
+        return jsonResponse(200, shapePage());
+      }
+      if (url.endsWith('/specify')) {
+        return jsonResponse(200, {
+          ...specifyPage,
+          conditions: specifyPage.conditions.map((one) => (one.id === 'design' && shaped ? met : one)),
+        });
+      }
+      if (url.endsWith('/gate-log')) return jsonResponse(200, { entries: [] });
+      if (url.endsWith('/pull-requests')) return jsonResponse(200, { pullRequests: [], problems: [] });
+      return jsonResponse(200, sliceDetail);
+    });
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: false, specify: true }}>
+        <MemoryRouter initialEntries={['/slices/CLAIM-1']}>
+          <Routes>
+            <Route path="/slices/:key" element={<SlicePage />} />
+          </Routes>
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    const ready = async () =>
+      within(await screen.findByRole('list', { name: 'Ready to build?' })).getAllByRole('listitem')[6];
+    expect(await ready()).toHaveTextContent('Not met: The slice has a design');
+    await userEvent.click(await screen.findByRole('button', { name: 'Say why no design is needed' }));
+    await userEvent.type(screen.getByLabelText('Why this slice needs no design'), 'No user interface.');
+    await userEvent.click(screen.getByRole('button', { name: 'Keep this' }));
+    await waitFor(async () => expect(await ready()).toHaveTextContent('Met: The slice has a design'));
+  });
+});
+
+describe('the walk of the board, on slices shaped and not started', () => {
+  it('says nothing when the server says nothing of them', async () => {
+    mockFetch(jsonResponse(200, board));
+    renderBoard();
+    await screen.findByText(board.summary.headline);
+    expect(screen.queryByRole('heading', { name: 'Shaped and not started' })).not.toBeInTheDocument();
+  });
+
+  it('points out a team with more than the limit, names the slices with links to their pages, and says it only advises', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        shaped: {
+          limit: 2,
+          teams: [{ team: 'sales', count: 3, keys: ['QUOTE-2', 'RENEW-1', 'RENEW-9'], over: true }],
+          notLookedAt: 4,
+        },
+      }),
+    );
+    renderBoard();
+    const heading = await screen.findByRole('heading', { name: 'Shaped and not started' });
+    const section = heading.closest('section') as HTMLElement;
+    expect(section).toHaveTextContent(
+      '3 slices for sales are shaped and not started. More than 2 is shaping too far ahead: start one before shaping another.',
+    );
+    expect(
+      Array.from(section.querySelectorAll('a')).map((link) => [link.textContent, link.getAttribute('href')]),
+    ).toEqual([
+      ['QUOTE-2', '/slices/QUOTE-2'],
+      ['RENEW-1', '/slices/RENEW-1'],
+      ['RENEW-9', '/slices/RENEW-9'],
+    ]);
+    expect(section).toHaveTextContent('4 more slices before Ready were not looked at.');
+    expect(section).toHaveTextContent(
+      'This advises: it is not a gate, and nothing is blocked or moved by it.',
+    );
+    expect(section.querySelector('button')).toBeNull();
+  });
+});
 
 describe('the walk of the board', () => {
   it('says nothing of specifications when the server says nothing of them', async () => {

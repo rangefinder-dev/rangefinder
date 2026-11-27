@@ -29,7 +29,13 @@ import {
 } from '@rangefinder-dev/adapter-memory';
 import { TeamsConfigError, TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
-import { compareRank } from '@rangefinder-dev/core';
+import {
+  compareRank,
+  FeatureShapeNoteSchema,
+  featureShapeNoteLines,
+  ShapeNoteSchema,
+  shapeNoteLines,
+} from '@rangefinder-dev/core';
 import type {
   AgentRuntime,
   Clock,
@@ -173,6 +179,77 @@ function sampleSpecificationNotes(seed: ReturnType<typeof sampleData>, today: Da
   return [{ sliceKey: slice.key, marker: SPEC_MARKER, text: plainText(single), attribution }];
 }
 
+/**
+ * The sample data's shape notes: the specified slice has a design and a solution design and names
+ * its designer and technical lead; the slice being shaped names both and has a design so far;
+ * and the claims feature links its journey and one decision record. Every address is invented
+ * and under example.com: nothing reads one. Invented, like the rest.
+ */
+function sampleShapeNotes(seed: ReturnType<typeof sampleData>, today: Date) {
+  const at = new Date(today.getTime() - 4 * 24 * 60 * 60 * 1000).toISOString();
+  const by = 'Priya Nair';
+  const attribution = noteAttribution({ id: 'sample', name: by, email: 'priya@example.com' });
+  const notes: Array<{ sliceKey: string; marker: string; text: string; attribution: string }> = [];
+  const slice = (key: string, held: Record<string, unknown>) => {
+    if (!seed.slices.some((s) => s.key === key)) return;
+    const note = ShapeNoteSchema.parse({ version: 1, sliceKey: key, ...held, by, at });
+    const words = shapeNoteLines(note);
+    notes.push({
+      sliceKey: key,
+      marker: 'shape',
+      text: structuredNoteText(words.summary, note, words.more),
+      attribution,
+    });
+  };
+  slice(SAMPLE_SPECIFIED_SLICE, {
+    design: {
+      url: 'https://design.example.com/claims/receipt-photo',
+      label: 'Receipt photo screens',
+      by,
+      at,
+    },
+    solutionDesign: {
+      url: 'https://wiki.example.com/claims/photo-upload',
+      label: 'Photo upload, solution design',
+      by,
+      at,
+    },
+    designer: 'Dee Okafor',
+    technicalLead: 'Raj Patel',
+  });
+  slice('RENEW-3', {
+    design: { url: 'https://design.example.com/renew/price-change', label: 'Price change screens', by, at },
+    designer: 'Dee Okafor',
+    technicalLead: 'Sam Reyes',
+  });
+  const feature = seed.features.find((f) => f.key === 'CLAIM');
+  if (feature) {
+    const note = FeatureShapeNoteSchema.parse({
+      version: 1,
+      featureKey: feature.key,
+      journey: { url: 'https://wiki.example.com/claims/journey', label: 'Make a claim: the journey', by, at },
+      decisionRecords: [
+        {
+          url: 'https://wiki.example.com/claims/adr-7',
+          label: 'ADR 7: every claim in the pilot is assessed by a person',
+          by,
+          at,
+        },
+      ],
+      by,
+      at,
+    });
+    const words = featureShapeNoteLines(note);
+    notes.push({
+      sliceKey: feature.key,
+      marker: 'feature-shape',
+      text: structuredNoteText(words.summary, note, words.more),
+      attribution,
+    });
+  }
+  return notes;
+}
+
 /** The slice of the sample data that says why it is where it is in the order. */
 const SAMPLE_POSITIONED_SLICE = 'CLAIM-3';
 
@@ -243,7 +320,11 @@ function makeBareTracker(
         release: release !== null,
       });
       if (config.modules.specify === true) {
-        seed.notes = [...(seed.notes ?? []), ...sampleSpecificationNotes(seed, today)];
+        seed.notes = [
+          ...(seed.notes ?? []),
+          ...sampleSpecificationNotes(seed, today),
+          ...sampleShapeNotes(seed, today),
+        ];
       }
       seed.notes = [...(seed.notes ?? []), ...samplePositionWhyNotes(seed, today)];
       const memory = new InMemoryTracker(seed);

@@ -166,8 +166,24 @@ export const SliceSchema = z.object({
     .object({ from: z.array(z.string().min(1).max(100)).min(1).max(MAX_GROUPED_FROM) })
     .nullable()
     .default(null),
+  /**
+   * Set only for work the boards recognise beside a slice: a spike (a time-boxed question) or
+   * enabling work (it delivers no user outcome, and makes later slices possible). Left out for a
+   * slice, so a slice reads exactly as it always did. Such work shows on the boards with a plain
+   * marker and counts against column limits like any work; it is not held to the ready
+   * conditions, reporting counts it apart from slices, and the roadmap does not list it.
+   */
+  kind: z.enum(['spike', 'enabling']).optional(),
 });
 export type Slice = z.infer<typeof SliceSchema>;
+
+/** What the work is: a slice unless the tracker's adapter said otherwise. */
+export type WorkKind = 'slice' | 'spike' | 'enabling';
+export const workKind = (work: { kind?: 'spike' | 'enabling' | undefined }): WorkKind => work.kind ?? 'slice';
+/** The plain marker a board shows on such work. Null for a slice. */
+export function workKindSaid(work: { kind?: 'spike' | 'enabling' | undefined }): string | null {
+  return work.kind === 'spike' ? 'Spike' : work.kind === 'enabling' ? 'Enabling work' : null;
+}
 
 /** A technical piece of a slice. The unit of deployment. */
 export const TaskSchema = z.object({

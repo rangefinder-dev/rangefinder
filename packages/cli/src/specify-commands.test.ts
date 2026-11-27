@@ -103,7 +103,16 @@ describe('rangefinder specify show', () => {
     expect(await run(['specify', 'show', 'CLAIM-1', '--json'], t.value)).toBe(0);
     const body = JSON.parse(t.out.join('\n')) as { specification: unknown; conditions: unknown[] };
     expect(SpecificationSchema.parse(body.specification).sliceKey).toBe('CLAIM-1');
-    expect(body.conditions.map((c) => ReadyConditionSchema.parse(c).id)).toHaveLength(6);
+    expect(body.conditions.map((c) => ReadyConditionSchema.parse(c).id)).toEqual([
+      'perspectives',
+      'examples',
+      'out-of-scope',
+      'open-questions',
+      'scenarios',
+      'why',
+      'design',
+      'solution-design',
+    ]);
   });
 
   test('a slice with none says so and where its examples are read from', async () => {
@@ -116,12 +125,17 @@ describe('rangefinder specify show', () => {
 });
 
 describe('rangefinder specify check', () => {
-  test('prints the six conditions with their reasons, and exits 0: it advises', async () => {
+  test('prints the eight conditions with their reasons, and exits 0: it advises', async () => {
     const t = io();
     expect(await run(['specify', 'check', 'CLAIM-1'], t.value)).toBe(0);
-    expect(t.out).toHaveLength(8);
-    expect(t.out[0]).toBe('CLAIM-1 is not ready to build: 3 of the 6 ready conditions are not met.');
+    expect(t.out).toHaveLength(10);
+    expect(t.out[0]).toBe('CLAIM-1 is not ready to build: 3 of the 8 ready conditions are not met.');
     expect(t.out.filter((line) => /^ {2}Not met {2}/.test(line))).toHaveLength(3);
+    // The last two come from the slice's shape note: the sample slice has a design and a solution design.
+    expect(t.out.slice(7, 9)).toEqual([
+      '  Met      A design is linked: Receipt photo screens.',
+      '  Met      A solution design is linked: Photo upload, solution design.',
+    ]);
     expect(t.out.at(-1)).toBe('This advises. Nothing is blocked or moved by it.');
   });
 
@@ -130,13 +144,13 @@ describe('rangefinder specify check', () => {
     expect(await run(['specify', 'check', 'CLAIM-1', '--json'], t.value)).toBe(0);
     const body = JSON.parse(t.out.join('\n')) as { sliceKey: string; ready: boolean; conditions: unknown[] };
     expect(body).toMatchObject({ sliceKey: 'CLAIM-1', ready: false });
-    expect(body.conditions).toHaveLength(6);
+    expect(body.conditions).toHaveLength(8);
   });
 
   test('works with the module off too: it only reads', async () => {
     const t = io(DEMO);
     expect(await run(['specify', 'check', 'CLAIM-2'], t.value)).toBe(0);
-    expect(t.out[0]).toBe('CLAIM-2 is not ready to build: 6 of the 6 ready conditions are not met.');
+    expect(t.out[0]).toBe('CLAIM-2 is not ready to build: 8 of the 8 ready conditions are not met.');
   });
 
   test('exit codes are those of plan check: 5 for a slice that is not there, 2 for bad usage', async () => {

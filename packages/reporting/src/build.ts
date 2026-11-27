@@ -355,7 +355,8 @@ export function buildReport(input: ReportInput): Report {
       unplanned = 'n/a: this tracker reads no defects, so unplanned work cannot be told from planned.';
     } else {
       const reached = history.filter((item) => {
-        if (item.kind === 'task') return false;
+        // Slices and defects only: a task is part of a slice, and a spike or enabling work is counted apart.
+        if (item.kind !== 'slice' && item.kind !== 'defect') return false;
         const first = item.transitions.find((step, index) => index > 0 && stageIndex(step.stage) >= done);
         return first !== undefined && inPeriod(first.at);
       });

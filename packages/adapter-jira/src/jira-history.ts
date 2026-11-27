@@ -15,7 +15,7 @@ import {
   type StageHistoryQuery,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
-import type { JiraTrackerConfig } from './config.js';
+import { type JiraTrackerConfig, sliceIssueTypes, workKindOf } from './config.js';
 import { parseAnswer } from './http.js';
 import type { StoryGroupingAnswer } from './platform-stories.js';
 
@@ -221,6 +221,8 @@ export class JiraHistory {
     if (config.owningTeamField) fields.push(config.owningTeamField);
 
     const found = new Map<string, { issue: HistoryIssue; kind: 'slice' | 'defect' }>();
+    // Which of the tickets read as slices is a spike or enabling work: said at the end, on its history.
+    const work = new Map<string, 'spike' | 'enabling'>();
     const list = async (kind: 'slice' | 'defect', type: string, what: string): Promise<void> => {
       const own = [`project = ${jqlString(config.projectKey)}`, `issuetype = ${jqlString(type)}`];
       // Whatever narrows the stories narrows their history, except sprints; nothing narrows defects.
@@ -258,6 +260,12 @@ export class JiraHistory {
             if (!key.startsWith(`${config.projectKey.toUpperCase()}-`)) return true;
             if (named(issue.fields.issuetype).toLowerCase() !== type.toLowerCase()) return true;
             if ((issue.fields.issuetype as { subtask?: unknown } | undefined)?.subtask === true) return true;
+            // A spike or enabling work says so, by its type or a label, so that a report counts it apart.
+            const said =
+              kind === 'slice'
+                ? workKindOf(config, named(issue.fields.issuetype), issue.fields.labels)
+                : undefined;
+            if (said && !found.has(key)) work.set(key, said);
             if (!found.has(key)) found.set(key, { issue: { ...issue, key }, kind });
             return true;
           },
@@ -271,6 +279,9 @@ export class JiraHistory {
       }
     };
     await list('slice', config.issueTypes.slice, 'stories');
+    // Work of a type of its own (a spike, enabling work) is read as the stories are, under the same scope.
+    for (const type of sliceIssueTypes(config).slice(1))
+      await list('slice', type, `issues of the type ${type}`);
     if (config.defects) await list('defect', config.defects.issueType, 'defects');
 
     // --- the changes, a hundred tickets at a time ---
@@ -359,6 +370,11 @@ export class JiraHistory {
 
     const items = config.platformStories ? await this.#grouped(histories, note) : [...histories.values()];
     items.sort((a, b) => compareKeys(a.key, b.key));
+    // Counted apart from slices by whatever reads the history: the kind says which it is.
+    for (const item of items) {
+      const said = work.get(item.key);
+      if (said && item.kind === 'slice') item.kind = said;
+    }
     return { items, notes };
   }
 

@@ -24,6 +24,7 @@ import {
   stageIndex,
   startSpecification,
   type User,
+  workKind,
 } from '@rangefinder-dev/core';
 import { DocumentRefusedError, PortUnavailableError } from '@rangefinder-dev/ports';
 import {
@@ -43,6 +44,7 @@ import {
 } from '@rangefinder-dev/specify';
 import { recordGate, sayBeside } from './gate-log.js';
 import { agentLabel } from './plan-draft.js';
+import { shapeForReady, shapeLinksFor } from './shape.js';
 
 /*
  * The Specify module's routes: reading a slice's specification, one person's one act on it, and
@@ -198,22 +200,29 @@ export class Specifying {
     };
   }
 
-  #page(
+  async #page(
     deps: Deps,
     slice: Slice,
     spec: Specification | null,
     user: User,
     notices: string[] = [],
-  ): SpecifyPageResponse {
+  ): Promise<SpecifyPageResponse> {
+    // Ready means shaped and specified: the two conditions that come from the shape are read
+    // from the slice's shape note, beside the specification and never as part of it.
+    const shape = await shapeForReady(deps, slice.key);
     return {
       canWrite: deps.trackerWriter !== null,
       specification: spec,
       revision: spec ? specRevision(spec) : null,
       // With a specification the slice is read with its examples, so the description's are not known here.
       descriptionExamples: spec ? 0 : slice.examples.length,
-      conditions: readyConditions(spec),
+      conditions: readyConditions(spec, shape),
       gather: this.#availability(deps, user),
-      notices: [...new Set(notices)].slice(0, 10),
+      // A spike or enabling work is not held to the conditions above, and its page says so.
+      notices: [...new Set([...notices, ...(workKind(slice) === 'slice' ? [] : [notHeld(slice)])])].slice(
+        0,
+        10,
+      ),
     };
   }
 
@@ -518,7 +527,10 @@ export class Specifying {
       };
       let outcome: Awaited<ReturnType<typeof gatherFromSources>>;
       try {
-        outcome = await gatherFromSources({ slice, spec, sources, agent });
+        // The links kept for the slice and its feature: their labels and addresses, which are
+        // text already held. No link is followed and no page behind one is read, here or anywhere.
+        const links = await shapeLinksFor(deps, slice);
+        outcome = await gatherFromSources({ slice, spec, sources, agent, links });
       } catch (error) {
         giveBack();
         throw error;
@@ -598,6 +610,10 @@ function noticesOf(kept: KeptSpecification, sliceKey = ''): string[] {
   return [...unread, ...(kept.historyUnwritten ? [HISTORY_UNWRITTEN] : []), ...kept.problems];
 }
 
+/** What the page of a spike or of enabling work says of the ready conditions it shows. */
+const notHeld = (work: Pick<Slice, 'kind'>): string =>
+  `This is ${work.kind === 'spike' ? 'a spike' : 'enabling work'}, not a slice. It is not held to the ready conditions: the gate into Ready does not ask about them, and the walk of the board does not list it.`;
+
 /** A draft the page sent, provided it is for this slice. */
 function draftFor(slice: Slice, draft: Specification | null): Specification | null {
   if (draft !== null && draft.sliceKey !== slice.key) {
@@ -617,6 +633,8 @@ export async function boardSpecify(
 ): Promise<BoardSpecify> {
   const ready = stageIndex('ready');
   const candidates = slices
+    // Slices only: a spike or enabling work is not held to the ready conditions, and is not counted here.
+    .filter((slice) => workKind(slice) === 'slice')
     .filter((slice) => stageIndex(slice.stage) >= ready && !isTeamDone(slice.stage))
     // Nearest to Ready first: that is where finding out is cheapest.
     .sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage));
@@ -628,6 +646,12 @@ export async function boardSpecify(
     for (let i = 0; i < looked.length; i += BOARD_READS_AT_ONCE) {
       const batch = looked.slice(i, i + BOARD_READS_AT_ONCE);
       const kept = await Promise.all(batch.map((slice) => readSpecification(deps.tracker, slice.key)));
+      // The shape is read only for a slice that has a specification: with none it is counted, not judged.
+      const shapes = await Promise.all(
+        batch.map((slice, index) =>
+          kept[index]?.state === 'kept' ? shapeForReady(deps, slice.key) : Promise.resolve(null),
+        ),
+      );
       kept.forEach((one, index) => {
         const slice = batch[index] as Slice;
         read += 1;
@@ -635,7 +659,7 @@ export async function boardSpecify(
           unspecified += 1;
           return;
         }
-        const why = notReadyWords(readyConditions(one.spec));
+        const why = notReadyWords(readyConditions(one.spec, shapes[index] ?? null));
         if (why !== null) notReady.push({ key: slice.key, title: slice.title, stage: slice.stage, why });
       });
     }

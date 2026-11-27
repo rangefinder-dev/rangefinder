@@ -17,6 +17,10 @@ import {
   ReportResponseSchema,
   type RoadmapResponse,
   RoadmapResponseSchema,
+  type ShapedAhead,
+  ShapedAheadSchema,
+  type ShapesResponse,
+  ShapesResponseSchema,
   type SliceDetailResponse,
   SliceDetailResponseSchema,
   type SlicePullRequestsResponse,
@@ -103,6 +107,12 @@ export const api = {
   /** Why each of these slices is where it is in the order: read beside a board, only when asked for. */
   getPositionWhys: (keys: readonly string[]): Promise<PositionWhysResponse> =>
     get(`/api/position-whys?keys=${keys.map(encodeURIComponent).join(',')}`, PositionWhysResponseSchema),
+  /** The designer and the technical lead of these slices: read beside the Upstream board, for slices being shaped. */
+  getShapes: (keys: readonly string[]): Promise<ShapesResponse> =>
+    get(`/api/shapes?keys=${keys.map(encodeURIComponent).join(',')}`, ShapesResponseSchema),
+  /** Slices shaped and not started, by team: read beside the Upstream board where it takes notes. */
+  getShapedAhead: (teamQuery = ''): Promise<ShapedAhead> =>
+    get(`/api/shaped-ahead${teamQuery}`, ShapedAheadSchema),
   /** The roadmap: three bands, drawn from the tracker each time. */
   getRoadmap: (teamQuery = ''): Promise<RoadmapResponse> =>
     get(`/api/roadmap${teamQuery}`, RoadmapResponseSchema),

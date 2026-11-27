@@ -196,6 +196,16 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
       ['committed', 7],
     ],
   ],
+  // A spike and enabling work: read as the slices are, and said to be what they are by the tracker.
+  [
+    'CLAIM-15',
+    'claims',
+    [
+      ['proposed', 9],
+      ['committed', 6],
+    ],
+  ],
+  ['CLAIM-16', 'claims', [['proposed', 14]]],
   [
     'RENEW-3',
     'sales',

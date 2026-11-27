@@ -16,6 +16,7 @@ export * from './reviews.js';
 export * from './roadmap.js';
 export * from './schedule.js';
 export * from './settings.js';
+export * from './shape.js';
 export * from './slices.js';
 export * from './specify.js';
 export * from './start.js';

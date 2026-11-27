@@ -216,7 +216,8 @@ export class InMemoryTracker implements Tracker {
     const told = new Map((this.#seed.history ?? []).map((item) => [item.key, structuredClone(item)]));
     let unrecorded = 0;
     const standing = [
-      ...this.#seed.slices.map((slice) => ({ ...slice, kind: 'slice' as const })),
+      // A spike or enabling work says what it is, so that a report counts it apart from slices.
+      ...this.#seed.slices.map((slice) => ({ ...slice, kind: slice.kind ?? ('slice' as const) })),
       ...(this.#seed.defects ?? []).map((defect) => ({ ...defect, kind: 'defect' as const })),
     ];
     for (const ticket of standing) {
@@ -231,7 +232,10 @@ export class InMemoryTracker implements Tracker {
           transitions: [{ stage: ticket.stage, at }],
           partial: true,
         });
-      } else if (item.transitions.at(-1)?.stage !== ticket.stage) {
+      } else {
+        item.kind = ticket.kind;
+      }
+      if (item && item.transitions.at(-1)?.stage !== ticket.stage) {
         const last = item.transitions.at(-1)?.at;
         // Never before the move it follows: a history is in order of time.
         item.transitions.push({ stage: ticket.stage, at: last !== undefined && last > at ? last : at });
@@ -319,6 +323,20 @@ export class InMemoryTracker implements Tracker {
       }))
       .filter((one) => one.stories.length > 0);
     return { ...apart, alive };
+  }
+
+  /** The note with this marker on a feature's own ticket. Null for a key that is no feature. */
+  async getFeatureNote(featureKey: string, marker: string): Promise<TrackerNote | null> {
+    const wanted = NoteMarkerSchema.parse(marker);
+    this.#maybeFail();
+    if (!this.#seed.features.some((feature) => feature.key === featureKey)) return null;
+    const note = this.#store.notes.find((n) => n.sliceKey === featureKey && n.marker === wanted);
+    if (!note) return null;
+    const by = note.attribution.match(ATTRIBUTION)?.[1] ?? null;
+    return {
+      text: note.text.slice(0, MAX_NOTE_CHARS),
+      by: by !== null && by.length <= MAX_NOTE_NAME_CHARS ? by : null,
+    };
   }
 
   /** Each marker's note as `getNote` gives it: there is no ticket to read, so nothing to read once. */

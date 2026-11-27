@@ -1,0 +1,298 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { ModulesContext } from './modules';
+import { SliceShape } from './SliceShape';
+import { jsonResponse, mockFetch } from './test/fixtures';
+
+const PATH = '/api/slices/CLAIM-2/shape';
+const AT = '2026-11-25T09:00:00.000Z';
+const link = (url: string, label?: string) => ({ url, ...(label ? { label } : {}), by: 'Ana Lima', at: AT });
+const unmet = [
+  { id: 'design', met: false, reason: 'No design is linked, and nothing says why none is needed.' },
+  {
+    id: 'solution-design',
+    met: false,
+    reason: 'No solution design is linked, and nothing says why none is needed.',
+  },
+];
+const featureOf = (shape: Record<string, unknown> | null = null, canWrite = true) => ({
+  canWrite,
+  feature: { key: 'CLAIM-101', title: 'Make a claim' },
+  shape: shape === null ? null : { version: 1, featureKey: 'CLAIM-101', by: 'Ana Lima', at: AT, ...shape },
+  notices: [],
+});
+const pageOf = (over: Record<string, unknown> = {}) => ({
+  canWrite: true,
+  shape: null,
+  conditions: unmet,
+  feature: featureOf(),
+  notices: [],
+  ...over,
+});
+const shaped = (over: Record<string, unknown> = {}) => ({
+  version: 1,
+  sliceKey: 'CLAIM-2',
+  by: 'Ana Lima',
+  at: AT,
+  ...over,
+});
+
+function start(handler: (url: string, init?: RequestInit) => Response, on = true) {
+  const fetchMock = mockFetch();
+  fetchMock.mockImplementation(async (input, init) => handler(String(input), init));
+  let recorded = 0;
+  render(
+    <ModulesContext.Provider
+      value={{ plan: false, review: false, boardSummary: false, ...(on ? { specify: true } : {}) }}
+    >
+      <SliceShape sliceKey="CLAIM-2" onRecorded={() => (recorded += 1)} />
+    </ModulesContext.Provider>,
+  );
+  const posts = () =>
+    fetchMock.mock.calls
+      .filter((c) => (c[1] as RequestInit | undefined)?.method === 'POST')
+      .map((c) => ({ url: String(c[0]), body: JSON.parse(String((c[1] as RequestInit).body)) }));
+  return { fetchMock, posts, recorded: () => recorded };
+}
+const heading = () => screen.findByRole('heading', { level: 2, name: 'Shape' });
+
+describe("a slice's shape, on its page", () => {
+  it('says what is not there yet, in plain words, and what each would take', async () => {
+    const { fetchMock } = start(() => jsonResponse(200, pageOf()));
+    await heading();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(PATH);
+    expect(screen.getByText('No design is linked, and nothing says why none is needed.')).toBeVisible();
+    expect(
+      screen.getByText('No solution design is linked, and nothing says why none is needed.'),
+    ).toBeVisible();
+    expect(screen.getByText('Designer: not named. Technical lead: not named.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Link the design' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Say why no design is needed' })).toBeVisible();
+  });
+
+  it('shows each link as a link that opens in a new tab and says so, with who set it; the names as typed; and a line that none is needed', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        pageOf({
+          shape: shaped({
+            design: link('https://design.example/claim-photo', 'Claim photo <b>screens</b>'),
+            solutionDesignNotNeeded: 'It reuses the upload service as it is.',
+            designer: 'Dee Okafor',
+            technicalLead: 'Raj Patel',
+          }),
+        }),
+      ),
+    );
+    await heading();
+    const design = screen.getByRole('link', { name: 'Claim photo <b>screens</b> (opens in a new tab)' });
+    expect(design).toHaveAttribute('href', 'https://design.example/claim-photo');
+    expect(design).toHaveAttribute('target', '_blank');
+    expect(design).toHaveAttribute('rel', 'noreferrer noopener');
+    // A label is text, never markup.
+    expect(document.querySelector('b')).toBeNull();
+    expect(screen.getByText(/Set by Ana Lima on 2026-11-25\./)).toBeVisible();
+    expect(
+      screen.getByText('No solution design is needed: It reuses the upload service as it is.'),
+    ).toBeVisible();
+    expect(screen.getByText('Designer: Dee Okafor. Technical lead: Raj Patel.')).toBeVisible();
+  });
+
+  it('a link with no label is named by its address', async () => {
+    start(() => jsonResponse(200, pageOf({ shape: shaped({ design: link('https://design.example/x') }) })));
+    await heading();
+    expect(screen.getByRole('link', { name: 'https://design.example/x (opens in a new tab)' })).toBeVisible();
+  });
+
+  it('linking the design is one act: the address and the label, and nothing as they are typed', async () => {
+    const { posts, recorded } = start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(
+            200,
+            pageOf({ shape: shaped({ design: link('https://design.example/a', 'Screens') }) }),
+          )
+        : jsonResponse(200, pageOf()),
+    );
+    await heading();
+    await userEvent.click(screen.getByRole('button', { name: 'Link the design' }));
+    await userEvent.type(
+      screen.getByLabelText('Address of the design (https)'),
+      ' https://design.example/a ',
+    );
+    await userEvent.type(screen.getByLabelText('Short label (optional)'), 'Screens');
+    expect(posts()).toEqual([]);
+    await userEvent.click(screen.getByRole('button', { name: 'Keep this link' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toEqual({
+      url: PATH,
+      body: { type: 'set-link', what: 'design', url: 'https://design.example/a', label: 'Screens' },
+    });
+    expect(await screen.findByRole('link', { name: 'Screens (opens in a new tab)' })).toBeVisible();
+    expect(recorded()).toBe(1);
+  });
+
+  it('an address that is not https is said before anything is sent', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf()));
+    await heading();
+    await userEvent.click(screen.getByRole('button', { name: 'Link the solution design' }));
+    await userEvent.type(
+      screen.getByLabelText('Address of the solution design (https)'),
+      'http://wiki.example/a',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Keep this link' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'A link is an https address, such as https://example.com/page.',
+    );
+    expect(posts()).toEqual([]);
+  });
+
+  it('saying why none is needed, and naming the designer and the technical lead, are each one act', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf()));
+    await heading();
+    await userEvent.click(screen.getByRole('button', { name: 'Say why no design is needed' }));
+    await userEvent.type(screen.getByLabelText('Why this slice needs no design'), 'No user interface.');
+    await userEvent.click(screen.getByRole('button', { name: 'Keep this' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: 'Name the designer' }));
+    await userEvent.type(screen.getByLabelText('Designer, as a name'), 'Dee Okafor');
+    await userEvent.click(screen.getByRole('button', { name: 'Keep this name' }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    await userEvent.click(screen.getByRole('button', { name: 'Name the technical lead' }));
+    await userEvent.type(screen.getByLabelText('Technical lead, as a name'), 'Raj Patel');
+    await userEvent.click(screen.getByRole('button', { name: 'Keep this name' }));
+    await waitFor(() => expect(posts()).toHaveLength(3));
+    expect(posts().map((post) => post.body)).toEqual([
+      { type: 'none-needed', what: 'design', why: 'No user interface.' },
+      { type: 'set-name', role: 'designer', name: 'Dee Okafor' },
+      { type: 'set-name', role: 'technical-lead', name: 'Raj Patel' },
+    ]);
+  });
+
+  it('lists the links that were replaced, as they were set', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        pageOf({
+          shape: shaped({
+            design: link('https://design.example/v2'),
+            earlier: [
+              {
+                what: 'design',
+                url: 'https://design.example/v1',
+                label: 'First go',
+                by: 'Ben Okoro',
+                at: AT,
+                until: '2026-11-26T09:00:00.000Z',
+              },
+            ],
+          }),
+        }),
+      ),
+    );
+    await heading();
+    const earlier = screen.getByRole('list', { name: 'Earlier links' });
+    expect(earlier).toHaveTextContent('Design until 2026-11-26: First go, set by Ben Okoro on 2026-11-25');
+    expect(within(earlier).getByRole('link', { name: 'First go (opens in a new tab)' })).toHaveAttribute(
+      'href',
+      'https://design.example/v1',
+    );
+  });
+
+  it('a refusal is shown in the server’s words, and what was typed is kept', async () => {
+    start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(409, {
+            error: 'note_unreadable',
+            reason: 'There is a shape note on the ticket that Rangefinder could not read.',
+          })
+        : jsonResponse(200, pageOf()),
+    );
+    await heading();
+    await userEvent.click(screen.getByRole('button', { name: 'Name the designer' }));
+    await userEvent.type(screen.getByLabelText('Designer, as a name'), 'Dee Okafor');
+    await userEvent.click(screen.getByRole('button', { name: 'Keep this name' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'There is a shape note on the ticket that Rangefinder could not read.',
+    );
+    expect(screen.getByLabelText('Designer, as a name')).toHaveValue('Dee Okafor');
+  });
+
+  it('where nothing can be kept it says so and offers no act', async () => {
+    start(() => jsonResponse(200, pageOf({ canWrite: false, feature: featureOf(null, false) })));
+    await heading();
+    expect(
+      screen.getByText('Writing to the tracker is switched off here, so the shape cannot be kept.'),
+    ).toBeVisible();
+    expect(screen.queryAllByRole('button')).toEqual([]);
+  });
+
+  it('with the Specify module off it renders nothing and asks for nothing', () => {
+    const { fetchMock } = start(() => jsonResponse(200, pageOf()), false);
+    expect(screen.queryByRole('heading', { name: 'Shape' })).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('when it cannot be read, the section is not there at all', async () => {
+    start(() => jsonResponse(404, { error: 'not_found' }));
+    await waitFor(() => expect(document.body).not.toHaveTextContent('Shape'));
+    expect(screen.queryByRole('heading', { name: 'Shape' })).not.toBeInTheDocument();
+  });
+});
+
+describe("the feature's links, on a slice's page", () => {
+  it('shows the journey and the decision records of the slice’s feature, and adds a record with one act on the feature', async () => {
+    const records = [link('https://wiki.example/adr/7', 'ADR 7: photos are kept for a year')];
+    const { posts } = start((url, init) => {
+      if (url === '/api/features/CLAIM-101/shape' && init?.method === 'POST') {
+        return jsonResponse(
+          200,
+          featureOf({
+            journey: link('https://wiki.example/journey', 'Claim journey'),
+            decisionRecords: [...records, link('https://wiki.example/adr/9')],
+          }),
+        );
+      }
+      return jsonResponse(
+        200,
+        pageOf({
+          feature: featureOf({
+            journey: link('https://wiki.example/journey', 'Claim journey'),
+            decisionRecords: records,
+          }),
+        }),
+      );
+    });
+    await heading();
+    expect(screen.getByRole('heading', { level: 3, name: 'The feature: Make a claim' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Claim journey (opens in a new tab)' })).toHaveAttribute(
+      'href',
+      'https://wiki.example/journey',
+    );
+    const list = screen.getByRole('list', { name: 'Decision records' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Add a decision record' }));
+    await userEvent.type(
+      screen.getByLabelText('Address of the decision record (https)'),
+      'https://wiki.example/adr/9',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Keep this link' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toEqual({
+      url: '/api/features/CLAIM-101/shape',
+      body: { type: 'add-decision-record', url: 'https://wiki.example/adr/9' },
+    });
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('list', { name: 'Decision records' })).getAllByRole('listitem'),
+      ).toHaveLength(2),
+    );
+  });
+
+  it('a slice with no feature says nothing of one', async () => {
+    start(() => jsonResponse(200, pageOf({ feature: null })));
+    await heading();
+    expect(screen.queryByRole('heading', { name: /^The feature/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Journey|decision record/i)).not.toBeInTheDocument();
+  });
+});

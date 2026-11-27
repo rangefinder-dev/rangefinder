@@ -178,7 +178,17 @@ describe('into Ready without the ready conditions', () => {
   });
 
   /** A specification on CLAIM-20 that meets the book's five conditions, with or without a why. */
-  const specified = async (app: ReturnType<typeof make>['app'], why: string | null) => {
+  const SHAPED = [
+    { type: 'set-link', what: 'design', url: 'https://design.example/claim-20' },
+    { type: 'none-needed', what: 'solution-design', why: 'It reuses the upload service as it is.' },
+  ];
+  const shape = (app: ReturnType<typeof make>['app'], act: unknown) =>
+    app.request('/api/slices/CLAIM-20/shape', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(act),
+    });
+  const specified = async (app: ReturnType<typeof make>['app'], why: string | null, shaped = true) => {
     const path = '/api/slices/CLAIM-20/specify';
     const acts = [
       { type: 'start-session', business: 'Ana', technical: 'Ben', testing: 'Cy' },
@@ -196,10 +206,44 @@ describe('into Ready without the ready conditions', () => {
       });
       expect(res.status, JSON.stringify(operation)).toBe(200);
     }
+    // And shaped, unless the test is about the shape: a design linked, and a line on why no solution design is needed.
+    if (shaped) {
+      for (const act of SHAPED) expect((await shape(app, act)).status, JSON.stringify(act)).toBe(200);
+    }
     const page = await (await app.request(path)).json();
     return (page.conditions as Body[]).filter((one) => !one.met).map((one) => one.id);
   };
   const WRITES = SPECIFY;
+
+  test('a slice that is specified and not shaped is asked for a comment: ready means shaped and specified', async () => {
+    const { app, move, stageOf } = make(WRITES);
+    expect(await specified(app, 'They need the payments slice first.', false)).toEqual([
+      'design',
+      'solution-design',
+    ]);
+    const asked = await move('CLAIM-20', { toStage: 'ready' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates).toEqual([
+      {
+        id: 'ready-conditions',
+        name: 'Ready conditions',
+        reason:
+          'No design is linked, and nothing says why none is needed. Link the design, or say in a line why this slice needs none, and 1 other ready condition is not met.',
+      },
+    ]);
+    expect(await stageOf('CLAIM-20')).toBe('committed');
+    // A slice with no user interface says so in a line, and that meets "has a design".
+    expect(
+      (await shape(app, { type: 'none-needed', what: 'design', why: 'No user interface.' })).status,
+    ).toBe(200);
+    const again = await move('CLAIM-20', { toStage: 'ready' });
+    expect(again.body.gates[0].reason).toBe(
+      'No solution design is linked, and nothing says why none is needed. Link the solution design, or say in a line why this slice needs none.',
+    );
+    expect((await shape(app, SHAPED[1])).status).toBe(200);
+    expect((await move('CLAIM-20', { toStage: 'ready' })).status).toBe(200);
+    expect(await stageOf('CLAIM-20')).toBe('ready');
+  });
 
   test('a slice whose specification fails only "says why" is asked for a comment like any other, and then moves', async () => {
     const { app, move, stageOf } = make(WRITES);

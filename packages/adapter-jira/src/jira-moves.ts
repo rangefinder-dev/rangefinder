@@ -35,7 +35,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
-import { JiraConfigError, type JiraTrackerConfig } from './config.js';
+import { isSliceIssueType, JiraConfigError, type JiraTrackerConfig } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { JIRA_ID, type JiraNames } from './names.js';
 import { noteMarkerLine } from './notes.js';
@@ -319,7 +319,8 @@ export class JiraMoves implements TrackerMoves {
     const { issueTypes, defects } = this.#config;
     const kindOf = new Map<string, Kind>();
     for (const [id, name] of names.types) {
-      if (same(name, issueTypes.slice)) kindOf.set(id, 'slice');
+      // A spike or enabling work of a type of its own is moved as a slice is.
+      if (isSliceIssueType(this.#config, name)) kindOf.set(id, 'slice');
       else if (same(name, issueTypes.task)) kindOf.set(id, 'task');
       else if (defects && same(name, defects.issueType)) kindOf.set(id, 'defect');
     }

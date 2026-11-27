@@ -210,6 +210,28 @@ tracker:
 - **If the query fails,** the Team board and the morning summary are still shown, without defects, and say at the top: "The defects could not be read, so none are shown. Run `rangefinder check` for the cause." Jira's own words never reach the page: they go to the server's log, and `check` reports them as a problem. When Jira refuses the query (a 400) the cause names `tracker.defects.issueType` as the likely reason, unless Jira named the status field.
 - **`rangefinder check`** says, under the tracker, "Read N defects that are not released: N urgent." (for the default team when one is set), where urgent is of every defect read, those past ready for release among them, adding how many are past ready for release and, for each board whose list was cut, how many of its defects are listed ("4 of the 208 on the Team board are listed.", "2 of the 5 on the Release board are listed."). A cut of the Release board's list has a fix of its own, not the Team board's; or "Defects are not read: set tracker.defects ..." when the setting is absent. With `--json` the same numbers are fields of the tracker section: `defects: { onBoard, urgent, listed, pastBoard, onReleaseBoard, releaseListed }`.
 
+## Spikes and enabling work
+
+Two kinds of work the boards recognise beside a slice ([shape.md](shape.md)): a spike, a time-boxed question; and enabling work, which delivers no user outcome and makes later slices possible. They are recognised the way a defect is, by what the config file says, and only then:
+
+```yaml
+tracker:
+  workKinds:
+    spike:
+      issueType: Spike
+    enabling:
+      label: enabling
+```
+
+- **By issue type.** Issues of that type are read as the stories are: in the same lists, under the same `tracker.scope`, with the same statuses, team field and rank. With one set, the searches that named the slice type name both (`issuetype IN ("Story", "Spike")`); with none set every search is exactly what it was. Such an issue can be opened as a slice's page, moved like a slice, and can hold notes. The type must not be the slice, task, feature or defect type: to mark stories, use a label.
+- **By label.** A story carrying the label is that kind of work. Letter case is ignored. Nothing more is asked of Jira: labels are already read.
+- **Both may be given** for one kind, and either recognises it. The issue type is looked at first, then the labels, a spike before enabling work. One type or one label cannot be both kinds: the config is refused.
+- **What follows from it** is in [shape.md](shape.md): a plain marker on the boards, counted against column limits like any work, not held to the ready conditions, counted apart in reporting, and not on the roadmap.
+- **History, for reporting**: read with the stories' history, and carried as its own kind (`spike`, `enabling`) so that no measure of slices counts it.
+- **Stories that are really tasks** (`tracker.platformStories`): a spike or enabling work is grouped by its title like any story. Give such work a title with no platform prefix.
+
+Not yet proved: that a search with `issuetype IN (...)` naming a type the site lacks is refused or ignored as a search naming one type is, and that an issue type of your own behaves as a story does for comments, transitions and rank. Run `check` after setting it and compare the Upstream board with a Jira filter of that type.
+
 ## Rank
 
 The [Upstream board](board.md) is in the order of commitment, and that order is read from Jira: each slice carries its story's **rank**.
@@ -403,7 +425,7 @@ Rangefinder only shows these. It never adds, removes or resolves a link or a fla
 
 ### Notes on a slice shown from several stories
 
-With `tracker.writes.enabled` as well, everything Rangefinder keeps as a note works for such a slice: its plan, the result of a plan check, the approval, the gate log, the specification, evidence, the steps of its flag, release decisions and the why of its position ([board.md](board.md), "Why this position"), which is one thing at a time like a plan: the counted one written last is the slice's, and one that cannot be read is named with its story and never written over.
+With `tracker.writes.enabled` as well, everything Rangefinder keeps as a note works for such a slice: its plan, the result of a plan check, the approval, the gate log, the specification, evidence, the steps of its flag, release decisions, its shape ([shape.md](shape.md)) and the why of its position ([board.md](board.md), "Why this position"), each of which is one thing at a time like a plan: the counted one written last is the slice's, and one that cannot be read is named with its story and never written over.
 
 **The rule: a slice is its title.** The stories of such a slice are put together by their title with the platform prefix taken off, in lower case, with every run of white space made one space and none left at the end: `[iOS] Status  Polling ` and `[And] status polling` both give `status polling`. That title key is what the slice _is_. Every note written for the slice records it, and **a note counts for a slice if and only if the title key it records is the slice's title key now**, character for character. Which stories the slice has, which of them it is shown under, where the note is and when it was written decide nothing about whether it counts. A story whose title names no platform is not put together with anything; it is known by its own ticket key (written `=CLAIM-20`), so its notes stay its own however its title is edited.
 

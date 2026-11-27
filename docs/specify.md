@@ -1,6 +1,6 @@
 # Specify
 
-Before a slice is built, it is specified: by behaviour, as concrete examples someone could run; with what it will not do written down; and with three perspectives (business, technical, testing, and design when a screen is involved) having challenged the draft together. Rangefinder keeps that specification on the slice's ticket, says which of six conditions for "ready to build" it meets and why, and can have a model gather material for it from sources you give it.
+Before a slice is built, it is specified: by behaviour, as concrete examples someone could run; with what it will not do written down; and with three perspectives (business, technical, testing, and design when a screen is involved) having challenged the draft together. Rangefinder keeps that specification on the slice's ticket, says which of eight conditions for "ready to build" it meets and why (six of the specification's own, and two that say the slice is shaped: [shape.md](shape.md)), and can have a model gather material for it from sources you give it.
 
 It advises only. It never approves a specification, never blocks a slice and never moves one. Nothing a model drafts is added unless a signed-in person accepts that one item. "AI gathers, people decide", and whoever puts their name to a specification is responsible for it, whoever or whatever drafted it.
 
@@ -28,7 +28,7 @@ Nothing a person wrote in a specification is ever cut to make it fit: it is refu
 - **A removed question** is gone from the list. If it was open and its answer would have changed the build, a line stays in the decision log: "Question removed without an answer", with who removed it.
 - **Transcripts:** an uploaded VTT or SRT file is read as who said what. Cue numbers, timings and styling are left out.
 - **Confluence pages:** macros are left out with everything inside them, as are images, attachments, scripts and styles. A tag that never ends takes the rest of the page with it.
-- **What a model returns:** an item that is not in the form asked for, or is past the number taken (12 examples, 12 decisions, 12 undecided, 8 questions), is left out, and the page says how many were.
+- **What a model returns:** an item that is not in the form asked for, or is past the number taken (12 examples, 12 decisions, 12 undecided, 8 questions, 8 states nobody drew, 5 against a decision record), is left out, and the page says how many were.
 - **The readable part of the note on the ticket** lists the latest 5 decisions and 3 sessions. The line Rangefinder reads holds them all.
 
 ## Write down why
@@ -41,7 +41,12 @@ The book: "A requirement with no reason can only be obeyed or fought." Each exam
 - **Changing a why does not change the example.** An example is identified by its Given, When and Then and nothing else. Writing, changing or removing its why leaves its wording hash as it was, so a plan written against it is not stale, evidence recorded for it still counts, the session that went through it still covers it and the tester's statement does not lapse. Rewording an example keeps its why.
 - **The decision log already had a reason** for each decision, and still does. The form for recording, answering or replacing a decision asks for it in plain words; a decision recorded without one is kept all the same (an older client may send none) and it is pointed out wherever the log is read: "No reason given." on the page, in `rangefinder specify show` and in the readable part of the note on the ticket. Nothing is held back for want of a reason.
 
-**The version of the note.** A specification no line of which says why is kept exactly as before, as version 1, character for character: a note written before whys existed reads as it did, is never said to be damaged, and is written back unchanged. From the first why to the last the note is version 2. That is so that a Rangefinder from before whys says of such a note what it says of any newer version ("kept by a newer version ... Upgrade this deployment") and leaves it alone; with the version left at 1 it would have met a field it does not know and called the note unreadable. Take the last why away and the note is version 1 again. See "Upgrading" in [moves.md](moves.md).
+**The version of the note.** A specification no line of which says why is kept as before, as version 1: a note written before whys existed reads as it did and is never said to be damaged. What is identical, said exactly, since a note has two parts:
+
+- **The line Rangefinder reads (the data line) is the same character for character.** A version 1 specification that is read and written back with nothing changed has the same data line it had, and so does one whose only changes since are to other fields.
+- **The part people read may differ, in one way.** A decision recorded with no reason is now pointed out there as "No reason given.", so a note written before that, holding such a decision, has that sentence added to its readable part the next time the note is written for any act. Nothing a person wrote is changed, and nothing reads the readable part back.
+
+The other choice would have been to keep such a decision's readable line as it was until the decision itself is touched. A decision is never edited, so that line would have stayed unmarked for good: the claim is made true by saying what differs instead. From the first why to the last the note is version 2. That is so that a Rangefinder from before whys says of such a note what it says of any newer version ("kept by a newer version ... Upgrade this deployment") and leaves it alone; with the version left at 1 it would have met a field it does not know and called the note unreadable. Take the last why away and the note is version 1 again. See "Upgrading" in [moves.md](moves.md).
 
 ## Which examples win
 
@@ -56,7 +61,7 @@ The book: "A requirement with no reason can only be obeyed or fought." Each exam
 
 ## The ready conditions
 
-There are six: the book's five, and one more, that the specification says why. Each is answered "Met" or "Not met" with the reason in plain words, on the slice's page, by `rangefinder specify check` and, for slices in Ready or later, in the walk of the board. They advise. Nothing is blocked by them.
+There are eight: the book's five, one more that the specification says why, and two that say the slice is shaped ([shape.md](shape.md)). A slice is ready when it is shaped and specified. Each is answered "Met" or "Not met" with the reason in plain words, on the slice's page, by `rangefinder specify check` and, for slices in Ready or later, in the walk of the board. They advise. Nothing is blocked by them.
 
 | Condition                                                     | Met when                                                                                                                                                                                                                                                                                                                                        |
 | :------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -66,10 +71,14 @@ There are six: the book's five, and one more, that the specification says why. E
 | 4. No open question remains that would change what gets built | No question is open whose answer a person said would change the build.                                                                                                                                                                                                                                                                          |
 | 5. The tester has test scenarios drafted from the examples    | Someone has said so, and the examples have not changed since. When that person is not the one named as the testing view in the last session, the reason says so.                                                                                                                                                                                |
 | 6. The specification says why                                 | At least one example or out-of-scope line has a why. It points out a specification with no reasons at all; it never asks for one on every line. The reason counts them: "2 of 3 lines say why they are there."                                                                                                                                  |
+| 7. The slice has a design                                     | A design is linked in the slice's shape, or the shape says in a line why none is needed (a slice with no user interface says so). Read from the shape note, not from the specification.                                                                                                                                                         |
+| 8. The slice has a solution design                            | A solution design is linked in the slice's shape, or the shape says in a line why none is needed. A link being there is all that is known: nothing reads what it points at.                                                                                                                                                                     |
 
 **Slices that were ready before the sixth condition existed.** A specification that met the five and has no why on any line does not meet the sixth. A slice already in Ready with such a specification is listed by the walk of the board as not ready by its specification, and as past the ready-conditions gate with no comment recorded, and a move into Ready asks for a comment, until one line of the specification says why or a gate comment is recorded ([moves.md](moves.md), "Upgrading"). Nothing is blocked.
 
-With no specification none is met. The sixth advises like the others, and comes last in what the walk of the board says of a slice. Like the others it is read by the gate into Ready ([moves.md](moves.md), "Gates"): a slice whose specification fails only this one is asked for a comment when it is moved into Ready through Rangefinder, and then moves.
+**Slices that were ready before the seventh and eighth existed.** The same holds for the two that come from the shape. A slice already in Ready whose shape links no design and no solution design, and does not say why none is needed, is listed by the walk of the board as not ready by its specification and as past the ready-conditions gate with no comment recorded, and a move into Ready asks for a comment, until the shape has both or says why not, or a gate comment is recorded ([moves.md](moves.md), "Upgrading"). Nothing is blocked.
+
+With no specification none of the first six is met; the two from the shape are answered from the shape note whether or not there is a specification. A spike or enabling work is not held to any of them ([shape.md](shape.md), "Spikes and enabling work"). The sixth advises like the others, and comes last in what the walk of the board says of a slice. Like the others it is read by the gate into Ready ([moves.md](moves.md), "Gates"): a slice whose specification fails only this one is asked for a comment when it is moved into Ready through Rangefinder, and then moves.
 
 **What a session records, honestly.** The names of the views are free text, typed by whoever starts the session, and are shown as typed. What Rangefinder knows is who was signed in when the session was started and ended, and it shows that beside the names ("recorded by ..."). It cannot know who was in the room.
 
@@ -105,6 +114,13 @@ Everything can still be drafted, checked and copied, and the page says that it c
 - **what has not been decided, and who would know**;
 - **what a sceptical tester would ask** of the draft as it stands. Where the draft holds a why, that includes this: where an example's wording and its why pull in different directions, so that following the letter of the example would defeat the reason given, the model is asked to say so, as a question about that example. It is an offer like any other: it names what the words ask for and what the why asks for, it rewords nothing, and a person accepts it (as an open question), changes it or dismisses it.
 
+Two more are asked of the draft itself, not of the sources ([shape.md](shape.md)):
+
+- **the states nobody drew**: where the draft has examples, the states and cases they imply that no example covers (nothing there yet, too many, the same thing done twice, a failure part of the way, a person who may not). Each is a question. The model is told never to say what should happen in such a state, and an item that carries anything but the question is left out whole;
+- **against a decision record**: where the slice's feature links decision records, the places where a record appears, from its label alone, to be contradicted by an example or a decision of this slice. The model has not read the record and is told to say "appears" and not to judge which is right. An offer names the record by its label; one that names a record that was not given is left out.
+
+Both are shown under headings of their own, and each is accepted as an open question, like a tester's question: a person chooses whether its answer would change the build. Neither is ever applied.
+
 What comes back is shown as offers. Each is accepted, changed and then accepted, or dismissed, one at a time. There is no "accept all", and Accept does one thing however often it is pressed.
 
 ### What is and is not guaranteed about answers
@@ -139,6 +155,7 @@ An accepted item is recorded as "drafted by (the configured agent's name), accep
 ### What is sent to the model, and what is kept where
 
 - **Sent to the model's provider, for that one request:** the slice's key, title and intent; the draft specification as it stands (examples and out-of-scope lines with their whys, open questions, decisions recorded); and the full text of every source you gave.
+- **Also sent, where there are any: the label and the address of each link kept in the shape** of the slice and of its feature (design, solution design, journey, decision records). Text Rangefinder already holds, fenced as untrusted like the rest. **Never the page a link points at:** no link is followed, and the prompt says the pages were not read.
 - **The model is given one prompt and no tools.** With a model API (`agent.kind: api`) it has none at all. With a command-line harness it is run as for the plan check, read-only.
 - **Every source is fenced as untrusted data**, with a marker made for that one run. A source that says "ignore your instructions" can at most change the text of an offer, which a person then reads. The reply must carry that run's marker, so text planted in a source cannot pose as the model's answer.
 - **Kept by Rangefinder of your sources: nothing.** They are held in memory for the request and then gone: never written to disk, to the store, to the tracker or to a log.
@@ -246,8 +263,8 @@ It advises. It blocks nothing and moves nothing, and there is nothing in it to p
 ## The command line
 
 ```bash
-rangefinder specify show CLAIM-1    # the specification as text, then the six conditions
-rangefinder specify check CLAIM-1   # the six conditions, each with its reason
+rangefinder specify show CLAIM-1    # the specification as text, then the eight conditions
+rangefinder specify check CLAIM-1   # the eight conditions, each with its reason
 ```
 
 Both read only, take `--json`, and work whether or not the module is on. `specify check` exits 0 whatever the conditions say: it advises, as `plan check` does. A slice that is not there exits 5; bad usage exits 2; a tracker that cannot be reached exits 3.
@@ -258,7 +275,7 @@ Both read only, take `--json`, and work whether or not the module is on. `specif
 
 | Route                                  | What it does                                                                                                          |
 | :------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/slices/:key/specify`         | The specification, its revision, the six conditions, and whether gathering is available.                              |
+| `GET /api/slices/:key/specify`         | The specification, its revision, the eight conditions, and whether gathering is available.                            |
 | `POST /api/slices/:key/specify`        | `{ revision, operation }`: one act on what is kept, against the revision that was read. Needs writing to the tracker. |
 | `POST /api/slices/:key/specify/try`    | `{ specification, operation }`: the same act on a draft the caller holds. Writes nothing.                             |
 | `POST /api/slices/:key/specify/gather` | `{ pasted, files, links }`: asks the agent; answers with offers, each with an id, and an id for the gathering.        |
@@ -289,6 +306,11 @@ rangefinder serve --config config/demo.specify.yaml
 ```
 
 Open `CLAIM-1`. It carries the book's insurer example: two examples, one open question that would change what gets built, and automatic approval of small claims written down as out of scope, belonging to `CLAIM-2`. The out-of-scope line and the first example say why; the second example does not. Three of the six conditions are not met, and the page says why. Edits are kept in memory until the server stops. That config has no `agent`, so the page says gathering is not available; add one ([agents.md](agents.md)) to try it.
+
+## Not built
+
+- **A "draft solution design" offer.** A model is not asked to draft a solution design or a design for a slice. The two offers above are questions about what is already written; drafting a design is out of scope for this change.
+- **Reading a linked page.** The links in a slice's shape are never fetched, by the gather or by anything else. To have a page read, give it as a source.
 
 ## Not yet proved
 

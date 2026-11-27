@@ -150,7 +150,7 @@ describe('with modules.specify off', () => {
 });
 
 describe('reading the specification', () => {
-  it('a slice with none says so: no specification, six conditions not met, and what would be carried over', async () => {
+  it('a slice with none says so: no specification, eight conditions not met, and what would be carried over', async () => {
     const { read } = setup();
     const page = await read();
     expect(page).toMatchObject({
@@ -159,7 +159,16 @@ describe('reading the specification', () => {
       revision: null,
       descriptionExamples: 1,
     });
-    expect(page.conditions.map((c) => c.met)).toEqual([false, false, false, false, false, false]);
+    expect(page.conditions.map((c) => c.met)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
     expect(page.gather).toEqual({
       available: false,
       agent: null,
@@ -712,6 +721,130 @@ describe('the walk of the board', () => {
     for (const stage of ['backlog', 'proposed', 'committed', 'ready-for-release', 'released']) {
       expect(stages.has(stage)).toBe(false);
     }
+  });
+});
+
+describe('the states nobody drew, and a decision record against the slice', () => {
+  const CLAIM_1 = '/api/slices/CLAIM-1/specify';
+  const pasted = [{ label: 'Workshop notes', text: 'We agreed claims over 500 go to a person.' }];
+  const answer = {
+    states: [{ question: 'What is shown when the photo is too large to send?', about: 'CLAIM-1-E1' }],
+    contradictions: [
+      {
+        question: 'E2 lets a claim through with no person named: does that go against the record?',
+        record: 1,
+      },
+      { question: 'Against a record that was never linked?', record: 4 },
+    ],
+  };
+
+  it('the model is given the labels and addresses of the links kept, and never a page: nothing is fetched', async () => {
+    const { agent, prompts } = answering(answer);
+    const fetchPage = vi.fn(async () => {
+      throw new Error('a linked page must never be read');
+    });
+    const fetched = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no request may be made'));
+    try {
+      const { post } = setup({ agent, documents: { fetchPage } as unknown as Documents });
+      const result = await gathered(await post(`${CLAIM_1}/gather`, { pasted }));
+      // The sample's claims feature links one decision record, and CLAIM-1 its design and solution design.
+      expect(prompts[0]).toContain(
+        'Decision record 1: ADR 7: every claim in the pilot is assessed by a person (https://wiki.example.com/claims/adr-7)',
+      );
+      expect(prompts[0]).toContain(
+        'Journey: Make a claim: the journey (https://wiki.example.com/claims/journey)',
+      );
+      expect(prompts[0]).toContain(
+        'Design: Receipt photo screens (https://design.example.com/claims/receipt-photo)',
+      );
+      expect(prompts[0]).toContain('The pages they point at were not read and are not given to you');
+      expect(fetchPage).not.toHaveBeenCalled();
+      expect(fetched).not.toHaveBeenCalled();
+      // Both come back as challenges, each said to be what it is; the one naming no record given is left out and said.
+      expect(result.challenges).toEqual([
+        {
+          id: 'c0',
+          kind: 'state',
+          question: 'What is shown when the photo is too large to send?',
+          about: 'CLAIM-1-E1',
+        },
+        {
+          id: 'c1',
+          kind: 'decision-record',
+          record: 'ADR 7: every claim in the pilot is assessed by a person',
+          question: 'E2 lets a claim through with no person named: does that go against the record?',
+          about: null,
+        },
+      ]);
+      expect(result.notices.join(' ')).toMatch(/1 item/);
+    } finally {
+      fetched.mockRestore();
+    }
+  });
+
+  it('they are offers: nothing is applied, and accepting one is one person adding one open question, recorded as drafted by the agent', async () => {
+    const { agent } = answering(answer);
+    const { post, read, page, act } = setup({ agent });
+    const before = await read(CLAIM_1);
+    const result = await gathered(await post(`${CLAIM_1}/gather`, { pasted }));
+    expect((await read(CLAIM_1)).revision).toBe(before.revision);
+    const state = result.challenges[0];
+    const after = await page(
+      await act(
+        {
+          type: 'add-question',
+          question: state?.question,
+          whoKnows: '',
+          changesBuild: true,
+          drafted: { gather: result.gather, offer: state?.id },
+        },
+        CLAIM_1,
+      ),
+    );
+    const added = after.specification?.openQuestions.at(-1);
+    expect(added).toMatchObject({
+      question: 'What is shown when the photo is too large to send?',
+      state: 'open',
+    });
+    expect(after.specification?.openQuestions).toHaveLength(
+      (before.specification?.openQuestions.length ?? 0) + 1,
+    );
+    expect(after.notices.join(' ')).not.toMatch(/could not be tied/);
+  });
+
+  it('a slice whose feature links no decision record is not asked about any', async () => {
+    const { agent, prompts } = answering({});
+    const { post } = setup({ agent });
+    // QUOTE-2 is under the quote feature, which links nothing, and has no shape of its own.
+    await gathered(await post('/api/slices/QUOTE-2/specify/gather', { pasted }));
+    expect(prompts[0]).not.toMatch(/contradictions|Links kept for this slice|Decision record/);
+  });
+});
+
+describe('the walk of the board and the shape', () => {
+  it('a slice in Ready that is specified and has no design is pointed out; with the shape said it is not', async () => {
+    const { app, act, post } = setup();
+    for (const operation of [
+      { type: 'start-session', business: 'Ana', technical: 'Ben', testing: 'Cy' },
+      { type: 'add-out-of-scope', text: 'Refunds', why: 'They need the payments slice first.' },
+      { type: 'end-session' },
+      { type: 'declare-scenarios' },
+    ]) {
+      expect((await act(operation)).status, JSON.stringify(operation)).toBe(200);
+    }
+    const walk = async () =>
+      (
+        (await (await app.request('/api/board?team=*')).json()) as {
+          specify: { notReady: Array<{ key: string; why: string }> };
+        }
+      ).specify.notReady.find((one) => one.key === 'CLAIM-2');
+    expect(await walk()).toMatchObject({
+      why: 'No design is linked, and nothing says why none is needed. Link the design, or say in a line why this slice needs none, and 1 other ready condition is not met',
+    });
+    const shape = '/api/slices/CLAIM-2/shape';
+    await post(shape, { type: 'none-needed', what: 'design', why: 'No user interface: a nightly job.' });
+    await post(shape, { type: 'set-link', what: 'solution-design', url: 'https://wiki.example/solution' });
+    expect(await walk()).toBeUndefined();
   });
 });
 

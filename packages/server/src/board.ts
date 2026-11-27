@@ -14,6 +14,8 @@ import {
   flagStageMismatch,
   flagState,
   isReleased,
+  type ShapedAhead,
+  ShapedAheadSchema,
   type Slice,
   stageIndex,
   type Task,
@@ -34,6 +36,11 @@ export const BoardResponseSchema = z.object({
    * does not meet the ready conditions. Advice, like the rest of the walk.
    */
   specify: BoardSpecifySchema.optional(),
+  /**
+   * Present only when a team has more slices shaped and not started than `board.shapedLimit`:
+   * those teams, each with the slices counted. Advice, and no gate.
+   */
+  shaped: ShapedAheadSchema.optional(),
   /**
    * Present only where moves are switched on: the slices sitting past a gate with no comment
    * recorded for it. A move made in Jira itself is pointed out here, afterwards. Advice.
@@ -186,6 +193,8 @@ export async function buildBoard(
   options: ReadDefectsOptions & {
     /** What the Specify module says of the slices listed. Left out, the walk says nothing of it. */
     specify?: (slices: readonly Slice[]) => Promise<BoardSpecify>;
+    /** The slices shaped and not started, by team, when a team has more than the limit. Left out, the walk says nothing of it. */
+    shaped?: (slices: readonly Slice[]) => Promise<ShapedAhead | undefined>;
     /** What the gates say of the slices listed, for the team shown. Left out, the walk says nothing of them. */
     gates?: (slices: readonly Slice[], team: string | null) => Promise<BoardGates>;
   } = {},
@@ -225,8 +234,10 @@ export async function buildBoard(
   }
   const specify = options.specify ? await options.specify(list.slices) : undefined;
   const gates = options.gates ? await options.gates(list.slices, team) : undefined;
+  const shaped = options.shaped ? await options.shaped(list.slices) : undefined;
   return {
     ...(specify ? { specify } : {}),
+    ...(shaped ? { shaped } : {}),
     ...(gates ? { gates } : {}),
     summary: summariseBoard({
       slices: list.slices,

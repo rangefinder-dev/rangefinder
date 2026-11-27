@@ -1277,3 +1277,138 @@ describe('why each slice is where it is', () => {
     expect(screen.getByRole('heading', { level: 3, name: 'Make a claim' })).toBeVisible();
   });
 });
+
+describe('shape on the upstream board', () => {
+  const shapes = {
+    shapes: { 'RENEW-3': { designer: 'Dee Okafor', technicalLead: 'Sam Reyes' } },
+    notRead: 0,
+  };
+  const over = (team: string | null) => ({
+    limit: 2,
+    teams: [{ team, count: 3, keys: ['QUOTE-2', 'RENEW-1', 'RENEW-9'], over: true }],
+    notLookedAt: 0,
+  });
+  const start = async (
+    options: { specify?: boolean; board?: ReturnType<typeof upstream>; ahead?: unknown } = {},
+  ) => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/shapes')) return jsonResponse(200, shapes);
+      if (url.startsWith('/api/shaped-ahead')) {
+        return jsonResponse(200, options.ahead ?? { limit: 2, teams: [], notLookedAt: 0 });
+      }
+      return jsonResponse(200, options.board ?? sixColumns());
+    });
+    render(
+      <ModulesContext.Provider
+        value={{
+          plan: false,
+          review: false,
+          boardSummary: true,
+          ...(options.specify ? { specify: true } : {}),
+        }}
+      >
+        <MemoryRouter>
+          <UpstreamPage />
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    await screen.findByRole('heading', { level: 3, name: 'Make a claim' });
+    return fetchMock;
+  };
+  const asked = (fetchMock: Awaited<ReturnType<typeof start>>, path: string) =>
+    fetchMock.mock.calls.map((call) => String(call[0])).filter((url) => url.startsWith(path));
+
+  it('a slice in Being shaped says who its designer and its technical lead are, read beside the board for those slices only', async () => {
+    const fetchMock = await start({ specify: true });
+    expect(await screen.findByText('Designer: Dee Okafor. Technical lead: Sam Reyes.')).toBeVisible();
+    expect(asked(fetchMock, '/api/shapes')).toEqual(['/api/shapes?keys=RENEW-3']);
+    // On that chip and no other.
+    expect(screen.getAllByText(/Designer:/)).toHaveLength(1);
+    expect(screen.getByRole('link', { name: /RENEW-3/ })).toHaveTextContent('Designer: Dee Okafor.');
+  });
+
+  it('with only one of the two named, only that one is said', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/shapes')
+        ? jsonResponse(200, {
+            shapes: { 'RENEW-3': { designer: null, technicalLead: 'Sam Reyes' } },
+            notRead: 0,
+          })
+        : String(input).startsWith('/api/shaped-ahead')
+          ? jsonResponse(200, { limit: 2, teams: [], notLookedAt: 0 })
+          : jsonResponse(200, sixColumns()),
+    );
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: true, specify: true }}>
+        <MemoryRouter>
+          <UpstreamPage />
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    expect(await screen.findByText('Technical lead: Sam Reyes.')).toBeVisible();
+    expect(screen.queryByText(/Designer:/)).not.toBeInTheDocument();
+  });
+
+  it('with the Specify module off, or with nothing in Being shaped, no names are asked for', async () => {
+    const off = await start();
+    expect(asked(off, '/api/shapes')).toEqual([]);
+    expect(asked(off, '/api/shaped-ahead')).toEqual([]);
+    expect(screen.queryByText(/Designer:/)).not.toBeInTheDocument();
+  });
+
+  it('says when a team has more slices shaped and not started than the limit: from the board’s own answer with Specify off', async () => {
+    await start({ board: { ...sixColumns(), shaped: over('sales') } });
+    expect(
+      screen.getByText(
+        '3 slices for sales are shaped and not started. More than 2 is shaping too far ahead: start one before shaping another.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('and asked beside the board with Specify on, where it takes the notes of slices before Ready', async () => {
+    const fetchMock = await start({ specify: true, ahead: over(null) });
+    expect(
+      await screen.findByText(
+        '3 slices with no team are shaped and not started. More than 2 is shaping too far ahead: start one before shaping another.',
+      ),
+    ).toBeVisible();
+    expect(asked(fetchMock, '/api/shaped-ahead')).toEqual(['/api/shaped-ahead']);
+  });
+
+  it('with nobody over the limit nothing is said', async () => {
+    await start({ specify: true });
+    await waitFor(() => expect(screen.getByText(/Designer:/)).toBeVisible());
+    expect(screen.queryByText(/shaped and not started/)).not.toBeInTheDocument();
+  });
+});
+
+describe('a spike and enabling work on the upstream board', () => {
+  it('each chip says what it is, in words; a slice says nothing', async () => {
+    const board = sixColumns();
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        cards: [
+          ...board.cards,
+          {
+            ...card('CLAIM-15', 'committed', { title: 'Can the photo store keep photos for seven years' }),
+            kind: 'spike',
+          },
+          {
+            ...card('CLAIM-16', 'proposed', { title: 'Move the emails to the shared service' }),
+            kind: 'enabling',
+          },
+        ],
+      }),
+    );
+    renderPage();
+    await screen.findByRole('heading', { level: 3, name: 'Make a claim' });
+    expect(screen.getByRole('link', { name: /CLAIM-15/ })).toHaveTextContent('Spike');
+    expect(screen.getByRole('link', { name: /CLAIM-16/ })).toHaveTextContent('Enabling work');
+    expect(screen.getAllByText('Spike')).toHaveLength(1);
+    expect(screen.getAllByText('Enabling work')).toHaveLength(1);
+  });
+});

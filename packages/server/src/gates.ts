@@ -16,11 +16,13 @@ import {
   type Stage,
   stageIndex,
   stageSaid,
+  workKind,
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { readSpecification } from '@rangefinder-dev/specify';
 import { buildBoardColumns } from './board-views.js';
 import { readGateComments } from './gate-log.js';
+import { shapeForReady } from './shape.js';
 
 /**
  * Gates: the named rules looked at when a person asks to move a slice through Rangefinder.
@@ -71,6 +73,8 @@ const readyConditionsGate: Gate = {
   name: 'Ready conditions',
   guards: (config, stage) => config.modules.specify === true && stage === 'ready',
   broken: async (deps, at) => {
+    // A spike or enabling work is not held to the ready conditions: a spike has no examples.
+    if (workKind(at.slice) !== 'slice') return null;
     const kept = await readSpecification(deps.tracker, at.slice.key);
     if (kept.state === 'none') {
       return 'This slice has no specification, so none of its ready conditions is met.';
@@ -78,7 +82,7 @@ const readyConditionsGate: Gate = {
     if (kept.state !== 'kept') {
       return 'The specification on this slice could not be read, so its ready conditions are not known to be met.';
     }
-    const why = notReadyWords(readyConditions(kept.spec));
+    const why = notReadyWords(readyConditions(kept.spec, await shapeForReady(deps, at.slice.key)));
     return why === null ? null : `${why}.`;
   },
 };

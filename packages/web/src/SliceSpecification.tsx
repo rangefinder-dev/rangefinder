@@ -15,7 +15,16 @@ import {
   type SpecSession,
   type SpecViews,
 } from '@rangefinder-dev/core/model';
-import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  Fragment,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
@@ -110,6 +119,9 @@ const CONDITIONS: Record<ReadyCondition['id'], string> = {
   'open-questions': 'No open question remains that would change what gets built',
   scenarios: 'The tester has test scenarios drafted from the examples',
   why: 'The specification says why',
+  // Ready means shaped and specified: these two are read from the slice's shape, kept under "Shape".
+  design: 'The slice has a design',
+  'solution-design': 'The slice has a solution design',
 };
 
 function originWords(origin: SpecOrigin): string {
@@ -1466,22 +1478,51 @@ function SpecificationSection({
                   </ul>
                 </>
               )}
-              {offered('challenge').length > 0 && (
-                <>
-                  <h4>What a sceptical tester would ask</h4>
-                  <ul aria-label="What a sceptical tester would ask" className="spec-list">
-                    {offered('challenge').map((offer) => (
-                      <li key={offer.id}>
-                        {offer.item.question}
-                        {offer.item.about && <span className="muted"> (about {offer.item.about})</span>}{' '}
-                        <span className="muted">Who would know: not said</span>
-                        {buildChoice(offer)}
-                        {offerButtons(offer, () => openForm({ form: 'question', offer }))}
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
+              {/*
+                Three kinds of question, each under its own heading and each accepted the same
+                way: as one open question, by one person. None is ever applied for them.
+              */}
+              {(
+                [
+                  [undefined, 'What a sceptical tester would ask', null],
+                  [
+                    'state',
+                    'The states nobody drew',
+                    'States and cases the examples imply and none of them covers. Each is a question: what should happen there is for people to say.',
+                  ],
+                  [
+                    'decision-record',
+                    'Against a decision record of the feature',
+                    'Where an example or a decision here appears to go against a decision record linked on the feature.',
+                  ],
+                ] as const
+              ).map(([kind, heading, words]) => {
+                const of = offered('challenge').filter((offer) => offer.item.kind === kind);
+                if (of.length === 0) return null;
+                return (
+                  <Fragment key={heading}>
+                    <h4>{heading}</h4>
+                    {words && <p className="muted">{words}</p>}
+                    <ul aria-label={heading} className="spec-list">
+                      {of.map((offer) => (
+                        <li key={offer.id}>
+                          {offer.item.question}
+                          {offer.item.about && <span className="muted"> (about {offer.item.about})</span>}{' '}
+                          {offer.item.record && (
+                            <span className="muted">
+                              Decision record: {offer.item.record}. Only its label was given to the agent: the
+                              record itself was not read.{' '}
+                            </span>
+                          )}
+                          <span className="muted">Who would know: not said</span>
+                          {buildChoice(offer)}
+                          {offerButtons(offer, () => openForm({ form: 'question', offer }))}
+                        </li>
+                      ))}
+                    </ul>
+                  </Fragment>
+                );
+              })}
               {decisionsNotFound.length > 0 && (
                 <details className="spec-quiet">
                   <summary>Not found in your sources ({decisionsNotFound.length})</summary>

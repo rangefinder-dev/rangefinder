@@ -191,6 +191,16 @@ export interface TrackerWriter {
    * answers with what was created and the refs that were not (`failed`). Absent from a tracker
    * that never shows a slice from several stories.
    */
+  /**
+   * Leaves ONE note per marker on a feature's own ticket, as `upsertNote` does on a slice's:
+   * replaces the body of the note carrying the marker, or else adds one. Null, with nothing
+   * written, for a key that is not a feature the adapter may see. Absent from a tracker that
+   * keeps no notes on features.
+   */
+  upsertFeatureNote?(
+    featureKey: string,
+    input: Pick<NoteInput, 'marker' | 'text' | 'actor'>,
+  ): Promise<NoteResult | null>;
   createTasksUnder?(
     sliceKey: string,
     tasks: readonly PlacedTask[],

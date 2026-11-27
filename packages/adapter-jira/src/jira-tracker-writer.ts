@@ -31,7 +31,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
-import { JiraConfigError, type JiraCredentials, type JiraTrackerConfig } from './config.js';
+import { isSliceIssueType, JiraConfigError, type JiraCredentials, type JiraTrackerConfig } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { accountOf, COMMENT_ID, findOwnNote, noteMarkerLine } from './notes.js';
 import { type StoryGrouping, type StoryGroupingAnswer, titleKeyOf } from './platform-stories.js';
@@ -227,6 +227,29 @@ export class JiraTrackerWriter implements TrackerWriter {
         }
       }),
     );
+  }
+
+  /**
+   * A note on a feature's own ticket: one comment per marker, replaced in place, by the same
+   * writing as a slice's note. Only on an issue of the feature type in this project.
+   */
+  async upsertFeatureNote(
+    featureKey: string,
+    input: Pick<NoteInput, 'marker' | 'text' | 'actor'>,
+  ): Promise<NoteResult | null> {
+    const note = NoteInputSchema.parse(input);
+    const key = this.#ownKey(featureKey);
+    if (!key) return null;
+    const body = await this.#request(
+      'GET',
+      `/rest/api/3/issue/${encodeURIComponent(key)}?fields=issuetype`,
+      undefined,
+      true,
+    );
+    if (body === null) return null;
+    const type = (parse(IssueSchema, body).fields.issuetype as { name?: unknown } | undefined)?.name;
+    if (typeof type !== 'string' || !same(type, this.#config.issueTypes.feature)) return null;
+    return this.#writeNote(key, note, null);
   }
 
   /** The notes found for the slice, with its title and its stories as they were just read. */
@@ -544,7 +567,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     );
     if (body === null) return false;
     const type = (parse(IssueSchema, body).fields.issuetype as { name?: unknown } | undefined)?.name;
-    return typeof type === 'string' && same(type, this.#config.issueTypes.slice);
+    return typeof type === 'string' && isSliceIssueType(this.#config, type);
   }
 
   /** The title of the issue when it exists and is of the slice issue type, and null when it is not. */
@@ -558,7 +581,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     if (body === null) return null;
     const fields = parse(IssueSchema, body).fields;
     const type = (fields.issuetype as { name?: unknown } | undefined)?.name;
-    if (typeof type !== 'string' || !same(type, this.#config.issueTypes.slice)) return null;
+    if (typeof type !== 'string' || !isSliceIssueType(this.#config, type)) return null;
     return typeof fields.summary === 'string' ? fields.summary : '';
   }
 
@@ -576,7 +599,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     if (body === null) return null;
     const fields = parse(IssueSchema, body).fields;
     const type = (fields.issuetype as { name?: unknown } | undefined)?.name;
-    if (typeof type !== 'string' || !same(type, this.#config.issueTypes.slice)) return null;
+    if (typeof type !== 'string' || !isSliceIssueType(this.#config, type)) return null;
     const listed = Array.isArray(fields.subtasks) ? fields.subtasks : [];
     return listed
       .map((entry) => {

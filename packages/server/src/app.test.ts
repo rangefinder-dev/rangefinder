@@ -66,8 +66,12 @@ test('slices are ordered nearest-to-done first, then by key', async () => {
     'CLAIM-2',
     'QUOTE-2',
     'RENEW-1',
+    // The sample's spike: listed like any work, in the order of its stage and key.
+    'CLAIM-15',
     'CLAIM-20',
     'RENEW-3',
+    // And its enabling work.
+    'CLAIM-16',
     'END-1',
     'END-2',
     'RENEW-4',

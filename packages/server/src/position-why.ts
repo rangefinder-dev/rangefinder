@@ -41,6 +41,7 @@ const UNREADABLE =
   'There is a note on the ticket saying why this slice is where it is that Rangefinder could not read: it was written by a newer version, or it is damaged. It is left as it is, and nothing is written over it.';
 const OF_ANOTHER =
   'The note on this ticket saying why a slice is where it is names another slice, so it is not this slice’s. It is left as it is, and nothing is written over it.';
+const EARLIEST_DROPPED = 'The earliest of the earlier reasons is no longer kept.';
 const AT_ONCE = 4;
 
 /** A request about a position why that cannot be done as asked. */
@@ -197,7 +198,20 @@ export async function writePositionWhy(
     try {
       written = await writer.upsertNote(slice.key, {
         marker: POSITION_WHY_MARKER,
-        text: structuredNoteText(`Why ${slice.key} is ahead of what follows: ${note.why}`, note),
+        text: structuredNoteText(
+          `Why ${slice.key} is ahead of what follows: ${note.why}`,
+          note,
+          // The earlier ones too, for whoever reads the ticket: as they were written.
+          (note.earlier ?? []).length > 0
+            ? [
+                'Earlier reasons, newest first:',
+                ...(note.earlier ?? []).map(
+                  (one) =>
+                    `- ${one.at.slice(0, 10)}: ${one.why} (${one.by}, when ahead of ${one.above ?? 'nothing'})`,
+                ),
+              ]
+            : [],
+        ),
         actor: user,
         ...(kept.spare.length > 0 ? { spare: kept.spare } : {}),
       });
@@ -220,7 +234,10 @@ export async function writePositionWhy(
       `Why this position: "${brief(note.why, 80)}" (written when ahead of ${note.above ?? 'nothing'})`,
       user,
     );
-    return page(deps, slice);
+    const answer = await page(deps, slice);
+    // A why let go to make room is said in the answer to the act that let it go.
+    const dropped = (kept.note?.earlier ?? []).length >= MAX_EARLIER_POSITION_WHYS;
+    return dropped ? { ...answer, notices: [...answer.notices, EARLIEST_DROPPED].slice(0, 5) } : answer;
   });
 }
 

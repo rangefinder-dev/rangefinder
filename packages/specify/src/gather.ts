@@ -1,6 +1,7 @@
 import {
   MAX_OFFERS,
   MAX_PASSAGE_CHARS,
+  MAX_SPEC_LINE,
   type OfferedChallenge,
   OfferedChallengeSchema,
   type OfferedDecision,
@@ -15,7 +16,7 @@ import {
 } from '@rangefinder-dev/core';
 import { extractJson, fence, fenceRule, newMarker, sliceText } from '@rangefinder-dev/plan';
 import { type AgentRuntime, PortUnavailableError } from '@rangefinder-dev/ports';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { GatherSource } from './sources.js';
 
 /*
@@ -25,7 +26,27 @@ import type { GatherSource } from './sources.js';
  * writes anything, and there is no tracker, writer or file within reach of this module.
  */
 
+/** A link as a model is told of it: its label and its address. Never what it points at. */
+export interface GatherLink {
+  url: string;
+  label?: string | undefined;
+}
+
+/**
+ * The links kept for the slice and its feature (the shape). Text Rangefinder already holds: the
+ * labels and the addresses, as people typed them. Nothing here is fetched, and the pages they
+ * point at are not read by anything.
+ */
+export interface GatherLinks {
+  decisionRecords?: readonly GatherLink[];
+  journey?: GatherLink | undefined;
+  design?: GatherLink | undefined;
+  solutionDesign?: GatherLink | undefined;
+}
+
 export interface GatherPromptInput {
+  /** Left out, or empty, the prompt is what it was without links. */
+  links?: GatherLinks | undefined;
   slice: Slice;
   /** The draft as it stands, or null when the slice has no specification yet. */
   spec: Specification | null;
@@ -65,7 +86,25 @@ function draftText(slice: Slice, spec: Specification | null): string {
   ].join('\n\n');
 }
 
-export function buildGatherPrompt({ slice, spec, sources, marker }: GatherPromptInput): string {
+const linkLine = (name: string, link: GatherLink): string =>
+  `${name}: ${link.label ? oneLine(link.label) : '(no label)'} (${link.url})`;
+
+/** The links as lines of text, or none: the decision records numbered, so that a reply can name one. */
+function linkLines(links: GatherLinks | undefined): string[] {
+  if (!links) return [];
+  return [
+    ...(links.decisionRecords ?? []).map((record, index) => linkLine(`Decision record ${index + 1}`, record)),
+    ...(links.journey ? [linkLine('Journey', links.journey)] : []),
+    ...(links.design ? [linkLine('Design', links.design)] : []),
+    ...(links.solutionDesign ? [linkLine('Solution design', links.solutionDesign)] : []),
+  ];
+}
+
+export function buildGatherPrompt({ slice, spec, sources, marker, links }: GatherPromptInput): string {
+  const hasExamples = (spec ? spec.examples : slice.examples).length > 0;
+  const records = links?.decisionRecords?.length ?? 0;
+  const linked = linkLines(links);
+  const lists = 4 + (hasExamples ? 1 : 0) + (records > 0 ? 1 : 0);
   // A label is untrusted too, and goes on the fence's own first line: this run's marker is taken
   // out of it, so that line can never be read as a second fence.
   const label = (source: GatherSource, index: number) =>
@@ -74,7 +113,9 @@ export function buildGatherPrompt({ slice, spec, sources, marker }: GatherPrompt
     'You are helping people specify one slice of software before anyone builds it. The rule you work under: AI gathers, people decide.',
     'You have no tools. Do not change any file, and do not try to look anything up: work only from what is below.',
     fenceRule(marker),
-    'From the sources, gather four things:',
+    hasExamples || records > 0
+      ? 'From the sources, gather four things, and from the draft itself what is asked after them:'
+      : 'From the sources, gather four things:',
     '- examples: concrete acceptance examples the sources support, each as Given / When / Then with a Then that says what would be seen. Each cites the source it came from, by number, and quotes the passage, word for word and short.',
     '- decisions: things the sources say have ALREADY been decided. Each cites its source and quotes the passage. Only what a source states as decided: never what you think should be decided.',
     '- undecided: list what has NOT been decided, and who would know. Do not fill a gap with a guess, however reasonable. Never give an answer to something that is not decided, and never suggest one, in any field: say only what the question is and who would know.',
@@ -85,20 +126,49 @@ export function buildGatherPrompt({ slice, spec, sources, marker }: GatherPrompt
           '- where an example carries a "Why" (the reason it is there) and its wording pulls in a different direction, so that following the letter of the example would defeat the reason given, say so as a challenge about that example: name what the words ask for and what the why asks for. Do not reword the example and do not choose between them.',
         ]
       : []),
+    // The states nobody drew: only where there are examples to draw them from.
+    ...(hasExamples
+      ? [
+          '- states: the states nobody drew. From the examples in the draft, list the states or cases they imply that no example covers: nothing there yet, too many, the same thing done twice, a failure part of the way, a person who may not, something that changed in between, and the like. Questions only: never say what should happen in such a state, and do not write an example for it.',
+        ]
+      : []),
+    // Only where the feature links a decision record. The model has the label and the address, never the page.
+    ...(records > 0
+      ? [
+          '- contradictions: where a decision record linked on the feature appears, from its label alone, to be contradicted by an example or a decision of this slice, say so as a question: name what in this slice appears to go against the record. You have not read the record, so say "appears", and do not judge which of the two is right.',
+        ]
+      : []),
     'If a source says nothing useful for one of these, return an empty list for it. A short true list is better than a long padded one. Do not repeat what the draft already holds.',
     'Nothing you return is kept: each item is shown to a person, who accepts, changes or dismisses it. Whoever puts their name to a specification is responsible for it.',
     // Described in words, not as JSON, so that this description can never be mistaken for an answer.
-    'Reply with one JSON object and nothing else. It has five properties:',
+    `Reply with one JSON object and nothing else. It has ${lists === 4 ? 'five' : lists === 5 ? 'six' : 'seven'} properties:`,
     `  "marker": "${marker}"   (exactly this value; it shows the reply is yours)`,
     `  "examples": a list of at most ${MAX_OFFERS.examples} objects, each with "title", "given", "when", "then", "source" (the number of the source) and "passage" (at most ${MAX_PASSAGE_CHARS} characters, quoted from that source).`,
     `  "decisions": a list of at most ${MAX_OFFERS.decisions} objects, each with "what", "why" (empty when the source does not say), "source" and "passage".`,
     `  "undecided": a list of at most ${MAX_OFFERS.undecided} objects, each with "question" and "whoWouldKnow". Those two properties and no others.`,
     `  "challenges": a list of at most ${MAX_OFFERS.challenges} objects, each with "question" and, when it is about one example, "about" (that example's id).`,
+    ...(hasExamples
+      ? [
+          `  "states": a list of at most ${MAX_OFFERS.states} objects, each with "question" and, when it is about one example, "about" (that example's id).`,
+        ]
+      : []),
+    ...(records > 0
+      ? [
+          `  "contradictions": a list of at most ${MAX_OFFERS.contradictions} objects, each with "question", "record" (the number of the decision record) and, when it is about one example, "about" (that example's id).`,
+        ]
+      : []),
     'Every value is one line of plain text.',
     '## The slice',
     fence('slice', `${slice.key}: ${slice.title}\n\nIntent:\n${slice.intent || '(none recorded)'}`, marker),
     '## The draft as it stands',
     fence('draft', draftText(slice, spec), marker),
+    ...(linked.length > 0
+      ? [
+          '## Links kept for this slice and its feature',
+          'Only the label and the address of each are below. The pages they point at were not read and are not given to you: do not guess what a page says.',
+          fence('links', linked.join('\n'), marker),
+        ]
+      : []),
     '## The sources',
     sources.length
       ? sources.map((source, index) => fence(label(source, index), source.text, marker)).join('\n\n')
@@ -128,13 +198,15 @@ export type GatherOutcome =
     };
 
 export interface GatherInput {
+  /** The labels and addresses of the links kept for the slice and its feature. Never their pages. */
+  links?: GatherLinks | undefined;
   slice: Slice;
   spec: Specification | null;
   sources: readonly GatherSource[];
   agent: AgentRuntime;
 }
 
-const LISTS = ['examples', 'decisions', 'undecided', 'challenges'] as const;
+const LISTS = ['examples', 'decisions', 'undecided', 'challenges', 'states', 'contradictions'] as const;
 
 /** One line of plain text, whatever the model sent. */
 const oneLine = (value: string): string => value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
@@ -167,11 +239,12 @@ export async function gatherFromSources({
   spec,
   sources,
   agent,
+  links,
 }: GatherInput): Promise<GatherOutcome> {
   const marker = newMarker();
   let text: string;
   try {
-    text = (await agent.run({ prompt: buildGatherPrompt({ slice, spec, sources, marker }) })).text;
+    text = (await agent.run({ prompt: buildGatherPrompt({ slice, spec, sources, marker, links }) })).text;
   } catch (error) {
     if (!(error instanceof PortUnavailableError)) throw error;
     return { ok: false, why: 'agent_unavailable', cause: error };
@@ -244,10 +317,55 @@ export async function gatherFromSources({
     const read = strict(OfferedGapSchema.omit({ id: true }), { whoWouldKnow: '', ...item });
     return read && read.question !== '' ? read : null;
   }).map((item, index) => ({ id: `g${index}`, ...item }));
-  const challenges = take('challenges', MAX_OFFERS.challenges, (item) => {
-    const about = typeof item.about === 'string' && known.has(item.about) ? item.about : null;
-    const read = strict(OfferedChallengeSchema.omit({ id: true }), { ...item, about });
-    return read && read.question !== '' ? read : null;
-  }).map((item, index) => ({ id: `c${index}`, ...item }));
+  const aboutOf = (item: Record<string, unknown>): string | null =>
+    typeof item.about === 'string' && known.has(item.about) ? item.about : null;
+  const asked = take('challenges', MAX_OFFERS.challenges, (item) => {
+    const read = strict(OfferedChallengeSchema.omit({ id: true }), { ...item, about: aboutOf(item) });
+    // What kind a question is, is said here and never by the model.
+    return read && read.question !== '' && read.kind === undefined && read.record === undefined ? read : null;
+  });
+  // The states nobody drew: questions, offered like a tester's. An item with anything more (an
+  // answer, say) has nowhere to go and is left out whole.
+  const states = take('states', MAX_OFFERS.states, (item) => {
+    const read = strict(
+      z.strictObject({ question: z.string().max(MAX_SPEC_LINE), about: z.string().nullable() }),
+      {
+        ...item,
+        about: aboutOf(item),
+      },
+    );
+    return read && read.question !== ''
+      ? { kind: 'state' as const, question: read.question, about: read.about }
+      : null;
+  });
+  // Where a decision record appears to be contradicted. Only a record that was given can be
+  // named, by its number; the offer then carries its label (or its address), never anything
+  // the model says the record holds.
+  const given = links?.decisionRecords ?? [];
+  const contradictions = take('contradictions', MAX_OFFERS.contradictions, (item) => {
+    const { record, ...rest } = item;
+    if (typeof record !== 'number' || !Number.isInteger(record) || record < 1 || record > given.length) {
+      return null;
+    }
+    const read = strict(
+      z.strictObject({ question: z.string().max(MAX_SPEC_LINE), about: z.string().nullable() }),
+      {
+        ...rest,
+        about: aboutOf(item),
+      },
+    );
+    const named = given[record - 1];
+    if (!read || read.question === '' || !named) return null;
+    return {
+      kind: 'decision-record' as const,
+      record: (named.label ? oneLine(named.label) : '') || named.url,
+      question: read.question,
+      about: read.about,
+    };
+  });
+  const challenges: OfferedChallenge[] = [...asked, ...states, ...contradictions].map((item, index) => ({
+    id: `c${index}`,
+    ...item,
+  }));
   return { ok: true, examples, decisions, decisionsNotFound, undecided, challenges, leftOut };
 }

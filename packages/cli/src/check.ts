@@ -347,6 +347,13 @@ function checkConfig(parts: CheckParts): CheckSection {
         'Note: In review has no limit (board.limits.in-review). The book suggests the team sets one; there is no suggested number for it.',
       );
     }
+    // The limit on slices shaped and not started: said, with that it only advises.
+    const shaped = config.board.shapedLimit;
+    lines.push(
+      shaped === null
+        ? 'Note: board.shapedLimit is null, so slices shaped and not started are not counted and nothing is said of them.'
+        : `Shaped and not started: a team with more than ${shaped} slices shaped and not started is pointed out on the Upstream board and in Walk the board (board.shapedLimit${shaped === 2 ? '; 2 is the book\u2019s number' : ''}). It advises: it is not a gate, and nothing is refused.`,
+    );
   }
   if (!config.modules.review)
     lines.push('Note: modules.review is off, so the review of pull requests is hidden.');

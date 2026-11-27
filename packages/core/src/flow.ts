@@ -69,7 +69,11 @@ export const StageHistorySchema = z.strictObject({
    * A task is carried only for the team's throughput (tasks reaching ready for release), and only
    * by a tracker whose history has them: it is in no other measure.
    */
-  kind: z.enum(['slice', 'defect', 'task']),
+  /**
+   * A spike or enabling work is carried as its own kind, so that it is counted apart from slices:
+   * it is in the team's work in progress and ageing like any work, and in no measure of slices.
+   */
+  kind: z.enum(['slice', 'defect', 'task', 'spike', 'enabling']),
   owningTeam: z.string().min(1).max(200).nullable(),
   /**
    * Oldest first. The first says where the item stood when it was created (or, when `partial`,
@@ -331,6 +335,12 @@ export const FlowMeasuresSchema = z.strictObject({
     tasksTeamDone: WeekSeriesSchema,
     /** The slice's own measure, beside it: slices released each week. */
     released: WeekSeriesSchema,
+    /**
+     * Spikes and enabling work reaching ready for release each week, counted apart: they are in
+     * no count of slices. Present only when the history holds such work, so that without any the
+     * measures are exactly what they were.
+     */
+    otherWorkTeamDone: WeekSeriesSchema.optional(),
   }),
   cycleTime: z.strictObject({
     /** Days from the first time at committed (or beyond) to the first time released. */
@@ -363,7 +373,7 @@ export const FlowMeasuresSchema = z.strictObject({
       .array(
         z.strictObject({
           key: z.string().min(1).max(100),
-          kind: z.enum(['slice', 'defect']),
+          kind: z.enum(['slice', 'defect', 'spike', 'enabling']),
           stage: FlowColumnSchema,
           /** Days in its present stage. */
           days: z.number().min(0),
@@ -429,7 +439,7 @@ interface Step {
 }
 interface Read {
   key: string;
-  kind: 'slice' | 'defect' | 'task';
+  kind: StageHistory['kind'];
   steps: Step[];
   first: Partial<Record<Stage, number>> | null;
   partial: boolean;
@@ -527,6 +537,8 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
   const items = everything.filter((item) => item.kind !== 'task');
   const slices = items.filter((item) => item.kind === 'slice');
   const defects = items.filter((item) => item.kind === 'defect');
+  // Spikes and enabling work: work like any other in a column, and counted apart from slices.
+  const otherWork = items.filter((item) => item.kind === 'spike' || item.kind === 'enabling');
 
   // The history reaches from the week of the first thing it knows, and no further back than the window.
   let earliest = Number.POSITIVE_INFINITY;
@@ -853,7 +865,12 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
     until: new Date(until).toISOString(),
     weeks: starts.map(dateOf),
     historyWeeks,
-    throughput: { teamDone, tasksTeamDone, released },
+    throughput: {
+      teamDone,
+      tasksTeamDone,
+      released,
+      ...(otherWork.length > 0 ? { otherWorkTeamDone: entries(otherWork, 'ready-for-release') } : {}),
+    },
     cycleTime: { committedToReleased: committed.all, buildToTeamDone: team.all },
     wip: { columns },
     ageing: {

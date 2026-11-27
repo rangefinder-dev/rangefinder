@@ -3,6 +3,7 @@ import { MAX_PRIORITY_NAME } from './defect.js';
 import { GROUP_MOVE_CAP } from './moves.js';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema } from './plan.js';
 import { RankSchema } from './rank.js';
+import { ShapedAheadSchema } from './shape.js';
 import { FeatureSchema, LinkUrlSchema, SliceSchema, TaskSchema } from './slice.js';
 import { StageSchema } from './stage.js';
 import { UserSchema } from './user.js';
@@ -328,6 +329,11 @@ export const BoardCardSchema = z.object({
    * that counts tasks; it is never sent back as what to move.
    */
   stories: z.array(z.string().min(1).max(100)).max(GROUP_MOVE_CAP).optional(),
+  /**
+   * Said only for work that is not a slice: a spike, or enabling work. A board shows it with a
+   * plain marker. It counts against a column's limit like any work.
+   */
+  kind: z.enum(['spike', 'enabling']).optional(),
 });
 export type BoardCard = z.infer<typeof BoardCardSchema>;
 
@@ -456,6 +462,12 @@ export const UpstreamResponseSchema = z.object({
     limit: z.number().int().min(1).nullable(),
     state: z.enum(['under', 'at', 'over']),
   }),
+  /**
+   * Present only when a team has more slices shaped and not started than `board.shapedLimit`, and
+   * only where saying so reads nothing more: with the Specify module off. With it on, a page asks
+   * `GET /api/shaped-ahead` beside the board. Advice, and no gate.
+   */
+  shaped: ShapedAheadSchema.optional(),
   problems: z.array(TrackerProblemSchema),
 });
 export type UpstreamResponse = z.infer<typeof UpstreamResponseSchema>;
@@ -521,6 +533,8 @@ export const ReleaseSliceSchema = z.object({
   /** Null when the plan module is off, and for a released slice: then no plan is looked for. */
   plan: ReleasePlanSchema.nullable(),
   ...movable(),
+  /** Said only for work that is not a slice: a spike, or enabling work. Shown with a plain marker. */
+  kind: z.enum(['spike', 'enabling']).optional(),
 });
 export type ReleaseSlice = z.infer<typeof ReleaseSliceSchema>;
 
