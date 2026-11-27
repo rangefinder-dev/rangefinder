@@ -5,6 +5,7 @@ import { parseDiff } from './diff.js';
 import { newMarker } from './fence.js';
 import { type ExampleNote, type Finding, parseReviewAnswer } from './findings.js';
 import { buildReviewPrompt, type GuidanceFile } from './prompt.js';
+import type { ReviewRoute } from './route.js';
 import { type LensPick, selectedLensNames, selectLenses } from './select.js';
 import {
   type ExampleCoverage,
@@ -44,6 +45,11 @@ export interface ReviewInput {
   guidance?: readonly GuidanceFile[] | undefined;
   /** Null when no agent is configured: the deterministic part still runs. */
   agent: AgentRuntime | null;
+  /**
+   * What the review asks of people, by the tier of the task the change belongs to: worked out
+   * by whoever knows the tracker (`routeForReview`). Left out, the result says nothing of it.
+   */
+  route?: ReviewRoute | undefined;
 }
 
 export interface ReviewResult {
@@ -65,6 +71,11 @@ export interface ReviewResult {
   modelPass: ModelPass;
   /** What had to be cut, dropped or ignored along the way. Shown to the person, never hidden. */
   problems: string[];
+  /**
+   * Who is asked to look, by the risk tier of the task: low, medium or high, or that the change
+   * could not be tied to a task. Advice: nothing in it blocks or asks anybody for a review.
+   */
+  route?: ReviewRoute;
 }
 
 export const MAX_TITLE_CHARS = 300;
@@ -121,6 +132,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     lenses,
     hardRules: hardRuleFindings(classification.testMatrix),
     exampleCoverage,
+    ...(input.route ? { route: input.route } : {}),
   };
   const without = (modelPass: ModelPass): ReviewResult => ({
     ...base,

@@ -10,12 +10,14 @@ import {
   type ReviewDecision,
   ReviewDecisionSchema,
   type ReviewRecord,
+  type ReviewRoute,
   recordOf,
   renderSummaryComment,
   splitRecordedComment,
 } from '@rangefinder-dev/review';
 import { z } from 'zod';
 import { recordReviewGate } from './gate-log.js';
+import { reviewRouteOf } from './review-route.js';
 import { publishInline, ReviewInputError, type ReviewRun, runReview, SUMMARY_MARKER } from './review-run.js';
 
 /** One pull request's review as the screen needs it. Everything in it was read back from the pull request. */
@@ -33,6 +35,21 @@ export const ReviewPageResponseSchema = z.object({
   canRunModel: z.boolean(),
   /** What a run just done had to say for itself, as plain sentences. Empty on a plain read. */
   notices: z.array(z.string()).default([]),
+  /**
+   * Who is asked to look, by the risk tier of the task the pull request names: read now, so that
+   * a reviewer asked since the review ran is seen. Null where there is no tracker to ask, or it
+   * could not be reached (a notice then says so).
+   */
+  route: z
+    .object({
+      tier: z.enum(['low', 'medium', 'high']).nullable(),
+      taskKey: z.string().max(100).nullable(),
+      reviewer: z.string().max(200).nullable(),
+      reviewerMissing: z.boolean(),
+      lines: z.array(z.string().max(700)).max(6),
+    })
+    .nullable()
+    .default(null),
   /** Null when no review has been left on the pull request. */
   review: z
     .object({
@@ -110,7 +127,12 @@ export async function storedReview(
   return null;
 }
 
-function pageOf(deps: Deps, pullRequest: PullRequest, record: ReviewRecord | null): ReviewPageResponse {
+function pageOf(
+  deps: Deps,
+  pullRequest: PullRequest,
+  record: ReviewRecord | null,
+  routed: { route: ReviewRoute | null; notice: string | null } = { route: null, notice: null },
+): ReviewPageResponse {
   return {
     pullRequest: {
       repo: pullRequest.repo,
@@ -121,7 +143,8 @@ function pageOf(deps: Deps, pullRequest: PullRequest, record: ReviewRecord | nul
       draft: pullRequest.draft,
     },
     canRunModel: deps.agent !== null,
-    notices: [],
+    notices: routed.notice === null ? [] : [routed.notice],
+    route: routed.route,
     review: record && {
       upToDate: record.headSha === pullRequest.headSha,
       sliceKey: record.sliceKey,
@@ -145,7 +168,7 @@ async function pullRequestOrFail(deps: Deps, { repo, number }: ReviewTarget): Pr
 export async function readReviewPage(deps: Deps, target: ReviewTarget): Promise<ReviewPageResponse> {
   const pullRequest = await pullRequestOrFail(deps, target);
   const stored = await storedReview(deps, target);
-  return pageOf(deps, pullRequest, stored?.record ?? null);
+  return pageOf(deps, pullRequest, stored?.record ?? null, await reviewRouteOf(deps, pullRequest));
 }
 
 /**
@@ -244,7 +267,8 @@ export async function runReviewPage(
   // Only what a person needs to know: what was kept or could not be, not the count of comments left.
   return {
     ...page,
-    notices: [...run.notes, ...said.filter((line) => /kept|too long|left as it is/.test(line))],
+    // What the run said, once: the reading of the page may say the same of the tracker again.
+    notices: [...new Set([...run.notes, ...said.filter((line) => /kept|too long|left as it is/.test(line))])],
   };
 }
 
@@ -298,5 +322,5 @@ export async function decideOnFinding(
     `${target.repo}#${target.number}: finding "${brief((title ?? '').replace(/"/g, "'"), 80)}" ${DECIDED[request.decision ?? 'undone']}`,
     actor,
   );
-  return pageOf(deps, pullRequest, record);
+  return pageOf(deps, pullRequest, record, await reviewRouteOf(deps, pullRequest));
 }

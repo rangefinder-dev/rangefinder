@@ -41,8 +41,13 @@ const keysIn = (pr: SeedPullRequest): Set<string> =>
     ),
   );
 
-const stripped = ({ files: _f, issueComments: _i, reviewComments: _r, ...pullRequest }: SeedPullRequest) =>
-  pullRequest;
+const stripped = ({
+  files: _f,
+  issueComments: _i,
+  reviewComments: _r,
+  reviewers: _who,
+  ...pullRequest
+}: SeedPullRequest) => pullRequest;
 
 /**
  * The behaviour every SourceControl must have. Run it against the in-memory fake and against

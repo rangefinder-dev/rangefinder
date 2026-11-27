@@ -381,8 +381,9 @@ test('a write from the page carries what the page showed of the slice; when that
   expect(
     (
       await post(
-        '/api/slices/CLAIM-1/plan',
-        { text: plan('Plain.', 'CLAIM-1') },
+        // CLAIM-2, which has no plan yet: the sample's CLAIM-1 comes with one, kept and approved.
+        '/api/slices/CLAIM-2/plan',
+        { text: plan('Plain.', 'CLAIM-2') },
         header({ title: 'x', members: ['CLAIM-9'] }),
       )
     ).status,

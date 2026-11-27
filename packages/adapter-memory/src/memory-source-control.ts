@@ -477,11 +477,22 @@ function writtenSourceControl(): SourceControlSeed {
         "import { getClaim } from './claims/get.js';\n" +
         "import { submitClaim } from './claims/submit.js';\n",
     },
+    // Who changed what lately, newest first: what a reviewer is suggested from when a plan is approved.
+    history: [
+      { path: 'src/claims/submit.ts', author: 'Tom Okafor', login: 'tom-okafor' },
+      { path: 'migrations/0007_claims.sql', author: 'Priya Nair', login: 'priya-nair' },
+      { path: 'src/claims/get.ts', author: 'Priya Nair', login: 'priya-nair' },
+      { path: 'migrations/0006_policies.sql', author: 'Tom Okafor', login: 'tom-okafor' },
+      { path: 'migrations/0005_customers.sql', author: 'Tom Okafor', login: 'tom-okafor' },
+      { path: 'src/routes.ts', author: 'Priya Nair', login: 'priya-nair' },
+    ],
     pullRequests: [
       pull('insurer/claims-service', 41, {
         title: 'CLAIM-11 Data change: claims table',
         body: 'Adds the claims table. No reads or writes yet.',
         author: 'priya-nair',
+        // The reviewer named when the plan was approved was asked, and has reviewed.
+        reviewers: { requested: [], reviewed: ['tom-okafor'] },
         state: 'merged',
         headRef: 'CLAIM-11-claims-table',
         headSha: sha('a'),

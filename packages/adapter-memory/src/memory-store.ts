@@ -57,7 +57,9 @@ export function shareStore(tracker: object, seed: TrackerSeed): MemoryStore {
   });
   // The writer's next note is written after every note the seed came with.
   const writes = Math.max(0, ...notes.map((note) => note.written ?? 0));
-  const store: MemoryStore = { seed, notes, refs: new Map(), writes, personGateNotes: [], now: Date.now };
+  // Tasks the seed says were already created from a plan: found again, never created twice.
+  const refs = new Map((seed.taskRefs ?? []).map((one) => [`${one.sliceKey}\n${one.ref}`, one.key]));
+  const store: MemoryStore = { seed, notes, refs, writes, personGateNotes: [], now: Date.now };
   stores.set(tracker, store);
   return store;
 }

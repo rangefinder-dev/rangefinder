@@ -38,5 +38,6 @@ export {
   reviewDiff,
 } from './review.js';
 export * from './risk.js';
+export * from './route.js';
 export * from './select.js';
 export * from './test-matrix.js';

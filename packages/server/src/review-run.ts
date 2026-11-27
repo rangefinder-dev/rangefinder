@@ -14,6 +14,7 @@ import {
   renderInlineComments,
   reviewDiff,
 } from '@rangefinder-dev/review';
+import { reviewRouteOf } from './review-route.js';
 
 /** What the caller gave could not be reviewed: no such pull request, no such slice. One plain line. */
 export class ReviewInputError extends Error {
@@ -156,6 +157,9 @@ export async function runReview(
   }
 
   const guidance = await readRepoGuidance(sourceControl, repo, pullRequest.baseRef, notes);
+  // What the review asks of people, by the tier of the task the change names.
+  const routed = await reviewRouteOf(deps, pullRequest);
+  if (routed.notice !== null) notes.push(routed.notice);
   const result = await reviewDiff({
     diff: diff.text,
     pullRequest: { title: pullRequest.title, body: pullRequest.body, number, headSha: pullRequest.headSha },
@@ -163,6 +167,7 @@ export async function runReview(
     plan: options.plan,
     guidance,
     agent: options.useModel ? deps.agent : null,
+    route: routed.route ?? undefined,
   });
   if (diff.truncated)
     result.problems.unshift('Source control cut the diff short: part of the change was not reviewed.');
