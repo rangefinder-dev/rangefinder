@@ -12,7 +12,7 @@ import {
   openConfiguredStore,
   type RangefinderConfig,
 } from '@rangefinder-dev/compose';
-import { type SlicesResponse, stageWritten } from '@rangefinder-dev/core';
+import { type SlicesResponse, stageWritten, workKind } from '@rangefinder-dev/core';
 import { PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
 import {
   boardMessage,
@@ -558,7 +558,13 @@ export function formatSlices({ slices, problems }: SlicesResponse): { out: strin
   const stageWidth = Math.max(0, ...slices.map((s) => stageWritten(s.stage).length));
   const out = slices.map((s) => {
     const progress = `${s.progress.teamDone}/${s.progress.total}`;
-    return `${s.key.padEnd(keyWidth)}  ${stageWritten(s.stage).padEnd(stageWidth)}  ${progress.padEnd(5)}  ${s.title}`;
+    // A spike or enabling work says what it is, and that it is not held to the ready conditions.
+    const kind = workKind(s);
+    const exempt =
+      kind === 'slice'
+        ? ''
+        : `  (${kind === 'spike' ? 'spike' : 'enabling work'}: the ready conditions do not apply)`;
+    return `${s.key.padEnd(keyWidth)}  ${stageWritten(s.stage).padEnd(stageWidth)}  ${progress.padEnd(5)}  ${s.title}${exempt}`;
   });
   return { out, err };
 }

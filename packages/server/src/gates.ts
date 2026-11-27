@@ -87,6 +87,21 @@ const readyConditionsGate: Gate = {
   },
 };
 
+/**
+ * What kind of work is let into Ready without the ready conditions being asked: a spike or
+ * enabling work, where a gate asks the ready conditions at all. Null for a slice, for any other
+ * stage, and where nothing asks them (then there is nothing to be exempt from).
+ */
+export function readyExemption(
+  config: Deps['config'],
+  work: Pick<Slice, 'kind'>,
+  stage: Stage,
+): 'spike' | 'enabling' | null {
+  if (!readyConditionsGate.guards(config, stage)) return null;
+  const kind = workKind(work);
+  return kind === 'slice' ? null : kind;
+}
+
 /** Into a column at or over its limit: the limit in force, set or suggested, counted as the board counts. */
 const columnLimitGate: Gate = {
   id: 'column-limit',
@@ -358,6 +373,8 @@ export async function gatesSitting(
     unknown: unknown.slice(0, 10),
     more: Math.max(0, sitting.length - MAX_SITTING_LISTED),
     notLookedAt: candidates.length - read,
+    // Counted from the list the walk already has: nothing more is read for it.
+    exempt: slices.filter((slice) => readyExemption(deps.config, slice, slice.stage) !== null).length,
   };
 }
 

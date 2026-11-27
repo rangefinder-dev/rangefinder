@@ -139,6 +139,31 @@ describe('rangefinder specify check', () => {
     expect(t.out.at(-1)).toBe('This advises. Nothing is blocked or moved by it.');
   });
 
+  test('says when the item is a spike or enabling work, and that the ready conditions do not apply', async () => {
+    const spike = io();
+    expect(await run(['specify', 'check', 'CLAIM-15'], spike.value)).toBe(0);
+    expect(spike.out[0]).toBe(
+      'CLAIM-15 is a spike, not a slice: the ready conditions do not apply to it. They are listed for reference.',
+    );
+    expect(spike.out.join('\n')).not.toMatch(/is not ready to build/);
+    expect(spike.out.at(-1)).toBe('This advises. Nothing is blocked or moved by it.');
+    const enabling = io();
+    expect(await run(['specify', 'check', 'CLAIM-16'], enabling.value)).toBe(0);
+    expect(enabling.out[0]).toBe(
+      'CLAIM-16 is enabling work, not a slice: the ready conditions do not apply to it. They are listed for reference.',
+    );
+    const json = io();
+    expect(await run(['specify', 'check', 'CLAIM-15', '--json'], json.value)).toBe(0);
+    expect(JSON.parse(json.out.join('\n'))).toMatchObject({
+      sliceKey: 'CLAIM-15',
+      kind: 'spike',
+      applies: false,
+    });
+    const slice = io();
+    expect(await run(['specify', 'check', 'CLAIM-1', '--json'], slice.value)).toBe(0);
+    expect(JSON.parse(slice.out.join('\n'))).toMatchObject({ kind: 'slice', applies: true });
+  });
+
   test('--json prints the conditions', async () => {
     const t = io();
     expect(await run(['specify', 'check', 'CLAIM-1', '--json'], t.value)).toBe(0);

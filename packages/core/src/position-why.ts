@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { hasVisibleCharacter } from './visible.js';
 
 /**
  * Why a slice is where it is in the order: one line, written by a person, on "why this is ahead
@@ -92,7 +93,9 @@ export const PositionWhyResponseSchema = z.object({
 export type PositionWhyResponse = z.infer<typeof PositionWhyResponseSchema>;
 
 /** One person's one act: the why, and nothing else. What it is ahead of is read by the server. */
-export const PositionWhyRequestSchema = z.strictObject({ why: line(MAX_POSITION_WHY) });
+export const PositionWhyRequestSchema = z.strictObject({
+  why: line(MAX_POSITION_WHY).refine(hasVisibleCharacter, 'must say why in words that can be seen'),
+});
 export type PositionWhyRequest = z.infer<typeof PositionWhyRequestSchema>;
 
 /** The whys of several slices, by key: only slices that have one are named. */

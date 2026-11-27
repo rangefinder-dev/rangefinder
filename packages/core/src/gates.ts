@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Stage } from './stage.js';
+import { hasVisibleCharacter } from './visible.js';
 
 /**
  * Gates. A gate is a named rule looked at when a person asks to move a slice through
@@ -26,19 +27,21 @@ export const BrokenGateSchema = z.object({
 export type BrokenGate = z.infer<typeof BrokenGateSchema>;
 
 /**
- * What nobody can see: white space, control and format characters, everything Unicode says is
- * ignorable by default (the Hangul fillers, variation selectors, the combining grapheme joiner,
- * tags), the Braille blank, which is a letter that draws nothing, and combining marks, which
- * draw nothing with no letter to sit on (with a letter, the letter is what is seen).
- */
-const NOT_VISIBLE = /[\s\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Mn}\p{Me}\p{Default_Ignorable_Code_Point}\u2800]+/gu;
-
-/**
- * Whether a comment counts: it has at least one character that can be seen. There is no other
- * test of a comment, and there is not meant to be.
+ * Whether a comment counts: it has at least one character that can be seen, by the one rule
+ * every reason goes by (`hasVisibleCharacter`). There is no other test of a comment, and there
+ * is not meant to be.
  */
 export function commentCounts(comment: string | null | undefined): boolean {
-  return typeof comment === 'string' && comment.replace(NOT_VISIBLE, '') !== '';
+  return hasVisibleCharacter(comment);
+}
+
+/**
+ * What the gate log says when a spike or enabling work moves into Ready: the ready conditions
+ * were not asked, and why. Not a gate comment: nobody was asked for words, and none is counted.
+ */
+export function readyNotAskedLine(kind: 'spike' | 'enabling'): string {
+  const what = kind === 'spike' ? 'a spike' : 'enabling work';
+  return `Ready conditions not asked on the move to Ready: this is ${what}, and ${what} is not held to them.`;
 }
 
 const STAGE_SAID: Record<Stage, string> = {
@@ -175,6 +178,11 @@ export const BoardGatesSchema = z.object({
   more: z.number().int().min(0),
   /** How many slices were not looked at: more than are read for one walk. */
   notLookedAt: z.number().int().min(0),
+  /**
+   * How many items sitting in Ready are a spike or enabling work, and so were not asked the
+   * ready conditions. Nothing where no gate asks the ready conditions here.
+   */
+  exempt: z.number().int().min(0).default(0),
 });
 export type BoardGates = z.infer<typeof BoardGatesSchema>;
 

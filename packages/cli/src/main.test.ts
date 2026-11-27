@@ -86,6 +86,15 @@ test('slices prints tracker problems on stderr, leaving stdout clean', async () 
   expect(lines.err).toEqual(['Warning: 2 slices are hidden: status "In UAT" is not mapped.']);
 });
 
+test('slices says which items are a spike or enabling work, and that the ready conditions do not apply to them', async () => {
+  const t = io();
+  expect(await run(['slices', '--team', '*'], t.value)).toBe(0);
+  const line = (key: string) => t.out.find((one) => one.startsWith(`${key} `)) ?? '';
+  expect(line('CLAIM-15')).toMatch(/ {2}\(spike: the ready conditions do not apply\)$/);
+  expect(line('CLAIM-16')).toMatch(/ {2}\(enabling work: the ready conditions do not apply\)$/);
+  expect(line('CLAIM-1')).not.toMatch(/do not apply/);
+});
+
 test('slices against Jira without credentials exits 1 naming the variable', async () => {
   const example = fileURLToPath(new URL('../../../config/example.jira.yaml', import.meta.url));
   const t = io({ RANGEFINDER_JIRA_EMAIL: 'bot@example.com' });

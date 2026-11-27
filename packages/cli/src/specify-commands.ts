@@ -7,6 +7,7 @@ import {
   readyConditions,
   type Specification,
   type SpecOrigin,
+  workKind,
 } from '@rangefinder-dev/core';
 import { shapeForReady } from '@rangefinder-dev/server';
 import { readSpecification } from '@rangefinder-dev/specify';
@@ -144,18 +145,29 @@ export async function specifyCheckCommand(
   const { slice, spec, shape } = await specOf(deps, sliceKey);
   const conditions = readyConditions(spec, shape);
   const unmet = conditions.filter((condition) => !condition.met).length;
+  // A spike or enabling work is not held to the ready conditions: said first, so that eight
+  // unmet conditions are not read as a failing.
+  const kind = workKind(slice);
   if (options.json) {
     return {
-      out: [JSON.stringify({ sliceKey: slice.key, ready: unmet === 0, conditions }, null, 2)],
+      out: [
+        JSON.stringify(
+          { sliceKey: slice.key, kind, applies: kind === 'slice', ready: unmet === 0, conditions },
+          null,
+          2,
+        ),
+      ],
       err: [],
     };
   }
   const key = brief(slice.key, 60);
   return {
     out: [
-      unmet === 0
-        ? `${key} meets the ${conditions.length} ready conditions.`
-        : `${key} is not ready to build: ${unmet} of the ${conditions.length} ready conditions ${unmet === 1 ? 'is' : 'are'} not met.`,
+      kind !== 'slice'
+        ? `${key} is ${kind === 'spike' ? 'a spike' : 'enabling work'}, not a slice: the ready conditions do not apply to it. They are listed for reference.`
+        : unmet === 0
+          ? `${key} meets the ${conditions.length} ready conditions.`
+          : `${key} is not ready to build: ${unmet} of the ${conditions.length} ready conditions ${unmet === 1 ? 'is' : 'are'} not met.`,
       ...conditionLines(conditions),
       'This advises. Nothing is blocked or moved by it.',
     ],

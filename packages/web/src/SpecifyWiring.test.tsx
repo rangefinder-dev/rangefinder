@@ -391,6 +391,28 @@ describe('the walk of the board, of gates', () => {
     expect(screen.queryByRole('heading', { name: /Past a gate/ })).not.toBeInTheDocument();
   });
 
+  it('says how many items in Ready are a spike or enabling work and were not asked the ready conditions', async () => {
+    mockFetch(jsonResponse(200, { ...board, gates: { sitting: [], more: 0, notLookedAt: 0, exempt: 2 } }));
+    renderBoard();
+    expect(
+      await screen.findByText(
+        '2 items in Ready are a spike or enabling work: the ready conditions were not asked of them.',
+      ),
+    ).toBeInTheDocument();
+    // Nothing sits past a gate, so that heading is not there, and there is nothing to press.
+    expect(screen.queryByRole('heading', { name: /Past a gate/ })).not.toBeInTheDocument();
+  });
+
+  it('says it of one item in the singular, and nothing when there is none', async () => {
+    mockFetch(jsonResponse(200, { ...board, gates: { sitting: [], more: 0, notLookedAt: 0, exempt: 1 } }));
+    renderBoard();
+    expect(
+      await screen.findByText(
+        '1 item in Ready is a spike or enabling work: the ready conditions were not asked of it.',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('a column over its limit where nobody can be named is said as that, with no slice', async () => {
     mockFetch(
       jsonResponse(200, {

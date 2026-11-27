@@ -25,6 +25,7 @@ import {
   type MoveRefusedResponse,
   type MoveResponse,
   type PrioritiesResponse,
+  readyNotAskedLine,
   type Stage,
   StageSchema,
   stageSaid,
@@ -42,7 +43,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { type Store, StoreError, VaultError } from '@rangefinder-dev/store';
 import { z } from 'zod';
-import { brokenGates, gatesGuarding } from './gates.js';
+import { brokenGates, gatesGuarding, readyExemption } from './gates.js';
 
 /**
  * Moving work from the boards, and each person's own connection to the tracker.
@@ -316,7 +317,7 @@ const WINDOW_MS = 60_000;
 const READS_PER_MOVE = 5;
 /** How many people's counts are held at once: past this the longest idle are dropped. */
 const MAX_COUNTED = 10_000;
-/** How long the answer to "is this item a slice" is used past the bound on gate readings: 30 seconds. */
+/** How long "this item is a slice" is used past the bound on gate readings: 30 seconds. "Not a slice" is never kept. */
 const REMEMBERED_AS_SLICE_MS = 30_000;
 
 export interface MovesOptions {
@@ -341,10 +342,10 @@ export class Moves {
   /** And for the readings made to look at gates, which use up neither a person's moves nor their reads. */
   readonly #gateReads = new Map<string, number[]>();
   /**
-   * What the last reading made for gates found each key to be: a slice, or not one. Looked at
-   * only when no reading may be made, to know whom to ask for a gate comment without one.
+   * The keys a reading lately found to be a slice, with when. Never a key found not to be one.
+   * Looked at only when no reading may be made, to know whom to ask for a gate comment.
    */
-  readonly #readAsSlice = new Map<string, { slice: boolean; at: number }>();
+  readonly #readAsSlice = new Map<string, { slice: true; at: number }>();
   /** What each person's moves asked of Jira lately, in requests: when, and how many. Newest last. */
   readonly #calls = new Map<string, Array<{ at: number; calls: number }>>();
 
@@ -571,17 +572,21 @@ export class Moves {
       throw error;
     }
     const said = this.#said(done);
+    // A spike or enabling work now in Ready, not asked the ready conditions: one line of its
+    // gate log says so and why. Nobody is asked for a comment, and the move is already made.
+    const notAsked = looked.exempt ? await this.#notAsked(deps, user, own, looked.exempt) : [];
     if (gates.length === 0) {
       // Words were sent and there was no gate for them to answer: not written, and said so.
-      return commented
-        ? {
-            ...said,
-            beside: ['No gate was broken when the move was made, so your comment was not recorded.'],
-          }
-        : said;
+      const beside = [
+        ...(commented
+          ? ['No gate was broken when the move was made, so your comment was not recorded.']
+          : []),
+        ...notAsked,
+      ];
+      return beside.length > 0 ? { ...said, beside } : said;
     }
     // The move is made first, and what goes beside it after: see `#written` for why.
-    const beside = await this.#written(deps, user, own, stage, gates, comment, false);
+    const beside = [...(await this.#written(deps, user, own, stage, gates, comment, false)), ...notAsked];
     return beside.length > 0 ? { ...said, beside } : said;
   }
 
@@ -598,7 +603,7 @@ export class Moves {
     stage: Stage,
     /** The request itself says the issue is a slice: it carries what only a slice's move does. */
     saysSlice: boolean,
-  ): Promise<{ gates: BrokenGate[]; read: boolean }> {
+  ): Promise<{ gates: BrokenGate[]; read: boolean; exempt?: 'spike' | 'enabling' | null }> {
     const guarding = gatesGuarding(deps.config, stage);
     if (guarding.length === 0) return { gates: [], read: true };
     // Somebody who cannot move anything is told so before anything is read for them.
@@ -636,7 +641,8 @@ export class Moves {
         team: slice.owningTeam ?? deps.config.defaultTeam,
         sitting: false,
       });
-      return { gates, read: true };
+      // A spike or enabling work going into Ready is not asked the ready conditions: said in its gate log.
+      return { gates, read: true, exempt: readyExemption(deps.config, slice, stage) };
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
       // The reading failed, so it is not known whether a gate is broken. That never refuses the
@@ -655,16 +661,17 @@ export class Moves {
   }
 
   /**
-   * Whether the issue is a slice, for when no reading for gates may be made. What the last such
-   * reading found is used when there is one no older than 30 seconds. Otherwise that one item is read, once, for its type
-   * and parent only (never a board), and what it is, is remembered. When even that cannot be
-   * read, or the tracker cannot say, it is taken for a slice: a gate is never skipped for one.
+   * Whether the issue is a slice, for when no reading for gates may be made. An item a reading
+   * found to be a slice no more than 30 seconds ago is taken for one with nothing read. Any
+   * other item gets one small read, for its type and parent only (never a board), each time:
+   * "not a slice" is never remembered. When even that cannot be read, or the tracker cannot
+   * say, it is taken for a slice: a gate is never skipped for one.
    */
   async #knownSlice(deps: Deps, key: string): Promise<boolean> {
     const held = this.#readAsSlice.get(key);
     if (held !== undefined) {
       // Kept for a short time only: an item can be made another type in the tracker at any moment.
-      if (this.#now() - held.at < REMEMBERED_AS_SLICE_MS) return held.slice;
+      if (this.#now() - held.at < REMEMBERED_AS_SLICE_MS) return true;
       this.#readAsSlice.delete(key);
     }
     let slice = true;
@@ -689,7 +696,10 @@ export class Moves {
    */
   #remember(key: string, slice: boolean): void {
     this.#readAsSlice.delete(key);
-    this.#readAsSlice.set(key, { slice, at: this.#now() });
+    // Only "is a slice" is kept. "Not a slice" is never remembered: a task can be made a story
+    // at any moment, and a gate is never skipped for a slice on the strength of an old answer.
+    if (!slice) return;
+    this.#readAsSlice.set(key, { slice: true, at: this.#now() });
     if (this.#readAsSlice.size > MAX_COUNTED) {
       const oldest = this.#readAsSlice.keys().next().value;
       if (oldest !== undefined) this.#readAsSlice.delete(oldest);
@@ -777,6 +787,31 @@ export class Moves {
       );
     }
     return beside.map((words) => words.slice(0, 600)).slice(0, 10);
+  }
+
+  /**
+   * The gate-log line for a spike or enabling work moved into Ready without the ready conditions
+   * being asked, written with the person's own connection as every line of a move is. Answers
+   * with what there is to say when it could not be written; the move stands either way.
+   */
+  async #notAsked(deps: Deps, user: User, key: string, kind: 'spike' | 'enabling'): Promise<string[]> {
+    try {
+      await this.#tracker(deps).addGateNote(key, readyNotAskedLine(kind), await this.#credential(deps, user));
+      deps.tracker.forgetNotes?.();
+      return [];
+    } catch (error) {
+      if (
+        !(error instanceof MoveRefusedError) &&
+        !(error instanceof MovesRequestError) &&
+        !(error instanceof PortUnavailableError)
+      ) {
+        throw error;
+      }
+      this.#logError(error);
+      return [
+        `The move was made. The line in the gate log of ${key} that says the ready conditions were not asked could not be written with your Jira connection.`,
+      ];
+    }
   }
 
   /** A move that was made, as the page is told of it: with each ticket, where it was a slice of several. */

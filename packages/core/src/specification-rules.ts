@@ -26,6 +26,7 @@ import {
   type SpecSessionChanges,
   type SpecViews,
 } from './specification.js';
+import { visibleOrBlank } from './visible.js';
 
 /*
  * The rules of a specification. Pure: the same specification, operation, person and time always
@@ -301,7 +302,7 @@ export function applySpecOperation(
         origin: drafted
           ? { kind: 'drafted', ...drafted, acceptedBy: by, acceptedAt: at }
           : { kind: 'person', by, at },
-        ...(op.why?.trim() ? { why: op.why.trim() } : {}),
+        ...(visibleOrBlank(op.why) ? { why: visibleOrBlank(op.why) } : {}),
       });
       const label = op.title.trim() || op.when.trim();
       return done(
@@ -323,7 +324,7 @@ export function applySpecOperation(
       // The why is the example's reason, not its wording: it is touched only when the edit names it.
       let whyDid = '';
       if (op.why !== undefined) {
-        const why = op.why.trim();
+        const why = visibleOrBlank(op.why);
         if (why !== (example.why ?? '')) {
           whyDid =
             why === '' ? ', why removed' : example.why === undefined ? ', why written' : ', why changed';
@@ -350,7 +351,7 @@ export function applySpecOperation(
         laterSlice: op.laterSlice?.trim() || null,
         by,
         at,
-        ...(op.why?.trim() ? { why: op.why.trim() } : {}),
+        ...(visibleOrBlank(op.why) ? { why: visibleOrBlank(op.why) } : {}),
       });
       return done(`out of scope: ${said(op.text)}`);
     }
@@ -372,7 +373,7 @@ export function applySpecOperation(
             : 'That out-of-scope line is no longer in the specification.',
         );
       }
-      const why = op.why.trim();
+      const why = visibleOrBlank(op.why);
       const had = target.why;
       // The same why sent again (a retry after a lost reply) is the act already done.
       if (why === (had ?? '')) return { ok: true, spec: current, did: null };
@@ -414,7 +415,7 @@ export function applySpecOperation(
       if (question.state === 'answered') {
         // The same answer sent again (a retry after a lost reply) is the act already done: one decision, not two.
         const decision = spec.decisions.find((d) => d.id === question.decisionId);
-        if (decision && decision.what === op.what.trim() && decision.why === op.why.trim()) {
+        if (decision && decision.what === op.what.trim() && decision.why === visibleOrBlank(op.why)) {
           return { ok: true, spec: current, did: null };
         }
         return no('That question has already been answered.');
@@ -427,7 +428,7 @@ export function applySpecOperation(
       spec.decisions.push({
         id: decisionId,
         what: op.what.trim(),
-        why: op.why.trim(),
+        why: visibleOrBlank(op.why),
         by,
         at,
         drafted: null,
@@ -469,7 +470,7 @@ export function applySpecOperation(
         const standing = replacedBy(spec.decisions, earlier.id);
         if (standing) {
           // The same replacement sent again (a retry after a lost reply) is the act already done.
-          if (standing.what === op.what.trim() && standing.why === op.why.trim()) {
+          if (standing.what === op.what.trim() && standing.why === visibleOrBlank(op.why)) {
             return { ok: true, spec: current, did: null };
           }
           return no('That decision has already been replaced. Replace the one that stands in its place.');
@@ -483,7 +484,7 @@ export function applySpecOperation(
       spec.decisions.push({
         id: decisionId,
         what: op.what.trim(),
-        why: op.why.trim(),
+        why: visibleOrBlank(op.why),
         by,
         at,
         drafted: drafted ?? null,
