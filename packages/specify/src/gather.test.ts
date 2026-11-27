@@ -1,9 +1,9 @@
 import {
   applySpecOperation,
   makeExample,
-  SpecOperationSchema,
   type Slice,
   SpecifyGatherResponseSchema,
+  SpecOperationSchema,
   startSpecification,
 } from '@rangefinder-dev/core';
 import { type AgentRuntime, PortUnavailableError } from '@rangefinder-dev/ports';
@@ -427,13 +427,22 @@ describe('a why and the words it stands beside', () => {
   const withWhy = (() => {
     const done = applySpecOperation(
       spec,
-      SpecOperationSchema.parse({ type: 'set-why', on: 'example', id: 'CLAIM-1-E1', why: 'Claims must reach a person within the hour.' }),
+      SpecOperationSchema.parse({
+        type: 'set-why',
+        on: 'example',
+        id: 'CLAIM-1-E1',
+        why: 'Claims must reach a person within the hour.',
+      }),
       { actor: 'Ana Lima', now: new Date('2026-11-25T09:00:00.000Z') },
     );
     if (!done.ok) throw new Error(done.reason);
     const scoped = applySpecOperation(
       done.spec,
-      SpecOperationSchema.parse({ type: 'add-out-of-scope', text: 'Refunds', why: 'They need the payments slice.' }),
+      SpecOperationSchema.parse({
+        type: 'add-out-of-scope',
+        text: 'Refunds',
+        why: 'They need the payments slice.',
+      }),
       { actor: 'Ana Lima', now: new Date('2026-11-25T09:00:00.000Z') },
     );
     if (!scoped.ok) throw new Error(scoped.reason);
@@ -450,7 +459,9 @@ describe('a why and the words it stands beside', () => {
     expect(prompt).toContain('- Refunds (why: They need the payments slice.)');
     expect(prompt).toContain(ASK);
     const draft = prompt.slice(prompt.indexOf('<<<BEGIN M4RK draft>>>'));
-    expect(draft.slice(0, draft.indexOf('<<<END M4RK>>>'))).toContain('Claims must reach a person within the hour.');
+    expect(draft.slice(0, draft.indexOf('<<<END M4RK>>>'))).toContain(
+      'Claims must reach a person within the hour.',
+    );
   });
 
   it('with no why anywhere the prompt is what it was: nothing about whys is asked or shown', () => {

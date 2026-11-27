@@ -1716,6 +1716,18 @@ describe('third review: a damaged note on the lead is never written over, and th
         (await w.spec('CLAIM-13')).specification?.outOfScope.map((item) => item.text) ?? null,
       after: [['Out of scope 1'], ['Out of scope 1', 'Out of scope 2']],
     },
+    'why this position': {
+      marker: 'position-why',
+      act: async (w, n) => {
+        const answer = await w.post('/api/slices/CLAIM-12/position-why', { why: `Why ${n}` });
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+        w.later();
+      },
+      read: async (w) =>
+        ((await w.get('/api/slices/CLAIM-13/position-why')) as { positionWhy: { why: string } | null })
+          .positionWhy?.why ?? null,
+      after: ['Why 1', 'Why 2'],
+    },
     'a why on a line of the specification': {
       marker: 'specification-v1',
       act: async (w, n) => {

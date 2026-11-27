@@ -66,8 +66,8 @@ describe('pull requests on a slice', () => {
   it('is absent when no source control is configured', async () => {
     const fetchMock = renderWith(() => jsonResponse(200, { configured: false, pullRequests: [], notes: [] }));
     await screen.findByRole('heading', { name: 'Tasks' });
-    // The slice, then its pull requests and its gate log.
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    // The slice, then its pull requests, its gate log and why it is where it is.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByRole('heading', { name: 'Pull requests' })).not.toBeInTheDocument();
   });

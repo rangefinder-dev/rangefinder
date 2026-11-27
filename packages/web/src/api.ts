@@ -9,6 +9,8 @@ import {
   GateLogResponseSchema,
   type MeResponse,
   MeResponseSchema,
+  type PositionWhysResponse,
+  PositionWhysResponseSchema,
   type ReleaseResponse,
   ReleaseResponseSchema,
   type ReportResponse,
@@ -96,6 +98,9 @@ export const api = {
   /** The upstream board: the slices in flight and those released lately. */
   getUpstream: (teamQuery = ''): Promise<UpstreamResponse> =>
     get(`/api/upstream${teamQuery}`, UpstreamResponseSchema),
+  /** Why each of these slices is where it is in the order: read beside a board, only when asked for. */
+  getPositionWhys: (keys: readonly string[]): Promise<PositionWhysResponse> =>
+    get(`/api/position-whys?keys=${keys.map(encodeURIComponent).join(',')}`, PositionWhysResponseSchema),
   /** The flow measures: the reporting module's. */
   getFlow: (teamQuery = ''): Promise<FlowResponse> =>
     get(`/api/reporting/flow${teamQuery}`, FlowResponseSchema),

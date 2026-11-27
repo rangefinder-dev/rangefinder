@@ -1195,3 +1195,85 @@ describe('the limit on In delivery', () => {
     expect(await screen.findByRole('alert')).toBeVisible();
   });
 });
+
+describe('why each slice is where it is', () => {
+  const whys = {
+    whys: {
+      'QUOTE-2': {
+        why: `It pays for the rest: ${'monthly payers stay longer, '.repeat(6)}and that is the whole case.`,
+        by: 'Ana Lima',
+        at: '2026-11-25T09:00:00.000Z',
+        above: 'CLAIM-1',
+        orderChanged: false,
+      },
+      'CLAIM-5': {
+        why: 'Half-finished claims are the top complaint.',
+        by: 'Ben',
+        at: '2026-11-25T09:00:00.000Z',
+        above: 'CLAIM-10',
+        orderChanged: true,
+      },
+    },
+    notRead: 0,
+  };
+  const start = async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/position-whys')
+        ? jsonResponse(200, whys)
+        : jsonResponse(200, upstream()),
+    );
+    renderPage();
+    await screen.findByRole('heading', { level: 3, name: 'Make a claim' });
+    return fetchMock;
+  };
+  const asked = (fetchMock: Awaited<ReturnType<typeof start>>) =>
+    fetchMock.mock.calls.map((call) => String(call[0])).filter((url) => url.startsWith('/api/position-whys'));
+
+  it('is not read until asked for: the board is one request, and the whys are another, made when the box is ticked', async () => {
+    const fetchMock = await start();
+    expect(asked(fetchMock)).toEqual([]);
+    expect(screen.queryByText(/Why here:/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show why each is here' }));
+    await waitFor(() => expect(asked(fetchMock)).toHaveLength(1));
+    // The slices that have not gone out, in the order of the page; what is released has no place to explain.
+    const keys = new URL(asked(fetchMock)[0] ?? '', 'http://x').searchParams.get('keys')?.split(',') ?? [];
+    expect(keys).toContain('QUOTE-2');
+    expect(keys).toContain('OPS-7');
+    expect(keys).not.toContain('CLAIM-2');
+    expect(keys).not.toContain('DONE-1');
+  });
+
+  it('shows one line on the card, cut short, with the whole of it a press away on the slice’s page; and says when the order has changed', async () => {
+    const fetchMock = await start();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show why each is here' }));
+    await waitFor(() => expect(asked(fetchMock)).toHaveLength(1));
+    const line = await screen.findByText(/^Why here: It pays for the rest/);
+    expect(line.textContent?.length).toBeLessThanOrEqual('Why here: '.length + 90);
+    expect(line.textContent?.endsWith('\u2026')).toBe(true);
+    expect(line.closest('a')).toHaveAttribute('href', '/slices/QUOTE-2');
+    expect(
+      screen.getByText('Why here: Half-finished claims are the top complaint. (the order has changed since)'),
+    ).toBeVisible();
+    // A slice with none says nothing.
+    expect(screen.getAllByText(/^Why here:/)).toHaveLength(2);
+    // The choice is remembered, and unticking takes the lines away without another request.
+    expect(stored().showWhys).toBe(true);
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show why each is here' }));
+    expect(screen.queryByText(/Why here:/)).not.toBeInTheDocument();
+  });
+
+  it('a board whose whys cannot be read says so in one line and stays as it was', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/position-whys')
+        ? jsonResponse(502, { error: 'tracker_unavailable' })
+        : jsonResponse(200, upstream()),
+    );
+    renderPage();
+    await screen.findByRole('heading', { level: 3, name: 'Make a claim' });
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show why each is here' }));
+    expect(await screen.findByText('Why each slice is here could not be read just now.')).toBeVisible();
+    expect(screen.getByRole('heading', { level: 3, name: 'Make a claim' })).toBeVisible();
+  });
+});
