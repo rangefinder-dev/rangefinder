@@ -654,3 +654,16 @@ describe('the release board on a phone', () => {
     expect(screen.getByRole('link', { name: 'CLAIM-4' })).toBeVisible();
   });
 });
+
+describe('a spike and enabling work on the Release board', () => {
+  it('the card says what it is in words, and a slice says nothing', async () => {
+    const board = release();
+    const first = board.slices[0];
+    if (!first) throw new Error('the fixture has no slice');
+    await renderRelease({ ...board, slices: [{ ...first, kind: 'spike' }, ...board.slices.slice(1)] });
+    const card = screen.getByRole('link', { name: first.key }).closest('li') as HTMLElement;
+    expect(card).toHaveTextContent('Spike');
+    expect(screen.getAllByText('Spike')).toHaveLength(1);
+    expect(screen.queryByText('Enabling work')).not.toBeInTheDocument();
+  });
+});

@@ -533,6 +533,8 @@ export const ReleaseSliceSchema = z.object({
   /** Null when the plan module is off, and for a released slice: then no plan is looked for. */
   plan: ReleasePlanSchema.nullable(),
   ...movable(),
+  /** Said only for work that is not a slice: a spike, or enabling work. Shown with a plain marker. */
+  kind: z.enum(['spike', 'enabling']).optional(),
 });
 export type ReleaseSlice = z.infer<typeof ReleaseSliceSchema>;
 

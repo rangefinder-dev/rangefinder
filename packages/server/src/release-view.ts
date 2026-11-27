@@ -191,6 +191,8 @@ export async function buildReleaseView(
       ...blockersOf(slice, tasks),
       plan,
       ...withoutStories(sliceMovable({ config }, slice)),
+      // A spike or enabling work says so; a slice says nothing.
+      ...(slice.kind ? { kind: slice.kind } : {}),
     };
   };
 

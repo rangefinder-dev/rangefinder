@@ -1,4 +1,10 @@
-import type { ReleaseDefect, ReleasePlan, ReleaseResponse, ReleaseSlice } from '@rangefinder-dev/core/model';
+import {
+  type ReleaseDefect,
+  type ReleasePlan,
+  type ReleaseResponse,
+  type ReleaseSlice,
+  workKindSaid,
+} from '@rangefinder-dev/core/model';
 import { type CSSProperties, useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
@@ -216,6 +222,8 @@ function Card({ slice, lane }: { slice: ReleaseSlice; lane?: string | null }) {
         <Link className="board-key" to={`/slices/${encodeURIComponent(slice.key)}`}>
           {slice.key}
         </Link>
+        {/* A spike or enabling work says so, in words: it is not a slice. */}
+        {workKindSaid(slice) && <span className="board-feature">{workKindSaid(slice)}</span>}
         <span className="board-feature">{slice.feature?.title ?? slice.featureKey ?? 'No feature'}</span>
       </div>
       <div className="release-card-title">

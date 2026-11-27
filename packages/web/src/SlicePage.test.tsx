@@ -60,7 +60,9 @@ describe('SlicePage', () => {
     await screen.findByRole('heading', { name: /Claim for one item with a photo of the receipt/ });
     expect(screen.getByText('Kind of work')).toBeVisible();
     expect(
-      screen.getByText('Spike: a time-boxed question. It is not held to the ready conditions, and it is on no roadmap.'),
+      screen.getByText(
+        'Spike: a time-boxed question. It is not held to the ready conditions, and it is on no roadmap.',
+      ),
     ).toBeVisible();
     first.unmount();
     // Read again, not from what this tab holds.

@@ -56,6 +56,18 @@ describe('a spike and enabling work on the boards', () => {
     expect(kinds(board.cards)).toEqual({ 'CLAIM-15': 'spike', 'CLAIM-16': 'enabling' });
   });
 
+  test('on the Release board too: a spike that is ready for release says it is a spike', async () => {
+    const { get, move } = make({ specify: false, limits: { ready: null, 'in-build': null } });
+    expect((await move('CLAIM-15', { toStage: 'ready-for-release' })).status).toBe(200);
+    const release = (await get('/api/release?team=*')).body;
+    const kinds = Object.fromEntries(
+      (release.slices as Array<{ key: string; kind?: string }>).flatMap((one) =>
+        one.kind ? [[one.key, one.kind]] : [],
+      ),
+    );
+    expect(kinds).toEqual({ 'CLAIM-15': 'spike' });
+  });
+
   test('they count against a column limit like any work', async () => {
     const { get, move } = make({ specify: false, limits: { ready: 1, 'in-build': null } });
     const ready = async () =>
