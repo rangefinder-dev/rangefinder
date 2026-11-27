@@ -90,10 +90,13 @@ test('the sample is drawn in three bands, in rank order across features, and say
     ['Pay monthly', 0, null],
   ]);
   // Every open slice is in one place and one only.
-  const open = slices.length;
+  // A slice, that is: the sample's spike and its enabling work are on no roadmap.
+  const own = slices.filter((slice) => slice.kind === undefined);
+  expect(slices.length - own.length).toBe(2);
+  const open = own.length;
   const shown = keysOf(drawn);
   expect(new Set(shown).size).toBe(shown.length);
-  const proposed = slices.filter((slice) => ['backlog', 'proposed'].includes(slice.stage)).length;
+  const proposed = own.filter((slice) => ['backlog', 'proposed'].includes(slice.stage)).length;
   expect(shown.length + proposed).toBe(open);
   expect(drawn.later.notes.join(' ')).toMatch(
     new RegExp(

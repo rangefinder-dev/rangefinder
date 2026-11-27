@@ -67,6 +67,13 @@ const conditions = [
   { id: 'open-questions', met: false, reason: '1 open question would change what gets built.' },
   { id: 'scenarios', met: false, reason: 'The tester has not said that test scenarios are drafted.' },
   { id: 'why', met: false, reason: 'No example and no out-of-scope line says why it is there.' },
+  { id: 'design', met: true, reason: 'A design is linked: Claim photo screens.' },
+  {
+    id: 'solution-design',
+    met: false,
+    reason:
+      'No solution design is linked, and nothing says why none is needed. Link the solution design, or say in a line why this slice needs none.',
+  },
 ];
 const gatherOn = { available: true, agent: 'some-model', reason: null, documents: null, leftToday: null };
 const gatherOff = {
@@ -135,7 +142,7 @@ describe('reading', () => {
     );
   });
 
-  it('shows what is out of scope, the open questions and the six ready conditions with their reasons', async () => {
+  it('shows what is out of scope, the open questions and the eight ready conditions with their reasons', async () => {
     start(() => jsonResponse(200, pageOf()));
     await section();
     expect(screen.getByRole('list', { name: 'Out of scope' })).toHaveTextContent(
@@ -146,12 +153,16 @@ describe('reading', () => {
     expect(questions).toHaveTextContent('Who would know: Head of claims');
     expect(questions).toHaveTextContent('Its answer would change what gets built');
     const ready = within(screen.getByRole('list', { name: 'Ready to build?' })).getAllByRole('listitem');
-    expect(ready).toHaveLength(6);
+    expect(ready).toHaveLength(8);
     expect(ready[5]).toHaveTextContent('Not met: The specification says why');
+    // The last two say whether the slice is shaped: ready means shaped and specified.
+    expect(ready[6]).toHaveTextContent('Met: The slice has a design');
+    expect(ready[6]).toHaveTextContent('A design is linked: Claim photo screens.');
+    expect(ready[7]).toHaveTextContent('Not met: The slice has a solution design');
     expect(ready[0]).toHaveTextContent('Not met: The three perspectives have been through it together');
     expect(ready[0]).toHaveTextContent('No three-perspectives session has been held.');
     expect(ready[1]).toHaveTextContent('Met: Every acceptance criterion is an example someone could run');
-    expect(screen.getByText(/2 of 6 ready conditions are met/)).toBeVisible();
+    expect(screen.getByText(/3 of 8 ready conditions are met/)).toBeVisible();
   });
 
   it('shows nothing that is empty', async () => {

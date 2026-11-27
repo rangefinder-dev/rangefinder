@@ -9,7 +9,16 @@ import { jsonResponse, mockFetch, sliceDetail } from './test/fixtures';
 
 beforeEach(() => forgetEverything());
 
-const conditions = ['perspectives', 'examples', 'out-of-scope', 'open-questions', 'scenarios', 'why'].map(
+const conditions = [
+  'perspectives',
+  'examples',
+  'out-of-scope',
+  'open-questions',
+  'scenarios',
+  'why',
+  'design',
+  'solution-design',
+].map(
   (id) => ({
     id,
     met: false,

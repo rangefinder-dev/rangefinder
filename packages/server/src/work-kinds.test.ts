@@ -1,0 +1,129 @@
+import { composeLive, type Live, RangefinderConfigSchema } from '@rangefinder-dev/compose';
+import { BoardColumnsResponseSchema, UpstreamResponseSchema } from '@rangefinder-dev/core';
+import { describe, expect, test } from 'vitest';
+import { createApp } from './app.js';
+
+const JSON_HEADERS = { 'content-type': 'application/json' };
+// biome-ignore lint/suspicious/noExplicitAny: a response body as it arrived; each test says what it expects of it
+type Body = any;
+
+/** The sample data has one spike (CLAIM-15, committed) and one piece of enabling work (CLAIM-16, proposed). */
+function make(over: { specify?: boolean; reporting?: boolean; limits?: Record<string, number | null> } = {}) {
+  const config = RangefinderConfigSchema.parse({
+    modules: {
+      plan: false,
+      review: false,
+      boardSummary: true,
+      roadmap: true,
+      ...(over.specify === false ? {} : { specify: true }),
+      ...(over.reporting ? { reporting: true } : {}),
+    },
+    tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true } },
+    identity: { kind: 'local', user: { id: 'u', name: 'Local Person', email: 'me@example.com' } },
+    demo: true,
+    board: { countBy: 'slice', limits: over.limits ?? { ready: null, 'in-build': 1 } },
+    ...(over.reporting ? { reporting: { weeks: 6 } } : {}),
+  });
+  const composed = composeLive(config, {});
+  const live: Live = composed;
+  const app = createApp(live.deps(), { live });
+  const get = async (path: string): Promise<{ status: number; body: Body; text: string }> => {
+    const res = await app.request(path);
+    const text = await res.text();
+    return { status: res.status, body: JSON.parse(text), text };
+  };
+  const move = async (key: string, body: unknown): Promise<{ status: number; body: Body }> => {
+    const res = await app.request(`/api/issues/${key}/move`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  const post = (path: string, body: unknown) =>
+    app.request(path, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) });
+  return { app, get, move, post, live };
+}
+
+describe('a spike and enabling work on the boards', () => {
+  test('each card says what it is, and a slice says nothing: on the Upstream board and on the Team board', async () => {
+    const { get } = make();
+    const kinds = (cards: Array<{ key: string; kind?: string }>) =>
+      Object.fromEntries(cards.flatMap((card) => (card.kind ? [[card.key, card.kind]] : [])));
+    const upstream = UpstreamResponseSchema.parse((await get('/api/upstream?team=*')).body);
+    expect(kinds(upstream.cards)).toEqual({ 'CLAIM-15': 'spike', 'CLAIM-16': 'enabling' });
+    const board = BoardColumnsResponseSchema.parse((await get('/api/board/columns?team=*')).body);
+    expect(kinds(board.cards)).toEqual({ 'CLAIM-15': 'spike', 'CLAIM-16': 'enabling' });
+  });
+
+  test('they count against a column limit like any work', async () => {
+    const { get, move } = make({ specify: false, limits: { ready: 1, 'in-build': null } });
+    const ready = async () =>
+      BoardColumnsResponseSchema.parse((await get('/api/board/columns?team=claims')).body).columns.find(
+        (column) => column.stage === 'ready',
+      )?.count;
+    // The claims team's Ready is at its limit of one: the spike is asked for a comment like any
+    // slice, and once moved it is counted there.
+    expect(await ready()).toBe(1);
+    const asked = await move('CLAIM-15', { toStage: 'ready' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['column-limit']);
+    const done = await move('CLAIM-15', { toStage: 'ready', comment: 'Two days, agreed.', gates: ['column-limit'] });
+    expect(done.status).toBe(200);
+    expect(await ready()).toBe(2);
+  });
+});
+
+describe('a spike and enabling work against the ready conditions', () => {
+  test('neither trips the ready-conditions gate: a spike has no examples, and moves into Ready with nothing asked', async () => {
+    const { move, get } = make();
+    // A slice with no specification is asked; the spike and the enabling work are not.
+    const slice = await move('CLAIM-20', { toStage: 'ready' });
+    expect([slice.status, slice.body.gates?.map((gate: Body) => gate.id)]).toEqual([409, ['ready-conditions']]);
+    expect((await move('CLAIM-15', { toStage: 'ready' })).status).toBe(200);
+    expect((await move('CLAIM-16', { toStage: 'ready' })).status).toBe(200);
+    // And sitting in Ready, the walk does not hold them to the conditions, count them as unspecified,
+    // or list them as past the gate with no comment.
+    const walk = (await get('/api/board?team=*')).body;
+    const named = JSON.stringify([walk.specify.notReady, walk.gates]);
+    expect(named).not.toMatch(/CLAIM-15|CLAIM-16/);
+    const without = make();
+    const base = (await without.get('/api/board?team=*')).body.specify.unspecified;
+    expect(walk.specify.unspecified).toBe(base);
+  });
+
+  test('neither is counted as shaped and not started, in Ready or before it', async () => {
+    const { move, get } = make();
+    await move('CLAIM-15', { toStage: 'ready' });
+    const shaped = (await get('/api/shaped-ahead?team=claims')).body;
+    expect(shaped.teams).toEqual([{ team: 'claims', count: 1, keys: ['CLAIM-2'], over: false }]);
+  });
+});
+
+describe('a spike and enabling work on the roadmap and in reporting', () => {
+  test('the roadmap does not list them, by title or by count', async () => {
+    const { get } = make();
+    const roadmap = await get('/api/roadmap?team=*');
+    expect(roadmap.status).toBe(200);
+    expect(roadmap.text).not.toMatch(/photo store can hold|shared email service/);
+    // The claims feature has its slices and no more: the two are not among them.
+    const all = JSON.stringify(roadmap.body);
+    expect(all).toContain('Upload photos of the damage with a claim');
+  });
+
+  test('the names of a designer and a technical lead are in no answer of the roadmap or of reporting', async () => {
+    const { get, post } = make({ reporting: true });
+    for (const key of ['CLAIM-2', 'CLAIM-20', 'CLAIM-3', 'QUOTE-2']) {
+      await post(`/api/slices/${key}/shape`, { type: 'set-name', role: 'designer', name: 'Zadie Quillfeather' });
+      await post(`/api/slices/${key}/shape`, { type: 'set-name', role: 'technical-lead', name: 'Orrin Vandermolen' });
+    }
+    const answers = await Promise.all(
+      ['/api/roadmap?team=*', '/api/roadmap?team=claims', '/api/reporting/flow?team=*', '/api/reporting/report?team=*'].map(get),
+    );
+    for (const answer of answers) {
+      expect(answer.status, answer.text.slice(0, 200)).toBe(200);
+      // Not the names set here, and not the sample's own.
+      expect(answer.text).not.toMatch(/Quillfeather|Vandermolen|Dee Okafor|Raj Patel|Sam Reyes/);
+    }
+  });
+});

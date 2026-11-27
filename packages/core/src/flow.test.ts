@@ -710,3 +710,46 @@ describe('the DORA measures', () => {
     expect(unknown.find((one) => one.id === 'change-fail-rate')?.why).toMatch(/^n\/a: /);
   });
 });
+
+describe('spikes and enabling work in the measures', () => {
+  const done = (key: string, at: number, kind: StageHistory['kind']) =>
+    item(
+      key,
+      [
+        ['in-build', at - 2 * DAY],
+        ['ready-for-release', at],
+        ['released', at + DAY / 2],
+      ],
+      { kind },
+    );
+  const last = MONDAY - WEEK + 3 * DAY;
+
+  it('are counted apart from slices in throughput: a series of their own, and never a slice reaching ready for release or released', () => {
+    const slices = [releasedAt('A-1', last)];
+    const flow = measure([...slices, done('S-1', last, 'spike'), done('E-1', last, 'enabling'), done('E-2', last - WEEK, 'enabling')]);
+    expect(flow.throughput.teamDone.weeks.at(-1)).toBe(1);
+    expect(flow.throughput.released.weeks.at(-1)).toBe(1);
+    expect(flow.throughput.otherWorkTeamDone?.weeks.slice(-2)).toEqual([1, 2]);
+    expect(flow.throughput.otherWorkTeamDone?.total).toBe(3);
+    // And they are in no cycle time of slices: one slice finished, and that is what the reason counts.
+    expect(flow.cycleTime.buildToTeamDone.n).toBe(1);
+    expect(FlowMeasuresSchema.parse(flow)).toEqual(flow);
+  });
+
+  it('with none in the history the measures are exactly what they were: no such series at all', () => {
+    const flow = measure([releasedAt('A-1', last)]);
+    expect(flow.throughput).not.toHaveProperty('otherWorkTeamDone');
+    expect(Object.keys(flow.throughput)).toEqual(['teamDone', 'tasksTeamDone', 'released']);
+  });
+
+  it('count as work in progress and age in their column like any work, and say what they are', () => {
+    const flow = measure([
+      item('S-9', [['in-build', MONDAY - 3 * DAY]], { kind: 'spike' }),
+      item('A-9', [['in-build', MONDAY - 2 * DAY]]),
+    ]);
+    expect(flow.ageing.items.map((one) => [one.key, one.kind])).toEqual([
+      ['S-9', 'spike'],
+      ['A-9', 'slice'],
+    ]);
+  });
+});

@@ -22,6 +22,7 @@ import {
   type SpecOperation,
   specRevision,
   stageIndex,
+  workKind,
   startSpecification,
   type User,
 } from '@rangefinder-dev/core';
@@ -621,6 +622,8 @@ export async function boardSpecify(
 ): Promise<BoardSpecify> {
   const ready = stageIndex('ready');
   const candidates = slices
+    // Slices only: a spike or enabling work is not held to the ready conditions, and is not counted here.
+    .filter((slice) => workKind(slice) === 'slice')
     .filter((slice) => stageIndex(slice.stage) >= ready && !isTeamDone(slice.stage))
     // Nearest to Ready first: that is where finding out is cheapest.
     .sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage));

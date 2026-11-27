@@ -110,6 +110,9 @@ const CONDITIONS: Record<ReadyCondition['id'], string> = {
   'open-questions': 'No open question remains that would change what gets built',
   scenarios: 'The tester has test scenarios drafted from the examples',
   why: 'The specification says why',
+  // Ready means shaped and specified: these two are read from the slice's shape, kept under "Shape".
+  design: 'The slice has a design',
+  'solution-design': 'The slice has a solution design',
 };
 
 function originWords(origin: SpecOrigin): string {

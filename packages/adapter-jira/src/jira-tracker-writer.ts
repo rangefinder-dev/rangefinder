@@ -31,7 +31,12 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
-import { JiraConfigError, type JiraCredentials, type JiraTrackerConfig } from './config.js';
+import {
+  isSliceIssueType,
+  JiraConfigError,
+  type JiraCredentials,
+  type JiraTrackerConfig,
+} from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { accountOf, COMMENT_ID, findOwnNote, noteMarkerLine } from './notes.js';
 import { type StoryGrouping, type StoryGroupingAnswer, titleKeyOf } from './platform-stories.js';
@@ -567,7 +572,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     );
     if (body === null) return false;
     const type = (parse(IssueSchema, body).fields.issuetype as { name?: unknown } | undefined)?.name;
-    return typeof type === 'string' && same(type, this.#config.issueTypes.slice);
+    return typeof type === 'string' && isSliceIssueType(this.#config, type);
   }
 
   /** The title of the issue when it exists and is of the slice issue type, and null when it is not. */
@@ -581,7 +586,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     if (body === null) return null;
     const fields = parse(IssueSchema, body).fields;
     const type = (fields.issuetype as { name?: unknown } | undefined)?.name;
-    if (typeof type !== 'string' || !same(type, this.#config.issueTypes.slice)) return null;
+    if (typeof type !== 'string' || !isSliceIssueType(this.#config, type)) return null;
     return typeof fields.summary === 'string' ? fields.summary : '';
   }
 
@@ -599,7 +604,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     if (body === null) return null;
     const fields = parse(IssueSchema, body).fields;
     const type = (fields.issuetype as { name?: unknown } | undefined)?.name;
-    if (typeof type !== 'string' || !same(type, this.#config.issueTypes.slice)) return null;
+    if (typeof type !== 'string' || !isSliceIssueType(this.#config, type)) return null;
     const listed = Array.isArray(fields.subtasks) ? fields.subtasks : [];
     return listed
       .map((entry) => {

@@ -52,7 +52,14 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { adfToText } from './adf.js';
-import { type JiraCredentials, type JiraTrackerConfig, platformRepos } from './config.js';
+import {
+  isSliceIssueType,
+  type JiraCredentials,
+  type JiraTrackerConfig,
+  platformRepos,
+  sliceIssueTypeJql,
+  workKindOf,
+} from './config.js';
 import { splitDescription } from './examples.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
@@ -348,7 +355,7 @@ export class JiraTracker implements Tracker {
     for (let i = 0; i < keys.length && !cut; i += PARENTS_PER_QUERY) {
       const group = keys.slice(i, i + PARENTS_PER_QUERY);
       await this.#search(
-        `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(issueTypes.slice)} AND parent IN (${group.map(jqlString).join(', ')}) ORDER BY key ASC`,
+        `project = ${jqlString(projectKey)} AND ${sliceIssueTypeJql(this.#config)} AND parent IN (${group.map(jqlString).join(', ')}) ORDER BY key ASC`,
         ['parent', 'issuetype', 'status', 'labels'],
         MAX_FEATURE_STORIES - looked + 1,
         (issue) => {
@@ -357,7 +364,7 @@ export class JiraTracker implements Tracker {
             return false;
           }
           looked += 1;
-          if (seen.has(issue.key) || !same(typeName(issue), issueTypes.slice)) return true;
+          if (seen.has(issue.key) || !isSliceIssueType(this.#config, typeName(issue))) return true;
           seen.add(issue.key);
           const parent = text((issue.fields.parent as { key?: unknown } | undefined)?.key).toUpperCase();
           if (!found.has(parent)) return true;
@@ -498,7 +505,7 @@ export class JiraTracker implements Tracker {
     if (statuses.length === 0) return { slices: [], problems: [] };
     const clauses = [
       `project = ${jqlString(projectKey)}`,
-      `issuetype = ${jqlString(issueTypes.slice)}`,
+      sliceIssueTypeJql(this.#config),
       `status IN (${statuses.join(', ')})`,
       // Days back from now. Believed to be how Jira reads it; not checked against a real site.
       `updated >= "-${days}d"`,
@@ -528,7 +535,7 @@ export class JiraTracker implements Tracker {
         // Checked again here, so that an answer looser than the question cannot list a ticket that
         // is not released, is not a story of this project, or was last touched long ago. A time
         // that is missing or cannot be read is not evidence that the release was recent.
-        if (this.#ownKey(issue.key) !== issue.key || !same(typeName(issue), issueTypes.slice)) return true;
+        if (this.#ownKey(issue.key) !== issue.key || !isSliceIssueType(this.#config, typeName(issue))) return true;
         if (!this.#isReleased(issue) || updatedMs(issue) < since) return true;
         if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
         found.push(issue);
@@ -560,7 +567,7 @@ export class JiraTracker implements Tracker {
         .map(([name]) => name),
       ...this.#config.ignoreStatuses,
     ].map(jqlString);
-    const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
+    const clauses = [`project = ${jqlString(projectKey)}`, sliceIssueTypeJql(this.#config)];
     if (excluded.length > 0) clauses.push(`status NOT IN (${excluded.join(', ')})`);
     // Paged in key order, which no edit can disturb: ordered by last update, a slice edited between
     // two pages would jump ahead of the page already read and be missed altogether.
@@ -843,7 +850,7 @@ export class JiraTracker implements Tracker {
 
   async #slice(key: string, rank: RankReading): Promise<Slice | null> {
     const issue = await this.#issue(key, this.#sliceFields(rank.field));
-    if (!issue || !same(typeName(issue), this.#config.issueTypes.slice)) return null;
+    if (!issue || !isSliceIssueType(this.#config, typeName(issue))) return null;
     // In an unmapped status it has no stage we can stand behind, so it is not shown as if it had one.
     // An ignored status is the same: the config says it is no stage, so there is none to give it.
     if (this.#isIgnored(issue)) return null;
@@ -1401,7 +1408,7 @@ export class JiraTracker implements Tracker {
    */
   async #readStories(): Promise<Scan> {
     const { projectKey, issueTypes } = this.#config;
-    const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(issueTypes.slice)}`];
+    const clauses = [`project = ${jqlString(projectKey)}`, sliceIssueTypeJql(this.#config)];
     const ignored = this.#config.ignoreStatuses.map(jqlString);
     if (ignored.length > 0) clauses.push(`status NOT IN (${ignored.join(', ')})`);
     // Asked for before the search and outside its handling: a board that cannot be read is not a refused query.
@@ -1432,7 +1439,7 @@ export class JiraTracker implements Tracker {
           // Checked again here, so that an answer looser than the question cannot bring in an ignored
           // ticket, one of another project or one that is no story.
           if (this.#isIgnored(issue) || this.#ownKey(issue.key) !== issue.key) return true;
-          if (same(typeName(issue), issueTypes.slice)) issues.push(issue);
+          if (isSliceIssueType(this.#config, typeName(issue))) issues.push(issue);
           return true;
         },
         took,
@@ -2311,6 +2318,7 @@ export class JiraTracker implements Tracker {
     stage: Stage | undefined = this.#sliceStage(issue),
   ): Slice | null {
     if (!stage) return null;
+    const kind = workKindOf(this.#config, typeName(issue), issue.fields.labels);
     const { intent, examples } = splitDescription(issue.key, adfToText(issue.fields.description));
     return {
       key: issue.key,
@@ -2326,6 +2334,8 @@ export class JiraTracker implements Tracker {
       url: this.#browseUrl(issue.key),
       rank: rank.of(issue.fields),
       grouped: null,
+      // A spike or enabling work, where the config says how one is recognised; a slice says nothing.
+      ...(kind ? { kind } : {}),
     };
   }
 
@@ -2382,7 +2392,7 @@ export class JiraTracker implements Tracker {
   /** One request, for the item's type and parent only: see `Tracker.isSlice`. */
   async isSlice(key: string): Promise<boolean> {
     const issue = await this.#issue(key, ['issuetype', 'parent']);
-    return issue !== null && same(typeName(issue), this.#config.issueTypes.slice);
+    return issue !== null && isSliceIssueType(this.#config, typeName(issue));
   }
 
   async #issue(key: string, fields: string[]): Promise<Issue | null> {

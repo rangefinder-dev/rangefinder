@@ -16,6 +16,7 @@ import {
   type Stage,
   stageIndex,
   stageSaid,
+  workKind,
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { readSpecification } from '@rangefinder-dev/specify';
@@ -72,6 +73,8 @@ const readyConditionsGate: Gate = {
   name: 'Ready conditions',
   guards: (config, stage) => config.modules.specify === true && stage === 'ready',
   broken: async (deps, at) => {
+    // A spike or enabling work is not held to the ready conditions: a spike has no examples.
+    if (workKind(at.slice) !== 'slice') return null;
     const kept = await readSpecification(deps.tracker, at.slice.key);
     if (kept.state === 'none') {
       return 'This slice has no specification, so none of its ready conditions is met.';

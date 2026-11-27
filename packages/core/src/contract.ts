@@ -328,6 +328,11 @@ export const BoardCardSchema = z.object({
    * that counts tasks; it is never sent back as what to move.
    */
   stories: z.array(z.string().min(1).max(100)).max(GROUP_MOVE_CAP).optional(),
+  /**
+   * Said only for work that is not a slice: a spike, or enabling work. A board shows it with a
+   * plain marker. It counts against a column's limit like any work.
+   */
+  kind: z.enum(['spike', 'enabling']).optional(),
 });
 export type BoardCard = z.infer<typeof BoardCardSchema>;
 

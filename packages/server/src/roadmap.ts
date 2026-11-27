@@ -8,6 +8,7 @@ import {
   type RoadmapSlice,
   roadmapBands,
   type TrackerProblem,
+  workKind,
 } from '@rangefinder-dev/core';
 import type { FeatureList } from '@rangefinder-dev/ports';
 import { roadmapWhys } from './position-why.js';
@@ -67,9 +68,13 @@ export async function buildRoadmap(
     team === null
       ? null
       : await tracker.listSlices({ released: { withinDays: config.board.releasedWithinDays } });
+  // Slices only: a spike or enabling work delivers nothing a user can do, so the roadmap, which is
+  // for people who do not read boards, does not list one and does not count one.
+  const onRoadmap = <T extends { kind?: 'spike' | 'enabling' | undefined }>(work: readonly T[]): T[] =>
+    work.filter((one) => workKind(one) === 'slice');
   const bands = roadmapBands({
-    slices: flight.slices,
-    ...(everyTeam === null ? {} : { all: everyTeam.slices }),
+    slices: onRoadmap(flight.slices),
+    ...(everyTeam === null ? {} : { all: onRoadmap(everyTeam.slices) }),
     featureByKey: flight.featureByKey,
     listed,
   });

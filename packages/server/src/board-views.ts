@@ -188,6 +188,8 @@ export async function buildBoardColumns(
       staleDays: staleDays(slice, now.getTime(), staleAfterDays),
       ...listed,
       ...sliceMovable({ config }, slice),
+      // A spike or enabling work says so; a slice says nothing.
+      ...(slice.kind ? { kind: slice.kind } : {}),
     };
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));

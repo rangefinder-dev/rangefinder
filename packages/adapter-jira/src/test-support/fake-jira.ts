@@ -439,6 +439,10 @@ function runJql(
   take(/sprint in \((\d+(?:, \d+)*)\)/, (m) => inSprint(m[1] ?? ''));
   take(/project = "([A-Z][A-Z0-9_]*)"/, (m) => (i) => i.key.startsWith(`${m[1]}-`));
   take(/issuetype = ("(?:[^"\\]|\\.)*")/, (m) => (i) => typeOf(i) === quoted(m[1] ?? '')[0]);
+  take(/issuetype IN \(([^)]*)\)/, (m) => {
+    const types = quoted(m[1] ?? '');
+    return (i) => types.includes(typeOf(i));
+  });
   // Open issues only: what the adapter asks of features. A status with no category is not done.
   take(
     /statusCategory != Done/,

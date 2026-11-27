@@ -46,6 +46,8 @@ export async function buildUpstream(
       ...blockersOf(slice, tasks),
       staleDays: staleDays(slice, now.getTime(), staleAfterDays),
       ...withoutStories(sliceMovable({ config }, slice)),
+      // A spike or enabling work says so; a slice says nothing.
+      ...(slice.kind ? { kind: slice.kind } : {}),
     };
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));

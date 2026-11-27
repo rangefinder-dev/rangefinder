@@ -287,6 +287,32 @@ const DefectsSchema = z.strictObject({
 });
 export type JiraDefects = z.infer<typeof DefectsSchema>;
 
+/** How one kind of work is recognised: by its issue type, by a label on a story, or by either. */
+const WorkKindSchema = z
+  .strictObject({
+    /** The issue type that is this kind of work. It stands on its own, like a story. */
+    issueType: jiraName('an issue type').optional(),
+    /** A label that makes a story this kind of work. Names ignore letter case. */
+    label: z
+      .string()
+      .regex(/^[^\s\p{Cc}]{1,255}$/u, 'must be a Jira label: 1 to 255 characters with no spaces')
+      .optional(),
+  })
+  .refine((kind) => kind.issueType !== undefined || kind.label !== undefined, {
+    message: 'needs an issue type or a label (or both) to recognise the work by',
+  });
+
+/**
+ * Work the boards recognise beside a slice: a spike (a time-boxed question) and enabling work
+ * (it delivers no user outcome, and makes later slices possible). Absent, none is recognised and
+ * nothing more is asked of Jira. See docs/jira.md, "Spikes and enabling work".
+ */
+const WorkKindsSchema = z.strictObject({
+  spike: WorkKindSchema.optional(),
+  enabling: WorkKindSchema.optional(),
+});
+export type JiraWorkKinds = z.infer<typeof WorkKindsSchema>;
+
 /** How to read one Jira Cloud project as features, slices and tasks. */
 export const JiraTrackerConfigSchema = z
   .strictObject({
@@ -357,6 +383,11 @@ export const JiraTrackerConfigSchema = z
      */
     defects: DefectsSchema.optional(),
     /**
+     * Spikes and enabling work, recognised by an issue type or a label and shown on the boards
+     * beside the slices. Absent, none is recognised. See docs/jira.md, "Spikes and enabling work".
+     */
+    workKinds: WorkKindsSchema.optional(),
+    /**
      * Whether Rangefinder may write to this project at all: a note on a slice, and the tasks of an
      * approved plan. Off unless switched on, and the writer cannot be built while it is off.
      */
@@ -399,8 +430,98 @@ export const JiraTrackerConfigSchema = z
         }
       }
     }
+    // A type or a label that is two things would have a ticket mean two things.
+    const kinds = config.workKinds;
+    if (kinds) {
+      for (const kind of ['spike', 'enabling'] as const) {
+        const type = kinds[kind]?.issueType?.toLowerCase();
+        if (type === undefined) continue;
+        for (const other of ['slice', 'task', 'feature'] as const) {
+          if (type === config.issueTypes[other].toLowerCase()) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['workKinds', kind, 'issueType'],
+              message: `is "${kinds[kind]?.issueType}", which is also tracker.issueTypes.${other}: to recognise ${kind === 'spike' ? 'a spike' : 'enabling work'} among stories, give a label instead (names ignore letter case)`,
+            });
+          }
+        }
+        if (config.defects && type === config.defects.issueType.toLowerCase()) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['workKinds', kind, 'issueType'],
+            message: `is "${kinds[kind]?.issueType}", which is also tracker.defects.issueType: a defect cannot be ${kind === 'spike' ? 'a spike' : 'enabling work'} as well (names ignore letter case)`,
+          });
+        }
+      }
+      for (const by of ['issueType', 'label'] as const) {
+        const spike = kinds.spike?.[by]?.toLowerCase();
+        if (spike !== undefined && spike === kinds.enabling?.[by]?.toLowerCase()) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['workKinds', 'enabling', by],
+            message: `is "${kinds.enabling?.[by]}", which is also tracker.workKinds.spike.${by}: one ticket cannot be both a spike and enabling work (names ignore letter case)`,
+          });
+        }
+      }
+    }
   });
 export type JiraTrackerConfig = z.infer<typeof JiraTrackerConfigSchema>;
+
+type KindsConfig = Pick<JiraTrackerConfig, 'issueTypes' | 'workKinds'>;
+const lower = (value: string): string => value.toLowerCase();
+
+/**
+ * The issue types that are read as slices: the slice type, and the types `tracker.workKinds`
+ * names for a spike and for enabling work. Without that setting it is the slice type alone, and
+ * every search is exactly what it always was.
+ */
+export function sliceIssueTypes(config: KindsConfig): string[] {
+  const extra = [config.workKinds?.spike?.issueType, config.workKinds?.enabling?.issueType].filter(
+    (type): type is string => type !== undefined,
+  );
+  return [config.issueTypes.slice, ...extra];
+}
+
+/** Whether an issue type's name is one read as a slice. Names ignore letter case. */
+export function isSliceIssueType(config: KindsConfig, name: string): boolean {
+  return sliceIssueTypes(config).some((type) => lower(type) === lower(name));
+}
+
+const quoted = (value: string): string => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+/** The JQL clause for those types: `issuetype = "Story"`, or `issuetype IN ("Story", "Spike")`. */
+export function sliceIssueTypeJql(config: KindsConfig): string {
+  const types = sliceIssueTypes(config);
+  return types.length === 1
+    ? `issuetype = ${quoted(types[0] ?? '')}`
+    : `issuetype IN (${types.map(quoted).join(', ')})`;
+}
+
+/**
+ * What kind of work an issue read as a slice is: a spike or enabling work when its type is the
+ * one named for that, or when it carries the label named for that; otherwise nothing, a slice.
+ * The type is looked at first, then the labels, a spike before enabling work.
+ */
+export function workKindOf(
+  config: KindsConfig,
+  typeName: string,
+  labels: unknown,
+): 'spike' | 'enabling' | undefined {
+  const kinds = config.workKinds;
+  if (!kinds) return undefined;
+  for (const kind of ['spike', 'enabling'] as const) {
+    const type = kinds[kind]?.issueType;
+    if (type !== undefined && lower(type) === lower(typeName)) return kind;
+  }
+  const held = Array.isArray(labels)
+    ? labels.filter((label): label is string => typeof label === 'string').map(lower)
+    : [];
+  for (const kind of ['spike', 'enabling'] as const) {
+    const label = kinds[kind]?.label;
+    if (label !== undefined && held.includes(lower(label))) return kind;
+  }
+  return undefined;
+}
 
 export interface JiraCredentials {
   email: string;

@@ -26,7 +26,8 @@ describe('the sample history', () => {
     const byKey = new Map(items.map((item) => [item.key, item]));
     for (const slice of seed.slices) {
       expect(byKey.get(slice.key)?.transitions.at(-1)?.stage, slice.key).toBe(slice.stage);
-      expect(byKey.get(slice.key)?.kind).toBe('slice');
+      // A spike or enabling work is carried as its own kind; every other is a slice.
+      expect(byKey.get(slice.key)?.kind).toBe(slice.kind ?? 'slice');
     }
     for (const defect of seed.defects ?? []) {
       expect(byKey.get(defect.key)?.transitions.at(-1)?.stage, defect.key).toBe(defect.stage);
