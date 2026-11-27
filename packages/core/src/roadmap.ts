@@ -1,0 +1,539 @@
+import { z } from 'zod';
+import { type Modules, TrackerProblemSchema } from './contract.js';
+import { compareRank } from './rank.js';
+import { mdText } from './report.js';
+import { type Feature, LinkUrlSchema } from './slice.js';
+import { isInDelivery, isReleased, type Stage, stageIndex } from './stage.js';
+
+/**
+ * The roadmap (the book's chapter 5): "not a separate document. It is the ordered list and the
+ * upstream board, redrawn for people who do not read boards." Three bands, drawn from the tracker
+ * each time and never stored. A date appears only where something outside fixes it, or as a
+ * forecast range; nothing here names a stage, a column, a person or a count of tasks.
+ */
+
+/** The most slices one band carries, and the most features. Past it the band is cut and says so. */
+export const MAX_ROADMAP_ITEMS = 500;
+
+const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const Title = z.string().max(300);
+const Key = z.string().min(1).max(100);
+
+export const RoadmapSliceSchema = z.strictObject({
+  key: Key,
+  /** Untrusted: a ticket's title. */
+  title: Title,
+  url: LinkUrlSchema.nullable(),
+  /** The feature the slice is a version of, named beside it. Null for a slice with none. */
+  feature: z.strictObject({ key: Key, title: Title }).nullable(),
+  /**
+   * Whether the tracker gave this slice a place in its order of priority. Those with one come first
+   * in their band and are numbered; those without come last, with no number.
+   */
+  ranked: z.boolean(),
+  /**
+   * Only in Now, and only where Reporting's forecast gave this slice one: the day half of the
+   * trials had released it by, and the day 85 in a hundred had. Always shown together.
+   */
+  forecast: z.strictObject({ likelyBy: Day.nullable(), safelyBy: Day.nullable() }).optional(),
+  /** Only in Now, on a slice with no forecast in a band where others have one: why, in one line. */
+  undated: z.string().min(1).max(200).optional(),
+  /** A point outside the program that fixes a date. Nothing records one yet, so it is always absent today. */
+  neededBy: z.strictObject({ name: z.string().min(1).max(200), date: Day }).optional(),
+  /** Why the slice sits where it does. Nothing records one yet, so it is always absent today. */
+  why: z.string().min(1).max(400).optional(),
+});
+export type RoadmapSlice = z.infer<typeof RoadmapSliceSchema>;
+
+export const RoadmapFeatureSchema = z.strictObject({
+  key: Key,
+  title: Title,
+  url: LinkUrlSchema.nullable(),
+  /** The slices that exist for it and are not out, whichever team has them: its only size. Never a guess. */
+  slices: z.number().int().min(0),
+  /** True when other slices of it are already out: its slices are then those still to do. */
+  othersReleased: z.boolean(),
+  /** Its best-ranked slice. Null is a bare noun: the page points it out. */
+  firstSlice: z.strictObject({ key: Key, title: Title }).nullable(),
+});
+export type RoadmapFeature = z.infer<typeof RoadmapFeatureSchema>;
+
+export const RoadmapResponseSchema = z.strictObject({
+  /** When this was drawn from the tracker. Nothing is kept: the next one is drawn again. */
+  drawnAt: z.iso.datetime(),
+  /** The team it was drawn for, or null for every team. */
+  team: z.string().max(200).nullable(),
+  /** `rank`: the tracker's order of priority. `key`: the tracker gave none, and the note says so. */
+  order: z.strictObject({ by: z.enum(['rank', 'key']), note: z.string().max(400).nullable() }),
+  now: z.strictObject({
+    slices: z.array(RoadmapSliceSchema).max(MAX_ROADMAP_ITEMS),
+    /** Why some or all of the slices carry no dates, in one line. Null when every one has them. */
+    datesNote: z.string().max(400).nullable(),
+  }),
+  next: z.strictObject({ slices: z.array(RoadmapSliceSchema).max(MAX_ROADMAP_ITEMS) }),
+  later: z.strictObject({
+    features: z.array(RoadmapFeatureSchema).max(MAX_ROADMAP_ITEMS),
+    notes: z.array(z.string().max(400)).max(10),
+  }),
+  /** Says that needed-by points are not recorded. Null once any slice carries one. */
+  neededByNote: z.string().max(400).nullable(),
+  problems: z.array(TrackerProblemSchema).max(50),
+});
+export type RoadmapResponse = z.infer<typeof RoadmapResponseSchema>;
+
+/** On with the boards unless `modules.roadmap` says otherwise. */
+export function roadmapOn(modules: Modules): boolean {
+  return modules.roadmap ?? modules.boardSummary;
+}
+
+export const ROADMAP_SHARE_LINE = 'Check with whoever owns priority before sharing.';
+export const ROADMAP_BARE_NOUN =
+  'Nothing goes on the roadmap as a bare noun: this feature has no first slice';
+export const ROADMAP_NEEDED_BY_NOTE =
+  'Needed-by points are not recorded yet, so no date here is fixed by anything outside the program.';
+export const ROADMAP_NO_ORDER =
+  'The tracker gave no order of priority, so this list is in the order the Upstream board falls back to, which is not an order of priority.';
+
+/** What stands in place of a feature's name when the feature could not be read. Never its key. */
+export const ROADMAP_UNREAD_FEATURE = 'a feature that could not be read';
+
+export type RoadmapBandName = 'now' | 'next' | 'later';
+
+/** The three bands' plain headings, in the order they are read. */
+export const ROADMAP_HEADINGS: Record<RoadmapBandName, string> = { now: 'Now', next: 'Next', later: 'Later' };
+export const ROADMAP_EMPTY = {
+  now: 'Nothing is being built now.',
+  next: 'Nothing is agreed and waiting.',
+  later: 'Nothing else has been asked for.',
+} as const;
+
+type RoadmapDrawn = Pick<RoadmapResponse, 'now' | 'next' | 'later'>;
+
+/**
+ * The one line under a band's heading, true of what the band holds: it says "most important first"
+ * only where its slices have a place in the tracker's order, and speaks of dates only where the
+ * band has some. The dates are Reporting's, which takes the slices furthest along first, so the
+ * line says that a slice lower down can be due sooner.
+ */
+export function roadmapBandSays(roadmap: RoadmapDrawn, name: RoadmapBandName): string {
+  if (name === 'later') return 'Asked for. Nothing has been promised, and there are no dates.';
+  const slices = roadmap[name].slices;
+  const ordered = slices.some((slice) => slice.ranked);
+  const order =
+    slices.length === 0
+      ? '.'
+      : ordered
+        ? ', most important first.'
+        : '. The order of importance is not known here.';
+  if (name === 'next') return `Agreed, and next in line when there is room${order} No dates.`;
+  const dated = slices.some((slice) => slice.forecast !== undefined);
+  const dates = !dated
+    ? ''
+    : ` The dates depend on how far along each slice is${ordered ? ', so a slice lower down can be due sooner' : ''}. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.`;
+  return `Being built now${order}${dates}`;
+}
+
+/** What weakens a band, each in one line: its own slices with no place in the order, and why it has no dates. */
+export function roadmapBandNotes(roadmap: RoadmapDrawn, name: RoadmapBandName): string[] {
+  if (name === 'later') return [...roadmap.later.notes];
+  const slices = roadmap[name].slices;
+  const unranked = slices.filter((slice) => !slice.ranked).length;
+  const notes: string[] = [];
+  if (unranked > 0 && unranked < slices.length) {
+    notes.push(
+      `${unranked} of these ${unranked === 1 ? 'has' : 'have'} no place in the order of importance and ${unranked === 1 ? 'comes' : 'come'} last, without a number.`,
+    );
+  }
+  if (name === 'now' && roadmap.now.datesNote !== null) notes.push(roadmap.now.datesNote);
+  return notes;
+}
+
+/** What stands beside a slice's title: its range, or why it has none where others in the band have one. */
+export function roadmapDatesWords(slice: RoadmapSlice, drawnAt: string): string | null {
+  return roadmapRangeWords(slice.forecast, drawnAt) ?? slice.undated ?? null;
+}
+
+/**
+ * "3 slices so far", or "not sliced yet": the only size the roadmap gives a feature. Where other
+ * slices of it are already out, the ones left are "still to do".
+ */
+export function roadmapSized(slices: number, othersReleased = false): string {
+  if (slices === 0) return 'not sliced yet';
+  const some = `${slices} ${slices === 1 ? 'slice' : 'slices'}`;
+  return othersReleased ? `${some} still to do (others already released)` : `${some} so far`;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "12 Dec", with the year only where it is not the year of `inYear`. Days are days in UTC. */
+export function roadmapDay(day: string, inYear?: string): string {
+  const [year, month, date] = day.slice(0, 10).split('-');
+  const words = `${Number(date)} ${MONTHS[Number(month) - 1] ?? '?'}`;
+  return inYear !== undefined && inYear.slice(0, 4) === year ? words : `${words} ${year}`;
+}
+
+/**
+ * A forecast as words: the two dates together. The forecast works in whole weeks, so where both
+ * fall in the same week it says "by" once and says so, and never prints one date twice as if it
+ * were a range. Null when there
+ * is no date to give.
+ */
+export function roadmapRangeWords(
+  forecast: { likelyBy: string | null; safelyBy: string | null } | undefined,
+  drawnAt: string,
+): string | null {
+  if (!forecast || forecast.likelyBy === null) return null;
+  const likely = roadmapDay(forecast.likelyBy, drawnAt);
+  if (forecast.safelyBy === null) return `likely by ${likely}, with no safe date within two years`;
+  if (forecast.safelyBy === forecast.likelyBy) {
+    return `by ${likely} (both dates fall in the same week)`;
+  }
+  return `likely by ${likely}, safely by ${roadmapDay(forecast.safelyBy, drawnAt)}`;
+}
+
+/** "Drawn on 26 Nov 2026 UTC. Team: claims." */
+export function roadmapDrawnLine(
+  roadmap: Pick<RoadmapResponse, 'drawnAt' | 'team'>,
+  team = roadmap.team,
+): string {
+  return `Drawn on ${roadmapDay(roadmap.drawnAt)} UTC. ${team === null ? 'All teams.' : `Team: ${team}.`}`;
+}
+
+/** What a slice needs to be placed: nothing of who works on it or what its tasks are. */
+export interface RoadmapSliceInput {
+  key: string;
+  title: string;
+  stage: Stage;
+  rank: string | null;
+  featureKey: string | null;
+  url: string | null;
+}
+
+export interface RoadmapBandsInput {
+  /** The slices read for the team shown. Released and closed ones may be among them: they are left out. */
+  slices: readonly RoadmapSliceInput[];
+  /**
+   * The slices of every team, where `slices` is one team's. Whether a feature is under way, how
+   * many slices it has and which is its first are facts about the feature, so they are decided
+   * from these; the team only chooses what is shown. Left out, `slices` is every team's.
+   */
+  all?: readonly RoadmapSliceInput[];
+  featureByKey: ReadonlyMap<string, Feature>;
+  /**
+   * The features the tracker lists as not finished, each with how many slices it has in all (at any
+   * stage, for any team) and, where the tracker can say, how many of those are out. Null for a
+   * tracker that lists none: a feature with no slice is then not known of.
+   */
+  listed: ReadonlyArray<{ feature: Feature; slices: number; released?: number | undefined }> | null;
+}
+
+export interface RoadmapBands {
+  order: RoadmapResponse['order'];
+  now: RoadmapSlice[];
+  next: RoadmapSlice[];
+  later: RoadmapFeature[];
+  /** Proposed slices that are under no feature of Later: their feature is already under way, or they have none. */
+  proposedElsewhere: number;
+}
+
+const byKey = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
+
+const MAX_TITLE = 300;
+/** A title as the shape can carry it: one too long is cut, and says so with an ellipsis. */
+const fitted = (title: string): string => {
+  // Counted as the shape counts it, so that what is sent is always what can be read.
+  if (title.length <= MAX_TITLE) return title;
+  // Cut between characters, never through one.
+  let kept = '';
+  for (const letter of title) {
+    if (kept.length + letter.length > MAX_TITLE - 1) break;
+    kept += letter;
+  }
+  return `${kept}\u2026`;
+};
+const named = (feature: Feature | undefined): string => fitted(feature?.title || ROADMAP_UNREAD_FEATURE);
+
+/**
+ * Where everything sits. Now: the slices in delivery. Next: those committed or being shaped. Each
+ * in the tracker's rank across every feature, those with no rank last. Later: the features no team
+ * has under way whose open slices are all still proposed, by their best-ranked slice, then those
+ * with no slice at all. A slice shown is in one band, or counted under one feature of Later, or
+ * counted in `proposedElsewhere`: never two of these.
+ */
+export function roadmapBands(input: RoadmapBandsInput): RoadmapBands {
+  const open = input.slices.filter((slice) => !isReleased(slice.stage));
+  const everyTeam = input.all ?? input.slices;
+  const everyOpen = everyTeam.filter((slice) => !isReleased(slice.stage));
+  const ranked = open.some((slice) => slice.rank !== null);
+  const inOrder = (a: RoadmapSliceInput, b: RoadmapSliceInput): number =>
+    (ranked ? compareRank(a.rank, b.rank) : 0) || byKey(a.key, b.key);
+  const shown = (slice: RoadmapSliceInput): RoadmapSlice => ({
+    key: slice.key,
+    title: fitted(slice.title),
+    url: slice.url,
+    feature:
+      slice.featureKey === null
+        ? null
+        : { key: slice.featureKey, title: named(input.featureByKey.get(slice.featureKey)) },
+    ranked: slice.rank !== null,
+  });
+  const from = stageIndex('being-sliced');
+  const begun = (slice: RoadmapSliceInput): boolean => stageIndex(slice.stage) >= from;
+  const delivering = open.filter((slice) => isInDelivery(slice.stage)).sort(inOrder);
+  const waiting = open.filter((slice) => !isInDelivery(slice.stage) && begun(slice)).sort(inOrder);
+
+  // A feature any team is building or has agreed to is under way, whoever is looking.
+  const underWay = new Set(everyOpen.filter(begun).flatMap((slice) => slice.featureKey ?? []));
+  const sliced = new Set(everyTeam.flatMap((slice) => slice.featureKey ?? []));
+  const out = new Set(
+    everyTeam.filter((slice) => isReleased(slice.stage)).flatMap((slice) => slice.featureKey ?? []),
+  );
+  for (const one of input.listed ?? []) if ((one.released ?? 0) > 0) out.add(one.feature.key);
+  const asked = new Set<string>();
+  let proposedElsewhere = 0;
+  for (const slice of open.filter((one) => !begun(one))) {
+    if (slice.featureKey === null || underWay.has(slice.featureKey)) proposedElsewhere += 1;
+    else asked.add(slice.featureKey);
+  }
+  const everyRanked = everyOpen.some((slice) => slice.rank !== null);
+  const featureOrder = (a: RoadmapSliceInput, b: RoadmapSliceInput): number =>
+    (everyRanked ? compareRank(a.rank, b.rank) : 0) || byKey(a.key, b.key);
+  const later = [...asked]
+    .map((key) => {
+      // Every team's proposed slices of it: the feature's size is the feature's.
+      const slices = everyOpen.filter((slice) => slice.featureKey === key).sort(featureOrder);
+      return { key, first: slices[0] as RoadmapSliceInput, slices };
+    })
+    .sort((a, b) => (everyRanked ? compareRank(a.first.rank, b.first.rank) : 0) || byKey(a.key, b.key))
+    .map(({ key, first, slices }): RoadmapFeature => {
+      const feature = input.featureByKey.get(key);
+      return {
+        key,
+        title: named(feature),
+        url: feature?.url ?? null,
+        slices: slices.length,
+        othersReleased: out.has(key),
+        firstSlice: { key: first.key, title: fitted(first.title) },
+      };
+    });
+  // A feature with no slice at all has no rank to stand on: after the others, in key order.
+  const bare = (input.listed ?? [])
+    .filter(({ feature, slices }) => slices === 0 && !sliced.has(feature.key))
+    .sort((a, b) => byKey(a.feature.key, b.feature.key))
+    .map(
+      ({ feature }): RoadmapFeature => ({
+        key: feature.key,
+        title: named(feature),
+        url: feature.url ?? null,
+        slices: 0,
+        othersReleased: false,
+        firstSlice: null,
+      }),
+    );
+
+  return {
+    order: ranked
+      ? { by: 'rank', note: null }
+      : { by: 'key', note: open.length === 0 ? null : ROADMAP_NO_ORDER },
+    now: delivering.map(shown),
+    next: waiting.map(shown),
+    later: [...later, ...bare],
+    proposedElsewhere,
+  };
+}
+
+/** What a copy to share may show beyond the page's own default. */
+export interface RoadmapCopyOptions {
+  /** Ticket keys beside each title. Off unless asked for: the roadmap is for people who do not read boards. */
+  keys?: boolean;
+}
+
+/** The lines under a slice's title: its needed-by point and its why, each only when it has one. */
+function sliceExtras(slice: RoadmapSlice): string[] {
+  return [
+    ...(slice.neededBy ? [`Needed by ${roadmapDay(slice.neededBy.date)}: ${slice.neededBy.name}`] : []),
+    ...(slice.why ? [`Why here: ${slice.why}`] : []),
+  ];
+}
+
+/** What stands above the bands, after the date and the line about sharing. */
+function roadmapNotes(roadmap: RoadmapResponse): string[] {
+  return [
+    ...(roadmap.order.note === null ? [] : [roadmap.order.note]),
+    ...(roadmap.neededByNote === null ? [] : [roadmap.neededByNote]),
+  ];
+}
+
+/** A feature of Later in one line after its name: its size, and its first slice or that it has none. */
+export function roadmapFeatureWords(feature: RoadmapFeature): string {
+  return `${roadmapSized(feature.slices, feature.othersReleased)}. ${
+    feature.firstSlice === null ? `${ROADMAP_BARE_NOUN}.` : `First slice: ${feature.firstSlice.title}`
+  }`;
+}
+
+/**
+ * The roadmap as Markdown, to copy and share. Every piece of text from a ticket is escaped so that
+ * it is only ever text, by the report's own rule. It carries no link at all. Only a slice with a
+ * place in the order is numbered.
+ */
+export function roadmapMarkdown(roadmap: RoadmapResponse, options: RoadmapCopyOptions = {}): string {
+  const key = (value: string): string => (options.keys === true ? `${mdText(value)} ` : '');
+  const out = [
+    '# Roadmap',
+    '',
+    roadmapDrawnLine(roadmap, roadmap.team === null ? null : mdText(roadmap.team)),
+    ROADMAP_SHARE_LINE,
+    '',
+  ];
+  for (const note of roadmapNotes(roadmap)) out.push(mdText(note), '');
+  if (roadmap.problems.length > 0) {
+    out.push('This roadmap is incomplete:', '', ...roadmap.problems.map((p) => `- ${mdText(p.message)}`), '');
+  }
+  const slices = (list: readonly RoadmapSlice[]): void => {
+    let place = 0;
+    for (const slice of list) {
+      if (slice.ranked) place += 1;
+      const dates = roadmapDatesWords(slice, roadmap.drawnAt);
+      out.push(
+        `${slice.ranked ? `${place}.` : '-'} ${key(slice.key)}**${mdText(slice.title)}**${slice.feature ? ` (${mdText(slice.feature.title)})` : ''}${dates === null ? '' : `: ${mdText(dates)}`}`,
+        ...sliceExtras(slice).map((line) => `   - ${mdText(line)}`),
+      );
+    }
+    if (list.length > 0) out.push('');
+  };
+  const band = (name: RoadmapBandName, empty: boolean): void => {
+    out.push(`## ${ROADMAP_HEADINGS[name]}`, '', roadmapBandSays(roadmap, name), '');
+    for (const note of roadmapBandNotes(roadmap, name)) out.push(mdText(note), '');
+    if (empty) out.push(ROADMAP_EMPTY[name], '');
+  };
+  band('now', roadmap.now.slices.length === 0);
+  slices(roadmap.now.slices);
+  band('next', roadmap.next.slices.length === 0);
+  slices(roadmap.next.slices);
+  band('later', roadmap.later.features.length === 0);
+  for (const feature of roadmap.later.features) {
+    out.push(
+      `- ${key(feature.key)}**${mdText(feature.title)}** (${roadmapSized(feature.slices, feature.othersReleased)}). ${
+        feature.firstSlice === null
+          ? `${ROADMAP_BARE_NOUN}.`
+          : `First slice: ${mdText(feature.firstSlice.title)}`
+      }`,
+    );
+  }
+  return `${out.join('\n').trimEnd()}\n`;
+}
+
+const xml = (text: string): string =>
+  text
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+/** Breaks a line of words to at most `width` characters a line. A word longer than that is cut. */
+function wrap(text: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.replace(/\s+/g, ' ').trim().split(' ')) {
+    let rest = word;
+    while (Array.from(rest).length > width) {
+      if (line !== '') lines.push(line);
+      line = '';
+      lines.push(Array.from(rest).slice(0, width).join(''));
+      rest = Array.from(rest).slice(width).join('');
+    }
+    if (line === '') line = rest;
+    else if (Array.from(line).length + 1 + Array.from(rest).length <= width) line += ` ${rest}`;
+    else {
+      lines.push(line);
+      line = rest;
+    }
+  }
+  if (line !== '') lines.push(line);
+  return lines;
+}
+
+const SVG_WIDTH = 720;
+const SVG_PAD = 28;
+
+/**
+ * The roadmap as a picture: one SVG, made from the same answer as the page, with the same words.
+ * It holds only shapes and text. Nothing in it links anywhere or fetches anything, and every piece
+ * of text from a ticket is escaped so that it is only ever text. Light on purpose: it is for
+ * pasting into a document or a slide.
+ */
+export function roadmapSvg(roadmap: RoadmapResponse, options: RoadmapCopyOptions = {}): string {
+  const body: string[] = [];
+  let y = SVG_PAD;
+  /** One paragraph: wrapped, drawn, and the pen moved below it. */
+  const say = (
+    text: string,
+    style: { size: number; weight?: number; fill?: string; indent?: number; after?: number },
+  ): void => {
+    const indent = style.indent ?? 0;
+    // A rough width for a proportional face: wide enough that no line runs off the picture.
+    const chars = Math.max(12, Math.floor((SVG_WIDTH - 2 * SVG_PAD - indent) / (style.size * 0.56)));
+    for (const line of wrap(text, chars)) {
+      y += Math.round(style.size * 1.4);
+      body.push(
+        `<text x="${SVG_PAD + indent}" y="${y}" font-size="${style.size}" font-weight="${style.weight ?? 400}" fill="${style.fill ?? '#1c2530'}">${xml(line)}</text>`,
+      );
+    }
+    y += style.after ?? 4;
+  };
+  const muted = '#51606f';
+  const key = (value: string): string => (options.keys === true ? `${value} ` : '');
+  const heading = (name: RoadmapBandName, empty: boolean): void => {
+    y += 14;
+    body.push(`<rect x="${SVG_PAD}" y="${y}" width="${SVG_WIDTH - 2 * SVG_PAD}" height="2" fill="#1c2530"/>`);
+    y += 4;
+    say(ROADMAP_HEADINGS[name], { size: 20, weight: 700 });
+    say(roadmapBandSays(roadmap, name), { size: 13, fill: muted, after: 8 });
+    for (const note of roadmapBandNotes(roadmap, name)) say(note, { size: 13, fill: muted, after: 8 });
+    if (empty) say(ROADMAP_EMPTY[name], { size: 14 });
+  };
+  const slices = (list: readonly RoadmapSlice[]): void => {
+    let place = 0;
+    for (const slice of list) {
+      if (slice.ranked) place += 1;
+      say(`${slice.ranked ? `${place}. ` : ''}${key(slice.key)}${slice.title}`, {
+        size: 15,
+        weight: 600,
+        after: 0,
+      });
+      const dates = roadmapDatesWords(slice, roadmap.drawnAt);
+      const under = [...(slice.feature ? [slice.feature.title] : []), ...(dates === null ? [] : [dates])];
+      if (under.length > 0) say(under.join(': '), { size: 13, fill: muted, indent: 22, after: 0 });
+      for (const line of sliceExtras(slice)) say(line, { size: 13, indent: 22, after: 0 });
+      y += 8;
+    }
+  };
+
+  say('Roadmap', { size: 26, weight: 700, after: 2 });
+  say(roadmapDrawnLine(roadmap), { size: 13, fill: muted, after: 0 });
+  say(ROADMAP_SHARE_LINE, { size: 13, weight: 600, after: 6 });
+  for (const note of roadmapNotes(roadmap)) say(note, { size: 13, fill: muted });
+  if (roadmap.problems.length > 0) {
+    say('This roadmap is incomplete:', { size: 13, weight: 600, after: 0 });
+    for (const problem of roadmap.problems) say(problem.message, { size: 13, indent: 12, after: 0 });
+  }
+  heading('now', roadmap.now.slices.length === 0);
+  slices(roadmap.now.slices);
+  heading('next', roadmap.next.slices.length === 0);
+  slices(roadmap.next.slices);
+  heading('later', roadmap.later.features.length === 0);
+  for (const feature of roadmap.later.features) {
+    say(`${key(feature.key)}${feature.title}`, { size: 15, weight: 600, after: 0 });
+    say(roadmapFeatureWords(feature), { size: 13, fill: muted, indent: 22, after: 8 });
+  }
+  const height = y + SVG_PAD;
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${SVG_WIDTH}" height="${height}" viewBox="0 0 ${SVG_WIDTH} ${height}" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Roadmap">`,
+    `<rect width="${SVG_WIDTH}" height="${height}" fill="#ffffff"/>`,
+    ...body,
+    '</svg>',
+    '',
+  ].join('\n');
+}

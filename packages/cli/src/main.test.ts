@@ -18,7 +18,7 @@ function io(env: Record<string, string | undefined> = { RANGEFINDER_CONFIG: DEMO
 test('slices prints a line per slice', async () => {
   const t = io();
   expect(await run(['slices'], t.value)).toBe(0);
-  expect(t.out).toHaveLength(15);
+  expect(t.out).toHaveLength(17);
   // The upstream stages are named as they are, and nothing released or closed is listed.
   expect(t.out.some((l) => /^CLAIM-20\s+committed\s/.test(l))).toBe(true);
   expect(t.out.some((l) => /^RENEW-3\s+being-shaped\s/.test(l))).toBe(true);
@@ -44,6 +44,8 @@ test('slices --json matches the API shape', async () => {
     'RENEW-1',
     'CLAIM-20',
     'RENEW-3',
+    'END-1',
+    'END-2',
     'RENEW-4',
     'OPS-7',
     'RENEW-2',

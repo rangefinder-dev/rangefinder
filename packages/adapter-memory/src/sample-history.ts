@@ -205,6 +205,8 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
     ],
   ],
   ['RENEW-4', 'sales', [['proposed', 18]]],
+  ['END-1', 'sales', [['proposed', 14]]],
+  ['END-2', 'sales', [['proposed', 14]]],
 ];
 
 /** A defect raised so long ago, built, tested and released. */

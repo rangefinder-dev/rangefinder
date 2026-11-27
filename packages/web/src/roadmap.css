@@ -1,0 +1,132 @@
+/*
+ * The roadmap: three bands, read top to bottom, for people who do not read boards. Phone width
+ * first: one column, nothing that scrolls sideways. Written only with the shared design tokens,
+ * each with its light value as a fallback. Everything is said in words; colour only backs them up.
+ */
+
+.roadmap {
+  max-width: 760px;
+}
+
+.roadmap-drawn {
+  margin: 0 0 var(--gap, 8px);
+  font-weight: 600;
+}
+
+.roadmap-note {
+  margin: 0 0 var(--gap, 8px);
+}
+
+.roadmap-band {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 2px solid var(--text, #161a22);
+}
+
+.roadmap-band h2 {
+  margin: 0 0 2px;
+  font-size: 1.25rem;
+}
+
+.roadmap-explains {
+  margin: 0 0 10px;
+}
+
+.roadmap-empty {
+  margin: 0;
+}
+
+/* The slices with no place in the order follow the numbered ones, apart from them. */
+.roadmap-list + .roadmap-list-unplaced {
+  margin-top: var(--gap, 8px);
+}
+
+.roadmap-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap, 8px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: roadmap;
+}
+
+.roadmap-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #dde1e7);
+  border-radius: var(--radius, 6px);
+  background: var(--surface, #ffffff);
+  overflow-wrap: anywhere;
+}
+
+/* The place in the order is said by a number, in Now and Next: they are ordered lists. */
+ol.roadmap-list > .roadmap-item {
+  counter-increment: roadmap;
+  padding-left: 40px;
+  position: relative;
+}
+
+ol.roadmap-list > .roadmap-item::before {
+  content: counter(roadmap) ".";
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  color: var(--muted, #586172);
+  font-variant-numeric: tabular-nums;
+}
+
+.roadmap-title {
+  font-weight: 600;
+  font-size: 0.9375rem;
+}
+
+.roadmap-key {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+}
+
+.roadmap-range,
+.roadmap-needed {
+  font-weight: 600;
+}
+
+.roadmap-bare {
+  padding: 4px 8px;
+  border-radius: var(--radius, 6px);
+  background: var(--warn-bg, #fff1d6);
+  color: var(--warn, #7a4a00);
+}
+
+.roadmap-share {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border, #dde1e7);
+}
+
+.roadmap-share-line {
+  margin: 0 0 var(--gap, 8px);
+  font-weight: 600;
+}
+
+.roadmap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap, 8px);
+}
+
+.roadmap-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control, 32px);
+}
+
+@media print {
+  .roadmap-actions {
+    display: none;
+  }
+}

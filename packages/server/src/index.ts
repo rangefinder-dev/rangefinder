@@ -13,6 +13,7 @@ export * from './release-pack.js';
 export * from './reporting.js';
 export * from './review-run.js';
 export * from './reviews.js';
+export * from './roadmap.js';
 export * from './schedule.js';
 export * from './settings.js';
 export * from './slices.js';

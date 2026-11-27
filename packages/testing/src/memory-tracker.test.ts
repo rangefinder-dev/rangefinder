@@ -15,7 +15,13 @@ test('failNextCall makes the next call reject with PortUnavailableError, once', 
 
 test('sample data is the insurer example', () => {
   const d = sampleData();
-  expect(d.features.map((f) => f.title)).toEqual(['Get a quote and buy', 'Make a claim', 'Renew a policy']);
+  expect(d.features.map((f) => f.title)).toEqual([
+    'Get a quote and buy',
+    'Make a claim',
+    'Renew a policy',
+    'Cancel a policy',
+    'Pay monthly',
+  ]);
   expect(d.slices.find((s) => s.key === 'CLAIM-1')?.title).toBe(
     'Claim for one item with a photo of the receipt',
   );
