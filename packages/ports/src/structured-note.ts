@@ -22,24 +22,30 @@ export class StructuredNoteTooLongError extends Error {
   }
 }
 
-const oneLine = (text: string): string =>
+const oneLine = (text: string, max = 300): string =>
   text
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 300);
+    .slice(0, max);
 
 /**
  * The note's text. Every character a tracker's writer would tidy away is written as a JSON
  * escape, so that what is read back is what was kept. Throws StructuredNoteTooLongError when it
  * would not fit.
  */
-export function structuredNoteText(summary: string, value: Record<string, unknown>): string {
+export function structuredNoteText(
+  summary: string,
+  value: Record<string, unknown>,
+  /** More lines for whoever reads the ticket, under the first: each made one plain line. Nothing reads them back. */
+  more: readonly string[] = [],
+): string {
   const data = JSON.stringify(value).replace(
     /[\u007f-\u009f\u2028\u2029]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
   );
-  const text = `${oneLine(summary) || 'A record.'}\n${STRUCTURED_NOTE_LINE}\n${data}`;
+  const lines = more.map((line) => oneLine(line, 600)).filter((line) => line !== '' && !line.startsWith('{'));
+  const text = [oneLine(summary) || 'A record.', ...lines, STRUCTURED_NOTE_LINE, data].join('\n');
   if (text.length > MAX_NOTE_CHARS) throw new StructuredNoteTooLongError();
   return text;
 }

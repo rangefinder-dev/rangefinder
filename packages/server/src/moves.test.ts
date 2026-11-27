@@ -2545,3 +2545,84 @@ describe('what the roadmap costs Jira for the whys', () => {
     expect(first.others).toBe(14);
   });
 });
+
+describe('what is remembered of whether an item is a slice, past the bound on gate readings', () => {
+  const FULL = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': null } } };
+  const used = async (h: Harness) => {
+    await connect(h, ADA, ADA_TOKEN);
+    for (let i = 0; i < 20; i += 1) {
+      await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    }
+  };
+  const itemReads = (h: Harness, from: number, key: string) =>
+    h
+      .all()
+      .slice(from)
+      // The one reading of the item made to learn what it is: its type and its parent, and no more.
+      .filter(
+        (call) =>
+          call.method === 'GET' &&
+          call.path.startsWith(`/rest/api/3/issue/${key}?`) &&
+          /fields=issuetype(%2C|,)parent$/.test(call.path),
+      ).length;
+
+  test('is kept for 30 seconds and no longer: after that the one item is read again', async () => {
+    const h = harness({ ...FULL, tracker: jira({ enabled: true, perMinute: 4 }) });
+    await used(h);
+    let from = h.all().length;
+    await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
+    expect(itemReads(h, from, 'CLAIM-3')).toBe(1);
+    // Within the 30 seconds: nothing is read for it.
+    h.now.at += 29_000;
+    from = h.all().length;
+    await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
+    expect(h.all().length).toBe(from);
+    // Past them, and still past the bound on readings (the minute is not over): read once more.
+    h.now.at += 2_000;
+    from = h.all().length;
+    const again = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
+    expect([again.status, again.body.error]).toEqual([409, 'comment_needed']);
+    expect(itemReads(h, from, 'CLAIM-3')).toBe(1);
+    expect(h.all().length).toBe(from + 1);
+  });
+
+  test('a task remembered as no slice that has since become a story is asked for the comment once the 30 seconds are over', async () => {
+    const both = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': 1 } } };
+    const h = harness({ ...both, tracker: jira({ enabled: true, perMinute: 4 }) });
+    await used(h);
+    // Read once, found to be a task, moved with nothing asked: and that is remembered.
+    const first = await h.as(ADA).send('POST', '/api/issues/CLAIM-12/move', { toStage: 'in-build' });
+    expect(first.status).toBe(200);
+    // Somebody makes the task a story of its own, in Jira.
+    const task = h.jira.issue('CLAIM-12');
+    if (task) {
+      task.fields.issuetype = { name: 'Story' };
+      task.fields.parent = undefined;
+    }
+    h.now.at += 31_000;
+    const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-12/move', { toStage: 'in-testing' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+  });
+
+  test('a change of type seen in a reading made for gates replaces what was remembered at once', async () => {
+    const h = harness({ ...FULL, tracker: jira({ enabled: true, perMinute: 4 }) });
+    await connect(h, ADA, ADA_TOKEN);
+    // A reading for gates sees CLAIM-3 as a slice.
+    const seen = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
+    expect([seen.status, seen.body.error]).toEqual([409, 'comment_needed']);
+    // It becomes a defect in Jira, and the next reading for gates finds no slice of that key.
+    const issue = h.jira.issue('CLAIM-3');
+    if (issue) issue.fields.issuetype = { name: 'Bug', subtask: false };
+    h.now.at += 11_000;
+    const next = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
+    expect(next.status).toBe(200);
+    for (let i = 0; i < 18; i += 1) {
+      await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    }
+    // Past the bound now, inside the 30 seconds of that reading: what it saw is used, and nothing is read.
+    const before = h.all().length;
+    const after = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
+    expect(JSON.stringify(after.body)).not.toMatch(/could not be checked|comment_needed/);
+    expect(itemReads(h, before, 'CLAIM-3')).toBe(0);
+  });
+});

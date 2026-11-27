@@ -316,6 +316,8 @@ const WINDOW_MS = 60_000;
 const READS_PER_MOVE = 5;
 /** How many people's counts are held at once: past this the longest idle are dropped. */
 const MAX_COUNTED = 10_000;
+/** How long the answer to "is this item a slice" is used past the bound on gate readings: 30 seconds. */
+const REMEMBERED_AS_SLICE_MS = 30_000;
 
 export interface MovesOptions {
   /** Milliseconds since the epoch, for tests that must not wait a minute. */
@@ -342,7 +344,7 @@ export class Moves {
    * What the last reading made for gates found each key to be: a slice, or not one. Looked at
    * only when no reading may be made, to know whom to ask for a gate comment without one.
    */
-  readonly #readAsSlice = new Map<string, boolean>();
+  readonly #readAsSlice = new Map<string, { slice: boolean; at: number }>();
   /** What each person's moves asked of Jira lately, in requests: when, and how many. Newest last. */
   readonly #calls = new Map<string, Array<{ at: number; calls: number }>>();
 
@@ -654,13 +656,17 @@ export class Moves {
 
   /**
    * Whether the issue is a slice, for when no reading for gates may be made. What the last such
-   * reading found is used when there is one. Otherwise that one item is read, once, for its type
+   * reading found is used when there is one no older than 30 seconds. Otherwise that one item is read, once, for its type
    * and parent only (never a board), and what it is, is remembered. When even that cannot be
    * read, or the tracker cannot say, it is taken for a slice: a gate is never skipped for one.
    */
   async #knownSlice(deps: Deps, key: string): Promise<boolean> {
     const held = this.#readAsSlice.get(key);
-    if (held !== undefined) return held;
+    if (held !== undefined) {
+      // Kept for a short time only: an item can be made another type in the tracker at any moment.
+      if (this.#now() - held.at < REMEMBERED_AS_SLICE_MS) return held.slice;
+      this.#readAsSlice.delete(key);
+    }
     let slice = true;
     let learnt = false;
     try {
@@ -676,9 +682,14 @@ export class Moves {
     return slice;
   }
 
+  /**
+   * What a reading just found the item to be, with when. Every reading that says what the item
+   * is comes through here, so an answer is never used across a change of type that a reading
+   * has seen: the newer reading takes its place at once, whatever the older one said.
+   */
   #remember(key: string, slice: boolean): void {
     this.#readAsSlice.delete(key);
-    this.#readAsSlice.set(key, slice);
+    this.#readAsSlice.set(key, { slice, at: this.#now() });
     if (this.#readAsSlice.size > MAX_COUNTED) {
       const oldest = this.#readAsSlice.keys().next().value;
       if (oldest !== undefined) this.#readAsSlice.delete(oldest);

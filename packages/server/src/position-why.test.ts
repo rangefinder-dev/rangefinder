@@ -284,3 +284,29 @@ test('a note written before earlier whys were kept still reads, and the next why
     { why: 'The first.', by: 'Old Hand', at: '2026-11-20T09:00:00.000Z', above: 'CLAIM-20' },
   ]);
 });
+
+test('the seventh why says that the earliest of the earlier reasons is no longer kept; the sixth, which drops nothing, says nothing', async () => {
+  const { post } = setup();
+  const said: string[][] = [];
+  for (let i = 1; i <= 7; i += 1) {
+    const res = await post('CLAIM-2', { why: `Reason ${i}.` });
+    said.push(PositionWhyResponseSchema.parse(await res.json()).notices);
+  }
+  expect(said.slice(0, 6)).toEqual([[], [], [], [], [], []]);
+  expect(said[6]).toEqual(['The earliest of the earlier reasons is no longer kept.']);
+});
+
+test('the earlier whys are in the part of the note people read on the ticket, newest first, under the current one', async () => {
+  const { post, notes } = setup();
+  for (let i = 1; i <= 3; i += 1) {
+    await post('CLAIM-2', { why: `Reason ${i}.` }, { ...JSON_HEADERS, 'x-test-user': i % 2 ? 'ana' : 'ben' });
+  }
+  const lines = (notes()[0]?.text ?? '').split('\n');
+  expect(lines[0]).toBe('Why CLAIM-2 is ahead of what follows: Reason 3.');
+  expect(lines[1]).toBe('Earlier reasons, newest first:');
+  expect(lines[2]).toMatch(/^- \d{4}-\d{2}-\d{2}: Reason 2\. \(Person ben, when ahead of CLAIM-20\)$/);
+  expect(lines[3]).toMatch(/^- \d{4}-\d{2}-\d{2}: Reason 1\. \(Ana Lima, when ahead of CLAIM-20\)$/);
+  // The line Rangefinder reads is still the last one, and still reads.
+  expect(JSON.parse(lines.at(-1) ?? '').earlier).toHaveLength(2);
+  expect(lines).toHaveLength(6);
+});
