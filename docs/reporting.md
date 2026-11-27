@@ -191,6 +191,18 @@ Not checked against a real site:
 
 An answer in any other shape is reported as the tracker being unavailable, with the cause in the server's log. It is never turned into a history that is quietly wrong.
 
+## Spikes and enabling work
+
+Work the boards recognise beside a slice ([shape.md](shape.md)) is counted apart from slices, and this is how:
+
+- **Throughput.** A spike or enabling work is never a slice reaching ready for release, and never a slice released. It has a series of its own, "Spikes and enabling work reaching ready for release", shown under the team's throughput and as a column of the weekly table. The series is there only when the history holds such work; with none the measures are exactly what they were.
+- **Cycle time and the forecast** are of slices, and do not include it.
+- **Work in progress and ageing** include it, since it fills a column like any work. In the list of what is ageing it says what it is: "CLAIM-15 (spike)".
+- **The report.** In "unplanned work", the share is of slices and defects that reached ready for release; a spike or enabling work is in neither number.
+- **The names of a designer and a technical lead** kept in a slice's shape are in no measure and no report.
+
+The tracker's history says which kind an item is. For Jira that is `tracker.workKinds` ([jira.md](jira.md)); the sample data has one of each.
+
 ## Not there yet
 
 - Tasks in the history, so the team's throughput in tasks says n/a.

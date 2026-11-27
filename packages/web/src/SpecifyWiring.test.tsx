@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BoardPage } from './BoardPage';
@@ -143,6 +144,71 @@ const renderBoard = () =>
       <BoardPage />
     </MemoryRouter>,
   );
+
+describe('the slice page, when the shape changes', () => {
+  it('reads the specification again, so that the ready conditions under it are the ones that hold now', async () => {
+    const unmet = {
+      id: 'design',
+      met: false,
+      reason: 'No design is linked, and nothing says why none is needed.',
+    };
+    const met = {
+      id: 'design',
+      met: true,
+      reason: 'No design is linked. The shape note says why none is needed: "No user interface."',
+    };
+    const other = { id: 'solution-design', met: false, reason: 'No solution design is linked.' };
+    let shaped = false;
+    const shapePage = () => ({
+      canWrite: true,
+      shape: shaped
+        ? {
+            version: 1,
+            sliceKey: 'CLAIM-1',
+            designNotNeeded: 'No user interface.',
+            by: 'Ana Lima',
+            at: '2026-11-25T09:00:00.000Z',
+          }
+        : null,
+      conditions: [shaped ? met : unmet, other],
+      feature: null,
+      notices: [],
+    });
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/shape')) {
+        if (init?.method === 'POST') shaped = true;
+        return jsonResponse(200, shapePage());
+      }
+      if (url.endsWith('/specify')) {
+        return jsonResponse(200, {
+          ...specifyPage,
+          conditions: specifyPage.conditions.map((one) => (one.id === 'design' && shaped ? met : one)),
+        });
+      }
+      if (url.endsWith('/gate-log')) return jsonResponse(200, { entries: [] });
+      if (url.endsWith('/pull-requests')) return jsonResponse(200, { pullRequests: [], problems: [] });
+      return jsonResponse(200, sliceDetail);
+    });
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: false, specify: true }}>
+        <MemoryRouter initialEntries={['/slices/CLAIM-1']}>
+          <Routes>
+            <Route path="/slices/:key" element={<SlicePage />} />
+          </Routes>
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    const ready = async () =>
+      within(await screen.findByRole('list', { name: 'Ready to build?' })).getAllByRole('listitem')[6];
+    expect(await ready()).toHaveTextContent('Not met: The slice has a design');
+    await userEvent.click(await screen.findByRole('button', { name: 'Say why no design is needed' }));
+    await userEvent.type(screen.getByLabelText('Why this slice needs no design'), 'No user interface.');
+    await userEvent.click(screen.getByRole('button', { name: 'Keep this' }));
+    await waitFor(async () => expect(await ready()).toHaveTextContent('Met: The slice has a design'));
+  });
+});
 
 describe('the walk of the board, on slices shaped and not started', () => {
   it('says nothing when the server says nothing of them', async () => {

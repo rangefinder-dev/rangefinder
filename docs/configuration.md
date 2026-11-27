@@ -89,6 +89,28 @@ tracker:
 
 A task whose repo leads to no story of the slice, or to more than one, is not created until the person approving picks a story for it, or it is left uncreated; approval is not blocked by it. `rangefinder check` warns of a platform with no repos, a repo two platforms claim (placed without asking only when the slice has a story for just one of the two), and a configured repo (`sourceControl.repos`, `plan.draft.checkouts`) that is no platform's. With `tracker.kind: memory` and `groupedSlice: true` the sample slice's platforms have one repo each (`insurer/ios-app`, `insurer/android-app`, `insurer/web-app`), it has tasks under its stories, and with `groupedNotes: true` its plan has a task in `insurer/claims-service`, which is no platform's, so the unplaced path can be seen. The whole of it is in "Tasks by repo" in [jira.md](jira.md).
 
+### `tracker.workKinds`
+
+Spikes and enabling work: work the boards recognise beside a slice ([shape.md](shape.md)). Jira only, and set in the file only. Each kind is recognised by an issue type, by a label on a story, or by either:
+
+```yaml
+tracker:
+  workKinds:
+    spike:
+      issueType: Spike # an issue type that stands on its own, like a story
+    enabling:
+      label: enabling # a label on a story; letter case is ignored
+```
+
+| Setting                                | Default | Meaning                                                                                                                                                                                                            |
+| :------------------------------------- | :------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tracker.workKinds.spike.issueType`    | none    | The name of the issue type that is a spike: one line of 1 to 100 characters. Issues of it are read with the stories, under the same scope. Not the slice, task, feature or defect type, and not the enabling type. |
+| `tracker.workKinds.spike.label`        | none    | A label that makes a story a spike: 1 to 255 characters with no spaces.                                                                                                                                            |
+| `tracker.workKinds.enabling.issueType` | none    | As for a spike, for enabling work.                                                                                                                                                                                 |
+| `tracker.workKinds.enabling.label`     | none    | As for a spike, for enabling work. Not the spike's label.                                                                                                                                                          |
+
+A kind that is named needs an issue type or a label. Left out altogether, nothing is recognised, nothing more is asked of Jira and every search is exactly what it was. See [jira.md](jira.md), "Spikes and enabling work". The sample data (`kind: memory`) has one of each and needs no setting.
+
 ### `tracker.moves`
 
 Whether signed-in people may move work from the boards, each as themselves with their own Jira account. Only ever set in this file; left out, nothing can be moved and nothing changes. [moves.md](moves.md) has the whole of it.
@@ -244,18 +266,20 @@ Run a harness read-only and sandboxed; the presets do. A model API whose key is 
 
 See [board.md](board.md). Among the `board` settings:
 
-| Setting                    | Meaning                                                                                                                                                                                                                                                                      |
-| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `board.upstreamLimit`      | The book's limit on the Upstream board's In delivery column: the most slices that may be in delivery at once. A whole number from 1 to 1000, or `null` (the default) for no limit. With it the heading says "5 of 4 slices, over limit".                                     |
-| `board.releasedWithinDays` | How long a released or closed slice stays on the Upstream and Release boards: 1 to 90 days, default 14.                                                                                                                                                                      |
-| `board.limits`             | The Team board's work-in-progress limits, by column. A column left out takes the book's suggested limit (Ready 6, In build 4, In testing 3), and the board says it is a suggestion; In review and Handover have none until one is set. See [board.md](board.md), "Settings". |
+| Setting                    | Meaning                                                                                                                                                                                                                                                                                                                                                 |
+| :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `board.upstreamLimit`      | The book's limit on the Upstream board's In delivery column: the most slices that may be in delivery at once. A whole number from 1 to 1000, or `null` (the default) for no limit. With it the heading says "5 of 4 slices, over limit".                                                                                                                |
+| `board.shapedLimit`        | The most slices one team may have shaped and not started (sitting in Ready, or before it and meeting every ready condition) before it is pointed out on the Upstream board and in Walk the board. A whole number from 1 to 1000; the default is 2, the book's number; `null` turns the advice off. It advises and is no gate. See [shape.md](shape.md). |
+| `board.releasedWithinDays` | How long a released or closed slice stays on the Upstream and Release boards: 1 to 90 days, default 14.                                                                                                                                                                                                                                                 |
+| `board.limits`             | The Team board's work-in-progress limits, by column. A column left out takes the book's suggested limit (Ready 6, In build 4, In testing 3), and the board says it is a suggestion; In review and Handover have none until one is set. See [board.md](board.md), "Settings".                                                                            |
 
 ```yaml
 board:
   upstreamLimit: 4
+  shapedLimit: 2 # the default; null for no advice
 ```
 
-The three settings in that table, with `tracker.defects.urgentPriorities` and `tracker.stageLabels` ([jira.md](jira.md)) and the three of `plan.serverDraft` named above, are the ones an admin can also change from the Settings page when a `store` is configured. The file's value is then the default, and "Return to the config file's value" on the page goes back to it. `rangefinder settings export` prints the values in use, as YAML under these same keys.
+The four settings in that table, with `tracker.defects.urgentPriorities` and `tracker.stageLabels` ([jira.md](jira.md)) and the three of `plan.serverDraft` named above, are the ones an admin can also change from the Settings page when a `store` is configured. The file's value is then the default, and "Return to the config file's value" on the page goes back to it. `rangefinder settings export` prints the values in use, as YAML under these same keys.
 
 ## `admins` and `store`
 

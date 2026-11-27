@@ -481,6 +481,35 @@ describe('a why on a line, in the note', () => {
     expect(specNotes(read.spec, null).single).toBe(EARLIER);
   });
 
+  it('a version 1 note holding a decision with no reason: the line Rangefinder reads is written back character for character, and the part people read differs by the words "No reason given." alone', async () => {
+    const w = world();
+    const spec = await specFor(w.tracker, {
+      type: 'add-decision',
+      what: 'Photos are kept for a year',
+      why: '',
+    });
+    expect(spec.version).toBe(1);
+    const now = specNotes(spec, null).single ?? '';
+    const data = now.split('\n').at(-1) ?? '';
+    const SAID = '- 2026-11-25: Photos are kept for a year No reason given. (Ana Lima)';
+    expect(now.split('\n')).toContain(SAID);
+    // As a version before "No reason given." wrote the same specification: the decision's line ends at who decided.
+    const before = now.replace(SAID, '- 2026-11-25: Photos are kept for a year (Ana Lima)');
+    expect(before).not.toContain('No reason given.');
+    await w.writer.upsertNote('CLAIM-1', { marker: SPEC_MARKER, text: before, actor: ana });
+    const read = await kept(w.tracker);
+    expect(read.problems).toEqual([]);
+    const again = (specNotes(read.spec, null).single ?? '').split('\n');
+    // The data line: identical.
+    expect(again.at(-1)).toBe(data);
+    expect(again.at(-1)).toBe(before.split('\n').at(-1));
+    // The readable part: that one decision's line gains the sentence, and nothing else differs.
+    const was = before.split('\n');
+    const differing = again.flatMap((line, index) => (line === was[index] ? [] : [[was[index], line]]));
+    expect(again).toHaveLength(was.length);
+    expect(differing).toEqual([['- 2026-11-25: Photos are kept for a year (Ana Lima)', SAID]]);
+  });
+
   it('is kept as version 2, can be read on the ticket by a person, and reads back exactly', async () => {
     const w = world();
     const spec = applied(

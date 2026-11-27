@@ -136,6 +136,11 @@ RoadmapFeature = {
 
 A band carries at most 500 entries; past that it is cut, and the page says how many are not shown. A title longer than 300 characters is cut to 300, ending in an ellipsis.
 
+## What is not on it
+
+- **Spikes and enabling work** ([shape.md](shape.md)). The roadmap is of what users will be able to do. A spike is a question and enabling work delivers no user outcome, so neither is listed in any band, and neither is counted in how many slices a feature has.
+- **The designer and the technical lead** named in a slice's shape. The roadmap names nobody.
+
 ## Not there yet
 
 - **Needed-by points** are not recorded anywhere, so none is ever shown.
