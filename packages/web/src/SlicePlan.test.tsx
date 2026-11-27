@@ -52,8 +52,15 @@ const stored = (over: Record<string, unknown> = {}) => ({
       { code: 'no_flag', severity: 'high', message: 'No flag is named.' },
     ],
     routes: [
-      { taskId: 'T1', risk: 'high', reasons: ['contract'], review: 'second-reviewer' },
-      { taskId: 'T2', risk: 'low', reasons: [], review: 'driver' },
+      {
+        taskId: 'T1',
+        risk: 'high',
+        reasons: ['contract'],
+        review: 'named-reviewer',
+        reason: 'A public contract.',
+        mapped: false,
+      },
+      { taskId: 'T2', risk: 'low', reasons: [], review: 'automated-sampled', reason: null, mapped: true },
     ],
     approval: null,
     ...over,
@@ -89,8 +96,17 @@ describe('the plan on a slice', () => {
     expect(await screen.findByText('One endpoint and one screen.')).toBeVisible();
     const tasks = screen.getByRole('table', { name: 'Tasks in the plan' });
     expect(within(tasks).getByText('Claim status endpoint')).toBeVisible();
-    expect(within(tasks).getByText('High: needs a second reviewer (contract)')).toBeVisible();
-    expect(within(tasks).getByText('Low: the driver reviews')).toBeVisible();
+    expect(
+      within(tasks).getByText(
+        'High: a named person who knows that code reviews it, decided before the work starts. Reason: A public contract.',
+      ),
+    ).toBeVisible();
+    // A plan from before tiers: the tier is shown as read, not stated, and no reason is made up.
+    expect(
+      within(tasks).getByText(
+        'Low (the plan gives no tier: read as low because it says it touches nothing risky): the automated review checks it, and a person samples.',
+      ),
+    ).toBeVisible();
     const findings = within(screen.getByRole('list', { name: 'What to challenge' })).getAllByRole('listitem');
     expect(findings[0]).toHaveTextContent('High: No flag is named.');
     expect(findings[1]).toHaveTextContent('Medium: The plan has an open question');

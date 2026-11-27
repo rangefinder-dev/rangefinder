@@ -82,7 +82,13 @@ test('a submitted plan is kept on the slice and read back with its check, by any
   expect(kept.plan?.plan.approach).toBe('One endpoint and one screen.');
   expect(kept.plan?.submittedBy).toBe('Demo User');
   expect(kept.plan?.hash).toMatch(/^[0-9a-f]{64}$/);
-  expect(kept.plan?.routes.find((r) => r.taskId === 'T1')?.review).toBe('second-reviewer');
+  // The plan here is one written before tiers: its tier is read from what it touches, and says so.
+  expect(kept.plan?.routes.find((r) => r.taskId === 'T1')).toMatchObject({
+    risk: 'high',
+    review: 'named-reviewer',
+    mapped: true,
+    reason: null,
+  });
   expect(kept.plan?.approval).toBeNull();
   // Read back through a fresh app over the same tracker: nothing was held in memory.
   const again = await page(await createApp(deps, quiet).request(BASE));

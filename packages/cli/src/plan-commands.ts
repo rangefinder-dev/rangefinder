@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
-import { brief, checkPlanRules, type Plan, planHash, type User } from '@rangefinder-dev/core';
+import { brief, checkPlanRules, type Plan, planHash, routeSaid, type User } from '@rangefinder-dev/core';
 import {
   buildContextPack,
   checkPlan,
@@ -340,12 +340,13 @@ export function formatReport(report: PlanCheckReport, plan: Plan): string[] {
     }
   }
   if (report.routes.length > 0) {
-    lines.push('Who reviews what');
+    lines.push('Risk tier and who reviews what');
     const titles = new Map<string, string>();
     for (const t of plan.tasks) if (!titles.has(t.id)) titles.set(t.id, t.title);
     for (const route of report.routes) {
-      const who = route.review === 'driver' ? 'the driver' : `second reviewer (${route.reasons.join(', ')})`;
-      lines.push(`  ${brief(route.taskId, 40)} ${brief(titles.get(route.taskId) ?? '', 80)}: ${who}`);
+      lines.push(
+        `  ${brief(route.taskId, 40)} ${brief(titles.get(route.taskId) ?? '', 80)}: ${brief(routeSaid(route), 400)}`,
+      );
     }
     lines.push('');
   }

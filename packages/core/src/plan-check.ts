@@ -1,5 +1,13 @@
-import type { Plan, PlanFinding, PlanIntroduction, ReviewRoute, Touch } from './plan.js';
+import {
+  type Plan,
+  type PlanFinding,
+  type PlanIntroduction,
+  REVIEW_BY_TIER,
+  type ReviewRoute,
+  taskTier,
+} from './plan.js';
 import type { Slice } from './slice.js';
+import { hasVisibleCharacter } from './visible.js';
 
 export interface PlanRulesResult {
   findings: PlanFinding[];
@@ -7,7 +15,6 @@ export interface PlanRulesResult {
   routes: ReviewRoute[];
 }
 
-const HIGH_RISK: readonly Touch[] = ['contract', 'data', 'security', 'money'];
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
 /** A report is read by a person; past this it stops being one. */
 const MAX_FINDINGS = 200;
@@ -199,6 +206,67 @@ export function checkPlanRules(slice: Slice, plan: Plan): PlanRulesResult {
     }
   }
 
+  // Risk: three tiers, each with its reason; stored data said, with the way back.
+  for (const t of plan.tasks) {
+    const tier = taskTier(t);
+    if (tier.mapped) {
+      add({
+        code: 'no_risk_tier',
+        severity: 'medium',
+        message: `${task(t)} gives no risk tier. It is read as ${tier.tier}, ${
+          tier.from.length > 0
+            ? `from what it says it touches (${tier.from.join(', ')})`
+            : 'because it says it touches nothing risky'
+        }. Say low, medium or high, and why.`,
+        taskId: t.id,
+      });
+    } else if (tier.reason === null) {
+      add({
+        code: 'no_risk_reason',
+        severity: 'medium',
+        message: `${task(t)} says its risk is ${tier.tier} and gives no reason. Say why in a line.`,
+        taskId: t.id,
+      });
+    }
+    const looks = storedDataFiles(t.files ?? []);
+    if (looks.length > 0 && t.storedData?.changes !== true) {
+      add({
+        code: 'stored_data_not_said',
+        severity: 'medium',
+        message: `${task(t)} names a file that looks like a change to stored data (${brief(looks[0] ?? '', 120)}) and does not say that it changes stored data. Say what changes and how it is rolled back.`,
+        taskId: t.id,
+      });
+    }
+    if (t.storedData?.changes === true && !hasVisibleCharacter(t.storedData.rollback)) {
+      add({
+        code: 'stored_data_no_rollback',
+        severity: 'medium',
+        message: `${task(t)} changes stored data and does not say how the change is rolled back.`,
+        taskId: t.id,
+      });
+    }
+    // Advice, with the plan's own reason beside it: the person decides.
+    const signals = tier.tier === 'low' && !tier.mapped ? riskSignals(t) : [];
+    if (signals.length > 0) {
+      add({
+        code: 'low_risk_questioned',
+        severity: 'medium',
+        message: `${task(t)} says its risk is low, and it ${signals.join(', ')}. Low means the automated review with a person sampling. ${
+          tier.reason === null ? 'It gives no reason.' : `Its reason: "${brief(tier.reason, 200)}"`
+        } This is advice: you decide.`,
+        taskId: t.id,
+      });
+    }
+  }
+  if (plan.tasks.length > 0 && plan.tasks.every((t) => taskTier(t).tier === 'low')) {
+    add({
+      code: 'all_low_risk',
+      severity: 'medium',
+      message:
+        'Every task in this plan is low risk, so no person is asked to read any of it: the automated review, with a person sampling. Is that right for the whole slice?',
+    });
+  }
+
   for (const question of plan.openQuestions) {
     add({
       code: 'open_question',
@@ -230,10 +298,67 @@ export function checkPlanRules(slice: Slice, plan: Plan): PlanRulesResult {
   return { findings: ordered, routes };
 }
 
-/** One driver per slice, review by risk. */
+/** Review by tier: what the tier asks of people, with the plan's reason and whether the tier was read, not stated. */
 function routeFor(task: Plan['tasks'][number]): ReviewRoute {
-  const reasons = task.touches.filter((touch) => HIGH_RISK.includes(touch));
-  return reasons.length > 0
-    ? { taskId: task.id, risk: 'high', reasons, review: 'second-reviewer' }
-    : { taskId: task.id, risk: 'low', reasons: [], review: 'driver' };
+  const tier = taskTier(task);
+  return {
+    taskId: task.id,
+    risk: tier.tier,
+    reasons: tier.from,
+    review: REVIEW_BY_TIER[tier.tier],
+    reason: tier.reason,
+    mapped: tier.mapped,
+  };
+}
+
+/**
+ * A path that looks like a change to stored data: a migrations directory (the signal the review
+ * of a pull request goes by, `STORED_DATA_DIR`), or a schema file of a database.
+ */
+export const STORED_DATA_DIR = /(^|\/)(?:migrations?|alembic|flyway)\//i;
+const SCHEMA_FILE = /(^|\/)schema\.(?:sql|prisma|rb)$|(^|\/)structure\.sql$/i;
+
+/** Those of the paths that look like a change to stored data, in the order given. */
+export function storedDataFiles(files: readonly string[]): string[] {
+  return files.filter((file) => {
+    const path = file.replace(/\\/g, '/');
+    return STORED_DATA_DIR.test(path) || SCHEMA_FILE.test(path);
+  });
+}
+
+const AUTH_WORDS =
+  /\b(?:authenticat\w*|authoriz\w*|authoris\w*|log[- ]?in|sign[- ]?in|passwords?|credentials?|permissions?|access control|rbac|acl)\b/i;
+const PAYMENT_WORDS = /\b(?:payments?|billing|refunds?|invoices?|card numbers?|direct debit)\b/i;
+const DELETE_WORDS = /\b(?:delet\w*|purg\w*|truncat\w*|eras\w*|drops? (?:the |a )?(?:table|column|index))\b/i;
+const AUTH_PATH = /(^|\/)(?:auth\w*|security|permissions?|rbac|acl)(\/|\.|$)/i;
+const PAYMENT_PATH = /(^|\/)(?:billing|payments?)(\/|\.|$)/i;
+
+/**
+ * What about a task calls for more than a low tier, in the words the finding uses: it changes
+ * stored data, touches authentication or permissions, touches payments, or deletes data. Read
+ * from what the task says of itself: its touches, its stored-data line, its files and its words.
+ */
+function riskSignals(task: Plan['tasks'][number]): string[] {
+  const words = `${task.title}\n${task.changes}\n${task.storedData?.what ?? ''}`;
+  const files = (task.files ?? []).map((file) => file.replace(/\\/g, '/'));
+  const signals: string[] = [];
+  if (
+    task.storedData?.changes === true ||
+    task.touches.includes('data') ||
+    storedDataFiles(files).length > 0
+  ) {
+    signals.push('changes stored data');
+  }
+  if (task.touches.includes('security') || AUTH_WORDS.test(words) || files.some((f) => AUTH_PATH.test(f))) {
+    signals.push('touches authentication or permissions');
+  }
+  if (
+    task.touches.includes('money') ||
+    PAYMENT_WORDS.test(words) ||
+    files.some((f) => PAYMENT_PATH.test(f))
+  ) {
+    signals.push('touches payments');
+  }
+  if (DELETE_WORDS.test(words)) signals.push('deletes data');
+  return signals;
 }

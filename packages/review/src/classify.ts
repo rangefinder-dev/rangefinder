@@ -1,3 +1,4 @@
+import { STORED_DATA_DIR } from '@rangefinder-dev/core';
 import type { DiffFile, DiffHunk } from './diff.js';
 import {
   buildTestSuite,
@@ -105,7 +106,8 @@ const LOCKFILE_RE =
   /(^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|Gemfile\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|composer\.lock|go\.sum|\.terraform\.lock\.hcl)$/i;
 const GENERATED_RE =
   /(^|\/)(?:dist|generated|__generated__|node_modules|vendor)\/|\.min\.(?:js|css)$|\.generated\.[a-z0-9]+$|\.pb\.go$|_pb2\.py$|\.snap$/i;
-const MIGRATION_RE = /(^|\/)(?:migrations?|alembic|flyway)\//i;
+/** The one signal for a migrations directory, shared with the plan check (`STORED_DATA_DIR` in core). */
+const MIGRATION_RE = STORED_DATA_DIR;
 const INFRA_RE =
   /\.tf$|\.tfvars$|\.hcl$|(^|\/)Pulumi\.|(^|\/)cdk\.json$|(^|\/)infra\/|(^|\/)Dockerfile|(^|\/)\.github\/(?:workflows|actions)\/|(^|\/)(?:docker-)?compose\.ya?ml$/i;
 const DOCS_RE = /\.(?:md|mdx|rst|txt|adoc)$|(^|\/)docs?\//i;

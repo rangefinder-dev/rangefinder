@@ -7,6 +7,7 @@ import {
   PlanDraftResponseSchema,
   type PlanPageResponse,
   PlanPageResponseSchema,
+  routeSaid,
 } from '@rangefinder-dev/core/model';
 import { useCallback, useId, useRef, useState } from 'react';
 import { ApiError } from './api';
@@ -143,9 +144,7 @@ const ORDER = ['high', 'medium', 'low'] as const;
 
 function routeText(route: Stored['routes'][number] | undefined): string {
   if (!route) return 'Not worked out';
-  return route.review === 'second-reviewer'
-    ? `High: needs a second reviewer (${route.reasons.join(', ')})`
-    : 'Low: the driver reviews';
+  return routeSaid(route);
 }
 
 /** What a running draft is doing, in words: which agent, reading which repos. */

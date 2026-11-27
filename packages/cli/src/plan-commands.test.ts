@@ -36,6 +36,9 @@ const goodPlan = () => ({
       examples: [e1?.id],
       mergesDark: true,
       touches: ['contract', 'data'],
+      risk: 'high',
+      riskReason: 'A public contract over stored claims.',
+      storedData: { changes: true, what: 'A claims table.', rollback: 'Drop the table.' },
     },
     {
       id: 'T2',
@@ -45,6 +48,8 @@ const goodPlan = () => ({
       examples: [e1?.id, e2?.id],
       mergesDark: true,
       touches: ['ui'],
+      risk: 'low',
+      riskReason: 'A form behind the flag.',
     },
   ],
   flag: { name: 'claims.submit', description: 'Hides the claim form' },
@@ -107,8 +112,13 @@ test('plan check on a sound plan finds nothing to challenge and names who review
   const text = t.text();
   expect(text).toMatch(/^Plan check for CLAIM-1 \(plan [0-9a-f]{12}\)/);
   expect(text).toContain('Nothing to challenge.');
-  expect(text).toContain('T1 Submit claim endpoint: second reviewer (contract, data)');
-  expect(text).toContain('T2 Claim form: the driver');
+  expect(text).toContain('Risk tier and who reviews what');
+  expect(text).toContain(
+    'T1 Submit claim endpoint: High: a named person who knows that code reviews it, decided before the work starts. Reason: A public contract over stored claims.',
+  );
+  expect(text).toContain(
+    'T2 Claim form: Low: the automated review checks it, and a person samples. Reason: A form behind the flag.',
+  );
   expect(text).toContain('Model pass: skipped. No agent is configured.');
   expect(text).toContain('This check advises. A person approves the plan.');
 });
