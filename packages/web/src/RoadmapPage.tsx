@@ -222,8 +222,8 @@ function Roadmap() {
     <section className="roadmap">
       <h1>Roadmap</h1>
       <p className="muted">
-        What is being built, what is next and what has been asked for, in the order the work is taken. Nothing
-        is kept: it is drawn from the tracker each time this page is opened.
+        What is being built, what is next and what has been asked for. Nothing is kept: it is drawn from the
+        tracker each time this page is opened.
       </p>
       {state.status === 'loading' && <Loading>Drawing the roadmap</Loading>}
       {state.status === 'failed' && <LoadError error={state.error} onRetry={retry} />}
