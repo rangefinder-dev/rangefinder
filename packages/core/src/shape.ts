@@ -33,10 +33,6 @@ const line = (max: number) =>
     .max(max)
     .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u, 'must be plain text on one line')
     .refine((value) => value.trim() !== '', 'must not be blank');
-const key = z
-  .string()
-  .regex(/^[A-Za-z][A-Za-z0-9_]*-\d+$/)
-  .max(100);
 
 /** Only an absolute https address, by the rule every link out goes by (`isLinkUrl`), and short. */
 export const ShapeUrlSchema = z

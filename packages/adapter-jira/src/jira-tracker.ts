@@ -497,7 +497,7 @@ export class JiraTracker implements Tracker {
     call: SprintCall,
     rank: RankReading,
   ): Promise<SliceList> {
-    const { projectKey, issueTypes } = this.#config;
+    const { projectKey } = this.#config;
     const statuses = Object.entries(this.#config.statusMap)
       .filter(([, stage]) => isReleased(stage))
       .map(([name]) => jqlString(name));
@@ -560,7 +560,7 @@ export class JiraTracker implements Tracker {
 
   /** The slices in flight when every story is a slice: what the list was before released work could be asked for. */
   async #listInFlight(query: SliceQuery, call: SprintCall, rank: RankReading): Promise<SliceList> {
-    const { projectKey, issueTypes, maxSlices } = this.#config;
+    const { projectKey, maxSlices } = this.#config;
     // Released work and ignored statuses are left out by Jira itself, so neither costs a page.
     const excluded = [
       ...Object.entries(this.#config.statusMap)
@@ -1408,7 +1408,7 @@ export class JiraTracker implements Tracker {
    * number first, so that when the limit cuts the read, the oldest stories are what is lost.
    */
   async #readStories(): Promise<Scan> {
-    const { projectKey, issueTypes } = this.#config;
+    const { projectKey } = this.#config;
     const clauses = [`project = ${jqlString(projectKey)}`, sliceIssueTypeJql(this.#config)];
     const ignored = this.#config.ignoreStatuses.map(jqlString);
     if (ignored.length > 0) clauses.push(`status NOT IN (${ignored.join(', ')})`);

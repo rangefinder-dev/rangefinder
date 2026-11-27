@@ -12,6 +12,7 @@ import { SlicePlan } from './SlicePlan';
 import { SlicePositionWhy } from './SlicePositionWhy';
 import { SliceProof } from './SliceProof';
 import { SlicePullRequests } from './SlicePullRequests';
+import { SliceShape } from './SliceShape';
 import { SliceSpecification } from './SliceSpecification';
 import { forgetNotices, heedNotice, setSliceShown, shownHeaders } from './slice-shown';
 import { TrackerLink } from './TrackerLink';
@@ -260,6 +261,9 @@ function SliceDetail({
             <h2>Intent</h2>
             <SliceIntent intent={slice.intent} blocks={slice.intentBlocks} />
           </section>
+
+          {/* What is kept of the shaping: links, and two names. Not there unless Specify is on. */}
+          <SliceShape sliceKey={slice.key} onRecorded={noteRecorded} />
 
           <SliceSpecification
             sliceKey={slice.key}
