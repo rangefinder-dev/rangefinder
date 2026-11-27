@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { MAX_PRIORITY_NAME } from './defect.js';
 import { GROUP_MOVE_CAP } from './moves.js';
-import { PlanFindingSchema, PlanSchema, ReviewRouteSchema } from './plan.js';
+import { PlanFindingSchema, PlanSchema, ReviewRouteSchema, RiskTierSchema } from './plan.js';
 import { RankSchema } from './rank.js';
 import { ShapedAheadSchema } from './shape.js';
 import { FeatureSchema, LinkUrlSchema, SliceSchema, TaskSchema } from './slice.js';
@@ -290,6 +290,8 @@ export const BoardTaskSchema = z.object({
   blockerCount: z.number().int().min(0),
   /** For a task of a slice shown from several stories: the platform of the story it is, or is under. */
   platform: z.string().min(1).max(30).optional(),
+  /** The risk tier the task was created with, where it carries one. A board marks high and nothing else. */
+  risk: RiskTierSchema.optional(),
   ...movable(),
 });
 export type BoardTask = z.infer<typeof BoardTaskSchema>;
@@ -694,6 +696,44 @@ export const PlanContextResponseSchema = z.object({
 });
 export type PlanContextResponse = z.infer<typeof PlanContextResponseSchema>;
 
+/** A reviewer's name as an approver types it, and the line that says why none is named. */
+export const MAX_REVIEWER_NAME = 120;
+export const MAX_NO_REVIEWER_WHY = 300;
+
+/**
+ * Who might review each medium and high task of a plan: names from commit history, for the
+ * person approving to pick from or ignore. Shown on the plan's page at approval and nowhere
+ * else: never in a report, a roadmap or a board.
+ */
+export const PlanReviewerSuggestionsSchema = z.object({
+  /** False when source control is not connected, or keeps no history that can be asked. */
+  connected: z.boolean(),
+  /** What to say when nobody can be suggested at all. */
+  note: z.string().max(300).nullable(),
+  tasks: z
+    .array(
+      z.object({
+        taskId: z.string().min(1).max(40),
+        tier: RiskTierSchema,
+        suggestions: z
+          .array(
+            z.object({
+              name: z.string().min(1).max(100),
+              login: z.string().min(1).max(100).optional(),
+              /** How many of the commits read for the task's files were theirs. */
+              commits: z.number().int().min(1),
+            }),
+          )
+          .max(5),
+        commitsRead: z.number().int().min(0),
+        /** Why nobody is suggested for this task, or that some history was left out. */
+        note: z.string().max(300).nullable(),
+      }),
+    )
+    .max(100),
+});
+export type PlanReviewerSuggestions = z.infer<typeof PlanReviewerSuggestionsSchema>;
+
 /** A plan beside what the rules say of it against the slice as it is now. */
 export const CheckedPlanSchema = z.object({
   plan: PlanSchema,
@@ -716,6 +756,22 @@ export const CheckedPlanSchema = z.object({
       current: z.boolean(),
     })
     .nullable(),
+  /**
+   * The reviewer named for each medium and high task when this plan was approved, as its
+   * approval note keeps them: a name, or none with the approver's reason where one was given.
+   * Left out when this plan is not approved, or its approval says nothing of reviewers.
+   */
+  reviewers: z
+    .array(
+      z.object({
+        taskId: z.string().min(1).max(40),
+        tier: RiskTierSchema,
+        name: z.string().min(1).max(MAX_REVIEWER_NAME).nullable(),
+        why: z.string().min(1).max(MAX_NO_REVIEWER_WHY).nullable(),
+      }),
+    )
+    .max(100)
+    .optional(),
   /**
    * Only for a slice the tracker shows from several stories, one for each platform: where each
    * task of the plan would be created on approval. A task goes under the story whose platform
@@ -815,5 +871,7 @@ export const ErrorResponseSchema = z.object({
   error: z.string(),
   key: z.string().optional(),
   reason: z.string().optional(),
+  /** For a plan's approval that asks for a reviewer or a reason: the plan's ids of the tasks it asks about. */
+  tasks: z.array(z.string()).optional(),
 });
 export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;

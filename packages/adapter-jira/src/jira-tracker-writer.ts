@@ -19,6 +19,7 @@ import {
   plainText,
   pointersWanted,
   pointerText,
+  RISK_LABELS,
   type SliceNotes,
   SliceStoriesRefusedError,
   storiesLine,
@@ -536,7 +537,11 @@ export class JiraTrackerWriter implements TrackerWriter {
       issuetype: { name: issueTypes.task },
       summary: taskTitle(task.title, task.ref),
       description: textToAdf(description),
-      labels: [taskRefLabel(task.ref), ...(task.repo === null ? [] : [`${repoLabelPrefix}${task.repo}`])],
+      labels: [
+        taskRefLabel(task.ref),
+        ...(task.repo === null ? [] : [`${repoLabelPrefix}${task.repo}`]),
+        ...(task.risk === undefined ? [] : [RISK_LABELS[task.risk]]),
+      ],
     };
     // If this fails part of the way through, what was made stays, and the next run finds it by its label.
     const made = parse(CreatedIssueSchema, await this.#request('POST', '/rest/api/3/issue', { fields }));

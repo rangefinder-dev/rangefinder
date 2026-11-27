@@ -310,6 +310,44 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
       });
     }
 
+    // The commits that changed a path (a file, or everything under a directory), newest first.
+    if (rest === 'commits' && method === 'GET') {
+      const path = url.searchParams.get('path') ?? '';
+      const perPage = Math.min(100, Number(url.searchParams.get('per_page') ?? '30'));
+      const found = (repo.history ?? [])
+        .map((commit, index) => ({ ...commit, sha: index.toString(16).padStart(40, '0') }))
+        .filter((commit) => path === '' || commit.path === path || commit.path.startsWith(`${path}/`));
+      return json(
+        200,
+        found.slice(0, perPage).map((commit) => ({
+          sha: commit.sha,
+          commit: { author: { name: commit.author } },
+          author: commit.login === undefined ? null : { login: commit.login },
+        })),
+      );
+    }
+
+    m = rest.match(/^pulls\/(\d+)\/requested_reviewers$/);
+    if (m && method === 'GET') {
+      const pr = pull(m[1] ?? '');
+      if (!pr) return notFound();
+      return json(200, { users: (pr.reviewers?.requested ?? []).map((login) => ({ login })), teams: [] });
+    }
+
+    m = rest.match(/^pulls\/(\d+)\/reviews$/);
+    if (m && method === 'GET') {
+      const pr = pull(m[1] ?? '');
+      if (!pr) return notFound();
+      return json(
+        200,
+        (pr.reviewers?.reviewed ?? []).map((login, index) => ({
+          id: index + 1,
+          user: { login },
+          state: 'COMMENTED',
+        })),
+      );
+    }
+
     m = rest.match(/^pulls\/(\d+)\/files$/);
     if (m && method === 'GET') {
       const pr = pull(m[1] ?? '');

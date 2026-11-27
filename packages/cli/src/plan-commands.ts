@@ -18,6 +18,8 @@ import {
   draftPlan,
   keepPlan,
   PlanRequestError,
+  ReviewersRefused,
+  settleReviewers,
 } from '@rangefinder-dev/server';
 import { packWhys } from '@rangefinder-dev/specify';
 
@@ -178,6 +180,27 @@ export interface PlanTasksOptions {
   file: string;
   /** Create the tasks. Without it the command only shows what it would create. */
   apply: boolean;
+  /** `--reviewer T1=Name`, as given: the reviewer the approving person names for a task. */
+  reviewers?: readonly string[] | undefined;
+  /** `--no-reviewer T1=why`, as given: why a task is left without a named reviewer. */
+  noReviewers?: readonly string[] | undefined;
+}
+
+/** `T1=some words` as a task id and the words. The words may hold an `=` of their own. */
+function byTask(given: readonly string[] | undefined): Record<string, string> {
+  const said: Record<string, string> = {};
+  for (const one of given ?? []) {
+    const at = one.indexOf('=');
+    const id = at === -1 ? '' : one.slice(0, at).trim();
+    const words = at === -1 ? '' : one.slice(at + 1).trim();
+    if (!/^[A-Za-z0-9._-]{1,40}$/.test(id) || words === '') {
+      throw new InputError(
+        '--reviewer and --no-reviewer are written as TASK=words, for example T1="Ana Lima".',
+      );
+    }
+    said[id] = words;
+  }
+  return said;
 }
 
 /**
@@ -191,6 +214,7 @@ export async function planTasksCommand(
   options: PlanTasksOptions,
 ): Promise<Lines> {
   const { plan, ignored } = await readPlan(options.file);
+  const reviewers = { reviewers: byTask(options.reviewers), noReviewer: byTask(options.noReviewers) };
   const slice = await sliceOrFail(deps, sliceKey);
   const notes =
     ignored.length > 0 ? [`Note: ignored fields the plan format does not have: ${ignored.join(', ')}`] : [];
@@ -230,6 +254,20 @@ export async function planTasksCommand(
       'Approving a plan is a person\'s act: run this with a config whose identity is "local" and names you.',
     );
   }
+  // A high-tier task with no named reviewer asks for a line saying why, before anything is
+  // written: with a name or the line, the approval goes ahead.
+  try {
+    settleReviewers(plan, reviewers);
+  } catch (error) {
+    if (!(error instanceof ReviewersRefused)) throw error;
+    throw new InputError(
+      `No tasks were created: ${error.reason}${
+        error.code === 'reviewer_reason_needed'
+          ? ` Use --reviewer ${error.tasks[0] ?? 'T1'}="A name", or --no-reviewer ${error.tasks[0] ?? 'T1'}="why nobody is named".`
+          : ''
+      }`,
+    );
+  }
   // The same act as approving on the slice's page, so the page shows this plan and who approved it.
   let result: ApprovalResult;
   try {
@@ -240,7 +278,7 @@ export async function planTasksCommand(
       if (!(error instanceof PlanRequestError) || error.code !== 'plan_too_long') throw error;
       notes.push("Note: the plan is too long to keep on the ticket, so the slice's page will not show it.");
     }
-    result = await approvePlan(deps, slice, plan, person);
+    result = await approvePlan(deps, slice, plan, person, false, undefined, reviewers);
   } catch (error) {
     if (!(error instanceof PlanRequestError)) throw error;
     if (error.code === 'slice_not_found') {

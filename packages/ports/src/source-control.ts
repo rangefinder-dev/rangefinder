@@ -140,6 +140,74 @@ export const CommitComparisonSchema = z.strictObject({
 });
 export type CommitComparison = z.infer<typeof CommitComparisonSchema>;
 
+/** How many of a task's paths are asked about, how many commits are read for each, and how many people are named. */
+export const MAX_AUTHOR_PATHS = 10;
+export const MAX_AUTHOR_COMMITS = 30;
+export const MAX_RECENT_AUTHORS = 5;
+
+/**
+ * Who has changed some paths lately: commit authors, most commits first, with a count each.
+ * Names from commit history: for the person approving a plan to pick a reviewer from, on the
+ * plan's page, and for nothing else. Never shown in a report, a roadmap or a board.
+ */
+export const RecentAuthorsSchema = z.strictObject({
+  authors: z
+    .array(
+      z.strictObject({
+        /** As the commits name their author, cut. Untrusted text. */
+        name: z.string().min(1).max(100),
+        /** The author's account in source control, where it says one. */
+        login: z.string().min(1).max(100).optional(),
+        /** How many of the commits read were theirs. */
+        commits: z.number().int().min(1),
+      }),
+    )
+    .max(MAX_RECENT_AUTHORS),
+  /** How many commits were read to count them. */
+  commitsRead: z.number().int().min(0),
+  /** True when something was left out: more paths, more commits or more people than are read. */
+  truncated: z.boolean(),
+});
+export type RecentAuthors = z.infer<typeof RecentAuthorsSchema>;
+
+/**
+ * Who changed the paths, counted as every adapter counts: the first MAX_AUTHOR_PATHS paths that
+ * could be paths, at most MAX_AUTHOR_COMMITS commits for each, each commit once, the people in
+ * the order of most commits and then first met, and the first MAX_RECENT_AUTHORS of them.
+ * `commitsOf` gives the commits that changed one path, newest first, each with an id.
+ */
+export function countAuthors(
+  paths: readonly string[],
+  commitsOf: (path: string) => Array<{ id: string; name: string; login?: string | undefined }>,
+  more = false,
+): RecentAuthors {
+  const safe = paths.filter(isSafePath);
+  let truncated = more || safe.length > MAX_AUTHOR_PATHS;
+  const seen = new Set<string>();
+  const people = new Map<string, { name: string; login?: string; commits: number }>();
+  for (const path of safe.slice(0, MAX_AUTHOR_PATHS)) {
+    const commits = commitsOf(path);
+    if (commits.length > MAX_AUTHOR_COMMITS) truncated = true;
+    for (const commit of commits.slice(0, MAX_AUTHOR_COMMITS)) {
+      if (seen.has(commit.id)) continue;
+      seen.add(commit.id);
+      const name = commit.name.trim().slice(0, 100);
+      if (name === '') continue;
+      const key = (commit.login ?? name).toLowerCase();
+      const held = people.get(key);
+      if (held) held.commits += 1;
+      else
+        people.set(key, { name, ...(commit.login ? { login: commit.login.slice(0, 100) } : {}), commits: 1 });
+    }
+  }
+  const ordered = [...people.values()].sort((a, b) => b.commits - a.commits);
+  if (ordered.length > MAX_RECENT_AUTHORS) truncated = true;
+  return { authors: ordered.slice(0, MAX_RECENT_AUTHORS), commitsRead: seen.size, truncated };
+}
+
+/** The most reviewers of one pull request that are named. */
+export const MAX_REVIEWERS = 50;
+
 /** What one cheap read says about a repo: that it can be seen, and what it saw of its pull requests. */
 export const RepoCheckSchema = z.strictObject({
   /** In the adapter's own spelling. */
@@ -276,6 +344,18 @@ export interface SourceControl {
    * out, and a caller then says that it could not be done.
    */
   compareRefs?(repo: string, base: string, head: string): Promise<CommitComparison | null>;
+  /**
+   * Who changed these paths lately (files, or directories with everything under them), from
+   * commit history: at most MAX_AUTHOR_PATHS paths, MAX_AUTHOR_COMMITS commits for each and
+   * MAX_RECENT_AUTHORS people, each commit counted once. Null for a repo that is not there. A
+   * path that could never be one is skipped. Absent from a system that keeps no such history.
+   */
+  recentAuthors?(repo: string, paths: readonly string[]): Promise<RecentAuthors | null>;
+  /**
+   * The accounts asked to review a pull request and those that have reviewed it, each once, at
+   * most MAX_REVIEWERS. It only reads: this port has no way to ask anybody for a review.
+   */
+  listReviewers?(repo: string, number: number): Promise<string[] | null>;
 }
 
 /**

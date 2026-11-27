@@ -84,6 +84,7 @@ function tasksOf(
       blockerCount: blockers.length,
       // Only a task of a slice shown from several stories has one: the story it is, or is under.
       ...(task.platform !== undefined ? { platform: task.platform } : {}),
+      ...(task.risk !== undefined ? { risk: task.risk } : {}),
       ...movable(task.key),
     };
   });

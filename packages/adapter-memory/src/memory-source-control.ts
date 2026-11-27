@@ -4,6 +4,7 @@ import {
   type Comment,
   type CommitComparison,
   commentableLines,
+  countAuthors,
   type Diff,
   type DirectoryEntry,
   hasMarker,
@@ -14,12 +15,14 @@ import {
   isSafePath,
   isSameInlineComment,
   MAX_REVIEW_COMMENTS,
+  MAX_REVIEWERS,
   PortUnavailableError,
   type PullRequest,
   type PullRequestMatchList,
   type PullRequestQuery,
   PullRequestQuerySchema,
   pullRequestMentions,
+  type RecentAuthors,
   type RepoCheck,
   type ReviewInput,
   ReviewInputSchema,
@@ -42,6 +45,8 @@ export interface SeedChangedFile extends ChangedFile {
 }
 
 export interface SeedPullRequest extends PullRequest {
+  /** Who was asked to review, and who has: accounts. Left out, nobody. */
+  reviewers?: { requested: string[]; reviewed: string[] };
   files: SeedChangedFile[];
   issueComments: SeedComment[];
   reviewComments: SeedComment[];
@@ -55,6 +60,8 @@ export interface SeedRepo {
   pullRequests: SeedPullRequest[];
   /** What comparing two refs answers, for the pairs a test or the demo names. Any other pair is not found. */
   comparisons?: Array<{ base: string; head: string; commits: CommitComparison['commits'] }>;
+  /** The repo's commits, newest first, each as the one path it changed and who made it. */
+  history?: Array<{ path: string; author: string; login?: string }>;
 }
 
 export interface SourceControlSeed {
@@ -228,6 +235,28 @@ export class InMemorySourceControl implements SourceControl {
     return { commits: structuredClone(found.commits), total: found.commits.length, truncated: false };
   }
 
+  async recentAuthors(repo: string, paths: readonly string[]): Promise<RecentAuthors | null> {
+    this.#maybeFail();
+    const found = this.#repo(repo);
+    if (!found) return null;
+    const history = (found.history ?? []).map((commit, index) => ({ ...commit, id: String(index) }));
+    return countAuthors(paths, (path) =>
+      history
+        .filter((commit) => commit.path === path || commit.path.startsWith(`${path}/`))
+        .map((commit) => ({ id: commit.id, name: commit.author, login: commit.login })),
+    );
+  }
+
+  async listReviewers(repo: string, number: number): Promise<string[] | null> {
+    this.#maybeFail();
+    const pr = this.#pull(repo, number);
+    if (!pr) return null;
+    return [...new Set([...(pr.reviewers?.requested ?? []), ...(pr.reviewers?.reviewed ?? [])])].slice(
+      0,
+      MAX_REVIEWERS,
+    );
+  }
+
   async listReviewComments(repo: string, number: number): Promise<Comment[] | null> {
     this.#maybeFail();
     const pr = this.#pull(repo, number);
@@ -343,7 +372,13 @@ export class InMemorySourceControl implements SourceControl {
 }
 
 function pullRequestOf(seed: SeedPullRequest): PullRequest {
-  const { files: _files, issueComments: _issue, reviewComments: _review, ...pullRequest } = seed;
+  const {
+    files: _files,
+    issueComments: _issue,
+    reviewComments: _review,
+    reviewers: _reviewers,
+    ...pullRequest
+  } = seed;
   return structuredClone(pullRequest);
 }
 

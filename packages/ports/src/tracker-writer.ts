@@ -90,6 +90,8 @@ export const NewTaskSchema = z.strictObject({
   title: z.string().min(1).max(MAX_TASK_TITLE_INPUT_CHARS),
   description: z.string().max(MAX_TASK_DESCRIPTION_CHARS),
   repo: z.string().regex(REPO, 'must be a repository name with no spaces').nullable(),
+  /** The task's risk tier, where the plan gives or implies one: kept on the task so that a board can show it. */
+  risk: z.enum(['low', 'medium', 'high']).optional(),
 });
 export type NewTask = z.infer<typeof NewTaskSchema>;
 
@@ -99,6 +101,15 @@ export const NewTasksSchema = z
   .refine((tasks) => new Set(tasks.map((task) => task.ref)).size === tasks.length, {
     message: 'each task must have its own ref',
   });
+
+/** How a task's risk tier is written where a tracker keeps it as a label: `risk-high`. Read back only as exactly one of the three. */
+export const RISK_LABELS = { low: 'risk-low', medium: 'risk-medium', high: 'risk-high' } as const;
+export function riskOfLabels(labels: unknown): 'low' | 'medium' | 'high' | undefined {
+  if (!Array.isArray(labels)) return undefined;
+  const found = (['high', 'medium', 'low'] as const).filter((tier) => labels.includes(RISK_LABELS[tier]));
+  // Two tiers on one ticket say nothing that can be trusted: the higher is shown.
+  return found[0];
+}
 
 export const TaskRefKeySchema = z.strictObject({ ref: TaskRefSchema, key: z.string().min(1) });
 export type TaskRefKey = z.infer<typeof TaskRefKeySchema>;

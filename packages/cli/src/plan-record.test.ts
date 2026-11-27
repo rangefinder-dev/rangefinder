@@ -86,7 +86,11 @@ test('plan tasks shows what would be created and creates nothing', async () => {
 test('plan tasks --apply creates the tasks, records who approved which plan, and is safe to run twice', async () => {
   const { deps, writer } = demo();
   const before = await taskCount(deps);
-  const first = await planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true });
+  const first = await planTasksCommand(deps, 'CLAIM-2', {
+    file: file(plan()),
+    apply: true,
+    reviewers: ['T1=Ana Lima'],
+  });
   expect(first.out.join('\n')).toMatch(/Created 2 tasks/);
   const tasks = (await deps.tracker.listTasks('CLAIM-2')).tasks;
   expect(tasks).toHaveLength(before + 2);
@@ -102,21 +106,70 @@ test('plan tasks --apply creates the tasks, records who approved which plan, and
   expect(page.plan?.plan.tasks.map((t) => t.id)).toEqual(['T1', 'T2']);
   expect(page.plan?.approval).toMatchObject({ current: true, by: 'Demo User' });
 
-  const second = await planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true });
+  const second = await planTasksCommand(deps, 'CLAIM-2', {
+    file: file(plan()),
+    apply: true,
+    reviewers: ['T1=Ana Lima'],
+  });
   expect(second.out.join('\n')).toMatch(/Created 0 tasks/);
   expect(await taskCount(deps)).toBe(before + 2);
+});
+
+test('plan tasks --apply asks for a reviewer of a high-tier task, or a line saying why none is named, and creates nothing until it has one', async () => {
+  const { deps, writer } = demo();
+  const before = await taskCount(deps);
+  await expect(
+    planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true, reviewers: [] }),
+  ).rejects.toThrow(
+    'No tasks were created: Task T1 is high risk and has no named reviewer. Name the person who will review it, or say in a line why nobody is named: with either, the plan is approved. Nothing was created. Use --reviewer T1="A name", or --no-reviewer T1="why nobody is named".',
+  );
+  expect(await taskCount(deps)).toBe(before);
+  expect(writer.notes('CLAIM-2').find((n) => n.marker === 'plan-approval')).toBeUndefined();
+  // With a name, or with the reason, it goes ahead: approval is never blocked.
+  const named = await planTasksCommand(deps, 'CLAIM-2', {
+    file: file(plan()),
+    apply: true,
+    reviewers: ['T1=Ana Lima'],
+  });
+  expect(named.out.join('\n')).toMatch(/Created 2 tasks/);
+  expect(writer.notes('CLAIM-2').find((n) => n.marker === 'plan-approval')?.text).toContain(
+    'Reviewers:\n  T1 (high): Ana Lima',
+  );
+  const other = demo();
+  await planTasksCommand(other.deps, 'CLAIM-2', {
+    file: file(plan()),
+    apply: true,
+    noReviewers: ['T1=The only person who knows it is away = back Monday.'],
+  });
+  expect(other.writer.notes('CLAIM-2').find((n) => n.marker === 'plan-approval')?.text).toContain(
+    '  T1 (high): none named. Why: The only person who knows it is away = back Monday.',
+  );
+});
+
+test('--reviewer and --no-reviewer must name a task and say something: anything else is refused before anything is written', async () => {
+  const { deps } = demo();
+  for (const bad of ['Ana Lima', '=Ana', 'T1=', 'T 1=Ana']) {
+    await expect(
+      planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true, reviewers: [bad] }),
+    ).rejects.toThrow('--reviewer and --no-reviewer are written as TASK=words, for example T1="Ana Lima".');
+  }
+  expect((await deps.tracker.listTasks('CLAIM-2')).tasks).toEqual([]);
 });
 
 test('a plan for another slice, or written against old examples, creates nothing', async () => {
   const { deps } = demo();
   const before = await taskCount(deps);
   await expect(
-    planTasksCommand(deps, 'CLAIM-2', { file: file(plan({ sliceKey: 'CLAIM-1' })), apply: true }),
+    planTasksCommand(deps, 'CLAIM-2', {
+      file: file(plan({ sliceKey: 'CLAIM-1' })),
+      apply: true,
+      reviewers: ['T1=Ana Lima'],
+    }),
   ).rejects.toThrow(InputError);
   const stale = plan({ examples: examples.map((e) => ({ id: e.id, hash: 'f'.repeat(64) })) });
-  await expect(planTasksCommand(deps, 'CLAIM-2', { file: file(stale), apply: true })).rejects.toThrow(
-    /reworded|stale|examples/i,
-  );
+  await expect(
+    planTasksCommand(deps, 'CLAIM-2', { file: file(stale), apply: true, reviewers: ['T1=Ana Lima'] }),
+  ).rejects.toThrow(/reworded|stale|examples/i);
   expect(await taskCount(deps)).toBe(before);
 });
 
@@ -126,17 +179,17 @@ test('with writing switched off, the commands say which setting turns it on', as
   await expect(
     planCheckCommand(deps, 'CLAIM-2', { ...check, file: file(plan()), record: true }),
   ).rejects.toThrow(ConfigError);
-  await expect(planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true })).rejects.toThrow(
-    /writes/,
-  );
+  await expect(
+    planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true, reviewers: ['T1=Ana Lima'] }),
+  ).rejects.toThrow(/writes/);
 });
 
 test("approval is a person's act: without a person signed in at the keyboard nothing is created", async () => {
   const { deps } = demo();
   deps.config = { ...deps.config, identity: { ...deps.config.identity, kind: 'trusted-proxy' } as never };
-  await expect(planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true })).rejects.toThrow(
-    ConfigError,
-  );
+  await expect(
+    planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true, reviewers: ['T1=Ana Lima'] }),
+  ).rejects.toThrow(ConfigError);
 });
 
 test('a plan too long to keep on the ticket still has its tasks created, and the command says the page will not show it', async () => {
@@ -144,18 +197,22 @@ test('a plan too long to keep on the ticket still has its tasks created, and the
   const before = await taskCount(deps);
   const big = plan({ approach: 'a'.repeat(19_000) });
   (big.tasks[0] as { changes: string }).changes = 'b'.repeat(12_000);
-  const lines = await planTasksCommand(deps, 'CLAIM-2', { file: file(big), apply: true });
+  const lines = await planTasksCommand(deps, 'CLAIM-2', {
+    file: file(big),
+    apply: true,
+    reviewers: ['T1=Ana Lima'],
+  });
   expect(await taskCount(deps)).toBe(before + 2);
   expect(lines.err.join('\n')).toMatch(/too long to keep.*page will not show/);
 });
 
 test('a plan whose tasks cannot be created leaves the plan already on the ticket alone', async () => {
   const { deps } = demo();
-  await planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true });
+  await planTasksCommand(deps, 'CLAIM-2', { file: file(plan()), apply: true, reviewers: ['T1=Ana Lima'] });
   const spaced = plan({ approach: 'Another way.' });
   (spaced.tasks[0] as { repo: string }).repo = 'insurer/claims service';
-  await expect(planTasksCommand(deps, 'CLAIM-2', { file: file(spaced), apply: true })).rejects.toThrow(
-    /No tasks were created/,
-  );
+  await expect(
+    planTasksCommand(deps, 'CLAIM-2', { file: file(spaced), apply: true, reviewers: ['T1=Ana Lima'] }),
+  ).rejects.toThrow(/No tasks were created/);
   expect((await readPlanPage(deps, 'CLAIM-2')).plan?.plan.approach).toBe('One endpoint and one screen.');
 });

@@ -123,6 +123,8 @@ Options:
   --publish          With "review": leave the summary and inline findings on the pull request
   --record           With "plan check": leave the report as a note on the slice's ticket
   --apply            With "plan tasks": create the tasks
+  --reviewer T=NAME  With "plan tasks --apply": the reviewer you name for a medium or high task
+  --no-reviewer T=WHY  With "plan tasks --apply": why a task is left without a named reviewer
   --no-model         With "plan check" and "review": run the rules only
   --out <dir>        With "audit": also write audit.csv and audit.md there. Not inside a repository.
                      With "report": the FILE to write the report to instead of printing it
@@ -219,7 +221,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (sub === 'draft') return emit(await planDraftCommand(demoDeps(), sliceKey));
       if (!values.file) return usage(`plan ${sub} needs --file <path>.`);
       if (sub === 'tasks') {
-        return emit(await planTasksCommand(demoDeps(), sliceKey, { file: values.file, apply: values.apply }));
+        return emit(
+          await planTasksCommand(demoDeps(), sliceKey, {
+            file: values.file,
+            apply: values.apply,
+            reviewers: values.reviewer,
+            noReviewers: values['no-reviewer'],
+          }),
+        );
       }
       return emit(
         await planCheckCommand(demoDeps(), sliceKey, {
@@ -585,6 +594,8 @@ function parse(argv: string[]) {
       publish: { type: 'boolean', default: false },
       record: { type: 'boolean', default: false },
       apply: { type: 'boolean', default: false },
+      reviewer: { type: 'string', multiple: true },
+      'no-reviewer': { type: 'string', multiple: true },
       slice: { type: 'string' },
       junit: { type: 'string', multiple: true },
       environment: { type: 'string' },

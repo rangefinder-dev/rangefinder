@@ -203,5 +203,10 @@ export const TaskSchema = z.object({
   platform: z.string().min(1).max(30).optional(),
   /** For such a slice's task that sits under one of its stories: that story's key. */
   under: z.string().min(1).max(100).optional(),
+  /**
+   * The risk tier the task was created with from an approved plan. Left out for a task that
+   * carries none: one made by hand, or made before plans said a tier.
+   */
+  risk: z.enum(['low', 'medium', 'high']).optional(),
 });
 export type Task = z.infer<typeof TaskSchema>;

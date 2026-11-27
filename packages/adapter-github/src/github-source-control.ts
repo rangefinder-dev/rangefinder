@@ -4,6 +4,7 @@ import {
   type Comment,
   type CommitComparison,
   commentableLines,
+  countAuthors,
   type Diff,
   type DirectoryEntry,
   hasMarker,
@@ -14,15 +15,19 @@ import {
   isSafePath,
   isSameInlineComment,
   isTicketKey,
+  MAX_AUTHOR_COMMITS,
+  MAX_AUTHOR_PATHS,
   MAX_COMMIT_TITLE,
   MAX_COMPARED_COMMITS,
   MAX_REVIEW_COMMENTS,
+  MAX_REVIEWERS,
   type PullRequest,
   type PullRequestMatch,
   type PullRequestMatchList,
   type PullRequestQuery,
   PullRequestQuerySchema,
   pullRequestMentions,
+  type RecentAuthors,
   type RepoCheck,
   type ReviewInput,
   ReviewInputSchema,
@@ -100,6 +105,23 @@ const GhCompare = z.object({
     )
     .max(1000),
 });
+/** A commit as the list of commits for a path gives it: who made it, by name and by account. */
+const GhPathCommits = z
+  .array(
+    z.object({
+      sha: z.string().regex(/^[0-9a-f]{40,64}$/),
+      commit: z.object({ author: z.object({ name: z.string().nullish() }).nullish() }).nullish(),
+      author: z.object({ login: z.string().nullish() }).nullish(),
+    }),
+  )
+  .max(100);
+const GhRequested = z.object({
+  users: z
+    .array(z.object({ login: z.string().nullish() }))
+    .max(100)
+    .nullish(),
+});
+const GhReviews = z.array(z.object({ user: z.object({ login: z.string().nullish() }).nullish() })).max(100);
 /** The first line of a text, without control characters, cut between characters. */
 const oneLine = (text: string, max: number): string =>
   Array.from((text.split(/\r?\n/)[0] ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim())
@@ -492,6 +514,55 @@ export class GitHubSourceControl implements SourceControl {
     total = Math.max(total, commits.length);
     // When there are more than were listed, that is said: the count is whole, the list is not.
     return { commits, total, truncated: total > commits.length };
+  }
+
+  /**
+   * Who changed these paths lately: one request for each path, of at most MAX_AUTHOR_PATHS, each
+   * for one page of commits. An account that is a bot is not a person to ask for a review, and
+   * is left out. The shape is from memory of GitHub's REST API and unverified against a live site.
+   */
+  async recentAuthors(repo: string, paths: readonly string[]): Promise<RecentAuthors | null> {
+    const allowed = this.#repo(repo);
+    if (!allowed) return null;
+    const read = new Map<string, Array<{ id: string; name: string; login?: string }>>();
+    let more = false;
+    for (const path of paths.filter(isSafePath).slice(0, MAX_AUTHOR_PATHS)) {
+      // One more than is counted, so that a path with more commits than are read is known to have them.
+      const reply = await this.#json(
+        'GET',
+        `/repos/${allowed}/commits?path=${encodeURIComponent(path)}&per_page=${MAX_AUTHOR_COMMITS + 1}`,
+      );
+      if (!reply) return null;
+      const commits = parse(GhPathCommits, reply.value);
+      if (commits.length > MAX_AUTHOR_COMMITS) more = true;
+      read.set(
+        path,
+        commits.flatMap((commit) => {
+          const login = commit.author?.login ?? undefined;
+          const name = oneLine(commit.commit?.author?.name ?? login ?? '', 100);
+          if (name === '' || /\[bot\]$/i.test(login ?? name)) return [];
+          return [{ id: commit.sha, name, ...(login ? { login: oneLine(login, 100) } : {}) }];
+        }),
+      );
+    }
+    return countAuthors(paths, (path) => read.get(path) ?? [], more);
+  }
+
+  /**
+   * Who was asked to review a pull request and who has reviewed it: two reads, and nothing
+   * written. There is no code here that asks anybody for a review.
+   */
+  async listReviewers(repo: string, number: number): Promise<string[] | null> {
+    const base = this.#pullPath(repo, number);
+    if (!base) return null;
+    const requested = await this.#json('GET', `${base.path}/requested_reviewers`);
+    if (!requested) return null;
+    const reviews = await this.#json('GET', `${base.path}/reviews?per_page=100`);
+    const names = [
+      ...(parse(GhRequested, requested.value).users ?? []),
+      ...(reviews ? parse(GhReviews, reviews.value).map((review) => review.user ?? {}) : []),
+    ].flatMap((account) => (account.login ? [oneLine(account.login, 100)] : []));
+    return [...new Set(names)].slice(0, MAX_REVIEWERS);
   }
 
   /** The repo in its configured spelling, or null when it is malformed or not on the allow-list. */

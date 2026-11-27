@@ -272,3 +272,74 @@ test('when a story leaves the slice its tasks go with it: the page names the pla
     (await deps.tracker.listTasks('CLAIM-30')).tasks.find((task) => task.key === under31?.key)?.under,
   ).toBe('CLAIM-31');
 });
+
+test('tasks by repo carry the same lines on their tickets: tier and reason, reviewer, dark and flag, verification, stored data, deployment step', async () => {
+  const { deps, keep, post, subtasks } = setup();
+  const asked: Array<{ ref: string; description: string; risk?: string; under: string }> = [];
+  const writer = deps.trackerWriter;
+  if (!writer?.createTasksUnder) throw new Error('the sample tracker places tasks under stories');
+  const create = writer.createTasksUnder.bind(writer);
+  writer.createTasksUnder = async (key, tasks, actor) => {
+    asked.push(...tasks);
+    return create(key, tasks, actor);
+  };
+  const tiered = plan([
+    {
+      ...planTask('T1', 'insurer/ios-app'),
+      risk: 'high',
+      riskReason: 'The app stores the status on the device.',
+      storedData: { changes: true, what: 'A status table on the device.', rollback: 'Drop the table.' },
+      verify: 'The store test.',
+    } as ReturnType<typeof planTask>,
+    { ...planTask('T2', 'insurer/android-app'), risk: 'low', riskReason: 'A label.' } as ReturnType<
+      typeof planTask
+    >,
+  ]);
+  const kept = await keep(tiered);
+  // A high-tier task with nobody named asks for the line here too, and nothing is created.
+  const held = await post(`${BASE}/approve`, { hash: kept.plan?.hash, placing: AUTO });
+  expect([held.status, (await held.json()).error]).toEqual([409, 'reviewer_reason_needed']);
+  expect(await subtasks()).toEqual([]);
+  const done = await post(`${BASE}/approve`, {
+    hash: kept.plan?.hash,
+    placing: AUTO,
+    reviewers: { T1: 'Sam Okoro' },
+  });
+  expect(done.status).toBe(200);
+  expect(asked.map((one) => [one.ref, one.under, one.risk])).toEqual([
+    ['T1', 'CLAIM-30', 'high'],
+    ['T2', 'CLAIM-31', 'low'],
+  ]);
+  expect(asked[0]?.description.split('\n').slice(3, 9)).toEqual([
+    'Risk: high. Reason: The app stores the status on the device.',
+    'Reviewer: Sam Okoro',
+    'Dark: yes, behind the flag claims.live-status',
+    'Verified by: The store test.',
+    'Stored data: changes. A status table on the device. Rollback: Drop the table.',
+    'Manual deployment step: none said',
+  ]);
+  expect(asked[1]?.description).toContain('Reviewer: none needed (low risk');
+});
+
+test('tasks created afterwards for an approved plan carry the reviewer the approval named, and nobody is asked again', async () => {
+  const { deps, keep, post } = setup();
+  const asked: Array<{ ref: string; description: string }> = [];
+  const writer = deps.trackerWriter;
+  if (!writer?.createTasksUnder) throw new Error('the sample tracker places tasks under stories');
+  const create = writer.createTasksUnder.bind(writer);
+  writer.createTasksUnder = async (key, tasks, actor) => {
+    asked.push(...tasks);
+    return create(key, tasks, actor);
+  };
+  const tiered = plan([
+    { ...planTask('T1', 'insurer/ios-app'), risk: 'high', riskReason: 'r' } as ReturnType<typeof planTask>,
+  ]);
+  const kept = await keep(tiered);
+  // Approved with no placing said: the approval is recorded, with its reviewer, and no task is created.
+  const approved = await post(`${BASE}/approve`, { hash: kept.plan?.hash, reviewers: { T1: 'Sam Okoro' } });
+  expect(approved.status).toBe(200);
+  expect(asked).toEqual([]);
+  const made = await post(`${BASE}/tasks`, { hash: kept.plan?.hash, placing: { T1: 'CLAIM-30' } });
+  expect(made.status).toBe(200);
+  expect(asked[0]?.description).toContain('Reviewer: Sam Okoro');
+});
