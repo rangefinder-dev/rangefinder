@@ -1,5 +1,5 @@
 import { stageLabel } from '@rangefinder-dev/board-summary';
-import { type Deps, releaseSettings } from '@rangefinder-dev/compose';
+import { type Deps, movesOf, releaseSettings } from '@rangefinder-dev/compose';
 import {
   compareRank,
   DEFAULT_HISTORY_WEEKS,
@@ -38,6 +38,7 @@ import { buildReport, type ReportBlocked, type ReportInput } from '@rangefinder-
 import { readSpecification, SPEC_LOG_MARKER, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
 import { buildBoard } from './board.js';
+import { gateComments } from './gates.js';
 import { compareSliceKeys, inBatches, listTeams } from './slices.js';
 
 /**
@@ -731,6 +732,26 @@ export class Reporting {
         : null,
       missing: [...new Set(base.unknown === null ? missing : [])],
     });
+    // With moves on: the gate comments of the weeks the period touches, by gate. Never by person.
+    if (movesOf(config) && base.unknown === null) {
+      try {
+        const counted = await gateComments(deps, team, { movesOn: true });
+        const from = new Date(period.since.getTime() - 7 * DAY_MS).toISOString().slice(0, 10);
+        const to = period.until.toISOString().slice(0, 10);
+        report.gateComments = {
+          gates: counted.gates,
+          weeks: counted.weeks.filter((week) => week.week > from && week.week < to),
+          notes: counted.notes,
+        };
+      } catch (error) {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        this.#logError(error);
+        report.missing = [
+          ...report.missing,
+          'The gate logs could not be read, so gate comments are not counted here.',
+        ].slice(0, 20);
+      }
+    }
     return { report: this.#checked(ReportSchema, report, 'the report') };
   }
 }

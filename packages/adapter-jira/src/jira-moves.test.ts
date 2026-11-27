@@ -1074,3 +1074,105 @@ describe('small things the review asked for', () => {
     ]);
   });
 });
+
+describe('held: a move asked for only to know what it would come to', () => {
+  test('one issue that is held is not moved: a comment is needed, and nothing was written', async () => {
+    const { raw, writes, jira } = make();
+    const held = await refusal(raw.moveToStage('CLAIM-2', { stage: 'in-build', hold: true }, ada));
+    expect(held.code).toBe('comment_needed');
+    expect(held.wrote).toBe(false);
+    expect(writes()).toEqual([]);
+    expect((jira.issue('CLAIM-2')?.fields.status as { name: string } | undefined)?.name).toBe(
+      'Ready for Dev',
+    );
+  });
+
+  test('what would be asked first without the hold is still asked first', async () => {
+    const { raw, writes } = make();
+    // No such move for this person: said as it is, not as a comment to write.
+    const none = await refusal(raw.moveToStage('CLAIM-2', { stage: 'released', hold: true }, ada));
+    expect(none.code).toBe('stage_not_on_board');
+    expect(writes()).toEqual([]);
+  });
+});
+
+describe('a comment as the person', () => {
+  test('is added to the ticket with their own credential, as plain paragraphs', async () => {
+    const { raw, writes, jira } = make();
+    await raw.addComment('CLAIM-2', 'Moved to Ready.\nWhy: the call is tomorrow.', ada);
+    expect(writes().map((call) => [call.method, call.path])).toEqual([
+      ['POST', '/rest/api/3/issue/CLAIM-2/comment'],
+    ]);
+    expect(writes()[0]?.headers.authorization).toBe(
+      `Basic ${Buffer.from(`ada@example.com:${ADA_TOKEN}`).toString('base64')}`,
+    );
+    expect(JSON.stringify(jira.comments('CLAIM-2').at(-1)?.body)).toContain('Why: the call is tomorrow.');
+  });
+
+  test('a key of another project is refused before anything is sent', async () => {
+    const { raw, jira } = make();
+    expect((await refusal(raw.addComment('OTHER-1', 'x', ada))).code).toBe('bad_issue_key');
+    expect(jira.calls).toEqual([]);
+  });
+
+  test("a person who may not write is told so, in fixed words and none of Jira's", async () => {
+    const { raw } = make();
+    const refused = await refusal(raw.addComment('CLAIM-2', 'x', bob));
+    expect(refused.code).toBe('not_allowed_by_jira');
+    expect(JSON.stringify(refused)).not.toContain('secret detail');
+  });
+});
+
+describe("a gate note as the person: the gate-log line that goes with a person's own move", () => {
+  const LINE = 'Gate comment [column-limit] on the move to In build: r. Comment: c';
+
+  test('is written with their own credential, never the shared one, and is read back with who wrote it and when, as Jira says', async () => {
+    const { raw, writes, jira, tracker } = make();
+    await raw.addGateNote('CLAIM-2', LINE, ada);
+    expect(writes().map((call) => [call.method, call.path])).toEqual([
+      ['POST', '/rest/api/3/issue/CLAIM-2/comment'],
+    ]);
+    expect(writes()[0]?.headers.authorization).toBe(
+      `Basic ${Buffer.from(`ada@example.com:${ADA_TOKEN}`).toString('base64')}`,
+    );
+    expect(jira.shared.filter((call) => call.method !== 'GET' && !call.path.includes('/search'))).toEqual([]);
+    const read = await tracker.personGateNotes('CLAIM-2');
+    // The author and the time are the comment's own, from Jira: nothing in the text says either.
+    expect(read).toEqual([{ text: LINE, author: 'Ada Lovelace', at: expect.stringMatching(/^2026-11-20T/) }]);
+    await raw.addGateNote('CLAIM-2', `${LINE} again`, ada);
+    // What was listed is kept for a moment; whoever writes says so, as after every write.
+    tracker.forgetNotes();
+    expect((await tracker.personGateNotes('CLAIM-2')).map((note) => note.text)).toEqual([
+      LINE,
+      `${LINE} again`,
+    ]);
+  });
+
+  test('only a comment that ends with the marker is one; an author Jira does not name is not known', async () => {
+    const { raw, jira, tracker } = make();
+    const doc = (text: string) => ({
+      type: 'doc',
+      version: 1,
+      content: text
+        .split('\n')
+        .map((line) => ({ type: 'paragraph', content: [{ type: 'text', text: line }] })),
+    });
+    jira.addComment('CLAIM-2', doc('Just talking about rangefinder:gate-comment here.'));
+    // Written by somebody the site gives no name for, claiming to be Ada in its text.
+    jira.addComment('CLAIM-2', doc('by Ada Lovelace: anything\nrangefinder:gate-comment'));
+    await raw.addGateNote('CLAIM-2', LINE, ada);
+    expect((await tracker.personGateNotes('CLAIM-2')).map((note) => [note.text, note.author])).toEqual([
+      ['by Ada Lovelace: anything', null],
+      [LINE, 'Ada Lovelace'],
+    ]);
+    expect(await tracker.getNote('CLAIM-2', 'gate-log')).toBeNull();
+    expect(await tracker.personGateNotes('CLAIM-999')).toEqual([]);
+  });
+
+  test('a person who may not write is told so, and nothing is written for them by anyone', async () => {
+    const { raw, writes, jira } = make();
+    expect((await refusal(raw.addGateNote('CLAIM-2', LINE, bob))).code).toBe('not_allowed_by_jira');
+    expect(jira.comments('CLAIM-2')).toEqual([]);
+    expect(writes().every((call) => call.headers.authorization !== BOT_AUTH)).toBe(true);
+  });
+});

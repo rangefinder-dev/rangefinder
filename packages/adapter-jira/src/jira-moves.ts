@@ -26,6 +26,7 @@ import {
   type MoveMember,
   MoveRefusedError,
   type MoveTo,
+  PERSON_GATE_MARKER,
   type PersonCredential,
   PortUnavailableError,
   type RankSource,
@@ -33,9 +34,11 @@ import {
   type TrackerMoves,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
+import { textToAdf } from './adf.js';
 import { JiraConfigError, type JiraTrackerConfig } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { JIRA_ID, type JiraNames } from './names.js';
+import { noteMarkerLine } from './notes.js';
 import { apiTokenCredential } from './person-credential.js';
 import { listed, type StoryGrouping, type StoryGroupingAnswer } from './platform-stories.js';
 import { RANK_FIELD_ID } from './rank-field.js';
@@ -169,6 +172,9 @@ interface Dry {
  * the first of them, so that the bound can never stop a move half way; `settle` gives back
  * whatever of that was then not used.
  */
+/** The most a comment written as a person may hold. */
+const MAX_COMMENT_CHARS = 4000;
+
 class Metered implements PersonCredential {
   readonly #as: PersonCredential;
   readonly #budget: CallBudget | undefined;
@@ -336,6 +342,33 @@ export class JiraMoves implements TrackerMoves {
     };
   }
 
+  /**
+   * One comment on the issue, as the person: POST /rest/api/3/issue/{key}/comment, the text as
+   * plain paragraphs. Like the rest of this file, written from memory of Jira Cloud's REST API.
+   */
+  async addComment(key: string, text: string, as: PersonCredential): Promise<void> {
+    const own = this.#ownKey(key);
+    const url = this.#browseUrl(own);
+    const answer = await this.#ask(as, 'POST', `/rest/api/3/issue/${encodeURIComponent(own)}/comment`, {
+      body: textToAdf(text.slice(0, MAX_COMMENT_CHARS)),
+    });
+    // Jira answers a comment it made with 201.
+    if (answer.status === 201) return;
+    this.#done(answer, url);
+  }
+
+  /**
+   * The person's own gate note: one more comment on the issue, as the person, whose last line
+   * is the marker it is found again by. Only ever added, so nothing is read first.
+   */
+  async addGateNote(key: string, text: string, as: PersonCredential): Promise<void> {
+    await this.addComment(
+      key,
+      `${text.slice(0, MAX_COMMENT_CHARS - 40)}\n\n${noteMarkerLine(PERSON_GATE_MARKER)}`,
+      as,
+    );
+  }
+
   async moveToStage(key: string, to: MoveTo, as: PersonCredential, budget?: CallBudget): Promise<MoveDone> {
     const own = this.#ownKey(key);
     const target = to.stage;
@@ -381,6 +414,8 @@ export class JiraMoves implements TrackerMoves {
           },
         });
       }
+      // Held: every check was made and every question asked, and this is where it would be made.
+      if (to.hold === true) throw new MoveRefusedError('comment_needed', { url });
       // Everything the writes and the reading back need is counted before the first write: the
       // bound on requests can refuse a move, but never leave one half made.
       person.reserve(writesOf(plan) + 1);
@@ -826,6 +861,8 @@ export class JiraMoves implements TrackerMoves {
     if (!sameTickets || to.confirmPlan !== plan) {
       throw new MoveRefusedError('confirm_group', { members, plan });
     }
+    // Held: the list was confirmed as it stands, and this is where its first ticket would be changed.
+    if (to.hold === true) throw new MoveRefusedError('comment_needed', { members, plan });
 
     // For each ticket: reading it again, every write, and reading it back, counted before the first write.
     let needed = 0;

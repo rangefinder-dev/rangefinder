@@ -1427,3 +1427,32 @@ describe('rank, together', () => {
     expect(budget.left).toBe(1);
   });
 });
+
+describe('held: a move asked for only to know what it would come to', () => {
+  test('a confirmed list that is held writes nothing, and says a comment is needed', async () => {
+    const { moves, writes, statusOf } = make();
+    const asked = await refusal(moves.moveToStage('CLAIM-12', { stage: 'in-build', hold: true }, ada));
+    // Not yet confirmed: the list comes first, as it does without the hold.
+    expect(asked.code).toBe('confirm_group');
+    const held = await refusal(
+      moves.moveToStage(
+        'CLAIM-12',
+        {
+          stage: 'in-build',
+          hold: true,
+          confirmMembers: asked.members.map((m) => m.key),
+          confirmPlan: asked.plan ?? '',
+        },
+        ada,
+      ),
+    );
+    expect(held.code).toBe('comment_needed');
+    expect(held.wrote).toBe(false);
+    expect(writes()).toEqual([]);
+    expect(['CLAIM-12', 'CLAIM-13', 'CLAIM-14'].map(statusOf)).toEqual([
+      'Ready for Dev',
+      'Ready for Dev',
+      'Ready for Dev',
+    ]);
+  });
+});

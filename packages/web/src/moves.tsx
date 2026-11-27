@@ -1,7 +1,10 @@
 import {
+  type BrokenGate,
   type ConnectionResponse,
   ConnectionResponseSchema,
+  commentCounts,
   type GroupMember,
+  MAX_GATE_COMMENT,
   type MoveBoard,
   type MoveChoice,
   type MoveKind,
@@ -63,18 +66,32 @@ interface Sending {
   confirmMembers?: string[];
   /** What the server said stands for that list. */
   confirmPlan?: string;
+  /** Where the move breaks a gate: why it is made all the same, in the person's own words. */
+  comment?: string;
+  /** The gates those words answer: the ids the server named. */
+  gates?: string[];
 }
 
 type Status =
   /** A limit would be passed: said, and the person decides. */
   | { phase: 'confirm'; sending: Sending; advice: string }
   /** The move changes labels in Jira: exactly which is said, and the person decides. */
-  | { phase: 'labels'; sending: Sending; add: string[]; remove: string[] }
+  | { phase: 'labels'; sending: Sending; add: string[]; remove: string[]; gates: BrokenGate[] }
+  /** The move breaks a gate: each is named with its reason, and the person says why. Then it goes ahead. */
+  | { phase: 'gate'; sending: Sending; gates: BrokenGate[] }
   /**
    * The slice is several tickets in Jira: every one the server says would change is listed, and
    * the person decides. `again` when a list was already confirmed and is no longer the one there is.
    */
-  | { phase: 'group'; sending: Sending; members: GroupMember[]; plan: string; again: boolean }
+  | {
+      phase: 'group';
+      sending: Sending;
+      members: GroupMember[];
+      plan: string;
+      again: boolean;
+      /** The gates the move breaks as well: answered in the same confirmation, with a comment. */
+      gates: BrokenGate[];
+    }
   | { phase: 'moving'; words: string }
   /** `forKeys`: the stories of a slice the choice is for, when it is for some of several. */
   | { phase: 'choose'; sending: Sending; choices: MoveChoice[]; forKeys?: string[] }
@@ -93,8 +110,11 @@ interface Mover {
   /** Whether a request for this card is on its way: there is only ever one at a time. */
   busy(key: string): boolean;
   request(issue: MoveIssue, toStage: Stage): void;
-  /** Go ahead with what was asked about: past a limit, or with the labels that were named. */
-  confirm(issue: MoveIssue): void;
+  /**
+   * Go ahead with what was asked about: past a limit, with the labels that were named, or past
+   * a gate with `comment`, the person's words on why.
+   */
+  confirm(issue: MoveIssue, comment?: string): void;
   choose(issue: MoveIssue, transitionId: string): void;
   dismiss(key: string): void;
   rank(key: string, where: { before: string } | { after: string }): void;
@@ -109,7 +129,7 @@ const MoverContext = createContext<Mover | null>(null);
 export const useMover = (): Mover | null => useContext(MoverContext);
 
 type Sent =
-  | { ok: true; readBack: boolean; written: string }
+  | { ok: true; readBack: boolean; written: string; beside: string[] }
   | {
       ok: false;
       message: string;
@@ -119,6 +139,8 @@ type Sent =
       /** For a slice shown from several stories: each ticket, as the server found or left it. */
       members: GroupMember[];
       plan: string | null;
+      /** The gates the move breaks, when a comment is needed before it is made. */
+      gates: BrokenGate[];
       code: string;
       /** Whether Jira may have been changed all the same: the board is then read again. */
       changed: boolean;
@@ -133,7 +155,7 @@ const DONE_SHOWN_MS = 10_000;
 
 /** One write, as JSON said to be JSON. The answer is the server's fixed phrase, or words of our own. */
 async function send(path: string, body: unknown): Promise<Sent> {
-  const failed = (message: string, code: string): Sent => ({
+  const failed = (message: string, code: string, changed = true): Sent => ({
     ok: false,
     message,
     url: null,
@@ -141,9 +163,10 @@ async function send(path: string, body: unknown): Promise<Sent> {
     labels: null,
     members: [],
     plan: null,
+    gates: [],
     code,
-    // Not known: read the board again.
-    changed: true,
+    // Not known, unless whoever calls says nothing can have been: read the board again.
+    changed,
   });
   let response: Response;
   try {
@@ -159,11 +182,20 @@ async function send(path: string, body: unknown): Promise<Sent> {
   if (response.ok) {
     const done = MoveResponseSchema.safeParse(answer);
     return done.success
-      ? { ok: true, readBack: done.data.now !== null, written: done.data.written }
+      ? { ok: true, readBack: done.data.now !== null, written: done.data.written, beside: done.data.beside }
       : failed(UNREADABLE, 'bad_response');
   }
   const refused = MoveRefusedResponseSchema.safeParse(answer);
-  if (!refused.success) return failed('The move was not made as asked: something went wrong.', 'unknown');
+  if (!refused.success) {
+    // A body the server would not take, with its plain reason (a comment that is too long, say).
+    const reason =
+      typeof answer === 'object' && answer !== null && 'reason' in answer && typeof answer.reason === 'string'
+        ? answer.reason.slice(0, 400)
+        : null;
+    // Refused before anything was done: nothing can have changed.
+    if (reason !== null) return failed(`The move was not made: ${reason}`, 'bad_request', false);
+    return failed('The move was not made as asked: something went wrong.', 'unknown');
+  }
   // The cause is a few words of the server's own ("Jira answered 403"): said after the phrase.
   const cause = refused.data.cause ? ` (${refused.data.cause})` : '';
   return {
@@ -174,6 +206,7 @@ async function send(path: string, body: unknown): Promise<Sent> {
     labels: refused.data.labels,
     members: refused.data.members,
     plan: refused.data.plan,
+    gates: refused.data.gates,
     code: refused.data.error,
     changed: refused.data.changed,
   };
@@ -308,7 +341,10 @@ export function MovesBoard({
       set(key, { phase: 'moving', words });
       const answer = await send(path, body);
       if (answer.ok) {
-        if (answer.readBack) {
+        if (answer.beside.length > 0) {
+          // Made, with something beside it that was not written: said, and never as a refusal.
+          set(key, { phase: 'note', message: answer.beside.join(' ') });
+        } else if (answer.readBack) {
           set(key, { phase: 'done', words });
           // A card must not say "done" for ever: if no new reading of the board follows, it says so.
           timers.current.set(
@@ -355,11 +391,23 @@ export function MovesBoard({
           members: answer.members,
           plan: answer.plan,
           again: sending.confirmMembers !== undefined,
+          gates: answer.gates,
         });
         return;
       }
       if (answer.code === 'confirm_labels' && answer.labels && sending) {
-        set(key, { phase: 'labels', sending, add: answer.labels.add, remove: answer.labels.remove });
+        set(key, {
+          phase: 'labels',
+          sending,
+          add: answer.labels.add,
+          remove: answer.labels.remove,
+          gates: answer.gates,
+        });
+        return;
+      }
+      // The move breaks a gate and nothing else is asked: nothing was moved. With a comment it is.
+      if (answer.code === 'comment_needed' && answer.gates.length > 0 && sending) {
+        set(key, { phase: 'gate', sending, gates: answer.gates });
         return;
       }
       // Every outcome reads the board again but a refusal made before anything was written.
@@ -395,11 +443,17 @@ export function MovesBoard({
         if (said !== null) set(issue.key, { phase: 'confirm', sending: { toStage }, advice: said });
         else move(issue.key, { toStage });
       },
-      confirm: (issue) => {
+      confirm: (issue, comment) => {
         const status = statuses.get(issue.key);
+        // The words, and exactly the gates that were named: the server looks at the gates again.
+        const answered = (gates: readonly BrokenGate[]): Pick<Sending, 'comment' | 'gates'> =>
+          gates.length > 0 ? { comment: comment ?? '', gates: gates.map((gate) => gate.id) } : {};
         if (status?.phase === 'confirm') move(issue.key, status.sending);
+        if (status?.phase === 'gate') move(issue.key, { ...status.sending, ...answered(status.gates) });
         // Exactly the labels that were named: the server works them out again and writes those.
-        if (status?.phase === 'labels') move(issue.key, { ...status.sending, confirmLabels: true });
+        if (status?.phase === 'labels') {
+          move(issue.key, { ...status.sending, confirmLabels: true, ...answered(status.gates) });
+        }
         // Exactly the tickets that were listed, and what stood for that list. The server finds
         // the tickets again for itself: these only say which list was confirmed.
         if (status?.phase === 'group') {
@@ -407,6 +461,7 @@ export function MovesBoard({
             ...status.sending,
             confirmMembers: status.members.map((member) => member.key),
             confirmPlan: status.plan,
+            ...answered(status.gates),
           });
         }
       },
@@ -779,12 +834,21 @@ function MemberOutcomes({ members }: { members: readonly GroupMember[] }) {
  * appeared repeats, and a repeat is nobody's decision: while one is seen, a press does nothing,
  * until the key is let go.
  */
-function DecisionButton({ onDecide, children }: { onDecide: () => void; children: ReactNode }) {
+function DecisionButton({
+  onDecide,
+  disabled = false,
+  children,
+}: {
+  onDecide: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
   const held = useRef(false);
   return (
     <button
       type="button"
       className="button"
+      disabled={disabled}
       onKeyDown={(event) => {
         if (!event.repeat) return;
         held.current = true;
@@ -806,9 +870,74 @@ function DecisionButton({ onDecide, children }: { onDecide: () => void; children
   );
 }
 
+/**
+ * The gates a move breaks, each with its reason, and the box for the person's words. It asks
+ * for a comment and nothing else: with one, the move goes ahead.
+ */
+function GateWords({
+  gates,
+  value,
+  onChange,
+  box,
+}: {
+  gates: readonly BrokenGate[];
+  value: string;
+  onChange: (words: string) => void;
+  box?: Ref<HTMLTextAreaElement>;
+}) {
+  const id = useId();
+  return (
+    <div className="move-gates">
+      <p className="move-gates-lede">
+        {gates.length === 1 ? 'This move breaks a gate.' : `This move breaks ${gates.length} gates.`} Say why,
+        and the move goes ahead.
+      </p>
+      {/* Names and reasons are the server's own words, made from what it read: shown as text. */}
+      <ul className="move-gates-list">
+        {gates.map((gate) => (
+          <li key={gate.id}>
+            <strong>{gate.name}</strong>: {gate.reason}
+          </li>
+        ))}
+      </ul>
+      <label htmlFor={id} className="move-gates-label">
+        Why this move is made all the same
+      </label>
+      <textarea
+        className="move-gates-words"
+        id={id}
+        ref={box}
+        rows={3}
+        maxLength={MAX_GATE_COMMENT}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <span className="muted">At most {MAX_GATE_COMMENT.toLocaleString('en')} characters.</span>
+    </div>
+  );
+}
+
 function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue; targets: Stage[] }) {
   const [open, setOpen] = useState(false);
   const status = mover.statusOf(issue.key);
+  // What the person has written of why, while a gate is being asked about. Null until they
+  // type: what was sent before is then shown, so that asking again loses nothing.
+  const [words, setWords] = useState<string | null>(null);
+  const gates =
+    status?.phase === 'gate' || status?.phase === 'labels' || status?.phase === 'group' ? status.gates : [];
+  const comment =
+    words ?? (gates.length > 0 && status && 'sending' in status ? status.sending.comment : '') ?? '';
+  // Without something written a move past a gate is not sent: the server would only ask again.
+  const unanswered = gates.length > 0 && !commentCounts(comment);
+  const asked = gates.length > 0;
+  useEffect(() => {
+    if (!asked) setWords(null);
+  }, [asked]);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const gateShown = status?.phase === 'gate';
+  useEffect(() => {
+    if (gateShown) box.current?.focus();
+  }, [gateShown]);
   const asking = status?.phase === 'confirm' || status?.phase === 'labels';
   const confirm = useFocusOnAppear(asking);
   // For a slice of several stories the keyboard goes to Cancel, never to a button that changes tickets.
@@ -849,6 +978,33 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
           </button>
         </div>
       )}
+      {status?.phase === 'gate' && (
+        <fieldset
+          className="move-ask move-gate"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            mover.dismiss(issue.key);
+          }}
+        >
+          <legend>
+            Moving {issue.key} to {stageLabel(status.sending.toStage)} breaks{' '}
+            {status.gates.length === 1 ? 'a gate' : `${status.gates.length} gates`}
+          </legend>
+          <GateWords gates={status.gates} value={comment} onChange={setWords} box={box} />
+          <button
+            type="button"
+            className="button"
+            disabled={unanswered}
+            onClick={() => mover.confirm(issue, comment)}
+          >
+            Move with this comment
+          </button>{' '}
+          <button type="button" className="button" onClick={() => mover.dismiss(issue.key)}>
+            Cancel
+          </button>
+        </fieldset>
+      )}
       {status?.phase === 'labels' && (
         <div className="move-ask">
           {/* Label names are the config file's, or the issue's own: shown as text. */}
@@ -856,7 +1012,14 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
             Moving {issue.key} to {stageLabel(status.sending.toStage)} changes its labels in Jira:{' '}
             {labelChanges(status.add, status.remove)}.
           </span>{' '}
-          <button type="button" className="button" ref={confirm} onClick={() => mover.confirm(issue)}>
+          {status.gates.length > 0 && <GateWords gates={status.gates} value={comment} onChange={setWords} />}
+          <button
+            type="button"
+            className="button"
+            ref={confirm}
+            disabled={unanswered}
+            onClick={() => mover.confirm(issue, comment)}
+          >
             Move and change the labels
           </button>{' '}
           <button type="button" className="button" onClick={() => mover.dismiss(issue.key)}>
@@ -869,7 +1032,9 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
           issueKey={issue.key}
           status={status}
           cancel={cancel}
-          onConfirm={() => mover.confirm(issue)}
+          comment={comment}
+          onComment={setWords}
+          onConfirm={() => mover.confirm(issue, comment)}
           onCancel={() => mover.dismiss(issue.key)}
         />
       )}
@@ -967,6 +1132,8 @@ function MoveGroup({
   issueKey,
   status,
   cancel,
+  comment,
+  onComment,
   onConfirm,
   onCancel,
 }: {
@@ -974,6 +1141,9 @@ function MoveGroup({
   status: Extract<Status, { phase: 'group' }>;
   /** Where the keyboard goes when the list appears: Cancel, never the button that moves. */
   cancel: Ref<HTMLButtonElement>;
+  /** Where the move breaks a gate as well: the person's words on why, and where they go. */
+  comment: string;
+  onComment: (words: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -1002,7 +1172,11 @@ function MoveGroup({
           <MemberChange key={member.key} member={member} />
         ))}
       </ul>
-      <DecisionButton onDecide={onConfirm}>Move {tickets}</DecisionButton>{' '}
+      {/* One confirmation for both: the tickets above, and the gates the move breaks. */}
+      {status.gates.length > 0 && <GateWords gates={status.gates} value={comment} onChange={onComment} />}
+      <DecisionButton onDecide={onConfirm} disabled={status.gates.length > 0 && !commentCounts(comment)}>
+        Move {tickets}
+      </DecisionButton>{' '}
       <button type="button" className="button" ref={cancel} onClick={onCancel}>
         Cancel
       </button>

@@ -7,6 +7,8 @@ import {
 } from '@rangefinder-dev/board-summary';
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  type BoardGates,
+  BoardGatesSchema,
   type BoardSpecify,
   BoardSpecifySchema,
   flagStageMismatch,
@@ -32,6 +34,11 @@ export const BoardResponseSchema = z.object({
    * does not meet the ready conditions. Advice, like the rest of the walk.
    */
   specify: BoardSpecifySchema.optional(),
+  /**
+   * Present only where moves are switched on: the slices sitting past a gate with no comment
+   * recorded for it. A move made in Jira itself is pointed out here, afterwards. Advice.
+   */
+  gates: BoardGatesSchema.optional(),
 });
 export type BoardResponse = z.infer<typeof BoardResponseSchema>;
 
@@ -179,6 +186,8 @@ export async function buildBoard(
   options: ReadDefectsOptions & {
     /** What the Specify module says of the slices listed. Left out, the walk says nothing of it. */
     specify?: (slices: readonly Slice[]) => Promise<BoardSpecify>;
+    /** What the gates say of the slices listed, for the team shown. Left out, the walk says nothing of them. */
+    gates?: (slices: readonly Slice[], team: string | null) => Promise<BoardGates>;
   } = {},
 ): Promise<BoardResponse> {
   const flight = async () => {
@@ -215,8 +224,10 @@ export async function buildBoard(
     flagged = await flagMismatches(flags, [...list.slices, ...lately], notes);
   }
   const specify = options.specify ? await options.specify(list.slices) : undefined;
+  const gates = options.gates ? await options.gates(list.slices, team) : undefined;
   return {
     ...(specify ? { specify } : {}),
+    ...(gates ? { gates } : {}),
     summary: summariseBoard({
       slices: list.slices,
       tasks: taskList.tasks,

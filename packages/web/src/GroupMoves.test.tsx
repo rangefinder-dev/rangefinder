@@ -531,38 +531,21 @@ describe('what the cards offer', () => {
 });
 
 describe('a column limit', () => {
-  it('counted by slices, the slice is one more, however many stories it is', async () => {
-    const routes = await board(grouped({ countBy: 'slice' }));
-    await chooseMove('QUOTE-2', 'In build');
-    expect(await screen.findByText('This takes In build to 6 of 4.')).toBeVisible();
-    expect(routes.sent).toEqual([]);
-  });
-
-  it('counted by tasks, it is its stories that are not there yet: they are the tasks that move', async () => {
-    // In build holds five of four by tasks. Two of the three stories are not in it yet.
-    const routes = await board(grouped());
-    await chooseMove('QUOTE-2', 'In build');
-    expect(await screen.findByText('This takes In build to 7 of 4.')).toBeVisible();
-    expect(routes.sent).toEqual([]);
-    await userEvent.click(screen.getByRole('button', { name: 'Move anyway' }));
-    expect(routes.sent.at(-1)?.body).toEqual({ toStage: 'in-build' });
-  });
-
-  it('counted by tasks with not every story among the tasks listed, it says "at least"', async () => {
-    const body = grouped();
-    // The card lists only some of its tasks: one of the three stories is among those left out.
-    const routes = await board({
-      ...body,
-      cards: body.cards.map((held) =>
-        held.key === 'QUOTE-2'
-          ? { ...held, tasks: held.tasks.filter((task) => task.key !== 'QUOTE-21'), tasksMore: 1 }
-          : held,
-      ),
-    } as ReturnType<typeof grouped>);
-    await chooseMove('QUOTE-2', 'In build');
-    expect(await screen.findByText('This takes In build to at least 6 of 4.')).toBeVisible();
-    expect(routes.sent).toEqual([]);
-  });
+  it.each([
+    ['slices', { countBy: 'slice' }],
+    ['tasks', {}],
+  ] as const)(
+    "is the server's to say for a slice, as a gate: the page asks nothing first (limits counting %s)",
+    async (_what, over) => {
+      const routes = await board(grouped(over));
+      routes.on('POST', MOVE, toConfirm());
+      await chooseMove('QUOTE-2', 'In build');
+      await waitFor(() => expect(routes.sent).toHaveLength(1));
+      expect(routes.sent.at(-1)?.body).toEqual({ toStage: 'in-build' });
+      expect(screen.queryByText(/This takes/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Move anyway' })).not.toBeInTheDocument();
+    },
+  );
 
   it('a slice of one story, counted by tasks, is still not counted: it is no task', async () => {
     const body = grouped();
@@ -574,5 +557,49 @@ describe('a column limit', () => {
     await chooseMove('QUOTE-2', 'In build');
     expect(screen.queryByText(/This takes/)).not.toBeInTheDocument();
     expect(routes.sent).toHaveLength(1);
+  });
+});
+
+describe('a slice of several tickets whose move breaks a gate', () => {
+  const LIMIT = { id: 'column-limit', name: 'Column limit', reason: 'In review already holds 3 of 3 tasks.' };
+
+  it('is confirmed once: the list and the comment together, in one request', async () => {
+    const routes = await board();
+    routes.on(
+      'POST',
+      MOVE,
+      refused(409, 'confirm_group', { members: three(), plan: PLAN, gates: [LIMIT] }),
+      done(three().map((m) => ({ ...m, outcome: 'moved' }))),
+    );
+    await chooseMove('QUOTE-2', 'In review');
+    const list = await confirmList();
+    // The tickets and the gate in the one list to confirm.
+    expect(within(list).getAllByRole('listitem').length).toBeGreaterThanOrEqual(3);
+    expect(within(list).getByText(/In review already holds 3 of 3 tasks\./)).toBeVisible();
+    const go = within(list).getByRole('button', { name: 'Move 3 tickets' });
+    expect(go).toBeDisabled();
+    expect(within(list).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await userEvent.type(
+      within(list).getByRole('textbox', { name: 'Why this move is made all the same' }),
+      'Agreed.',
+    );
+    await userEvent.click(go);
+    expect(routes.sent).toHaveLength(2);
+    expect(routes.sent.at(-1)?.body).toEqual({
+      toStage: 'in-review',
+      confirmMembers: STORIES,
+      confirmPlan: PLAN,
+      comment: 'Agreed.',
+      gates: ['column-limit'],
+    });
+  });
+
+  it('with no gate broken the list is as it was: no comment box, and the button is ready', async () => {
+    const routes = await board();
+    routes.on('POST', MOVE, toConfirm());
+    await chooseMove('QUOTE-2', 'In review');
+    const list = await confirmList();
+    expect(within(list).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'Move 3 tickets' })).toBeEnabled();
   });
 });

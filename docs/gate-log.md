@@ -25,6 +25,7 @@ One line for each of these, once it has succeeded:
 | A review is left on a pull request of the slice | `Review of owner/repo#42 at <commit>: 3 findings (1 high)`                                                                                                                                                         |
 | A reviewer decides on a finding                 | `owner/repo#42: finding "<title>" marked must fix`, `kept as a comment`, `dismissed` or `decision undone`                                                                                                          |
 | A person changes the slice's specification      | `Specification: example CLAIM-1-E3 added ("<title>")`, `question Q1 answered: "<decision>"`, `three-perspectives session ended (2 examples added)`, and the like: one line for each act ([specify.md](specify.md)) |
+| A move through Rangefinder breaks a gate        | `Gate comment [column-limit] on the move to In build: <reason> Comment: <the person's words>`: one line for each gate broken ([moves.md](moves.md), "Gates")                                                       |
 
 The plan's hash is cut to its first 12 characters and the commit to its first 7. A review is logged only when it found which slice the pull request belongs to, and only when the pull request is in a repo one of that slice's tasks names: a pull request can mention any key, and that alone does not let it write to that slice's ticket. The counts on a review line are what that run found; when the model did not run the line ends `(rules only)`, and earlier findings may still stand on the pull request. The same thing by the same person twice running is one line.
 
@@ -41,6 +42,10 @@ In the tracker, as one note on the slice's ticket, beside the plan and its appro
 The time is UTC, to the minute. New lines are added at the end. When the note is full, the oldest lines are dropped and the first line becomes `(earlier entries dropped)`. The page shows the newest 100 entries; the note may hold more.
 
 The log needs writing to the tracker to be switched on. Without it nothing is recorded, and entries recorded earlier can still be read.
+
+**One kind of line is not written by Rangefinder's account.** The line for a move that broke a gate is written by the person who made the move, with their own Jira connection, as a note of their own on the ticket (a comment whose last line is `rangefinder:gate-comment`, with one `Gate comment [gate-id] ...` line for each gate). It needs `tracker.moves`, not `tracker.writes`.
+
+**A gate comment is a person's own Jira comment, and is trusted as that and no further.** Anyone who can comment on the ticket can write one, under their own Jira name. So from such a comment only its gate-comment lines are read, and every other line is ignored: it cannot put a plan, a review, a release decision or anything else into the log. Who made it is the comment's author as Jira reports it ("author not known" where Jira gives none), never a name written in it, so it cannot claim to be another person's. When is the time Jira says the comment was made, never a time written in it. The slice's page shows these beside the log, in order of time; the walk and the count of gate comments read them; and everything else that goes by the gate log, such as which tasks a plan made, reads only the log Rangefinder keeps itself.
 
 ## What it is not
 

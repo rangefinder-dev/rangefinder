@@ -24,7 +24,7 @@ reporting:
   weeks: 12 # how many whole weeks of history: 6 to 26. Optional.
 ```
 
-With `modules.reporting` off (or left out) there is no Reporting tab, `/api/reporting/...` does not exist, the `report` and `flow` commands say the module is off, and nothing else is any different.
+With `modules.reporting` off (or left out) there is no Reporting tab, `/api/reporting/...` does not exist (the count of gate comments included), the `report` and `flow` commands say the module is off, and nothing else is any different.
 
 Try it with sample data: `rangefinder serve --config config/demo.reporting.yaml`, then open Reporting. The sample is the book's insurer, with twelve invented weeks of history.
 
@@ -67,6 +67,17 @@ Each is for one team, or for every team together, and each says the count it res
 | **Reopened after release**                               | Slices that moved from released (or closed) back to a stage before it, in the window, out of the slices the history knows to have been released.                                                                                                                                                                                                                                                       | Never: it is a count.                                                                                                                                                                                                |
 
 **The median** is the middle value, or the mean of the two middle values of an even count. **The 85th percentile** is the nearest-rank one: the smallest of the values that at least 85 in a hundred are at or below. It is always one of the values themselves. A mean is never given alone.
+
+### Gate comments
+
+With moves on ([moves.md](moves.md), "Gates"), a move of a slice that breaks a gate goes ahead with the person's comment, and leaves a line in the slice's gate log. The Reporting page counts those lines under "Gate comments": **for each week, how many, by gate, for the team chosen** (or for every team together). It is `GET /api/reporting/gates?team=...`.
+
+- **Never per person.** The count holds a week, a gate and a number. Who wrote each comment is read with the gate log and is in nothing the count gives back: there is no name in it and no field for one. A test holds that.
+- **Weeks are Monday to Sunday in UTC**, as everywhere else here: the whole weeks of `reporting.weeks`, and the week under way last (said as such).
+- **Where it comes from.** The gate logs of the team's slices in flight and of those released within the weeks read, the 60 changed most lately. Where more slices than that exist, or a log could not be read, a note beside the table says so and that the counts may be short.
+- **What it cannot count.** A comment whose gate-log line was not written (the person's connection could not write it), a line dropped from a full log, and a move made in Jira itself, which has no comment at all.
+- **In the five-part report too.** With moves on, the report has a short section after part 5, "Gate comments": for each week its period touches, the count by gate ("Week of 2026-11-23: Ready conditions 1, Column limit 2."), for the team the report is for. No names. The page keeps its table.
+- It is a count of how often the team's agreements were knowingly set aside, to talk about as a team. It is not a target.
 
 ### Trend words
 

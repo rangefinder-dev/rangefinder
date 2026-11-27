@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import type { Deps } from '@rangefinder-dev/compose';
-import { brief, type GateEntry, type User } from '@rangefinder-dev/core';
+import { brief, type GateEntry, readGateComment, type User } from '@rangefinder-dev/core';
 import {
   everyNote,
   MAX_NOTE_CHARS,
@@ -344,8 +344,9 @@ export async function recordReviewGate(
 export async function readGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<GateEntry[]> {
   const note = await deps.tracker.getNote(sliceKey, GATE_LOG_MARKER);
   if (!note) return [];
+  const lines = linesOf(note);
   const entries: GateEntry[] = [];
-  for (const line of linesOf(note)) {
+  for (const line of lines) {
     const entry = parseLine(line);
     // Whoever edited the note may have put anything on a line: what is handed on is bounded all the same.
     if (entry)
@@ -356,4 +357,55 @@ export async function readGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string)
       });
   }
   return entries.slice(-MAX_GATE_ENTRIES).reverse();
+}
+
+/** What is shown for a gate comment whose author the tracker does not name. Never a name from its text. */
+export const AUTHOR_NOT_KNOWN = 'author not known';
+
+/**
+ * The gate comments people wrote themselves on the slice's ticket, newest first: for moves of
+ * theirs that broke a gate. A gate comment is a person's own comment in the tracker, and anyone
+ * who can comment can write one. So only three things are taken from such a note, and nothing
+ * else ever is:
+ *
+ * - its lines that are gate comments (`Gate comment [gate-id] ...`): every other line is ignored,
+ *   so a note cannot pass for any other kind of record;
+ * - who wrote it: the comment's own author, as the tracker reports it, never a name in its text;
+ * - when: the comment's own time in the tracker, never a time in its text. A note the tracker
+ *   gives no time for is left out: there is nowhere honest to put it.
+ */
+export async function readGateComments(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<GateEntry[]> {
+  const notes = (await deps.tracker.personGateNotes?.(sliceKey)) ?? [];
+  const entries: GateEntry[] = [];
+  for (const note of notes) {
+    const made = note.at === null ? Number.NaN : Date.parse(note.at);
+    if (!Number.isFinite(made)) continue;
+    const by = note.author === null ? '' : oneLine(note.author, MAX_BY_CHARS);
+    for (const line of note.text.split('\n')) {
+      const what = oneLine(line, MAX_WHAT_CHARS);
+      const said = readGateComment(what);
+      if (!said || said.followUp) continue;
+      entries.push({ at: new Date(made).toISOString(), by: by === '' ? AUTHOR_NOT_KNOWN : by, what });
+    }
+  }
+  return entries
+    .map((entry, place) => ({ entry, place }))
+    .sort((a, b) => (a.entry.at < b.entry.at ? 1 : a.entry.at > b.entry.at ? -1 : b.place - a.place))
+    .map((one) => one.entry)
+    .slice(0, MAX_GATE_ENTRIES);
+}
+
+/**
+ * What a slice's page shows as its gate log: the log Rangefinder keeps, and people's own gate
+ * comments, newest first. Only the page reads both; everything that goes by the log itself
+ * (which tasks a plan made, say) reads `readGateLog`, and what counts gate comments reads
+ * `readGateComments`.
+ */
+export async function readSliceGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<GateEntry[]> {
+  const [log, comments] = await Promise.all([readGateLog(deps, sliceKey), readGateComments(deps, sliceKey)]);
+  return [...log, ...comments]
+    .map((entry, place) => ({ entry, place }))
+    .sort((a, b) => (a.entry.at < b.entry.at ? 1 : a.entry.at > b.entry.at ? -1 : a.place - b.place))
+    .map((one) => one.entry)
+    .slice(0, MAX_GATE_ENTRIES);
 }
