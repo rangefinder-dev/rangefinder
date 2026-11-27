@@ -6,13 +6,22 @@ import {
   applySpecOperation,
   exampleShapeProblems,
   notReadyWords,
-  readyConditions,
+  readyConditions as readyConditionsOf,
   replacedBy,
   specExamples,
   specExamplesHash,
   specRevision,
   startSpecification,
 } from './specification-rules.js';
+
+/**
+ * The ready conditions of a specification whose slice is shaped: these tests are about the
+ * specification's own six, so the two that come from the shape are met throughout (and, with no
+ * specification, not met like the rest). The shape's two have tests of their own in shape.test.ts.
+ */
+const SHAPED = { designNotNeeded: 'No user interface.', solutionDesignNotNeeded: 'Nothing new to build on.' };
+const readyConditions = (spec: Parameters<typeof readyConditionsOf>[0]) =>
+  readyConditionsOf(spec, spec === null ? null : SHAPED);
 
 const slice: Slice = {
   key: 'CLAIM-1',
@@ -230,7 +239,16 @@ describe('a three-perspectives session', () => {
 });
 
 describe("the ready conditions: the book's five, and that the specification says why", () => {
-  const ids = ['perspectives', 'examples', 'out-of-scope', 'open-questions', 'scenarios', 'why'];
+  const ids = [
+    'perspectives',
+    'examples',
+    'out-of-scope',
+    'open-questions',
+    'scenarios',
+    'why',
+    'design',
+    'solution-design',
+  ];
   const ready = () =>
     after(
       [session],

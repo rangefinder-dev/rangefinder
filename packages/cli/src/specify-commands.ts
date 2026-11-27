@@ -8,6 +8,7 @@ import {
   type Specification,
   type SpecOrigin,
 } from '@rangefinder-dev/core';
+import { shapeForReady } from '@rangefinder-dev/server';
 import { readSpecification } from '@rangefinder-dev/specify';
 import { InputError, type Lines } from './plan-commands.js';
 
@@ -19,7 +20,9 @@ async function specOf(deps: Deps, key: string) {
   const slice = await deps.tracker.getSlice(key);
   if (!slice) throw new InputError(`Slice ${brief(key, 60)} was not found.`);
   const kept = await readSpecification(deps.tracker, slice.key);
-  return { slice, kept, spec: kept.state === 'kept' ? kept.spec : null };
+  // Ready means shaped and specified: the last two conditions are read from the slice's shape note.
+  const shape = await shapeForReady(deps, slice.key);
+  return { slice, kept, spec: kept.state === 'kept' ? kept.spec : null, shape };
 }
 
 function conditionLines(conditions: readonly ReadyCondition[]): string[] {
@@ -101,8 +104,8 @@ export async function specifyShowCommand(
   sliceKey: string,
   options: { json: boolean },
 ): Promise<Lines> {
-  const { slice, kept, spec } = await specOf(deps, sliceKey);
-  const conditions = readyConditions(spec);
+  const { slice, kept, spec, shape } = await specOf(deps, sliceKey);
+  const conditions = readyConditions(spec, shape);
   if (options.json) {
     return {
       out: [JSON.stringify({ sliceKey: slice.key, specification: spec, conditions }, null, 2)],
@@ -138,8 +141,8 @@ export async function specifyCheckCommand(
   sliceKey: string,
   options: { json: boolean },
 ): Promise<Lines> {
-  const { slice, spec } = await specOf(deps, sliceKey);
-  const conditions = readyConditions(spec);
+  const { slice, spec, shape } = await specOf(deps, sliceKey);
+  const conditions = readyConditions(spec, shape);
   const unmet = conditions.filter((condition) => !condition.met).length;
   if (options.json) {
     return {

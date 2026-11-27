@@ -321,6 +321,20 @@ export class InMemoryTracker implements Tracker {
     return { ...apart, alive };
   }
 
+  /** The note with this marker on a feature's own ticket. Null for a key that is no feature. */
+  async getFeatureNote(featureKey: string, marker: string): Promise<TrackerNote | null> {
+    const wanted = NoteMarkerSchema.parse(marker);
+    this.#maybeFail();
+    if (!this.#seed.features.some((feature) => feature.key === featureKey)) return null;
+    const note = this.#store.notes.find((n) => n.sliceKey === featureKey && n.marker === wanted);
+    if (!note) return null;
+    const by = note.attribution.match(ATTRIBUTION)?.[1] ?? null;
+    return {
+      text: note.text.slice(0, MAX_NOTE_CHARS),
+      by: by !== null && by.length <= MAX_NOTE_NAME_CHARS ? by : null,
+    };
+  }
+
   /** Each marker's note as `getNote` gives it: there is no ticket to read, so nothing to read once. */
   async getNotes(sliceKey: string, markers: readonly string[]): Promise<Record<string, TrackerNote | null>> {
     const wanted = markers.map((marker) => NoteMarkerSchema.parse(marker));

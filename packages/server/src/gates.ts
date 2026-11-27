@@ -21,6 +21,7 @@ import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { readSpecification } from '@rangefinder-dev/specify';
 import { buildBoardColumns } from './board-views.js';
 import { readGateComments } from './gate-log.js';
+import { shapeForReady } from './shape.js';
 
 /**
  * Gates: the named rules looked at when a person asks to move a slice through Rangefinder.
@@ -78,7 +79,7 @@ const readyConditionsGate: Gate = {
     if (kept.state !== 'kept') {
       return 'The specification on this slice could not be read, so its ready conditions are not known to be met.';
     }
-    const why = notReadyWords(readyConditions(kept.spec));
+    const why = notReadyWords(readyConditions(kept.spec, await shapeForReady(deps, at.slice.key)));
     return why === null ? null : `${why}.`;
   },
 };

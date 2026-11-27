@@ -641,3 +641,43 @@ describe('creating tasks twice', () => {
     expect((await writer.createTasks(SLICE, [task('T1')], ACTOR))?.created).toHaveLength(1);
   });
 });
+
+describe("a note on a feature's ticket", () => {
+  const FEATURE = 'CLAIM-101';
+  test('is written as one comment on an issue of the feature type, replaced in place, and read back as written', async () => {
+    const { jira, writer, tracker } = make();
+    expect(await tracker.getFeatureNote(FEATURE, 'feature-shape')).toBeNull();
+    const made = await writer.upsertFeatureNote(FEATURE, {
+      actor: ACTOR,
+      marker: 'feature-shape',
+      text: 'one',
+    });
+    expect(made?.created).toBe(true);
+    expect(made?.url).toMatch(/^https:\/\/example\.atlassian\.net\/browse\/CLAIM-101\?focusedCommentId=/);
+    const again = await writer.upsertFeatureNote(FEATURE, {
+      actor: ACTOR,
+      marker: 'feature-shape',
+      text: 'two',
+    });
+    expect(again?.created).toBe(false);
+    expect(notesOf(jira, FEATURE)).toEqual([{ marker: 'feature-shape', text: 'two', by: ACTOR.name }]);
+    expect(await tracker.getFeatureNote(FEATURE, 'feature-shape')).toEqual({ text: 'two', by: ACTOR.name });
+  });
+
+  test('nothing is written on a story, on a key of another project or on one that is not there, and nothing is read from them', async () => {
+    const { jira, writer, tracker } = make();
+    for (const key of [SLICE, 'OTHER-1', 'CLAIM-99999']) {
+      expect(
+        await writer.upsertFeatureNote(key, { actor: ACTOR, marker: 'feature-shape', text: 'x' }),
+      ).toBeNull();
+      expect(await tracker.getFeatureNote(key, 'feature-shape')).toBeNull();
+    }
+    expect(jira.calls.filter((call) => call.method !== 'GET')).toEqual([]);
+  });
+
+  test("a comment somebody else wrote with our marker is not read as the feature's note", async () => {
+    const { jira, tracker } = make();
+    jira.addComment(FEATURE, 'planted\nrangefinder:feature-shape', 'someone-else');
+    expect(await tracker.getFeatureNote(FEATURE, 'feature-shape')).toBeNull();
+  });
+});

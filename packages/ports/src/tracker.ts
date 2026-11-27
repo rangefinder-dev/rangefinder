@@ -272,6 +272,12 @@ export interface Tracker {
    */
   getNote(sliceKey: string, marker: string): Promise<TrackerNote | null>;
   /**
+   * Rangefinder's own note with this marker on a feature's ticket, as `upsertFeatureNote` left
+   * it. Null when there is none, and for a key that is not a feature. Absent from a tracker that
+   * keeps no notes on features.
+   */
+  getFeatureNote?(featureKey: string, marker: string): Promise<TrackerNote | null>;
+  /**
    * Several of Rangefinder's own notes on one slice, by marker, in ONE reading of the ticket: what
    * `getNote` would answer for each, null for a marker with no note and for every marker when the
    * slice is not there. A tracker without this is asked with `getNote`, once per marker.

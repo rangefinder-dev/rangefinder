@@ -1,0 +1,332 @@
+import { fileURLToPath } from 'node:url';
+import type { InMemoryTrackerWriter } from '@rangefinder-dev/adapter-memory';
+import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
+import {
+  FeatureShapeResponseSchema,
+  ShapeResponseSchema,
+  ShapesResponseSchema,
+  SpecifyPageResponseSchema,
+  type User,
+} from '@rangefinder-dev/core';
+import { describe, expect, test, vi } from 'vitest';
+import { createApp } from './app.js';
+import { readGateLog } from './gate-log.js';
+import { FEATURE_SHAPE_MARKER, SHAPE_MARKER } from './shape.js';
+
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
+const JSON_HEADERS = { 'content-type': 'application/json' };
+const DESIGN = {
+  type: 'set-link',
+  what: 'design',
+  url: 'https://design.example/claim-photo',
+  label: 'Claim photo screens',
+};
+const SOLUTION = {
+  type: 'none-needed',
+  what: 'solution-design',
+  why: 'It reuses the upload service as it is.',
+};
+
+function setup(options: { writes?: boolean; specify?: boolean } = {}) {
+  const base = loadConfig(DEMO);
+  const config = {
+    ...base,
+    modules: { ...base.modules, ...(options.specify === false ? {} : { specify: true }) },
+  };
+  const deps: Deps = compose(config);
+  if (options.writes === false) deps.trackerWriter = null;
+  deps.identity = {
+    identify: async ({ headers }): Promise<User | null> => {
+      const who = headers['x-test-user'] ?? 'ana';
+      return { id: who, name: who === 'ana' ? 'Ana Lima' : `Person ${who}`, email: `${who}@example.test` };
+    },
+  };
+  const app = createApp(deps, { logError: () => undefined });
+  const path = (key: string) => `/api/slices/${key}/shape`;
+  const read = async (key = 'CLAIM-2') =>
+    ShapeResponseSchema.parse(await (await app.request(path(key))).json());
+  const post = (at: string, body: unknown, headers: Record<string, string> = JSON_HEADERS) =>
+    app.request(at, { method: 'POST', headers, body: JSON.stringify(body) });
+  const act = (body: unknown, key = 'CLAIM-2', user = 'ana') =>
+    post(path(key), body, { ...JSON_HEADERS, 'x-test-user': user });
+  const writer = deps.trackerWriter as InMemoryTrackerWriter | null;
+  const notes = (key = 'CLAIM-2', marker = SHAPE_MARKER) =>
+    (writer?.notes(key) ?? []).filter((note) => note.marker === marker);
+  return { deps, app, read, post, act, notes, path, writer };
+}
+
+describe('with modules.specify off', () => {
+  test('none of the shape routes are there', async () => {
+    const { app, act, post } = setup({ specify: false });
+    expect((await app.request('/api/slices/CLAIM-2/shape')).status).toBe(404);
+    expect((await act(DESIGN)).status).toBe(404);
+    expect((await app.request('/api/features/QUOTE/shape')).status).toBe(404);
+    expect((await post('/api/features/QUOTE/shape', { type: 'clear-journey' })).status).toBe(404);
+    expect((await app.request('/api/shapes?keys=CLAIM-2')).status).toBe(404);
+  });
+});
+
+describe("a slice's shape", () => {
+  test('a slice with none says so, with both conditions not met and whether it can be kept', async () => {
+    const { read } = setup();
+    const page = await read();
+    expect(page.canWrite).toBe(true);
+    expect(page.shape).toBeNull();
+    expect(page.conditions.map((c) => [c.id, c.met])).toEqual([
+      ['design', false],
+      ['solution-design', false],
+    ]);
+    expect(page.notices).toEqual([]);
+    expect((await setup({ writes: false }).read()).canWrite).toBe(false);
+  });
+
+  test('a signed-in person links the design and says why no solution design is needed: one note a person can read, by the writer every note goes by, and a line in the gate log for each act', async () => {
+    const { deps, read, act, notes } = setup();
+    const first = await act(DESIGN);
+    expect(first.status).toBe(200);
+    const second = await act(SOLUTION, 'CLAIM-2', 'ben');
+    const page = ShapeResponseSchema.parse(await second.json());
+    expect(page.shape).toMatchObject({
+      design: { url: 'https://design.example/claim-photo', label: 'Claim photo screens', by: 'Ana Lima' },
+      solutionDesignNotNeeded: 'It reuses the upload service as it is.',
+      by: 'Person ben',
+    });
+    expect(page.conditions.map((c) => c.met)).toEqual([true, true]);
+    expect(await read()).toEqual(page);
+    const kept = notes();
+    expect(kept).toHaveLength(1);
+    const lines = (kept[0]?.text ?? '').split('\n');
+    expect(lines.slice(0, 4)).toEqual([
+      'Shape of CLAIM-2. Kept by Rangefinder: change it there, not here.',
+      'Design: Claim photo screens https://design.example/claim-photo',
+      'Solution design: none needed. It reuses the upload service as it is.',
+      'Kept by Rangefinder. It reads the next line, so please leave it as it is.',
+    ]);
+    expect(JSON.parse(lines.at(-1) ?? '')).toMatchObject({ version: 1, sliceKey: 'CLAIM-2' });
+    expect(kept[0]?.attribution).toContain('Person ben');
+    expect((await readGateLog(deps, 'CLAIM-2')).map((entry) => [entry.by, entry.what])).toEqual(
+      expect.arrayContaining([
+        ['Ana Lima', 'Shape: the design is linked: https://design.example/claim-photo'],
+        ['Person ben', 'Shape: no solution design is needed: "It reuses the upload service as it is."'],
+      ]),
+    );
+  });
+
+  test('the designer and the technical lead are kept in the same note, as typed', async () => {
+    const { act, notes, read } = setup();
+    await act({ type: 'set-name', role: 'designer', name: 'Dee Okafor' });
+    await act({ type: 'set-name', role: 'technical-lead', name: 'Raj Patel' });
+    expect(notes()).toHaveLength(1);
+    expect(await read()).toMatchObject({ shape: { designer: 'Dee Okafor', technicalLead: 'Raj Patel' } });
+  });
+
+  test('a link is shown and never fetched: no act and no reading makes a request to anywhere', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no request may be made'));
+    try {
+      const { act, read, deps } = setup();
+      deps.documents = {
+        fetchPage: async () => {
+          throw new Error('the document store must not be asked');
+        },
+      } as unknown as Deps['documents'];
+      expect((await act(DESIGN)).status).toBe(200);
+      await read();
+      expect(fetched).not.toHaveBeenCalled();
+    } finally {
+      fetched.mockRestore();
+    }
+  });
+
+  test('what cannot be done is refused with nothing written', async () => {
+    const { act, notes, post, path, app } = setup();
+    const refused = async (res: Response) => [res.status, ((await res.json()) as { error: string }).error];
+    expect(
+      await refused(await act({ type: 'set-link', what: 'design', url: 'http://design.example/a' })),
+    ).toEqual([400, 'bad_request']);
+    expect(
+      await refused(await act({ type: 'set-link', what: 'design', url: 'javascript:alert(1)' })),
+    ).toEqual([400, 'bad_request']);
+    expect(
+      await refused(
+        await act({ type: 'set-link', what: 'design', url: 'https://d.example/a', label: 'x'.repeat(81) }),
+      ),
+    ).toEqual([400, 'bad_request']);
+    expect(await refused(await act({ type: 'set-name', role: 'designer', name: 'x'.repeat(81) }))).toEqual([
+      400,
+      'bad_request',
+    ]);
+    expect(
+      await refused(await act({ type: 'set-link', what: 'design', url: 'https://d.example/a', extra: 1 })),
+    ).toEqual([400, 'bad_request']);
+    expect(await refused(await act({ type: 'clear', what: 'design' }))).toEqual([400, 'shape_refused']);
+    expect(await refused(await act(DESIGN, 'CLAIM-9999'))).toEqual([404, 'slice_not_found']);
+    expect(
+      await refused(await post(path('CLAIM-2'), DESIGN, { ...JSON_HEADERS, 'sec-fetch-site': 'cross-site' })),
+    ).toEqual([403, 'cross_site']);
+    expect(await refused(await post(path('CLAIM-2'), DESIGN, { 'content-type': 'text/plain' }))).toEqual([
+      415,
+      'json_needed',
+    ]);
+    expect(notes()).toEqual([]);
+    const off = setup({ writes: false });
+    expect(await refused(await off.act(DESIGN))).toEqual([409, 'writes_off']);
+    expect((await app.request(path('CLAIM-9999'))).status).toBe(404);
+  });
+
+  test('a shape note that cannot be read is said, shows nothing, meets neither condition, and is never written over', async () => {
+    const { act, notes, read, writer } = setup();
+    await act(DESIGN);
+    await writer?.upsertNote('CLAIM-2', {
+      marker: SHAPE_MARKER,
+      text: 'someone typed over this',
+      actor: { id: 'x', name: 'Someone', email: 'x@example.test' },
+    });
+    const page = await read();
+    expect(page.shape).toBeNull();
+    expect(page.notices).toEqual([
+      'There is a shape note on the ticket that Rangefinder could not read: it was written by a newer version, or it is damaged. It is left as it is, and nothing is written over it.',
+    ]);
+    expect(page.conditions.map((c) => [c.met, c.reason])).toEqual([
+      [
+        false,
+        'The shape note on this slice could not be read, so it is not known whether a design is linked.',
+      ],
+      [
+        false,
+        'The shape note on this slice could not be read, so it is not known whether a solution design is linked.',
+      ],
+    ]);
+    const res = await act(SOLUTION);
+    expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([409, 'note_unreadable']);
+    expect(notes().map((note) => note.text)).toEqual(['someone typed over this']);
+  });
+
+  test('a replaced link is kept in the note, the last five; the act that lets the oldest go says so', async () => {
+    const { act, read } = setup();
+    const said: string[][] = [];
+    for (let i = 1; i <= 7; i += 1) {
+      const res = await act({ type: 'set-link', what: 'design', url: `https://design.example/v${i}` });
+      said.push(ShapeResponseSchema.parse(await res.json()).notices);
+    }
+    expect(said.slice(0, 6).flat()).toEqual([]);
+    expect(said[6]).toEqual(['The earliest of the earlier links is no longer kept.']);
+    const page = await read();
+    expect(page.shape?.earlier?.map((one) => one.url)).toEqual(
+      [6, 5, 4, 3, 2].map((i) => `https://design.example/v${i}`),
+    );
+  });
+
+  test('the two shape conditions are among the eight of the specification page, and are met from the shape note', async () => {
+    const { app, act } = setup();
+    const conditions = async () =>
+      SpecifyPageResponseSchema.parse(await (await app.request('/api/slices/CLAIM-2/specify')).json())
+        .conditions;
+    expect((await conditions()).map((c) => [c.id, c.met]).slice(6)).toEqual([
+      ['design', false],
+      ['solution-design', false],
+    ]);
+    expect(await conditions()).toHaveLength(8);
+    await act(DESIGN);
+    await act(SOLUTION);
+    expect((await conditions()).slice(6).map((c) => c.met)).toEqual([true, true]);
+  });
+
+  test('the names of several slices are read together for a board: only those asked for, only so many, and nothing for a slice with none', async () => {
+    const { app, act } = setup();
+    await act({ type: 'set-name', role: 'designer', name: 'Dee Okafor' });
+    await act(DESIGN);
+    const res = await app.request('/api/shapes?keys=CLAIM-2,CLAIM-3');
+    expect(ShapesResponseSchema.parse(await res.json())).toEqual({
+      shapes: { 'CLAIM-2': { designer: 'Dee Okafor', technicalLead: null } },
+      notRead: 0,
+    });
+    const many = Array.from({ length: 40 }, (_, i) => `CLAIM-${i + 1}`).join(',');
+    expect(
+      ShapesResponseSchema.parse(await (await app.request(`/api/shapes?keys=${many}`)).json()).notRead,
+    ).toBe(10);
+    expect((await app.request('/api/shapes?keys=')).status).toBe(400);
+    expect((await app.request('/api/shapes?keys=../etc')).status).toBe(400);
+  });
+});
+
+describe("a feature's shape", () => {
+  // The claims feature carries the sample's links; QUOTE has none, and QUOTE-2 is one of its slices.
+  const FEATURE = '/api/features/QUOTE/shape';
+  test('a signed-in person links the journey and decision records: one note on the feature’s own ticket, and the slice’s shape page shows them', async () => {
+    const { app, post, read, notes } = setup();
+    const before = FeatureShapeResponseSchema.parse(await (await app.request(FEATURE)).json());
+    expect(before).toMatchObject({
+      canWrite: true,
+      shape: null,
+      feature: { key: 'QUOTE', title: 'Get a quote and buy' },
+    });
+    await post(FEATURE, { type: 'set-journey', url: 'https://wiki.example/journey', label: 'Claim journey' });
+    const res = await post(FEATURE, {
+      type: 'add-decision-record',
+      url: 'https://wiki.example/adr/7',
+      label: 'ADR 7: photos are kept for a year',
+    });
+    const page = FeatureShapeResponseSchema.parse(await res.json());
+    expect(page.shape).toMatchObject({
+      journey: { url: 'https://wiki.example/journey', label: 'Claim journey', by: 'Ana Lima' },
+      decisionRecords: [{ url: 'https://wiki.example/adr/7', label: 'ADR 7: photos are kept for a year' }],
+    });
+    const kept = notes('QUOTE', FEATURE_SHAPE_MARKER);
+    expect(kept).toHaveLength(1);
+    expect((kept[0]?.text ?? '').split('\n').slice(0, 3)).toEqual([
+      'Shape of the feature QUOTE. Kept by Rangefinder: change it there, not here.',
+      'Journey: Claim journey https://wiki.example/journey',
+      'Decision record: ADR 7: photos are kept for a year https://wiki.example/adr/7',
+    ]);
+    // QUOTE-2 is a slice of that feature: its shape page carries the feature's links.
+    expect((await read('QUOTE-2')).feature).toMatchObject({
+      feature: { key: 'QUOTE' },
+      shape: { journey: { url: 'https://wiki.example/journey' } },
+    });
+    expect(notes('QUOTE-2')).toEqual([]);
+  });
+
+  test('what cannot be done is refused with nothing written', async () => {
+    const { post, notes, app } = setup();
+    const refused = async (res: Response) => [res.status, ((await res.json()) as { error: string }).error];
+    expect(await refused(await post(FEATURE, { type: 'set-journey', url: 'http://wiki.example/j' }))).toEqual(
+      [400, 'bad_request'],
+    );
+    expect(await refused(await post(FEATURE, { type: 'clear-journey' }))).toEqual([400, 'shape_refused']);
+    expect(
+      await refused(
+        await post('/api/features/NOPE/shape', { type: 'set-journey', url: 'https://wiki.example/j' }),
+      ),
+    ).toEqual([404, 'feature_not_found']);
+    expect(
+      await refused(
+        await post(
+          FEATURE,
+          { type: 'set-journey', url: 'https://wiki.example/j' },
+          { ...JSON_HEADERS, 'sec-fetch-site': 'cross-site' },
+        ),
+      ),
+    ).toEqual([403, 'cross_site']);
+    expect((await app.request('/api/features/NOPE/shape')).status).toBe(404);
+    expect(notes('QUOTE', FEATURE_SHAPE_MARKER)).toEqual([]);
+    const off = setup({ writes: false });
+    expect(
+      await refused(await off.post(FEATURE, { type: 'set-journey', url: 'https://wiki.example/j' })),
+    ).toEqual([409, 'writes_off']);
+  });
+});
+
+describe('the sample data', () => {
+  test('has a shaped slice, a slice being shaped with its two names, and a feature with its journey and a decision record', async () => {
+    const { read, app } = setup();
+    const claim = await read('CLAIM-1');
+    expect(claim.conditions.map((c) => c.met)).toEqual([true, true]);
+    expect(claim.shape).toMatchObject({ designer: 'Dee Okafor', technicalLead: 'Raj Patel' });
+    expect(claim.feature?.shape).toMatchObject({
+      journey: { label: 'Make a claim: the journey' },
+      decisionRecords: [{ label: 'ADR 7: every claim in the pilot is assessed by a person' }],
+    });
+    const names = ShapesResponseSchema.parse(await (await app.request('/api/shapes?keys=RENEW-3')).json());
+    expect(names.shapes['RENEW-3']).toEqual({ designer: 'Dee Okafor', technicalLead: 'Sam Reyes' });
+  });
+});

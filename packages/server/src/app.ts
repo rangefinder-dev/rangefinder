@@ -14,6 +14,7 @@ import type {
   BoardColumnsResponse,
   ConnectionResponse,
   ErrorResponse,
+  FeatureShapeResponse,
   FlowResponse,
   GateCommentsResponse,
   GateLogResponse,
@@ -28,6 +29,8 @@ import type {
   ReleaseResponse,
   ReportResponse,
   RoadmapResponse,
+  ShapeResponse,
+  ShapesResponse,
   SliceDetailResponse,
   SlicePullRequestsResponse,
   SlicesResponse,
@@ -38,9 +41,11 @@ import type {
   User,
 } from '@rangefinder-dev/core';
 import {
+  FeatureShapeActSchema,
   PositionWhyRequestSchema,
   roadmapMarkdown,
   roadmapOn,
+  ShapeActSchema,
   SpecifyChangeRequestSchema,
   SpecifyGatherRequestSchema,
   SpecifyTryRequestSchema,
@@ -108,6 +113,14 @@ import {
   SettingsRequestError,
   type SettingsResponse,
 } from './settings.js';
+import {
+  actOnFeatureShape,
+  actOnShape,
+  readFeatureShape,
+  readShape,
+  ShapeRequestError,
+  shapesFor,
+} from './shape.js';
 import { listSliceSummaries, listTeams } from './slices.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
 import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } from './story-notes.js';
@@ -191,6 +204,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       );
     }
     if (error instanceof PositionWhyRequestError) {
+      return c.json<ErrorResponse>(
+        { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
+        error.status,
+      );
+    }
+    if (error instanceof ShapeRequestError) {
       return c.json<ErrorResponse>(
         { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
         error.status,
@@ -754,6 +773,48 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     return c.json<SpecifyGatherResponse>(
       await specifying.gather(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
     );
+  });
+
+  // --- shape: links and names kept on the slice, and links on its feature; see ./shape.ts ---
+  // Part of Specify: ready means shaped and specified. With the module off none of it is there.
+  app.all('/api/slices/:key/shape', specifyOn);
+  app.all('/api/features/:key/shape', specifyOn);
+  app.all('/api/shapes', specifyOn);
+  app.get('/api/slices/:key/shape', async (c) =>
+    c.json<ShapeResponse>(await readShape(c.get('deps'), c.req.param('key'))),
+  );
+  app.post('/api/slices/:key/shape', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = ShapeActSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<ShapeResponse>(
+      await actOnShape(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
+    );
+  });
+  app.get('/api/features/:key/shape', async (c) =>
+    c.json<FeatureShapeResponse>(await readFeatureShape(c.get('deps'), c.req.param('key'))),
+  );
+  app.post('/api/features/:key/shape', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = FeatureShapeActSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<FeatureShapeResponse>(
+      await actOnFeatureShape(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
+    );
+  });
+  // The names on the shape notes of the slices a board shows, read beside the board and never as part of it.
+  app.get('/api/shapes', async (c) => {
+    const keys = (c.req.query('keys') ?? '').split(',').filter((key) => key !== '');
+    if (
+      keys.length === 0 ||
+      keys.length > 500 ||
+      keys.some((key) => !/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key))
+    ) {
+      return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    }
+    return c.json<ShapesResponse>(await shapesFor(c.get('deps'), keys));
   });
 
   // --- settings, the vault and their history: see ./settings.ts ---

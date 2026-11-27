@@ -229,6 +229,29 @@ export class JiraTrackerWriter implements TrackerWriter {
     );
   }
 
+  /**
+   * A note on a feature's own ticket: one comment per marker, replaced in place, by the same
+   * writing as a slice's note. Only on an issue of the feature type in this project.
+   */
+  async upsertFeatureNote(
+    featureKey: string,
+    input: Pick<NoteInput, 'marker' | 'text' | 'actor'>,
+  ): Promise<NoteResult | null> {
+    const note = NoteInputSchema.parse(input);
+    const key = this.#ownKey(featureKey);
+    if (!key) return null;
+    const body = await this.#request(
+      'GET',
+      `/rest/api/3/issue/${encodeURIComponent(key)}?fields=issuetype`,
+      undefined,
+      true,
+    );
+    if (body === null) return null;
+    const type = (parse(IssueSchema, body).fields.issuetype as { name?: unknown } | undefined)?.name;
+    if (typeof type !== 'string' || !same(type, this.#config.issueTypes.feature)) return null;
+    return this.#writeNote(key, note, null);
+  }
+
   /** The notes found for the slice, with its title and its stories as they were just read. */
   async #found(key: string, title: string, stories: readonly string[]): Promise<SliceNotes> {
     const found = await this.#notes?.(key);

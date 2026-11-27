@@ -150,7 +150,7 @@ describe('with modules.specify off', () => {
 });
 
 describe('reading the specification', () => {
-  it('a slice with none says so: no specification, six conditions not met, and what would be carried over', async () => {
+  it('a slice with none says so: no specification, eight conditions not met, and what would be carried over', async () => {
     const { read } = setup();
     const page = await read();
     expect(page).toMatchObject({
@@ -159,7 +159,16 @@ describe('reading the specification', () => {
       revision: null,
       descriptionExamples: 1,
     });
-    expect(page.conditions.map((c) => c.met)).toEqual([false, false, false, false, false, false]);
+    expect(page.conditions.map((c) => c.met)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
     expect(page.gather).toEqual({
       available: false,
       agent: null,
@@ -712,6 +721,33 @@ describe('the walk of the board', () => {
     for (const stage of ['backlog', 'proposed', 'committed', 'ready-for-release', 'released']) {
       expect(stages.has(stage)).toBe(false);
     }
+  });
+});
+
+describe('the walk of the board and the shape', () => {
+  it('a slice in Ready that is specified and has no design is pointed out; with the shape said it is not', async () => {
+    const { app, act, post } = setup();
+    for (const operation of [
+      { type: 'start-session', business: 'Ana', technical: 'Ben', testing: 'Cy' },
+      { type: 'add-out-of-scope', text: 'Refunds', why: 'They need the payments slice first.' },
+      { type: 'end-session' },
+      { type: 'declare-scenarios' },
+    ]) {
+      expect((await act(operation)).status, JSON.stringify(operation)).toBe(200);
+    }
+    const walk = async () =>
+      (
+        (await (await app.request('/api/board?team=*')).json()) as {
+          specify: { notReady: Array<{ key: string; why: string }> };
+        }
+      ).specify.notReady.find((one) => one.key === 'CLAIM-2');
+    expect(await walk()).toMatchObject({
+      why: 'No design is linked, and nothing says why none is needed. Link the design, or say in a line why this slice needs none, and 1 other ready condition is not met',
+    });
+    const shape = '/api/slices/CLAIM-2/shape';
+    await post(shape, { type: 'none-needed', what: 'design', why: 'No user interface: a nightly job.' });
+    await post(shape, { type: 'set-link', what: 'solution-design', url: 'https://wiki.example/solution' });
+    expect(await walk()).toBeUndefined();
   });
 });
 

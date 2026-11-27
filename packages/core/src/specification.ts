@@ -331,9 +331,11 @@ export const READY_CONDITION_IDS = [
   'open-questions',
   'scenarios',
   'why',
+  'design',
+  'solution-design',
 ] as const;
 
-/** One of the conditions for a slice to be ready to build (the book's five, and that it says why), answered with its reason. */
+/** One of the conditions for a slice to be ready to build (the book's five, that it says why, and the two that say it is shaped), answered with its reason. */
 export const ReadyConditionSchema = z.object({
   id: z.enum(READY_CONDITION_IDS),
   met: z.boolean(),

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Example } from './example.js';
 import { exampleHash } from './example-hash.js';
 import { brief } from './plan-check.js';
+import { type ShapeForReady, shapeReadyConditions } from './shape.js';
 import type { Slice } from './slice.js';
 import {
   changesWords,
@@ -568,12 +569,19 @@ function viewsWords(views: SpecViews): string {
 }
 
 /**
- * The conditions for a slice to be ready to build (the book's five, and a sixth: that the
- * specification says why), each answered met or not met with
+ * The conditions for a slice to be ready to build: ready means shaped and specified. The book's
+ * five, a sixth (that the specification says why), and the two that say the slice is shaped (it
+ * has a design, and it has a solution design), each answered met or not met with
  * the reason in plain words, always in the same order. With no specification none is met. It
  * advises: nothing is blocked or moved by it.
  */
-export function readyConditions(spec: Specification | null): ReadyCondition[] {
+export function readyConditions(
+  spec: Specification | null,
+  /** The slice's shape note, null when it has none, `unreadable` when one is there that does not read. */
+  shape: ShapeForReady | null | 'unreadable',
+): ReadyCondition[] {
+  // 7 and 8. The slice is shaped: it has a design and a solution design, or says why it needs none.
+  const shaped = shapeReadyConditions(shape);
   if (spec === null) {
     return [
       { id: 'perspectives', met: false, reason: 'No three-perspectives session has been held.' },
@@ -586,6 +594,7 @@ export function readyConditions(spec: Specification | null): ReadyCondition[] {
       },
       { id: 'scenarios', met: false, reason: 'The tester has not said that test scenarios are drafted.' },
       { id: 'why', met: false, reason: 'There is no specification yet, so nothing says why.' },
+      ...shaped,
     ];
   }
   const day = (at: string) => at.slice(0, 10);
@@ -737,7 +746,7 @@ export function readyConditions(spec: Specification | null): ReadyCondition[] {
           reason: `${withWhy} of ${count(lines, 'line', 'lines')} ${withWhy === 1 ? 'says why it is' : 'say why they are'} there.`,
         };
 
-  return [perspectives, examples, outOfScope, openQuestions, scenarios, why];
+  return [perspectives, examples, outOfScope, openQuestions, scenarios, why, ...shaped];
 }
 
 /**
@@ -749,7 +758,16 @@ export function notReadyWords(conditions: readonly ReadyCondition[]): string | n
   const unmet = conditions.filter((c) => !c.met);
   if (unmet.length === 0) return null;
   // What would change the build comes first: that is the one that costs most to find out late.
-  const order = ['open-questions', 'examples', 'perspectives', 'out-of-scope', 'scenarios', 'why'];
+  const order = [
+    'open-questions',
+    'examples',
+    'perspectives',
+    'out-of-scope',
+    'scenarios',
+    'design',
+    'solution-design',
+    'why',
+  ];
   unmet.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   const lead = (unmet[0]?.reason ?? '').replace(/\.$/, '');
   const more = unmet.length - 1;

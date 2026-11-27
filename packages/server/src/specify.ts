@@ -43,6 +43,7 @@ import {
 } from '@rangefinder-dev/specify';
 import { recordGate, sayBeside } from './gate-log.js';
 import { agentLabel } from './plan-draft.js';
+import { shapeForReady } from './shape.js';
 
 /*
  * The Specify module's routes: reading a slice's specification, one person's one act on it, and
@@ -198,20 +199,23 @@ export class Specifying {
     };
   }
 
-  #page(
+  async #page(
     deps: Deps,
     slice: Slice,
     spec: Specification | null,
     user: User,
     notices: string[] = [],
-  ): SpecifyPageResponse {
+  ): Promise<SpecifyPageResponse> {
+    // Ready means shaped and specified: the two conditions that come from the shape are read
+    // from the slice's shape note, beside the specification and never as part of it.
+    const shape = await shapeForReady(deps, slice.key);
     return {
       canWrite: deps.trackerWriter !== null,
       specification: spec,
       revision: spec ? specRevision(spec) : null,
       // With a specification the slice is read with its examples, so the description's are not known here.
       descriptionExamples: spec ? 0 : slice.examples.length,
-      conditions: readyConditions(spec),
+      conditions: readyConditions(spec, shape),
       gather: this.#availability(deps, user),
       notices: [...new Set(notices)].slice(0, 10),
     };
@@ -628,6 +632,12 @@ export async function boardSpecify(
     for (let i = 0; i < looked.length; i += BOARD_READS_AT_ONCE) {
       const batch = looked.slice(i, i + BOARD_READS_AT_ONCE);
       const kept = await Promise.all(batch.map((slice) => readSpecification(deps.tracker, slice.key)));
+      // The shape is read only for a slice that has a specification: with none it is counted, not judged.
+      const shapes = await Promise.all(
+        batch.map((slice, index) =>
+          kept[index]?.state === 'kept' ? shapeForReady(deps, slice.key) : Promise.resolve(null),
+        ),
+      );
       kept.forEach((one, index) => {
         const slice = batch[index] as Slice;
         read += 1;
@@ -635,7 +645,7 @@ export async function boardSpecify(
           unspecified += 1;
           return;
         }
-        const why = notReadyWords(readyConditions(one.spec));
+        const why = notReadyWords(readyConditions(one.spec, shapes[index] ?? null));
         if (why !== null) notReady.push({ key: slice.key, title: slice.title, stage: slice.stage, why });
       });
     }

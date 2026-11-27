@@ -158,8 +158,8 @@ export const SpecifyPageResponseSchema = z.object({
     .nullable(),
   /** How many examples the ticket's description holds: what starting a specification carries over. */
   descriptionExamples: z.number().int().min(0),
-  /** The six ready conditions, in order, against the specification as it is now. */
-  conditions: z.array(ReadyConditionSchema).length(6),
+  /** The eight ready conditions, in order, against the specification and the shape as they are now. */
+  conditions: z.array(ReadyConditionSchema).length(8),
   gather: SpecifyGatherAvailabilitySchema,
   /** What the last act, or the reading, had to say for itself. */
   notices: z.array(z.string().max(600)).max(10).default([]),
