@@ -1,4 +1,10 @@
-import { type BoardCard, type BoardTask, isNotStarted, type Stage } from '@rangefinder-dev/core/model';
+import {
+  type BoardCard,
+  type BoardTask,
+  isNotStarted,
+  type Stage,
+  workKindSaid,
+} from '@rangefinder-dev/core/model';
 import { useId } from 'react';
 import { Link } from 'react-router';
 import {
@@ -145,6 +151,7 @@ function SliceOnlyCard({ card }: { card: BoardCard }) {
           {card.key}
         </Link>
       </div>
+      {/* Its lane's heading says what kind of work it is; the card says only that it has no tasks. */}
       <div className="board-card-note">No tasks yet</div>
       {move.control}
     </li>
@@ -228,6 +235,8 @@ function SliceLane({
             </Link>{' '}
             <span>{card.title}</span>
           </h3>
+          {/* A spike or enabling work says so, in words: it is not a slice. */}
+          {workKindSaid(card) && <span className="board-feature">{workKindSaid(card)}</span>}
           {feature !== null && <span className="board-feature">{feature}</span>}
           {/* The slice's own stage, which its tasks' columns do not say: often it is behind or ahead of them. */}
           <span className="board-lane-summary">Slice {stageInWords(card.stage)}</span>
@@ -386,6 +395,9 @@ export function TaskColumn({
                       <span>{lane.card.title}</span>
                     </h3>
                     <p className="board-group-facts">
+                      {workKindSaid(lane.card) && (
+                        <span className="board-feature">{workKindSaid(lane.card)}</span>
+                      )}
                       {feature !== null && <span className="board-feature">{feature}</span>}
                       {/* The wide layout says this in the lane heading; here there is no lane to say it. */}
                       <span className="board-lane-summary">Slice {stageInWords(lane.card.stage)}</span>

@@ -99,6 +99,21 @@ describe('a spike and enabling work against the ready conditions', () => {
     expect(walk.specify.unspecified).toBe(base);
   });
 
+  test('the page of one says so beside its conditions, so that eight unmet conditions are not read as a failing', async () => {
+    const { get } = make();
+    const spike = (await get('/api/slices/CLAIM-15/specify')).body;
+    expect(spike.conditions).toHaveLength(8);
+    expect(spike.notices).toContain(
+      'This is a spike, not a slice. It is not held to the ready conditions: the gate into Ready does not ask about them, and the walk of the board does not list it.',
+    );
+    expect((await get('/api/slices/CLAIM-16/specify')).body.notices).toContain(
+      'This is enabling work, not a slice. It is not held to the ready conditions: the gate into Ready does not ask about them, and the walk of the board does not list it.',
+    );
+    expect(JSON.stringify((await get('/api/slices/CLAIM-20/specify')).body.notices)).not.toMatch(
+      /not a slice/,
+    );
+  });
+
   test('neither is counted as shaped and not started, in Ready or before it', async () => {
     const { move, get } = make();
     await move('CLAIM-15', { toStage: 'ready' });

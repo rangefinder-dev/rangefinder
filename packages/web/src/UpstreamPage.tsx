@@ -3,11 +3,16 @@ import {
   type Feature,
   isReleased,
   MAX_POSITION_WHYS_READ,
+  MAX_SHAPES_READ,
   type PositionWhy,
   positionWhyBrief,
+  type ShapedAhead,
+  type ShapesResponse,
   type Stage,
+  shapedAheadWords,
   type UpstreamCard,
   type UpstreamResponse,
+  workKindSaid,
 } from '@rangefinder-dev/core/model';
 import {
   type CSSProperties,
@@ -27,6 +32,7 @@ import { matchingText, ShowMore, useCap, useHeadsHeight } from './board-cells';
 import { ALL_FOLDED, FoldsSchema, isLaneFolded, laneId, NO_FOLDS, withFold } from './board-folds';
 import { BoardLoadError, compareKeys, plural, ScrollRegion, useNarrow } from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
+import { useModules } from './modules';
 import { MoveStatusLine, MovesBoard, RankControls, useDropZones, useMoveCard, useMover } from './moves';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
@@ -259,6 +265,20 @@ const WhysContext = createContext<ReadonlyMap<string, PositionWhy>>(new Map());
 /** How many slices' whys are asked for at once: what the server reads for one request. */
 const WHYS_ASKED = MAX_POSITION_WHYS_READ;
 const NO_WHYS: ReadonlyMap<string, PositionWhy> = new Map();
+/** The designer and the technical lead of the slices being shaped, by key. Empty where Specify is off. */
+type ShapeNames = ShapesResponse['shapes'];
+const NamesContext = createContext<ShapeNames>({});
+const NO_NAMES: ShapeNames = {};
+
+/** Who is shaping a slice, in a few words: only the roles that are named. Null when neither is. */
+function shapingWords(names: ShapeNames[string] | undefined): string | null {
+  if (!names) return null;
+  const parts = [
+    ...(names.designer ? [`Designer: ${names.designer}.`] : []),
+    ...(names.technicalLead ? [`Technical lead: ${names.technicalLead}.`] : []),
+  ];
+  return parts.length > 0 ? parts.join(' ') : null;
+}
 
 function Chip({
   card,
@@ -282,6 +302,10 @@ function Chip({
     if (title) setCut(title.scrollHeight > title.clientHeight);
   };
   const why = useContext(WhysContext).get(card.key);
+  // Only for a slice being shaped: roles on the slice, as names typed. Not assignees.
+  const shapingNames = useContext(NamesContext)[card.key];
+  const shaping = shapingWords(card.stage === 'being-sliced' ? shapingNames : undefined);
+  const kind = workKindSaid(card);
   const mover = useMover();
   const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice', movable: card.movable });
   // A ranked slice dragged onto another of the same column is put just before it.
@@ -332,6 +356,13 @@ function Chip({
         <span className="upstream-chip-title" ref={titleRef} title={cut ? card.title : undefined}>
           {card.title}
         </span>
+        {/* A spike or enabling work says so, in words: it is not a slice. */}
+        {kind && (
+          <>
+            {' '}
+            <span className="upstream-chip-note">{kind}</span>
+          </>
+        )}
         {next && (
           <>
             {' '}
@@ -356,6 +387,7 @@ function Chip({
             <span className="upstream-chip-note">not updated in {plural(card.staleDays, 'day')}</span>
           </>
         )}
+        {shaping && <span className="upstream-chip-why">{shaping}</span>}
         {/* One line, cut short: the whole of it is on the slice's page, where this link goes. */}
         {why && (
           <span className="upstream-chip-why">
@@ -612,6 +644,51 @@ function Board({ board }: { board: UpstreamResponse }) {
     };
   }, [whyKeys]);
   const whysShown = view.showWhys && whys.keys === whyKeys ? whys.found : NO_WHYS;
+  // Shape, only where the Specify module is on: who is shaping the slices in Being shaped, and
+  // which teams have more slices shaped and not started than the limit. Each is read beside the
+  // board, never as part of it; failing, each says nothing and the board stands.
+  const specifyOn = useModules()?.specify === true;
+  const { query } = useTeam();
+  const shapingKeys = specifyOn
+    ? board.cards
+        .filter((card) => card.stage === 'being-sliced')
+        .map((card) => card.key)
+        .slice(0, MAX_SHAPES_READ)
+        .join(',')
+    : '';
+  const [names, setNames] = useState<{ keys: string; found: ShapeNames }>({ keys: '', found: NO_NAMES });
+  useEffect(() => {
+    if (shapingKeys === '') return;
+    let current = true;
+    api.getShapes(shapingKeys.split(',')).then(
+      (answer) => {
+        if (current) setNames({ keys: shapingKeys, found: answer.shapes });
+      },
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [shapingKeys]);
+  const namesShown = names.keys === shapingKeys ? names.found : NO_NAMES;
+  const [asked, setAsked] = useState<ShapedAhead | null>(null);
+  useEffect(() => {
+    if (!specifyOn) return;
+    let current = true;
+    setAsked(null);
+    api.getShapedAhead(query).then(
+      (answer) => {
+        if (current) setAsked(answer);
+      },
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [specifyOn, query]);
+  // With Specify off the board's own answer carries it, when a team is over.
+  const ahead = specifyOn ? asked : (board.shaped ?? null);
+  const aheadOver = ahead === null || ahead.limit === null ? [] : ahead.teams.filter((one) => one.over);
   const within = windowInWords(board.releasedWithinDays);
   // The counts of released and closed slices are only of those inside the window, so the sentence says the window.
   const lede = whereInWords(board.cards)
@@ -666,6 +743,12 @@ function Board({ board }: { board: UpstreamResponse }) {
           In delivery is over its limit of {limit}: something leaves before something new starts.
         </p>
       )}
+      {/* The book: no more than two slices shaped and not started. Said when a team has more. It advises. */}
+      {aheadOver.map((one) => (
+        <p key={one.team ?? ''} className="board-lede upstream-over-limit">
+          {shapedAheadWords(one, ahead?.limit ?? 0, true)}
+        </p>
+      ))}
       {/* Where the rows stack there are no column headings to carry the counts: they are listed here. */}
       {narrow && (
         <ul className="upstream-counts" aria-label="Slices in each column">
@@ -770,52 +853,54 @@ function Board({ board }: { board: UpstreamResponse }) {
           Why each slice is here could not be read just now.
         </p>
       )}
-      <WhysContext.Provider value={whysShown}>
-        <ScrollRegion label="Upstream board">
-          <div className="upstream-board" style={boardStyle}>
-            {/* On a phone the rows stack and these are not drawn: a heading that is hidden still breaks the order. */}
-            {!narrow && (
-              <div className="upstream-heads" ref={heads}>
-                <div className="upstream-heads-feature" aria-hidden="true">
-                  Feature
+      <NamesContext.Provider value={namesShown}>
+        <WhysContext.Provider value={whysShown}>
+          <ScrollRegion label="Upstream board">
+            <div className="upstream-board" style={boardStyle}>
+              {/* On a phone the rows stack and these are not drawn: a heading that is hidden still breaks the order. */}
+              {!narrow && (
+                <div className="upstream-heads" ref={heads}>
+                  <div className="upstream-heads-feature" aria-hidden="true">
+                    Feature
+                  </div>
+                  {columns.map((column) => {
+                    const count = countInWords(column, board);
+                    return (
+                      <div key={column.id} className="upstream-head">
+                        <h2>{heading(column, board.releasedWithinDays)}</h2>
+                        <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>
+                          {count.text}
+                        </span>
+                        {/* Only where it is known which Committed slice is first: see `committedLine`. */}
+                        {column.id === 'committed' && committedLine !== null && (
+                          <span className="upstream-head-note">{committedLine}</span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-                {columns.map((column) => {
-                  const count = countInWords(column, board);
-                  return (
-                    <div key={column.id} className="upstream-head">
-                      <h2>{heading(column, board.releasedWithinDays)}</h2>
-                      <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>
-                        {count.text}
-                      </span>
-                      {/* Only where it is known which Committed slice is first: see `committedLine`. */}
-                      {column.id === 'committed' && committedLine !== null && (
-                        <span className="upstream-head-note">{committedLine}</span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {rows.length === 0 && <p className="board-empty">Nothing matches the filter</p>}
-            {rows.map((row) => (
-              <FeatureRow
-                key={row.key}
-                row={row}
-                columns={columns}
-                isShown={isShown}
-                compare={byRank ? byRankThenKey : byKey}
-                {...(byRank ? { topRanked } : {})}
-                nextKey={nextKey}
-                filtered={filtered}
-                releasedWithinDays={board.releasedWithinDays}
-                narrow={narrow}
-                folded={isLaneFolded(view.collapsed, row.key)}
-                onFold={(folded) => fold(row.key, folded)}
-              />
-            ))}
-          </div>
-        </ScrollRegion>
-      </WhysContext.Provider>
+              )}
+              {rows.length === 0 && <p className="board-empty">Nothing matches the filter</p>}
+              {rows.map((row) => (
+                <FeatureRow
+                  key={row.key}
+                  row={row}
+                  columns={columns}
+                  isShown={isShown}
+                  compare={byRank ? byRankThenKey : byKey}
+                  {...(byRank ? { topRanked } : {})}
+                  nextKey={nextKey}
+                  filtered={filtered}
+                  releasedWithinDays={board.releasedWithinDays}
+                  narrow={narrow}
+                  folded={isLaneFolded(view.collapsed, row.key)}
+                  onFold={(folded) => fold(row.key, folded)}
+                />
+              ))}
+            </div>
+          </ScrollRegion>
+        </WhysContext.Provider>
+      </NamesContext.Provider>
       <p className="board-note">
         <MovesNote />{' '}
         {byRank

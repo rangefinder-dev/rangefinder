@@ -218,7 +218,11 @@ export class Specifying {
       descriptionExamples: spec ? 0 : slice.examples.length,
       conditions: readyConditions(spec, shape),
       gather: this.#availability(deps, user),
-      notices: [...new Set(notices)].slice(0, 10),
+      // A spike or enabling work is not held to the conditions above, and its page says so.
+      notices: [...new Set([...notices, ...(workKind(slice) === 'slice' ? [] : [notHeld(slice)])])].slice(
+        0,
+        10,
+      ),
     };
   }
 
@@ -605,6 +609,10 @@ function noticesOf(kept: KeptSpecification, sliceKey = ''): string[] {
   if (kept.state !== 'kept') return unread;
   return [...unread, ...(kept.historyUnwritten ? [HISTORY_UNWRITTEN] : []), ...kept.problems];
 }
+
+/** What the page of a spike or of enabling work says of the ready conditions it shows. */
+const notHeld = (work: Pick<Slice, 'kind'>): string =>
+  `This is ${work.kind === 'spike' ? 'a spike' : 'enabling work'}, not a slice. It is not held to the ready conditions: the gate into Ready does not ask about them, and the walk of the board does not list it.`;
 
 /** A draft the page sent, provided it is for this slice. */
 function draftFor(slice: Slice, draft: Specification | null): Specification | null {

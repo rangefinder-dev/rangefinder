@@ -380,8 +380,9 @@ function ShapeSection({
                 <li key={record.url}>
                   <Out link={record} />{' '}
                   {ofFeature.canWrite &&
-                    act(`Remove the decision record ${record.label ?? record.url}`, () =>
-                      void send({ type: 'remove-decision-record', url: record.url }, true),
+                    act(
+                      `Remove the decision record ${record.label ?? record.url}`,
+                      () => void send({ type: 'remove-decision-record', url: record.url }, true),
                     )}
                 </li>
               ))}

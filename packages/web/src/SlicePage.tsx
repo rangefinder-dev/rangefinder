@@ -219,6 +219,17 @@ function SliceDetail({
       )}
 
       <dl className="facts">
+        {/* Only for work that is not a slice: said in words, with what follows from it. */}
+        {slice.kind && (
+          <div>
+            <dt>Kind of work</dt>
+            <dd>
+              {slice.kind === 'spike'
+                ? 'Spike: a time-boxed question. It is not held to the ready conditions, and it is on no roadmap.'
+                : 'Enabling work: it delivers no user outcome, and makes later slices possible. It is not held to the ready conditions, and it is on no roadmap.'}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Feature</dt>
           <dd>

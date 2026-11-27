@@ -144,6 +144,46 @@ const renderBoard = () =>
     </MemoryRouter>,
   );
 
+describe('the walk of the board, on slices shaped and not started', () => {
+  it('says nothing when the server says nothing of them', async () => {
+    mockFetch(jsonResponse(200, board));
+    renderBoard();
+    await screen.findByText(board.summary.headline);
+    expect(screen.queryByRole('heading', { name: 'Shaped and not started' })).not.toBeInTheDocument();
+  });
+
+  it('points out a team with more than the limit, names the slices with links to their pages, and says it only advises', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        shaped: {
+          limit: 2,
+          teams: [{ team: 'sales', count: 3, keys: ['QUOTE-2', 'RENEW-1', 'RENEW-9'], over: true }],
+          notLookedAt: 4,
+        },
+      }),
+    );
+    renderBoard();
+    const heading = await screen.findByRole('heading', { name: 'Shaped and not started' });
+    const section = heading.closest('section') as HTMLElement;
+    expect(section).toHaveTextContent(
+      '3 slices for sales are shaped and not started. More than 2 is shaping too far ahead: start one before shaping another.',
+    );
+    expect(
+      Array.from(section.querySelectorAll('a')).map((link) => [link.textContent, link.getAttribute('href')]),
+    ).toEqual([
+      ['QUOTE-2', '/slices/QUOTE-2'],
+      ['RENEW-1', '/slices/RENEW-1'],
+      ['RENEW-9', '/slices/RENEW-9'],
+    ]);
+    expect(section).toHaveTextContent('4 more slices before Ready were not looked at.');
+    expect(section).toHaveTextContent(
+      'This advises: it is not a gate, and nothing is blocked or moved by it.',
+    );
+    expect(section.querySelector('button')).toBeNull();
+  });
+});
+
 describe('the walk of the board', () => {
   it('says nothing of specifications when the server says nothing of them', async () => {
     mockFetch(jsonResponse(200, board));

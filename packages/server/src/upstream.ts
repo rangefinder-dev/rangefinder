@@ -10,6 +10,7 @@ import {
 } from '@rangefinder-dev/core';
 import { blockersOf, featureOf, staleDays } from './board-views.js';
 import { sliceMovable, withoutStories } from './movable.js';
+import { shapedAhead, shapedOver } from './shaped-ahead.js';
 import { compareSliceKeys, readFlightWithReleased } from './slices.js';
 
 /**
@@ -82,12 +83,22 @@ export async function buildUpstream(
   const limit = upstreamLimit ?? null;
   const state = limit === null || count < limit ? 'under' : count === limit ? 'at' : 'over';
 
+  // Slices shaped and not started, said here only where it costs no reading: with the Specify
+  // module off they are the slices sitting in Ready, which this answer already holds. With it on,
+  // the notes of slices before Ready would have to be read, and this board reads none: the page
+  // asks beside it (`GET /api/shaped-ahead`).
+  const shaped =
+    config.modules.specify === true
+      ? undefined
+      : shapedOver(await shapedAhead({ tracker, config }, flight.slices, { specify: false }));
+
   return {
     asOf: now.toISOString(),
     staleAfterDays,
     releasedWithinDays,
     cards: kept,
     inDelivery: { count, limit, state },
+    ...(shaped ? { shaped } : {}),
     problems,
   };
 }

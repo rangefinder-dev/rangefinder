@@ -464,3 +464,37 @@ describe('the boards in the shell', () => {
     expect(fetchMock.mock.calls.map((call) => String(call[0]))).toContain('/api/board/columns?team=claims');
   });
 });
+
+describe('a spike and enabling work on the Team board', () => {
+  const withWork = () => {
+    const board = boardColumns();
+    return {
+      ...board,
+      cards: board.cards.map((one) =>
+        one.key === 'CLAIM-1'
+          ? { ...one, kind: 'spike' as const }
+          : one.key === 'CLAIM-5'
+            ? { ...one, kind: 'enabling' as const }
+            : one,
+      ),
+    };
+  };
+
+  it('with a card for each slice, the card says what it is in words, and a slice says nothing', async () => {
+    showSlices();
+    await renderBoard(withWork());
+    const items = within(column('In build')).getAllByRole('listitem');
+    expect(items[0]).toHaveTextContent('Spike');
+    expect(items[1]).toHaveTextContent('Enabling work');
+    expect(items[2]).not.toHaveTextContent(/Spike|Enabling work/);
+    expect(screen.getAllByText('Spike')).toHaveLength(1);
+  });
+
+  it('with a lane for each slice, the lane’s heading says it', async () => {
+    await renderBoard(withWork());
+    expect(screen.getByRole('region', { name: /^CLAIM-1 / })).toHaveTextContent('Spike');
+    expect(screen.getByRole('region', { name: /^CLAIM-5 / })).toHaveTextContent('Enabling work');
+    expect(screen.getAllByText('Spike')).toHaveLength(1);
+    expect(screen.getAllByText('Enabling work')).toHaveLength(1);
+  });
+});

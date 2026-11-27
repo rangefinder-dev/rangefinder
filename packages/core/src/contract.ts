@@ -3,6 +3,7 @@ import { MAX_PRIORITY_NAME } from './defect.js';
 import { GROUP_MOVE_CAP } from './moves.js';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema } from './plan.js';
 import { RankSchema } from './rank.js';
+import { ShapedAheadSchema } from './shape.js';
 import { FeatureSchema, LinkUrlSchema, SliceSchema, TaskSchema } from './slice.js';
 import { StageSchema } from './stage.js';
 import { UserSchema } from './user.js';
@@ -461,6 +462,12 @@ export const UpstreamResponseSchema = z.object({
     limit: z.number().int().min(1).nullable(),
     state: z.enum(['under', 'at', 'over']),
   }),
+  /**
+   * Present only when a team has more slices shaped and not started than `board.shapedLimit`, and
+   * only where saying so reads nothing more: with the Specify module off. With it on, a page asks
+   * `GET /api/shaped-ahead` beside the board. Advice, and no gate.
+   */
+  shaped: ShapedAheadSchema.optional(),
   problems: z.array(TrackerProblemSchema),
 });
 export type UpstreamResponse = z.infer<typeof UpstreamResponseSchema>;

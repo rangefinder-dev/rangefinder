@@ -1,5 +1,5 @@
 import { compose, type Deps, RangefinderConfigSchema } from '@rangefinder-dev/compose';
-import { ShapedAheadSchema, type User } from '@rangefinder-dev/core';
+import { ShapedAheadSchema, UpstreamResponseSchema, type User } from '@rangefinder-dev/core';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { BoardResponseSchema } from './board.js';
@@ -126,6 +126,27 @@ describe('slices shaped and not started', () => {
     const on = setup({ specify: true });
     await on.shaped();
     expect(on.read.notes).toBeGreaterThan(0);
+  });
+
+  test('the Upstream board says it in its own answer where that costs no reading: with Specify off, when a team is over', async () => {
+    const off = setup({ shapedLimit: 1 });
+    const upstream = UpstreamResponseSchema.parse(
+      await (await off.app.request('/api/upstream?team=*')).json(),
+    );
+    expect(upstream.shaped).toEqual({
+      limit: 1,
+      teams: [{ team: 'sales', count: 2, keys: ['QUOTE-2', 'RENEW-1'], over: true }],
+      notLookedAt: 0,
+    });
+    expect(off.read.notes).toBe(0);
+    // Nobody over: the answer is exactly what it was.
+    const calm = setup();
+    expect(await (await calm.app.request('/api/upstream?team=*')).json()).not.toHaveProperty('shaped');
+    // With Specify on it would take the notes of slices before Ready, and the board reads none:
+    // the page asks beside it instead.
+    const on = setup({ specify: true, shapedLimit: 1 });
+    expect(await (await on.app.request('/api/upstream?team=*')).json()).not.toHaveProperty('shaped');
+    expect(on.read.notes).toBe(0);
   });
 
   test('with the boards switched off the route is not there', async () => {

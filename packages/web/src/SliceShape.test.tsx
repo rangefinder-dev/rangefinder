@@ -10,7 +10,11 @@ const AT = '2026-11-25T09:00:00.000Z';
 const link = (url: string, label?: string) => ({ url, ...(label ? { label } : {}), by: 'Ana Lima', at: AT });
 const unmet = [
   { id: 'design', met: false, reason: 'No design is linked, and nothing says why none is needed.' },
-  { id: 'solution-design', met: false, reason: 'No solution design is linked, and nothing says why none is needed.' },
+  {
+    id: 'solution-design',
+    met: false,
+    reason: 'No solution design is linked, and nothing says why none is needed.',
+  },
 ];
 const featureOf = (shape: Record<string, unknown> | null = null, canWrite = true) => ({
   canWrite,
@@ -59,7 +63,9 @@ describe("a slice's shape, on its page", () => {
     await heading();
     expect(fetchMock.mock.calls[0]?.[0]).toBe(PATH);
     expect(screen.getByText('No design is linked, and nothing says why none is needed.')).toBeVisible();
-    expect(screen.getByText('No solution design is linked, and nothing says why none is needed.')).toBeVisible();
+    expect(
+      screen.getByText('No solution design is linked, and nothing says why none is needed.'),
+    ).toBeVisible();
     expect(screen.getByText('Designer: not named. Technical lead: not named.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Link the design' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Say why no design is needed' })).toBeVisible();
@@ -87,7 +93,9 @@ describe("a slice's shape, on its page", () => {
     // A label is text, never markup.
     expect(document.querySelector('b')).toBeNull();
     expect(screen.getByText(/Set by Ana Lima on 2026-11-25\./)).toBeVisible();
-    expect(screen.getByText('No solution design is needed: It reuses the upload service as it is.')).toBeVisible();
+    expect(
+      screen.getByText('No solution design is needed: It reuses the upload service as it is.'),
+    ).toBeVisible();
     expect(screen.getByText('Designer: Dee Okafor. Technical lead: Raj Patel.')).toBeVisible();
   });
 
@@ -100,12 +108,18 @@ describe("a slice's shape, on its page", () => {
   it('linking the design is one act: the address and the label, and nothing as they are typed', async () => {
     const { posts, recorded } = start((_url, init) =>
       init?.method === 'POST'
-        ? jsonResponse(200, pageOf({ shape: shaped({ design: link('https://design.example/a', 'Screens') }) }))
+        ? jsonResponse(
+            200,
+            pageOf({ shape: shaped({ design: link('https://design.example/a', 'Screens') }) }),
+          )
         : jsonResponse(200, pageOf()),
     );
     await heading();
     await userEvent.click(screen.getByRole('button', { name: 'Link the design' }));
-    await userEvent.type(screen.getByLabelText('Address of the design (https)'), ' https://design.example/a ');
+    await userEvent.type(
+      screen.getByLabelText('Address of the design (https)'),
+      ' https://design.example/a ',
+    );
     await userEvent.type(screen.getByLabelText('Short label (optional)'), 'Screens');
     expect(posts()).toEqual([]);
     await userEvent.click(screen.getByRole('button', { name: 'Keep this link' }));
@@ -122,9 +136,14 @@ describe("a slice's shape, on its page", () => {
     const { posts } = start(() => jsonResponse(200, pageOf()));
     await heading();
     await userEvent.click(screen.getByRole('button', { name: 'Link the solution design' }));
-    await userEvent.type(screen.getByLabelText('Address of the solution design (https)'), 'http://wiki.example/a');
+    await userEvent.type(
+      screen.getByLabelText('Address of the solution design (https)'),
+      'http://wiki.example/a',
+    );
     await userEvent.click(screen.getByRole('button', { name: 'Keep this link' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('A link is an https address, such as https://example.com/page.');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'A link is an https address, such as https://example.com/page.',
+    );
     expect(posts()).toEqual([]);
   });
 
@@ -158,7 +177,14 @@ describe("a slice's shape, on its page", () => {
           shape: shaped({
             design: link('https://design.example/v2'),
             earlier: [
-              { what: 'design', url: 'https://design.example/v1', label: 'First go', by: 'Ben Okoro', at: AT, until: '2026-11-26T09:00:00.000Z' },
+              {
+                what: 'design',
+                url: 'https://design.example/v1',
+                label: 'First go',
+                by: 'Ben Okoro',
+                at: AT,
+                until: '2026-11-26T09:00:00.000Z',
+              },
             ],
           }),
         }),
@@ -176,7 +202,10 @@ describe("a slice's shape, on its page", () => {
   it('a refusal is shown in the server’s words, and what was typed is kept', async () => {
     start((_url, init) =>
       init?.method === 'POST'
-        ? jsonResponse(409, { error: 'note_unreadable', reason: 'There is a shape note on the ticket that Rangefinder could not read.' })
+        ? jsonResponse(409, {
+            error: 'note_unreadable',
+            reason: 'There is a shape note on the ticket that Rangefinder could not read.',
+          })
         : jsonResponse(200, pageOf()),
     );
     await heading();
@@ -192,7 +221,9 @@ describe("a slice's shape, on its page", () => {
   it('where nothing can be kept it says so and offers no act', async () => {
     start(() => jsonResponse(200, pageOf({ canWrite: false, feature: featureOf(null, false) })));
     await heading();
-    expect(screen.getByText('Writing to the tracker is switched off here, so the shape cannot be kept.')).toBeVisible();
+    expect(
+      screen.getByText('Writing to the tracker is switched off here, so the shape cannot be kept.'),
+    ).toBeVisible();
     expect(screen.queryAllByRole('button')).toEqual([]);
   });
 
@@ -216,12 +247,20 @@ describe("the feature's links, on a slice's page", () => {
       if (url === '/api/features/CLAIM-101/shape' && init?.method === 'POST') {
         return jsonResponse(
           200,
-          featureOf({ journey: link('https://wiki.example/journey', 'Claim journey'), decisionRecords: [...records, link('https://wiki.example/adr/9')] }),
+          featureOf({
+            journey: link('https://wiki.example/journey', 'Claim journey'),
+            decisionRecords: [...records, link('https://wiki.example/adr/9')],
+          }),
         );
       }
       return jsonResponse(
         200,
-        pageOf({ feature: featureOf({ journey: link('https://wiki.example/journey', 'Claim journey'), decisionRecords: records }) }),
+        pageOf({
+          feature: featureOf({
+            journey: link('https://wiki.example/journey', 'Claim journey'),
+            decisionRecords: records,
+          }),
+        }),
       );
     });
     await heading();
@@ -233,7 +272,10 @@ describe("the feature's links, on a slice's page", () => {
     const list = screen.getByRole('list', { name: 'Decision records' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(1);
     await userEvent.click(screen.getByRole('button', { name: 'Add a decision record' }));
-    await userEvent.type(screen.getByLabelText('Address of the decision record (https)'), 'https://wiki.example/adr/9');
+    await userEvent.type(
+      screen.getByLabelText('Address of the decision record (https)'),
+      'https://wiki.example/adr/9',
+    );
     await userEvent.click(screen.getByRole('button', { name: 'Keep this link' }));
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0]).toEqual({
@@ -241,7 +283,9 @@ describe("the feature's links, on a slice's page", () => {
       body: { type: 'add-decision-record', url: 'https://wiki.example/adr/9' },
     });
     await waitFor(() =>
-      expect(within(screen.getByRole('list', { name: 'Decision records' })).getAllByRole('listitem')).toHaveLength(2),
+      expect(
+        within(screen.getByRole('list', { name: 'Decision records' })).getAllByRole('listitem'),
+      ).toHaveLength(2),
     );
   });
 
