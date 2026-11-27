@@ -1,13 +1,17 @@
 import {
   changesWords,
   contentHash,
+  decisionLacksReason,
   MAX_SPEC_SESSIONS,
   SPEC_VERSION,
+  SPEC_VERSION_PLAIN,
   type Specification,
   SpecificationSchema,
+  specHasWhy,
   specRevision,
   type User,
 } from '@rangefinder-dev/core';
+import type { PackWhys } from '@rangefinder-dev/plan';
 import {
   MAX_NOTE_CHARS,
   newestReadable,
@@ -83,7 +87,7 @@ function historyLines(history: History): string[] {
       // A decision is never edited: one that another stands in place of is still listed, and says so.
       const later = history.decisions.find((one) => one.replaces === decision.id);
       lines.push(
-        `- ${day(decision.at)}: ${decision.what}${decision.why ? ` Why: ${decision.why}` : ''} (${decision.by})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
+        `- ${day(decision.at)}: ${decision.what}${decision.why ? ` Why: ${decision.why}` : ''}${decisionLacksReason(decision) ? ' No reason given.' : ''} (${decision.by})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
       );
     }
     const earlier = history.decisions.length - shown.length;
@@ -122,6 +126,8 @@ export function readableSpecification(spec: Specification, part: 'all' | 'defini
         `  Given ${example.given}`,
         `  When ${example.when}`,
         `  Then ${example.then}`,
+        // The reason for it, where someone has said: under the example, and plainly not a part of it.
+        ...(example.why ? [`  Why: ${example.why}`] : []),
       );
     }
   }
@@ -129,6 +135,7 @@ export function readableSpecification(spec: Specification, part: 'all' | 'defini
     lines.push('', 'Out of scope');
     for (const item of spec.outOfScope) {
       lines.push(`- ${item.text}${item.laterSlice ? ` (later: ${item.laterSlice})` : ''}`);
+      if (item.why) lines.push(`  Why: ${item.why}`);
     }
   }
   const open = spec.openQuestions.filter((question) => question.state === 'open');
@@ -186,7 +193,10 @@ export function specNotes(
       history: { hash: contentHash(history), pending: pendingOf(history, logged) },
     }),
     log: note(readableSpecification(spec, 'history'), {
-      version: spec.version,
+      // The log's version is its own. It holds decisions and sessions and never a why, so it is
+      // version 1 whatever the definition is: it must never be left at a version an older
+      // Rangefinder cannot read beside a definition that it can.
+      version: SPEC_VERSION_PLAIN,
       sliceKey: spec.sliceKey,
       ...history,
     }),
@@ -485,6 +495,23 @@ export async function readSpecification(
     split: true,
     logged,
     problems,
+  };
+}
+
+/**
+ * The whys of the slice's specification, for a context pack: each example's by its id, and the
+ * out-of-scope lines in order with theirs. Null when the slice has no specification that can be
+ * read, or none of its lines says why: the pack is then exactly what it is without.
+ */
+export async function packWhys(
+  tracker: Pick<Tracker, 'getNote'>,
+  sliceKey: string,
+): Promise<PackWhys | null> {
+  const kept = await readSpecification(tracker, sliceKey, { history: false });
+  if (kept.state !== 'kept' || !specHasWhy(kept.spec)) return null;
+  return {
+    examples: Object.fromEntries(kept.spec.examples.flatMap((e) => (e.why ? [[e.id, e.why]] : []))),
+    outOfScope: kept.spec.outOfScope.map((o) => ({ text: o.text, ...(o.why ? { why: o.why } : {}) })),
   };
 }
 

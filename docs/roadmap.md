@@ -80,7 +80,14 @@ A band says "most important first" only where that is true of it:
 
 **A needed-by point** is a date fixed by something outside the program. Nothing records one on a slice yet, so the page says "Needed-by points are not recorded yet, so no date here is fixed by anything outside the program." The place for it is built: a slice in the API's answer may carry `neededBy: { name, date }`, and the page, the Markdown and the picture show it as "Needed by 1 Mar 2027: Renewal season" when it is there. It is always absent today. No Jira field is read for it.
 
-**Why a slice sits where it does** has a place in the same way: an optional `why` line on a slice, shown as "Why here: ..." when present, absent today, and with nothing in its place on a row that has none.
+**Why a slice sits where it does** is shown where a person has written it. On a slice's page, under "Why this position", a signed-in person can write one line on why the slice is ahead of what follows; it is kept as a note on the slice's ticket ([board.md](board.md), "Why this position"). The roadmap reads that note for the slices in **Now and Next** and shows it under the slice as "Why here: ...", in the API's answer (`why`), on the page, in the Markdown, in the picture and in `rangefinder roadmap`. A row with none has nothing in its place.
+
+- **The roadmap only reads it.** Nothing here writes, changes or removes a why, and there is nothing to press.
+- **It names nobody.** Who wrote a why, and when, is on the slice's page and is not on the roadmap in any form.
+- **When the order has changed since it was written**, the line says so and what it was ahead of then, by title and never by ticket key: `Why here: It unblocks the pilot. (Written when this was ahead of "See the status of a claim". The order has changed since.)` Only a slice that is itself shown in Now or Next on the roadmap being drawn is named: on one team's roadmap another team's slice is "another slice", as is one that is no longer on any list. The line holds a whole why, the sentence and a title cut to 100 characters; past 500 characters it would end in an ellipsis. The why itself is as it was written.
+- **At most 30 whys are read for one roadmap**: the slices of Now first, then Next, in the order shown, four at a time. A slice past the thirtieth shows no why.
+- **A note that cannot be read, or a tracker that fails on it, leaves the why out** and the roadmap is drawn all the same.
+- **What it costs.** One reading of a slice's notes for each slice in Now and Next, up to 30: with Jira, one listing of a ticket's comments each (12 more requests for the sample's 12 slices, counted against the stand-in for Jira; the 14 requests the roadmap made before are unchanged). When at least one why is found, the slices in flight are listed once more to say whether the order has changed; what that list costs Jira beyond the readings already held has not been counted.
 
 ## For people who do not read boards
 
@@ -117,7 +124,7 @@ RoadmapSlice = {
   forecast?: { likelyBy: string | null; safelyBy: string | null };  // Now only; days as YYYY-MM-DD
   undated?: string;                                                 // Now only: why this slice has no dates
   neededBy?: { name: string; date: string };                        // always absent today
-  why?: string;                                                     // always absent today
+  why?: string;                                                     // Now and Next: why it is where it is, where written
 }
 RoadmapFeature = {
   key: string; title: string; url: string | null;
@@ -131,7 +138,7 @@ A band carries at most 500 entries; past that it is cut, and the page says how m
 
 ## Not there yet
 
-- **Needed-by points and the why** are not recorded anywhere, so neither is ever shown.
+- **Needed-by points** are not recorded anywhere, so none is ever shown.
 - **Features with no slices where Jira is scoped by sprints**: an epic is in no sprint.
 - **A rank for features.** A feature has no rank of its own: its place in Later is worked out from its slices.
 - **A PNG.** The picture is an SVG; making a PNG would need a dependency.

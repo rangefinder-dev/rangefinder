@@ -319,6 +319,13 @@ export interface Tracker {
    */
   forgetNotes?(): void;
   /**
+   * Whether the one item named is a slice, from ONE reading of that item alone (its type and its
+   * parent, nothing else, and no list): true for a slice or a story of one, false for anything
+   * else, a task, a defect and an item that is not there among them. Nothing is held or dropped
+   * for it. Rejects as the tracker does when it cannot be read. A tracker without this cannot say.
+   */
+  isSlice?(key: string): Promise<boolean>;
+  /**
    * The owning teams of the slices in flight, for a tracker that knows more of them than the slices
    * show: one that shows several tickets as one slice lists it for each of those tickets' teams, and
    * a slice names only one. Without this, the teams are the owners of `listSlices({})`.

@@ -36,6 +36,13 @@ describe('rangefinder specify show', () => {
     );
     expect(text).toMatch(/Ready to build\?\n {2}Not met {2}No three-perspectives session has been held\./);
     expect(text).toMatch(/ {2}Met {6}1 line says what this slice will not do\./);
+    // The sample says why on some lines and not on others: a why is printed under its line.
+    expect(text).toMatch(
+      /CLAIM-1-E1 .*\n {4}Given .*\n {4}When .*\n {4}Then .*\n {4}Why: A claim nobody can find again/,
+    );
+    expect(text).toMatch(/\(later: CLAIM-2\)\n {4}Why: Approving without a person needs/);
+    expect(text.match(/^ {4}Why: /gm)).toHaveLength(2);
+    expect(text).toMatch(/ {2}Met {6}2 of 3 lines say why they are there\./);
     // Nothing that is empty is printed.
     expect(text).not.toMatch(/Decision log|Sessions/);
   });
@@ -87,7 +94,7 @@ describe('rangefinder specify show', () => {
     const lines = specLines(spec);
     expect(lines.slice(lines.indexOf('Decision log') + 1, lines.indexOf('Decision log') + 3)).toEqual([
       '  2026-11-24  Cap at 500 Why: Pilot (Dee) [replaced on 2026-11-26 by a later decision]',
-      '  2026-11-26  No cap (Dee)',
+      '  2026-11-26  No cap No reason given. (Dee)',
     ]);
   });
 
@@ -96,7 +103,7 @@ describe('rangefinder specify show', () => {
     expect(await run(['specify', 'show', 'CLAIM-1', '--json'], t.value)).toBe(0);
     const body = JSON.parse(t.out.join('\n')) as { specification: unknown; conditions: unknown[] };
     expect(SpecificationSchema.parse(body.specification).sliceKey).toBe('CLAIM-1');
-    expect(body.conditions.map((c) => ReadyConditionSchema.parse(c).id)).toHaveLength(5);
+    expect(body.conditions.map((c) => ReadyConditionSchema.parse(c).id)).toHaveLength(6);
   });
 
   test('a slice with none says so and where its examples are read from', async () => {
@@ -109,11 +116,11 @@ describe('rangefinder specify show', () => {
 });
 
 describe('rangefinder specify check', () => {
-  test('prints the five conditions with their reasons, and exits 0: it advises', async () => {
+  test('prints the six conditions with their reasons, and exits 0: it advises', async () => {
     const t = io();
     expect(await run(['specify', 'check', 'CLAIM-1'], t.value)).toBe(0);
-    expect(t.out).toHaveLength(7);
-    expect(t.out[0]).toBe('CLAIM-1 is not ready to build: 3 of the 5 ready conditions are not met.');
+    expect(t.out).toHaveLength(8);
+    expect(t.out[0]).toBe('CLAIM-1 is not ready to build: 3 of the 6 ready conditions are not met.');
     expect(t.out.filter((line) => /^ {2}Not met {2}/.test(line))).toHaveLength(3);
     expect(t.out.at(-1)).toBe('This advises. Nothing is blocked or moved by it.');
   });
@@ -123,13 +130,13 @@ describe('rangefinder specify check', () => {
     expect(await run(['specify', 'check', 'CLAIM-1', '--json'], t.value)).toBe(0);
     const body = JSON.parse(t.out.join('\n')) as { sliceKey: string; ready: boolean; conditions: unknown[] };
     expect(body).toMatchObject({ sliceKey: 'CLAIM-1', ready: false });
-    expect(body.conditions).toHaveLength(5);
+    expect(body.conditions).toHaveLength(6);
   });
 
   test('works with the module off too: it only reads', async () => {
     const t = io(DEMO);
     expect(await run(['specify', 'check', 'CLAIM-2'], t.value)).toBe(0);
-    expect(t.out[0]).toBe('CLAIM-2 is not ready to build: 5 of the 5 ready conditions are not met.');
+    expect(t.out[0]).toBe('CLAIM-2 is not ready to build: 6 of the 6 ready conditions are not met.');
   });
 
   test('exit codes are those of plan check: 5 for a slice that is not there, 2 for bad usage', async () => {

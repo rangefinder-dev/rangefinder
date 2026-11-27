@@ -11,7 +11,8 @@ export const SAMPLE_SPECIFIED_SLICE = 'CLAIM-1';
 
 /**
  * The book's insurer example as a specification: claims slice 1 with its examples, one open
- * question, and the line that puts automatic approval out of scope. Invented, like the rest of the
+ * question, and the line that puts automatic approval out of scope, with a why on that line
+ * and on the first example and none on the second. Invented, like the rest of the
  * sample data. Not ready to build: no session has been held and a question is open, so a demo
  * shows the ready conditions saying so.
  */
@@ -23,6 +24,14 @@ export function sampleSpecification(slice: Pick<Slice, 'key' | 'examples'>, toda
       type: 'add-out-of-scope',
       text: 'Automatic approval of small claims. In this slice every claim is assessed by a person.',
       laterSlice: 'CLAIM-2',
+      why: 'Approving without a person needs the claims history, and nobody has agreed how far back it goes.',
+    },
+    // Some lines say why and some do not: the first example does, the second is left without.
+    {
+      type: 'set-why',
+      on: 'example',
+      id: `${slice.key}-E1`,
+      why: 'A claim nobody can find again is a complaint to the regulator, and each one costs a week.',
     },
     {
       type: 'add-question',

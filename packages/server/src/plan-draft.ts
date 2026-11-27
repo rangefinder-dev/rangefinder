@@ -14,6 +14,7 @@ import {
 } from '@rangefinder-dev/core';
 import { buildContextPack, newMarker, parsePlanText, readGuidance } from '@rangefinder-dev/plan';
 import { agentFailureOf, agentFailurePhrase, PortUnavailableError } from '@rangefinder-dev/ports';
+import { packWhys } from '@rangefinder-dev/specify';
 import { recordGate } from './gate-log.js';
 import { PlanRequestError } from './plan-page.js';
 
@@ -279,6 +280,13 @@ async function sliceOrFail(deps: Deps, key: string): Promise<Slice> {
   return slice;
 }
 
+/**
+ * The whys of the slice's specification, for the pack. Only with the Specify module on: with it
+ * off no specification is read, and the pack is what it always was.
+ */
+export const whysOf = (deps: Pick<Deps, 'config' | 'tracker'>, slice: Pick<Slice, 'key'>) =>
+  deps.config.modules.specify === true ? packWhys(deps.tracker, slice.key) : Promise.resolve(null);
+
 const featureOf = (deps: Deps, slice: Slice) =>
   slice.featureKey ? deps.tracker.getFeature(slice.featureKey).catch(() => null) : null;
 
@@ -311,7 +319,14 @@ export async function readContextPack(deps: Deps, sliceKey: string): Promise<Pla
   const guidance = await readGuidance(checkouts);
   notices.push(...guidance.problems);
   return {
-    text: buildContextPack({ slice, feature, guidance: guidance.files, marker: newMarker(), tasks }),
+    text: buildContextPack({
+      slice,
+      feature,
+      guidance: guidance.files,
+      marker: newMarker(),
+      tasks,
+      whys: await whysOf(deps, slice),
+    }),
     repos: checkouts.map((checkout) => checkout.name),
     notices,
   };
@@ -410,6 +425,7 @@ export async function draftPlan(
       marker: newMarker(),
       tasks: state.tasks,
       repos: state.checkouts,
+      whys: await whysOf(deps, slice),
     });
     if (signal?.aborted) throw withdrawn();
     try {

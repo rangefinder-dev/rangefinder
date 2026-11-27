@@ -2,11 +2,24 @@ import {
   compareRank,
   type Feature,
   isReleased,
+  MAX_POSITION_WHYS_READ,
+  type PositionWhy,
+  positionWhyBrief,
   type Stage,
   type UpstreamCard,
   type UpstreamResponse,
 } from '@rangefinder-dev/core/model';
-import { type CSSProperties, type DragEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  createContext,
+  type DragEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { api } from './api';
@@ -105,6 +118,8 @@ const ViewSchema = z.object({
    */
   showProposed: z.boolean().catch(true),
   showReleased: z.boolean().catch(true),
+  /** Why each slice is where it is, one line on its card. Off until asked for: it is read from notes on the tickets. */
+  showWhys: z.boolean().catch(false),
   filter: z.string().max(MAX_FILTER).catch(''),
   /** The rows folded away, by feature key; the row of slices with no feature is ''. */
   collapsed: FoldsSchema,
@@ -239,6 +254,12 @@ interface RankPlaces {
   top: string | null;
 }
 
+/** The whys of the slices on the board, by key, while they are shown. Empty when they are not. */
+const WhysContext = createContext<ReadonlyMap<string, PositionWhy>>(new Map());
+/** How many slices' whys are asked for at once: what the server reads for one request. */
+const WHYS_ASKED = MAX_POSITION_WHYS_READ;
+const NO_WHYS: ReadonlyMap<string, PositionWhy> = new Map();
+
 function Chip({
   card,
   sayStage,
@@ -260,6 +281,7 @@ function Chip({
     const title = titleRef.current;
     if (title) setCut(title.scrollHeight > title.clientHeight);
   };
+  const why = useContext(WhysContext).get(card.key);
   const mover = useMover();
   const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice', movable: card.movable });
   // A ranked slice dragged onto another of the same column is put just before it.
@@ -333,6 +355,13 @@ function Chip({
             {' '}
             <span className="upstream-chip-note">not updated in {plural(card.staleDays, 'day')}</span>
           </>
+        )}
+        {/* One line, cut short: the whole of it is on the slice's page, where this link goes. */}
+        {why && (
+          <span className="upstream-chip-why">
+            Why here: {positionWhyBrief(why.why, 80)}
+            {why.orderChanged ? ' (the order has changed since)' : ''}
+          </span>
         )}
       </Link>
       {move.control}
@@ -548,6 +577,41 @@ function Board({ board }: { board: UpstreamResponse }) {
         allRows.map((row) => row.key),
       ),
     }));
+  // Why each slice is where it is: asked for only when the box is ticked, for the slices on the
+  // page that have not gone out, in the order of the page, and no more than one request reads.
+  const whyKeys = view.showWhys
+    ? allRows
+        .flatMap((row) => row.cards)
+        .filter((card) => inColumnShown(card) && !GONE_OUT.includes(columnOf(card.stage)))
+        .map((card) => card.key)
+        .slice(0, WHYS_ASKED)
+        .join(',')
+    : '';
+  const [whys, setWhys] = useState<{
+    keys: string;
+    found: ReadonlyMap<string, PositionWhy>;
+    failed: boolean;
+  }>({
+    keys: '',
+    found: NO_WHYS,
+    failed: false,
+  });
+  useEffect(() => {
+    if (whyKeys === '') return;
+    let current = true;
+    api.getPositionWhys(whyKeys.split(',')).then(
+      (answer) => {
+        if (current) setWhys({ keys: whyKeys, found: new Map(Object.entries(answer.whys)), failed: false });
+      },
+      () => {
+        if (current) setWhys({ keys: whyKeys, found: NO_WHYS, failed: true });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [whyKeys]);
+  const whysShown = view.showWhys && whys.keys === whyKeys ? whys.found : NO_WHYS;
   const within = windowInWords(board.releasedWithinDays);
   // The counts of released and closed slices are only of those inside the window, so the sentence says the window.
   const lede = whereInWords(board.cards)
@@ -655,6 +719,14 @@ function Board({ board }: { board: UpstreamResponse }) {
           />
           Show released
         </label>
+        <label className="board-control">
+          <input
+            type="checkbox"
+            checked={view.showWhys}
+            onChange={(event) => setView({ ...view, showWhys: event.target.checked })}
+          />
+          Show why each is here
+        </label>
         {ranked && (
           <fieldset className="board-control board-choice">
             <legend>Order</legend>
@@ -693,50 +765,57 @@ function Board({ board }: { board: UpstreamResponse }) {
             : 'In key order: the tracker gave no rank'}
       </p>
       <ReorderLine byRank={byRank} ranked={ranked} />
-      <ScrollRegion label="Upstream board">
-        <div className="upstream-board" style={boardStyle}>
-          {/* On a phone the rows stack and these are not drawn: a heading that is hidden still breaks the order. */}
-          {!narrow && (
-            <div className="upstream-heads" ref={heads}>
-              <div className="upstream-heads-feature" aria-hidden="true">
-                Feature
+      {view.showWhys && whys.failed && whys.keys === whyKeys && (
+        <p className="muted" role="status">
+          Why each slice is here could not be read just now.
+        </p>
+      )}
+      <WhysContext.Provider value={whysShown}>
+        <ScrollRegion label="Upstream board">
+          <div className="upstream-board" style={boardStyle}>
+            {/* On a phone the rows stack and these are not drawn: a heading that is hidden still breaks the order. */}
+            {!narrow && (
+              <div className="upstream-heads" ref={heads}>
+                <div className="upstream-heads-feature" aria-hidden="true">
+                  Feature
+                </div>
+                {columns.map((column) => {
+                  const count = countInWords(column, board);
+                  return (
+                    <div key={column.id} className="upstream-head">
+                      <h2>{heading(column, board.releasedWithinDays)}</h2>
+                      <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>
+                        {count.text}
+                      </span>
+                      {/* Only where it is known which Committed slice is first: see `committedLine`. */}
+                      {column.id === 'committed' && committedLine !== null && (
+                        <span className="upstream-head-note">{committedLine}</span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-              {columns.map((column) => {
-                const count = countInWords(column, board);
-                return (
-                  <div key={column.id} className="upstream-head">
-                    <h2>{heading(column, board.releasedWithinDays)}</h2>
-                    <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>
-                      {count.text}
-                    </span>
-                    {/* Only where it is known which Committed slice is first: see `committedLine`. */}
-                    {column.id === 'committed' && committedLine !== null && (
-                      <span className="upstream-head-note">{committedLine}</span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          {rows.length === 0 && <p className="board-empty">Nothing matches the filter</p>}
-          {rows.map((row) => (
-            <FeatureRow
-              key={row.key}
-              row={row}
-              columns={columns}
-              isShown={isShown}
-              compare={byRank ? byRankThenKey : byKey}
-              {...(byRank ? { topRanked } : {})}
-              nextKey={nextKey}
-              filtered={filtered}
-              releasedWithinDays={board.releasedWithinDays}
-              narrow={narrow}
-              folded={isLaneFolded(view.collapsed, row.key)}
-              onFold={(folded) => fold(row.key, folded)}
-            />
-          ))}
-        </div>
-      </ScrollRegion>
+            )}
+            {rows.length === 0 && <p className="board-empty">Nothing matches the filter</p>}
+            {rows.map((row) => (
+              <FeatureRow
+                key={row.key}
+                row={row}
+                columns={columns}
+                isShown={isShown}
+                compare={byRank ? byRankThenKey : byKey}
+                {...(byRank ? { topRanked } : {})}
+                nextKey={nextKey}
+                filtered={filtered}
+                releasedWithinDays={board.releasedWithinDays}
+                narrow={narrow}
+                folded={isLaneFolded(view.collapsed, row.key)}
+                onFold={(folded) => fold(row.key, folded)}
+              />
+            ))}
+          </div>
+        </ScrollRegion>
+      </WhysContext.Provider>
       <p className="board-note">
         <MovesNote />{' '}
         {byRank

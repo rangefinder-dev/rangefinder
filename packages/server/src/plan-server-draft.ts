@@ -40,7 +40,7 @@ import { buildContextPack, fence, newMarker, readGuidance } from '@rangefinder-d
 import { agentFailureOf, agentFailurePhrase, PortUnavailableError } from '@rangefinder-dev/ports';
 import { isSecretName, type SecretPurpose, type UsageRequest } from '@rangefinder-dev/store';
 import { recordGate } from './gate-log.js';
-import { DraftGate, draftText, withdrawn } from './plan-draft.js';
+import { DraftGate, draftText, whysOf, withdrawn } from './plan-draft.js';
 import { type PageDrafting, PlanRequestError } from './plan-page.js';
 import { SettingsRequestError } from './settings.js';
 
@@ -497,6 +497,7 @@ export class ServerDrafting implements PageDrafting {
         marker,
         tasks: state.tasks,
         repoTools: clones.map((clone) => clone.name),
+        whys: await whysOf(deps, slice),
       });
       const reader = new RepoReader({
         repos: new Map(clones.map((clone) => [clone.name, clone.dir])),

@@ -338,6 +338,11 @@ export class Moves {
   readonly #read = new Map<string, number[]>();
   /** And for the readings made to look at gates, which use up neither a person's moves nor their reads. */
   readonly #gateReads = new Map<string, number[]>();
+  /**
+   * What the last reading made for gates found each key to be: a slice, or not one. Looked at
+   * only when no reading may be made, to know whom to ask for a gate comment without one.
+   */
+  readonly #readAsSlice = new Map<string, boolean>();
   /** What each person's moves asked of Jira lately, in requests: when, and how many. Newest last. */
   readonly #calls = new Map<string, Array<{ at: number; calls: number }>>();
 
@@ -524,7 +529,13 @@ export class Moves {
     const stage = sent.data.toStage;
     const comment = sent.data.comment ?? '';
     const commented = commentCounts(comment);
-    const looked = await this.#gates(deps, user, own, stage);
+    // What only a slice's move carries: an answer to gates it was asked about, or its stories.
+    const saysSlice =
+      (sent.data.gates?.length ?? 0) > 0 ||
+      sent.data.confirmMembers !== undefined ||
+      sent.data.confirmPlan !== undefined ||
+      sent.data.transitions !== undefined;
+    const looked = await this.#gates(deps, user, own, stage, saysSlice);
     const gates = looked.gates;
     const answered = new Set(sent.data.gates ?? []);
     const held = gates.length > 0 && !(commented && gates.every((gate) => answered.has(gate.id)));
@@ -583,6 +594,8 @@ export class Moves {
     user: User,
     key: string,
     stage: Stage,
+    /** The request itself says the issue is a slice: it carries what only a slice's move does. */
+    saysSlice: boolean,
   ): Promise<{ gates: BrokenGate[]; read: boolean }> {
     const guarding = gatesGuarding(deps.config, stage);
     if (guarding.length === 0) return { gates: [], read: true };
@@ -592,7 +605,12 @@ export class Moves {
     // and nothing held for the boards is touched, and nothing is refused: the gates there are
     // for the stage are said to be ones that could not be checked, and ask for the comment. A
     // request that carries a comment answering them then goes ahead, as a move.
+    //
+    // Only a slice is gated, and with nothing read for the gates it may not be known what the
+    // issue is. A gate is never skipped for a slice, so where it is not known that one item is
+    // read, for its type alone (`#knownSlice`): a slice is asked, a task or a defect is not.
     if (!this.#mayLook(user)) {
+      if (!saysSlice && !(await this.#knownSlice(deps, key))) return { gates: [], read: false };
       return {
         read: false,
         gates: guarding.map((gate) => ({
@@ -608,6 +626,7 @@ export class Moves {
       // and dropping it would make every board read again for one person's question.
       deps.tracker.forgetNotes?.();
       const slice = await deps.tracker.getSlice(key);
+      this.#remember(key, slice !== null);
       if (!slice || slice.stage === stage) return { gates: [], read: true };
       const gates = await brokenGates(deps, {
         slice,
@@ -630,6 +649,39 @@ export class Moves {
           reason: `${gate.name} could not be checked just now: the tracker could not be read.`,
         })),
       };
+    }
+  }
+
+  /**
+   * Whether the issue is a slice, for when no reading for gates may be made. What the last such
+   * reading found is used when there is one. Otherwise that one item is read, once, for its type
+   * and parent only (never a board), and what it is, is remembered. When even that cannot be
+   * read, or the tracker cannot say, it is taken for a slice: a gate is never skipped for one.
+   */
+  async #knownSlice(deps: Deps, key: string): Promise<boolean> {
+    const held = this.#readAsSlice.get(key);
+    if (held !== undefined) return held;
+    let slice = true;
+    let learnt = false;
+    try {
+      if (deps.tracker.isSlice) {
+        slice = await deps.tracker.isSlice(key);
+        learnt = true;
+      }
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      this.#logError(error);
+    }
+    if (learnt) this.#remember(key, slice);
+    return slice;
+  }
+
+  #remember(key: string, slice: boolean): void {
+    this.#readAsSlice.delete(key);
+    this.#readAsSlice.set(key, slice);
+    if (this.#readAsSlice.size > MAX_COUNTED) {
+      const oldest = this.#readAsSlice.keys().next().value;
+      if (oldest !== undefined) this.#readAsSlice.delete(oldest);
     }
   }
 

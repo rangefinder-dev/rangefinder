@@ -50,6 +50,8 @@ function answering(answer: Record<string, unknown> = {}) {
 }
 
 interface SetupOptions {
+  /** With the release module too, so that evidence can be read. */
+  release?: boolean;
   specify?: boolean;
   writes?: boolean;
   agent?: AgentRuntime | null;
@@ -62,7 +64,12 @@ function setup(options: SetupOptions = {}) {
   const base = loadConfig(DEMO);
   const config = {
     ...base,
-    modules: { ...base.modules, ...(options.specify === false ? {} : { specify: true }) },
+    modules: {
+      ...base.modules,
+      ...(options.specify === false ? {} : { specify: true }),
+      ...(options.release ? { release: true } : {}),
+    },
+    ...(options.release ? { release: { ...base.release, flagLevel: 'gradual' as const } } : {}),
     ...(options.limits ? { specify: { limits: options.limits } } : {}),
   };
   const deps: Deps = compose(config);
@@ -143,7 +150,7 @@ describe('with modules.specify off', () => {
 });
 
 describe('reading the specification', () => {
-  it('a slice with none says so: no specification, five conditions not met, and what would be carried over', async () => {
+  it('a slice with none says so: no specification, six conditions not met, and what would be carried over', async () => {
     const { read } = setup();
     const page = await read();
     expect(page).toMatchObject({
@@ -152,7 +159,7 @@ describe('reading the specification', () => {
       revision: null,
       descriptionExamples: 1,
     });
-    expect(page.conditions.map((c) => c.met)).toEqual([false, false, false, false, false]);
+    expect(page.conditions.map((c) => c.met)).toEqual([false, false, false, false, false, false]);
     expect(page.gather).toEqual({
       available: false,
       agent: null,
@@ -844,7 +851,7 @@ describe('after review: one act at a time, exactly carried, never doubled', () =
 
   it('a specification kept by a newer Rangefinder is not shown as this one, and no act writes over it', async () => {
     const { deps, read, post } = setup();
-    const text = `Readable.\n${JSON.stringify({ version: 2, sliceKey: 'CLAIM-2', examples: [], somethingNew: true })}`;
+    const text = `Readable.\n${JSON.stringify({ version: 3, sliceKey: 'CLAIM-2', examples: [], somethingNew: true })}`;
     await deps.trackerWriter?.upsertNote('CLAIM-2', {
       marker: SPEC_MARKER,
       text,
@@ -1109,5 +1116,82 @@ describe('after review: a reachable upload bound', () => {
     // And this one has a limit of its own.
     const absurd = await post(`${BASE}/gather`, { pasted: [{ label: '', text: 'x'.repeat(3_100_000) }] });
     expect(absurd.status).toBe(413);
+  });
+});
+
+describe('a why on a line of the specification', () => {
+  const WHY = 'A claim paid without a readable receipt is fined by the regulator.';
+  const CLAIM_1 = '/api/slices/CLAIM-1/specify';
+
+  it('is one act by a signed-in person through the same flow: kept on the ticket, readable there, and logged', async () => {
+    const { deps, act, page, notes } = setup();
+    const started = await page(await act({ ...example, why: WHY }));
+    const added = started.specification?.examples.at(-1);
+    expect(added?.why).toBe(WHY);
+    const id = added?.id ?? '';
+    const changed = await page(await act({ type: 'set-why', on: 'example', id, why: 'Another reason.' }));
+    expect(changed.specification?.examples.at(-1)?.why).toBe('Another reason.');
+    const text = notes().find((n) => n.marker === SPEC_MARKER)?.text ?? '';
+    expect(text).toContain('  Why: Another reason.');
+    expect(notes().filter((n) => n.marker === SPEC_MARKER)).toHaveLength(1);
+    expect((await readGateLog(deps, 'CLAIM-2')).map((entry) => [entry.by, entry.what])).toContainEqual([
+      'Ana Lima',
+      `Specification: why changed for example ${id}`,
+    ]);
+  });
+
+  it('is refused like any other act when the page is out of date, when it is too long, and with writing off', async () => {
+    const { read, post, act, page } = setup();
+    await page(await act(example));
+    const { revision, specification } = await read();
+    const id = specification?.examples[0]?.id ?? '';
+    await page(await act({ type: 'add-out-of-scope', text: 'Refunds' }));
+    const stale = await post(BASE, { revision, operation: { type: 'set-why', on: 'example', id, why: WHY } });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: 'specification_changed' });
+    const long = await act({ type: 'set-why', on: 'example', id, why: 'x'.repeat(301) });
+    expect(long.status).toBe(400);
+    const off = setup({ writes: false });
+    const refused = await off.post(BASE, {
+      revision: null,
+      operation: { type: 'set-why', on: 'example', id, why: WHY },
+    });
+    expect(await refused.json()).toMatchObject({ error: 'writes_off' });
+  });
+
+  it('changing a why leaves the evidence recorded against the example current; rewording the example does not', async () => {
+    const { app, act, page } = setup({ release: true });
+    const cells = async () => {
+      const proof = (await (await app.request('/api/slices/CLAIM-1/proof')).json()) as {
+        grid: Array<{ exampleId: string; hash: string; cells: Array<{ state: string }> }>;
+      };
+      return proof.grid.map((row) => [row.exampleId, row.hash, ...row.cells.map((cell) => cell.state)]);
+    };
+    const before = await cells();
+    expect(before[0]?.slice(2)).toEqual(['passed', 'passed', 'passed']);
+    const spec = (await page(await app.request(CLAIM_1))).specification;
+    const first = spec?.examples[0];
+    if (!first) throw new Error('the sample specification has no example');
+    await page(await act({ type: 'set-why', on: 'example', id: first.id, why: WHY }, CLAIM_1));
+    expect(await cells()).toEqual(before);
+    // The contrast: other words are another example, and what was recorded for the old ones lapses.
+    await page(
+      await act(
+        {
+          type: 'edit-example',
+          id: first.id,
+          title: first.title,
+          given: first.given,
+          when: first.when,
+          then: 'something else is seen',
+        },
+        CLAIM_1,
+      ),
+    );
+    const after = await cells();
+    expect(after[0]?.[1]).not.toBe(before[0]?.[1]);
+    expect(after[0]?.slice(2)).not.toEqual(['passed', 'passed', 'passed']);
+    // And the why stayed with the example through the rewording.
+    expect((await page(await app.request(CLAIM_1))).specification?.examples[0]?.why).toBe(WHY);
   });
 });

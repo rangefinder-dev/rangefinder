@@ -2230,6 +2230,75 @@ describe('a move that breaks a gate', () => {
     expect([third.status, third.body.error]).toEqual([429, 'too_many_requests']);
   });
 
+  test('past the bound on gate readings a task or a defect is not asked for a gate comment: only what is known to be a slice is', async () => {
+    const h = harness({ ...FULL, tracker: jira({ enabled: true, perMinute: 4 }) });
+    await connect(h, ADA, ADA_TOKEN);
+    // Twenty readings for gates in a minute, all used up on a slice.
+    for (let i = 0; i < 20; i += 1) {
+      const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+      expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    }
+    // CLAIM-2 was read as a slice a moment ago: it is still asked, with nothing read.
+    const before = h.all().length;
+    const slice = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    expect([slice.status, slice.body.error]).toEqual([409, 'comment_needed']);
+    expect(slice.body.gates[0].reason).toBe('Column limit could not be checked just now.');
+    expect(h.all().length).toBe(before);
+    // A task is not gated, and nothing says it is a slice: it is moved, with no comment asked for.
+    const task = await h.as(ADA).send('POST', '/api/issues/CLAIM-12/move', { toStage: 'in-build' });
+    expect([task.status, task.body.error]).toEqual([200, undefined]);
+    // So is a defect.
+    const defect = await h.as(ADA).send('POST', '/api/issues/CLAIM-71/move', { toStage: 'in-build' });
+    expect([defect.status, defect.body.error]).toEqual([200, undefined]);
+    expect(JSON.stringify([task.body, defect.body])).not.toMatch(
+      /could not be checked|comment was not recorded/,
+    );
+  });
+
+  test('past the bound a slice no reading has seen is still asked for the comment: one read of that one item says what it is, and a gate is never skipped', async () => {
+    const h = harness({ ...FULL, tracker: jira({ enabled: true, perMinute: 4 }) });
+    await connect(h, ADA, ADA_TOKEN);
+    for (let i = 0; i < 20; i += 1) {
+      const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+      expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    }
+    // CLAIM-3 has never been asked about. Nothing of the board is read for it: the one item is.
+    const before = h.all().length;
+    const fresh = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
+    expect([fresh.status, fresh.body.error]).toEqual([409, 'comment_needed']);
+    expect(fresh.body.gates).toEqual([
+      { id: 'column-limit', name: 'Column limit', reason: 'Column limit could not be checked just now.' },
+    ]);
+    const made = h.all().slice(before);
+    expect(made.map((call) => [call.method, call.path.split('?')[0]])).toEqual([
+      ['GET', '/rest/api/3/issue/CLAIM-3'],
+    ]);
+    expect(made[0]?.path).toMatch(/fields=issuetype(%2C|,)parent$/);
+    expect(statusOf(h, 'CLAIM-3')).not.toBe('In Dev');
+    // What it is, is then known: asking again reads nothing at all.
+    const again = h.all().length;
+    const second = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
+    expect([second.status, second.body.error]).toEqual([409, 'comment_needed']);
+    expect(h.all().length).toBe(again);
+    // A task and a defect are each read once, found not to be slices, and moved with nothing asked.
+    const task = await h.as(ADA).send('POST', '/api/issues/CLAIM-12/move', { toStage: 'in-build' });
+    expect([task.status, task.body.error]).toEqual([200, undefined]);
+    const defect = await h.as(ADA).send('POST', '/api/issues/CLAIM-71/move', { toStage: 'in-build' });
+    expect([defect.status, defect.body.error]).toEqual([200, undefined]);
+  });
+
+  test('past the bound, when even the one read of the item fails, it is taken for a slice and asked', async () => {
+    const h = harness({ ...FULL, tracker: jira({ enabled: true, perMinute: 4 }) });
+    await connect(h, ADA, ADA_TOKEN);
+    for (let i = 0; i < 20; i += 1) {
+      await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    }
+    h.jira.failWhen((call) => call.method === 'GET' && call.path.includes('/issue/CLAIM-12?'), 503);
+    const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-12/move', { toStage: 'in-build' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates[0].reason).toBe('Column limit could not be checked just now.');
+  });
+
   test("the gate-log line that cannot be written with the person's connection is said, and the shared account is not used in its place", async () => {
     const h = harness({ ...FULL, tracker: jira({ enabled: true }, { writes: { enabled: true } }) });
     await connect(h, ADA, ADA_TOKEN);
@@ -2326,8 +2395,45 @@ describe('a move that breaks a gate', () => {
         sum + Object.values(week.counts as Record<string, number>).reduce((a, b) => a + b, 0),
       0,
     );
-    expect(total).toBeLessThanOrEqual(1);
+    expect(total).toBe(1);
+    expect(counted.weeks.flatMap((week: Body) => Object.entries(week.counts))).toEqual([['column-limit', 1]]);
     expect(JSON.stringify(counted)).not.toMatch(/Bob|Ada/);
+  });
+
+  test('the report counts a gate once for each Jira comment, and only the gates there are: 32 lines in one comment are not 32', async () => {
+    const h = harness({
+      ...FULL,
+      modules: { plan: true, review: false, boardSummary: true, reporting: true },
+      tracker: jira({ enabled: true }, { writes: { enabled: true } }),
+    });
+    await connect(h, ADA, ADA_TOKEN);
+    const lines: string[] = [];
+    for (let i = 0; i < 15; i += 1) {
+      lines.push(`Gate comment [column-limit] on the move to In build: r. Comment: again ${i}`);
+      lines.push(`Gate comment [made-up-${i}] on the move to In build: r. Comment: no such gate`);
+    }
+    lines.push('Gate comment [ready-conditions] on the move to Ready: r. Comment: one');
+    lines.push('Gate comment [ready-conditions] on the move to Ready: r. Comment: two');
+    expect(lines).toHaveLength(32);
+    h.jira.addComment('CLAIM-2', doc([...lines, 'rangefinder:gate-comment'].join('\n')), 'acc-bob');
+    // A second comment is a second answer: counted again, once.
+    h.jira.addComment(
+      'CLAIM-2',
+      doc('Gate comment [column-limit] on the move to In build: r. Comment: later\nrangefinder:gate-comment'),
+      'acc-bob',
+    );
+    h.live.deps().tracker.forget?.();
+    const counted = (await h.as(ADA).get('/api/reporting/gates')).body;
+    const sums = new Map<string, number>();
+    for (const week of counted.weeks as Body[]) {
+      for (const [gate, n] of Object.entries(week.counts as Record<string, number>)) {
+        sums.set(gate, (sums.get(gate) ?? 0) + n);
+      }
+    }
+    expect([...sums].sort()).toEqual([
+      ['column-limit', 2],
+      ['ready-conditions', 1],
+    ]);
   });
 
   test('a note whose author Jira does not name is shown as "author not known", whatever its text says', async () => {
@@ -2410,5 +2516,32 @@ describe('a move that breaks a gate', () => {
     });
     expect(done.status).toBe(200);
     expect(statusOf(h, 'CLAIM-3')).toBe('In QA');
+  });
+});
+
+describe('what the roadmap costs Jira for the whys', () => {
+  test('one listing of comments for each slice in Now and Next, and nothing else beyond what it read before', async () => {
+    const h = harness({
+      board: { countBy: 'slice' },
+      tracker: jira({ enabled: true }, { writes: { enabled: true } }),
+    });
+    const draw = async () => {
+      h.live.deps().tracker.forget?.();
+      const before = h.all().length;
+      const res = await h.as(ADA).get('/api/roadmap');
+      expect(res.status).toBe(200);
+      const made = h.all().slice(before);
+      return {
+        shown: [...res.body.now.slices, ...res.body.next.slices].length as number,
+        listings: made.filter((call) => call.method === 'GET' && call.path.includes('/comment')).length,
+        others: made.filter((call) => !call.path.includes('/comment')).length,
+      };
+    };
+    const first = await draw();
+    expect(first.shown).toBeGreaterThan(3);
+    expect(first.shown).toBeLessThanOrEqual(30);
+    expect(first.listings).toBe(first.shown);
+    // No slice here has a why, so the order is not read for them: every other request is the roadmap's own.
+    expect(first.others).toBe(14);
   });
 });

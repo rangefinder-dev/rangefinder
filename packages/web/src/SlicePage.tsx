@@ -9,6 +9,7 @@ import { Notices } from './Notices';
 import { SliceGateLog } from './SliceGateLog';
 import { SliceIntent } from './SliceIntent';
 import { SlicePlan } from './SlicePlan';
+import { SlicePositionWhy } from './SlicePositionWhy';
 import { SliceProof } from './SliceProof';
 import { SlicePullRequests } from './SlicePullRequests';
 import { SliceSpecification } from './SliceSpecification';
@@ -295,6 +296,9 @@ function SliceDetail({
 
           {/* Proof, the flag and the dark marker. Not there unless the release module is on. */}
           <SliceProof sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
+
+          {/* Why the slice is where it is in the order: a person's one line, kept on the ticket. */}
+          <SlicePositionWhy sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
 
           <SliceGateLog sliceKey={slice.key} version={recorded} />
         </div>

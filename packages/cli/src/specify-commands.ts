@@ -2,6 +2,7 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
   changesWords,
+  decisionLacksReason,
   type ReadyCondition,
   readyConditions,
   type Specification,
@@ -45,6 +46,7 @@ export function specLines(spec: Specification): string[] {
         `    Given ${shown(example.given)}`,
         `    When ${shown(example.when)}`,
         `    Then ${shown(example.then)}`,
+        ...(example.why ? [`    Why: ${shown(example.why, 300)}`] : []),
       );
     }
   }
@@ -53,6 +55,7 @@ export function specLines(spec: Specification): string[] {
     for (const item of spec.outOfScope) {
       lines.push(
         `  - ${shown(item.text)}${item.laterSlice ? ` (later: ${shown(item.laterSlice, 100)})` : ''}`,
+        ...(item.why ? [`    Why: ${shown(item.why, 300)}`] : []),
       );
     }
   }
@@ -71,7 +74,7 @@ export function specLines(spec: Specification): string[] {
     for (const decision of spec.decisions) {
       const later = spec.decisions.find((one) => one.replaces === decision.id);
       lines.push(
-        `  ${day(decision.at)}  ${shown(decision.what)}${decision.why ? ` Why: ${shown(decision.why)}` : ''} (${shown(decision.by, 80)})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
+        `  ${day(decision.at)}  ${shown(decision.what)}${decision.why ? ` Why: ${shown(decision.why)}` : ''}${decisionLacksReason(decision) ? ' No reason given.' : ''} (${shown(decision.by, 80)})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
       );
     }
   }
@@ -129,7 +132,7 @@ export async function specifyShowCommand(
   };
 }
 
-/** The five ready conditions for a slice, each with its reason. It advises; it changes nothing. */
+/** The ready conditions for a slice, each with its reason. It advises; it changes nothing. */
 export async function specifyCheckCommand(
   deps: Deps,
   sliceKey: string,
@@ -148,8 +151,8 @@ export async function specifyCheckCommand(
   return {
     out: [
       unmet === 0
-        ? `${key} meets the 5 ready conditions.`
-        : `${key} is not ready to build: ${unmet} of the 5 ready conditions ${unmet === 1 ? 'is' : 'are'} not met.`,
+        ? `${key} meets the ${conditions.length} ready conditions.`
+        : `${key} is not ready to build: ${unmet} of the ${conditions.length} ready conditions ${unmet === 1 ? 'is' : 'are'} not met.`,
       ...conditionLines(conditions),
       'This advises. Nothing is blocked or moved by it.',
     ],

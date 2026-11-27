@@ -17,6 +17,7 @@ import { proofMarker, RELEASE_DECISION_MARKER } from '@rangefinder-dev/release';
 import { SPEC_LOG_MARKER, SPEC_MARKER, specificationReads } from '@rangefinder-dev/specify';
 import { GATE_LOG_MARKER, recordGate } from './gate-log.js';
 import { PLAN_APPROVAL_MARKER, PLAN_MARKER } from './plan-page.js';
+import { POSITION_WHY_MARKER } from './position-why.js';
 
 /*
  * A slice the tracker shows from several stories keeps its notes on its stories, and which
@@ -51,6 +52,8 @@ interface Kind {
   reads?: (text: string) => boolean;
   /** False for a kind that is never copied: an approval is only ever the act of whoever approved. */
   carried?: boolean;
+  /** A kind that is one thing at a time and holds data: one that cannot be read beside one that can is named. */
+  named?: boolean;
   /** A kind that belongs to another (the check of a plan, the log of a specification) and goes where it goes. */
   with?: string;
 }
@@ -116,6 +119,13 @@ function kindsOf(environments: readonly string[]): Kind[] {
       noun: 'its release decisions',
       when: 'a release decision was last recorded',
       union: true,
+    },
+    {
+      marker: POSITION_WHY_MARKER,
+      noun: 'the why of its position',
+      when: 'the why of its position was written',
+      recorded: inData,
+      named: true,
     },
   ];
 }
@@ -404,7 +414,7 @@ export async function storyNotes(deps: Pick<Deps, 'tracker' | 'config'>, slice: 
   // can: the others are read and used, and this one is named with its story and left as it is.
   const spoiled = new Map<string, string[]>();
   for (const kind of kinds) {
-    if (kind.union !== true || kind.marker === GATE_LOG_MARKER) continue;
+    if ((kind.union !== true && kind.named !== true) || kind.marker === GATE_LOG_MARKER) continue;
     const every = everyNote(notes[kind.marker]);
     if (every.length < 2) continue;
     for (const one of every) {

@@ -13,8 +13,10 @@ import {
   MAX_SPEC_PART,
   MAX_SPEC_QUESTIONS,
   MAX_SPEC_SESSIONS,
+  REMOVED_QUESTION_WORDS,
   type ReadyCondition,
   SPEC_VERSION,
+  SPEC_VERSION_PLAIN,
   type SpecActiveSession,
   type SpecDecision,
   type SpecExample,
@@ -77,6 +79,11 @@ export function specRevision(spec: Specification): string {
   return createHash('sha256')
     .update(JSON.stringify(canonical(spec)))
     .digest('hex');
+}
+
+/** Whether any example or out-of-scope line says why it is there. */
+export function specHasWhy(spec: Pick<Specification, 'examples' | 'outOfScope'>): boolean {
+  return spec.examples.some((e) => e.why !== undefined) || spec.outOfScope.some((o) => o.why !== undefined);
 }
 
 export type StartedSpecification =
@@ -142,7 +149,7 @@ export function startSpecification(slice: Pick<Slice, 'key' | 'examples'>): Star
   return {
     ok: true,
     spec: {
-      version: SPEC_VERSION,
+      version: SPEC_VERSION_PLAIN,
       sliceKey: slice.key,
       examples,
       outOfScope: [],
@@ -269,7 +276,11 @@ export function applySpecOperation(
   const spec = structuredClone(current);
   const by = brief(actor.replace(/[\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), MAX_SPEC_NAME) || 'a signed-in person';
   const at = now.toISOString();
-  const done = (did: string): SpecOperationResult => ({ ok: true, spec, did: `Specification: ${did}` });
+  const done = (did: string): SpecOperationResult => {
+    // The version follows what is held: 2 while any line carries a why, 1 otherwise, as before whys.
+    spec.version = specHasWhy(spec) ? SPEC_VERSION : SPEC_VERSION_PLAIN;
+    return { ok: true, spec, did: `Specification: ${did}` };
+  };
 
   switch (op.type) {
     case 'add-example': {
@@ -289,6 +300,7 @@ export function applySpecOperation(
         origin: drafted
           ? { kind: 'drafted', ...drafted, acceptedBy: by, acceptedAt: at }
           : { kind: 'person', by, at },
+        ...(op.why?.trim() ? { why: op.why.trim() } : {}),
       });
       const label = op.title.trim() || op.when.trim();
       return done(
@@ -307,7 +319,18 @@ export function applySpecOperation(
         when: op.when.trim(),
         then: op.then.trim(),
       });
-      return done(`example ${brief(op.id, 60)} ${reworded ? 'reworded' : 'retitled'}`);
+      // The why is the example's reason, not its wording: it is touched only when the edit names it.
+      let whyDid = '';
+      if (op.why !== undefined) {
+        const why = op.why.trim();
+        if (why !== (example.why ?? '')) {
+          whyDid =
+            why === '' ? ', why removed' : example.why === undefined ? ', why written' : ', why changed';
+        }
+        if (why === '') delete example.why;
+        else example.why = why;
+      }
+      return done(`example ${brief(op.id, 60)} ${reworded ? 'reworded' : 'retitled'}${whyDid}`);
     }
     case 'remove-example': {
       const index = spec.examples.findIndex((e) => e.id === op.id);
@@ -326,6 +349,7 @@ export function applySpecOperation(
         laterSlice: op.laterSlice?.trim() || null,
         by,
         at,
+        ...(op.why?.trim() ? { why: op.why.trim() } : {}),
       });
       return done(`out of scope: ${said(op.text)}`);
     }
@@ -334,6 +358,34 @@ export function applySpecOperation(
       if (index === -1) return no('That out-of-scope line is no longer in the specification.');
       const [removed] = spec.outOfScope.splice(index, 1);
       return done(`out-of-scope line removed (${said(removed?.text ?? '')})`);
+    }
+    case 'set-why': {
+      const target =
+        op.on === 'example'
+          ? spec.examples.find((e) => e.id === op.id)
+          : spec.outOfScope.find((o) => o.id === op.id);
+      if (!target) {
+        return no(
+          op.on === 'example'
+            ? 'That example is no longer in the specification.'
+            : 'That out-of-scope line is no longer in the specification.',
+        );
+      }
+      const why = op.why.trim();
+      const had = target.why;
+      // The same why sent again (a retry after a lost reply) is the act already done.
+      if (why === (had ?? '')) return { ok: true, spec: current, did: null };
+      if (why === '') delete target.why;
+      else target.why = why;
+      const named =
+        op.on === 'example'
+          ? `example ${brief(op.id, 60)}`
+          : `the out-of-scope line ${said('text' in target ? target.text : '')}`;
+      return done(
+        why === ''
+          ? `why removed from ${named}`
+          : `why ${had === undefined ? 'written' : 'changed'} for ${named}`,
+      );
     }
     case 'add-question': {
       if (spec.openQuestions.length >= MAX_SPEC_QUESTIONS) {
@@ -397,7 +449,7 @@ export function applySpecOperation(
         spec.counters.decision += 1;
         spec.decisions.push({
           id: `D${spec.counters.decision}`,
-          what: `Question removed without an answer: "${brief(removed.question, 500)}"`,
+          what: `${REMOVED_QUESTION_WORDS} "${brief(removed.question, 500)}"`,
           why: '',
           by,
           at,
@@ -516,7 +568,8 @@ function viewsWords(views: SpecViews): string {
 }
 
 /**
- * The book's five conditions for a slice to be ready to build, each answered met or not met with
+ * The conditions for a slice to be ready to build (the book's five, and a sixth: that the
+ * specification says why), each answered met or not met with
  * the reason in plain words, always in the same order. With no specification none is met. It
  * advises: nothing is blocked or moved by it.
  */
@@ -532,6 +585,7 @@ export function readyConditions(spec: Specification | null): ReadyCondition[] {
         reason: 'Nobody has yet listed what is not decided, so it cannot be said that nothing is open.',
       },
       { id: 'scenarios', met: false, reason: 'The tester has not said that test scenarios are drafted.' },
+      { id: 'why', met: false, reason: 'There is no specification yet, so nothing says why.' },
     ];
   }
   const day = (at: string) => at.slice(0, 10);
@@ -663,7 +717,27 @@ export function readyConditions(spec: Specification | null): ReadyCondition[] {
     };
   }
 
-  return [perspectives, examples, outOfScope, openQuestions, scenarios];
+  // 6. The specification says why. One line with a reason meets it: a specification with no
+  // reasons at all is pointed out, and a reason for every line is never asked for.
+  const lines = spec.examples.length + spec.outOfScope.length;
+  const withWhy =
+    spec.examples.filter((e) => e.why !== undefined).length +
+    spec.outOfScope.filter((o) => o.why !== undefined).length;
+  const why: ReadyCondition =
+    withWhy === 0
+      ? {
+          id: 'why',
+          met: false,
+          reason:
+            'No example and no out-of-scope line says why it is there. Write down the rule, the risk, the cost or the number that at least one of them serves.',
+        }
+      : {
+          id: 'why',
+          met: true,
+          reason: `${withWhy} of ${count(lines, 'line', 'lines')} ${withWhy === 1 ? 'says why it is' : 'say why they are'} there.`,
+        };
+
+  return [perspectives, examples, outOfScope, openQuestions, scenarios, why];
 }
 
 /**
@@ -675,7 +749,7 @@ export function notReadyWords(conditions: readonly ReadyCondition[]): string | n
   const unmet = conditions.filter((c) => !c.met);
   if (unmet.length === 0) return null;
   // What would change the build comes first: that is the one that costs most to find out late.
-  const order = ['open-questions', 'examples', 'perspectives', 'out-of-scope', 'scenarios'];
+  const order = ['open-questions', 'examples', 'perspectives', 'out-of-scope', 'scenarios', 'why'];
   unmet.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   const lead = (unmet[0]?.reason ?? '').replace(/\.$/, '');
   const more = unmet.length - 1;

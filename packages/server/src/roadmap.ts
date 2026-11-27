@@ -1,6 +1,8 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  brief,
   MAX_ROADMAP_ITEMS,
+  MAX_ROADMAP_WHY,
   ROADMAP_NEEDED_BY_NOTE,
   type RoadmapResponse,
   type RoadmapSlice,
@@ -8,6 +10,7 @@ import {
   type TrackerProblem,
 } from '@rangefinder-dev/core';
 import type { FeatureList } from '@rangefinder-dev/ports';
+import { roadmapWhys } from './position-why.js';
 import { FORECAST_SLICES, type Reporting } from './reporting.js';
 import { readFlightWithReleased, uniqueProblems } from './slices.js';
 
@@ -98,14 +101,33 @@ export async function buildRoadmap(
     laterNotes.push('A feature with no slices has no team yet, so it is shown for every team.');
   }
 
-  const dated = await withDates(deps, team, delivering, options, logError);
-  const shown = [...dated.slices, ...waiting];
+  // Why each slice in Now and Next is where it is, where a person has written it: one note read
+  // for each, no more than the bound on such readings. A reading that fails leaves the why out.
+  let whys = new Map<string, string>();
+  try {
+    // Only a slice shown on this roadmap is named in "written when this was ahead of ...": on a
+    // team's roadmap another team's slice is "another slice", never its title.
+    const titles = new Map([...delivering, ...waiting].map((slice) => [slice.key, slice.title]));
+    whys = await roadmapWhys(
+      { tracker },
+      [...delivering, ...waiting].map((slice) => slice.key),
+      (key) => titles.get(key),
+    );
+  } catch (error) {
+    logError(error);
+  }
+  const withWhy = (slice: RoadmapSlice): RoadmapSlice => {
+    const why = whys.get(slice.key);
+    return why === undefined ? slice : { ...slice, why: brief(why, MAX_ROADMAP_WHY) };
+  };
+  const dated = await withDates(deps, team, delivering.map(withWhy), options, logError);
+  const shown = [...dated.slices, ...waiting.map(withWhy)];
   return {
     drawnAt: now.toISOString(),
     team: team === null ? null : team.slice(0, 200),
     order: bands.order,
     now: dated,
-    next: { slices: waiting },
+    next: { slices: waiting.map(withWhy) },
     later: { features: later, notes: laterNotes },
     neededByNote: shown.some((slice) => slice.neededBy !== undefined) ? null : ROADMAP_NEEDED_BY_NOTE,
     problems: uniqueProblems(problems).slice(0, MAX_PROBLEMS),

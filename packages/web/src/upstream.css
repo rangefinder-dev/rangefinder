@@ -287,3 +287,13 @@
   color: inherit;
   font-weight: 600;
 }
+
+/* Why the slice is where it is: one line under the title, cut short. The whole of it is on the slice's page. */
+.upstream-chip-why {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85em;
+  opacity: 0.85;
+}

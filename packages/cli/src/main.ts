@@ -71,8 +71,8 @@ Commands:
                                started from the slice's page). Keeps, checks and approves nothing
   plan check <slice> --file F  Check a plan against the slice. Advises; changes nothing
   plan tasks <slice> --file F  Show the tasks a plan would create; --apply creates them and records your approval
-  specify show <slice>         Print the slice's specification and the five ready conditions
-  specify check <slice>        Say which of the five ready conditions the slice meets, and why.
+  specify show <slice>         Print the slice's specification and the six ready conditions
+  specify check <slice>        Say which of the six ready conditions the slice meets, and why.
                                Advises; changes nothing
   review <owner/name#N>        Review a pull request. Advises; --publish leaves comments, nothing more
   board                        Print the walk-the-board summary; --send posts it to the team's chat

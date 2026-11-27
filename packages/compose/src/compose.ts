@@ -29,6 +29,7 @@ import {
 } from '@rangefinder-dev/adapter-memory';
 import { TeamsConfigError, TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
+import { compareRank } from '@rangefinder-dev/core';
 import type {
   AgentRuntime,
   Clock,
@@ -44,7 +45,7 @@ import type {
   TrackerMoves,
   TrackerWriter,
 } from '@rangefinder-dev/ports';
-import { noteAttribution, plainText } from '@rangefinder-dev/ports';
+import { noteAttribution, plainText, structuredNoteText } from '@rangefinder-dev/ports';
 import { SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { LocalIdentity } from './local-identity.js';
@@ -172,6 +173,42 @@ function sampleSpecificationNotes(seed: ReturnType<typeof sampleData>, today: Da
   return [{ sliceKey: slice.key, marker: SPEC_MARKER, text: plainText(single), attribution }];
 }
 
+/** The slice of the sample data that says why it is where it is in the order. */
+const SAMPLE_POSITIONED_SLICE = 'CLAIM-3';
+
+/**
+ * The sample data's one "why this position": a note on a slice saying why it is ahead of what
+ * follows, with the slice that is just below it in the sample's own order. Invented, like the rest.
+ */
+function samplePositionWhyNotes(seed: ReturnType<typeof sampleData>, today: Date) {
+  const slice = seed.slices.find((s) => s.key === SAMPLE_POSITIONED_SLICE);
+  if (!slice || (slice.rank ?? null) === null) return [];
+  const below = seed.slices
+    .filter((s) => (s.rank ?? null) !== null && s.owningTeam === slice.owningTeam)
+    .filter((s) => s.stage !== 'released' && s.stage !== 'closed')
+    .sort((a, b) => compareRank(a.rank ?? null, b.rank ?? null) || (a.key < b.key ? -1 : 1));
+  const above = below[below.findIndex((s) => s.key === slice.key) + 1]?.key ?? null;
+  const why =
+    'The status screen is what the pilot group asked for first, and the photo slice cannot be shown without it.';
+  const attribution = noteAttribution({ id: 'sample', name: 'Priya Nair', email: 'priya@example.com' });
+  return [
+    {
+      sliceKey: slice.key,
+      marker: 'position-why',
+      text: structuredNoteText(`Why ${slice.key} is ahead of what follows: ${why}`, {
+        version: 1,
+        sliceKey: slice.key,
+        why,
+        by: 'Priya Nair',
+        // Written three days before whatever "today" is, so a demo reads the same on any date.
+        at: new Date(today.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+        above,
+      }),
+      attribution,
+    },
+  ];
+}
+
 function makeBareTracker(
   config: RangefinderConfig,
   env: Env,
@@ -208,6 +245,7 @@ function makeBareTracker(
       if (config.modules.specify === true) {
         seed.notes = [...(seed.notes ?? []), ...sampleSpecificationNotes(seed, today)];
       }
+      seed.notes = [...(seed.notes ?? []), ...samplePositionWhyNotes(seed, today)];
       const memory = new InMemoryTracker(seed);
       return {
         tracker: memory,

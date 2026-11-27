@@ -1716,6 +1716,33 @@ describe('third review: a damaged note on the lead is never written over, and th
         (await w.spec('CLAIM-13')).specification?.outOfScope.map((item) => item.text) ?? null,
       after: [['Out of scope 1'], ['Out of scope 1', 'Out of scope 2']],
     },
+    'why this position': {
+      marker: 'position-why',
+      act: async (w, n) => {
+        const answer = await w.post('/api/slices/CLAIM-12/position-why', { why: `Why ${n}` });
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+        w.later();
+      },
+      read: async (w) =>
+        ((await w.get('/api/slices/CLAIM-13/position-why')) as { positionWhy: { why: string } | null })
+          .positionWhy?.why ?? null,
+      after: ['Why 1', 'Why 2'],
+    },
+    'a why on a line of the specification': {
+      marker: 'specification-v1',
+      act: async (w, n) => {
+        const { revision } = await w.spec('CLAIM-12');
+        const operation =
+          n === 1
+            ? { type: 'add-out-of-scope', text: 'Refunds', laterSlice: null, why: 'Why 1' }
+            : { type: 'set-why', on: 'out-of-scope', id: 'O1', why: 'Why 2' };
+        const answer = await w.post('/api/slices/CLAIM-12/specify', { revision, operation });
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+        w.later();
+      },
+      read: async (w) => (await w.spec('CLAIM-13')).specification?.outOfScope.map((item) => item.why) ?? null,
+      after: [['Why 1'], ['Why 2']],
+    },
   };
   for (const [name, kind] of Object.entries(kinds)) {
     test(`${name}: recorded twice with a damaged note there, there are two comments of the kind and never more, the damaged one as it was, and what was recorded is read back`, async () => {

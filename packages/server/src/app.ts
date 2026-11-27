@@ -22,6 +22,8 @@ import type {
   PlanContextResponse,
   PlanDraftResponse,
   PlanPageResponse,
+  PositionWhyResponse,
+  PositionWhysResponse,
   PrioritiesResponse,
   ReleaseResponse,
   ReportResponse,
@@ -36,6 +38,7 @@ import type {
   User,
 } from '@rangefinder-dev/core';
 import {
+  PositionWhyRequestSchema,
   roadmapMarkdown,
   roadmapOn,
   SpecifyChangeRequestSchema,
@@ -70,6 +73,12 @@ import {
   ServerDrafting,
   type ServerDraftOptions,
 } from './plan-server-draft.js';
+import {
+  PositionWhyRequestError,
+  positionWhysFor,
+  readPositionWhy,
+  writePositionWhy,
+} from './position-why.js';
 import { listSlicePullRequests } from './pull-requests.js';
 import type { PackOptions } from './release-pack.js';
 import { registerReleaseRoutes } from './release-routes.js';
@@ -176,6 +185,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (error instanceof ReviewRequestError)
       return c.json<ErrorResponse>({ error: error.code }, error.status);
     if (error instanceof PlanRequestError) {
+      return c.json<ErrorResponse>(
+        { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
+        error.status,
+      );
+    }
+    if (error instanceof PositionWhyRequestError) {
       return c.json<ErrorResponse>(
         { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
         error.status,
@@ -431,6 +446,33 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
     return c.json<GateLogResponse>({ entries: await readSliceGateLog(c.get('deps'), slice.key) });
+  });
+
+  // Why a slice is where it is in the order: a note on the slice, by a person. See ./position-why.ts.
+  app.get('/api/slices/:key/position-why', async (c) =>
+    c.json<PositionWhyResponse>(await readPositionWhy(c.get('deps'), c.req.param('key'))),
+  );
+  app.post('/api/slices/:key/position-why', async (c) => {
+    if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = PositionWhyRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<PositionWhyResponse>(
+      await writePositionWhy(c.get('deps'), c.req.param('key'), request.data.why, c.get('user')),
+    );
+  });
+  // The whys of the slices a board shows, read beside the board and never as part of it.
+  app.get('/api/position-whys', async (c) => {
+    const keys = (c.req.query('keys') ?? '').split(',').filter((key) => key !== '');
+    if (
+      keys.length === 0 ||
+      keys.length > 500 ||
+      keys.some((key) => !/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key))
+    ) {
+      return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    }
+    return c.json<PositionWhysResponse>(await positionWhysFor(c.get('deps'), keys));
   });
 
   app.get('/api/board', async (c) => {

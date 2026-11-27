@@ -102,15 +102,25 @@ test('the sample is drawn in three bands, in rank order across features, and say
   );
 });
 
-test('nothing on it names a stage, a person or a count of tasks, and no slice carries a needed-by point or a why today', async () => {
+test('nothing on it names a stage, a person or a count of tasks; no slice carries a needed-by point, and only the slice that has a why carries one', async () => {
   const drawn = await setup().roadmap();
   expect(drawn.neededByNote).toBe(ROADMAP_NEEDED_BY_NOTE);
   for (const one of [...drawn.now.slices, ...drawn.next.slices]) {
     expect(Object.keys(one).sort()).toEqual(
-      ['feature', 'key', 'ranked', 'title', 'url', ...('forecast' in one ? ['forecast'] : [])].sort(),
+      [
+        'feature',
+        'key',
+        'ranked',
+        'title',
+        'url',
+        ...('forecast' in one ? ['forecast'] : []),
+        ...(one.key === 'CLAIM-3' ? ['why'] : []),
+      ].sort(),
     );
   }
   expect(JSON.stringify(drawn)).not.toMatch(/owningTeam|assignee|in-build|in-review|progress|teamDone/);
+  // Who wrote a why is on the slice's page and never here.
+  expect(JSON.stringify(drawn)).not.toMatch(/Priya|Written by/);
 });
 
 test('with reporting off no slice has dates, and the band says why in one line', async () => {
@@ -265,8 +275,14 @@ test('it reads and writes nothing: the same readings the Upstream board makes, a
   const { app } = setup({ tracker: counted });
   await app.request('/api/upstream');
   const upstream = calls.splice(0).sort();
-  await app.request('/api/roadmap');
-  expect(calls.splice(0).sort()).toEqual([...upstream, 'listFeatures'].sort());
+  const drawn = RoadmapResponseSchema.parse(await (await app.request('/api/roadmap')).json());
+  // And, for why each slice is where it is: the note of each slice in Now and Next, and one list
+  // of the slices in flight to say whether the order has changed since a why was written.
+  const shown = keysOf(drawn).length;
+  expect(shown).toBeLessThanOrEqual(30);
+  expect(calls.splice(0).sort()).toEqual(
+    [...upstream, 'listFeatures', ...Array.from({ length: shown }, () => 'getNote'), 'listSlices'].sort(),
+  );
 });
 
 test('GET /api/roadmap.md is the same roadmap as Markdown, with the date, the team and the line about sharing', async () => {
@@ -372,8 +388,17 @@ test('one team costs one more list of slices than every team: the features are j
   });
   await app.request('/api/upstream?team=claims');
   const upstream = calls.splice(0).sort();
-  await app.request('/api/roadmap?team=claims');
-  expect(calls.splice(0).sort()).toEqual([...upstream, 'listFeatures', 'listSlices'].sort());
+  const drawn = RoadmapResponseSchema.parse(await (await app.request('/api/roadmap?team=claims')).json());
+  // The notes read for the whys, and the list they are judged against, are the same for one team.
+  expect(calls.splice(0).sort()).toEqual(
+    [
+      ...upstream,
+      'listFeatures',
+      'listSlices',
+      ...Array.from({ length: keysOf(drawn).length }, () => 'getNote'),
+      'listSlices',
+    ].sort(),
+  );
 });
 
 test('the dates follow how far along a slice is, not its place in the list, and the roadmap says so everywhere', async () => {
@@ -489,5 +514,183 @@ test('a feature that cannot be read is called that, and one with slices already 
   expect(text).not.toMatch(/GONE|LOST/);
   expect(await (await app.request('/api/roadmap.md?keys=1')).text()).toContain(
     'LOST **a feature that could not be read**',
+  );
+});
+
+const SAMPLE_WHY =
+  'The status screen is what the pilot group asked for first, and the photo slice cannot be shown without it.';
+const whyNote = (key: string, why: string, above: string | null) => ({
+  text: `Why ${key} is ahead of what follows: ${why}\nKept by Rangefinder. It reads the next line, so please leave it as it is.\n${JSON.stringify(
+    { version: 1, sliceKey: key, why, by: 'Dana Secret', at: '2026-11-20T09:00:00.000Z', above },
+  )}`,
+  by: 'Rangefinder',
+});
+const whysOf = (drawn: RoadmapResponse) =>
+  Object.fromEntries(
+    [...drawn.now.slices, ...drawn.next.slices].flatMap((slice) =>
+      slice.why ? [[slice.key, slice.why]] : [],
+    ),
+  );
+
+test('a slice in Now or Next carries the why a person wrote for its position, as it was written, in the API, the Markdown and the picture', async () => {
+  const { roadmap, app } = setup();
+  const drawn = await roadmap();
+  expect(whysOf(drawn)).toEqual({ 'CLAIM-3': SAMPLE_WHY });
+  const markdown = await (await app.request('/api/roadmap.md')).text();
+  expect(markdown).toContain(`Why here: ${SAMPLE_WHY}`);
+  expect(markdown).not.toMatch(/Priya|CLAIM-1\b/);
+  const { roadmapSvg } = await import('@rangefinder-dev/core');
+  expect(roadmapSvg(drawn)).toContain('Why here: The status screen');
+});
+
+test('when the order has changed since a why was written the roadmap says what it was ahead of then, by title, and names nobody', async () => {
+  const { roadmap, deps } = setup({
+    tracker: (tracker) =>
+      altered(tracker, {
+        getNote: async (key: string, marker: string) =>
+          marker !== 'position-why'
+            ? tracker.getNote(key, marker)
+            : key === 'CLAIM-3'
+              ? whyNote('CLAIM-3', 'It unblocks the pilot.', 'CLAIM-2')
+              : key === 'CLAIM-4'
+                ? whyNote('CLAIM-4', 'The receipt is a legal duty.', 'GONE-9')
+                : null,
+      } as Partial<Tracker>),
+  });
+  const title = (await deps.tracker.getSlice('CLAIM-2'))?.title ?? '';
+  expect(title).not.toBe('');
+  const drawn = await roadmap();
+  expect(whysOf(drawn)).toEqual({
+    'CLAIM-3': `It unblocks the pilot. (Written when this was ahead of "${title}". The order has changed since.)`,
+    // A slice that is no longer on any list is not named at all.
+    'CLAIM-4':
+      'The receipt is a legal duty. (Written when this was ahead of another slice. The order has changed since.)',
+  });
+  expect(JSON.stringify(drawn)).not.toMatch(/Dana|GONE-9/);
+});
+
+test('a note that cannot be read, or a tracker that fails on it, leaves the why out and the roadmap still draws', async () => {
+  const failing = setup({
+    tracker: (tracker) =>
+      altered(tracker, {
+        getNote: async (key: string, marker: string) => {
+          if (marker === 'position-why') throw new PortUnavailableError('tracker');
+          return tracker.getNote(key, marker);
+        },
+      } as Partial<Tracker>),
+  });
+  const drawn = await failing.roadmap();
+  expect(whysOf(drawn)).toEqual({});
+  expect(drawn.now.slices.length).toBeGreaterThan(3);
+  const damaged = setup({
+    tracker: (tracker) =>
+      altered(tracker, {
+        getNote: async (key: string, marker: string) =>
+          marker === 'position-why'
+            ? { text: 'Typed over.\n{"version":9}', by: 'x' }
+            : tracker.getNote(key, marker),
+      } as Partial<Tracker>),
+  });
+  expect(whysOf(await damaged.roadmap())).toEqual({});
+  // Something that is not the tracker being away is still drawn through, and logged.
+  const broken = setup({
+    tracker: (tracker) =>
+      altered(tracker, {
+        getNote: async (key: string, marker: string) => {
+          if (marker === 'position-why') throw new Error('boom');
+          return tracker.getNote(key, marker);
+        },
+      } as Partial<Tracker>),
+  });
+  expect(whysOf(await broken.roadmap())).toEqual({});
+});
+
+test('at most 30 whys are read for one roadmap, Now first and then Next, in the order shown', async () => {
+  const asked: string[] = [];
+  const { roadmap } = setup({
+    tracker: (tracker) =>
+      altered(tracker, {
+        listSlices: async (query: Parameters<Tracker['listSlices']>[0]): Promise<SliceList> => {
+          const list = await tracker.listSlices(query);
+          const model = list.slices.find((slice) => slice.key === 'CLAIM-2');
+          if (!model) return list;
+          const more = Array.from({ length: 40 }, (_, i) => ({
+            ...model,
+            key: `CLAIM-${900 + i}`,
+            rank: `0|z${String(i).padStart(4, '0')}:`,
+          }));
+          return { ...list, slices: [...list.slices, ...more] };
+        },
+        getNote: async (key: string, marker: string) => {
+          if (marker === 'position-why') asked.push(key);
+          return tracker.getNote(key, marker);
+        },
+      } as Partial<Tracker>),
+  });
+  const drawn = await roadmap();
+  const shown = keysOf(drawn);
+  expect(shown.length).toBeGreaterThan(30);
+  expect(asked).toEqual(shown.slice(0, 30));
+});
+
+test('with a team chosen the whys are the same', async () => {
+  const drawn = await setup().roadmap('?team=claims');
+  expect(whysOf(drawn)).toEqual({ 'CLAIM-3': SAMPLE_WHY });
+});
+
+test("a team's roadmap never shows another team's slice title in the why: only a slice shown on that roadmap is named", async () => {
+  const noted = (tracker: Tracker) =>
+    altered(tracker, {
+      getNote: async (key: string, marker: string) =>
+        marker !== 'position-why'
+          ? tracker.getNote(key, marker)
+          : key === 'CLAIM-3'
+            ? whyNote('CLAIM-3', 'It unblocks the pilot.', 'QUOTE-2')
+            : null,
+    } as Partial<Tracker>);
+  const { roadmap, deps } = setup({ tracker: noted });
+  const title = (await deps.tracker.getSlice('QUOTE-2'))?.title ?? '';
+  expect(title).not.toBe('');
+  const team = await roadmap('?team=claims');
+  expect(keysOf(team)).not.toContain('QUOTE-2');
+  expect(whysOf(team)).toEqual({
+    'CLAIM-3':
+      'It unblocks the pilot. (Written when this was ahead of another slice. The order has changed since.)',
+  });
+  expect(JSON.stringify(team)).not.toContain(title);
+  // With every team shown that slice is on the page, and is named.
+  const all = await roadmap();
+  expect(keysOf(all)).toContain('QUOTE-2');
+  expect(whysOf(all)['CLAIM-3']).toBe(
+    `It unblocks the pilot. (Written when this was ahead of "${title}". The order has changed since.)`,
+  );
+});
+
+test('the longest why with the longest title beside it is carried whole: nothing is cut without saying so', async () => {
+  const why = `${'A reason that runs to the very end of what a why may hold. '.repeat(5).slice(0, 239).trim()}.`;
+  const long = 'T'.repeat(150);
+  const { roadmap } = setup({
+    tracker: (tracker) =>
+      altered(tracker, {
+        getNote: async (key: string, marker: string) =>
+          marker !== 'position-why'
+            ? tracker.getNote(key, marker)
+            : key === 'CLAIM-3'
+              ? whyNote('CLAIM-3', why, 'CLAIM-2')
+              : null,
+        listSlices: async (query: Parameters<Tracker['listSlices']>[0]): Promise<SliceList> => {
+          const list = await tracker.listSlices(query);
+          return {
+            ...list,
+            slices: list.slices.map((slice) => (slice.key === 'CLAIM-2' ? { ...slice, title: long } : slice)),
+          };
+        },
+      } as Partial<Tracker>),
+  });
+  expect(why.length).toBeGreaterThanOrEqual(235);
+  const said = whysOf(await roadmap())['CLAIM-3'] ?? '';
+  // The title is cut to 100 characters with an ellipsis; the why and the sentence are whole.
+  expect(said).toBe(
+    `${why} (Written when this was ahead of "${'T'.repeat(99)}…". The order has changed since.)`,
   );
 });

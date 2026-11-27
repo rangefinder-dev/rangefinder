@@ -10,6 +10,7 @@ export * from './gates.js';
 export * from './moves.js';
 export * from './plan.js';
 export * from './platform-title.js';
+export * from './position-why.js';
 export * from './proof.js';
 export * from './rank.js';
 export * from './release.js';
