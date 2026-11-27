@@ -128,6 +128,26 @@ test('config says which file was loaded and which modules are on', async () => {
   expect(text).not.toMatch(/Features|Walk the board tab/);
 });
 
+test('config says the limit on slices shaped and not started, that it only advises, and when it is switched off', async () => {
+  const SAID =
+    'Shaped and not started: a team with more than 2 slices shaped and not started is pointed out on the Upstream board and in Walk the board (board.shapedLimit; 2 is the book\u2019s number). It advises: it is not a gate, and nothing is refused.';
+  expect(section(await checkSetup(parts(config())), 'config').lines).toContain(SAID);
+  const five = section(await checkSetup(parts(config({ board: { shapedLimit: 5 } }))), 'config').lines;
+  expect(five).toContain(
+    'Shaped and not started: a team with more than 5 slices shaped and not started is pointed out on the Upstream board and in Walk the board (board.shapedLimit). It advises: it is not a gate, and nothing is refused.',
+  );
+  const off = section(await checkSetup(parts(config({ board: { shapedLimit: null } }))), 'config').lines;
+  expect(off).toContain(
+    'Note: board.shapedLimit is null, so slices shaped and not started are not counted and nothing is said of them.',
+  );
+  // With the boards off there is nowhere it would be said.
+  const hidden = section(
+    await checkSetup(parts(config({ modules: { plan: false, review: false, boardSummary: false } }))),
+    'config',
+  ).lines;
+  expect(hidden.join('\n')).not.toMatch(/shaped/i);
+});
+
 test('config points out a missing In review limit, and which limits are the suggested ones', async () => {
   const REVIEW =
     'Note: In review has no limit (board.limits.in-review). The book suggests the team sets one; there is no suggested number for it.';

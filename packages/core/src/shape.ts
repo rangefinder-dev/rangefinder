@@ -466,3 +466,40 @@ export const ShapesResponseSchema = z.object({
   notRead: z.number().int().min(0),
 });
 export type ShapesResponse = z.infer<typeof ShapesResponseSchema>;
+
+/** How many slices' notes one reading for "shaped and not started" looks at. More are counted as not looked at. */
+export const MAX_SHAPED_READ = 30;
+
+/**
+ * Slices shaped and not started, by team: those sitting in Ready, and those before it that meet
+ * every ready condition. More than `limit` for a team is pointed out. Advice: nothing is blocked.
+ */
+export const ShapedAheadSchema = z.object({
+  /** `board.shapedLimit`. Null when the advice is off: nothing is then counted. */
+  limit: z.number().int().min(1).nullable(),
+  /** By team name, a slice with no team last. Only teams with at least one such slice. */
+  teams: z
+    .array(
+      z.object({
+        team: z.string().min(1).nullable(),
+        count: z.number().int().min(1),
+        /** The slices counted, nearest to build first: at most 20 are named. */
+        keys: z.array(z.string().min(1).max(100)).max(20),
+        over: z.boolean(),
+      }),
+    )
+    .max(200),
+  /** Slices before Ready whose notes were not read: more than are read in one go. They are not counted. */
+  notLookedAt: z.number().int().min(0),
+});
+export type ShapedAhead = z.infer<typeof ShapedAheadSchema>;
+
+/** What a board says of a team that has more slices shaped and not started than the limit. */
+export function shapedAheadWords(
+  one: { team: string | null; count: number },
+  limit: number,
+  allTeams: boolean,
+): string {
+  const who = !allTeams ? '' : one.team === null ? ' with no team' : ` for ${one.team}`;
+  return `${one.count} slices${who} are shaped and not started. More than ${limit} is shaping too far ahead: start one before shaping another.`;
+}

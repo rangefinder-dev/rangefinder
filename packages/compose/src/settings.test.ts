@@ -57,6 +57,7 @@ test('the registry is exactly the settings that may be changed in the app', () =
   expect([...SETTING_KEYS].sort()).toEqual([
     'board.limits',
     'board.releasedWithinDays',
+    'board.shapedLimit',
     'board.upstreamLimit',
     'plan.serverDraft.gitSecret',
     'plan.serverDraft.model',
@@ -81,6 +82,7 @@ test('every entry reads from a config what it writes to it', () => {
     'board.limits': { ready: 2, 'in-build': null, 'in-review': 9, handover: 1, 'in-testing': 5 },
     'board.releasedWithinDays': 30,
     'board.upstreamLimit': 7,
+    'board.shapedLimit': 3,
     'tracker.defects.urgentPriorities': ['Blocker'],
     'tracker.stageLabels': { committed: 'rf-committed' },
     'plan.serverDraft.model': {
@@ -119,6 +121,7 @@ test('the form hints come from the schemas themselves', () => {
   const hints = Object.fromEntries(SETTINGS.map((setting) => [setting.key, hintOf(setting.schema)]));
   expect(hints['board.releasedWithinDays']).toEqual({ kind: 'number', min: 1, max: 90, nullable: false });
   expect(hints['board.upstreamLimit']).toEqual({ kind: 'number', min: 1, max: 1000, nullable: true });
+  expect(hints['board.shapedLimit']).toEqual({ kind: 'number', min: 1, max: 1000, nullable: true });
   expect(hints['board.limits']).toEqual({
     kind: 'number-map',
     keys: ['ready', 'in-build', 'in-review', 'handover', 'in-testing'],
@@ -316,6 +319,7 @@ test('the effective values can be written out in the shape of the config file', 
       limits: { 'in-review': null, handover: null },
       releasedWithinDays: 14,
       upstreamLimit: 4,
+      shapedLimit: 2,
     },
     tracker: { defects: { urgentPriorities: ['Highest', 'High'] }, stageLabels: {} },
   });

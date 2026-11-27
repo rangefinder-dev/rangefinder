@@ -29,6 +29,7 @@ import type {
   ReleaseResponse,
   ReportResponse,
   RoadmapResponse,
+  ShapedAhead,
   ShapeResponse,
   ShapesResponse,
   SliceDetailResponse,
@@ -122,6 +123,7 @@ import {
   shapesFor,
 } from './shape.js';
 import { listSliceSummaries, listTeams } from './slices.js';
+import { shapedAhead, shapedOver } from './shaped-ahead.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
 import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } from './story-notes.js';
 import { buildUpstream } from './upstream.js';
@@ -504,10 +506,25 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         // With the Specify module on, the walk also says which slices in Ready or later are not
         // ready by their specification. With it off the answer is exactly what it always was.
         ...(config.modules.specify === true ? { specify: (slices) => boardSpecify(deps, slices) } : {}),
+        // A team with more slices shaped and not started than the limit is pointed out. With
+        // none over it the answer is exactly what it always was.
+        shaped: async (slices) =>
+          shapedOver(await shapedAhead(deps, slices, { specify: config.modules.specify === true })),
         // With moves on, the walk also points out the slices sitting past a gate with no comment
         // recorded: what was moved in Jira itself. With moves off there are no gates at all.
         ...(movesOf(live.file) ? { gates: (slices, team) => gatesSitting(deps, slices, team) } : {}),
       }),
+    );
+  });
+
+  // Slices shaped and not started, by team: read beside the Upstream board and never as part of it.
+  app.get('/api/shaped-ahead', async (c) => {
+    if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    const deps = c.get('deps');
+    const team = chooseTeam(config, c.req.query('team'));
+    const list = await deps.tracker.listSlices(team === null ? {} : { owningTeam: team });
+    return c.json<ShapedAhead>(
+      await shapedAhead(deps, list.slices, { specify: config.modules.specify === true }),
     );
   });
 

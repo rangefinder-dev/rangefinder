@@ -46,6 +46,7 @@ describe('config', () => {
       countBy: 'task',
       releasedWithinDays: 14,
       upstreamLimit: null,
+      shapedLimit: 2,
       // Nobody set these three: they are the book's suggestions, and the config says so.
       suggestedLimits: ['ready', 'in-build', 'in-testing'],
     });
@@ -623,6 +624,15 @@ describe("the book's upstream stages", () => {
     expect(text).toContain('being shaped');
     expect(text).not.toContain('being sliced');
     expect(text).not.toContain('being-sliced');
+  });
+
+  it("the limit on slices shaped and not started is the book's two unless set, a positive whole number, or null for no advice", () => {
+    expect(BoardSummaryConfigSchema.parse({}).shapedLimit).toBe(2);
+    expect(BoardSummaryConfigSchema.parse({ shapedLimit: 3 }).shapedLimit).toBe(3);
+    expect(BoardSummaryConfigSchema.parse({ shapedLimit: null }).shapedLimit).toBeNull();
+    for (const bad of [0, -1, 1.5, '2', 1001]) {
+      expect(() => BoardSummaryConfigSchema.parse({ shapedLimit: bad })).toThrow();
+    }
   });
 
   it('the limit on In delivery is a positive whole number, or none', () => {

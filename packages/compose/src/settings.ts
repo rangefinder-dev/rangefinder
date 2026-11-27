@@ -161,6 +161,15 @@ export const SETTINGS: readonly SettingDefinition[] = [
     write: (config, upstreamLimit) => ({ ...config, board: { ...config.board, upstreamLimit } }),
   }),
   define({
+    key: 'board.shapedLimit',
+    label: 'Limit on slices shaped and not started',
+    description:
+      'The most slices one team may have shaped and not started before it is pointed out; empty means it is not pointed out.',
+    schema: board.shapedLimit.unwrap(),
+    read: (config) => ({ value: config.board.shapedLimit }),
+    write: (config, shapedLimit) => ({ ...config, board: { ...config.board, shapedLimit } }),
+  }),
+  define({
     key: 'tracker.defects.urgentPriorities',
     label: 'Priorities that make a defect urgent',
     description:

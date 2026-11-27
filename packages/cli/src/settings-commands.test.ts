@@ -89,6 +89,7 @@ test('settings export prints the values in use as YAML that fits the config file
       limits: { ready: 2, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
       releasedWithinDays: 14,
       upstreamLimit: 4,
+      shapedLimit: 2,
     },
   });
   // It says which of them were changed in the app, as comments.
