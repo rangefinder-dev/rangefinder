@@ -18,6 +18,7 @@ import { SPEC_LOG_MARKER, SPEC_MARKER, specificationReads } from '@rangefinder-d
 import { GATE_LOG_MARKER, recordGate } from './gate-log.js';
 import { PLAN_APPROVAL_MARKER, PLAN_MARKER } from './plan-page.js';
 import { POSITION_WHY_MARKER } from './position-why.js';
+import { SHAPE_MARKER } from './shape.js';
 
 /*
  * A slice the tracker shows from several stories keeps its notes on its stories, and which
@@ -124,6 +125,13 @@ function kindsOf(environments: readonly string[]): Kind[] {
       marker: POSITION_WHY_MARKER,
       noun: 'the why of its position',
       when: 'the why of its position was written',
+      recorded: inData,
+      named: true,
+    },
+    {
+      marker: SHAPE_MARKER,
+      noun: 'its shape',
+      when: 'its shape was last changed',
       recorded: inData,
       named: true,
     },

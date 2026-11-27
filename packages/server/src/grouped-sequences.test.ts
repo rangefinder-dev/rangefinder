@@ -1728,6 +1728,22 @@ describe('third review: a damaged note on the lead is never written over, and th
           .positionWhy?.why ?? null,
       after: ['Why 1', 'Why 2'],
     },
+    'the shape': {
+      marker: 'shape',
+      act: async (w, n) => {
+        const answer = await w.post('/api/slices/CLAIM-12/shape', {
+          type: 'set-name',
+          role: 'designer',
+          name: `Name ${n}`,
+        });
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+        w.later();
+      },
+      read: async (w) =>
+        ((await w.get('/api/slices/CLAIM-13/shape')) as { shape: { designer?: string } | null }).shape
+          ?.designer ?? null,
+      after: ['Name 1', 'Name 2'],
+    },
     'a why on a line of the specification': {
       marker: 'specification-v1',
       act: async (w, n) => {
