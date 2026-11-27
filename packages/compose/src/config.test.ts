@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { roadmapOn } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { assertSafeToServe } from './compose.js';
@@ -264,4 +265,14 @@ test('the example plan-draft config in the repo is valid, and its agent can expl
   expect(() => assertSafeToServe(c)).not.toThrow();
   expect(() => assertSafeToServe({ ...c, tracker: { kind: 'memory' } })).not.toThrow();
   expect(() => assertSafeToServe({ ...c, tracker: { kind: 'memory' }, demo: true })).toThrow(/plan\.draft/);
+});
+
+test('modules.roadmap is a switch of its own: left out it follows the boards, and a wrong value names the field', () => {
+  const on = (modules: Record<string, unknown>) =>
+    roadmapOn(loadConfig(tmpConfig({ ...valid(), modules: { ...valid().modules, ...modules } })).modules);
+  expect(on({})).toBe(false);
+  expect(on({ boardSummary: true })).toBe(true);
+  expect(on({ boardSummary: true, roadmap: false })).toBe(false);
+  expect(on({ roadmap: true })).toBe(true);
+  expect(() => on({ roadmap: 'yes' })).toThrow(/modules\.roadmap/);
 });

@@ -175,6 +175,8 @@ The book asks for the reason to be written down. Beside a slice's place in the o
 
 Trying it: `rangefinder serve --config config/demo.yaml`, open `CLAIM-3`. Its why was written when it was ahead of `CLAIM-1`.
 
+**The roadmap** ([roadmap.md](roadmap.md)) is this board and its order redrawn for people who do not read boards: what is being built now, what is next and what has been asked for, with no stage names and no ticket keys. It reads what this board reads and keeps nothing.
+
 **Not yet:**
 
 - **The needed-by point and the size range.** The book's Committed means sliced, sized as a range, funded, with a needed-by point. Rangefinder reads none of those from the tracker and shows none of them: a slice is in Committed because its status or label says so, and the board cannot say by when it is needed or how big it is.

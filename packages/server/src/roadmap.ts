@@ -1,0 +1,164 @@
+import type { Deps } from '@rangefinder-dev/compose';
+import {
+  MAX_ROADMAP_ITEMS,
+  ROADMAP_NEEDED_BY_NOTE,
+  type RoadmapResponse,
+  type RoadmapSlice,
+  roadmapBands,
+  type TrackerProblem,
+} from '@rangefinder-dev/core';
+import type { FeatureList } from '@rangefinder-dev/ports';
+import { FORECAST_SLICES, type Reporting } from './reporting.js';
+import { readFlightWithReleased, uniqueProblems } from './slices.js';
+
+type RoadmapDeps = Pick<Deps, 'tracker' | 'config' | 'clock'> &
+  Pick<Partial<Deps>, 'releases' | 'flags' | 'deployments'>;
+
+export interface RoadmapOptions {
+  /** Reporting's own readings, where `modules.reporting` is on: the forecast is its, never a second one. */
+  reporting: Reporting | null;
+  logError?: ((error: unknown) => void) | undefined;
+}
+
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** The most that is said of the tracker's own trouble on one roadmap. */
+const MAX_PROBLEMS = 50;
+
+/**
+ * The roadmap, for one team or for all when `team` is null: the ordered list and the Upstream
+ * board, redrawn for people who do not read boards. Read-only, and nothing is kept: it is drawn
+ * from the tracker each time, through the readings the Upstream board makes, and one list of
+ * features. The dates in Now are Reporting's forecast for the same slices, matched by key.
+ */
+export async function buildRoadmap(
+  deps: RoadmapDeps,
+  team: string | null,
+  options: RoadmapOptions,
+): Promise<RoadmapResponse> {
+  const { tracker, config, clock } = deps;
+  const logError = options.logError ?? ((error: unknown) => console.error(error));
+  const flight = await readFlightWithReleased({ tracker, config }, team);
+  const now = clock.now();
+
+  const laterNotes: string[] = [];
+  let listed: FeatureList['features'] | null = null;
+  const featureProblems: TrackerProblem[] = [];
+  if (!tracker.listFeatures) {
+    laterNotes.push('This tracker does not list features, so a feature that has no slices yet is not shown.');
+  } else {
+    try {
+      const list = await tracker.listFeatures();
+      listed = list.features;
+      featureProblems.push(...list.problems);
+    } catch (error) {
+      // The rest of the roadmap is still worth drawing. The cause is for the log, never the page.
+      logError(error);
+      laterNotes.push('The features could not be listed, so a feature that has no slices yet is not shown.');
+    }
+  }
+
+  // Whether a feature is under way, and how big it is, is the same whichever team is looking: for
+  // one team, every team's slices are read as well, in one more list. No tasks, no features.
+  const everyTeam =
+    team === null
+      ? null
+      : await tracker.listSlices({ released: { withinDays: config.board.releasedWithinDays } });
+  const bands = roadmapBands({
+    slices: flight.slices,
+    ...(everyTeam === null ? {} : { all: everyTeam.slices }),
+    featureByKey: flight.featureByKey,
+    listed,
+  });
+  const problems = [
+    ...flight.problems,
+    ...flight.rankProblems,
+    // What cut or hid the list of every team's slices weakens what is said of features here.
+    ...(everyTeam?.problems.filter((problem) => problem.code !== 'rank_unavailable') ?? []),
+    ...featureProblems,
+  ];
+  const cut = <T>(list: T[], what: string): T[] => {
+    if (list.length <= MAX_ROADMAP_ITEMS) return list;
+    problems.push({
+      code: 'too_many_slices',
+      message: `Only the first ${MAX_ROADMAP_ITEMS} ${what} are on the roadmap: ${list.length - MAX_ROADMAP_ITEMS} more are not shown.`,
+    });
+    return list.slice(0, MAX_ROADMAP_ITEMS);
+  };
+  const delivering = cut(bands.now, 'slices being built');
+  const waiting = cut(bands.next, 'slices that are next');
+  const later = cut(bands.later, 'features asked for');
+
+  if (bands.proposedElsewhere > 0) {
+    laterNotes.unshift(
+      `${count(bands.proposedElsewhere, 'more slice has', 'more slices have')} been asked for under features that are already under way, or under no feature. Nothing has been promised about them.`,
+    );
+  }
+  if (team !== null && later.some((feature) => feature.slices === 0)) {
+    laterNotes.push('A feature with no slices has no team yet, so it is shown for every team.');
+  }
+
+  const dated = await withDates(deps, team, delivering, options, logError);
+  const shown = [...dated.slices, ...waiting];
+  return {
+    drawnAt: now.toISOString(),
+    team: team === null ? null : team.slice(0, 200),
+    order: bands.order,
+    now: dated,
+    next: { slices: waiting },
+    later: { features: later, notes: laterNotes },
+    neededByNote: shown.some((slice) => slice.neededBy !== undefined) ? null : ROADMAP_NEEDED_BY_NOTE,
+    problems: uniqueProblems(problems).slice(0, MAX_PROBLEMS),
+  };
+}
+
+/**
+ * The slices in delivery with Reporting's range beside each, where it gave one, and one line
+ * saying why any has none. Nothing is simulated here: the dates are those the Reporting page
+ * shows for the same slice.
+ */
+async function withDates(
+  deps: RoadmapDeps,
+  team: string | null,
+  slices: RoadmapSlice[],
+  options: RoadmapOptions,
+  logError: (error: unknown) => void,
+): Promise<RoadmapResponse['now']> {
+  if (slices.length === 0) return { slices, datesNote: null };
+  if (options.reporting === null) {
+    return { slices, datesNote: 'No dates: they come from Reporting, which is switched off here.' };
+  }
+  let flow: Awaited<ReturnType<Reporting['flow']>>;
+  try {
+    flow = await options.reporting.flow(deps, team);
+  } catch (error) {
+    logError(error);
+    return { slices, datesNote: 'No dates: the forecast could not be worked out.' };
+  }
+  const made = flow.forecast;
+  if (made === null) {
+    return {
+      slices,
+      datesNote: 'No dates: there is no history to forecast from. The Reporting page says what is missing.',
+    };
+  }
+  if (made.why !== null) {
+    return { slices, datesNote: `No dates: ${made.why.replace(/^n\/a:\s*/, '')}`.slice(0, 400) };
+  }
+  const rangeOf = new Map(flow.queue.map((slice, at) => [slice.key, made.items[at]]));
+  // Reporting takes the slices furthest along first, and only so many of them: a slice it did not
+  // reach says so in its own line, in words that are true of it.
+  const reach = FORECAST_SLICES === 10 ? 'ten' : String(FORECAST_SLICES);
+  const dated = slices.map((slice): RoadmapSlice => {
+    const item = rangeOf.get(slice.key);
+    if (item && item.p50 !== null) return { ...slice, forecast: { likelyBy: item.p50, safelyBy: item.p85 } };
+    const why = item
+      ? `no forecast: ${(item.why ?? 'Reporting gave no date').replace(/\.$/, '')}`
+      : flow.queue.length >= FORECAST_SLICES
+        ? `no forecast yet: only the ${reach} slices furthest along are forecast`
+        : 'no forecast yet: Reporting has not reached this slice';
+    return { ...slice, undated: why.slice(0, 200) };
+  });
+  // Every slice says of itself whether it has dates, so the band has nothing to add.
+  return { slices: dated, datesNote: null };
+}

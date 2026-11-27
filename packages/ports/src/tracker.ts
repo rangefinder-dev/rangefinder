@@ -48,6 +48,25 @@ export interface SliceList {
   problems: TrackerProblem[];
 }
 
+/**
+ * The features that are not finished, whether or not any slice of theirs is in flight, for the
+ * roadmap: it is how a feature with no slice at all is known of.
+ */
+export interface FeatureList {
+  /**
+   * In key order. `slices` is how many slices the feature has in all, at any stage and for any
+   * team: nought is a feature nobody has sliced, which is not the same as one whose slices are
+   * all out or all another team's.
+   */
+  features: Array<{
+    feature: Feature;
+    slices: number;
+    /** How many of those slices are out (released or closed), where the tracker can say. */
+    released?: number;
+  }>;
+  problems: TrackerProblem[];
+}
+
 export interface TaskList {
   tasks: Task[];
   problems: TrackerProblem[];
@@ -230,6 +249,12 @@ export interface Tracker {
   listSlices(query: SliceQuery): Promise<SliceList>;
   getSlice(key: string): Promise<Slice | null>;
   getFeature(key: string): Promise<Feature | null>;
+  /**
+   * The features that are not finished, each with how many slices it has in all. Read-only. A
+   * tracker without this lists none: a feature with no slice is then not known of, and the
+   * roadmap says so.
+   */
+  listFeatures?(): Promise<FeatureList>;
   listTasks(sliceKey: string): Promise<TaskList>;
   /** The tasks of several slices in one go; each task says which slice it belongs to. */
   listTasksFor(sliceKeys: readonly string[]): Promise<TaskList>;

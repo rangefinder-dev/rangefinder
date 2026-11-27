@@ -27,6 +27,7 @@ import {
   answerFor,
   type DefectList,
   type DefectQuery,
+  type FeatureList,
   freshReadingsPerMinute,
   gatherSliceNotes,
   NoteMarkerSchema,
@@ -101,6 +102,13 @@ const MAX_DEFECTS_RELEASE_STAGE = 200;
 /** How many defects one list looks through for them: a team's may be few among many. */
 const MAX_DEFECT_SCAN = 2000;
 const PARENTS_PER_QUERY = 100;
+/** The most open features listed for the roadmap. Past it the list is cut, in key order, and says so. */
+export const MAX_FEATURES = 200;
+/**
+ * The most stories looked through to count the slices under those features. Past it, a feature
+ * with no story seen cannot be told from one whose stories were not reached, so none is listed.
+ */
+export const MAX_FEATURE_STORIES = 2000;
 /** A whole search may take this many times the single-request timeout. */
 const SEARCH_BUDGET = 4;
 const MAX_EXPLANATION = 500;
@@ -248,6 +256,8 @@ export class JiraTracker implements Tracker {
           now: this.#now,
         })
       : null;
+    // An epic is in no sprint: a scope by sprints cannot say which features with no slices are meant.
+    if (!config.scope?.sprints) this.listFeatures = () => this.#listFeatures();
     this.#history = new JiraHistory({
       config,
       now: this.#now,
@@ -267,6 +277,116 @@ export class JiraTracker implements Tracker {
       scopeClauses: () => this.#scopeClauses({ answer: null, retried: false }) ?? [],
       groupings: (keys) => this.storyGroupings(keys, { fresh: false }),
     });
+  }
+
+  /**
+   * The open features (epics) in scope, each with how many stories it has: how the roadmap knows of
+   * a feature nobody has sliced. Absent where the scope is by sprints: an epic is in no sprint, so
+   * that scope cannot say which features with no slices are meant.
+   *
+   * The scope is asked of the epic itself: `scope.features` names the epics, and `scope.label` and
+   * `scope.jql` must hold of the epic, since a feature with no slices has no story to carry them.
+   * Open means Jira's status category is not Done. Two searches where there are few: one for the
+   * epics (at most MAX_FEATURES, in pages of 100) and one for each hundred epics' stories (at most
+   * MAX_FEATURE_STORIES in all, in pages of 100), asking only for parent, type, status and labels.
+   * Nothing is held: each call reads again. Not checked against a real site.
+   */
+  readonly listFeatures?: () => Promise<FeatureList>;
+
+  async #listFeatures(): Promise<FeatureList> {
+    const { projectKey, issueTypes, scope } = this.#config;
+    const named = scope?.features;
+    const clauses = [
+      // A feature may live in another project than its slices: where the scope names them, the keys say which.
+      named !== undefined
+        ? `key IN (${named.map(jqlString).join(', ')})`
+        : `project = ${jqlString(projectKey)}`,
+      `issuetype = ${jqlString(issueTypes.feature)}`,
+      'statusCategory != Done',
+      ...(scope?.label !== undefined ? [`labels = ${jqlString(scope.label)}`] : []),
+      ...(scope?.jql !== undefined ? [`(${scope.jql})`] : []),
+    ];
+    const wanted = named === undefined ? null : new Set(named);
+    const found = new Map<string, Feature>();
+    let more = false;
+    await this.#search(
+      `${clauses.join(' AND ')} ORDER BY key ASC`,
+      ['summary', 'issuetype', 'status'],
+      // One past the cap, and that one only counted: it is how "exactly the cap" is told from "more".
+      MAX_FEATURES + 1,
+      (issue) => {
+        const key = issue.key.toUpperCase();
+        // Checked again here, so that an answer looser than the question lists nothing it should not.
+        if (!same(typeName(issue), issueTypes.feature) || isDone(issue)) return true;
+        if (wanted ? !wanted.has(key) : this.#ownKey(key) !== key) return true;
+        if (found.has(key)) return true;
+        if (found.size >= MAX_FEATURES) {
+          more = true;
+          return false;
+        }
+        found.set(key, { key, title: text(issue.fields.summary), url: this.#browseUrl(key) });
+        return true;
+      },
+    );
+    const problems: TrackerProblem[] = more
+      ? [
+          {
+            code: 'too_many_features',
+            message: `Only the first ${MAX_FEATURES} open features were read, in key order: any after them that have no slices are not shown.`,
+          },
+        ]
+      : [];
+    const keys = [...found.keys()].sort(compareKeys);
+    if (keys.length === 0) return { features: [], problems };
+
+    // The stories under them, whatever their status and whatever the scope: a feature whose stories
+    // are all released, or all out of scope, is still a feature that has been sliced.
+    const stories = new Map<string, { slices: number; released: number }>();
+    const seen = new Set<string>();
+    let looked = 0;
+    let cut = false;
+    for (let i = 0; i < keys.length && !cut; i += PARENTS_PER_QUERY) {
+      const group = keys.slice(i, i + PARENTS_PER_QUERY);
+      await this.#search(
+        `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(issueTypes.slice)} AND parent IN (${group.map(jqlString).join(', ')}) ORDER BY key ASC`,
+        ['parent', 'issuetype', 'status', 'labels'],
+        MAX_FEATURE_STORIES - looked + 1,
+        (issue) => {
+          if (looked >= MAX_FEATURE_STORIES) {
+            cut = true;
+            return false;
+          }
+          looked += 1;
+          if (seen.has(issue.key) || !same(typeName(issue), issueTypes.slice)) return true;
+          seen.add(issue.key);
+          const parent = text((issue.fields.parent as { key?: unknown } | undefined)?.key).toUpperCase();
+          if (!found.has(parent)) return true;
+          const count = stories.get(parent) ?? { slices: 0, released: 0 };
+          count.slices += 1;
+          if (this.#isReleased(issue)) count.released += 1;
+          stories.set(parent, count);
+          return true;
+        },
+      );
+    }
+    if (cut) {
+      problems.push({
+        code: 'too_many_features',
+        message: `Only ${MAX_FEATURE_STORIES} stories under the open features were looked through, and there are more: features with no slices are not shown, because the rest could not be told from them.`,
+      });
+    }
+    // Where several stories are shown as one slice, a story that is out is not a slice that is out.
+    const sayReleased = !cut && this.#platforms === null;
+    const features = keys.flatMap((key) => {
+      const feature = found.get(key);
+      const count = stories.get(key);
+      // With the stories cut short, none seen is not none: such a feature is left out, never called unsliced.
+      if (!feature || (cut && !count)) return [];
+      return [
+        { feature, slices: count?.slices ?? 0, ...(sayReleased ? { released: count?.released ?? 0 } : {}) },
+      ];
+    });
+    return { features, problems };
   }
 
   /**
@@ -2542,6 +2662,11 @@ const oneLine = (value: string, max: number): string =>
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 const statusName = (issue: Issue): string =>
   text((issue.fields.status as { name?: unknown } | undefined)?.name);
+/** Whether Jira counts the issue's status as done: its status category, where the answer carries one. */
+const isDone = (issue: Issue): boolean =>
+  text(
+    (issue.fields.status as { statusCategory?: { key?: unknown } } | undefined)?.statusCategory?.key,
+  ).toLowerCase() === 'done';
 const typeName = (issue: Issue): string =>
   text((issue.fields.issuetype as { name?: unknown } | undefined)?.name);
 

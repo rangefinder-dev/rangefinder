@@ -15,6 +15,8 @@ import {
   ReleaseResponseSchema,
   type ReportResponse,
   ReportResponseSchema,
+  type RoadmapResponse,
+  RoadmapResponseSchema,
   type SliceDetailResponse,
   SliceDetailResponseSchema,
   type SlicePullRequestsResponse,
@@ -101,6 +103,9 @@ export const api = {
   /** Why each of these slices is where it is in the order: read beside a board, only when asked for. */
   getPositionWhys: (keys: readonly string[]): Promise<PositionWhysResponse> =>
     get(`/api/position-whys?keys=${keys.map(encodeURIComponent).join(',')}`, PositionWhysResponseSchema),
+  /** The roadmap: three bands, drawn from the tracker each time. */
+  getRoadmap: (teamQuery = ''): Promise<RoadmapResponse> =>
+    get(`/api/roadmap${teamQuery}`, RoadmapResponseSchema),
   /** The flow measures: the reporting module's. */
   getFlow: (teamQuery = ''): Promise<FlowResponse> =>
     get(`/api/reporting/flow${teamQuery}`, FlowResponseSchema),

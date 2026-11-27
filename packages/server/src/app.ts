@@ -27,6 +27,7 @@ import type {
   PrioritiesResponse,
   ReleaseResponse,
   ReportResponse,
+  RoadmapResponse,
   SliceDetailResponse,
   SlicePullRequestsResponse,
   SlicesResponse,
@@ -38,6 +39,8 @@ import type {
 } from '@rangefinder-dev/core';
 import {
   PositionWhyRequestSchema,
+  roadmapMarkdown,
+  roadmapOn,
   SpecifyChangeRequestSchema,
   SpecifyGatherRequestSchema,
   SpecifyTryRequestSchema,
@@ -91,6 +94,7 @@ import {
   readReviewPage,
   runReviewPage,
 } from './reviews.js';
+import { buildRoadmap } from './roadmap.js';
 import {
   type AuditResponse,
   deleteSecret,
@@ -509,6 +513,23 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     return c.json<UpstreamResponse>(
       await buildUpstream(c.get('deps'), chooseTeam(config, c.req.query('team'))),
     );
+  });
+
+  // The roadmap: the ordered list and the Upstream board, redrawn for people who do not read
+  // boards. Read-only and never stored. On with the boards unless modules.roadmap says otherwise.
+  const drawRoadmap = (deps: Deps, team: string | undefined) =>
+    buildRoadmap(deps, chooseTeam(config, team), { reporting, logError });
+  app.get('/api/roadmap', async (c) => {
+    if (!roadmapOn(config.modules)) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<RoadmapResponse>(await drawRoadmap(c.get('deps'), c.req.query('team')));
+  });
+  // The same roadmap as Markdown, to share. Ticket keys only when asked for.
+  app.get('/api/roadmap.md', async (c) => {
+    if (!roadmapOn(config.modules)) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    const text = roadmapMarkdown(await drawRoadmap(c.get('deps'), c.req.query('team')), {
+      keys: c.req.query('keys') === '1',
+    });
+    return c.body(text, 200, { 'content-type': 'text/markdown; charset=utf-8' });
   });
 
   // --- reviews: everything is read from, and written to, the pull request itself ---

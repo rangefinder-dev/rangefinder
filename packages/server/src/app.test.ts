@@ -68,6 +68,8 @@ test('slices are ordered nearest-to-done first, then by key', async () => {
     'RENEW-1',
     'CLAIM-20',
     'RENEW-3',
+    'END-1',
+    'END-2',
     'RENEW-4',
     'OPS-7',
     'RENEW-2',
@@ -87,6 +89,8 @@ test('the default team in config filters the list when no team is asked for', as
     'QUOTE-2',
     'RENEW-1',
     'RENEW-3',
+    'END-1',
+    'END-2',
     'RENEW-4',
     'RENEW-2',
   ]);
@@ -490,6 +494,8 @@ test('?team= shows that team, whatever the default; ?team=* shows every team', a
     'QUOTE-2',
     'RENEW-1',
     'RENEW-3',
+    'END-1',
+    'END-2',
     'RENEW-4',
     'RENEW-2',
   ]);
@@ -500,6 +506,8 @@ test('?team= shows that team, whatever the default; ?team=* shows every team', a
     'QUOTE-2',
     'RENEW-1',
     'RENEW-3',
+    'END-1',
+    'END-2',
     'RENEW-4',
     'RENEW-2',
   ]);
