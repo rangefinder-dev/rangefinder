@@ -1,5 +1,7 @@
 import {
+  applySpecOperation,
   makeExample,
+  SpecOperationSchema,
   type Slice,
   SpecifyGatherResponseSchema,
   startSpecification,
@@ -418,5 +420,61 @@ describe('what gathering can reach', () => {
       expect(source, file).not.toMatch(/node:fs|node:child_process|node:net|node:https?|\bfetch\(/);
       expect(source, file).not.toMatch(/TrackerWriter|upsertNote|createTasks|keepSpecification|\.explore\b/);
     }
+  });
+});
+
+describe('a why and the words it stands beside', () => {
+  const withWhy = (() => {
+    const done = applySpecOperation(
+      spec,
+      SpecOperationSchema.parse({ type: 'set-why', on: 'example', id: 'CLAIM-1-E1', why: 'Claims must reach a person within the hour.' }),
+      { actor: 'Ana Lima', now: new Date('2026-11-25T09:00:00.000Z') },
+    );
+    if (!done.ok) throw new Error(done.reason);
+    const scoped = applySpecOperation(
+      done.spec,
+      SpecOperationSchema.parse({ type: 'add-out-of-scope', text: 'Refunds', why: 'They need the payments slice.' }),
+      { actor: 'Ana Lima', now: new Date('2026-11-25T09:00:00.000Z') },
+    );
+    if (!scoped.ok) throw new Error(scoped.reason);
+    return scoped.spec;
+  })();
+  const ASK =
+    '- where an example carries a "Why" (the reason it is there) and its wording pulls in a different direction, so that following the letter of the example would defeat the reason given, say so as a challenge about that example: name what the words ask for and what the why asks for. Do not reword the example and do not choose between them.';
+
+  it('the draft shows each why beside its line, as the reason, inside the fence; the model is asked to say where the two pull apart', () => {
+    const prompt = buildGatherPrompt({ slice, spec: withWhy, sources, marker: 'M4RK' });
+    expect(prompt).toContain(
+      'Example CLAIM-1-E1\n  Given a policy holder\n  When they submit a claim\n  Then it is in the queue\n  Why (the reason, not a requirement): Claims must reach a person within the hour.',
+    );
+    expect(prompt).toContain('- Refunds (why: They need the payments slice.)');
+    expect(prompt).toContain(ASK);
+    const draft = prompt.slice(prompt.indexOf('<<<BEGIN M4RK draft>>>'));
+    expect(draft.slice(0, draft.indexOf('<<<END M4RK>>>'))).toContain('Claims must reach a person within the hour.');
+  });
+
+  it('with no why anywhere the prompt is what it was: nothing about whys is asked or shown', () => {
+    const prompt = buildGatherPrompt({ slice, spec, sources, marker: 'M4RK' });
+    expect(prompt).not.toMatch(/Why|why:/);
+    expect(prompt).not.toContain(ASK);
+  });
+
+  it('what comes back is an offer about that example, for a person to accept: nothing is applied', async () => {
+    const question =
+      'CLAIM-1-E1 says the claim is in the queue; its why says a person must have it within the hour. A queue nobody reads meets the words and not the reason: which is meant?';
+    const agent = answering({
+      examples: [],
+      decisions: [],
+      undecided: [],
+      challenges: [{ question, about: 'CLAIM-1-E1' }],
+    });
+    const before = JSON.stringify(withWhy);
+    const outcome = await gatherFromSources({ slice, spec: withWhy, sources, agent });
+    if (!outcome.ok) throw new Error(outcome.why);
+    expect(outcome.challenges).toEqual([{ id: 'c0', question, about: 'CLAIM-1-E1' }]);
+    expect(agent.run).toHaveBeenCalledTimes(1);
+    expect(agent.run.mock.calls[0]?.[0].prompt).toContain(ASK);
+    // The specification the model was asked about is as it was: an offer changes nothing.
+    expect(JSON.stringify(withWhy)).toBe(before);
   });
 });

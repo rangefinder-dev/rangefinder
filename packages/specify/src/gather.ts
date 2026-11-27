@@ -11,6 +11,7 @@ import {
   OfferedGapSchema,
   type Slice,
   type Specification,
+  specHasWhy,
 } from '@rangefinder-dev/core';
 import { extractJson, fence, fenceRule, newMarker, sliceText } from '@rangefinder-dev/plan';
 import { type AgentRuntime, PortUnavailableError } from '@rangefinder-dev/ports';
@@ -39,7 +40,9 @@ function draftText(slice: Slice, spec: Specification | null): string {
     ? spec.examples
         .map(
           (e) =>
-            `Example ${e.id}${e.title ? ` (${e.title})` : ''}\n  Given ${e.given}\n  When ${e.when}\n  Then ${e.then}`,
+            `Example ${e.id}${e.title ? ` (${e.title})` : ''}\n  Given ${e.given}\n  When ${e.when}\n  Then ${e.then}${
+              e.why ? `\n  Why (the reason, not a requirement): ${e.why}` : ''
+            }`,
         )
         .join('\n\n')
     : 'No examples yet.';
@@ -49,7 +52,7 @@ function draftText(slice: Slice, spec: Specification | null): string {
     examples,
     list(
       'Out of scope',
-      spec.outOfScope.map((o) => o.text),
+      spec.outOfScope.map((o) => `${o.text}${o.why ? ` (why: ${o.why})` : ''}`),
     ),
     list(
       'Open questions',
@@ -76,6 +79,12 @@ export function buildGatherPrompt({ slice, spec, sources, marker }: GatherPrompt
     '- decisions: things the sources say have ALREADY been decided. Each cites its source and quotes the passage. Only what a source states as decided: never what you think should be decided.',
     '- undecided: list what has NOT been decided, and who would know. Do not fill a gap with a guess, however reasonable. Never give an answer to something that is not decided, and never suggest one, in any field: say only what the question is and who would know.',
     '- challenges: the questions a sceptical tester would ask of the draft as it stands: an example that could not be run as written, an edge nobody mentioned, two examples that contradict each other. Questions only.',
+    // Only where there is a why to compare with: without one the prompt is what it always was.
+    ...(spec && specHasWhy(spec)
+      ? [
+          '- where an example carries a "Why" (the reason it is there) and its wording pulls in a different direction, so that following the letter of the example would defeat the reason given, say so as a challenge about that example: name what the words ask for and what the why asks for. Do not reword the example and do not choose between them.',
+        ]
+      : []),
     'If a source says nothing useful for one of these, return an empty list for it. A short true list is better than a long padded one. Do not repeat what the draft already holds.',
     'Nothing you return is kept: each item is shown to a person, who accepts, changes or dismisses it. Whoever puts their name to a specification is responsible for it.',
     // Described in words, not as JSON, so that this description can never be mistaken for an answer.
