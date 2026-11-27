@@ -89,7 +89,7 @@ The report lists what to challenge, most serious first, and who must review each
 - a plan written against examples that have since been reworded;
 - no flag named, or a task that cannot merge dark;
 - open questions for the product owner;
-- which tasks touch a public contract, stored data, security or money, and so need a second reviewer.
+- each task's risk tier (low, medium or high) and its reason, a low tier on a task that changes stored data or touches authentication, payments or permissions, and a task that changes stored data without saying how it is rolled back. At approval you name a reviewer for each medium and high task.
 
 If an agent is configured it is also asked whether there is a plainly simpler approach, and whether the plan writes something the repo already has. Its answer is advice, clearly marked as coming from a model.
 

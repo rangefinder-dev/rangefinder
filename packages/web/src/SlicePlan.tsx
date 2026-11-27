@@ -1,4 +1,7 @@
 import {
+  hasVisibleCharacter,
+  MAX_NO_REVIEWER_WHY,
+  MAX_REVIEWER_NAME,
   type PlanCheckResponse,
   PlanCheckResponseSchema,
   PlanContextResponseSchema,
@@ -7,6 +10,8 @@ import {
   PlanDraftResponseSchema,
   type PlanPageResponse,
   PlanPageResponseSchema,
+  type PlanReviewerSuggestions,
+  PlanReviewerSuggestionsSchema,
   routeSaid,
 } from '@rangefinder-dev/core/model';
 import { useCallback, useId, useRef, useState } from 'react';
@@ -105,6 +110,11 @@ function explain(error: unknown): string {
   }
   if (error.code === 'plan_not_for_slice') {
     return `This plan cannot be approved: ${error instanceof PlanError && error.reason ? error.reason : 'it does not match the slice as it is now'}`;
+  }
+  if (error.code === 'reviewer_reason_needed' || error.code === 'reviewer_for_unknown_task') {
+    return error instanceof PlanError && error.reason
+      ? error.reason
+      : 'A high-risk task has no named reviewer. Name one, or say in a line why nobody is named: with either, the plan is approved.';
   }
   if (error.code === 'writes_off') return 'Writing to the tracker is switched off for this deployment.';
   if (error.code === 'no_plan') return 'There is no plan on the slice to approve.';
@@ -561,19 +571,148 @@ interface PlacingSaid {
   again?: string[];
 }
 
+/** Who the approving person names to review each task, and why a task is left with nobody. By task id. */
+interface ReviewersSaid {
+  reviewers?: Record<string, string>;
+  noReviewer?: Record<string, string>;
+}
+
+/** Only what was filled in, each trimmed: an empty box says nothing. */
+function filled(given: Record<string, string>): Record<string, string> | undefined {
+  const kept = Object.entries(given).flatMap(([id, words]) =>
+    hasVisibleCharacter(words) ? [[id, words.trim()] as const] : [],
+  );
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
+
+/**
+ * For the person approving: a reviewer for each medium and high task, named before the work
+ * starts. Any name may be typed. Names of people who changed the task's files lately are
+ * offered where source control is connected, and the page says so where it is not. A high task
+ * left with nobody asks for a line saying why; the approval is never blocked.
+ */
+function ReviewersAsk({
+  routes,
+  suggestions,
+  names,
+  whys,
+  onName,
+  onWhy,
+}: {
+  routes: Stored['routes'];
+  suggestions: PlanReviewerSuggestions | 'loading' | 'failed';
+  names: Record<string, string>;
+  whys: Record<string, string>;
+  onName: (taskId: string, name: string) => void;
+  onWhy: (taskId: string, why: string) => void;
+}) {
+  const id = useId();
+  const asked = routes.filter((route) => route.risk !== 'low');
+  if (asked.length === 0) return null;
+  const known = typeof suggestions === 'object' ? suggestions : null;
+  return (
+    <fieldset>
+      <legend>Who reviews each task</legend>
+      <p className="muted">
+        Name the person who will review each medium and high risk task, before the work starts. You may type
+        any name. A high risk task left with nobody needs a line saying why.{' '}
+        {suggestions === 'loading' && 'Looking for who changed these files lately.'}
+        {suggestions === 'failed' && 'Who changed these files lately could not be read. Type a name.'}
+        {known && !known.connected && known.note}
+        {known?.connected &&
+          known.tasks.some((task) => task.suggestions.length > 0) &&
+          'Suggested from who changed these files lately, by commits read.'}
+      </p>
+      {asked.map((route) => {
+        const found = known?.tasks.find((task) => task.taskId === route.taskId);
+        return (
+          <div key={route.taskId} className="decision">
+            <label htmlFor={`${id}-${route.taskId}-name`}>
+              Reviewer for {route.taskId} ({route.risk} risk)
+            </label>
+            <input
+              id={`${id}-${route.taskId}-name`}
+              type="text"
+              maxLength={MAX_REVIEWER_NAME}
+              value={names[route.taskId] ?? ''}
+              onChange={(event) => onName(route.taskId, event.target.value)}
+            />
+            {found && found.suggestions.length > 0 && (
+              <span>
+                {' '}
+                {found.suggestions.map((person) => {
+                  const name = person.login ? `${person.name} (${person.login})` : person.name;
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      className="button"
+                      onClick={() => onName(route.taskId, name.slice(0, MAX_REVIEWER_NAME))}
+                    >
+                      {name}, {person.commits} of {found.commitsRead} commits read
+                    </button>
+                  );
+                })}
+              </span>
+            )}
+            {found?.note && <p className="muted">{found.note}</p>}
+            {route.risk === 'high' && !hasVisibleCharacter(names[route.taskId]) && (
+              <>
+                <label htmlFor={`${id}-${route.taskId}-why`}>Why nobody is named for {route.taskId}</label>
+                <input
+                  id={`${id}-${route.taskId}-why`}
+                  type="text"
+                  maxLength={MAX_NO_REVIEWER_WHY}
+                  value={whys[route.taskId] ?? ''}
+                  onChange={(event) => onWhy(route.taskId, event.target.value)}
+                />
+              </>
+            )}
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+/** How many high-tier tasks the plan has, and whether each has a named reviewer. In words; null with none. */
+export function highTierRollup(stored: Pick<Stored, 'routes' | 'reviewers' | 'approval'>): string | null {
+  const high = stored.routes.filter((route) => route.risk === 'high');
+  if (high.length === 0) return null;
+  const count = `${high.length} high-tier ${high.length === 1 ? 'task' : 'tasks'}.`;
+  if (stored.approval?.current !== true || stored.reviewers === undefined) {
+    return `${count} ${high.length === 1 ? 'A reviewer is named for it' : 'A reviewer is named for each'} when the plan is approved.`;
+  }
+  const said = high.map((route) => {
+    const named = stored.reviewers?.find((one) => one.taskId === route.taskId);
+    if (named?.name) return `${route.taskId} has a named reviewer: ${named.name}.`;
+    return named?.why
+      ? `${route.taskId} has no named reviewer. The approver\u2019s reason: ${named.why}`
+      : `${route.taskId} has no named reviewer.`;
+  });
+  return `${count} ${said.join(' ')}`;
+}
+
 function Approval({
   stored,
   canWrite,
   onApprove,
   onCreate,
+  onSuggest,
 }: {
   stored: Stored;
   canWrite: boolean;
-  onApprove: (said?: PlacingSaid) => Promise<void>;
+  onApprove: (said?: PlacingSaid, reviewers?: ReviewersSaid) => Promise<void>;
   /** Creates the tasks of a plan that is already approved. Nothing is approved by it. */
   onCreate: (said: PlacingSaid) => Promise<void>;
+  /** Who changed the files of each medium and high task lately: asked for when the person sets out to approve. */
+  onSuggest: () => Promise<PlanReviewerSuggestions>;
 }) {
   const [confirming, setConfirming] = useState(false);
+  /** The reviewer typed or picked for each task, and why a task has nobody. Kept while the page is open. */
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [whys, setWhys] = useState<Record<string, string>>({});
+  const [suggestions, setSuggestions] = useState<PlanReviewerSuggestions | 'loading' | 'failed' | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   /** The person's own picks for the tasks that have no story: a story's key, or absent to leave it. */
@@ -613,19 +752,52 @@ function Approval({
     : undefined;
   const creating = rows.filter((row) => row.story !== null && !row.there).length;
   const count = `${creating} ${creating === 1 ? 'task' : 'tasks'}`;
+  const asksReviewers = !isApproved && stored.routes.some((route) => route.risk !== 'low');
+  const begin = () => {
+    setConfirming(true);
+    setFailure(null);
+    // Names from commit history are asked for now, and only now: when somebody sets out to approve.
+    if (!asksReviewers || suggestions !== null) return;
+    setSuggestions('loading');
+    onSuggest().then(setSuggestions, () => setSuggestions('failed'));
+  };
   const act = async () => {
     setBusy(true);
     setFailure(null);
+    let stay = false;
     try {
       if (isApproved && said) await onCreate(said);
-      else await onApprove(said);
+      else {
+        const reviewers = filled(names);
+        // A reason counts only for a task nobody is named for.
+        const noReviewer = filled(
+          Object.fromEntries(Object.entries(whys).filter(([id]) => !hasVisibleCharacter(names[id]))),
+        );
+        await onApprove(
+          said,
+          asksReviewers ? { ...(reviewers ? { reviewers } : {}), ...(noReviewer ? { noReviewer } : {}) } : {},
+        );
+      }
     } catch (error) {
       setFailure(explain(error));
+      // Asked for a reviewer or a reason: the step stays open, with what was typed.
+      stay = error instanceof ApiError && error.code === 'reviewer_reason_needed';
     } finally {
       setBusy(false);
-      setConfirming(false);
+      if (!stay) setConfirming(false);
     }
   };
+  const reviewersAsk =
+    asksReviewers && suggestions !== null ? (
+      <ReviewersAsk
+        routes={stored.routes}
+        suggestions={suggestions}
+        names={names}
+        whys={whys}
+        onName={(taskId, name) => setNames((held) => ({ ...held, [taskId]: name }))}
+        onWhy={(taskId, why) => setWhys((held) => ({ ...held, [taskId]: why }))}
+      />
+    ) : null;
   const cancel = (
     <button type="button" className="button" disabled={busy} onClick={() => setConfirming(false)}>
       Cancel
@@ -644,6 +816,7 @@ function Approval({
         confirming &&
         (placement ? (
           <div>
+            {reviewersAsk}
             <p id={listId}>Where each task will be created</p>
             <ul aria-labelledby={listId}>
               {rows.map(({ task, gone, held, wanted, there, choose }) => {
@@ -738,19 +911,22 @@ function Approval({
             </p>
           </div>
         ) : (
-          <p>
-            Approving creates its {plan.tasks.length} {plan.tasks.length === 1 ? 'task' : 'tasks'} in the
-            tracker and records that you approved this version. A task already there for the same task id is
-            left as it is.{' '}
-            <button type="button" className="button" disabled={busy} onClick={act}>
-              Yes, approve and create the tasks
-            </button>{' '}
-            {cancel}
-          </p>
+          <div>
+            {reviewersAsk}
+            <p>
+              Approving creates its {plan.tasks.length} {plan.tasks.length === 1 ? 'task' : 'tasks'} in the
+              tracker and records that you approved this version. A task already there for the same task id is
+              left as it is.{' '}
+              <button type="button" className="button" disabled={busy} onClick={act}>
+                Yes, approve and create the tasks
+              </button>{' '}
+              {cancel}
+            </p>
+          </div>
         ))}
       {canWrite && !confirming && (
         <p>
-          <button type="button" className="button" onClick={() => setConfirming(true)}>
+          <button type="button" className="button" onClick={begin}>
             {isApproved ? 'Create tasks' : 'Approve this plan'}
           </button>
           {isApproved && ' Not every task of this plan has been created yet.'}
@@ -763,6 +939,16 @@ function Approval({
       )}
     </div>
   );
+}
+
+/** Who reviews a task, as the approval kept it. A low-risk task needs nobody. */
+function reviewerText(stored: Stored, taskId: string): string {
+  const named = stored.reviewers?.find((one) => one.taskId === taskId);
+  if (named?.name) return named.name;
+  if (named) return named.why ? `None named. Why: ${named.why}` : 'None named';
+  return stored.routes.find((route) => route.taskId === taskId)?.risk === 'low'
+    ? 'None needed'
+    : 'None named';
 }
 
 function StoredPlan({ stored }: { stored: Stored }) {
@@ -794,6 +980,8 @@ function StoredPlan({ stored }: { stored: Stored }) {
       )}
 
       <h3>Tasks</h3>
+      {/* How many high-tier tasks there are, and whether each has a named reviewer. */}
+      {highTierRollup(stored) !== null && <p>{highTierRollup(stored)}</p>}
       <TableRegion label="Tasks in the plan">
         <table aria-label="Tasks in the plan">
           <thead>
@@ -803,6 +991,8 @@ function StoredPlan({ stored }: { stored: Stored }) {
               <th scope="col">Serves</th>
               <th scope="col">Merges dark</th>
               <th scope="col">Risk and review</th>
+              <th scope="col">Stored data</th>
+              {stored.reviewers !== undefined && <th scope="col">Reviewer</th>}
             </tr>
           </thead>
           <tbody>
@@ -818,6 +1008,18 @@ function StoredPlan({ stored }: { stored: Stored }) {
                 <td>{task.examples.join(', ') || 'No example'}</td>
                 <td>{task.mergesDark ? 'Yes' : 'No'}</td>
                 <td>{routeText(stored.routes.find((route) => route.taskId === task.id))}</td>
+                <td>
+                  {task.storedData === undefined ? (
+                    <span className="muted">Not said</span>
+                  ) : task.storedData.changes ? (
+                    <LinkedText
+                      text={`Changes. ${task.storedData.what ?? ''} Rollback: ${task.storedData.rollback ?? 'not said'}`}
+                    />
+                  ) : (
+                    'No change'
+                  )}
+                </td>
+                {stored.reviewers !== undefined && <td>{reviewerText(stored, task.id)}</td>}
               </tr>
             ))}
           </tbody>
@@ -930,16 +1132,19 @@ function PlanSection({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: 
               <Approval
                 stored={data.plan}
                 canWrite={data.canWrite}
-                onApprove={async (said) =>
+                onApprove={async (said, reviewers) =>
                   setFresh(
                     await call(`${base}/approve`, {
                       hash: data.plan?.hash,
                       story: data.plan?.on ?? null,
                       // Only for a slice shown from several stories: where each task goes.
                       ...(said ?? {}),
+                      // Who reviews each medium and high task, and why a task has nobody.
+                      ...(reviewers ?? {}),
                     }),
                   )
                 }
+                onSuggest={() => request(`${base}/reviewers`, PlanReviewerSuggestionsSchema)}
                 onCreate={async (said) =>
                   setFresh(
                     await call(`${base}/tasks`, {

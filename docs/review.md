@@ -34,6 +34,22 @@ It needs `sourceControl` configured ([github.md](github.md)). The model part nee
 
 The review looks for the slice in the keys the pull request mentions in its title, branch name and description: first a key that is a slice, then the slice of a task. If nothing matches, the review runs without one and says so. If the tracker is down, the review still runs.
 
+## Who is asked to look
+
+The review uses the risk tier of the task the change belongs to ([plan-check.md](plan-check.md), "Risk tiers, stored data and the named reviewer") to say what it asks of people. It says so first in the summary and on the review screen, under "Who is asked to look":
+
+| Tier   | What the review says                                                                                                                                                                               |
+| :----- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| low    | The automated review's findings, and that a person samples changes like this one: nobody is asked to read it in full.                                                                              |
+| medium | The important information is for a person to read (contracts and stored data, guards removed, tests, the findings), not every line. Who was named at approval, where somebody was.                 |
+| high   | The named reviewer, as the person expected to review, "named when the plan was approved, before the work started". Where nobody was named: the approver's reason, or that no reviewer is recorded. |
+
+- **The task** is the first key the pull request mentions (title, branch name, description) that is a task. Its tier is the one the task was created with, kept on the task; its reviewer is the one named in the approval note that lists the task.
+- **When the reviewers do not include the named person.** For a high task with a named reviewer, the review reads who was asked to review the pull request and who has reviewed it, and points out when the named person is not among them. A name a person typed and an account are two spellings: they match when they are the same text, when the account is written in the name ("Tom Okafor (tom-okafor)", "@tom-okafor"), or when the name with its spaces closed up or hyphenated is the account. Where it cannot tell, it says they are not among them: that is advice, and costs one look.
+- **It never blocks, and it never asks anybody for a review.** There is no code that requests a review on GitHub. If the named person should review, ask them there.
+- **Where the pull request cannot be tied to a task with a tier,** the review says so ("could not be tied to a task of an approved plan, so its risk tier is not known") and is exactly what it was before tiers. Where the code host cannot say who reviews, that is said and nothing is pointed out. If the tracker is down the review still runs and a note says the tier is not known.
+- The review screen reads this afresh each time it is opened, so a reviewer asked since the review was run is seen. The summary comment says what was so when the review was run.
+
 ## Guidance
 
 The repo's `.rangefinder/*.md` files are given to the model as the team's standing rules. They are read from the pull request's **base** branch, not from the change, so a pull request cannot rewrite the rules it is judged by.

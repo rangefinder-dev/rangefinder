@@ -87,6 +87,44 @@ describe('the review screen', () => {
     );
   });
 
+  it('says who is asked to look, by the risk tier of the task, and points out a named reviewer who is not among the reviewers', async () => {
+    const route = {
+      tier: 'high',
+      taskKey: 'CLAIM-11',
+      reviewer: 'Tom Okafor (tom-okafor)',
+      reviewerMissing: true,
+      lines: [
+        'CLAIM-11 is a high-risk task: Tom Okafor (tom-okafor) is the person expected to review it, named when the plan was approved, before the work started.',
+        'Tom Okafor (tom-okafor) is not among this pull request\u2019s reviewers (nobody has been asked, and nobody has reviewed). This is advice: nothing is blocked, and Rangefinder asks nobody for a review. Ask them in source control if they are to review it.',
+      ],
+    };
+    start(() => jsonResponse(200, page({ route })));
+    const heading = await screen.findByRole('heading', { name: 'Who is asked to look' });
+    const section = heading.closest('section') as HTMLElement;
+    expect(within(section).getByText(route.lines[0] as string)).toBeVisible();
+    expect(within(section).getByText(route.lines[1] as string)).toBeVisible();
+    // Advice in words: nothing to press, and nothing that asks anybody for a review.
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says when the pull request could not be tied to a task, and nothing where the server says nothing of it', async () => {
+    const line =
+      'This pull request could not be tied to a task of an approved plan, so its risk tier is not known. It is treated as before: the findings are for the people reviewing to decide on.';
+    start(() =>
+      jsonResponse(
+        200,
+        page({ route: { tier: null, taskKey: null, reviewer: null, reviewerMissing: false, lines: [line] } }),
+      ),
+    );
+    expect(await screen.findByText(line)).toBeVisible();
+  });
+
+  it('shows no such part for a server that says nothing of a route', async () => {
+    start(() => jsonResponse(200, page()));
+    await screen.findByText('A claim can be saved and never queued');
+    expect(screen.queryByRole('heading', { name: 'Who is asked to look' })).not.toBeInTheDocument();
+  });
+
   it('has no way to decide everything at once', async () => {
     start(() => jsonResponse(200, page()));
     await screen.findByText('2 findings to decide');

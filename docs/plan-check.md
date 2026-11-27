@@ -14,7 +14,7 @@ rangefinder context CLAIM-1 --guidance ../claims-service --guidance ../ios-app >
 rangefinder plan check CLAIM-1 --file reply.md --guidance ../claims-service --guidance ../ios-app
 ```
 
-The report lists what to challenge, most serious first, and who must review each task. Then you decide.
+The report lists what to challenge, most serious first, and each task's risk tier with what it asks of people. Then you decide.
 
 ## The whys in the context pack
 
@@ -47,14 +47,85 @@ These need no judgement and always run:
 - The plan was written against the current wording of the examples. If an example has been reworded since, the plan is stale. With the Specify module on, the examples are those of the slice's specification where it has one, and the description's otherwise ([specify.md](specify.md)).
 - A flag is named, so the slice stays dark until it is released, and each task says whether it can merge dark.
 - Open questions are surfaced as decisions for the product owner.
-- **Who reviews what.** A task that touches a public contract, stored data, security or money needs a second reviewer. Everything else needs only the driver.
+- **Risk tiers.** Every task says `low`, `medium` or `high`, with a one-line reason. The check points out a task with no tier or no reason; a task that is `low` and changes stored data, touches authentication, payments or permissions, or deletes data (advice, with the plan's own reason beside it: you decide); and a plan where every task is low. See "Risk tiers, stored data and the named reviewer" below.
+- **Stored data.** Every task says whether it changes stored data and how that is rolled back. The check points out a task whose files look like a change to stored data and that does not say so, and one that changes stored data and gives no rollback.
 
 ## The plan format
 
 The context pack contains a template. Two things to know:
 
 - Every task states what it touches (`contract`, `data`, `security`, `money`, `ui`, `config`, `infra`, `other`), even if the list is empty. An omission must not quietly mean low risk.
+- Every task states its risk tier and reason, whether it changes stored data, the files it expects to change, how it is verified, and any step made by hand at deployment. One task, as the template has it:
+
+  ```json
+  {
+    "id": "T1",
+    "title": "Data change: claims table",
+    "repo": "insurer/claims-service",
+    "changes": "Adds the claims table. Nothing reads or writes it yet.",
+    "examples": ["CLAIM-1-E1"],
+    "mergesDark": true,
+    "touches": ["data"],
+    "risk": "high",
+    "riskReason": "A new table in the claims database: a mistake here is in every later task.",
+    "storedData": { "changes": true, "what": "A new claims table.", "rollback": "Drop the table." },
+    "files": ["migrations"],
+    "verify": "The migration runs forward and back on a copy of production.",
+    "manualDeployStep": "Run the migration before the service is deployed."
+  }
+  ```
 - Extra fields an agent adds, such as a note or an estimate, are ignored and named in a note. Anything else wrong with the plan is refused, with the field named.
+
+## Risk tiers, stored data and the named reviewer
+
+The book (Build and Verify): each task carries a risk tier, set when the plan is made, with its reason. The tier decides how much human attention the change gets.
+
+| Tier     | What it asks of people                                                                                  |
+| :------- | :------------------------------------------------------------------------------------------------------ |
+| `low`    | The automated review checks it, and a person samples.                                                   |
+| `medium` | A person reads the important information.                                                               |
+| `high`   | A named person who knows that code reviews it, decided before the work starts and not found afterwards. |
+
+**What the check points out.** All of it is advice, and none of it stops a plan being kept or approved:
+
+| Finding                   | When                                                                                                                                                                                                                                                                                                             |
+| :------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no_risk_tier`            | A task gives no tier. It says what the tier was read as (see "Plans written before risk tiers").                                                                                                                                                                                                                 |
+| `no_risk_reason`          | A task gives a tier and no reason that can be seen.                                                                                                                                                                                                                                                              |
+| `low_risk_questioned`     | A task says `low` and changes stored data, touches authentication or permissions, touches payments, or deletes data. Read from its `touches`, its `storedData`, its `files` and its own words.                                                                                                                   |
+| `all_low_risk`            | Every task of the plan is low, so no person is asked to read any of it.                                                                                                                                                                                                                                          |
+| `stored_data_not_said`    | A task names a file that looks like a change to stored data and does not say `storedData.changes: true`. The signals are the ones the review of a pull request uses: a `migrations/`, `migration/`, `alembic/` or `flyway/` directory, and a `schema.sql`, `schema.prisma`, `schema.rb` or `structure.sql` file. |
+| `stored_data_no_rollback` | A task changes stored data and does not say how it is rolled back.                                                                                                                                                                                                                                               |
+
+**A named reviewer, at approval.** When a plan is approved, the approving person names a reviewer for each medium and high task. Any name may be typed.
+
+- **Suggestions.** On the slice's page, "Approve this plan" lists, for each such task, who has changed its `files` lately: commit authors with a count, from source control. At most 10 paths of a task are asked about, 30 commits of each, and five people are named; the first 20 tasks of a plan are looked up. With source control not connected the page says so, and with no `files` on a task it says there is nothing to go by. Nothing is asked of source control until somebody presses "Approve this plan" (`GET /api/slices/:key/plan/reviewers`, which answers only where a plan can be approved).
+- **These are names from commit history.** They are shown on the plan's page to the person approving, and are read by nothing else: they are never in reporting, the roadmap or any board. A test pins that.
+- **A high task with nobody named asks for a line saying why.** This is the owner's rule for gates: ask for a comment, never prevent. Without a name or a line that can be seen, the approval answers `reviewer_reason_needed`, names the tasks, and has created nothing. With either, it goes ahead: approval is never blocked. A medium task may be left with nobody and nothing is asked. Low-tier tasks need nobody.
+- **Where it is kept.** In the approval note, under "Reviewers:", one line for each medium and high task ("T1 (high): Tom Okafor", "T2 (high): none named. Why: ..."), and in the slice's gate log ("Plan 4e23770a53f9 reviewers: T1 (high) Tom Okafor; T2 (medium) none named"). A line of the gate log holds only so much, so a long reason is cut there; the approval note has all of it.
+- **From the command line:** `rangefinder plan tasks CLAIM-1 --file reply.md --apply --reviewer T1="Tom Okafor" --no-reviewer T2="Priya is back on Monday"`. Without either for a high task, nothing is written and the command says which task it is asking about.
+
+**On the task tickets.** Each task created from an approved plan (and each task created by repo for a slice shown from several stories) says in its description, after what it changes and which examples it serves:
+
+```
+Risk: high. Reason: A new table in the claims database: a mistake here is in every later task.
+Reviewer: Tom Okafor (tom-okafor)
+Dark: yes, behind the flag claims.submit
+Verified by: The migration runs forward and back on a copy of production.
+Stored data: changes. A new claims table. Rollback: Drop the table.
+Manual deployment step: Run the migration before the service is deployed.
+```
+
+What the plan does not say is "not said" ("none said" for the deployment step): nothing is made up for it. A low task's reviewer line reads "none needed". The task also carries its tier where the tracker keeps one (a label in Jira: [jira.md](jira.md)), so that a board can mark it. **A task that already exists is never rewritten**: a plan approved again, or changed and approved, leaves its tickets as they are.
+
+### Plans written before risk tiers
+
+A plan kept before this version has no `risk`, `riskReason` or `storedData`. It still reads, as the plan it was and with the hash it had, so its approval still stands. Nothing is filled in.
+
+- **The rule.** A task that says it touches a contract, stored data, security or money was high risk before and is read as `high`. Every other task had only its driver's review before and is read as `low`.
+- **It is shown as read, not stated.** The page and the command line say "High (the plan gives no tier: read from what it says it touches, data)", the check says `no_risk_tier` for each such task, and a ticket created from it says the same and "The plan gives no reason." No reason is ever made up.
+- **Approving such a plan** asks for a reviewer, or a line saying why none is named, for each task read as high, like any high task. Tasks it already created are left as they are: they carry no tier and no reviewer line, and the Team board marks none of them.
+- **To bring a plan up to date,** add the fields and keep it again. Its hash changes, so it needs approving again.
 
 ## The model pass
 
@@ -434,6 +505,8 @@ rangefinder plan tasks CLAIM-1 --file reply.md --apply
 ## The plan on the slice's page
 
 With `modules.plan` on, a slice's page in the web app has a "Plan" section.
+
+**With the sample data** (`tracker.kind: memory`) and `modules.plan` on, `CLAIM-1` comes with a plan kept and approved: four tasks with all three tiers, a high-tier task that changes stored data and says how it is rolled back, with Tom Okafor named to review it, and a medium one with Priya Nair. Its tasks are the four the slice already has, so approving it again creates nothing. `CLAIM-2` has no plan, to try keeping and approving one.
 
 - **Submit.** Paste the plan, or the agent's whole reply. It is kept as one note on the slice's ticket, in place of any plan already there. What is not a plan, or is a plan for another slice, is refused with the reason.
 - **Read.** The page shows the approach, the tasks, and what the rules say of the plan now. The rules are run each time the page is opened, so a plan written against examples that have since been reworded says so. The model pass is not run from the page; use `plan check` for that.

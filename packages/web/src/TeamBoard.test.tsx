@@ -170,6 +170,28 @@ describe('the Team board with a card for each task', () => {
     expect(camera).toHaveTextContent(/^CLAIM-12Camera screen$/);
   });
 
+  it('marks a high-risk task with plain words, and says nothing of a medium or low one, to keep cards quiet', async () => {
+    await renderBoard({
+      ...boardColumns(),
+      cards: [
+        card('CLAIM-1', 'in-build', {
+          title: 'Claim with a photo',
+          tasks: [
+            boardTask('CLAIM-11', 'in-build', { risk: 'high' }),
+            boardTask('CLAIM-12', 'in-build', { risk: 'medium' }),
+            boardTask('CLAIM-13', 'in-build', { risk: 'low' }),
+            boardTask('CLAIM-14', 'in-build'),
+          ],
+        }),
+      ],
+    });
+    const cards = itemsOf(within(lane(/^CLAIM-1 /)).getByRole('list', { name: 'In build: CLAIM-1' }));
+    expect(cards.map((one) => /High risk/.test(one.textContent ?? ''))).toEqual([true, false, false, false]);
+    expect(within(cards[0] as HTMLElement).getByText('High risk')).toBeVisible();
+    // Words, not colour alone, and nobody's name: who reviews it is not on a board.
+    expect(document.body.textContent).not.toMatch(/Medium risk|Low risk|Reviewer/);
+  });
+
   it('heads each lane with the slice: its key linking to its page, title, feature, progress, blockers and tracker link', async () => {
     await renderBoard();
     const claim = within(lane('CLAIM-1 Claim with a photo'));

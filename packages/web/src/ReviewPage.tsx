@@ -40,6 +40,17 @@ const ReviewPageSchema = z.object({
   canRunModel: z.boolean(),
   /** What a run just done had to say for itself. */
   notices: z.array(z.string()).default([]),
+  /** Who is asked to look, by the risk tier of the task the pull request names. Advice, in sentences. */
+  route: z
+    .object({
+      tier: z.enum(['low', 'medium', 'high']).nullable(),
+      taskKey: z.string().nullable(),
+      reviewer: z.string().nullable(),
+      reviewerMissing: z.boolean(),
+      lines: z.array(z.string()).max(6),
+    })
+    .nullable()
+    .default(null),
   review: z
     .object({
       /** False when the pull request has had commits since the review was left. */
@@ -298,6 +309,21 @@ export function ReviewPage() {
         )}
         {review?.sliceKey ? `, for slice ${review.sliceKey}` : ''}
       </p>
+
+      {/* By the tier of the task: who is asked to look. Words only: nothing here asks anybody for a review. */}
+      {data.route && data.route.lines.length > 0 && (
+        <section>
+          <h2>Who is asked to look</h2>
+          {data.route.lines.map((line, index) => (
+            <p
+              key={line}
+              className={index > 0 && data.route?.reviewerMissing ? 'notice notice-warning' : undefined}
+            >
+              <LinkedText text={line} />
+            </p>
+          ))}
+        </section>
+      )}
 
       {!review && <p className="notice">No review has been left on this pull request yet.</p>}
       {review && !review.upToDate && (

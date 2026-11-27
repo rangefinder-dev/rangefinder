@@ -343,6 +343,8 @@ function SliceDetail({
                       <th scope="col">Title</th>
                       <th scope="col">Stage</th>
                       <th scope="col">Repo</th>
+                      {/* The tier each task was created with, where any task carries one. */}
+                      {tasks.some((task) => task.risk !== undefined) && <th scope="col">Risk</th>}
                       {/* Only for a slice shown from several stories, one for each platform. */}
                       {tasks.some((task) => task.platform !== undefined) && <th scope="col">Platform</th>}
                     </tr>
@@ -369,6 +371,15 @@ function SliceDetail({
                           <StagePill stage={task.stage} />
                         </td>
                         <td>{task.repo ?? <span className="muted">None</span>}</td>
+                        {tasks.some((one) => one.risk !== undefined) && (
+                          <td>
+                            {task.risk === undefined ? (
+                              <span className="muted">Not said</span>
+                            ) : (
+                              `${task.risk.charAt(0).toUpperCase()}${task.risk.slice(1)}`
+                            )}
+                          </td>
+                        )}
                         {tasks.some((one) => one.platform !== undefined) && (
                           <td>
                             {task.platform ?? <span className="muted">None</span>}
