@@ -2,6 +2,7 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
   changesWords,
+  decisionLacksReason,
   type ReadyCondition,
   readyConditions,
   type Specification,
@@ -73,7 +74,7 @@ export function specLines(spec: Specification): string[] {
     for (const decision of spec.decisions) {
       const later = spec.decisions.find((one) => one.replaces === decision.id);
       lines.push(
-        `  ${day(decision.at)}  ${shown(decision.what)}${decision.why ? ` Why: ${shown(decision.why)}` : ''} (${shown(decision.by, 80)})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
+        `  ${day(decision.at)}  ${shown(decision.what)}${decision.why ? ` Why: ${shown(decision.why)}` : ''}${decisionLacksReason(decision) ? ' No reason given.' : ''} (${shown(decision.by, 80)})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
       );
     }
   }

@@ -148,6 +148,23 @@ export function SlicePositionWhy({
               {kept.above ? `, when this was ahead of ${kept.above}` : ', when nothing was below it'}.
             </p>
           )}
+          {kept.earlier.length > 0 && (
+            <>
+              <h3>Earlier</h3>
+              {/* Writing another deletes nothing: the ones before it stay, as they were written. */}
+              <ul aria-label="Earlier whys" className="spec-list">
+                {kept.earlier.map((one) => (
+                  <li key={`${one.at}:${one.why}`}>
+                    {one.why}{' '}
+                    <span className="muted">
+                      Written by {one.by} on {day(one.at)}
+                      {one.above ? `, when this was ahead of ${one.above}` : ', when nothing was below it'}.
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </>
       ) : (
         <p className="muted">

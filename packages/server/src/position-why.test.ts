@@ -231,3 +231,56 @@ test('the sample data has one slice with a why for its position, written when it
   );
   expect(Object.keys(all.whys)).toEqual(['CLAIM-3']);
 });
+
+test('writing another keeps the earlier ones in the same note: the last five, each with its words, who, when and what it was ahead of', async () => {
+  const { read, post, notes } = setup();
+  for (let i = 1; i <= 7; i += 1) {
+    const res = await post(
+      'CLAIM-2',
+      { why: `Reason ${i}.` },
+      { ...JSON_HEADERS, 'x-test-user': i % 2 ? 'ana' : 'ben' },
+    );
+    expect(res.status).toBe(200);
+  }
+  const page = await read();
+  expect(page.positionWhy?.why).toBe('Reason 7.');
+  // Newest first; the two oldest have gone, and only because there is room for five.
+  expect(page.positionWhy?.earlier.map((one) => [one.why, one.by, one.above])).toEqual([
+    ['Reason 6.', 'Person ben', 'CLAIM-20'],
+    ['Reason 5.', 'Ana Lima', 'CLAIM-20'],
+    ['Reason 4.', 'Person ben', 'CLAIM-20'],
+    ['Reason 3.', 'Ana Lima', 'CLAIM-20'],
+    ['Reason 2.', 'Person ben', 'CLAIM-20'],
+  ]);
+  for (const one of page.positionWhy?.earlier ?? []) expect(one.at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  // One note still, and what it holds for Rangefinder is the current why and the earlier ones.
+  expect(notes()).toHaveLength(1);
+  const data = JSON.parse((notes()[0]?.text ?? '').split('\n').at(-1) ?? '');
+  expect(data.why).toBe('Reason 7.');
+  expect(data.earlier).toHaveLength(5);
+});
+
+test('a note written before earlier whys were kept still reads, and the next why keeps it as the first earlier one', async () => {
+  const { deps, read, post } = setup();
+  await deps.trackerWriter?.upsertNote('CLAIM-2', {
+    marker: POSITION_WHY_MARKER,
+    text: `Why CLAIM-2 is ahead of what follows: The first.\nKept by Rangefinder. It reads the next line, so please leave it as it is.\n${JSON.stringify(
+      {
+        version: 1,
+        sliceKey: 'CLAIM-2',
+        why: 'The first.',
+        by: 'Old Hand',
+        at: '2026-11-20T09:00:00.000Z',
+        above: 'CLAIM-20',
+      },
+    )}`,
+    actor: { id: 'x', name: 'X', email: 'x@example.test' },
+  });
+  const before = await read();
+  expect(before.positionWhy).toMatchObject({ why: 'The first.', by: 'Old Hand', earlier: [] });
+  expect(before.notices).toEqual([]);
+  await post('CLAIM-2', { why: 'The second.' });
+  expect((await read()).positionWhy?.earlier).toEqual([
+    { why: 'The first.', by: 'Old Hand', at: '2026-11-20T09:00:00.000Z', above: 'CLAIM-20' },
+  ]);
+});

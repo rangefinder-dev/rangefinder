@@ -606,13 +606,11 @@ export class Moves {
     // for the stage are said to be ones that could not be checked, and ask for the comment. A
     // request that carries a comment answering them then goes ahead, as a move.
     //
-    // Only a slice is gated, and with nothing read it is not known what the issue is. So it is
-    // asked only when it is known to be a slice: the last reading made for gates found it one,
-    // or the request carries what only a slice's move does. A task or a defect is not asked for
-    // a comment it never needs; nor is a slice nothing has yet said is one, and that is the
-    // price of it.
+    // Only a slice is gated, and with nothing read for the gates it may not be known what the
+    // issue is. A gate is never skipped for a slice, so where it is not known that one item is
+    // read, for its type alone (`#knownSlice`): a slice is asked, a task or a defect is not.
     if (!this.#mayLook(user)) {
-      if (!saysSlice && this.#readAsSlice.get(key) !== true) return { gates: [], read: false };
+      if (!saysSlice && !(await this.#knownSlice(deps, key))) return { gates: [], read: false };
       return {
         read: false,
         gates: guarding.map((gate) => ({
@@ -628,12 +626,7 @@ export class Moves {
       // and dropping it would make every board read again for one person's question.
       deps.tracker.forgetNotes?.();
       const slice = await deps.tracker.getSlice(key);
-      this.#readAsSlice.delete(key);
-      this.#readAsSlice.set(key, slice !== null);
-      if (this.#readAsSlice.size > MAX_COUNTED) {
-        const oldest = this.#readAsSlice.keys().next().value;
-        if (oldest !== undefined) this.#readAsSlice.delete(oldest);
-      }
+      this.#remember(key, slice !== null);
       if (!slice || slice.stage === stage) return { gates: [], read: true };
       const gates = await brokenGates(deps, {
         slice,
@@ -656,6 +649,39 @@ export class Moves {
           reason: `${gate.name} could not be checked just now: the tracker could not be read.`,
         })),
       };
+    }
+  }
+
+  /**
+   * Whether the issue is a slice, for when no reading for gates may be made. What the last such
+   * reading found is used when there is one. Otherwise that one item is read, once, for its type
+   * and parent only (never a board), and what it is, is remembered. When even that cannot be
+   * read, or the tracker cannot say, it is taken for a slice: a gate is never skipped for one.
+   */
+  async #knownSlice(deps: Deps, key: string): Promise<boolean> {
+    const held = this.#readAsSlice.get(key);
+    if (held !== undefined) return held;
+    let slice = true;
+    let learnt = false;
+    try {
+      if (deps.tracker.isSlice) {
+        slice = await deps.tracker.isSlice(key);
+        learnt = true;
+      }
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      this.#logError(error);
+    }
+    if (learnt) this.#remember(key, slice);
+    return slice;
+  }
+
+  #remember(key: string, slice: boolean): void {
+    this.#readAsSlice.delete(key);
+    this.#readAsSlice.set(key, slice);
+    if (this.#readAsSlice.size > MAX_COUNTED) {
+      const oldest = this.#readAsSlice.keys().next().value;
+      if (oldest !== undefined) this.#readAsSlice.delete(oldest);
     }
   }
 

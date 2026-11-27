@@ -94,7 +94,7 @@ describe('rangefinder specify show', () => {
     const lines = specLines(spec);
     expect(lines.slice(lines.indexOf('Decision log') + 1, lines.indexOf('Decision log') + 3)).toEqual([
       '  2026-11-24  Cap at 500 Why: Pilot (Dee) [replaced on 2026-11-26 by a later decision]',
-      '  2026-11-26  No cap (Dee)',
+      '  2026-11-26  No cap No reason given. (Dee)',
     ]);
   });
 

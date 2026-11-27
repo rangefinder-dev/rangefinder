@@ -115,6 +115,11 @@ export class InMemoryTracker implements Tracker {
     return { from: 'the sample data' };
   }
 
+  async isSlice(key: string): Promise<boolean> {
+    this.#maybeFail();
+    return this.#seed.slices.some((s) => s.key === key) || storiesOf(this.#seed, key) !== undefined;
+  }
+
   async getSlice(key: string): Promise<Slice | null> {
     this.#maybeFail();
     // Any story of a slice shown from several opens that slice, under the key it is shown under.

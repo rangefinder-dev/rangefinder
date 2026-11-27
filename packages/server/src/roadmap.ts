@@ -1,6 +1,8 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  brief,
   MAX_ROADMAP_ITEMS,
+  MAX_ROADMAP_WHY,
   ROADMAP_NEEDED_BY_NOTE,
   type RoadmapResponse,
   type RoadmapSlice,
@@ -103,9 +105,9 @@ export async function buildRoadmap(
   // for each, no more than the bound on such readings. A reading that fails leaves the why out.
   let whys = new Map<string, string>();
   try {
-    const titles = new Map(
-      [...flight.slices, ...(everyTeam?.slices ?? [])].map((slice) => [slice.key, slice.title]),
-    );
+    // Only a slice shown on this roadmap is named in "written when this was ahead of ...": on a
+    // team's roadmap another team's slice is "another slice", never its title.
+    const titles = new Map([...delivering, ...waiting].map((slice) => [slice.key, slice.title]));
     whys = await roadmapWhys(
       { tracker },
       [...delivering, ...waiting].map((slice) => slice.key),
@@ -116,7 +118,7 @@ export async function buildRoadmap(
   }
   const withWhy = (slice: RoadmapSlice): RoadmapSlice => {
     const why = whys.get(slice.key);
-    return why === undefined ? slice : { ...slice, why: why.slice(0, 400) };
+    return why === undefined ? slice : { ...slice, why: brief(why, MAX_ROADMAP_WHY) };
   };
   const dated = await withDates(deps, team, delivering.map(withWhy), options, logError);
   const shown = [...dated.slices, ...waiting.map(withWhy)];

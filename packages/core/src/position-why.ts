@@ -26,6 +26,18 @@ const key = z
   .regex(/^[A-Za-z][A-Za-z0-9_]*-\d+$/)
   .max(100);
 
+/** How many earlier whys a note keeps beside the current one. Past it the oldest goes, and only the oldest. */
+export const MAX_EARLIER_POSITION_WHYS = 5;
+
+/** A why that another has since been written in place of: kept as it was written. */
+export const EarlierPositionWhySchema = z.strictObject({
+  why: line(MAX_POSITION_WHY),
+  by: line(80),
+  at: z.iso.datetime(),
+  above: key.nullable(),
+});
+export type EarlierPositionWhy = z.infer<typeof EarlierPositionWhySchema>;
+
 /** What the note holds: read back from a comment people can edit, so strict and bounded. */
 export const PositionWhyNoteSchema = z.strictObject({
   version: z.literal(POSITION_WHY_VERSION),
@@ -35,6 +47,11 @@ export const PositionWhyNoteSchema = z.strictObject({
   at: z.iso.datetime(),
   /** The slice just below this one when it was written. Null when nothing was, or the order was not known. */
   above: key.nullable(),
+  /**
+   * The whys written before this one, newest first: writing another deletes nothing. Left out
+   * when there is none, so a note from before these were kept reads as it did.
+   */
+  earlier: z.array(EarlierPositionWhySchema).max(MAX_EARLIER_POSITION_WHYS).optional(),
 });
 export type PositionWhyNote = z.infer<typeof PositionWhyNoteSchema>;
 
@@ -49,6 +66,18 @@ export const PositionWhySchema = z.object({
    * the page then says "written when this was ahead of ...". The note itself is left as it is.
    */
   orderChanged: z.boolean(),
+  /** The whys written before this one, newest first, as they were written. Only on a slice's own page. */
+  earlier: z
+    .array(
+      z.object({
+        why: z.string().min(1).max(MAX_POSITION_WHY),
+        by: z.string().max(80),
+        at: z.iso.datetime(),
+        above: z.string().max(100).nullable(),
+      }),
+    )
+    .max(MAX_EARLIER_POSITION_WHYS)
+    .default([]),
 });
 export type PositionWhy = z.infer<typeof PositionWhySchema>;
 

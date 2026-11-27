@@ -2255,6 +2255,50 @@ describe('a move that breaks a gate', () => {
     );
   });
 
+  test('past the bound a slice no reading has seen is still asked for the comment: one read of that one item says what it is, and a gate is never skipped', async () => {
+    const h = harness({ ...FULL, tracker: jira({ enabled: true, perMinute: 4 }) });
+    await connect(h, ADA, ADA_TOKEN);
+    for (let i = 0; i < 20; i += 1) {
+      const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+      expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    }
+    // CLAIM-3 has never been asked about. Nothing of the board is read for it: the one item is.
+    const before = h.all().length;
+    const fresh = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
+    expect([fresh.status, fresh.body.error]).toEqual([409, 'comment_needed']);
+    expect(fresh.body.gates).toEqual([
+      { id: 'column-limit', name: 'Column limit', reason: 'Column limit could not be checked just now.' },
+    ]);
+    const made = h.all().slice(before);
+    expect(made.map((call) => [call.method, call.path.split('?')[0]])).toEqual([
+      ['GET', '/rest/api/3/issue/CLAIM-3'],
+    ]);
+    expect(made[0]?.path).toMatch(/fields=issuetype(%2C|,)parent$/);
+    expect(statusOf(h, 'CLAIM-3')).not.toBe('In Dev');
+    // What it is, is then known: asking again reads nothing at all.
+    const again = h.all().length;
+    const second = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
+    expect([second.status, second.body.error]).toEqual([409, 'comment_needed']);
+    expect(h.all().length).toBe(again);
+    // A task and a defect are each read once, found not to be slices, and moved with nothing asked.
+    const task = await h.as(ADA).send('POST', '/api/issues/CLAIM-12/move', { toStage: 'in-build' });
+    expect([task.status, task.body.error]).toEqual([200, undefined]);
+    const defect = await h.as(ADA).send('POST', '/api/issues/CLAIM-71/move', { toStage: 'in-build' });
+    expect([defect.status, defect.body.error]).toEqual([200, undefined]);
+  });
+
+  test('past the bound, when even the one read of the item fails, it is taken for a slice and asked', async () => {
+    const h = harness({ ...FULL, tracker: jira({ enabled: true, perMinute: 4 }) });
+    await connect(h, ADA, ADA_TOKEN);
+    for (let i = 0; i < 20; i += 1) {
+      await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
+    }
+    h.jira.failWhen((call) => call.method === 'GET' && call.path.includes('/issue/CLAIM-12?'), 503);
+    const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-12/move', { toStage: 'in-build' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates[0].reason).toBe('Column limit could not be checked just now.');
+  });
+
   test("the gate-log line that cannot be written with the person's connection is said, and the shared account is not used in its place", async () => {
     const h = harness({ ...FULL, tracker: jira({ enabled: true }, { writes: { enabled: true } }) });
     await connect(h, ADA, ADA_TOKEN);

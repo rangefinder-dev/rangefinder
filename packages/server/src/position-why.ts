@@ -2,6 +2,7 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
   compareRank,
+  MAX_EARLIER_POSITION_WHYS,
   MAX_POSITION_WHYS_READ,
   POSITION_WHY_VERSION,
   type PositionWhy,
@@ -114,8 +115,9 @@ async function orderBelow(
   return below;
 }
 
-function shown(note: PositionWhyNote, below: string | null | undefined): PositionWhy {
+function shown(note: PositionWhyNote, below: string | null | undefined, earlier = false): PositionWhy {
   return {
+    earlier: earlier ? (note.earlier ?? []) : [],
     why: note.why,
     by: note.by,
     at: note.at,
@@ -139,7 +141,7 @@ async function page(
   const below = order?.get(slice.key);
   return {
     canWrite: deps.trackerWriter !== null,
-    positionWhy: kept.note ? shown(kept.note, order === null ? undefined : below) : null,
+    positionWhy: kept.note ? shown(kept.note, order === null ? undefined : below, true) : null,
     below: below ?? null,
     notices: kept.problem ? [kept.problem] : [],
   };
@@ -181,6 +183,15 @@ export async function writePositionWhy(
       by,
       at: deps.clock.now().toISOString(),
       above: order?.get(slice.key) ?? null,
+      // The why this one stands in place of is kept, with those before it: the last few, newest first.
+      ...(kept.note
+        ? {
+            earlier: [
+              { why: kept.note.why, by: kept.note.by, at: kept.note.at, above: kept.note.above },
+              ...(kept.note.earlier ?? []),
+            ].slice(0, MAX_EARLIER_POSITION_WHYS),
+          }
+        : {}),
     });
     let written: Awaited<ReturnType<typeof writer.upsertNote>>;
     try {

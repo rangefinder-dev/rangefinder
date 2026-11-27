@@ -2359,6 +2359,12 @@ export class JiraTracker implements Tracker {
     return null;
   }
 
+  /** One request, for the item's type and parent only: see `Tracker.isSlice`. */
+  async isSlice(key: string): Promise<boolean> {
+    const issue = await this.#issue(key, ['issuetype', 'parent']);
+    return issue !== null && same(typeName(issue), this.#config.issueTypes.slice);
+  }
+
   async #issue(key: string, fields: string[]): Promise<Issue | null> {
     const own = this.#ownKey(key);
     if (!own) return null;

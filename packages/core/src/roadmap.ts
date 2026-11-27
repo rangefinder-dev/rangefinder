@@ -19,6 +19,12 @@ const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const Title = z.string().max(300);
 const Key = z.string().min(1).max(100);
 
+/**
+ * The longest why line a roadmap carries: a whole why (240 characters), the sentence that says
+ * what it was written ahead of, and that slice's title (100). Past it the line ends in an ellipsis.
+ */
+export const MAX_ROADMAP_WHY = 500;
+
 export const RoadmapSliceSchema = z.strictObject({
   key: Key,
   /** Untrusted: a ticket's title. */
@@ -40,8 +46,8 @@ export const RoadmapSliceSchema = z.strictObject({
   undated: z.string().min(1).max(200).optional(),
   /** A point outside the program that fixes a date. Nothing records one yet, so it is always absent today. */
   neededBy: z.strictObject({ name: z.string().min(1).max(200), date: Day }).optional(),
-  /** Why the slice sits where it does. Nothing records one yet, so it is always absent today. */
-  why: z.string().min(1).max(400).optional(),
+  /** Why the slice sits where it does, where a person has written it: the position-why note, read for Now and Next. */
+  why: z.string().min(1).max(MAX_ROADMAP_WHY).optional(),
 });
 export type RoadmapSlice = z.infer<typeof RoadmapSliceSchema>;
 

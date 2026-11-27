@@ -123,4 +123,30 @@ describe('why a slice is where it is, on its page', () => {
     expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeVisible();
     expect(document.querySelector('img')).toBeNull();
   });
+
+  it('lists the earlier whys under the current one, each with who, when and what it was ahead of', async () => {
+    const earlier = [
+      {
+        why: 'It was promised to the pilot group.',
+        by: 'Ben',
+        at: '2026-11-20T09:00:00.000Z',
+        above: 'CLAIM-7',
+      },
+      { why: 'The first reason.', by: 'Ana Lima', at: '2026-11-18T09:00:00.000Z', above: null },
+    ];
+    start(() => jsonResponse(200, pageOf({ positionWhy: kept({ earlier }) })));
+    await heading();
+    const list = screen.getByRole('list', { name: 'Earlier whys' });
+    const rows = Array.from(list.querySelectorAll('li')).map((row) => row.textContent);
+    expect(rows).toEqual([
+      'It was promised to the pilot group. Written by Ben on 2026-11-20, when this was ahead of CLAIM-7.',
+      'The first reason. Written by Ana Lima on 2026-11-18, when nothing was below it.',
+    ]);
+  });
+
+  it('shows no such list when there is no earlier why', async () => {
+    start(() => jsonResponse(200, pageOf({ positionWhy: kept() })));
+    await heading();
+    expect(screen.queryByRole('list', { name: 'Earlier whys' })).not.toBeInTheDocument();
+  });
 });

@@ -1,8 +1,10 @@
 import {
   changesWords,
   contentHash,
+  decisionLacksReason,
   MAX_SPEC_SESSIONS,
   SPEC_VERSION,
+  SPEC_VERSION_PLAIN,
   type Specification,
   SpecificationSchema,
   specHasWhy,
@@ -85,7 +87,7 @@ function historyLines(history: History): string[] {
       // A decision is never edited: one that another stands in place of is still listed, and says so.
       const later = history.decisions.find((one) => one.replaces === decision.id);
       lines.push(
-        `- ${day(decision.at)}: ${decision.what}${decision.why ? ` Why: ${decision.why}` : ''} (${decision.by})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
+        `- ${day(decision.at)}: ${decision.what}${decision.why ? ` Why: ${decision.why}` : ''}${decisionLacksReason(decision) ? ' No reason given.' : ''} (${decision.by})${later ? ` [replaced on ${day(later.at)} by a later decision]` : ''}`,
       );
     }
     const earlier = history.decisions.length - shown.length;
@@ -191,7 +193,10 @@ export function specNotes(
       history: { hash: contentHash(history), pending: pendingOf(history, logged) },
     }),
     log: note(readableSpecification(spec, 'history'), {
-      version: spec.version,
+      // The log's version is its own. It holds decisions and sessions and never a why, so it is
+      // version 1 whatever the definition is: it must never be left at a version an older
+      // Rangefinder cannot read beside a definition that it can.
+      version: SPEC_VERSION_PLAIN,
       sliceKey: spec.sliceKey,
       ...history,
     }),

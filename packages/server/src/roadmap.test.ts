@@ -637,3 +637,60 @@ test('with a team chosen the whys are the same', async () => {
   const drawn = await setup().roadmap('?team=claims');
   expect(whysOf(drawn)).toEqual({ 'CLAIM-3': SAMPLE_WHY });
 });
+
+test("a team's roadmap never shows another team's slice title in the why: only a slice shown on that roadmap is named", async () => {
+  const noted = (tracker: Tracker) =>
+    altered(tracker, {
+      getNote: async (key: string, marker: string) =>
+        marker !== 'position-why'
+          ? tracker.getNote(key, marker)
+          : key === 'CLAIM-3'
+            ? whyNote('CLAIM-3', 'It unblocks the pilot.', 'QUOTE-2')
+            : null,
+    } as Partial<Tracker>);
+  const { roadmap, deps } = setup({ tracker: noted });
+  const title = (await deps.tracker.getSlice('QUOTE-2'))?.title ?? '';
+  expect(title).not.toBe('');
+  const team = await roadmap('?team=claims');
+  expect(keysOf(team)).not.toContain('QUOTE-2');
+  expect(whysOf(team)).toEqual({
+    'CLAIM-3':
+      'It unblocks the pilot. (Written when this was ahead of another slice. The order has changed since.)',
+  });
+  expect(JSON.stringify(team)).not.toContain(title);
+  // With every team shown that slice is on the page, and is named.
+  const all = await roadmap();
+  expect(keysOf(all)).toContain('QUOTE-2');
+  expect(whysOf(all)['CLAIM-3']).toBe(
+    `It unblocks the pilot. (Written when this was ahead of "${title}". The order has changed since.)`,
+  );
+});
+
+test('the longest why with the longest title beside it is carried whole: nothing is cut without saying so', async () => {
+  const why = `${'A reason that runs to the very end of what a why may hold. '.repeat(5).slice(0, 239).trim()}.`;
+  const long = 'T'.repeat(150);
+  const { roadmap } = setup({
+    tracker: (tracker) =>
+      altered(tracker, {
+        getNote: async (key: string, marker: string) =>
+          marker !== 'position-why'
+            ? tracker.getNote(key, marker)
+            : key === 'CLAIM-3'
+              ? whyNote('CLAIM-3', why, 'CLAIM-2')
+              : null,
+        listSlices: async (query: Parameters<Tracker['listSlices']>[0]): Promise<SliceList> => {
+          const list = await tracker.listSlices(query);
+          return {
+            ...list,
+            slices: list.slices.map((slice) => (slice.key === 'CLAIM-2' ? { ...slice, title: long } : slice)),
+          };
+        },
+      } as Partial<Tracker>),
+  });
+  expect(why.length).toBeGreaterThanOrEqual(235);
+  const said = whysOf(await roadmap())['CLAIM-3'] ?? '';
+  // The title is cut to 100 characters with an ellipsis; the why and the sentence are whole.
+  expect(said).toBe(
+    `${why} (Written when this was ahead of "${'T'.repeat(99)}…". The order has changed since.)`,
+  );
+});
