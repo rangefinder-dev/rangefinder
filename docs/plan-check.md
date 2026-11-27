@@ -16,6 +16,28 @@ rangefinder plan check CLAIM-1 --file reply.md --guidance ../claims-service --gu
 
 The report lists what to challenge, most serious first, and who must review each task. Then you decide.
 
+## The whys in the context pack
+
+With the Specify module on, where the slice's specification says why on any line ([specify.md](specify.md), "Write down why"), the pack carries each why beside the line it belongs to, inside the same fence as the slice:
+
+```
+Example CLAIM-1-E1
+  Given a policy holder with an active policy
+  When they submit a claim for one item with a photo of the receipt
+  Then the claim is recorded and appears in the claims team queue
+  Why (the reason for this example, not a further requirement): A claim nobody can find again is a complaint to the regulator, and each one costs a week.
+
+Out of scope for this slice:
+- Automatic approval of small claims. In this slice every claim is assessed by a person.
+  Why (the reason, not a further requirement): Approving without a person needs the claims history, and nobody has agreed how far back it goes.
+```
+
+- **Marked as the reason, not as a requirement**, on each line and once more in Rangefinder's own words outside the fence: a why is what the line serves; nothing is to be planned for it; it is there so the agent can tell when following the letter of a line would defeat its purpose, and then say so as an open question and not guess.
+- **Out-of-scope lines are listed only when one of them says why**, and then all of them are, each with its why where it has one. A pack has never listed out-of-scope lines otherwise, and still does not.
+- **With no why anywhere the pack is byte for byte what it was**: no heading, no line and no sentence is added. That holds for a slice with no specification, a specification none of whose lines says why, and every slice with the Specify module off. A test pins it.
+- The same pack is what a draft made from the slice's page, or on a shared server, gives the agent, so the whys are there too.
+- A why is people's text from the tracker: it is fenced like the rest of the slice and cannot close its fence.
+
 ## What the rules check
 
 These need no judgement and always run:

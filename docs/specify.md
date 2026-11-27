@@ -1,6 +1,6 @@
 # Specify
 
-Before a slice is built, it is specified: by behaviour, as concrete examples someone could run; with what it will not do written down; and with three perspectives (business, technical, testing, and design when a screen is involved) having challenged the draft together. Rangefinder keeps that specification on the slice's ticket, says which of five conditions for "ready to build" it meets and why, and can have a model gather material for it from sources you give it.
+Before a slice is built, it is specified: by behaviour, as concrete examples someone could run; with what it will not do written down; and with three perspectives (business, technical, testing, and design when a screen is involved) having challenged the draft together. Rangefinder keeps that specification on the slice's ticket, says which of six conditions for "ready to build" it meets and why, and can have a model gather material for it from sources you give it.
 
 It advises only. It never approves a specification, never blocks a slice and never moves one. Nothing a model drafts is added unless a signed-in person accepts that one item. "AI gathers, people decide", and whoever puts their name to a specification is responsible for it, whoever or whatever drafted it.
 
@@ -12,12 +12,13 @@ Off unless the config says `modules.specify: true`. With it off nothing here exi
 | :----------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Examples           | Each with an id that never changes, a title, and Given / When / Then. Each says where it came from: the ticket's description, a person, or drafted by a model and accepted by a named person on a date. |
 | Out of scope       | What this slice will not do, each line with the later slice it belongs to when someone has said.                                                                                                        |
+| Why                | One line on any example or out-of-scope line: the rule, the risk, the cost or the number it serves. Optional on each line. See "Write down why".                                                        |
 | Open questions     | What has not been decided, who would know, and whether the answer would change what gets built. Answering one records a decision.                                                                       |
 | Decision log       | What was decided, when, why, and who put their name to it.                                                                                                                                              |
 | Sessions           | Each three-perspectives session: when, who was named for the business, technical and testing view (and design, if any), who recorded it, and what changed in the specification while it was open.       |
 | Tester's statement | The tester's own word that test scenarios are drafted from the examples: who and when. It speaks for the examples as they were then, and lapses when they change.                                       |
 
-Every text is one line of plain text, at most 600 characters (a title 120, a name 80). There are at most 40 examples, 30 out-of-scope lines, 40 questions and 60 decisions. One more than fits is refused, never dropped.
+Every text is one line of plain text, at most 600 characters (a title 120, a name 80, a why 300). There are at most 40 examples, 30 out-of-scope lines, 40 questions and 60 decisions. One more than fits is refused, never dropped.
 
 ### What is left out or dropped, said in one place
 
@@ -30,6 +31,18 @@ Nothing a person wrote in a specification is ever cut to make it fit: it is refu
 - **What a model returns:** an item that is not in the form asked for, or is past the number taken (12 examples, 12 decisions, 12 undecided, 8 questions), is left out, and the page says how many were.
 - **The readable part of the note on the ticket** lists the latest 5 decisions and 3 sessions. The line Rangefinder reads holds them all.
 
+## Write down why
+
+The book: "A requirement with no reason can only be obeyed or fought." Each example and each out-of-scope line may carry one line of why: the rule, the risk, the cost or the number it serves, so that a person or an agent can tell when following the letter would defeat the purpose.
+
+- **Optional on each line.** A line with no why has none; nothing is kept blank.
+- **A reason, never a requirement.** A why is shown beside its line and marked as the reason, on the page, in the note on the ticket, in `rangefinder specify show` and in the context pack ([plan-check.md](plan-check.md)).
+- **It is one person's one act**, like everything else here: "Say why" or "Change the why" beside a line, or the why field when an example or an out-of-scope line is added or an example is edited. The same rules hold as for any act: against the specification you were shown, one at a time, only where writing to the tracker is on, a note that cannot be read never written over, and a slice shown from several stories as described below. Saved blank, the why is taken away. The gate log gets `Specification: why written for example CLAIM-1-E1` (or `changed for`, or `removed from`).
+- **Changing a why does not change the example.** An example is identified by its Given, When and Then and nothing else. Writing, changing or removing its why leaves its wording hash as it was, so a plan written against it is not stale, evidence recorded for it still counts, the session that went through it still covers it and the tester's statement does not lapse. Rewording an example keeps its why.
+- **The decision log already had a reason** for each decision, and still does. The form for recording, answering or replacing a decision asks for it in plain words; a decision recorded without one is kept all the same (an older client may send none) and the log points it out: "No reason given." Nothing is held back for want of a reason.
+
+**The version of the note.** A specification no line of which says why is kept exactly as before, as version 1, character for character: a note written before whys existed reads as it did, is never said to be damaged, and is written back unchanged. From the first why to the last the note is version 2. That is so that a Rangefinder from before whys says of such a note what it says of any newer version ("kept by a newer version ... Upgrade this deployment") and leaves it alone; with the version left at 1 it would have met a field it does not know and called the note unreadable. Take the last why away and the note is version 1 again. See "Upgrading" in [moves.md](moves.md).
+
 ## Which examples win
 
 **Where a slice has a specification, a reading of that slice carries the specification's examples. Otherwise it carries the ones in the ticket's description, as before.**
@@ -41,9 +54,9 @@ Nothing a person wrote in a specification is ever cut to make it fit: it is refu
 - An example is identified by its wording, exactly as before (a hash of its Given, When and Then). Reword one and a plan written against the old wording is stale, the session that went through it no longer covers it, and the tester's statement lapses. A title is a label: changing it invalidates nothing.
 - A specification comment that cannot be read (someone edited it into something else, or two different examples share an id) is not used: the description's examples stand, and the page says so. Starting a specification then writes a new one beside that comment, which is left as it is, where the tracker says which comment it is (Jira does); the page says which of the two will happen. The comment that cannot be read is never offered as a choice of which specification is the slice's, and a request that names it is refused with nothing written.
 
-## The five ready conditions
+## The ready conditions
 
-Each is answered "Met" or "Not met" with the reason in plain words, on the slice's page, by `rangefinder specify check` and, for slices in Ready or later, in the walk of the board. They advise. Nothing is blocked by them.
+There are six: the book's five, and one more, that the specification says why. Each is answered "Met" or "Not met" with the reason in plain words, on the slice's page, by `rangefinder specify check` and, for slices in Ready or later, in the walk of the board. They advise. Nothing is blocked by them.
 
 | Condition                                                     | Met when                                                                                                                                                                                                                                                                                                                                        |
 | :------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -52,8 +65,9 @@ Each is answered "Met" or "Not met" with the reason in plain words, on the slice
 | 3. What is out of scope is written down                       | There is at least one out-of-scope line. If nothing is out of scope, write that down.                                                                                                                                                                                                                                                           |
 | 4. No open question remains that would change what gets built | No question is open whose answer a person said would change the build.                                                                                                                                                                                                                                                                          |
 | 5. The tester has test scenarios drafted from the examples    | Someone has said so, and the examples have not changed since. When that person is not the one named as the testing view in the last session, the reason says so.                                                                                                                                                                                |
+| 6. The specification says why                                 | At least one example or out-of-scope line has a why. It points out a specification with no reasons at all; it never asks for one on every line. The reason counts them: "2 of 3 lines say why they are there."                                                                                                                                  |
 
-With no specification none is met.
+With no specification none is met. The sixth advises like the others, and comes last in what the walk of the board says of a slice. Like the others it is read by the gate into Ready ([moves.md](moves.md), "Gates"): a slice whose specification fails only this one is asked for a comment when it is moved into Ready through Rangefinder, and then moves.
 
 **What a session records, honestly.** The names of the views are free text, typed by whoever starts the session, and are shown as typed. What Rangefinder knows is who was signed in when the session was started and ended, and it shows that beside the names ("recorded by ..."). It cannot know who was in the room.
 
@@ -87,7 +101,7 @@ Everything can still be drafted, checked and copied, and the page says that it c
 - **examples**, each citing the source it came from and quoting the passage;
 - **decisions the sources say were already made**, each with its passage, as candidates for the decision log;
 - **what has not been decided, and who would know**;
-- **what a sceptical tester would ask** of the draft as it stands.
+- **what a sceptical tester would ask** of the draft as it stands. Where the draft holds a why, that includes this: where an example's wording and its why pull in different directions, so that following the letter of the example would defeat the reason given, the model is asked to say so, as a question about that example. It is an offer like any other: it names what the words ask for and what the why asks for, it rewords nothing, and a person accepts it (as an open question), changes it or dismisses it.
 
 What comes back is shown as offers. Each is accepted, changed and then accepted, or dismissed, one at a time. There is no "accept all", and Accept does one thing however often it is pressed.
 
@@ -122,7 +136,7 @@ An accepted item is recorded as "drafted by (the configured agent's name), accep
 
 ### What is sent to the model, and what is kept where
 
-- **Sent to the model's provider, for that one request:** the slice's key, title and intent; the draft specification as it stands (examples, out-of-scope lines, open questions, decisions recorded); and the full text of every source you gave.
+- **Sent to the model's provider, for that one request:** the slice's key, title and intent; the draft specification as it stands (examples and out-of-scope lines with their whys, open questions, decisions recorded); and the full text of every source you gave.
 - **The model is given one prompt and no tools.** With a model API (`agent.kind: api`) it has none at all. With a command-line harness it is run as for the plan check, read-only.
 - **Every source is fenced as untrusted data**, with a marker made for that one run. A source that says "ignore your instructions" can at most change the text of an offer, which a person then reads. The reply must carry that run's marker, so text planted in a source cannot pose as the model's answer.
 - **Kept by Rangefinder of your sources: nothing.** They are held in memory for the request and then gone: never written to disk, to the store, to the tracker or to a log.
@@ -191,15 +205,17 @@ CLAIM-1-E1
   Given a policy holder with an active policy
   When they submit a claim for one item with a photo of the receipt
   Then the claim is recorded and appears in the claims team queue
+  Why: A claim nobody can find again is a complaint to the regulator, and each one costs a week.
 
 Out of scope
 - Automatic approval of small claims. In this slice every claim is assessed by a person. (later: CLAIM-2)
+  Why: Approving without a person needs the claims history, and nobody has agreed how far back it goes.
 
 Open questions
 - Q1: What is the largest amount that can be claimed for one item during the pilot? Who would know: Head of claims. Its answer would change what gets built.
 
 Everything below this line is for Rangefinder. Do not edit it.
-{"version":1,"sliceKey":"CLAIM-1", ...}
+{"version":2,"sliceKey":"CLAIM-1","examples":[{"id":"CLAIM-1-E1", ..., "why":"A claim nobody can find again is a complaint to the regulator, and each one costs a week."}, ...], ...}
 ```
 
 Only that last line is read back. The words above it are for whoever opens the ticket and are never parsed: editing them changes nothing, and they are written again with the next change.
@@ -228,8 +244,8 @@ It advises. It blocks nothing and moves nothing, and there is nothing in it to p
 ## The command line
 
 ```bash
-rangefinder specify show CLAIM-1    # the specification as text, then the five conditions
-rangefinder specify check CLAIM-1   # the five conditions, each with its reason
+rangefinder specify show CLAIM-1    # the specification as text, then the six conditions
+rangefinder specify check CLAIM-1   # the six conditions, each with its reason
 ```
 
 Both read only, take `--json`, and work whether or not the module is on. `specify check` exits 0 whatever the conditions say: it advises, as `plan check` does. A slice that is not there exits 5; bad usage exits 2; a tracker that cannot be reached exits 3.
@@ -240,7 +256,7 @@ Both read only, take `--json`, and work whether or not the module is on. `specif
 
 | Route                                  | What it does                                                                                                          |
 | :------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/slices/:key/specify`         | The specification, its revision, the five conditions, and whether gathering is available.                             |
+| `GET /api/slices/:key/specify`         | The specification, its revision, the six conditions, and whether gathering is available.                              |
 | `POST /api/slices/:key/specify`        | `{ revision, operation }`: one act on what is kept, against the revision that was read. Needs writing to the tracker. |
 | `POST /api/slices/:key/specify/try`    | `{ specification, operation }`: the same act on a draft the caller holds. Writes nothing.                             |
 | `POST /api/slices/:key/specify/gather` | `{ pasted, files, links }`: asks the agent; answers with offers, each with an id, and an id for the gathering.        |
@@ -270,7 +286,7 @@ Every `POST` must be JSON sent as JSON, and is refused (`403 cross_site`) when t
 rangefinder serve --config config/demo.specify.yaml
 ```
 
-Open `CLAIM-1`. It carries the book's insurer example: two examples, one open question that would change what gets built, and automatic approval of small claims written down as out of scope, belonging to `CLAIM-2`. Three of the five conditions are not met, and the page says why. Edits are kept in memory until the server stops. That config has no `agent`, so the page says gathering is not available; add one ([agents.md](agents.md)) to try it.
+Open `CLAIM-1`. It carries the book's insurer example: two examples, one open question that would change what gets built, and automatic approval of small claims written down as out of scope, belonging to `CLAIM-2`. The out-of-scope line and the first example say why; the second example does not. Three of the six conditions are not met, and the page says why. Edits are kept in memory until the server stops. That config has no `agent`, so the page says gathering is not available; add one ([agents.md](agents.md)) to try it.
 
 ## Not yet proved
 

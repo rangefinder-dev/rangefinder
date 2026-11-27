@@ -142,6 +142,7 @@ Where a slice stands is always the tracker's to say, never this tool's: for Jira
 - **A column's heading** counts the slices in it across every feature. The Released and Closed headings say the window, as in "Released, last 14 days".
 - **A feature's row** opens with its title, its shape in words, left to right, as in "5 slices: 2 proposed, 1 committed, 2 in delivery", then how many are blocked when any are, and "open in tracker" when the tracker gave the feature an address. A feature whose every slice has been released or closed keeps its row for as long as one of them is inside the window.
 - **A chip** is a slice: its key and title, linking to its page. It says "blocked" when the slice or one of its tasks has an open blocker, and "not updated in N days" by the same rule as the team board. A title is shown on two lines at most; when it is cut, the whole of it is the chip's tooltip.
+- **Why each is here.** A slice may carry one line saying why it is where it is in the order: see "Why this position" below. "Show why each is here" (off until ticked, and remembered in the browser) puts that line on each chip that has one, as "Why here: ...", cut to one short line; the whole of it is on the slice's page, where the chip leads. Where the order has changed since it was written the chip says "(the order has changed since)".
 - **A very long cell** shows its first 20 chips and a "Show N more" button for the rest. The button stays, as "Show first 20 only", to put them away again. Which cells are opened this way is not remembered.
 - **Rows fold.** Each feature's name is a button that folds its row down to the one line that says what it holds; "Collapse all" and "Expand all" do every row at once, however many there are and whether or not a filter is hiding some of them.
 - **Columns can be hidden.** "Show proposed" hides Proposed and Being shaped, the work nothing has been promised about; "Show released" hides Released and Closed. Both show unless switched off. Hiding a column takes its chips off the page and nothing out of the counts: a row still says "2 proposed". ("Show proposed" replaces the earlier "Show backlog"; a view remembered from before is still read, and starts with every column showing.)
@@ -153,6 +154,26 @@ Which rows are folded, which columns are hidden and which order was chosen is re
 What "released within" means depends on the tracker: for Jira it is the ticket's last update, see "Recently released slices" in [jira.md](jira.md).
 
 It is served by `GET /api/upstream` (with `?team=` as the other boards), which is not there when `modules.boardSummary` is off.
+
+#### Why this position
+
+The book asks for the reason to be written down. Beside a slice's place in the order there is room for one line: why this is ahead of what follows.
+
+- **A person writes it, on the slice's page**, under "Why this position": one line of plain text, at most 240 characters, in their name. It is an explicit act: nothing writes one for you, and reordering a slice does not ask for one.
+- **It is a note on the slice's ticket**, of its own kind (`position-why`), written through the same writer as every other note: by the tracker account Rangefinder uses, naming the person, only where `tracker.writes.enabled` is on, and from a request the browser does not say came from another site. Its first line is for whoever opens the ticket ("Why CLAIM-3 is ahead of what follows: ..."). For a slice shown from several stories it is kept like the slice's other notes that are one thing at a time ([jira.md](jira.md), "Notes on a slice shown from several stories"). The act adds a line to the slice's gate log.
+- **It records the slice just below it at that moment**: the next slice in the tracker's rank order among the slices in flight of the same team. That is all it knows of the order.
+- **It is never deleted and never brought up to date.** When that slice is no longer the one just below, the slice's page says "Written when this was ahead of CLAIM-1. The order has changed since ...", and the why stays as it was written. A person who means something else writes another, which replaces it.
+- **A note of this kind that cannot be read** (typed over, or from a newer version) shows nothing, is said on the page, and is never written over: where the tracker can tell the notes on a ticket apart the new one goes beside it, and otherwise the act is refused.
+- **What it costs.** `GET /api/upstream` reads no notes, as before: the board itself is one request and no more. Ticking "Show why each is here" makes one more request, `GET /api/position-whys?keys=...`, for the slices on the page that have not gone out, in the order of the page. At most 30 slices' notes are read for one request, four at a time (with Jira, a listing of a ticket's comments for each, shared with whatever else read that slice in the last moments); the rest are counted in `notRead` and not read. A slice's page makes one request of its own, `GET /api/slices/:key/position-why`.
+- **The roadmap.** A roadmap's slice has room for one line of why. `readPositionWhys` in `packages/server/src/position-why.ts` gives the whys by slice key, bounded in the same way, for the roadmap to fill it from. The roadmap itself is not in this version; nothing else is needed from this side.
+
+| Route                                | What it does                                                                                                                                                                  |
+| :----------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/slices/:key/position-why`  | The why, who wrote it and when, what it was ahead of, the slice just below now, and whether it can be kept.                                                                   |
+| `POST /api/slices/:key/position-why` | `{ why }`: one person's one act. `writes_off` (409) with writing off; `note_unreadable` (409); 400 for a why that is blank, longer than 240 characters or more than one line. |
+| `GET /api/position-whys?keys=A,B`    | The whys of those slices, by key; only slices that have one are named.                                                                                                        |
+
+Trying it: `rangefinder serve --config config/demo.yaml`, open `CLAIM-3`. Its why was written when it was ahead of `CLAIM-1`.
 
 **Not yet:**
 
