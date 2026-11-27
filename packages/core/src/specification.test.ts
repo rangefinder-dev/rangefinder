@@ -229,13 +229,20 @@ describe('a three-perspectives session', () => {
   });
 });
 
-describe('the five ready conditions', () => {
-  const ids = ['perspectives', 'examples', 'out-of-scope', 'open-questions', 'scenarios'];
+describe("the ready conditions: the book's five, and that the specification says why", () => {
+  const ids = ['perspectives', 'examples', 'out-of-scope', 'open-questions', 'scenarios', 'why'];
   const ready = () =>
     after(
       [session],
       [example],
-      [{ type: 'add-out-of-scope', text: 'Automatic approval of small claims', laterSlice: 'CLAIM-2' }],
+      [
+        {
+          type: 'add-out-of-scope',
+          text: 'Automatic approval of small claims',
+          laterSlice: 'CLAIM-2',
+          why: 'It needs the fraud rules, which are not agreed.',
+        },
+      ],
       [{ type: 'end-session' }],
       [{ type: 'declare-scenarios' }, { actor: 'Cy', now: at(50) }],
     );
@@ -251,6 +258,39 @@ describe('the five ready conditions', () => {
     expect(conditions.map((c) => [c.id, c.met])).toEqual(ids.map((id) => [id, true]));
     expect(conditions.every((c) => c.note === undefined)).toBe(true);
     expect(notReadyWords(conditions)).toBeNull();
+  });
+
+  it('6: met when at least one line says why; a specification with no reasons at all is pointed out, and one for each line is never asked', () => {
+    const sixth = (spec: ReturnType<typeof after> | null) => readyConditions(spec)[5];
+    expect(sixth(null)).toEqual({
+      id: 'why',
+      met: false,
+      reason: 'There is no specification yet, so nothing says why.',
+    });
+    expect(sixth(after([example], [{ type: 'add-out-of-scope', text: 'Refunds' }]))).toEqual({
+      id: 'why',
+      met: false,
+      reason:
+        'No example and no out-of-scope line says why it is there. Write down the rule, the risk, the cost or the number that at least one of them serves.',
+    });
+    // One line of three says why: that meets it, and the reason counts what there is.
+    expect(
+      sixth(after([example], [{ type: 'add-out-of-scope', text: 'Refunds', why: 'A later slice.' }])),
+    ).toEqual({ id: 'why', met: true, reason: '1 of 3 lines says why it is there.' });
+    expect(
+      sixth(
+        after(
+          [{ ...example, why: 'a' }],
+          [{ type: 'set-why', on: 'example', id: 'CLAIM-1-E1', why: 'b' }],
+          [{ type: 'add-out-of-scope', text: 'Refunds', why: 'c' }],
+        ),
+      )?.reason,
+    ).toBe('3 of 3 lines say why they are there.');
+    // It advises like the others, and comes last among what is said on a board.
+    const unmet = readyConditions(after([example]));
+    expect(notReadyWords(unmet)).not.toMatch(/^No example and no out-of-scope line/);
+    const onlyWhy = readyConditions(ready()).map((c) => (c.id === 'why' ? { ...c, met: false } : c));
+    expect(notReadyWords(onlyWhy)).toBe('1 of 3 lines says why it is there');
   });
 
   it('1: no session, a session still open, and examples changed since the last one, are not met', () => {
@@ -301,7 +341,7 @@ describe('the five ready conditions', () => {
       reason: '2 open questions would change what gets built.',
     });
     expect(notReadyWords(conditions)).toBe(
-      '2 open questions would change what gets built, and 3 other ready conditions are not met',
+      '2 open questions would change what gets built, and 4 other ready conditions are not met',
     );
     // One that would not change the build does not hold the slice back.
     const harmless = after([
@@ -666,5 +706,155 @@ describe('the decision log never edits', () => {
     expect(JSON.parse(JSON.stringify(SpecificationSchema.parse(spec)))).toEqual(
       JSON.parse(JSON.stringify(spec)),
     );
+  });
+});
+
+describe('a why on a line', () => {
+  const WHY = 'The regulator fines a claim paid without a readable receipt.';
+  const scope = { type: 'add-out-of-scope', text: 'Automatic approval' };
+
+  it('is kept on an example and on an out-of-scope line, by the person who wrote it', () => {
+    const spec = after([{ ...example, why: WHY }], [{ ...scope, why: 'It needs the fraud rules first.' }]);
+    expect(spec.examples.at(-1)?.why).toBe(WHY);
+    expect(spec.outOfScope[0]?.why).toBe('It needs the fraud rules first.');
+    expect(SpecificationSchema.parse(spec)).toEqual(spec);
+  });
+
+  it('is optional: a line without one has no such field at all', () => {
+    const spec = after([example], [scope]);
+    expect(spec.examples.every((e) => !('why' in e))).toBe(true);
+    expect(spec.outOfScope.every((o) => !('why' in o))).toBe(true);
+    // A blank why is no why.
+    const blank = after([{ ...example, why: '   ' }], [{ ...scope, why: '' }]);
+    expect(blank).toEqual(spec);
+  });
+
+  it('can be written, changed and taken away later, and each is said for the gate log', () => {
+    let spec = after([example], [scope]);
+    const act = (op: unknown) => {
+      const done = applySpecOperation(spec, SpecOperationSchema.parse(op), ana);
+      if (!done.ok) throw new Error(done.reason);
+      spec = done.spec;
+      return done.did;
+    };
+    expect(act({ type: 'set-why', on: 'example', id: 'CLAIM-1-E2', why: WHY })).toBe(
+      'Specification: why written for example CLAIM-1-E2',
+    );
+    expect(spec.examples[1]?.why).toBe(WHY);
+    expect(act({ type: 'set-why', on: 'example', id: 'CLAIM-1-E2', why: 'Another reason.' })).toBe(
+      'Specification: why changed for example CLAIM-1-E2',
+    );
+    // The same why sent again is the act already done.
+    expect(act({ type: 'set-why', on: 'example', id: 'CLAIM-1-E2', why: ' Another reason. ' })).toBeNull();
+    expect(act({ type: 'set-why', on: 'out-of-scope', id: 'O1', why: 'Later.' })).toBe(
+      'Specification: why written for the out-of-scope line "Automatic approval"',
+    );
+    expect(spec.outOfScope[0]?.why).toBe('Later.');
+    expect(act({ type: 'set-why', on: 'example', id: 'CLAIM-1-E2', why: '' })).toBe(
+      'Specification: why removed from example CLAIM-1-E2',
+    );
+    expect('why' in (spec.examples[1] ?? {})).toBe(false);
+    expect(act({ type: 'set-why', on: 'out-of-scope', id: 'O1', why: ' ' })).toBe(
+      'Specification: why removed from the out-of-scope line "Automatic approval"',
+    );
+    expect(spec).toEqual(after([example], [scope]));
+  });
+
+  it('is refused for a line that is not there, and when it is not one plain line of at most 300 characters', () => {
+    const spec = after([example]);
+    const gone = applySpecOperation(
+      spec,
+      SpecOperationSchema.parse({ type: 'set-why', on: 'example', id: 'CLAIM-1-E9', why: WHY }),
+      ana,
+    );
+    expect(gone).toEqual({ ok: false, reason: 'That example is no longer in the specification.' });
+    const noLine = applySpecOperation(
+      spec,
+      SpecOperationSchema.parse({ type: 'set-why', on: 'out-of-scope', id: 'O4', why: WHY }),
+      ana,
+    );
+    expect(noLine).toEqual({
+      ok: false,
+      reason: 'That out-of-scope line is no longer in the specification.',
+    });
+    const op = (why: string) =>
+      SpecOperationSchema.safeParse({ type: 'set-why', on: 'example', id: 'X-E1', why });
+    expect(op('a'.repeat(300)).success).toBe(true);
+    expect(op('a'.repeat(301)).success).toBe(false);
+    expect(op('two\nlines').success).toBe(false);
+    expect(SpecOperationSchema.safeParse({ ...example, why: 'a'.repeat(301) }).success).toBe(false);
+  });
+
+  it('does not change the wording hash: what is recorded against the example stays current', () => {
+    const tester = { actor: 'Cy', now: at(5) };
+    const base = after(
+      [example],
+      [session],
+      [{ type: 'end-session' }, { actor: 'Ana Lima', now: at(3) }],
+      [{ type: 'declare-scenarios' }, tester],
+    );
+    const withWhy = applySpecOperation(
+      base,
+      SpecOperationSchema.parse({ type: 'set-why', on: 'example', id: 'CLAIM-1-E2', why: WHY }),
+      { actor: 'Ana Lima', now: at(9) },
+    );
+    if (!withWhy.ok) throw new Error(withWhy.reason);
+    expect(specExamples(withWhy.spec)).toEqual(specExamples(base));
+    expect(specExamples(withWhy.spec)[1]?.hash).toBe(exampleHash('a claim', 'x', 'y'));
+    expect(specExamplesHash(withWhy.spec)).toBe(specExamplesHash(base));
+    // The session and the tester's statement spoke for the wording, and still do.
+    const met = (spec: typeof base) =>
+      readyConditions(spec)
+        .filter((c) => c.id === 'perspectives' || c.id === 'scenarios')
+        .map((c) => c.met);
+    expect(met(base)).toEqual([true, true]);
+    expect(met(withWhy.spec)).toEqual([true, true]);
+    // It is another specification all the same: a change made against the old one is refused.
+    expect(specRevision(withWhy.spec)).not.toBe(specRevision(base));
+  });
+
+  it('stays with its example when the example is edited, unless the edit says otherwise', () => {
+    const spec = after([{ ...example, why: WHY }]);
+    const edit = (more: Record<string, unknown>) => {
+      const done = applySpecOperation(
+        spec,
+        SpecOperationSchema.parse({
+          type: 'edit-example',
+          id: 'CLAIM-1-E2',
+          given: 'g',
+          when: 'w',
+          then: 't',
+          ...more,
+        }),
+        ana,
+      );
+      if (!done.ok) throw new Error(done.reason);
+      return done.spec.examples[1];
+    };
+    // An older page sends no why: the one kept is not lost.
+    expect(edit({})?.why).toBe(WHY);
+    expect(edit({ why: 'New reason.' })?.why).toBe('New reason.');
+    expect('why' in (edit({ why: '' }) ?? {})).toBe(false);
+  });
+
+  it('a specification with no why is version 1, exactly as before; with one it is version 2, and 1 again when the last is taken away', () => {
+    const plain = after([example], [scope]);
+    expect(plain.version).toBe(1);
+    expect(JSON.stringify(plain)).not.toContain('why":"');
+    const withWhy = after([example], [scope], [{ type: 'set-why', on: 'out-of-scope', id: 'O1', why: WHY }]);
+    expect(withWhy.version).toBe(2);
+    const without = after(
+      [example],
+      [scope],
+      [{ type: 'set-why', on: 'out-of-scope', id: 'O1', why: WHY }],
+      [{ type: 'set-why', on: 'out-of-scope', id: 'O1', why: '' }],
+    );
+    expect(without).toEqual(plain);
+    // What an earlier version kept reads as it did, character for character.
+    const earlier = JSON.parse(JSON.stringify(plain));
+    expect(SpecificationSchema.parse(earlier)).toEqual(plain);
+    expect(specRevision(SpecificationSchema.parse(earlier))).toBe(specRevision(plain));
+    // A version this one does not know is still not read.
+    expect(SpecificationSchema.safeParse({ ...earlier, version: 3 }).success).toBe(false);
   });
 });

@@ -396,7 +396,7 @@ describe('what is never accepted on reading', () => {
   it('a newer version under the marker is not read as this one, and is never written over', async () => {
     const w = world();
     const spec = await specFor(w.tracker, scope);
-    await withMachine(w, { ...machineOf(spec), version: 2, somethingNew: true });
+    await withMachine(w, { ...machineOf(spec), version: 3, somethingNew: true });
     const was = w.text(SPEC_MARKER);
     const read = await readSpecification(w.tracker, 'CLAIM-1');
     expect(read).toEqual({ state: 'newer' });
@@ -450,5 +450,67 @@ describe('bounds and absences', () => {
     };
     expect(await readSpecification(tracker, 'CLAIM-1')).toEqual({ state: 'none' });
     expect(asked).toEqual([SPEC_MARKER]);
+  });
+});
+
+describe('a why on a line, in the note', () => {
+  const WHY = 'The regulator fines a claim paid without a readable receipt.';
+  /** The note an earlier Rangefinder wrote for CLAIM-1 with one out-of-scope line: before whys existed. */
+  const EARLIER = [
+    'Specification of CLAIM-1. Kept by Rangefinder: change it there, not here.',
+    '',
+    'Out of scope',
+    '- Automatic approval (later: CLAIM-2)',
+    '',
+    'Everything below this line is for Rangefinder. Do not edit it.',
+    '{"version":1,"sliceKey":"CLAIM-1","examples":[],"outOfScope":[{"id":"O1","text":"Automatic approval","laterSlice":"CLAIM-2","by":"Ana Lima","at":"2026-11-25T09:00:00.000Z"}],"openQuestions":[],"decisions":[],"sessions":[],"activeSession":null,"scenariosDrafted":null,"counters":{"example":0,"outOfScope":1,"question":0,"decision":0}}',
+  ].join('\n');
+
+  it('a note from before whys reads exactly as it did, is never called damaged, and is written back character for character', async () => {
+    const w = world();
+    await w.writer.upsertNote('CLAIM-1', { marker: SPEC_MARKER, text: EARLIER, actor: ana });
+    const read = await kept(w.tracker);
+    expect(read.problems).toEqual([]);
+    expect(read.damaged).toBeUndefined();
+    expect(read.spec.version).toBe(1);
+    expect(read.spec.outOfScope).toEqual([
+      { id: 'O1', text: 'Automatic approval', laterSlice: 'CLAIM-2', by: 'Ana Lima', at: now.toISOString() },
+    ]);
+    // With no why anywhere the note this version writes is the note that version wrote.
+    expect(specNotes(read.spec, null).single).toBe(EARLIER);
+  });
+
+  it('is kept as version 2, can be read on the ticket by a person, and reads back exactly', async () => {
+    const w = world();
+    const spec = applied(
+      await specFor(w.tracker, scope, {
+        type: 'add-example',
+        title: 'Unreadable photo',
+        given: 'a claim with a photo',
+        when: 'the photo cannot be read',
+        then: 'the claim is held for a person',
+        why: WHY,
+      }),
+      { type: 'set-why', on: 'out-of-scope', id: 'O1', why: 'It needs the fraud rules first.' },
+    );
+    expect(spec.version).toBe(2);
+    await keepSpecification(w.writer, 'CLAIM-1', spec, null, ana);
+    const text = w.text(SPEC_MARKER) ?? '';
+    const readable = text.split('Everything below this line')[0] ?? '';
+    expect(readable).toContain(['  Then the claim is held for a person', `  Why: ${WHY}`].join('\n'));
+    expect(readable).toContain(
+      '- Automatic approval (later: CLAIM-2)\n  Why: It needs the fraud rules first.',
+    );
+    // A line with no why has no Why line under it.
+    expect(readable.match(/ {2}Why: /g)).toHaveLength(2);
+    expect(text.split('\n').at(-1)).toContain('"version":2');
+    const back = await kept(w.tracker);
+    expect(back.spec).toEqual(spec);
+    expect(back.problems).toEqual([]);
+    // And a change to it is written over the same note, like any other.
+    const next = applied(back.spec, { type: 'set-why', on: 'out-of-scope', id: 'O1', why: '' });
+    await keepSpecification(w.writer, 'CLAIM-1', next, back, ana);
+    expect((await kept(w.tracker)).spec).toEqual(next);
+    expect(w.writer.notes('CLAIM-1').filter((n) => n.marker === SPEC_MARKER)).toHaveLength(1);
   });
 });

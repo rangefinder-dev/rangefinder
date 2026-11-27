@@ -1,6 +1,7 @@
 import {
   changesWords,
   type DraftedRef,
+  decisionLacksReason,
   GATHER_BOUNDS,
   type ReadyCondition,
   type SpecExample,
@@ -74,6 +75,9 @@ async function request<T>(path: string, schema: Parser<T>, body?: unknown): Prom
   return parsed.data;
 }
 
+/** What every form that records a decision says of its reason. It asks; it never holds one back. */
+const SAY_WHY =
+  'Say why: the rule, the risk, the cost or the number the decision serves. A decision recorded without a reason is shown as having none.';
 const CHANGED = 'The specification has changed since you opened it. Read it again before you change it.';
 
 function explain(error: unknown): string {
@@ -105,6 +109,7 @@ const CONDITIONS: Record<ReadyCondition['id'], string> = {
   'out-of-scope': 'What is out of scope is written down',
   'open-questions': 'No open question remains that would change what gets built',
   scenarios: 'The tester has test scenarios drafted from the examples',
+  why: 'The specification says why',
 };
 
 function originWords(origin: SpecOrigin): string {
@@ -134,12 +139,14 @@ function asText(spec: Specification): string {
       `  Given ${example.given}`,
       `  When ${example.when}`,
       `  Then ${example.then}`,
+      ...(example.why ? [`  Why: ${example.why}`] : []),
     );
   }
   if (spec.outOfScope.length > 0) {
     lines.push('', 'Out of scope');
     for (const item of spec.outOfScope) {
       lines.push(`- ${item.text}${item.laterSlice ? ` (later: ${item.laterSlice})` : ''}`);
+      if (item.why) lines.push(`  Why: ${item.why}`);
     }
   }
   const open = spec.openQuestions.filter((question) => question.state === 'open');
@@ -182,6 +189,7 @@ type Open =
   | null
   | { form: 'example'; edit?: SpecExample; offer?: Offer & { kind: 'example' } }
   | { form: 'scope' }
+  | { form: 'why'; on: 'example' | 'out-of-scope'; id: string; current: string }
   | { form: 'question'; offer?: Offer & { kind: 'gap' | 'challenge' } }
   | { form: 'decision'; offer?: Offer & { kind: 'decision' }; replaces?: { id: string; day: string } }
   | { form: 'answer'; id: string }
@@ -194,6 +202,7 @@ function formName(open: NonNullable<Open>): string {
   if (open.form === 'decision' && open.replaces) return `decision:in-place-of:${open.replaces.id}`;
   if (open.form === 'question' || open.form === 'decision') return `${open.form}:${open.offer?.id ?? 'new'}`;
   if (open.form === 'answer') return `answer:${open.id}`;
+  if (open.form === 'why') return `why:${open.on}:${open.id}`;
   return open.form;
 }
 
@@ -372,12 +381,14 @@ function SmallForm({
 }
 
 const exampleFields = (
-  initial?: Partial<Pick<SpecExample, 'title' | 'given' | 'when' | 'then'>>,
+  initial?: Partial<Pick<SpecExample, 'title' | 'given' | 'when' | 'then' | 'why'>>,
 ): Field[] => [
   { name: 'title', label: 'Title (optional)', initial: initial?.title ?? '' },
   { name: 'given', label: 'Given', long: true, initial: initial?.given ?? '' },
   { name: 'when', label: 'When', long: true, initial: initial?.when ?? '' },
   { name: 'then', label: 'Then', long: true, initial: initial?.then ?? '' },
+  // The reason, not a requirement: the rule, the risk, the cost or the number the example serves.
+  { name: 'why', label: 'Why this example is here (optional)', long: true, initial: initial?.why ?? '' },
 ];
 
 /** A file's bytes as base64, read in the browser. Nothing is sent until the person presses Gather. */
@@ -771,6 +782,24 @@ function SpecificationSection({
 
   const openQuestions = spec?.openQuestions.filter((question) => question.state === 'open') ?? [];
   const met = data?.conditions.filter((condition) => condition.met).length ?? 0;
+  /** The one act on a line's reason: say why where there is none, change it where there is one. */
+  const whyButton = (on: 'example' | 'out-of-scope', id: string, label: string, current?: string) => (
+    <button
+      type="button"
+      className="button button-quiet"
+      onClick={() => openForm({ form: 'why', on, id, current: current ?? '' })}
+    >
+      {current ? (
+        <>
+          Change the why <span className="visually-hidden">of {label}</span>
+        </>
+      ) : (
+        <>
+          Say why <span className="visually-hidden">for {label}</span>
+        </>
+      )}
+    </button>
+  );
   const removal = (label: string, operation: SpecOperation) => (
     <>
       <button
@@ -956,8 +985,13 @@ function SpecificationSection({
                       <LinkedText text={example.then} />
                     </dd>
                   </dl>
+                  {example.why && (
+                    <p className="spec-why">
+                      Why: <LinkedText text={example.why} />
+                    </p>
+                  )}
                   <p className="muted spec-item-foot">
-                    {originWords(example.origin)}.{' '}
+                    {originWords(example.origin)}. {whyButton('example', example.id, example.id, example.why)}{' '}
                     <button
                       type="button"
                       className="button button-quiet"
@@ -980,6 +1014,12 @@ function SpecificationSection({
                   <li key={item.id}>
                     <LinkedText text={item.text} />
                     {item.laterSlice && ` (later: ${item.laterSlice})`}{' '}
+                    {item.why && (
+                      <span className="spec-why">
+                        Why: <LinkedText text={item.why} />{' '}
+                      </span>
+                    )}
+                    {whyButton('out-of-scope', item.id, `out-of-scope line ${item.id}`, item.why)}{' '}
                     {removal(`out-of-scope line ${item.id}`, { type: 'remove-out-of-scope', id: item.id })}
                   </li>
                 ))}
@@ -1066,7 +1106,8 @@ function SpecificationSection({
 
           <h3>Ready to build?</h3>
           <p className="muted">
-            {met} of 5 ready conditions are met. This advises: nothing is blocked or moved by it.
+            {met} of {data.conditions.length} ready conditions are met. This advises: nothing is blocked or
+            moved by it.
           </p>
           <ul aria-label="Ready to build?" className="spec-list spec-conditions">
             {data.conditions.map((condition) => (
@@ -1139,13 +1180,16 @@ function SpecificationSection({
                     : 'Add this example'
               }
               onCancel={closeForm}
-              onSubmit={async ({ title = '', given = '', when = '', then = '' }) => {
+              onSubmit={async ({ title = '', given = '', when = '', then = '', why = '' }) => {
                 const words = { title, given, when, then };
-                if (open.edit) await act({ type: 'edit-example', id: open.edit.id, ...words });
+                // A why is sent with a new example only when one was typed; an edit always says
+                // what the form held, so that clearing the field takes the why away.
+                const reason = why === '' ? {} : { why };
+                if (open.edit) await act({ type: 'edit-example', id: open.edit.id, ...words, why });
                 else if (open.offer) {
-                  await act({ type: 'add-example', ...words, ...draftedOf(open.offer) });
+                  await act({ type: 'add-example', ...words, ...reason, ...draftedOf(open.offer) });
                   withoutOffer(open.offer);
-                } else await act({ type: 'add-example', ...words });
+                } else await act({ type: 'add-example', ...words, ...reason });
                 closeForm();
               }}
             />
@@ -1156,11 +1200,44 @@ function SpecificationSection({
               fields={[
                 { name: 'text', label: 'What this slice will not do', long: true, required: true },
                 { name: 'laterSlice', label: 'The later slice it belongs to (optional)' },
+                { name: 'why', label: 'Why it is out of scope (optional)', long: true },
               ]}
               submit="Add this line"
               onCancel={closeForm}
-              onSubmit={async ({ text = '', laterSlice = '' }) => {
-                await act({ type: 'add-out-of-scope', text, laterSlice: laterSlice || null });
+              onSubmit={async ({ text = '', laterSlice = '', why = '' }) => {
+                await act({
+                  type: 'add-out-of-scope',
+                  text,
+                  laterSlice: laterSlice || null,
+                  ...(why === '' ? {} : { why }),
+                });
+                closeForm();
+              }}
+            />
+          )}
+          {open?.form === 'why' && (
+            <SmallForm
+              key={formName(open)}
+              {...typedFor(open)}
+              lead={
+                <p className="muted">
+                  A reason, not another requirement: it lets a person or an agent tell when following the
+                  letter would defeat the purpose. Changing it does not change the example. Saved blank, the
+                  why is taken away.
+                </p>
+              }
+              fields={[
+                {
+                  name: 'why',
+                  label: 'Why: the rule, the risk, the cost or the number it serves',
+                  long: true,
+                  initial: open.current,
+                },
+              ]}
+              submit="Save the why"
+              onCancel={closeForm}
+              onSubmit={async ({ why = '' }) => {
+                await act({ type: 'set-why', on: open.on, id: open.id, why });
                 closeForm();
               }}
             />
@@ -1210,16 +1287,24 @@ function SpecificationSection({
               {...typedFor(open)}
               lead={
                 open.form === 'answer' ? (
-                  <p className="muted">
-                    Answering {open.id} records a decision in the log, in your name. Whoever puts their name
-                    to it is responsible for it.
-                  </p>
+                  <>
+                    <p className="muted">
+                      Answering {open.id} records a decision in the log, in your name. Whoever puts their name
+                      to it is responsible for it.
+                    </p>
+                    <p className="muted">{SAY_WHY}</p>
+                  </>
                 ) : open.replaces ? (
-                  <p className="muted">
-                    The decision of {open.replaces.day} stays in the log as it was written, shown as replaced.
-                    What you record here stands in its place, in your name.
-                  </p>
-                ) : undefined
+                  <>
+                    <p className="muted">
+                      The decision of {open.replaces.day} stays in the log as it was written, shown as
+                      replaced. What you record here stands in its place, in your name.
+                    </p>
+                    <p className="muted">{SAY_WHY}</p>
+                  </>
+                ) : (
+                  <p className="muted">{SAY_WHY}</p>
+                )
               }
               fields={[
                 {
@@ -1442,7 +1527,8 @@ function DecisionLog({
             {' '}
             Why: <LinkedText text={decision.why} />
           </>
-        )}{' '}
+        )}
+        {decisionLacksReason(decision) && <strong> No reason given.</strong>}{' '}
         <span className="muted">
           Decided by {decision.by}
           {decision.drafted && `, from a draft by ${decision.drafted.draftedBy}`}

@@ -9,11 +9,13 @@ import { jsonResponse, mockFetch, sliceDetail } from './test/fixtures';
 
 beforeEach(() => forgetEverything());
 
-const conditions = ['perspectives', 'examples', 'out-of-scope', 'open-questions', 'scenarios'].map((id) => ({
-  id,
-  met: false,
-  reason: 'Not yet.',
-}));
+const conditions = ['perspectives', 'examples', 'out-of-scope', 'open-questions', 'scenarios', 'why'].map(
+  (id) => ({
+    id,
+    met: false,
+    reason: 'Not yet.',
+  }),
+);
 const specifyPage = {
   canWrite: true,
   specification: null,

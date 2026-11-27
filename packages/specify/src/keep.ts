@@ -122,6 +122,8 @@ export function readableSpecification(spec: Specification, part: 'all' | 'defini
         `  Given ${example.given}`,
         `  When ${example.when}`,
         `  Then ${example.then}`,
+        // The reason for it, where someone has said: under the example, and plainly not a part of it.
+        ...(example.why ? [`  Why: ${example.why}`] : []),
       );
     }
   }
@@ -129,6 +131,7 @@ export function readableSpecification(spec: Specification, part: 'all' | 'defini
     lines.push('', 'Out of scope');
     for (const item of spec.outOfScope) {
       lines.push(`- ${item.text}${item.laterSlice ? ` (later: ${item.laterSlice})` : ''}`);
+      if (item.why) lines.push(`  Why: ${item.why}`);
     }
   }
   const open = spec.openQuestions.filter((question) => question.state === 'open');

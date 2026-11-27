@@ -11,7 +11,15 @@ import { z } from 'zod';
  * people can edit, and it is sent to a model.
  */
 
-export const SPEC_VERSION = 1;
+/**
+ * The newest version this Rangefinder reads. A specification is version 1 while no line of it
+ * carries a why, exactly as it always was, and version 2 from the first why to the last: so a
+ * Rangefinder from before whys says of such a note that a newer version kept it, and leaves it
+ * alone, where it would otherwise find a field it does not know and call the note damaged.
+ */
+export const SPEC_VERSION = 2;
+/** The version of a specification no line of which carries a why. */
+export const SPEC_VERSION_PLAIN = 1;
 
 export const MAX_SPEC_EXAMPLES = 40;
 export const MAX_SPEC_OUT_OF_SCOPE = 30;
@@ -24,6 +32,8 @@ export const MAX_SPEC_TITLE = 120;
 export const MAX_SPEC_PART = 600;
 export const MAX_SPEC_LINE = 600;
 export const MAX_SPEC_NAME = 80;
+/** A why: the rule, the risk, the cost or the number a line serves. One line. */
+export const MAX_SPEC_WHY = 300;
 
 /** One paragraph of plain text: nothing that ends a line and no control or invisible characters. */
 const line = (max: number) =>
@@ -33,6 +43,13 @@ const line = (max: number) =>
     .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u, 'must be plain text on one line');
 const text = (max: number) => line(max).refine((value) => value.trim() !== '', 'must not be blank');
 const name = text(MAX_SPEC_NAME);
+/**
+ * Why a line is there: what it serves, so that a person or an agent can tell when following the
+ * letter would defeat the purpose. Left out when nobody has said: never kept blank.
+ */
+const whyOf = text(MAX_SPEC_WHY).optional();
+/** A why as it is sent: blank means none. */
+const whySent = line(MAX_SPEC_WHY);
 const when = z.iso.datetime();
 const id = (prefix: string) => z.string().regex(new RegExp(`^${prefix}[1-9][0-9]{0,5}$`));
 /** An example's id: the slice's key and a number, as examples read from a description are named. */
@@ -75,6 +92,8 @@ export const SpecExampleSchema = z.strictObject({
   when: line(MAX_SPEC_PART),
   then: line(MAX_SPEC_PART),
   origin: SpecOriginSchema,
+  /** The reason for it, not a part of it: changing this leaves the wording hash as it was. */
+  why: whyOf,
 });
 export type SpecExample = z.infer<typeof SpecExampleSchema>;
 
@@ -85,6 +104,7 @@ export const SpecOutOfScopeSchema = z.strictObject({
   laterSlice: line(100).nullable(),
   by: name,
   at: when,
+  why: whyOf,
 });
 export type SpecOutOfScope = z.infer<typeof SpecOutOfScopeSchema>;
 
@@ -122,6 +142,16 @@ export const SpecDecisionSchema = z.strictObject({
   replaces: id('D').optional(),
 });
 export type SpecDecision = z.infer<typeof SpecDecisionSchema>;
+
+/** How the line left in the log for a question removed unanswered begins. It is a record, not a decision. */
+export const REMOVED_QUESTION_WORDS = 'Question removed without an answer:';
+/**
+ * Whether a decision should be pointed out as having no reason: its why is blank, and it is a
+ * decision somebody made, not the line a removed question leaves behind.
+ */
+export function decisionLacksReason(decision: Pick<SpecDecision, 'what' | 'why'>): boolean {
+  return decision.why.trim() === '' && !decision.what.startsWith(REMOVED_QUESTION_WORDS);
+}
 
 export const SpecViewsSchema = z.strictObject({
   business: name,
@@ -179,7 +209,7 @@ export const SpecActiveSessionSchema = z.strictObject({
 export type SpecActiveSession = z.infer<typeof SpecActiveSessionSchema>;
 
 export const SpecificationSchema = z.strictObject({
-  version: z.literal(SPEC_VERSION),
+  version: z.union([z.literal(SPEC_VERSION_PLAIN), z.literal(SPEC_VERSION)]),
   sliceKey: z.string().min(1).max(100),
   examples: z.array(SpecExampleSchema).max(MAX_SPEC_EXAMPLES),
   outOfScope: z.array(SpecOutOfScopeSchema).max(MAX_SPEC_OUT_OF_SCOPE),
@@ -230,15 +260,30 @@ export const SpecOperationSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('add-example'),
     ...exampleWords,
+    why: whySent.optional(),
     /** Present when the person is accepting one item a model drafted. */
     drafted: DraftedRefSchema.optional(),
   }),
-  z.strictObject({ type: z.literal('edit-example'), id: exampleId, ...exampleWords }),
+  z.strictObject({
+    type: z.literal('edit-example'),
+    id: exampleId,
+    ...exampleWords,
+    /** Left out, the why the example has is kept: a page from before whys loses none. Blank removes it. */
+    why: whySent.optional(),
+  }),
   z.strictObject({ type: z.literal('remove-example'), id: exampleId }),
   z.strictObject({
     type: z.literal('add-out-of-scope'),
     text: text(MAX_SPEC_LINE),
     laterSlice: line(100).nullable().default(null),
+    why: whySent.optional(),
+  }),
+  /** Writes, changes or (blank) takes away the why of one example or one out-of-scope line. */
+  z.strictObject({
+    type: z.literal('set-why'),
+    on: z.enum(['example', 'out-of-scope']),
+    id: z.string().min(1).max(100),
+    why: whySent,
   }),
   z.strictObject({ type: z.literal('remove-out-of-scope'), id: id('O') }),
   z.strictObject({
@@ -285,9 +330,10 @@ export const READY_CONDITION_IDS = [
   'out-of-scope',
   'open-questions',
   'scenarios',
+  'why',
 ] as const;
 
-/** One of the five conditions for a slice to be ready to build, answered with its reason. */
+/** One of the conditions for a slice to be ready to build (the book's five, and that it says why), answered with its reason. */
 export const ReadyConditionSchema = z.object({
   id: z.enum(READY_CONDITION_IDS),
   met: z.boolean(),

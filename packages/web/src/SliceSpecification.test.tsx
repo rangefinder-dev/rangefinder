@@ -66,6 +66,7 @@ const conditions = [
   { id: 'out-of-scope', met: true, reason: '1 line says what this slice will not do.' },
   { id: 'open-questions', met: false, reason: '1 open question would change what gets built.' },
   { id: 'scenarios', met: false, reason: 'The tester has not said that test scenarios are drafted.' },
+  { id: 'why', met: false, reason: 'No example and no out-of-scope line says why it is there.' },
 ];
 const gatherOn = { available: true, agent: 'some-model', reason: null, documents: null, leftToday: null };
 const gatherOff = {
@@ -134,7 +135,7 @@ describe('reading', () => {
     );
   });
 
-  it('shows what is out of scope, the open questions and the five ready conditions with their reasons', async () => {
+  it('shows what is out of scope, the open questions and the six ready conditions with their reasons', async () => {
     start(() => jsonResponse(200, pageOf()));
     await section();
     expect(screen.getByRole('list', { name: 'Out of scope' })).toHaveTextContent(
@@ -145,11 +146,12 @@ describe('reading', () => {
     expect(questions).toHaveTextContent('Who would know: Head of claims');
     expect(questions).toHaveTextContent('Its answer would change what gets built');
     const ready = within(screen.getByRole('list', { name: 'Ready to build?' })).getAllByRole('listitem');
-    expect(ready).toHaveLength(5);
+    expect(ready).toHaveLength(6);
+    expect(ready[5]).toHaveTextContent('Not met: The specification says why');
     expect(ready[0]).toHaveTextContent('Not met: The three perspectives have been through it together');
     expect(ready[0]).toHaveTextContent('No three-perspectives session has been held.');
     expect(ready[1]).toHaveTextContent('Met: Every acceptance criterion is an example someone could run');
-    expect(screen.getByText(/2 of 5 ready conditions are met/)).toBeVisible();
+    expect(screen.getByText(/2 of 6 ready conditions are met/)).toBeVisible();
   });
 
   it('shows nothing that is empty', async () => {
@@ -851,5 +853,157 @@ describe('accessibility habits', () => {
     for (const live of document.querySelectorAll('[role="status"], [role="alert"]')) {
       expect(live.querySelector('button')).toBeNull();
     }
+  });
+});
+
+describe('a why on a line', () => {
+  const WHY = 'A claim nobody can find again is a complaint to the regulator.';
+  const withWhys = () => {
+    const base = spec();
+    return {
+      ...base,
+      version: 2,
+      examples: [{ ...base.examples[0], why: WHY }, base.examples[1]],
+      outOfScope: [{ ...base.outOfScope[0], why: 'It needs the fraud rules first.' }],
+    };
+  };
+
+  it('is shown under its example and its out-of-scope line as the reason, and a line without one shows none', async () => {
+    start(() => jsonResponse(200, pageOf({ specification: withWhys() })));
+    await section();
+    const [first, second] = within(screen.getByRole('list', { name: 'Examples' })).getAllByRole('listitem');
+    expect(first).toHaveTextContent(`Why: ${WHY}`);
+    expect(second).not.toHaveTextContent('Why:');
+    expect(screen.getByRole('list', { name: 'Out of scope' })).toHaveTextContent(
+      'Why: It needs the fraud rules first.',
+    );
+    // Each line offers the one act: say why where there is none, change it where there is one.
+    expect(screen.getByRole('button', { name: 'Change the why of CLAIM-1-E1' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Say why for CLAIM-1-E2' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Change the why of out-of-scope line O1' })).toBeVisible();
+  });
+
+  it('saying why is one act: the why of that one line, against the revision that was read', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf()));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Say why for CLAIM-1-E2' }));
+    const field = screen.getByLabelText('Why: the rule, the risk, the cost or the number it serves');
+    await userEvent.type(field, 'An unreadable photo cannot be assessed.');
+    expect(posts()).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Save the why' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toEqual({
+      url: BASE,
+      body: {
+        revision: REV,
+        operation: {
+          type: 'set-why',
+          on: 'example',
+          id: 'CLAIM-1-E2',
+          why: 'An unreadable photo cannot be assessed.',
+        },
+      },
+    });
+  });
+
+  it('changing the why of an out-of-scope line starts from the one it has; saved blank, it is taken away', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf({ specification: withWhys() })));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Change the why of out-of-scope line O1' }));
+    const field = screen.getByLabelText('Why: the rule, the risk, the cost or the number it serves');
+    expect(field).toHaveValue('It needs the fraud rules first.');
+    await userEvent.clear(field);
+    await userEvent.click(screen.getByRole('button', { name: 'Save the why' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toEqual({ type: 'set-why', on: 'out-of-scope', id: 'O1', why: '' });
+  });
+
+  it('a new example and a new out-of-scope line can say why as they are added', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf()));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Add an example' }));
+    await userEvent.type(screen.getByLabelText('Given'), 'a claim');
+    await userEvent.type(screen.getByLabelText('When'), 'x');
+    await userEvent.type(screen.getByLabelText('Then'), 'y');
+    await userEvent.type(screen.getByLabelText('Why this example is here (optional)'), 'A rule.');
+    await userEvent.click(screen.getByRole('button', { name: 'Add this example' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toEqual({
+      type: 'add-example',
+      title: '',
+      given: 'a claim',
+      when: 'x',
+      then: 'y',
+      why: 'A rule.',
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Add an out-of-scope line' }));
+    await userEvent.type(screen.getByLabelText('What this slice will not do'), 'Refunds');
+    await userEvent.type(screen.getByLabelText('Why it is out of scope (optional)'), 'Later.');
+    await userEvent.click(screen.getByRole('button', { name: 'Add this line' }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]?.body.operation).toEqual({
+      type: 'add-out-of-scope',
+      text: 'Refunds',
+      laterSlice: null,
+      why: 'Later.',
+    });
+  });
+
+  it('editing an example shows its why and sends it with the edit', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf({ specification: withWhys() })));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit CLAIM-1-E1' }));
+    expect(screen.getByLabelText('Why this example is here (optional)')).toHaveValue(WHY);
+    await userEvent.click(screen.getByRole('button', { name: 'Save CLAIM-1-E1' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toMatchObject({ type: 'edit-example', id: 'CLAIM-1-E1', why: WHY });
+  });
+
+  it('is in the text copied from a draft', async () => {
+    const written: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    });
+    start(() => jsonResponse(200, pageOf({ canWrite: false, specification: withWhys() })));
+    await section();
+    // A draft is the page's own once one act has been tried on it.
+    await userEvent.click(screen.getByRole('button', { name: 'Say why for CLAIM-1-E2' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save the why' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy the draft as text' }));
+    await waitFor(() => expect(written).toHaveLength(1));
+    expect(written[0]).toContain(`  Then the claim appears in the claims team queue\n  Why: ${WHY}`);
+    expect(written[0]).toContain('(later: CLAIM-2)\n  Why: It needs the fraud rules first.');
+  });
+});
+
+describe('the reason for a decision', () => {
+  it('the form asks for it, and never holds a decision back for want of one', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf()));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Record a decision' }));
+    expect(
+      screen.getByText(
+        'Say why: the rule, the risk, the cost or the number the decision serves. A decision recorded without a reason is shown as having none.',
+      ),
+    ).toBeVisible();
+    await userEvent.type(screen.getByLabelText('What was decided'), 'Cap at 500');
+    await userEvent.click(screen.getByRole('button', { name: 'Record the decision' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toEqual({ type: 'add-decision', what: 'Cap at 500', why: '' });
+  });
+
+  it('a decision with no reason is pointed out in the log; one with a reason is not', async () => {
+    const decisions = [
+      { id: 'D1', what: 'Cap at 500', why: 'Pilot risk', by: 'Ben', at, drafted: null },
+      { id: 'D2', what: 'Photos are kept for a year', why: '', by: 'Ben', at, drafted: null },
+    ];
+    start(() => jsonResponse(200, pageOf({ specification: spec({ decisions }) })));
+    await section();
+    const rows = within(screen.getByRole('list', { name: 'Decision log' })).getAllByRole('listitem');
+    const text = (what: string) => rows.find((row) => row.textContent?.includes(what));
+    expect(text('Photos are kept')).toHaveTextContent('No reason given.');
+    expect(text('Cap at 500')).not.toHaveTextContent('No reason given.');
+    expect(text('Cap at 500')).toHaveTextContent('Why: Pilot risk');
   });
 });
