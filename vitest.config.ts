@@ -37,6 +37,7 @@ export const alias = {
 
 export default defineConfig({
   test: {
+    globalSetup: [fileURLToPath(new URL('./vitest.global-setup.ts', import.meta.url))],
     projects: [
       {
         resolve: { alias },
