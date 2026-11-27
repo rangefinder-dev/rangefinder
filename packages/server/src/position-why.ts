@@ -271,3 +271,36 @@ export async function readPositionWhys(
   const notes = await notesOf(deps, [...new Set(sliceKeys)].slice(0, MAX_POSITION_WHYS_READ));
   return new Map([...notes].map(([key, note]) => [key, note.why]));
 }
+
+/**
+ * For the roadmap: the why of each slice named, as one line to show under it. Read-only, and it
+ * names nobody: who wrote a why is on the slice's page. At most MAX_POSITION_WHYS_READ slices'
+ * notes are read, in the order given; a slice with none, past the bound, or whose note could not
+ * be read is not in the map. Where the slice it was written ahead of is no longer the one just
+ * below, the line says what it was ahead of then, by that slice's title (`titleOf`), never its key.
+ * The order is read (one list of the slices in flight) only when a why was found.
+ */
+export async function roadmapWhys(
+  deps: Pick<Deps, 'tracker'>,
+  sliceKeys: readonly string[],
+  titleOf: (key: string) => string | undefined,
+): Promise<Map<string, string>> {
+  const notes = await notesOf(deps, [...new Set(sliceKeys)].slice(0, MAX_POSITION_WHYS_READ));
+  if (notes.size === 0) return new Map();
+  const order = await orderBelow(
+    deps,
+    [...notes.keys()].map((key) => ({ key })),
+  );
+  return new Map(
+    [...notes].map(([key, note]) => {
+      const said = shown(note, order === null ? undefined : order.get(key));
+      if (!said.orderChanged || note.above === null) return [key, note.why];
+      const title = brief(
+        (titleOf(note.above) ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim(),
+        100,
+      );
+      const ahead = title === '' ? 'another slice' : `"${title}"`;
+      return [key, `${note.why} (Written when this was ahead of ${ahead}. The order has changed since.)`];
+    }),
+  );
+}

@@ -139,3 +139,17 @@ test('only a slice with a place in the order is numbered, and a slice with no da
   );
   expect(out.join('\n')).not.toMatch(/\d\. Title of (A-3|B-1)/);
 });
+
+test('roadmap prints why a slice is where it is under the slice, with no ticket key and nobody named', async () => {
+  const t = io();
+  expect(await run(['roadmap'], t.value)).toBe(0);
+  const text = t.out.join('\n');
+  expect(text).toContain(
+    '     Why here: The status screen is what the pilot group asked for first, and the photo slice cannot be shown without it.',
+  );
+  expect(text.match(/Why here:/g)).toHaveLength(1);
+  expect(text).not.toMatch(/Priya|\b(CLAIM|QUOTE|RENEW)-\d/);
+  const md = io();
+  expect(await run(['roadmap', '--markdown'], md.value)).toBe(0);
+  expect(md.out.join('\n')).toContain('Why here: The status screen is what the pilot group asked for first');
+});

@@ -2474,3 +2474,30 @@ describe('a move that breaks a gate', () => {
     expect(statusOf(h, 'CLAIM-3')).toBe('In QA');
   });
 });
+
+describe('what the roadmap costs Jira for the whys', () => {
+  test('one listing of comments for each slice in Now and Next, and nothing else beyond what it read before', async () => {
+    const h = harness({
+      board: { countBy: 'slice' },
+      tracker: jira({ enabled: true }, { writes: { enabled: true } }),
+    });
+    const draw = async () => {
+      h.live.deps().tracker.forget?.();
+      const before = h.all().length;
+      const res = await h.as(ADA).get('/api/roadmap');
+      expect(res.status).toBe(200);
+      const made = h.all().slice(before);
+      return {
+        shown: [...res.body.now.slices, ...res.body.next.slices].length as number,
+        listings: made.filter((call) => call.method === 'GET' && call.path.includes('/comment')).length,
+        others: made.filter((call) => !call.path.includes('/comment')).length,
+      };
+    };
+    const first = await draw();
+    expect(first.shown).toBeGreaterThan(3);
+    expect(first.shown).toBeLessThanOrEqual(30);
+    expect(first.listings).toBe(first.shown);
+    // No slice here has a why, so the order is not read for them: every other request is the roadmap's own.
+    expect(first.others).toBe(14);
+  });
+});
