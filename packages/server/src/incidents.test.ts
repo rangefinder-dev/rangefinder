@@ -1,8 +1,14 @@
 import { fileURLToPath } from 'node:url';
 import type { InMemoryTrackerWriter } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
-import { IncidentPageSchema, LEFT_BEHIND_MARKER, type User } from '@rangefinder-dev/core';
-import { readStructuredNote } from '@rangefinder-dev/ports';
+import {
+  BoardIncidentsSchema,
+  type Incident,
+  IncidentPageSchema,
+  LEFT_BEHIND_MARKER,
+  type User,
+} from '@rangefinder-dev/core';
+import { PortUnavailableError, readStructuredNote } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
 
@@ -196,4 +202,115 @@ test('the sample with Operate on: the incident closed with something recorded ho
   );
   expect(IncidentPageSchema.parse((await get('OPS-3')).body).leftBehind.state).toBe('none');
   expect(IncidentPageSchema.parse((await get('OPS-1')).body).leftBehind.state).toBe('none');
+});
+
+describe('walk the board: incidents closed in the last 30 days that left nothing recorded', () => {
+  const walk = async (app: ReturnType<typeof setup>['app'], team = '') => {
+    const res = await app.request(`/api/board${team}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { incidents?: unknown };
+    return body.incidents === undefined ? undefined : BoardIncidentsSchema.parse(body.incidents);
+  };
+  /** The sample's incidents replaced by these, closed on the days given before now. */
+  const closedOn = (
+    deps: ReturnType<typeof setup>['deps'],
+    daysAgo: number[],
+    team: string | null = 'claims',
+  ) => {
+    const made: Incident[] = daysAgo.map((days, at) => ({
+      key: `OPS-${100 + at}`,
+      title: `Incident ${100 + at}`,
+      url: null,
+      stage: 'closed',
+      open: false,
+      closedAt: new Date(Date.now() - days * 24 * 3600_000).toISOString(),
+      owningTeam: team,
+      updatedAt: null,
+    }));
+    const tracker = deps.tracker;
+    const real = tracker.listIncidents?.bind(tracker);
+    tracker.listIncidents = async (query) => {
+      const read = (await real?.(query)) ?? { incidents: [], problems: [], notRead: 0 };
+      return { ...read, incidents: made };
+    };
+    return made;
+  };
+
+  test('the sample: the one closed with nothing recorded is counted and listed, the one that left a test and an alert is not, and an open one never is; recording something takes it off', async () => {
+    const { app, post } = setup();
+    const before = await walk(app);
+    expect(before?.listed.map((one) => one.key)).toEqual(['OPS-3']);
+    expect(before).toMatchObject({ count: 1, more: 0, notLookedAt: 0, days: 30 });
+    expect(before?.listed[0]).toMatchObject({
+      title: 'Quote page timed out during the nightly import',
+      unreadable: false,
+    });
+    await post('OPS-3', { kind: 'nothing', value: 'A one-off.' });
+    expect((await walk(app))?.count).toBe(0);
+  });
+
+  test('oldest closed first; at most 10 are listed and the rest counted; at most 20 notes are read and how many were not looked at is said', async () => {
+    const { app, deps } = setup();
+    const made = closedOn(
+      deps,
+      Array.from({ length: 25 }, (_, at) => 1 + at),
+    );
+    let notes = 0;
+    const real = deps.tracker.getItemNote?.bind(deps.tracker);
+    deps.tracker.getItemNote = async (key, marker) => {
+      notes += 1;
+      return (await real?.(key, marker)) ?? null;
+    };
+    const said = await walk(app);
+    expect(notes).toBe(20);
+    // The oldest closed is the one closed 25 days ago: the last made.
+    expect(said?.listed.map((one) => one.key)).toEqual(
+      made
+        .slice()
+        .reverse()
+        .slice(0, 10)
+        .map((one) => one.key),
+    );
+    expect(said).toMatchObject({ count: 20, more: 10, notLookedAt: 5 });
+  });
+
+  test('a note that cannot be read is listed as that, never as nothing and never as something; a reading that fails says so and lists none', async () => {
+    const { app, deps, writer } = setup();
+    await writer?.upsertItemNote('OPS-3', {
+      marker: LEFT_BEHIND_MARKER,
+      text: 'Typed over.',
+      actor: { id: 'x', name: 'X', email: 'x@example.test' },
+    });
+    const said = await walk(app);
+    expect(said?.listed).toEqual([expect.objectContaining({ key: 'OPS-3', unreadable: true })]);
+    deps.tracker.listIncidents = async () => {
+      throw new PortUnavailableError('tracker', new Error('down'));
+    };
+    const failed = await walk(app);
+    expect(failed).toMatchObject({ count: 0, listed: [] });
+    expect(failed?.notes).toEqual([
+      'The incidents could not be read, so those closed with nothing recorded are not listed.',
+    ]);
+  });
+
+  test('a team\u2019s walk lists its own incidents and those with no team, and no other team\u2019s titles', async () => {
+    const { app } = setup();
+    // OPS-3 is the sales team's.
+    expect((await walk(app, '?team=sales'))?.listed.map((one) => one.key)).toEqual(['OPS-3']);
+    const claims = await walk(app, '?team=claims');
+    expect(claims?.listed).toEqual([]);
+    expect(JSON.stringify(claims)).not.toMatch(/Quote page timed out/);
+  });
+
+  test('with Operate off the walk says nothing of incidents, and reads none', async () => {
+    const { app, deps } = setup({ operate: false });
+    let read = 0;
+    const real = deps.tracker.listIncidents?.bind(deps.tracker);
+    deps.tracker.listIncidents = async (query) => {
+      read += 1;
+      return (await real?.(query)) ?? { incidents: [], problems: [], notRead: 0 };
+    };
+    expect(await walk(app)).toBeUndefined();
+    expect(read).toBe(0);
+  });
 });

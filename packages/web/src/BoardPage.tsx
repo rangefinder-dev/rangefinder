@@ -2,6 +2,8 @@ import {
   ActiveSlicesSchema,
   activeSlicesWords,
   BoardGatesSchema,
+  type BoardIncidents,
+  BoardIncidentsSchema,
   type BoardLearn,
   BoardLearnSchema,
   BoardSpecifySchema,
@@ -107,6 +109,8 @@ const BoardResponseSchema = z.object({
   shaped: ShapedAheadSchema.optional(),
   /** Only with the release module on: released, past the review date, and no Learn decision. */
   learn: BoardLearnSchema.optional(),
+  /** Only with Operate on: the incidents closed lately that left nothing recorded. */
+  incidents: BoardIncidentsSchema.optional(),
   /** Only when a team has more slices in build than its number: those teams. */
   activeSlices: ActiveSlicesSchema.optional(),
   /** Only when some slice in flight is not named in the form: how many, and the first few. */
@@ -307,6 +311,46 @@ function PastGates({ gates, level }: { gates: NonNullable<BoardResponse['gates']
 }
 
 /**
+ * Incidents closed lately with nothing recorded of what they left behind, oldest closed first.
+ * An incident that leaves nothing behind will happen again. It advises: nothing is moved or
+ * reopened by it, and no person is named.
+ */
+function IncidentsLeftNothing({ incidents, level }: { incidents: BoardIncidents; level: Level }) {
+  if (incidents.count === 0 && incidents.notLookedAt === 0 && incidents.notes.length === 0) return null;
+  const { count, days } = incidents;
+  return (
+    <section>
+      <Heading level={level}>Incidents closed with nothing left behind</Heading>
+      <p>
+        {count === 0
+          ? `No incident closed in the last ${days} days that was looked at has nothing recorded.`
+          : `${count} ${count === 1 ? 'incident' : 'incidents'} closed in the last ${days} days ${count === 1 ? 'has' : 'have'} nothing recorded of what ${count === 1 ? 'it' : 'they'} left behind.`}
+      </p>
+      {incidents.listed.length > 0 && (
+        <ul className="plain-list">
+          {incidents.listed.map((one) => (
+            <li key={one.key}>
+              <Link to={`/incidents/${encodeURIComponent(one.key)}`}>{one.key}</Link>{' '}
+              <LinkedText text={one.title} />:{' '}
+              {one.closedAt === null ? 'closed on a day not known' : `closed ${one.closedAt.slice(0, 10)}`}.
+              {one.unreadable && ' Its note of what it left behind cannot be read.'}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="muted">
+        {incidents.more > 0 && `And ${incidents.more} more. `}
+        {incidents.notLookedAt > 0 &&
+          `${incidents.notLookedAt} more closed ${incidents.notLookedAt === 1 ? 'incident was' : 'incidents were'} not looked at. `}
+        {incidents.notes.map((note) => `${note} `)}A test, an alert, a changed instruction, a toil item or a
+        slice, or the reason for nothing, is recorded on the incident{'\u2019'}s page. This advises: nothing
+        is moved or reopened by it.
+      </p>
+    </section>
+  );
+}
+
+/**
  * Released and not decided: the slices past their review date with no Learn decision, oldest
  * first. Released is not done. It advises: nothing is moved or closed by it.
  */
@@ -405,6 +449,7 @@ function Board({
   gates,
   shaped,
   learn,
+  incidents,
   names,
   activeSlices,
   level,
@@ -469,6 +514,7 @@ function Board({
       {specify && <NotReady specify={specify} level={level} />}
       {gates && <PastGates gates={gates} level={level} />}
       {learn && <ReleasedNotDecided learn={learn} level={level} />}
+      {incidents && <IncidentsLeftNothing incidents={incidents} level={level} />}
 
       <section>
         <Heading level={level}>Columns, nearest to done first</Heading>

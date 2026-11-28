@@ -1,7 +1,9 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   addLeftBehind,
+  type BoardIncidents,
   brief,
+  INCIDENT_CLOSED_DAYS,
   type Incident,
   type IncidentPage,
   LEFT_BEHIND_MARKER,
@@ -9,9 +11,16 @@ import {
   type LeftBehindNote,
   LeftBehindNoteSchema,
   leftBehindLines,
+  MAX_WALK_INCIDENTS,
+  MAX_WALK_INCIDENTS_LISTED,
   type User,
 } from '@rangefinder-dev/core';
-import { oneAtATime, readStructuredNote, structuredNoteText } from '@rangefinder-dev/ports';
+import {
+  oneAtATime,
+  PortUnavailableError,
+  readStructuredNote,
+  structuredNoteText,
+} from '@rangefinder-dev/ports';
 
 /*
  * What an incident left behind (the book's chapter 13): a test, an alert, a changed instruction,
@@ -158,4 +167,75 @@ export async function recordLeftBehind(
     }
     return page(deps, incident, back);
   });
+}
+
+const NOTES_AT_ONCE = 4;
+
+/**
+ * For the walk of the board: the incidents closed in the last INCIDENT_CLOSED_DAYS days with
+ * nothing recorded of what they left behind, oldest closed first. One reading of the incidents
+ * (the one the Team board's top row makes), and one listing of comments for each closed
+ * incident looked at: at most MAX_WALK_INCIDENTS, and how many were not looked at is said. A
+ * note that cannot be read is listed as that. A tracker that fails costs this part only.
+ */
+export async function boardIncidents(
+  deps: Pick<Deps, 'tracker'>,
+  team: string | null,
+): Promise<BoardIncidents | undefined> {
+  if (!deps.tracker.listIncidents || !deps.tracker.getItemNote) return undefined;
+  const none: BoardIncidents = {
+    days: INCIDENT_CLOSED_DAYS,
+    count: 0,
+    listed: [],
+    more: 0,
+    notLookedAt: 0,
+    notes: [],
+  };
+  let closed: Incident[];
+  const notes: string[] = [];
+  try {
+    const read = await deps.tracker.listIncidents(team === null ? {} : { owningTeam: team });
+    closed = read.incidents
+      .filter((one) => !one.open)
+      // Oldest closed first; one whose closing time is not known comes first of all.
+      .sort((a, b) => (a.closedAt ?? '').localeCompare(b.closedAt ?? '') || a.key.localeCompare(b.key, 'en'));
+    notes.push(...read.problems.map((problem) => brief(problem.message, 400)).slice(0, 5));
+  } catch (error) {
+    if (!(error instanceof PortUnavailableError)) throw error;
+    return {
+      ...none,
+      notes: ['The incidents could not be read, so those closed with nothing recorded are not listed.'],
+    };
+  }
+  const looked = closed.slice(0, MAX_WALK_INCIDENTS);
+  const found: BoardIncidents['listed'] = [];
+  let read = 0;
+  try {
+    for (let at = 0; at < looked.length; at += NOTES_AT_ONCE) {
+      const batch = looked.slice(at, at + NOTES_AT_ONCE);
+      const kept = await Promise.all(batch.map((one) => readLeftBehind(deps, one.key)));
+      batch.forEach((one, index) => {
+        read += 1;
+        const held = kept[index];
+        if (held === undefined || leftSomething(held)) return;
+        found.push({
+          key: one.key,
+          title: brief(one.title, 300),
+          closedAt: one.closedAt,
+          unreadable: held.state === 'unreadable',
+        });
+      });
+    }
+  } catch (error) {
+    if (!(error instanceof PortUnavailableError)) throw error;
+    notes.push('The tracker stopped answering part of the way: the rest were not looked at.');
+  }
+  return {
+    days: INCIDENT_CLOSED_DAYS,
+    count: found.length,
+    listed: found.slice(0, MAX_WALK_INCIDENTS_LISTED),
+    more: Math.max(0, found.length - MAX_WALK_INCIDENTS_LISTED),
+    notLookedAt: closed.length - read,
+    notes: notes.slice(0, 8),
+  };
 }

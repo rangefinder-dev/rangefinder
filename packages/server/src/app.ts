@@ -73,7 +73,7 @@ import { buildBoardColumns } from './board-views.js';
 import { buildChanges, FreshAsks } from './changes.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
-import { incidentPage, OperateItemError, recordLeftBehind } from './incidents.js';
+import { boardIncidents, incidentPage, OperateItemError, recordLeftBehind } from './incidents.js';
 import { withLearnNotesOnce } from './learn.js';
 import { boardLearn } from './learn-undecided.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
@@ -580,6 +580,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
                 }),
             }
           : {}),
+        // With Operate on, the walk also lists the incidents closed lately that left nothing
+        // recorded. With it off nothing is read of them and nothing is said.
+        ...(config.modules.operate === true ? { incidents: (team) => boardIncidents(deps, team) } : {}),
       }),
     );
   });

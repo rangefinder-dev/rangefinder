@@ -121,3 +121,45 @@ test('the incident page costs Jira 2 requests: the incident, and one listing of 
   // With a note there it costs the same.
   expect(await cost(() => get('/api/incidents/CLAIM-900'))).toBe(2);
 });
+
+test('the walk’s new part costs Jira the reading of incidents (2 searches) and one listing of comments for each closed incident, at most 20; with Operate off it costs nothing', async () => {
+  const closed = (n: number) =>
+    Array.from({ length: n }, (_, at) =>
+      item(`CLAIM-${900 + at}`, 'Incident', 'closed', {
+        resolutiondate: `2026-11-${String(1 + (at % 20)).padStart(2, '0')}T08:00:00.000+0000`,
+      }),
+    );
+  const walkCost = async (issues: JiraIssue[], modules: Record<string, unknown> = {}) => {
+    const { get, cost } = itemsOver(issues, { modules });
+    // Once first, so that what is asked once only (who the account is, the fields) is not counted.
+    await get('/api/board');
+    return cost(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return get('/api/board?team=claims');
+    });
+  };
+  const off = await walkCost(closed(3), { operate: false });
+  const none = await walkCost([item('CLAIM-900', 'Incident', 'in-build')]);
+  const three = await walkCost(closed(3));
+  const many = await walkCost(closed(25));
+  expect(none - off).toBe(2);
+  expect(three - off).toBe(2 + 3);
+  expect(many - off).toBe(2 + 20);
+});
+
+test('the Team board costs Jira what it did: the same with Operate on as off, with incidents and their notes there', async () => {
+  const issues = [
+    item('CLAIM-900', 'Incident', 'in-build'),
+    item('CLAIM-901', 'Incident', 'closed', { resolutiondate: '2026-11-12T08:00:00.000+0000' }),
+    item('CLAIM-910', 'Toil', 'ready'),
+  ];
+  const boardCost = async (modules: Record<string, unknown>) => {
+    const { get, cost } = itemsOver(issues, { modules });
+    return cost(() => get('/api/board/columns'));
+  };
+  const on = await boardCost({ operate: true });
+  expect(on).toBe(await boardCost({ operate: false }));
+  // The slices in flight, their tasks, the team's field, and the incidents' two searches (open,
+  // and closed lately): what it was before incidents had a page (the pin in operate-cost.test.ts).
+  expect(on).toBe(5);
+});

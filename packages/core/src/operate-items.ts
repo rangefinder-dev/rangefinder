@@ -279,3 +279,35 @@ export const IncidentPageSchema = z.object({
   notes: z.array(z.string().max(600)).max(10).default([]),
 });
 export type IncidentPage = z.infer<typeof IncidentPageSchema>;
+
+/** How many closed incidents one walk reads the note of: the oldest closed first. */
+export const MAX_WALK_INCIDENTS = 20;
+export const MAX_WALK_INCIDENTS_LISTED = 10;
+
+/**
+ * For the walk of the board: the incidents closed in the last `days` days that left nothing
+ * recorded, oldest closed first. Advice: nothing is moved or reopened by it. No person is in it.
+ */
+export const BoardIncidentsSchema = z.object({
+  /** How far back a closed incident is looked at. */
+  days: z.number().int().min(1),
+  /** How many of those looked at have nothing recorded, or a note that cannot be read. */
+  count: z.number().int().min(0),
+  listed: z
+    .array(
+      z.object({
+        key: z.string().min(1).max(100),
+        title: z.string().max(300),
+        closedAt: z.iso.datetime().nullable(),
+        /** True when a note is there and cannot be read: not known to have left anything. */
+        unreadable: z.boolean(),
+      }),
+    )
+    .max(MAX_WALK_INCIDENTS_LISTED),
+  /** Counted and not listed. */
+  more: z.number().int().min(0),
+  /** Closed incidents whose note was not read: past the most one walk reads, or after a reading failed. */
+  notLookedAt: z.number().int().min(0),
+  notes: z.array(z.string().max(600)).max(8).default([]),
+});
+export type BoardIncidents = z.infer<typeof BoardIncidentsSchema>;
