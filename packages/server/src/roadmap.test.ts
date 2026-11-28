@@ -299,7 +299,14 @@ test('it reads and writes nothing: the same readings the Upstream board makes, a
   const shown = keysOf(drawn).length;
   expect(shown).toBeLessThanOrEqual(30);
   expect(calls.splice(0).sort()).toEqual(
-    [...upstream, 'listFeatures', ...Array.from({ length: shown }, () => 'getNotes'), 'listSlices'].sort(),
+    [
+      ...upstream,
+      'listFeatures',
+      ...Array.from({ length: shown }, () => 'getNotes'),
+      'listSlices',
+      // And one note read from the ticket of each feature in Later, for its rough count.
+      ...Array.from({ length: drawn.later.features.length }, () => 'getFeatureNote'),
+    ].sort(),
   );
 });
 
@@ -415,6 +422,7 @@ test('one team costs one more list of slices than every team: the features are j
       'listSlices',
       ...Array.from({ length: keysOf(drawn).length }, () => 'getNotes'),
       'listSlices',
+      ...Array.from({ length: drawn.later.features.length }, () => 'getFeatureNote'),
     ].sort(),
   );
 });

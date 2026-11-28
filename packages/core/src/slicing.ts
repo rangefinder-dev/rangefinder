@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import {
+  FORECAST_HORIZON_WEEKS,
+  FORECAST_SEED,
+  FORECAST_TRIALS,
+  MIN_FORECAST_WEEKS,
+  mulberry32,
+} from './flow.js';
 import { isRealDay, isReviewDay } from './learn.js';
 import { PositionWhyResponseSchema, PositionWhySchema } from './position-why.js';
 import { roadmapDay } from './roadmap.js';
@@ -241,3 +248,184 @@ export const PositionWhyWithCardSchema = PositionWhyResponseSchema.extend({
   card: SliceCardResponseSchema.optional(),
 });
 export type PositionWhyWithCard = z.infer<typeof PositionWhyWithCardSchema>;
+
+// --- the rough count of slices of a feature (a note on the feature's own ticket) ---
+
+export const ROUGH_COUNT_VERSION = 1;
+/** The most slices a rough count may say. Past it the number is a slip of the hand. */
+export const MAX_ROUGH_COUNT = 200;
+export const MAX_EARLIER_ROUGH_COUNTS = 5;
+/** How many features' notes one roadmap reads. More are counted and not read. */
+export const MAX_FEATURE_NOTES_READ = 30;
+
+const count = z.number().int().min(1).max(MAX_ROUGH_COUNT);
+const range = { low: count, high: count };
+
+export const RoughCountNoteSchema = z
+  .strictObject({
+    version: z.literal(ROUGH_COUNT_VERSION),
+    featureKey: z.string().min(1).max(100),
+    ...range,
+    by: line(80),
+    at: z.iso.datetime(),
+    /** The values written before this one, newest first. Left out when there is none. */
+    earlier: z
+      .array(z.strictObject({ ...range, by: line(80), at: z.iso.datetime() }))
+      .max(MAX_EARLIER_ROUGH_COUNTS)
+      .optional(),
+  })
+  .refine((note) => note.low <= note.high, 'the low count is more than the high count');
+export type RoughCountNote = z.infer<typeof RoughCountNoteSchema>;
+
+/** One person's one act: the count, as a range. A single number is a range of one. */
+export const RoughCountRequestSchema = z
+  .strictObject(range)
+  .refine((value) => value.low <= value.high, 'the low count is more than the high count');
+export type RoughCountRequest = z.infer<typeof RoughCountRequestSchema>;
+
+/** "roughly 4 to 7 slices", or "roughly 5 slices". */
+export function roughCountSaid(rough: { low: number; high: number }): string {
+  return rough.low === rough.high
+    ? `roughly ${rough.low} ${rough.low === 1 ? 'slice' : 'slices'}`
+    : `roughly ${rough.low} to ${rough.high} slices`;
+}
+
+/** The readable part of the note, for whoever reads the feature's ticket. Nothing reads it back. */
+export function roughCountNoteLines(note: RoughCountNote): { summary: string; more: string[] } {
+  const earlier = note.earlier ?? [];
+  return {
+    summary: `Rough count for ${note.featureKey}, from a rough slicing: ${roughCountSaid(note)}.`,
+    more: [
+      `Written by ${note.by} on ${note.at.slice(0, 10)}.`,
+      ...(earlier.length > 0
+        ? [
+            'Earlier values, newest first:',
+            ...earlier.map((one) => `- ${one.at.slice(0, 10)}, ${one.by}: ${roughCountSaid(one)}.`),
+          ]
+        : []),
+    ],
+  };
+}
+
+const shownCount = { low: z.number().int().min(1), high: z.number().int().min(1) };
+/** A feature's rough count as its page shows it. */
+export const RoughCountShownSchema = z.object({
+  ...shownCount,
+  by: z.string().max(80),
+  at: z.iso.datetime(),
+  earlier: z
+    .array(z.object({ ...shownCount, by: z.string().max(80), at: z.iso.datetime() }))
+    .max(MAX_EARLIER_ROUGH_COUNTS)
+    .default([]),
+});
+export type RoughCountShown = z.infer<typeof RoughCountShownSchema>;
+
+export interface RoughWeeksInput {
+  /** Slices released in each whole week the history reaches: the figures Reporting's forecast is made from. */
+  weekly: readonly number[];
+  low: number;
+  high: number;
+  seed?: number;
+  trials?: number;
+  horizonWeeks?: number;
+}
+
+export interface RoughWeeks {
+  /** Why there are no weeks, in Reporting's words. Null when there are. */
+  why: string | null;
+  weeks: { low: number; high: number } | null;
+}
+
+/**
+ * How many weeks a rough count of slices would take at the team's own weekly rate, as a range
+ * and never a date. Worked out by the method of Reporting's forecast, with its seed, its number
+ * of trials and its horizon:
+ *
+ * each trial plays the coming weeks one at a time, each releasing as many slices as one week of
+ * the history did, picked at random with every week equally likely, and notes the week in which
+ * it had released `low` slices and the week in which it had released `high`. The low end of the
+ * range is the week by which half of the trials had released `low` slices (the 50% figure for
+ * the low count). The high end is the week by which 85 in a hundred had released `high` slices
+ * (the 85% figure for the high count).
+ *
+ * It assumes the team does nothing else, that the coming weeks are like those of the history,
+ * and that slices are much of a size. With fewer than six whole weeks of history, or nothing
+ * released in them, or a high end past the horizon, there are no weeks, and it says why.
+ */
+export function roughWeeks(input: RoughWeeksInput): RoughWeeks {
+  const weekly = [...input.weekly];
+  const none = (why: string): RoughWeeks => ({ why, weeks: null });
+  if (weekly.some((n) => !Number.isInteger(n) || n < 0)) {
+    return none('the weekly figures are not whole counts, so nothing can be worked out from them.');
+  }
+  if (weekly.length < MIN_FORECAST_WEEKS) {
+    return none(
+      `${weekly.length} whole ${weekly.length === 1 ? 'week' : 'weeks'} of history, and at least ${MIN_FORECAST_WEEKS} are needed for a forecast.`,
+    );
+  }
+  if (weekly.every((n) => n === 0)) {
+    return none(
+      `nothing was released in the ${weekly.length} whole weeks of history, so there is no rate to forecast from.`,
+    );
+  }
+  const low = Math.max(1, Math.floor(input.low));
+  const high = Math.max(low, Math.floor(input.high));
+  const trials = Math.min(20_000, Math.max(1, Math.floor(input.trials ?? FORECAST_TRIALS)));
+  const horizon = Math.min(520, Math.max(1, Math.floor(input.horizonWeeks ?? FORECAST_HORIZON_WEEKS)));
+  const random = mulberry32(input.seed ?? FORECAST_SEED);
+  const reachedLow: number[] = [];
+  const reachedHigh: number[] = [];
+  for (let trial = 0; trial < trials; trial += 1) {
+    let done = 0;
+    let week = 0;
+    let atLow = Number.POSITIVE_INFINITY;
+    while (done < high && week < horizon) {
+      week += 1;
+      done += weekly[Math.floor(random() * weekly.length)] as number;
+      if (done >= low && atLow === Number.POSITIVE_INFINITY) atLow = week;
+    }
+    reachedLow.push(atLow);
+    reachedHigh.push(done >= high ? week : Number.POSITIVE_INFINITY);
+  }
+  const at = (weeks: number[], share: number): number =>
+    [...weeks].sort((a, b) => a - b)[Math.ceil(share * weeks.length) - 1] ?? Number.POSITIVE_INFINITY;
+  const first = at(reachedLow, 0.5);
+  const last = at(reachedHigh, 0.85);
+  if (!Number.isFinite(first) || !Number.isFinite(last)) {
+    return none(`more than ${horizon} weeks away at the recent rate.`);
+  }
+  return { why: null, weeks: { low: first, high: last } };
+}
+
+/**
+ * A feature's rough size in words: its rough count, and the weeks where there are some. Weeks
+ * are a range of weeks of work, never a date. Null when there is no rough count.
+ */
+export function roughSizedWords(feature: {
+  rough?: { low: number; high: number } | undefined;
+  weeks?: { low: number; high: number } | undefined;
+}): string | null {
+  if (!feature.rough) return null;
+  const said = roughCountSaid(feature.rough);
+  if (!feature.weeks) return said;
+  const { low, high } = feature.weeks;
+  const weeks = low === high ? `${low} ${low === 1 ? 'week' : 'weeks'}` : `${low} to ${high} weeks`;
+  const n = `${feature.rough.low} ${feature.rough.low === 1 ? 'slice' : 'slices'}`;
+  const shares =
+    feature.rough.low !== feature.rough.high
+      ? `50% for ${n}, 85% for ${feature.rough.high}`
+      : low === high
+        ? '50% and 85% alike'
+        : `50% and 85% for ${n}`;
+  return `${said}, ${weeks} at the recent rate if nothing else were in its way (${shares})`;
+}
+
+/** What a feature's page shows of its slicing: its rough count, where a person has written one. */
+export const FeatureSlicingResponseSchema = z.object({
+  /** False where writing to the tracker is off, or the tracker keeps no notes on a feature. */
+  canWrite: z.boolean(),
+  feature: z.object({ key: z.string().max(100), title: z.string().max(500) }),
+  roughCount: RoughCountShownSchema.nullable(),
+  notices: z.array(z.string().max(600)).max(8).default([]),
+});
+export type FeatureSlicingResponse = z.infer<typeof FeatureSlicingResponseSchema>;

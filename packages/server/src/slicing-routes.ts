@@ -1,7 +1,9 @@
 import { chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import {
   type ErrorResponse,
+  type FeatureSlicingResponse,
   NEEDED_BY_DATE_RULE,
+  RoughCountRequestSchema,
   SliceCardRequestSchema,
   type SliceCardResponse,
   type SliceCardsResponse,
@@ -10,7 +12,14 @@ import {
 import type { Context, Hono } from 'hono';
 import type { z } from 'zod';
 import type { Reporting } from './reporting.js';
-import { readSliceCard, SlicingRequestError, sliceCardsFor, writeSliceCard } from './slicing.js';
+import {
+  readFeatureSlicing,
+  readSliceCard,
+  SlicingRequestError,
+  sliceCardsFor,
+  writeRoughCount,
+  writeSliceCard,
+} from './slicing.js';
 
 type Env = {
   Variables: { user: User; deps: Deps };
@@ -66,6 +75,17 @@ export function registerSlicingRoutes(app: Hono<Env>, options: SlicingRouteOptio
     '/api/slices/:key/card',
     writing(SliceCardRequestSchema, (c, request) =>
       writeSliceCard(c.get('deps'), key(c), request, c.get('user'), options.reporting),
+    ),
+  );
+  // A feature's rough count of slices: a note on the feature's own ticket.
+  app.get(
+    '/api/features/:key/slicing',
+    answering<FeatureSlicingResponse>((c) => readFeatureSlicing(c.get('deps'), key(c))),
+  );
+  app.post(
+    '/api/features/:key/rough-count',
+    writing(RoughCountRequestSchema, (c, request) =>
+      writeRoughCount(c.get('deps'), key(c), request, c.get('user')),
     ),
   );
   // The cards and the position whys of the slices a board shows, from one reading of each

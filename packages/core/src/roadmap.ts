@@ -3,6 +3,7 @@ import { type Modules, TrackerProblemSchema } from './contract.js';
 import { compareRank } from './rank.js';
 import { mdText } from './report.js';
 import { type Feature, LinkUrlSchema } from './slice.js';
+import { roughSizedWords } from './slicing.js';
 import { isInDelivery, isReleased, type Stage, stageIndex } from './stage.js';
 
 /**
@@ -66,6 +67,14 @@ export const RoadmapFeatureSchema = z.strictObject({
   othersReleased: z.boolean(),
   /** Its best-ranked slice. Null is a bare noun: the page points it out. */
   firstSlice: z.strictObject({ key: Key, title: Title }).nullable(),
+  /** The rough count of slices a person wrote on the feature from a rough slicing, as a range. */
+  rough: z.strictObject({ low: z.number().int().min(1), high: z.number().int().min(1) }).optional(),
+  /**
+   * Weeks of work the rough count would take at the team's own weekly rate, as a range: the 50%
+   * figure for the low count to the 85% figure for the high. Never a date. Only with a rough
+   * count, and only where Reporting has the history for it.
+   */
+  weeks: z.strictObject({ low: z.number().int().min(1), high: z.number().int().min(1) }).optional(),
 });
 export type RoadmapFeature = z.infer<typeof RoadmapFeatureSchema>;
 
@@ -111,6 +120,23 @@ export const ROADMAP_NO_ORDER =
 export const ROADMAP_UNREAD_FEATURE = 'a feature that could not be read';
 
 export type RoadmapBandName = 'now' | 'next' | 'later';
+
+/**
+ * A feature's size in words: what exists ("2 slices so far", "not sliced yet"), and its rough
+ * count with the weeks where a person has written one. With a rough count and no slice yet, the
+ * rough count is its size.
+ */
+export function roadmapFeatureSized(
+  feature: Pick<RoadmapFeature, 'slices' | 'othersReleased' | 'rough' | 'weeks'>,
+): string {
+  const rough = roughSizedWords(feature);
+  if (rough === null) return roadmapSized(feature.slices, feature.othersReleased);
+  return feature.slices === 0 ? rough : `${roadmapSized(feature.slices, feature.othersReleased)}; ${rough}`;
+}
+
+/** Said once under Later when any feature there carries weeks. */
+export const ROADMAP_WEEKS_NOTE =
+  'The weeks beside a rough count are weeks of work at the rate slices have gone out lately, not dates: the low end is when half of the forecast trials had released the low count, the high end when 85 in a hundred had released the high count, if the team did nothing else.';
 
 /** The three bands' plain headings, in the order they are read. */
 export const ROADMAP_HEADINGS: Record<RoadmapBandName, string> = { now: 'Now', next: 'Next', later: 'Later' };
@@ -380,7 +406,7 @@ function roadmapNotes(roadmap: RoadmapResponse): string[] {
 
 /** A feature of Later in one line after its name: its size, and its first slice or that it has none. */
 export function roadmapFeatureWords(feature: RoadmapFeature): string {
-  return `${roadmapSized(feature.slices, feature.othersReleased)}. ${
+  return `${roadmapFeatureSized(feature)}. ${
     feature.firstSlice === null ? `${ROADMAP_BARE_NOUN}.` : `First slice: ${feature.firstSlice.title}`
   }`;
 }
@@ -427,7 +453,7 @@ export function roadmapMarkdown(roadmap: RoadmapResponse, options: RoadmapCopyOp
   band('later', roadmap.later.features.length === 0);
   for (const feature of roadmap.later.features) {
     out.push(
-      `- ${key(feature.key)}**${mdText(feature.title)}** (${roadmapSized(feature.slices, feature.othersReleased)}). ${
+      `- ${key(feature.key)}**${mdText(feature.title)}** (${roadmapFeatureSized(feature)}). ${
         feature.firstSlice === null
           ? `${ROADMAP_BARE_NOUN}.`
           : `First slice: ${mdText(feature.firstSlice.title)}`

@@ -2533,6 +2533,7 @@ describe('what the roadmap costs Jira for the whys', () => {
       const made = h.all().slice(before);
       return {
         shown: [...res.body.now.slices, ...res.body.next.slices].length as number,
+        later: res.body.later.features.length as number,
         listings: made.filter((call) => call.method === 'GET' && call.path.includes('/comment')).length,
         others: made.filter((call) => !call.path.includes('/comment')).length,
       };
@@ -2540,9 +2541,13 @@ describe('what the roadmap costs Jira for the whys', () => {
     const first = await draw();
     expect(first.shown).toBeGreaterThan(3);
     expect(first.shown).toBeLessThanOrEqual(30);
-    expect(first.listings).toBe(first.shown);
-    // No slice here has a why, so the order is not read for them: every other request is the roadmap's own.
-    expect(first.others).toBe(14);
+    // And since a feature in Later may carry a rough count: one listing of the comments of each
+    // feature there, and one reading of its ticket to see that it is a feature.
+    expect(first.later).toBe(2);
+    expect(first.listings).toBe(first.shown + first.later);
+    // No slice here has a why, so the order is not read for them: every other request is the
+    // roadmap's own 14, and the one reading of each of the two features in Later.
+    expect(first.others).toBe(14 + first.later);
   });
 });
 

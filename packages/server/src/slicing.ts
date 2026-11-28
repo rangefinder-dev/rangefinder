@@ -1,9 +1,18 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  type Feature,
+  type FeatureSlicingResponse,
   isInDelivery,
+  MAX_EARLIER_ROUGH_COUNTS,
   MAX_EARLIER_SLICE_CARDS,
+  MAX_FEATURE_NOTES_READ,
   MAX_SLICE_CARDS_READ,
   neededByAgainstLikely,
+  ROUGH_COUNT_VERSION,
+  type RoughCountNote,
+  RoughCountNoteSchema,
+  type RoughCountRequest,
+  roughCountNoteLines,
   SIZE_WORDS,
   SLICE_CARD_VERSION,
   type Slice,
@@ -315,4 +324,219 @@ export async function sliceCardsFor(
     late,
     notRead: wanted.length - looked.length,
   };
+}
+
+/*
+ * Notes on a feature's own ticket: its rough count of slices, from a rough slicing. Written
+ * through the writer's note on a feature, as the feature's shape is: only where tracker.writes
+ * is on and the tracker keeps notes on a feature, as a signed-in person's explicit act. Earlier
+ * values stay in the note. A note that cannot be read is never written over.
+ */
+
+export const ROUGH_COUNT_MARKER = 'rough-count';
+
+const FEATURE_UNREADABLE = (what: string): string =>
+  `There is a note on the feature's ticket holding ${what} that Rangefinder could not read: it was written by a newer version, or it is damaged. It is left as it is, and nothing is written over it.`;
+
+interface KeptOnFeature<T> {
+  note: T | null;
+  problem: string | null;
+  /** True when a note is there that cannot be read: a write is then refused. */
+  blocked: boolean;
+}
+
+/** One note of a kind on a feature's ticket, read by the rule every such note goes by. */
+async function readFeatureKept<T extends { featureKey: string }>(
+  deps: Pick<Deps, 'tracker'>,
+  featureKey: string,
+  marker: string,
+  what: string,
+  parse: (data: unknown) => T | null,
+): Promise<KeptOnFeature<T>> {
+  const held = (await deps.tracker.getFeatureNote?.(featureKey, marker)) ?? null;
+  if (!held) return { note: null, problem: null, blocked: false };
+  const note = parse(readStructuredNote(held.text));
+  if (!note || note.featureKey !== featureKey) {
+    return { note: null, problem: FEATURE_UNREADABLE(what), blocked: true };
+  }
+  return { note, problem: null, blocked: false };
+}
+
+const parseRoughCount = (data: unknown): RoughCountNote | null => {
+  const read = RoughCountNoteSchema.safeParse(data);
+  return read.success ? read.data : null;
+};
+
+export const readRoughCountNote = (deps: Pick<Deps, 'tracker'>, featureKey: string) =>
+  readFeatureKept(deps, featureKey, ROUGH_COUNT_MARKER, 'its rough count of slices', parseRoughCount);
+
+async function featureOrFail(deps: Pick<Deps, 'tracker'>, key: string): Promise<Feature> {
+  const feature = await deps.tracker.getFeature(key);
+  if (!feature) throw new SlicingRequestError('feature_not_found', 404);
+  return feature;
+}
+
+type FeatureDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>;
+
+const canWriteFeature = (deps: Pick<Deps, 'tracker' | 'trackerWriter'>): boolean =>
+  deps.trackerWriter?.upsertFeatureNote !== undefined && deps.tracker.getFeatureNote !== undefined;
+
+async function featurePage(deps: FeatureDeps, feature: Feature): Promise<FeatureSlicingResponse> {
+  const rough = await readRoughCountNote(deps, feature.key);
+  return {
+    canWrite: canWriteFeature(deps),
+    feature: { key: feature.key, title: feature.title.slice(0, 500) },
+    roughCount: rough.note
+      ? {
+          low: rough.note.low,
+          high: rough.note.high,
+          by: rough.note.by,
+          at: rough.note.at,
+          earlier: rough.note.earlier ?? [],
+        }
+      : null,
+    notices: [rough.problem].filter((one): one is string => one !== null),
+  };
+}
+
+/** What a feature's page shows of its slicing. Reads only. */
+export async function readFeatureSlicing(
+  deps: FeatureDeps,
+  featureKey: string,
+): Promise<FeatureSlicingResponse> {
+  return featurePage(deps, await featureOrFail(deps, featureKey));
+}
+
+/**
+ * Writes one note on a feature's ticket in place of the one read, one act at a time, and reads
+ * it back: what is answered is what the ticket holds, and it must be this act's.
+ */
+async function writeFeatureNote<T extends { featureKey: string; at: string; by: string }>(
+  deps: FeatureDeps,
+  feature: Feature,
+  user: User,
+  kind: {
+    marker: string;
+    read: (deps: Pick<Deps, 'tracker'>, key: string) => Promise<KeptOnFeature<T>>;
+    make: (kept: T | null, who: { by: string; at: string }) => T;
+    words: (note: T) => { summary: string; more: string[] };
+  },
+): Promise<{ before: T | null; note: T }> {
+  const writer = deps.trackerWriter;
+  if (!writer?.upsertFeatureNote || !deps.tracker.getFeatureNote) {
+    throw new SlicingRequestError('writes_off', 409);
+  }
+  const write = writer.upsertFeatureNote.bind(writer);
+  return oneAtATime(`${kind.marker}\u0001${feature.key}`, async () => {
+    deps.tracker.forgetNotes?.();
+    const kept = await kind.read(deps, feature.key);
+    if (kept.blocked) throw new SlicingRequestError('note_unreadable', 409, kept.problem ?? undefined);
+    const note = kind.make(kept.note, { by: personName(user), at: deps.clock.now().toISOString() });
+    const words = kind.words(note);
+    let written: Awaited<ReturnType<typeof write>>;
+    try {
+      written = await write(feature.key, {
+        marker: kind.marker,
+        text: structuredNoteText(words.summary, note, words.more),
+        actor: user,
+      });
+    } finally {
+      deps.tracker.forget?.();
+    }
+    if (written === null) throw new SlicingRequestError('feature_not_found', 404);
+    const back = await kind.read(deps, feature.key);
+    if (back.note?.at !== note.at || back.note.by !== note.by) {
+      throw new SlicingRequestError(
+        'not_kept',
+        502,
+        'The note could not be read back from the feature’s ticket as it was written. Read the page again before trying once more.',
+      );
+    }
+    return { before: kept.note, note };
+  });
+}
+
+const EARLIEST_VALUE_DROPPED = 'The earliest of the earlier values is no longer kept.';
+
+/**
+ * One person's explicit act: this is the feature's rough count of slices, from a rough slicing.
+ * Kept with who and when; the values before it stay in the note, the last few.
+ */
+export async function writeRoughCount(
+  deps: FeatureDeps,
+  featureKey: string,
+  request: RoughCountRequest,
+  user: User,
+): Promise<FeatureSlicingResponse> {
+  const feature = await featureOrFail(deps, featureKey);
+  const { before } = await writeFeatureNote<RoughCountNote>(deps, feature, user, {
+    marker: ROUGH_COUNT_MARKER,
+    read: readRoughCountNote,
+    make: (kept, who) =>
+      RoughCountNoteSchema.parse({
+        version: ROUGH_COUNT_VERSION,
+        featureKey: feature.key,
+        low: request.low,
+        high: request.high,
+        ...who,
+        ...(kept
+          ? {
+              earlier: [
+                { low: kept.low, high: kept.high, by: kept.by, at: kept.at },
+                ...(kept.earlier ?? []),
+              ].slice(0, MAX_EARLIER_ROUGH_COUNTS),
+            }
+          : {}),
+      }),
+    words: roughCountNoteLines,
+  });
+  const answer = await featurePage(deps, feature);
+  const dropped = (before?.earlier ?? []).length >= MAX_EARLIER_ROUGH_COUNTS;
+  return dropped ? { ...answer, notices: [...answer.notices, EARLIEST_VALUE_DROPPED].slice(0, 8) } : answer;
+}
+
+/**
+ * The rough counts of the features named, for the roadmap's Later band: at most
+ * MAX_FEATURE_NOTES_READ are read, in the order asked, a few at a time. A feature with none,
+ * whose note does not read, or that could not be reached, is not in the map.
+ */
+export async function roughCountsOf(
+  deps: Pick<Deps, 'tracker'>,
+  featureKeys: readonly string[],
+): Promise<{ counts: Map<string, { low: number; high: number }>; notRead: number }> {
+  const wanted = [...new Set(featureKeys)];
+  const looked = deps.tracker.getFeatureNote ? wanted.slice(0, MAX_FEATURE_NOTES_READ) : [];
+  const counts = new Map<string, { low: number; high: number }>();
+  const read = await inBatches(looked, AT_ONCE, async (key) => {
+    try {
+      return (await readRoughCountNote(deps, key)).note;
+    } catch (error) {
+      if (error instanceof PortUnavailableError) return null;
+      throw error;
+    }
+  });
+  looked.forEach((key, index) => {
+    const note = read[index];
+    if (note) counts.set(key, { low: note.low, high: note.high });
+  });
+  return { counts, notRead: deps.tracker.getFeatureNote ? wanted.length - looked.length : 0 };
+}
+
+/**
+ * The slices released in each whole week of Reporting's history for a team: the very figures its
+ * forecast is made from. Null where Reporting is off, has no history, or fails.
+ */
+export async function weeklyReleased(
+  deps: Pick<Deps, 'tracker' | 'config' | 'clock'>,
+  team: string | null,
+  reporting: Reporting | null,
+): Promise<number[] | null> {
+  if (reporting === null) return null;
+  try {
+    const flow = await reporting.flow(deps as Parameters<Reporting['flow']>[0], team);
+    if (flow.flow === null) return null;
+    return flow.flow.throughput.released.weeks.filter((n): n is number => n !== null);
+  } catch {
+    return null;
+  }
 }

@@ -13,20 +13,24 @@ const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url)
 const NOW = new Date('2026-11-23T00:00:00.000Z');
 /** What one drawing of the roadmap cost the stand-in for Jira for these five slices before needed-by points were read. */
 const ROADMAP_REQUESTS_BEFORE_NEEDED_BY = 9;
+/** The same with one feature in Later: the 11 it cost before, and two requests for its rough count. */
+const ROADMAP_REQUESTS_WITH_ONE_LATER_FEATURE = 13;
 
-function over(building: number, waiting: number) {
+function over(building: number, waiting: number, asked = 0) {
   const stages = [
     ...Array.from({ length: building }, () => 'in-build' as const),
     ...Array.from({ length: waiting }, () => 'committed' as const),
+    // Proposed slices of one feature nobody has started: the feature is in Later.
+    ...Array.from({ length: asked }, () => 'proposed' as const),
   ];
   const jira = fakeJira(
     {
-      features: [],
+      features: asked > 0 ? [{ key: 'CLAIM-900', title: 'Cancel a policy', url: null }] : [],
       slices: stages.map((stage, n) => ({
         key: `CLAIM-${n + 1}`,
         title: `Claims, slice ${n + 1}: outcome ${n + 1}`,
         stage,
-        featureKey: null,
+        featureKey: stage === 'proposed' ? 'CLAIM-900' : null,
         owningTeam: 'claims',
         intent: '',
         examples: [],
@@ -62,6 +66,7 @@ function over(building: number, waiting: number) {
     return {
       body: await res.json(),
       requests: made.length,
+      made: made.map((call) => call.path),
       listings: made.filter((call) => call.path.includes('/comment')).map((call) => call.path.split('?')[0]),
     };
   };
@@ -106,4 +111,22 @@ test('the roadmap: needed-by points are read from the listings the whys already 
   expect(drawn.listings).toHaveLength(5);
   expect(new Set(drawn.listings).size).toBe(5);
   expect(drawn.requests).toBe(ROADMAP_REQUESTS_BEFORE_NEEDED_BY);
+});
+
+test('the roadmap’s Later band: each feature there costs its rough count one reading of its ticket, and no feature in Later costs none', async () => {
+  // No feature in Later (the stand-in's slices have no feature): the drawing costs what it did.
+  const none = over(3, 2);
+  await none.get('/api/roadmap');
+  expect((await none.get('/api/roadmap')).requests).toBe(ROADMAP_REQUESTS_BEFORE_NEEDED_BY);
+});
+
+test('a feature in Later costs two requests: its ticket, to see that it is a feature, and one listing of its comments', async () => {
+  const { get } = over(3, 2, 1);
+  await get('/api/roadmap');
+  const drawn = await get('/api/roadmap');
+  expect((drawn.body as { later: { features: unknown[] } }).later.features).toHaveLength(1);
+  expect(drawn.listings.filter((path) => path?.includes('CLAIM-900'))).toHaveLength(1);
+  // Three requests name the feature: the one that read its name before, and these two.
+  expect(drawn.made.filter((path) => path.includes('/issue/CLAIM-900'))).toHaveLength(3);
+  expect(drawn.requests).toBe(ROADMAP_REQUESTS_WITH_ONE_LATER_FEATURE);
 });

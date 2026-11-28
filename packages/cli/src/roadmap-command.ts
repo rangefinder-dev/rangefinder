@@ -13,9 +13,9 @@ import {
   roadmapDatesWords,
   roadmapDay,
   roadmapDrawnLine,
+  roadmapFeatureSized,
   roadmapMarkdown,
   roadmapOn,
-  roadmapSized,
 } from '@rangefinder-dev/core';
 import { buildRoadmap, Reporting } from '@rangefinder-dev/server';
 import type { Lines } from './plan-commands.js';
@@ -64,7 +64,7 @@ export function formatRoadmap(roadmap: RoadmapResponse): string[] {
   band('later', roadmap.later.features.length === 0);
   for (const feature of roadmap.later.features) {
     out.push(
-      `  ${line(feature.title)} (${roadmapSized(feature.slices, feature.othersReleased)}). ${
+      `  ${line(feature.title)} (${roadmapFeatureSized(feature)}). ${
         feature.firstSlice === null
           ? `${ROADMAP_BARE_NOUN}.`
           : `First slice: ${line(feature.firstSlice.title)}`

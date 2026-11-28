@@ -1,6 +1,13 @@
 import { expect, test } from 'vitest';
+import { FORECAST_SEED, FORECAST_TRIALS, mulberry32 } from './flow.js';
 import {
   neededByAgainstLikely,
+  RoughCountNoteSchema,
+  RoughCountRequestSchema,
+  roughCountNoteLines,
+  roughCountSaid,
+  roughSizedWords,
+  roughWeeks,
   SliceCardNoteSchema,
   SliceCardRequestSchema,
   sliceCardMarks,
@@ -100,4 +107,110 @@ test('a needed-by date earlier than the likely date is said in plain words, and 
   expect(neededByAgainstLikely({ name: 'Renewal season', date: '2026-12-20' }, '2027-01-09')).toBe(
     'needed by 20 Dec 2026 for Renewal season; likely by 9 Jan 2027',
   );
+});
+
+// --- the rough count of slices of a feature, and the range of weeks it gives ---
+
+test('a rough count is a number or a range of slices, low no more than high', () => {
+  const ok = (value: unknown) => RoughCountRequestSchema.safeParse(value).success;
+  expect(ok({ low: 4, high: 7 })).toBe(true);
+  expect(ok({ low: 5, high: 5 })).toBe(true);
+  expect(ok({ low: 7, high: 4 })).toBe(false);
+  expect(ok({ low: 0, high: 3 })).toBe(false);
+  expect(ok({ low: 2.5, high: 3 })).toBe(false);
+  expect(ok({ low: 1, high: 201 })).toBe(false);
+  expect(roughCountSaid({ low: 4, high: 7 })).toBe('roughly 4 to 7 slices');
+  expect(roughCountSaid({ low: 5, high: 5 })).toBe('roughly 5 slices');
+  expect(roughCountSaid({ low: 1, high: 1 })).toBe('roughly 1 slice');
+});
+
+test('the note reads on the feature’s ticket, with who and when and the earlier values', () => {
+  const words = roughCountNoteLines(
+    RoughCountNoteSchema.parse({
+      version: 1,
+      featureKey: 'CLAIM-100',
+      low: 4,
+      high: 7,
+      by: 'Ana Lima',
+      at: '2026-11-28T09:00:00.000Z',
+      earlier: [{ low: 3, high: 3, by: 'Tom Okafor', at: '2026-11-20T09:00:00.000Z' }],
+    }),
+  );
+  expect(words.summary).toBe('Rough count for CLAIM-100, from a rough slicing: roughly 4 to 7 slices.');
+  expect(words.more).toEqual([
+    'Written by Ana Lima on 2026-11-28.',
+    'Earlier values, newest first:',
+    '- 2026-11-20, Tom Okafor: roughly 3 slices.',
+  ]);
+});
+
+test('the weeks a rough count would take: with a steady rate of one slice a week it is exactly the count', () => {
+  // Every week of the history released one slice, so every trial releases one a week: n slices
+  // take n weeks in every trial, at 50% and at 85% alike.
+  const made = roughWeeks({ weekly: [1, 1, 1, 1, 1, 1], low: 4, high: 7 });
+  expect(made).toEqual({ why: null, weeks: { low: 4, high: 7 } });
+  // Two a week: 4 slices take 2 weeks, and 7 take 4 (the fourth week brings the seventh).
+  expect(roughWeeks({ weekly: [2, 2, 2, 2, 2, 2], low: 4, high: 7 }).weeks).toEqual({ low: 2, high: 4 });
+  // A single number is a range of one count: its 50% and its 85% figure.
+  expect(roughWeeks({ weekly: [1, 1, 1, 1, 1, 1], low: 5, high: 5 }).weeks).toEqual({ low: 5, high: 5 });
+});
+
+test('the low end is the 50% figure for the low count and the high end the 85% figure for the high count, by the forecast’s own method and seed', () => {
+  const weekly = [0, 1, 0, 2, 1, 0, 3, 1];
+  const made = roughWeeks({ weekly, low: 4, high: 7 });
+  // Played by hand, the same way: each trial draws weeks of the history at random until the
+  // count is reached; the answer is the week by which that share of the trials had reached it.
+  const random = mulberry32(FORECAST_SEED);
+  const reached: Array<[number, number]> = [];
+  for (let trial = 0; trial < FORECAST_TRIALS; trial += 1) {
+    let done = 0;
+    let week = 0;
+    let atLow = Number.POSITIVE_INFINITY;
+    while (done < 7 && week < 104) {
+      week += 1;
+      done += weekly[Math.floor(random() * weekly.length)] as number;
+      if (done >= 4 && atLow === Number.POSITIVE_INFINITY) atLow = week;
+    }
+    reached.push([atLow, done >= 7 ? week : Number.POSITIVE_INFINITY]);
+  }
+  const at = (values: number[], share: number) =>
+    [...values].sort((a, b) => a - b)[Math.ceil(share * values.length) - 1];
+  expect(made.weeks).toEqual({
+    low: at(
+      reached.map(([low]) => low),
+      0.5,
+    ),
+    high: at(
+      reached.map(([, high]) => high),
+      0.85,
+    ),
+  });
+  expect(made.weeks?.low).toBeLessThan(made.weeks?.high ?? 0);
+  // The same history gives the same answer.
+  expect(roughWeeks({ weekly, low: 4, high: 7 })).toEqual(made);
+});
+
+test('with too little history, or nothing released in it, there are no weeks and it says why in Reporting’s words', () => {
+  expect(roughWeeks({ weekly: [1, 1, 1], low: 4, high: 7 })).toEqual({
+    why: '3 whole weeks of history, and at least 6 are needed for a forecast.',
+    weeks: null,
+  });
+  expect(roughWeeks({ weekly: [0, 0, 0, 0, 0, 0], low: 4, high: 7 }).why).toBe(
+    'nothing was released in the 6 whole weeks of history, so there is no rate to forecast from.',
+  );
+  // So slow that 85 in a hundred trials do not get there within two years: no figure is made up.
+  const slow = roughWeeks({ weekly: [1, ...Array.from({ length: 51 }, () => 0)], low: 150, high: 200 });
+  expect(slow.weeks).toBeNull();
+  expect(slow.why).toBe('more than 104 weeks away at the recent rate.');
+});
+
+test('a feature in Later says its rough count, and the weeks as a range and never a date', () => {
+  expect(roughSizedWords({ rough: { low: 4, high: 7 }, weeks: { low: 6, high: 14 } })).toBe(
+    'roughly 4 to 7 slices, 6 to 14 weeks at the recent rate if nothing else were in its way (50% for 4 slices, 85% for 7)',
+  );
+  expect(roughSizedWords({ rough: { low: 5, high: 5 }, weeks: { low: 5, high: 5 } })).toBe(
+    'roughly 5 slices, 5 weeks at the recent rate if nothing else were in its way (50% and 85% alike)',
+  );
+  expect(roughSizedWords({ rough: { low: 4, high: 7 } })).toBe('roughly 4 to 7 slices');
+  expect(roughSizedWords({})).toBeNull();
 });

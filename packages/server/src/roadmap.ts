@@ -1,14 +1,18 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
+  MAX_FEATURE_NOTES_READ,
   MAX_ROADMAP_ITEMS,
   MAX_ROADMAP_WHY,
   MAX_SLICE_CARDS_READ,
   neededByAgainstLikely,
   ROADMAP_NEEDED_BY_NOTE,
+  ROADMAP_WEEKS_NOTE,
+  type RoadmapFeature,
   type RoadmapResponse,
   type RoadmapSlice,
   roadmapBands,
+  roughWeeks,
   type TrackerProblem,
   workKind,
 } from '@rangefinder-dev/core';
@@ -16,7 +20,7 @@ import type { FeatureList } from '@rangefinder-dev/ports';
 import { roadmapWhys } from './position-why.js';
 import { FORECAST_SLICES, type Reporting } from './reporting.js';
 import { readFlightWithReleased, uniqueProblems } from './slices.js';
-import { sliceCardNotesOf, withCardNotesOnce } from './slicing.js';
+import { roughCountsOf, sliceCardNotesOf, weeklyReleased, withCardNotesOnce } from './slicing.js';
 
 type RoadmapDeps = Pick<Deps, 'tracker' | 'config' | 'clock'> &
   Pick<Partial<Deps>, 'releases' | 'flags' | 'deployments'>;
@@ -142,6 +146,39 @@ export async function buildRoadmap(
   } catch (error) {
     logError(error);
   }
+  // Later: a feature a person has roughly sliced carries its rough count, and, where Reporting
+  // has the history, the weeks that count would take at the team's own weekly rate. One note
+  // read from each feature's ticket, no more than the bound; a reading that fails says nothing.
+  let sized = later;
+  try {
+    const rough = await roughCountsOf(
+      { tracker },
+      later.map((feature) => feature.key),
+    );
+    if (rough.notRead > 0) {
+      laterNotes.push(
+        `Rough counts were read for the first ${MAX_FEATURE_NOTES_READ} features: ${count(rough.notRead, 'more was', 'more were')} not read.`,
+      );
+    }
+    if (rough.counts.size > 0) {
+      const weekly = await weeklyReleased(deps, team, options.reporting);
+      let weeksSaid = false;
+      let whyNot: string | null = null;
+      sized = later.map((feature): RoadmapFeature => {
+        const held = rough.counts.get(feature.key);
+        if (!held) return feature;
+        const made = weekly === null ? null : roughWeeks({ weekly, low: held.low, high: held.high });
+        if (made?.weeks) weeksSaid = true;
+        else if (made) whyNot = made.why;
+        return { ...feature, rough: held, ...(made?.weeks ? { weeks: made.weeks } : {}) };
+      });
+      if (weeksSaid) laterNotes.push(ROADMAP_WEEKS_NOTE);
+      if (whyNot !== null) laterNotes.push(`No weeks beside a rough count: ${whyNot}`.slice(0, 400));
+    }
+  } catch (error) {
+    logError(error);
+  }
+
   const withWhy = (slice: RoadmapSlice): RoadmapSlice => {
     const why = whys.get(slice.key);
     const point = neededBy.get(slice.key);
@@ -168,7 +205,7 @@ export async function buildRoadmap(
     order: bands.order,
     now: dated,
     next: { slices: waiting.map(withWhy) },
-    later: { features: later, notes: laterNotes },
+    later: { features: sized, notes: laterNotes.slice(0, 10) },
     neededByNote: shown.some((slice) => slice.neededBy !== undefined) ? null : ROADMAP_NEEDED_BY_NOTE,
     problems: uniqueProblems(problems).slice(0, MAX_PROBLEMS),
   };

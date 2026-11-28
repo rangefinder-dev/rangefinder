@@ -13,9 +13,9 @@ import {
   roadmapDatesWords,
   roadmapDay,
   roadmapDrawnLine,
+  roadmapFeatureSized,
   roadmapMarkdown,
   roadmapOn,
-  roadmapSized,
   roadmapSvg,
 } from '@rangefinder-dev/core/model';
 import { type ReactNode, useCallback, useId, useState } from 'react';
@@ -147,7 +147,7 @@ function FeatureItem({ feature, keys }: { feature: RoadmapFeature; keys: boolean
     <li className="roadmap-item">
       {keys && <span className="roadmap-key">{feature.key}</span>}
       <span className="roadmap-title">{feature.title}</span>
-      <span className="roadmap-feature muted">{roadmapSized(feature.slices, feature.othersReleased)}</span>
+      <span className="roadmap-feature muted">{roadmapFeatureSized(feature)}</span>
       {feature.firstSlice === null ? (
         <span className="roadmap-bare">{ROADMAP_BARE_NOUN}.</span>
       ) : (
