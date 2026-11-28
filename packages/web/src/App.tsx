@@ -6,11 +6,13 @@ import { BoardPage } from './BoardPage';
 import { ChangesPage } from './ChangesPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { newView, refreshEverything, useCacheStatus } from './cache';
+import { FeaturePage } from './FeaturePage';
 import { ModulesContext } from './modules';
 import { MovesEnabledContext } from './moves';
 import { ReleasePage } from './ReleasePage';
 import { ReleasesPage } from './ReleasesPage';
 import { ReportingPage } from './ReportingPage';
+import { RequestPage } from './RequestPage';
 import { ReviewPage } from './ReviewPage';
 import { RoadmapPage } from './RoadmapPage';
 import { SettingsPage } from './SettingsPage';
@@ -193,12 +195,16 @@ export function App() {
               <Route path="/upstream" element={<UpstreamPage />} />
               {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
               <Route path="/features" element={<Navigate to="/upstream" replace />} />
+              {/* One feature: its slices in order, its rough count and how it was funded. */}
+              <Route path="/features/:key" element={<FeaturePage />} />
               <Route path="/release" element={<ReleasePage />} />
               {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
               <Route path="/releases" element={<ReleasesPage />} />
               <Route path="/releases/:id" element={<ReleasesPage />} />
               <Route path="/walk" element={<BoardPage />} />
               <Route path="/roadmap" element={<RoadmapPage />} />
+              {/* A new request, pasted: summarised and held against what exists. Part of Specify. */}
+              <Route path="/request" element={<RequestPage />} />
               <Route path="/reporting" element={<ReportingPage />} />
               <Route path="/changes" element={<ChangesPage />} />
               <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />

@@ -34,11 +34,19 @@ import {
   ExpectationNoteSchema,
   expectationNoteLines,
   FeatureShapeNoteSchema,
+  FundNoteSchema,
   featureShapeNoteLines,
+  fundNoteLines,
+  isInDelivery,
   LearnDecisionNoteSchema,
   learnDecisionNoteLines,
+  RoughCountNoteSchema,
+  roughCountNoteLines,
   ShapeNoteSchema,
+  SliceCardNoteSchema,
   shapeNoteLines,
+  sliceCardNoteLines,
+  stageIndex,
 } from '@rangefinder-dev/core';
 import type {
   AgentRuntime,
@@ -355,6 +363,93 @@ function sampleLearnNotes(seed: ReturnType<typeof sampleData>, today: Date) {
   return notes;
 }
 
+/**
+ * The sample data's slicing notes, only where the reporting module is on (so that the roadmap
+ * has forecasts to hold a needed-by point against): two slices in delivery with a slice card
+ * and a needed-by point, one earlier than its forecast and one well after; a proposed slice
+ * marked too big, with what was deferred; a rough count on the feature with no slices; and a
+ * fund note on a feature. Dated from whatever "today" is. Invented, like the rest.
+ */
+function sampleSlicingNotes(seed: ReturnType<typeof sampleData>, today: Date) {
+  const day = (ahead: number) => new Date(today.getTime() + ahead * 24 * 60 * 60 * 1000).toISOString();
+  const attribution = noteAttribution({ id: 'sample', name: 'Priya Nair', email: 'priya@example.com' });
+  const who = { by: 'Priya Nair', at: day(-5) };
+  const notes: Array<{ sliceKey: string; marker: string; text: string; attribution: string }> = [];
+  const card = (key: string, held: Record<string, unknown>) => {
+    const note = SliceCardNoteSchema.parse({ version: 1, sliceKey: key, ...who, ...held });
+    const words = sliceCardNoteLines(note);
+    notes.push({
+      sliceKey: key,
+      marker: 'slice-card',
+      text: structuredNoteText(words.summary, note, words.more),
+      attribution,
+    });
+  };
+  // The two slices furthest along: the ones Reporting forecasts first.
+  const [first, second] = seed.slices
+    .filter((slice) => isInDelivery(slice.stage) && slice.kind === undefined)
+    .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || (a.key < b.key ? -1 : 1));
+  if (first) {
+    card(first.key, {
+      tier: 'must-have',
+      tierWhy: 'The pilot group cannot start without it.',
+      // Three days on: sooner than any forecast, which works in whole weeks to come.
+      neededBy: { name: 'Pilot start', date: day(3).slice(0, 10) },
+      size: 'medium',
+    });
+  }
+  if (second) {
+    card(second.key, {
+      tier: 'fast-follow',
+      neededBy: { name: 'Public launch', date: day(200).slice(0, 10) },
+      size: 'small',
+    });
+  }
+  if (seed.slices.some((slice) => slice.key === 'END-1')) {
+    card('END-1', {
+      tier: 'nice-to-have',
+      size: 'too-big',
+      deferred: [{ what: 'Refunds to a card that has since expired', to: 'END-2' }],
+    });
+  }
+  const feature = (title: string) => seed.features.find((one) => one.title === title)?.key;
+  const unsliced = feature('Pay monthly');
+  if (unsliced !== undefined) {
+    const note = RoughCountNoteSchema.parse({ version: 1, featureKey: unsliced, low: 4, high: 6, ...who });
+    const words = roughCountNoteLines(note);
+    notes.push({
+      sliceKey: unsliced,
+      marker: 'rough-count',
+      text: structuredNoteText(words.summary, note, words.more),
+      attribution,
+    });
+  }
+  const funded = feature('Cancel a policy');
+  if (funded !== undefined) {
+    const note = FundNoteSchema.parse({
+      version: 1,
+      featureKey: funded,
+      range: '6 to 10 weeks of one team',
+      assumptions: [
+        'Refunds go back to the card the policy was bought with.',
+        'One team, with no other feature in its way.',
+      ],
+      stopConditions: [
+        'Fewer than 1 in 5 cancellations are made online a month after the first slice is on.',
+      ],
+      ...who,
+    });
+    const words = fundNoteLines(note);
+    notes.push({
+      sliceKey: funded,
+      marker: 'fund',
+      text: structuredNoteText(words.summary, note, words.more),
+      attribution,
+    });
+  }
+  return notes;
+}
+
 function makeBareTracker(
   config: RangefinderConfig,
   env: Env,
@@ -399,6 +494,10 @@ function makeBareTracker(
       }
       seed.notes = [...(seed.notes ?? []), ...samplePositionWhyNotes(seed, today)];
       if (release !== null) seed.notes = [...seed.notes, ...sampleLearnNotes(seed, today)];
+      // Slice cards, a rough count and a fund note, where the roadmap has forecasts beside them.
+      if (config.modules.reporting === true) {
+        seed.notes = [...seed.notes, ...sampleSlicingNotes(seed, today)];
+      }
       const memory = new InMemoryTracker(seed);
       return {
         tracker: memory,

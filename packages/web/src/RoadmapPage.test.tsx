@@ -239,6 +239,77 @@ describe('the Roadmap page', () => {
     expect(screen.queryByText(ROADMAP_NEEDED_BY_NOTE)).not.toBeInTheDocument();
   });
 
+  it('sizes a roughly sliced feature in Later by its rough count, with weeks as a range at a named team’s rate where there are some, and never a date', async () => {
+    const base = roadmap();
+    serve(
+      roadmap({
+        later: {
+          ...base.later,
+          features: [
+            {
+              ...(base.later.features[0] as RoadmapResponse['later']['features'][number]),
+              rough: { low: 3, high: 3 },
+            },
+            {
+              ...(base.later.features[1] as RoadmapResponse['later']['features'][number]),
+              rough: { low: 4, high: 7 },
+              weeks: { low: 6, high: 14 },
+              weeksTeam: 'claims',
+            },
+          ],
+        },
+      }),
+    );
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Later' });
+    const later = within(band('Later')).getAllByRole('listitem');
+    expect(later[0]).toHaveTextContent('2 slices so far; roughly 3 slices');
+    expect(later[1]).toHaveTextContent(
+      'roughly 4 to 7 slices, 6 to 14 weeks at the claims team’s recent rate if it did nothing else (50% for 4 slices, 85% for 7)',
+    );
+    expect(later[1]).not.toHaveTextContent('not sliced yet');
+  });
+
+  it('with ticket keys shown, a feature’s key links to its page, where a rough count is written', async () => {
+    const user = userEvent.setup();
+    serve();
+    show();
+    await user.click(await screen.findByRole('checkbox', { name: 'Show ticket keys' }));
+    expect(within(band('Later')).getByRole('link', { name: 'MONTHLY' })).toHaveAttribute(
+      'href',
+      '/features/MONTHLY',
+    );
+  });
+
+  it('says where a slice stands against its needed-by point, in plain words under the slice: late, at risk, past, or not to be compared', async () => {
+    const base = roadmap();
+    serve(
+      roadmap({
+        now: {
+          ...base.now,
+          slices: [
+            {
+              ...(base.now.slices[0] as RoadmapResponse['now']['slices'][number]),
+              neededBy: { name: 'Pilot start', date: '2027-03-01' },
+              neededBySaid: 'at risk: needed by 1 Mar for Pilot start; likely by 21 Feb, safely by 14 Mar',
+            },
+            ...base.now.slices.slice(1),
+          ],
+        },
+        neededByNote: null,
+      }),
+    );
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Now' });
+    const [first, second] = within(band('Now')).getAllByRole('listitem');
+    expect(first).toHaveTextContent('Needed by 1 Mar 2027: Pilot start');
+    expect(first).toHaveTextContent(
+      'At risk: needed by 1 Mar for Pilot start; likely by 21 Feb, safely by 14 Mar',
+    );
+    expect(first).not.toHaveTextContent('Later than needed');
+    expect(second).not.toHaveTextContent(/At risk|Late:/);
+  });
+
   it('says so when a band is empty, when the order is not one of priority, and when the tracker hid something', async () => {
     serve(
       roadmap({

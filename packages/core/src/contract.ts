@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import { ActiveSlicesSchema } from './active-slices.js';
 import { MAX_PRIORITY_NAME } from './defect.js';
 import { GROUP_MOVE_CAP } from './moves.js';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema, RiskTierSchema } from './plan.js';
 import { RankSchema } from './rank.js';
 import { ShapedAheadSchema } from './shape.js';
 import { FeatureSchema, LinkUrlSchema, SliceSchema, TaskSchema } from './slice.js';
+import { SliceNamesSchema } from './slice-names.js';
 import { StageSchema } from './stage.js';
 import { UserSchema } from './user.js';
 
@@ -75,7 +77,9 @@ export const TrackerProblemSchema = z.object({
    * `too_many_defects` is about the defects on the Team and Release boards only: some were left
    * out. So is `defects_unavailable`: they could not be read, and the board is shown without them.
    * `too_many_features` is about the roadmap only: the list of features was cut, or the stories under
-   * them were, so some features with no slices are not shown.
+   * them were, so some features with no slices are not shown. `notes_not_read` hides no slice:
+   * more slices are shown than have their notes read for one view, so some show no needed-by
+   * point and no why.
    */
   code: z.enum([
     'unmapped_status',
@@ -91,6 +95,7 @@ export const TrackerProblemSchema = z.object({
     'too_many_defects',
     'defects_unavailable',
     'too_many_features',
+    'notes_not_read',
   ]),
   message: z.string().min(1),
   /**
@@ -424,6 +429,11 @@ export const BoardColumnsResponseSchema = z.object({
    * then nothing to remark on: nobody could have routed it.
    */
   teamsKnown: z.boolean().default(true),
+  /**
+   * Present only when a team has more slices in build than `board.activeSlicesLimit`: those
+   * teams, each with the slices counted. Advice; the gate `two-active-slices` asks at the move.
+   */
+  activeSlices: ActiveSlicesSchema.optional(),
   problems: z.array(TrackerProblemSchema),
 });
 export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;
@@ -440,6 +450,8 @@ export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;
 export const UpstreamCardSchema = BoardCardSchema.omit({ tasks: true, tasksMore: true }).extend({
   /** Where the slice stands in the tracker's order of priority: see `compareRank`. Null when it has none. */
   rank: RankSchema.nullable(),
+  /** True for a slice whose title does not follow the name form. Left out otherwise: a card says nothing of it. */
+  nameOff: z.literal(true).optional(),
 });
 export type UpstreamCard = z.infer<typeof UpstreamCardSchema>;
 
@@ -475,6 +487,11 @@ export const UpstreamResponseSchema = z.object({
    * `GET /api/shaped-ahead` beside the board. Advice, and no gate.
    */
   shaped: ShapedAheadSchema.optional(),
+  /**
+   * Present only when some slice shown is not named in the form (`board.sliceNameForm`): how
+   * many, counted before any cut, and the first few. Advice.
+   */
+  names: SliceNamesSchema.optional(),
   problems: z.array(TrackerProblemSchema),
 });
 export type UpstreamResponse = z.infer<typeof UpstreamResponseSchema>;

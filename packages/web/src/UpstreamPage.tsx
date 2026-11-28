@@ -1,4 +1,5 @@
 import {
+  asLine,
   compareRank,
   type Feature,
   isReleased,
@@ -8,8 +9,11 @@ import {
   positionWhyBrief,
   type ShapedAhead,
   type ShapesResponse,
+  type SliceCardBrief,
   type Stage,
   shapedAheadWords,
+  sliceCardMarks,
+  sliceNamesWords,
   type UpstreamCard,
   type UpstreamResponse,
   workKindSaid,
@@ -127,6 +131,8 @@ const ViewSchema = z.object({
   showReleased: z.boolean().catch(true),
   /** Why each slice is where it is, one line on its card. Off until asked for: it is read from notes on the tickets. */
   showWhys: z.boolean().catch(false),
+  /** Each slice's tier and needed-by point, as quiet marks on its card. Off until asked for: read from notes on the tickets. */
+  showCards: z.boolean().catch(false),
   filter: z.string().max(MAX_FILTER).catch(''),
   /** The rows folded away, by feature key; the row of slices with no feature is ''. */
   collapsed: FoldsSchema,
@@ -266,6 +272,16 @@ const WhysContext = createContext<ReadonlyMap<string, PositionWhy>>(new Map());
 /** How many slices' whys are asked for at once: what the server reads for one request. */
 const WHYS_ASKED = MAX_POSITION_WHYS_READ;
 const NO_WHYS: ReadonlyMap<string, PositionWhy> = new Map();
+/** What the slice cards of the board say, by key, while they are shown: each card's marks, and where a slice is forecast later than it is needed. */
+interface CardsShown {
+  cards: Readonly<Record<string, SliceCardBrief>>;
+  /** Where each slice stands against its needed-by point, in words. */
+  said: Readonly<Record<string, string>>;
+  /** Those that are late, at risk or past their date. */
+  atRisk: readonly string[];
+}
+const NO_CARDS: CardsShown = { cards: {}, said: {}, atRisk: [] };
+const CardsContext = createContext<CardsShown>(NO_CARDS);
 /** The designer and the technical lead of the slices being shaped, by key. Empty where Specify is off. */
 type ShapeNames = ShapesResponse['shapes'];
 const NamesContext = createContext<ShapeNames>({});
@@ -303,6 +319,9 @@ function Chip({
     if (title) setCut(title.scrollHeight > title.clientHeight);
   };
   const why = useContext(WhysContext).get(card.key);
+  const cardsShown = useContext(CardsContext);
+  const marks = cardsShown.cards[card.key] ? sliceCardMarks(cardsShown.cards[card.key] ?? {}) : [];
+  const neededBySaid = cardsShown.said[card.key];
   // Only for a slice being shaped: roles on the slice, as names typed. Not assignees.
   const shapingNames = useContext(NamesContext)[card.key];
   const shaping = shapingWords(card.stage === 'being-sliced' ? shapingNames : undefined);
@@ -389,6 +408,13 @@ function Chip({
           </>
         )}
         {shaping && <span className="upstream-chip-why">{shaping}</span>}
+        {/* The slice card, as quiet marks: the tier, the needed-by point, and the size only when too big. */}
+        {marks.map((mark) => (
+          <span key={mark} className="upstream-chip-why">
+            {mark}
+          </span>
+        ))}
+        {neededBySaid && <span className="upstream-chip-why">{asLine(neededBySaid)}</span>}
         {/* One line, cut short: the whole of it is on the slice's page, where this link goes. */}
         {why && (
           <span className="upstream-chip-why">
@@ -581,7 +607,9 @@ function Board({ board }: { board: UpstreamResponse }) {
   const ranked = board.cards.some((card) => card.rank !== null);
   const byRank = ranked && view.order === 'rank';
   const needle = view.filter.trim().toLowerCase();
-  const filtered = needle !== '';
+  const [onlyNamedOff, setOnlyNamedOff] = useState(false);
+  const textFiltered = needle !== '';
+  const filtered = textFiltered || (onlyNamedOff && board.names !== undefined);
   const columns = COLUMNS.filter(
     (column) =>
       (view.showProposed || !BEFORE_COMMITTED.includes(column.id)) &&
@@ -589,8 +617,14 @@ function Board({ board }: { board: UpstreamResponse }) {
   );
   // The filter works on what is on the page: a slice in a hidden column is neither matched nor counted.
   const onPage = board.cards.filter((card) => columns.some((column) => column.id === columnOf(card.stage)));
+  // "Show only these": the slices not named in the form. A way of looking for now, not a
+  // setting of the board: it is not remembered.
+  const namesOnly = onlyNamedOff && board.names !== undefined;
   const shown = new Set(
-    (filtered ? onPage.filter((card) => matches(card, needle)) : onPage).map((c) => c.key),
+    onPage
+      .filter((card) => !textFiltered || matches(card, needle))
+      .filter((card) => !namesOnly || card.nameOff === true)
+      .map((c) => c.key),
   );
   const isShown = (card: UpstreamCard) => shown.has(card.key);
   const inColumnShown = (card: UpstreamCard) => columns.some((column) => column.id === columnOf(card.stage));
@@ -612,14 +646,19 @@ function Board({ board }: { board: UpstreamResponse }) {
     }));
   // Why each slice is where it is: asked for only when the box is ticked, for the slices on the
   // page that have not gone out, in the order of the page, and no more than one request reads.
-  const whyKeys = view.showWhys
-    ? allRows
-        .flatMap((row) => row.cards)
-        .filter((card) => inColumnShown(card) && !GONE_OUT.includes(columnOf(card.stage)))
-        .map((card) => card.key)
-        .slice(0, WHYS_ASKED)
-        .join(',')
-    : '';
+  const noteKeys = (on: boolean): string =>
+    on
+      ? allRows
+          .flatMap((row) => row.cards)
+          .filter((card) => inColumnShown(card) && !GONE_OUT.includes(columnOf(card.stage)))
+          .map((card) => card.key)
+          .slice(0, WHYS_ASKED)
+          .join(',')
+      : '';
+  // With the cards shown, the whys come with them from one reading of each ticket: they are
+  // never asked for apart.
+  const whyKeys = noteKeys(view.showWhys && !view.showCards);
+  const cardKeys = noteKeys(view.showCards);
   const [whys, setWhys] = useState<{
     keys: string;
     found: ReadonlyMap<string, PositionWhy>;
@@ -644,12 +683,52 @@ function Board({ board }: { board: UpstreamResponse }) {
       current = false;
     };
   }, [whyKeys]);
-  const whysShown = view.showWhys && whys.keys === whyKeys ? whys.found : NO_WHYS;
+  const { query } = useTeam();
+  const [cards, setCards] = useState<{
+    keys: string;
+    found: CardsShown;
+    whys: ReadonlyMap<string, PositionWhy>;
+    notRead: number;
+    failed: boolean;
+  }>({ keys: '', found: NO_CARDS, whys: NO_WHYS, notRead: 0, failed: false });
+  useEffect(() => {
+    if (cardKeys === '') return;
+    let current = true;
+    api.getSliceCards(cardKeys.split(','), query).then(
+      (answer) => {
+        if (current)
+          setCards({
+            keys: cardKeys,
+            found: { cards: answer.cards, said: answer.neededBySaid, atRisk: answer.atRisk },
+            whys: new Map(Object.entries(answer.whys)),
+            notRead: answer.notRead,
+            failed: false,
+          });
+      },
+      () => {
+        if (current) setCards({ keys: cardKeys, found: NO_CARDS, whys: NO_WHYS, notRead: 0, failed: true });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [cardKeys, query]);
+  const cardsRead = view.showCards && cards.keys === cardKeys && cardKeys !== '';
+  const cardsShown = cardsRead ? cards.found : NO_CARDS;
+  const lateKeys = cardsShown.atRisk;
+  const whysShown = !view.showWhys
+    ? NO_WHYS
+    : view.showCards
+      ? cardsRead
+        ? cards.whys
+        : NO_WHYS
+      : whys.keys === whyKeys
+        ? whys.found
+        : NO_WHYS;
   // Shape, only where the Specify module is on: who is shaping the slices in Being shaped, and
   // which teams have more slices shaped and not started than the limit. Each is read beside the
   // board, never as part of it; failing, each says nothing and the board stands.
   const specifyOn = useModules()?.specify === true;
-  const { query } = useTeam();
   const shapingKeys = specifyOn
     ? board.cards
         .filter((card) => card.stage === 'being-sliced')
@@ -755,6 +834,26 @@ function Board({ board }: { board: UpstreamResponse }) {
           {shapedAheadWords(one, ahead?.limit ?? 0, true)}
         </p>
       ))}
+      {/* Before anything is committed to: a request pasted, summarised and held against what exists. */}
+      {specifyOn && (
+        <p className="board-note">
+          <Link to="/request">Look at a new request</Link>
+        </p>
+      )}
+      {/* The name form: one count and a filter, never a line on each card. It advises. */}
+      {board.names && (
+        <p className="board-lede">
+          {sliceNamesWords(board.names)}{' '}
+          <label className="board-control">
+            <input
+              type="checkbox"
+              checked={onlyNamedOff}
+              onChange={(event) => setOnlyNamedOff(event.target.checked)}
+            />
+            Show only these
+          </label>
+        </p>
+      )}
       {/* Where the rows stack there is no Released heading to carry it. */}
       {narrow && undecidedLine !== null && <p className="board-lede">{undecidedLine}</p>}
       {/* Where the rows stack there are no column headings to carry the counts: they are listed here. */}
@@ -818,6 +917,14 @@ function Board({ board }: { board: UpstreamResponse }) {
           />
           Show why each is here
         </label>
+        <label className="board-control">
+          <input
+            type="checkbox"
+            checked={view.showCards}
+            onChange={(event) => setView({ ...view, showCards: event.target.checked })}
+          />
+          Show tier and needed-by
+        </label>
         {ranked && (
           <fieldset className="board-control board-choice">
             <legend>Order</legend>
@@ -861,58 +968,77 @@ function Board({ board }: { board: UpstreamResponse }) {
           Why each slice is here could not be read just now.
         </p>
       )}
-      <NamesContext.Provider value={namesShown}>
-        <WhysContext.Provider value={whysShown}>
-          <ScrollRegion label="Upstream board">
-            <div className="upstream-board" style={boardStyle}>
-              {/* On a phone the rows stack and these are not drawn: a heading that is hidden still breaks the order. */}
-              {!narrow && (
-                <div className="upstream-heads" ref={heads}>
-                  <div className="upstream-heads-feature" aria-hidden="true">
-                    Feature
+      {view.showCards && cards.failed && cards.keys === cardKeys && (
+        <p className="muted" role="status">
+          The slice cards could not be read just now.
+        </p>
+      )}
+      {cardsRead && !cards.failed && cards.notRead > 0 && (
+        <p className="muted" role="status">
+          The cards of {plural(cards.notRead, 'slice')} were not read: only so many are read for one view.
+        </p>
+      )}
+      {lateKeys.length > 0 && (
+        <p className="notice" role="status">
+          {plural(lateKeys.length, 'slice')} {lateKeys.length === 1 ? 'is' : 'are'} late, at risk or past{' '}
+          {lateKeys.length === 1 ? 'its' : 'their'} needed-by date: {lateKeys.slice(0, 10).join(', ')}
+          {lateKeys.length > 10 ? ` and ${lateKeys.length - 10} more` : ''}.
+        </p>
+      )}
+      <CardsContext.Provider value={cardsShown}>
+        <NamesContext.Provider value={namesShown}>
+          <WhysContext.Provider value={whysShown}>
+            <ScrollRegion label="Upstream board">
+              <div className="upstream-board" style={boardStyle}>
+                {/* On a phone the rows stack and these are not drawn: a heading that is hidden still breaks the order. */}
+                {!narrow && (
+                  <div className="upstream-heads" ref={heads}>
+                    <div className="upstream-heads-feature" aria-hidden="true">
+                      Feature
+                    </div>
+                    {columns.map((column) => {
+                      const count = countInWords(column, board);
+                      return (
+                        <div key={column.id} className="upstream-head">
+                          <h2>{heading(column, board.releasedWithinDays)}</h2>
+                          <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>
+                            {count.text}
+                          </span>
+                          {/* Only where it is known which Committed slice is first: see `committedLine`. */}
+                          {column.id === 'committed' && committedLine !== null && (
+                            <span className="upstream-head-note">{committedLine}</span>
+                          )}
+                          {/* Released is not done: how many are released with no Learn decision. */}
+                          {column.id === 'released' && undecidedLine !== null && (
+                            <span className="upstream-head-note">{undecidedLine}</span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                  {columns.map((column) => {
-                    const count = countInWords(column, board);
-                    return (
-                      <div key={column.id} className="upstream-head">
-                        <h2>{heading(column, board.releasedWithinDays)}</h2>
-                        <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>
-                          {count.text}
-                        </span>
-                        {/* Only where it is known which Committed slice is first: see `committedLine`. */}
-                        {column.id === 'committed' && committedLine !== null && (
-                          <span className="upstream-head-note">{committedLine}</span>
-                        )}
-                        {/* Released is not done: how many are released with no Learn decision. */}
-                        {column.id === 'released' && undecidedLine !== null && (
-                          <span className="upstream-head-note">{undecidedLine}</span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-              {rows.length === 0 && <p className="board-empty">Nothing matches the filter</p>}
-              {rows.map((row) => (
-                <FeatureRow
-                  key={row.key}
-                  row={row}
-                  columns={columns}
-                  isShown={isShown}
-                  compare={byRank ? byRankThenKey : byKey}
-                  {...(byRank ? { topRanked } : {})}
-                  nextKey={nextKey}
-                  filtered={filtered}
-                  releasedWithinDays={board.releasedWithinDays}
-                  narrow={narrow}
-                  folded={isLaneFolded(view.collapsed, row.key)}
-                  onFold={(folded) => fold(row.key, folded)}
-                />
-              ))}
-            </div>
-          </ScrollRegion>
-        </WhysContext.Provider>
-      </NamesContext.Provider>
+                )}
+                {rows.length === 0 && <p className="board-empty">Nothing matches the filter</p>}
+                {rows.map((row) => (
+                  <FeatureRow
+                    key={row.key}
+                    row={row}
+                    columns={columns}
+                    isShown={isShown}
+                    compare={byRank ? byRankThenKey : byKey}
+                    {...(byRank ? { topRanked } : {})}
+                    nextKey={nextKey}
+                    filtered={filtered}
+                    releasedWithinDays={board.releasedWithinDays}
+                    narrow={narrow}
+                    folded={isLaneFolded(view.collapsed, row.key)}
+                    onFold={(folded) => fold(row.key, folded)}
+                  />
+                ))}
+              </div>
+            </ScrollRegion>
+          </WhysContext.Provider>
+        </NamesContext.Provider>
+      </CardsContext.Provider>
       <p className="board-note">
         <MovesNote />{' '}
         {byRank

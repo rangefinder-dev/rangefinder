@@ -1,3 +1,4 @@
+import { DEFAULT_ACTIVE_SLICES_LIMIT, DEFAULT_SLICE_NAME_FORM, isSliceNameForm } from '@rangefinder-dev/core';
 import { z } from 'zod';
 
 /**
@@ -62,6 +63,40 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   shapedLimit: z.number().int().min(1).max(1000).nullable().default(2),
   /**
+   * The most slices one team may have in build at once: the book's "a team has one or two active
+   * slices". More is pointed out on the Team board and in the walk of the board, and a move into
+   * In build that would make one more asks for a comment (the gate `two-active-slices`): it never
+   * prevents anything. Null turns both the advice and the gate off. Only ever set in the file.
+   */
+  activeSlicesLimit: z.number().int().min(1).max(1000).nullable().default(DEFAULT_ACTIVE_SLICES_LIMIT),
+  /**
+   * The form a slice's name is held to, as a template: the book's "Feature, slice N: outcome"
+   * unless set. A template is literal text and the placeholders `{feature}` and `{outcome}` (any
+   * text that is not empty) and `{n}` (digits); it is never read as a pattern, and a title is
+   * matched in time that grows only with its length. A platform prefix on a title is taken off
+   * first. A slice whose title does not follow it is counted on the Upstream board and in the
+   * walk of the board; it advises only. Null turns the advice off. Only ever set in the file.
+   */
+  sliceNameForm: z
+    .string()
+    .refine(
+      isSliceNameForm,
+      'must be a template of at most 200 characters on one line: literal text and the placeholders {feature}, {n} and {outcome}, each used once at most, at least one of them, and never two side by side. For example "{feature}, slice {n}: {outcome}"',
+    )
+    .nullable()
+    .default(DEFAULT_SLICE_NAME_FORM),
+  /**
+   * No longer a setting, and refused when given: it held a regular expression, and one title
+   * could keep such a pattern busy for seconds while nobody else was answered.
+   */
+  sliceNamePattern: z
+    .unknown()
+    .optional()
+    .refine((given) => given === undefined, {
+      message:
+        'is no longer a setting: a pattern could take so long on one title that the server stopped answering. Set board.sliceNameForm to a template instead, such as "{feature}, slice {n}: {outcome}" (the default), or to null for no advice',
+    }),
+  /**
    * Not something to set: Rangefinder works it out and writes it when a config in use is written
    * down, so that reading it back gives the same config. See `BoardSummaryConfigSchema`.
    */
@@ -79,7 +114,9 @@ export const BoardSummaryFileSchema = z.strictObject({
  * is written down whole: every column's limit given, and each named column at the book's number.
  * Anything else is refused.
  */
-export const BoardSummaryConfigSchema = BoardSummaryFileSchema.transform((file, ctx) => {
+export const BoardSummaryConfigSchema = BoardSummaryFileSchema.transform((read, ctx) => {
+  // Refused above when set: it is no part of a config in use.
+  const { sliceNamePattern: _gone, ...file } = read;
   const set = (column: BoardColumn) => file.limits[column] !== undefined;
   const limits = Object.fromEntries(
     BOARD_COLUMNS.map((column) => [

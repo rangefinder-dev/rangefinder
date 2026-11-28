@@ -28,6 +28,7 @@ import type {
   PlanReviewerSuggestions,
   PositionWhyResponse,
   PositionWhysResponse,
+  PositionWhyWithCard,
   PrioritiesResponse,
   ReleaseResponse,
   ReportResponse,
@@ -48,15 +49,17 @@ import {
   ChangeWindowSchema,
   FeatureShapeActSchema,
   PositionWhyRequestSchema,
+  RequestTextSchema,
   roadmapMarkdown,
   roadmapOn,
   ShapeActSchema,
+  SliceCandidatesRequestSchema,
   SpecifyChangeRequestSchema,
   SpecifyGatherRequestSchema,
   SpecifyTryRequestSchema,
 } from '@rangefinder-dev/core';
 import { isPullNumber, isRepo, PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
-import { Hono, type MiddlewareHandler } from 'hono';
+import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
@@ -139,6 +142,9 @@ import {
 } from './shape.js';
 import { shapedAhead, shapedOver } from './shaped-ahead.js';
 import { listSliceSummaries, listTeams } from './slices.js';
+import { readSliceCard, SLICE_CARD_MARKER, SlicingRequestError, withCardNotesOnce } from './slicing.js';
+import { requestOverlap, requestSummary, sliceCandidates } from './slicing-offers.js';
+import { registerSlicingRoutes } from './slicing-routes.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
 import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } from './story-notes.js';
 import { buildUpstream } from './upstream.js';
@@ -491,9 +497,20 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   });
 
   // Why a slice is where it is in the order: a note on the slice, by a person. See ./position-why.ts.
-  app.get('/api/slices/:key/position-why', async (c) =>
-    c.json<PositionWhyResponse>(await readPositionWhy(c.get('deps'), c.req.param('key'))),
-  );
+  app.get('/api/slices/:key/position-why', async (c) => {
+    if (c.req.query('with') !== 'card') {
+      return c.json<PositionWhyResponse>(await readPositionWhy(c.get('deps'), c.req.param('key')));
+    }
+    // With the slice card beside it, for the slice's page: both notes from ONE reading of the
+    // ticket, and the slice read once. The card never stands in the way of the why.
+    const once = withCardNotesOnce(c.get('deps'));
+    const why = await readPositionWhy(once, c.req.param('key'));
+    const card = await readSliceCard(once, c.req.param('key'), reporting).catch((error: unknown) => {
+      logError(error);
+      return undefined;
+    });
+    return c.json<PositionWhyWithCard>({ ...why, ...(card ? { card } : {}) });
+  });
   app.post('/api/slices/:key/position-why', async (c) => {
     if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
     const sent = await jsonBody(c);
@@ -521,8 +538,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // A module that is switched off is simply not there.
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     const deps = c.get('deps');
-    // The gates of the walk and its Learn count read the same notes: each ticket's once.
-    const learnOnce = withLearnNotesOnce(deps);
+    // The gates of the walk and its Learn count read the same notes: each ticket's once. The
+    // slice card is among them: the gate on a slice marked too big reads it.
+    const learnOnce = withLearnNotesOnce(deps, [SLICE_CARD_MARKER]);
     return c.json<BoardResponse>(
       await buildBoard(deps, chooseTeam(config, c.req.query('team')), {
         logError,
@@ -862,6 +880,44 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     );
   });
 
+  // --- offers for slicing: candidate slices for a feature, a summary of a pasted request, and
+  // its overlap with what exists. See ./slicing-offers.ts. Part of Specify, like a gathering:
+  // with the module off none of it is there, and each asks the configured agent once.
+  app.all('/api/features/:key/slice-candidates', specifyOn);
+  app.all('/api/requests/*', specifyOn);
+  const offering =
+    <S extends z.ZodType, T>(schema: S, run: (c: Context<Env>, request: z.infer<S>) => Promise<T>) =>
+    async (c: Context<Env>) => {
+      const sent = await jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      const request = schema.safeParse(sent.status === 200 ? sent.body : undefined);
+      if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      try {
+        return c.json(await run(c, request.data));
+      } catch (error) {
+        if (!(error instanceof SlicingRequestError)) throw error;
+        return c.json({ error: error.code }, error.status);
+      }
+    };
+  app.post(
+    '/api/features/:key/slice-candidates',
+    offering(SliceCandidatesRequestSchema, (c, request) =>
+      sliceCandidates(specifying, c.get('deps'), c.req.param('key') ?? '', request, c.get('user')),
+    ),
+  );
+  app.post(
+    '/api/requests/summary',
+    offering(RequestTextSchema, (c, request) =>
+      requestSummary(specifying, c.get('deps'), request, c.get('user')),
+    ),
+  );
+  app.post(
+    '/api/requests/overlap',
+    offering(RequestTextSchema, (c, request) =>
+      requestOverlap(specifying, c.get('deps'), request, c.get('user')),
+    ),
+  );
+
   // --- shape: links and names kept on the slice, and links on its feature; see ./shape.ts ---
   // Part of Specify: ready means shaped and specified. With the module off none of it is there.
   app.all('/api/slices/:key/shape', specifyOn);
@@ -1076,6 +1132,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     pack: options.releasePack,
     gateNote: (deps, user, sliceKey, line) => moves.gateNote(deps, user, sliceKey, line),
   });
+
+  // --- slicing: the slice card, and a feature's rough count and fund notes. See ./slicing.ts ---
+  registerSlicingRoutes(app, { reporting, jsonBody, fromAnotherSite });
 
   // --- flow measures and the five-part report: see ./reporting.ts. Read-only, and not there at
   // all unless modules.reporting is on ---

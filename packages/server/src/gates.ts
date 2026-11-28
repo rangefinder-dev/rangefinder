@@ -3,9 +3,11 @@ import {
   type BoardColumnsResponse,
   type BoardGates,
   type BrokenGate,
+  DEFAULT_ACTIVE_SLICES_LIMIT,
   type GateCommentsResponse,
   type GateEntry,
   gateCommentsByWeek,
+  isActiveSlice,
   isFlagStepComment,
   isReleaseDecisionComment,
   MAX_BROKEN_GATES,
@@ -27,6 +29,7 @@ import { buildBoardColumns } from './board-views.js';
 import { readGateComments, readGateLog } from './gate-log.js';
 import { readDecisionNote, readExpectationNote } from './learn.js';
 import { shapeForReady } from './shape.js';
+import { readSliceCardNote } from './slicing.js';
 
 /**
  * Gates: the named rules looked at when a person asks to move a slice through Rangefinder.
@@ -48,6 +51,8 @@ type GateDeps = Pick<Deps, 'tracker' | 'config' | 'clock'>;
 export interface GateReading {
   /** The Team board of one team (or of all, for null), as the board itself counts it. */
   board(team: string | null): Promise<BoardColumnsResponse>;
+  /** The slices that board was made from, each with its team: from the same reading, never another. */
+  slices(team: string | null): Promise<readonly Slice[]>;
 }
 
 /** One slice against one stage: on its way there by a move, or already sitting there. */
@@ -184,6 +189,62 @@ const learnDecisionGate: Gate = {
   },
 };
 
+/**
+ * More than two active slices: a move into In build when the slice's team already has as many
+ * slices in build as `board.activeSlicesLimit` (two, the book's number, unless set). Counted as
+ * the Team board counts active slices: slices in build, never a spike or enabling work, and never
+ * the slice that is moving. Null turns the gate off with the advice.
+ *
+ * It asks at the move. A slice found sitting in build is not asked by this gate: which of a
+ * team's slices came in last is not what it knows, and the team over its number is pointed out
+ * by the advice on the Team board and in the walk.
+ */
+const activeSlicesGate: Gate = {
+  id: 'two-active-slices',
+  name: 'More than two active slices',
+  guards: (config, stage) => config.board.activeSlicesLimit !== null && stage === 'in-build',
+  broken: async (deps, at, reading) => {
+    const limit = deps.config.board.activeSlicesLimit;
+    if (limit === null || at.sitting || workKind(at.slice) !== 'slice') return null;
+    const team = at.slice.owningTeam ?? null;
+    // The slices of the board already read for this move (the team shown, or every team): the
+    // slice's own team's are picked out of them, so nothing more is asked of the tracker.
+    const active = (await reading.slices(at.team)).filter(
+      (slice) => (slice.owningTeam ?? null) === team && isActiveSlice(slice) && slice.key !== at.slice.key,
+    ).length;
+    if (active < limit) return null;
+    const who = team === null ? 'Slices with no team already have' : `The team ${team} already has`;
+    const held = `${active} ${active === 1 ? 'slice' : 'slices'} in build`;
+    return limit === DEFAULT_ACTIVE_SLICES_LIMIT
+      ? `${who} ${held}. A team has one or two active slices: this would be a third.`
+      : `${who} ${held}. The team’s limit is ${limit} active ${limit === 1 ? 'slice' : 'slices'}: this would be one more.`;
+  },
+};
+
+/**
+ * Too big to start: a slice marked too big on its slice card, moving into In build. The book: a
+ * slice that is too big is sliced again. It asks for a comment and never prevents the move.
+ */
+const tooBigGate: Gate = {
+  id: 'too-big',
+  name: 'Too big to start',
+  guards: (_config, stage) => stage === 'in-build',
+  broken: async (deps, at) => {
+    if (workKind(at.slice) !== 'slice') return null;
+    const kept = await readSliceCardNote(deps, at.slice.key);
+    // A card that is there and cannot be read (damaged, or written by a newer version) is like a
+    // reading that failed: what it says of the slice's size is not known, so the gate asks, and
+    // says so. A slice with no card at all is not asked.
+    if (kept.note === null) {
+      return kept.problem !== null
+        ? `${tooBigGate.name} could not be checked: the slice card on ${at.slice.key} cannot be read.`
+        : null;
+    }
+    return kept.note.size === 'too-big'
+      ? 'This slice is marked too big on its slice card. A slice that is too big is sliced again before it is started.'
+      : null;
+  },
+};
 /** What the gate says of a slice whose specification holds no health signal. */
 export const NO_HEALTH_SIGNAL =
   'No health signal is written on this slice: nobody has said what healthy looks like once it is released, or where to look.';
@@ -239,9 +300,13 @@ export function healthExemption(
 export const GATES: readonly Gate[] = [
   readyConditionsGate,
   columnLimitGate,
+  // Into In build.
+  activeSlicesGate,
+  tooBigGate,
+  // To Released, and on from there.
+  healthSignalsGate,
   expectationGate,
   learnDecisionGate,
-  healthSignalsGate,
 ];
 
 /** The gates that come with the release module: with it off they do not exist, and nothing names them. */
@@ -252,6 +317,8 @@ export const gatesThere = (config: Deps['config']): Gate[] =>
   GATES.filter(
     (gate) =>
       (!OF_RELEASE.has(gate.id) || config.modules.release === true) &&
+      // With `board.activeSlicesLimit` null the advice and the gate are both off: it is not there.
+      (gate.id !== activeSlicesGate.id || config.board.activeSlicesLimit !== null) &&
       // Health signals are a part of the specification: with Specify off the gate does not exist.
       (gate.id !== healthSignalsGate.id || config.modules.specify === true),
   );
@@ -283,16 +350,26 @@ export const gatesGuarding = (config: Deps['config'], stage: Stage): Gate[] =>
 
 /** A reading for one request: each team's board is read once, however many gates and slices ask. */
 export function gateReading(deps: GateDeps): GateReading {
-  const boards = new Map<string | null, Promise<BoardColumnsResponse>>();
+  const boards = new Map<string | null, Promise<{ board: BoardColumnsResponse; slices: readonly Slice[] }>>();
+  const read = (team: string | null) => {
+    let held = boards.get(team);
+    if (!held) {
+      held = (async () => {
+        let slices: readonly Slice[] = [];
+        const board = await buildBoardColumns(deps, team, {
+          onSlices: (made) => {
+            slices = made;
+          },
+        });
+        return { board, slices };
+      })();
+      boards.set(team, held);
+    }
+    return held;
+  };
   return {
-    board: (team) => {
-      let held = boards.get(team);
-      if (!held) {
-        held = buildBoardColumns(deps, team);
-        boards.set(team, held);
-      }
-      return held;
-    },
+    board: async (team) => (await read(team)).board,
+    slices: async (team) => (await read(team)).slices,
   };
 }
 

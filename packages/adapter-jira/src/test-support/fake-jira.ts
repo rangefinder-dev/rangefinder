@@ -243,7 +243,13 @@ export interface FakeJira {
   /** Make the next request that matches fail with this status, leaving the ones before it alone. */
   /** `body`: what was sent, as text ('' for none), so that a test can fail the write of one kind of note. */
   failWhen(
-    matches: (call: { method: string; path: string; body: string }) => boolean,
+    /** `headers` says whose request it is: a failure can be for one account's requests alone. */
+    matches: (call: {
+      method: string;
+      path: string;
+      body: string;
+      headers: Record<string, string>;
+    }) => boolean,
     status: number | 'network',
   ): void;
 }
@@ -544,7 +550,12 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
   let failure: { with_: number | 'network'; body?: unknown } | null = null;
   let rankFailure: { status: number; body: unknown } | null = null;
   let failureWhen: {
-    matches: (call: { method: string; path: string; body: string }) => boolean;
+    matches: (call: {
+      method: string;
+      path: string;
+      body: string;
+      headers: Record<string, string>;
+    }) => boolean;
     status: number | 'network';
   } | null = null;
   const statusOf = (issue: JiraIssue): string =>
@@ -573,6 +584,7 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         method,
         path: url.pathname + url.search,
         body: typeof init?.body === 'string' ? init.body : '',
+        headers,
       })
     ) {
       const f = failureWhen;

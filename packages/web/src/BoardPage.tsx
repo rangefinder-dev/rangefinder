@@ -1,11 +1,15 @@
 import {
+  ActiveSlicesSchema,
+  activeSlicesWords,
   BoardGatesSchema,
   type BoardLearn,
   BoardLearnSchema,
   BoardSpecifySchema,
   ShapedAheadSchema,
+  SliceNamesSchema,
   StageSchema,
   shapedAheadWords,
+  sliceNamesWords,
   TrackerProblemSchema,
 } from '@rangefinder-dev/core/model';
 import { type ReactNode, useCallback, useId } from 'react';
@@ -103,6 +107,10 @@ const BoardResponseSchema = z.object({
   shaped: ShapedAheadSchema.optional(),
   /** Only with the release module on: released, past the review date, and no Learn decision. */
   learn: BoardLearnSchema.optional(),
+  /** Only when a team has more slices in build than its number: those teams. */
+  activeSlices: ActiveSlicesSchema.optional(),
+  /** Only when some slice in flight is not named in the form: how many, and the first few. */
+  names: SliceNamesSchema.optional(),
 });
 type BoardResponse = z.infer<typeof BoardResponseSchema>;
 type Column = BoardResponse['summary']['columns'][number];
@@ -330,6 +338,66 @@ function ReleasedNotDecided({ learn, level }: { learn: BoardLearn; level: Level 
   );
 }
 
+/**
+ * Teams with more slices in build than their number: the book's "a team has one or two active
+ * slices". It advises; the gate asks at the move, and nothing is prevented.
+ */
+function ActiveSlicesOver({
+  active,
+  level,
+}: {
+  active: NonNullable<BoardResponse['activeSlices']>;
+  level: Level;
+}) {
+  if (active.teams.length === 0) return null;
+  return (
+    <section>
+      <Heading level={level}>Active slices</Heading>
+      <ul className="plain-list">
+        {active.teams.map((one) => (
+          <li key={one.team ?? ''}>
+            {activeSlicesWords(one, active.limit, true)}{' '}
+            {one.keys.map((key) => (
+              <span key={key}>
+                <Link to={`/slices/${encodeURIComponent(key)}`}>{key}</Link>{' '}
+              </span>
+            ))}
+            {one.count > one.keys.length && `and ${one.count - one.keys.length} more.`}
+          </li>
+        ))}
+      </ul>
+      <p className="muted">
+        This advises. A move into In build that would make one more asks for a comment, and nothing is
+        prevented.
+      </p>
+    </section>
+  );
+}
+
+/**
+ * The slices not named in the book's form, "Feature, slice N: outcome": how many, the first few
+ * by key and title, and the rest counted. It advises only.
+ */
+function NamedOff({ names, level }: { names: NonNullable<BoardResponse['names']>; level: Level }) {
+  return (
+    <section>
+      <Heading level={level}>Not named in the form</Heading>
+      <p>{sliceNamesWords(names)}</p>
+      <ul className="plain-list">
+        {names.slices.map((one) => (
+          <li key={one.key}>
+            <Link to={`/slices/${encodeURIComponent(one.key)}`}>{one.key}</Link> {one.title}
+          </li>
+        ))}
+      </ul>
+      <p className="muted">
+        {names.more > 0 && `and ${names.more} more. `}
+        This advises: nothing is renamed, blocked or moved by it.
+      </p>
+    </section>
+  );
+}
+
 function Board({
   summary,
   problems,
@@ -337,6 +405,8 @@ function Board({
   gates,
   shaped,
   learn,
+  names,
+  activeSlices,
   level,
 }: BoardResponse & { level: Level }) {
   const nothingNewId = useId();
@@ -394,6 +464,8 @@ function Board({
       )}
 
       {shaped && <ShapedAhead shaped={shaped} level={level} />}
+      {activeSlices && <ActiveSlicesOver active={activeSlices} level={level} />}
+      {names && names.count > 0 && <NamedOff names={names} level={level} />}
       {specify && <NotReady specify={specify} level={level} />}
       {gates && <PastGates gates={gates} level={level} />}
       {learn && <ReleasedNotDecided learn={learn} level={level} />}

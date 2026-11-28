@@ -1,4 +1,4 @@
-import type { Blocker, SliceDetailResponse } from '@rangefinder-dev/core/model';
+import type { Blocker, SliceCardResponse, SliceDetailResponse } from '@rangefinder-dev/core/model';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from './api';
@@ -6,6 +6,7 @@ import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
 import { Notices } from './Notices';
+import { SliceCard } from './SliceCard';
 import { SliceGateLog } from './SliceGateLog';
 import { SliceIntent } from './SliceIntent';
 import { SliceLearn } from './SliceLearn';
@@ -188,6 +189,7 @@ function SliceDetail({
   setSliceShown(slice.key, sliceShown);
   /** How many times something has been recorded for the slice from this page: the gate log reads again. */
   const [recorded, setRecorded] = useState(0);
+  const [card, setCard] = useState<{ key: string; read: SliceCardResponse } | null>(null);
   const noteRecorded = useCallback(() => setRecorded((count) => count + 1), []);
   const [shapeChanges, setShapeChanges] = useState(0);
   // The page's own list of examples is left out only while the Specification section has really
@@ -236,9 +238,12 @@ function SliceDetail({
           <dt>Feature</dt>
           <dd>
             {feature ? (
-              <TrackerLink url={feature.url} name={feature.title}>
-                {feature.title}
-              </TrackerLink>
+              <>
+                <TrackerLink url={feature.url} name={feature.title}>
+                  {feature.title}
+                </TrackerLink>{' '}
+                <Link to={`/features/${encodeURIComponent(feature.key)}`}>Its slices and notes</Link>
+              </>
             ) : (
               <span className="muted">No feature</span>
             )}
@@ -327,7 +332,19 @@ function SliceDetail({
           <SliceLearn sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
 
           {/* Why the slice is where it is in the order: a person's one line, kept on the ticket. */}
-          <SlicePositionWhy sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
+          <SlicePositionWhy
+            sliceKey={slice.key}
+            onRecorded={() => setRecorded((count) => count + 1)}
+            onCard={(read) => setCard({ key: slice.key, read })}
+          />
+          {/* The slice card: tier, needed-by point, size and what was deferred. It arrives with the why above. */}
+          {card?.key === slice.key && (
+            <SliceCard
+              sliceKey={slice.key}
+              given={card.read}
+              onRecorded={() => setRecorded((count) => count + 1)}
+            />
+          )}
 
           <SliceGateLog sliceKey={slice.key} version={recorded} />
         </div>

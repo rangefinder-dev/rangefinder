@@ -47,6 +47,10 @@ describe('config', () => {
       releasedWithinDays: 14,
       upstreamLimit: null,
       shapedLimit: 2,
+      // The book's "a team has one or two active slices".
+      activeSlicesLimit: 2,
+      // The book's form for a slice's name, as a template.
+      sliceNameForm: '{feature}, slice {n}: {outcome}',
       // Nobody set these three: they are the book's suggestions, and the config says so.
       suggestedLimits: ['ready', 'in-build', 'in-testing'],
     });

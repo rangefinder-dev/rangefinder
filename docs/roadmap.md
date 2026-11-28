@@ -37,7 +37,7 @@ Try it with sample data: `rangefinder serve --config config/demo.reporting.yaml`
 - **Released and closed work is not on the roadmap.**
 - **A slice is in one place.** It is in Now, or in Next, or counted under one feature of Later, or counted in the line under Later's heading: "3 more slices have been asked for under features that are already under way, or under no feature. Nothing has been promised about them." That line is for proposed slices whose feature is already being built or agreed, and for proposed slices with no feature: they are not features, so they are not listed, and they are counted so that nothing vanishes.
 - **A feature is judged across every team, whichever team is shown.** Whether a feature is under way, how many slices it has and which is its first are facts about the feature. With a team chosen, the team decides which slices and features are shown and nothing else: a feature another team is building is not in this team's Later, and this team's proposed slices of it are in the "more slices" line. For that, one team's roadmap reads the slices of every team as well.
-- **A feature in Later is sized only by what exists**: "2 slices so far", from its slices that are not out, or "not sliced yet". Never a guess. Where other slices of it are already out it says "1 slice still to do (others already released)". It names its first slice (its best-ranked one). A feature with none is pointed out, in these words: "Nothing goes on the roadmap as a bare noun: this feature has no first slice."
+- **A feature in Later is sized by what exists**: "2 slices so far", from its slices that are not out, or "not sliced yet". Never a guess of Rangefinder's. Where a person has written a rough count on the feature it is shown, and with Reporting on it is sized in weeks as a range: see "A roughly sliced feature, in weeks" below. Where other slices of it are already out it says "1 slice still to do (others already released)". It names its first slice (its best-ranked one). A feature with none is pointed out, in these words: "Nothing goes on the roadmap as a bare noun: this feature has no first slice."
 - **A feature that could not be read** (its lookup failed, or it is not there) is called "a feature that could not be read", never by its key. Its key shows only with "Show ticket keys".
 - **A feature with no slices** is known only where the tracker can list its features. The sample data can, and so can Jira, see below. Where it cannot, the band says "This tracker does not list features, so a feature that has no slices yet is not shown." With a team chosen, a feature with no slices has no team, so it is shown for every team, and the band says so.
 
@@ -78,7 +78,10 @@ A band says "most important first" only where that is true of it:
 - Where 85 in a hundred trials did not get there within Reporting's horizon, it says "likely by 13 Dec, with no safe date within two years".
 - With `modules.reporting` off, no slice has dates and the band says once, for all of them, "No dates: they come from Reporting, which is switched off here." With too little history for a forecast (fewer than 6 whole weeks, or nothing released in them), it says why in Reporting's own words. The band's line then says nothing about dates.
 
-**A needed-by point** is a date fixed by something outside the program. Nothing records one on a slice yet, so the page says "Needed-by points are not recorded yet, so no date here is fixed by anything outside the program." The place for it is built: a slice in the API's answer may carry `neededBy: { name, date }`, and the page, the Markdown and the picture show it as "Needed by 1 Mar 2027: Renewal season" when it is there. It is always absent today. No Jira field is read for it.
+**A needed-by point** is a date fixed by something outside the program: a named point within a milestone, such as "Pilot start". A person writes one on a slice's card ([slicing.md](slicing.md)), and the roadmap reads it for the slices in **Now and Next**: `neededBy: { name, date }`, shown as "Needed by 1 Mar 2027: Pilot start" on the page, in the Markdown, in the picture and at the command line. While none of the slices shown has one, the page says "No needed-by point is recorded on these slices, so no date here is fixed by anything outside the program." No Jira field is read for it.
+
+- **Where it stands against the forecast.** Under a slice with a needed-by point the roadmap says, in plain words (`neededBySaid`): "Late: needed by 1 Mar for Pilot start; likely by 14 Mar" where it is needed before its likely date; "At risk: ... likely by 21 Feb, safely by 14 Mar" where it is needed between the two; that the date has passed; or, with no forecast (Reporting off, a slice it does not reach, or a slice in Next), the date and that there is no forecast to compare it with. Needed on or after the safe date, nothing is said. The forecast is always that of the slice's own team: on one team's roadmap that is the range the row shows; on the roadmap of every team it is asked of Reporting for that team and the words say whose it is. The Upstream board and the slice's page say the same of the same slice ([slicing.md](slicing.md)). It names nobody.
+- **The roadmap only reads it**, and from the reading the why already cost: each ticket's comments are listed once for the why and the card together, for at most 30 slices, Now first. Past 30, "This view is incomplete" says how many slices had no notes read.
 
 **Why a slice sits where it does** is shown where a person has written it. On a slice's page, under "Why this position", a signed-in person can write one line on why the slice is ahead of what follows; it is kept as a note on the slice's ticket ([board.md](board.md), "Why this position"). The roadmap reads that note for the slices in **Now and Next** and shows it under the slice as "Why here: ...", in the API's answer (`why`), on the page, in the Markdown, in the picture and in `rangefinder roadmap`. A row with none has nothing in its place.
 
@@ -88,6 +91,31 @@ A band says "most important first" only where that is true of it:
 - **At most 30 whys are read for one roadmap**: the slices of Now first, then Next, in the order shown, four at a time. A slice past the thirtieth shows no why.
 - **A note that cannot be read, or a tracker that fails on it, leaves the why out** and the roadmap is drawn all the same.
 - **What it costs.** One reading of a slice's notes for each slice in Now and Next, up to 30: with Jira, one listing of a ticket's comments each (12 more requests for the sample's 12 slices, counted against the stand-in for Jira; the 14 requests the roadmap made before are unchanged). When at least one why is found, the slices in flight are listed once more to say whether the order has changed; what that list costs Jira beyond the readings already held has not been counted.
+
+## A roughly sliced feature, in weeks
+
+A feature is roughly sliced early, which gives a rough count of slices: a number or a range, written by a person on the feature's page and kept on the feature's ticket ([slicing.md](slicing.md)). In Later:
+
+| The feature has                                                    | It says                                                                                                                      |
+| :----------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| no rough count                                                     | "not sliced yet", or "2 slices so far", as before                                                                            |
+| a rough count, on the roadmap of every team                        | the count only: "roughly 4 to 7 slices". The band says once that weeks are shown on one team's roadmap                       |
+| a rough count, on one team's roadmap, Reporting off                | the count only                                                                                                               |
+| a rough count, on one team's roadmap, Reporting on and history     | "roughly 4 to 7 slices, 6 to 14 weeks at the claims team's recent rate if it did nothing else (50% for 4 slices, 85% for 7)" |
+| a rough count, on one team's roadmap, Reporting on and no forecast | the count only, and the band says once why there are no weeks, in Reporting's words                                          |
+| a rough count, and slices that belong to several teams             | the count, and "its slices belong to several teams, so no weeks are shown"                                                   |
+
+**Weeks are only shown where they are true as read: on one team's roadmap, at that team's own rate, saying whose rate it is.** Every team together releases more in a week than any one of them, so on the roadmap of every team a size in weeks would read as one team's and be too short: none is shown there. A feature with no slices yet has no team, so each team's roadmap sizes it at that team's rate, and says which.
+
+**Weeks of work, never a date, and not a promise.** The low end is the week by which half of the forecast's trials had released the low count of slices; the high end is the week by which 85 in a hundred had released the high count. It is worked out by the method, the seed, the 2,000 trials and the 104-week horizon of [Reporting's forecast](reporting.md#the-forecast), from the same weekly figures: the slices that team released in each whole week of the history. It assumes the team does nothing else. Where any feature carries weeks the band says what they are, once. The rule is `roughWeeks` in `packages/core/src/slicing.ts`, and tests hold it: with one slice released every week, 4 to 7 slices is exactly 4 to 7 weeks.
+
+**Never one number, and held against what exists.**
+
+- **Never one number.** Where the 50% figure and the 85% figure fall in the same week, the words say "about 5 weeks ... (the 50% and the 85% figure for 5 slices are the same week: the history is too even to give a range)": both percentages stay in the wording, and nothing is widened by guesswork. The band's line still says the weeks are not dates and not a promise.
+- **A rough count below the slices that exist is pointed out**, and the larger of the two is what is sized: "6 slices so far; roughly 1 slice, which is fewer than the 6 slices that exist, so it is sized from 6" (`existing`).
+- **Weeks are for the slices still to do**, never for those released: "roughly 4 to 7 slices; the 2 to 5 slices still to do, not counting those released: 3 to 8 weeks at the claims team's recent rate ..." (`toDo`). Released is counted from the released slices the board reads and, where the tracker says how many of a feature's slices are out, from that, whichever is more.
+
+**What it costs.** One note read from the ticket of each feature in Later, at most 30 (the band says how many were not read): with Jira two requests a feature, one for its ticket and one listing of its comments. Who wrote a count is on the feature's page and never on the roadmap.
 
 ## For people who do not read boards
 
@@ -102,7 +130,7 @@ Both carry the date drawn, the team, and the line **"Check with whoever owns pri
 
 ## What it costs the tracker
 
-One drawing makes the readings the Upstream board makes (the slices in flight and those released lately, their tasks, each feature's name) and one list of features where the tracker has one (for Jira, see "Features with no slices, on Jira"). With a team chosen it reads the list of every team's slices once more, so that a feature is judged the same whoever is looking. With `modules.reporting` on it also asks Reporting for its measures, which are read at most once in five minutes for each team.
+One drawing makes the readings the Upstream board makes (the slices in flight and those released lately, their tasks, each feature's name) and one list of features where the tracker has one (for Jira, see "Features with no slices, on Jira"), one listing of comments for each slice in Now and Next up to 30 (for the why and the slice card together), and for each feature in Later up to 30 one reading of its ticket and one listing of its comments (for its rough count). With a team chosen it reads the list of every team's slices once more, so that a feature is judged the same whoever is looking. With `modules.reporting` on it also asks Reporting for its measures, which are read at most once in five minutes for each team.
 
 ## The answer
 
@@ -114,7 +142,7 @@ One drawing makes the readings the Upstream board makes (the slices in flight an
   now: { slices: RoadmapSlice[]; datesNote: string | null };
   next: { slices: RoadmapSlice[] };
   later: { features: RoadmapFeature[]; notes: string[] };
-  neededByNote: string | null;          // null once any slice carries a needed-by point
+  neededByNote: string | null;          // null once any slice shown carries a needed-by point
   problems: { code: string; message: string }[];
 }
 RoadmapSlice = {
@@ -123,7 +151,8 @@ RoadmapSlice = {
   ranked: boolean;                                                  // has a place in the tracker's order
   forecast?: { likelyBy: string | null; safelyBy: string | null };  // Now only; days as YYYY-MM-DD
   undated?: string;                                                 // Now only: why this slice has no dates
-  neededBy?: { name: string; date: string };                        // always absent today
+  neededBy?: { name: string; date: string };                        // Now and Next: from the slice card, where written
+  neededBySaid?: string;                                            // late, at risk, past, or not to be compared: in words
   why?: string;                                                     // Now and Next: why it is where it is, where written
 }
 RoadmapFeature = {
@@ -131,6 +160,12 @@ RoadmapFeature = {
   slices: number;                                                   // open slices that exist, any team
   othersReleased: boolean;                                          // other slices of it are out
   firstSlice: { key: string; title: string } | null;                // null: a bare noun
+  rough?: { low: number; high: number };                            // the rough count a person wrote on the feature
+  existing?: number;                                                // slices that exist, where the rough count says fewer
+  toDo?: { low: number; high: number };                             // slices still to do, where that is not the rough count
+  weeks?: { low: number; high: number };                            // one team's roadmap only: weeks of work, as a range. Never a date
+  weeksTeam?: string;                                               // with weeks: whose rate they are at
+  noWeeks?: 'several-teams';                                        // why it has none: its slices belong to several teams
 }
 ```
 
@@ -143,7 +178,6 @@ A band carries at most 500 entries; past that it is cut, and the page says how m
 
 ## Not there yet
 
-- **Needed-by points** are not recorded anywhere, so none is ever shown.
 - **Features with no slices where Jira is scoped by sprints**: an epic is in no sprint.
 - **A rank for features.** A feature has no rank of its own: its place in Later is worked out from its slices.
 - **A PNG.** The picture is an SVG; making a PNG would need a dependency.

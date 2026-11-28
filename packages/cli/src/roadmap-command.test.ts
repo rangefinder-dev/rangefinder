@@ -153,3 +153,37 @@ test('roadmap prints why a slice is where it is under the slice, with no ticket 
   expect(await run(['roadmap', '--markdown'], md.value)).toBe(0);
   expect(md.out.join('\n')).toContain('Why here: The status screen is what the pilot group asked for first');
 });
+
+test('roadmap prints a needed-by point under its slice, and says when the slice is likely out later than that', () => {
+  const slice = (key: string, more: Record<string, unknown> = {}) => ({
+    key,
+    title: `Title of ${key}`,
+    url: null,
+    feature: null,
+    ranked: true,
+    ...more,
+  });
+  const out = formatRoadmap(
+    RoadmapResponseSchema.parse({
+      drawnAt: '2026-11-26T03:00:00.000Z',
+      team: null,
+      order: { by: 'rank', note: null },
+      now: {
+        slices: [
+          slice('A-1', {
+            forecast: { likelyBy: '2027-03-14', safelyBy: '2027-03-28' },
+            neededBy: { name: 'Pilot start', date: '2027-03-01' },
+            neededBySaid: 'late: needed by 1 Mar for Pilot start; likely by 14 Mar',
+          }),
+        ],
+        datesNote: null,
+      },
+      next: { slices: [] },
+      later: { features: [], notes: [] },
+      neededByNote: null,
+      problems: [],
+    }),
+  );
+  expect(out).toContain('     Needed by 1 Mar 2027: Pilot start');
+  expect(out).toContain('     Late: needed by 1 Mar for Pilot start; likely by 14 Mar');
+});

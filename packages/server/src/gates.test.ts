@@ -452,7 +452,16 @@ describe('the flow', () => {
 
 describe('never prevented', () => {
   test('for each gate there is, a move that breaks it goes ahead with a comment', async () => {
-    const broken: Record<string, { over: Parameters<typeof make>[0]; key: string; to: string }> = {
+    const broken: Record<
+      string,
+      {
+        over: Parameters<typeof make>[0];
+        key: string;
+        to: string;
+        /** What has to be so before the move, where the sample does not already make it so. */
+        first?: (app: ReturnType<typeof make>['app']) => Promise<void>;
+      }
+    > = {
       'ready-conditions': {
         over: { modules: { specify: true }, board: { limits: { ready: null } } },
         key: 'CLAIM-20',
@@ -469,6 +478,25 @@ describe('never prevented', () => {
         key: 'QUOTE-6',
         to: 'closed',
       },
+      // The sample has one slice in build: with the team's number set to one, a second is asked.
+      'two-active-slices': {
+        over: { board: { limits: { ready: null, 'in-build': null }, activeSlicesLimit: 1 } },
+        key: 'CLAIM-2',
+        to: 'in-build',
+      },
+      'too-big': {
+        over: { board: { limits: { ready: null, 'in-build': null }, activeSlicesLimit: null } },
+        key: 'CLAIM-2',
+        to: 'in-build',
+        first: async (app) => {
+          const res = await app.request('/api/slices/CLAIM-2/card', {
+            method: 'POST',
+            headers: JSON_HEADERS,
+            body: JSON.stringify({ size: 'too-big' }),
+          });
+          expect(res.status).toBe(200);
+        },
+      },
       'health-signals-before-release': {
         over: { modules: { specify: true }, board: { limits: { ready: null, 'in-build': null } } },
         key: 'QUOTE-3',
@@ -478,14 +506,51 @@ describe('never prevented', () => {
     // Every gate in the registry is tried: a gate added later has to be added here.
     expect(Object.keys(broken).sort()).toEqual(GATES.map((gate) => gate.id).sort());
     for (const gate of GATES) {
-      const { over, key, to } = broken[gate.id] as (typeof broken)[string];
-      const { move, stageOf } = make(over);
+      const { over, key, to, first } = broken[gate.id] as (typeof broken)[string];
+      const { move, stageOf, app } = make(over);
+      await first?.(app);
       const asked = await move(key, { toStage: to });
       expect(asked.body.gates.map((held: Body) => held.id)).toEqual([gate.id]);
       const done = await move(key, { toStage: to, comment: 'because', gates: [gate.id] });
       expect(done.status).toBe(200);
       expect(await stageOf(key)).toBe(to);
     }
+  });
+
+  test('a move into In build that breaks every gate there names them all in one ask, in the registry’s order, and one comment answers them', async () => {
+    // In build is full (limit one, one slice in it), the team's number of active slices is one,
+    // and the slice is marked too big: the column limit and the two gates of slicing, together.
+    const { move, stageOf, app, log } = make({ board: { ...FULL_BUILD, activeSlicesLimit: 1 } });
+    const card = await app.request('/api/slices/CLAIM-2/card', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ size: 'too-big' }),
+    });
+    expect(card.status).toBe(200);
+    const asked = await move('CLAIM-2', { toStage: 'in-build' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    // Only the gates of this stage: none of those that guard Ready, Released or Closed.
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual([
+      'column-limit',
+      'two-active-slices',
+      'too-big',
+    ]);
+    expect(await stageOf('CLAIM-2')).toBe('ready');
+    // Answering only some of them asks again; answering all of them moves.
+    const some = await move('CLAIM-2', { toStage: 'in-build', comment: WHY, gates: ['column-limit'] });
+    expect(some.status).toBe(409);
+    const done = await move('CLAIM-2', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit', 'two-active-slices', 'too-big'],
+    });
+    expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-2')).toBe('in-build');
+    const lines = (await log('CLAIM-2')).map((entry) => entry.what);
+    for (const id of ['column-limit', 'two-active-slices', 'too-big'])
+      expect(lines.some((line) => line.startsWith(`Gate comment [${id}] on the move to In build`))).toBe(
+        true,
+      );
   });
 
   test('a gate has no way to refuse, and no setting names a gate', () => {
@@ -747,6 +812,8 @@ describe('the report', () => {
     expect(said.body.gates).toEqual([
       { id: 'ready-conditions', name: 'Ready conditions' },
       { id: 'column-limit', name: 'Column limit' },
+      { id: 'two-active-slices', name: 'More than two active slices' },
+      { id: 'too-big', name: 'Too big to start' },
       { id: 'health-signals-before-release', name: 'Released without health signals' },
     ]);
     const total: Record<string, number> = {};
@@ -782,6 +849,8 @@ describe('the report', () => {
     expect(counts.gates.map((gate: Body) => gate.id)).toEqual([
       'ready-conditions',
       'column-limit',
+      'two-active-slices',
+      'too-big',
       'health-signals-before-release',
     ]);
     const total = counts.weeks.reduce(
@@ -939,6 +1008,8 @@ describe('on for users without an expectation', () => {
     expect((await get('/api/reporting/gates')).body.gates.map((gate: Body) => gate.id)).toEqual([
       'ready-conditions',
       'column-limit',
+      'two-active-slices',
+      'too-big',
     ]);
   });
 

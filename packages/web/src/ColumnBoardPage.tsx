@@ -1,4 +1,5 @@
 import {
+  activeSlicesWords,
   type BoardCard,
   type BoardColumn,
   type BoardColumnsResponse,
@@ -640,6 +641,12 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         )}
         {opening.rest}
       </p>
+      {/* The book: a team has one or two active slices. Said when a team has more. It advises. */}
+      {board.activeSlices?.teams.map((one) => (
+        <p key={one.team ?? ''} className="board-lede upstream-over-limit">
+          {activeSlicesWords(one, board.activeSlices?.limit ?? 0, true)}
+        </p>
+      ))}
       <Problems problems={board.problems} />
       <div className="board-controls">
         <span className="board-control">

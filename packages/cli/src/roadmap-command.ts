@@ -1,5 +1,6 @@
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
 import {
+  asLine,
   ROADMAP_BARE_NOUN,
   ROADMAP_EMPTY,
   ROADMAP_HEADINGS,
@@ -12,9 +13,9 @@ import {
   roadmapDatesWords,
   roadmapDay,
   roadmapDrawnLine,
+  roadmapFeatureSized,
   roadmapMarkdown,
   roadmapOn,
-  roadmapSized,
 } from '@rangefinder-dev/core';
 import { buildRoadmap, Reporting } from '@rangefinder-dev/server';
 import type { Lines } from './plan-commands.js';
@@ -52,6 +53,7 @@ export function formatRoadmap(roadmap: RoadmapResponse): string[] {
       if (slice.neededBy) {
         out.push(`     Needed by ${roadmapDay(slice.neededBy.date)}: ${line(slice.neededBy.name)}`);
       }
+      if (slice.neededBySaid) out.push(`     ${line(asLine(slice.neededBySaid))}`);
       if (slice.why) out.push(`     Why here: ${line(slice.why)}`);
     }
   };
@@ -62,7 +64,7 @@ export function formatRoadmap(roadmap: RoadmapResponse): string[] {
   band('later', roadmap.later.features.length === 0);
   for (const feature of roadmap.later.features) {
     out.push(
-      `  ${line(feature.title)} (${roadmapSized(feature.slices, feature.othersReleased)}). ${
+      `  ${line(feature.title)} (${roadmapFeatureSized(feature)}). ${
         feature.firstSlice === null
           ? `${ROADMAP_BARE_NOUN}.`
           : `First slice: ${line(feature.firstSlice.title)}`

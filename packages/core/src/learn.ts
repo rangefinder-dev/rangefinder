@@ -359,6 +359,20 @@ export const FlagRemovalSchema = z.object({
 export type FlagRemoval = z.infer<typeof FlagRemovalSchema>;
 
 /** The Learn section of a slice's page. */
+/**
+ * The fund note of the slice's feature, as it is shown beside a Learn decision to be read again:
+ * the funded range, the assumptions and the stop conditions, and the feature they are of. Who
+ * wrote them is on the feature's page, never here.
+ */
+export const FundToReadAgainSchema = z.object({
+  featureKey: z.string().max(100),
+  featureTitle: z.string().max(500),
+  range: z.string().max(200),
+  assumptions: z.array(z.string().max(300)).max(10),
+  stopConditions: z.array(z.string().max(300)).max(10),
+});
+export type FundToReadAgain = z.infer<typeof FundToReadAgainSchema>;
+
 export const LearnResponseSchema = z.object({
   /** False where writing to the tracker is off. */
   canWrite: z.boolean(),
@@ -368,6 +382,8 @@ export const LearnResponseSchema = z.object({
   closedMapped: z.boolean().default(true),
   /** Present once a decision is recorded while the flag is still recorded on the ladder. Never acted on by itself. */
   flagRemoval: FlagRemovalSchema.nullable().default(null),
+  /** Present only where the slice's feature has a fund note: read again at each Learn checkpoint. */
+  fund: FundToReadAgainSchema.optional(),
   notices: z.array(z.string().max(600)).max(8).default([]),
 });
 export type LearnResponse = z.infer<typeof LearnResponseSchema>;

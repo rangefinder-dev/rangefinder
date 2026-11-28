@@ -1,4 +1,5 @@
 import {
+  asLine,
   ROADMAP_BARE_NOUN,
   ROADMAP_EMPTY,
   ROADMAP_HEADINGS,
@@ -12,9 +13,9 @@ import {
   roadmapDatesWords,
   roadmapDay,
   roadmapDrawnLine,
+  roadmapFeatureSized,
   roadmapMarkdown,
   roadmapOn,
-  roadmapSized,
   roadmapSvg,
 } from '@rangefinder-dev/core/model';
 import { type ReactNode, useCallback, useId, useState } from 'react';
@@ -96,6 +97,7 @@ function SliceItem({ slice, drawnAt, keys }: { slice: RoadmapSlice; drawnAt: str
           Needed by {roadmapDay(slice.neededBy.date)}: {slice.neededBy.name}
         </span>
       )}
+      {slice.neededBySaid && <span className="roadmap-needed">{asLine(slice.neededBySaid)}</span>}
       {slice.why && <span className="roadmap-why">Why here: {slice.why}</span>}
     </li>
   );
@@ -139,9 +141,13 @@ function SliceLists({
 function FeatureItem({ feature, keys }: { feature: RoadmapFeature; keys: boolean }) {
   return (
     <li className="roadmap-item">
-      {keys && <span className="roadmap-key">{feature.key}</span>}
+      {keys && (
+        <Link className="roadmap-key" to={`/features/${encodeURIComponent(feature.key)}`}>
+          {feature.key}
+        </Link>
+      )}
       <span className="roadmap-title">{feature.title}</span>
-      <span className="roadmap-feature muted">{roadmapSized(feature.slices, feature.othersReleased)}</span>
+      <span className="roadmap-feature muted">{roadmapFeatureSized(feature)}</span>
       {feature.firstSlice === null ? (
         <span className="roadmap-bare">{ROADMAP_BARE_NOUN}.</span>
       ) : (

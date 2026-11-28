@@ -1,4 +1,5 @@
 /** Browser-safe part of core: schemas and types only, no Node APIs. */
+export * from './active-slices.js';
 export * from './contract.js';
 export * from './defect.js';
 export * from './defect-count.js';
@@ -21,6 +22,8 @@ export * from './report.js';
 export * from './roadmap.js';
 export * from './shape.js';
 export * from './slice.js';
+export * from './slice-names.js';
+export * from './slicing.js';
 export * from './specification.js';
 export * from './specify-contract.js';
 export * from './stage.js';

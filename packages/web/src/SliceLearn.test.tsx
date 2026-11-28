@@ -450,3 +450,43 @@ describe('the Learn section of a slice: the fix pass', () => {
     );
   });
 });
+
+describe('the Learn section of a slice: the feature’s fund note, to read again', () => {
+  const fund = {
+    featureKey: 'CLAIM-100',
+    featureTitle: 'Make a claim',
+    range: '8 to 14 weeks of one team',
+    assumptions: ['The pilot starts in March.'],
+    stopConditions: ['Fewer than 1 in 10 claims use it after the second slice.'],
+  };
+
+  it('stands beside the decision: how the feature was funded, its assumptions and its stop conditions, with "read these again"', async () => {
+    start(() => jsonResponse(200, pageOf({ fund })));
+    await heading();
+    const part = screen
+      .getByRole('heading', { level: 3, name: 'Read these again' })
+      .closest('div') as HTMLElement;
+    expect(
+      within(part).getByText('Make a claim was funded as a range: 8 to 14 weeks of one team.'),
+    ).toBeVisible();
+    expect(within(part).getByText('The pilot starts in March.')).toBeVisible();
+    expect(within(part).getByText('Fewer than 1 in 10 claims use it after the second slice.')).toBeVisible();
+    expect(
+      within(part).getByText(
+        'Read the assumptions and the stop conditions again before you decide to continue, change or stop.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('says nothing where the feature has no fund note, and says so where a list is empty', async () => {
+    const none = start(() => jsonResponse(200, pageOf()));
+    await heading();
+    expect(screen.queryByRole('heading', { level: 3, name: 'Read these again' })).not.toBeInTheDocument();
+    none.view.unmount();
+    forgetEverything();
+    start(() => jsonResponse(200, pageOf({ fund: { ...fund, assumptions: [], stopConditions: [] } })));
+    await heading();
+    expect(screen.getByText('No assumptions were written down.')).toBeVisible();
+    expect(screen.getByText('No stop conditions were written down.')).toBeVisible();
+  });
+});
