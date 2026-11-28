@@ -49,7 +49,7 @@ The book: "A requirement with no reason can only be obeyed or fought." Each exam
 
 The other choice would have been to keep such a decision's readable line as it was until the decision itself is touched. A decision is never edited, so that line would have stayed unmarked for good: the claim is made true by saying what differs instead. From the first why to the last the note is version 2. That is so that a Rangefinder from before whys says of such a note what it says of any newer version ("kept by a newer version ... Upgrade this deployment") and leaves it alone; with the version left at 1 it would have met a field it does not know and called the note unreadable. Take the last why away and the note is version 1 again. See "Upgrading" in [moves.md](moves.md).
 
-**Version 3: health signals.** The same rule again. A specification that holds a health signal ([operate.md](operate.md)) is version 3 from the first signal to the last, and 1 or 2 again when the last is removed; one with none is kept character for character as before, with the field left out.
+**Version 3: health signals.** The same rule again. A specification that holds a health signal ([operate.md](operate.md)) is version 3 from its first signal on, and stays so when the last is removed, because it keeps the highest id it gave so that none is given twice; one that never held a signal is kept character for character as before.
 
 ## The review holds a change against the specification
 

@@ -37,6 +37,7 @@ import {
   isRepo,
   NoteNotKeptError,
   NoteUnreadableError,
+  notesOnce,
   PortUnavailableError,
   type ReleaseTicketList,
   SliceStoriesRefusedError,
@@ -52,10 +53,17 @@ import {
   readDecisions,
   readEvidence,
 } from '@rangefinder-dev/release';
+import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
 import { recordGate, sayBeside } from './gate-log.js';
-import { releaseHealthGate } from './health-signals.js';
-import { evidenceNotes, ReleaseRequestError, releaseNotesOnce } from './proof.js';
+import {
+  type HealthSaid,
+  type HealthSignalsList,
+  healthSignalsList,
+  healthSignalsState,
+  releaseHealthGate,
+} from './health-signals.js';
+import { evidenceNotes, ReleaseRequestError, releaseMarkers, releaseNotesOnce } from './proof.js';
 import { compareSliceKeys, inBatches } from './slices.js';
 
 /**
@@ -325,6 +333,13 @@ interface Pack {
   /** Story tickets of the release that no slice can be read for: a decision cannot be kept on them. */
   apart: string[];
   cut: boolean;
+  /**
+   * Whether each slice of the release has health signals, for those read in full, with Specify
+   * on. Beside the response and no part of it: it is in no hash and changes no decision.
+   */
+  health: HealthSaid[];
+  /** How many slices of the release were not read in full, so not looked at for health signals. */
+  healthNotLookedAt: number;
 }
 
 /** The decisions held for this release across its slices: each with how many slices hold it. */
@@ -452,7 +467,12 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     );
   }
   // Each slice's tickets are read once for all of its notes: its proof, its flag and its decisions.
-  const notesReader = releaseNotesOnce(deps);
+  // With Specify on its specification too, for the health signals: the same one listing.
+  const specify = config.modules.specify === true;
+  const notesReader = specify
+    ? notesOnce(deps.tracker, [...releaseMarkers(settings.environments), SPEC_MARKER])
+    : releaseNotesOnce(deps);
+  const health: HealthSaid[] = [];
   const now = deps.clock.now();
   const slicesToRead = new Map<string, Slice>();
   await inBatches(toRead, READS_AT_ONCE, async (key) => {
@@ -462,11 +482,14 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
   const read = new Map<string, ReadSlice>();
   // The notes of a slice are read once, however many of its stories carry the release.
   await inBatches([...slicesToRead], READS_AT_ONCE, async ([key, slice]) => {
-    const [evidence, reading, decisions] = await Promise.all([
+    const [evidence, reading, decisions, specification] = await Promise.all([
       readEvidence(notesReader, key, settings.environments, now),
       flags ? flags.read(key, notesReader) : null,
       releaseSlices.has(key) ? readDecisions(notesReader, key) : { decisions: [], unreadable: false },
+      // Without the decision log, which is another note: only the specification's own.
+      specify && releaseSlices.has(key) ? readSpecification(notesReader, key, { history: false }) : null,
     ]);
+    if (specification !== null) health.push(healthSignalsState(key, specification, slice));
     for (const note of evidenceNotes(evidence)) notes.push(`${key}: ${note}`);
     if (reading?.unreadable === true) {
       notes.push(
@@ -766,6 +789,9 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     sliceKeys,
     apart,
     cut: list.cut,
+    // In the order of the release's slices, whatever order the readings came back in.
+    health: sliceKeys.flatMap((key) => health.filter((one) => one.key === key)),
+    healthNotLookedAt: specify ? sliceKeys.filter((key) => !health.some((one) => one.key === key)).length : 0,
     response: {
       ...(apart.length > 0
         ? { leftOut: apart.slice(0, 100).map((key) => ({ key, why: LEFT_OUT_WHY })) }
@@ -878,6 +904,19 @@ const shown = (deps: Deps, pack: Pack, user: User): ReleasePackResponse => {
   return { ...pack.response, canDecide: whyNot === null, whyNot: whyNot?.why ?? null };
 };
 
+/**
+ * Whether each slice of a release has health signals: from the pack, made now or held from a
+ * moment ago, so a page that has just read the release asks the tracker nothing more. Reads only.
+ */
+export async function releaseHealthSignals(
+  deps: Deps,
+  versionId: string,
+  options: PackOptions = {},
+): Promise<HealthSignalsList> {
+  const pack = await packOf(deps, versionId, options);
+  return healthSignalsList(pack.health, pack.healthNotLookedAt);
+}
+
 /** The release as it stands now. Reads only. */
 export async function buildReleasePack(
   deps: Deps,
@@ -913,7 +952,12 @@ export async function recordReleaseDecision(
   if (pack.response.hash !== request.packHash) throw new ReleaseRequestError('pack_changed', 409);
   // Released without health signals: a gate, asked of a decision to release as it is of a move
   // to Released. It asks for a comment and then the decision is recorded; it never prevents.
-  const health = request.decision === 'release' ? await releaseHealthGate(deps, pack.sliceKeys) : null;
+  // From the pack just made: nothing is read again. (A release with slices not read in full is
+  // refused a decision above, so every slice was looked at.)
+  const health =
+    request.decision === 'release'
+      ? releaseHealthGate(deps.config, pack.health, pack.sliceKeys.length)
+      : null;
   if (health && !(commentCounts(request.comment) && (request.gates ?? []).includes(health.gate.id))) {
     throw new ReleaseRequestError('comment_needed', 409, undefined, undefined, [health.gate]);
   }

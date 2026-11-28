@@ -78,21 +78,67 @@ export function operateOver(
   return { jira, get, deps, clock };
 }
 
-test.each([
-  [2, 7],
-  [50, 105],
-])(
-  'whether each slice of a release has health signals costs Jira one comment listing and one reading of the slice for each: %i slices, %i requests',
-  async (slices, requests) => {
-    const { jira, get } = operateOver(slices);
-    const keys = Array.from({ length: slices }, (_, n) => `CLAIM-${n + 1}`).join(',');
-    const said = (await get(`/api/release/health-signals?keys=${keys}`)) as { slices: unknown[] };
-    expect(said.slices).toHaveLength(slices);
+/** A release the stand-in for Jira holds the slices of: the release itself is named here, its tickets read there. */
+function releaseOf(slices: number, specify: boolean) {
+  const base = loadConfig(DEMO);
+  const made = operateOver(slices, {
+    config: { modules: { ...base.modules, release: true, specify, operate: true } },
+  });
+  const version = { id: 'rel-1', name: '2026.11', released: false, releaseDate: null, description: '' };
+  const deps: Deps = {
+    ...made.deps,
+    releases: {
+      darkLabel: 'dark',
+      listVersions: async () => ({ versions: [version], notes: [] }),
+      listTickets: async () => ({
+        version,
+        tickets: Array.from({ length: slices }, (_, n) => ({
+          key: `CLAIM-${n + 1}`,
+          title: `Slice ${n + 1}`,
+          kind: 'slice' as const,
+          stage: 'ready-for-release' as const,
+          parentKey: null,
+          url: null,
+        })),
+        cut: false,
+      }),
+      darkAmong: async () => [],
+    } as never,
+  };
+  const app = createApp(deps, { logError: () => undefined });
+  const get = async (path: string) => {
+    const res = await app.request(path);
+    expect(res.status, path).toBe(200);
+    return res.json();
+  };
+  return { jira: made.jira, get };
+}
+
+test.each([[2], [30], [35]])(
+  "whether each slice of a release has health signals costs Jira nothing more than the release's page already does: the specification comes from the same listing of each slice's comments (%i slices)",
+  async (slices) => {
+    const plain = releaseOf(slices, false);
+    await plain.get('/api/releases/rel-1');
+    const without = plain.jira.calls.length;
+
+    const { jira, get } = releaseOf(slices, true);
+    await get('/api/releases/rel-1');
+    // With Specify on the page's own reading costs what it did: no listing is made twice.
+    expect(jira.calls.length).toBe(without);
+    const said = (await get('/api/releases/rel-1/health-signals')) as {
+      slices: Array<{ key: string; state: string }>;
+      notLookedAt: number;
+    };
+    // The health list is the reading the page just made: nothing more is asked of Jira.
+    expect(jira.calls.length).toBe(without);
+    const read = Math.min(slices, 30);
+    expect(said.slices).toHaveLength(read);
+    expect(said.slices.every((slice) => slice.state === 'none')).toBe(true);
+    // Past what a release's page reads in full, it says how many slices it did not look at.
+    expect(said.notLookedAt).toBe(slices - read);
     const comments = jira.calls.filter((call) => call.path.includes('/comment'));
-    // One listing of the specification's note for each slice, and never the decision log.
-    expect(comments).toHaveLength(slices);
-    expect(new Set(comments.map((call) => call.path.split('?')[0])).size).toBe(slices);
-    expect(jira.calls.length).toBe(requests);
+    expect(new Set(comments.map((call) => call.path.split('?')[0])).size).toBe(read);
+    expect(comments).toHaveLength(read);
   },
 );
 

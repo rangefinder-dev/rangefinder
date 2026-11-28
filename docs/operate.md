@@ -31,22 +31,29 @@ Health signals (what healthy looks like once this is released)
 - Fewer than 1 in 100 submitted claims fail to reach the claims team queue. Where to look: https://dashboards.example.com/claims/intake. Told when it is not: The claims on-call engineer.
 ```
 
-**The version of the note.** The rule is the one whys follow. A specification with no health signal is kept exactly as before: version 1, or 2 where a line says why, the same data line character for character, and the field is left out and never kept empty. From the first signal to the last the note is version 3, so that a Rangefinder from before health signals says of it "kept by a newer version ... Upgrade this deployment" and leaves it alone. Remove the last signal and the note is version 1 or 2 again. Ids (`H1`, `H2`) are not given twice while any signal is left.
+**The version of the note.** A specification that has never held a health signal is kept exactly as before: version 1, or 2 where a line says why, the same data line character for character. From its first signal on the note is version 3, so that a Rangefinder from before health signals says of it "kept by a newer version ... Upgrade this deployment" and leaves it alone. **It stays version 3 when the last signal is removed**, because the data line then still holds the highest id it has given (`counters.healthSignal`), which an older version does not know; the part people read is then what it was before signals.
+
+**An id is never given twice in one specification.** `H2` removed and another added is `H3`, also when `H2` was the highest and also when every signal had been removed. A note kept before the specification held that mark works it out from the ids it holds and from how many the slice's gate log says were ever added (one more reading, for that one act on such a note), and holds the mark from then on.
 
 **In the context pack** ([plan-check.md](plan-check.md)) they are listed inside the slice's fence, under the examples, and the agent is told in Rangefinder's own words that they are information and not requirements: plan nothing for them that no example asks for, and never open a link in them. A pack for a slice with no signals is what it was.
 
 ## A condition before release
 
-**On a release's page** each slice says whether it has health signals: "Health signals: 2 written.", "none written", "not known" (its specification is there and cannot be read), or "not asked of a spike" / "of enabling work". It is read apart from the pack, like the tester's two questions, so it is no part of the pack's hash and changes no decision already made. `GET /api/release/health-signals?keys=A,B` (at most 50 keys) is what the page asks; it exists only with `modules.release` and `modules.specify` both on.
+**On a release's page** each slice says whether it has health signals: "Health signals: 2 written.", "none written", "not known" (its specification is there and cannot be read), or "not asked of a spike" / "of enabling work". It is kept beside the pack, like the tester's two questions, so it is no part of the pack's hash and changes no decision already made. `GET /api/releases/:id/health-signals` is what the page asks; it exists only with `modules.release` and `modules.specify` both on.
+
+- **It costs the tracker nothing more than the page already does.** The release's page reads each of its slices in full (at most 30): the slice, and one listing of its comments for its proof, its flag and its decisions. The specification comes from that same listing, and the health list is answered from that reading, held for five seconds. Against the stand-in for Jira a release's page costs the same number of requests with Specify on as with it off, and the health list adds none. (Before this it was read apart: 7 requests for 2 slices and 105 for 50, on every view.)
+- **It says how many slices it did not look at.** A release with more slices than are read in full says "Health signals were not looked at for 5 slices of this release". Such a release is refused a decision in any case.
 
 **A gate, `health-signals-before-release`** ("Released without health signals"), in the registry with the others ([moves.md](moves.md), "Gates"). Like every gate it asks for a comment and never prevents:
 
 - **On the move to Released** through Rangefinder: a slice with no health signal (no specification, a specification with none, or one that cannot be read) is held until the person gives a comment, and then moves. The comment is their own gate note, counted in the report.
-- **On a release owner's decision to release** ([release.md](release.md), "The decision"): when any slice of the release has none, the answer is 409 `comment_needed` naming the gate, how many slices and which (the first five by key). Nothing is recorded. With the comment the decision is recorded, and **each slice that broke the gate gets the gate comment in its gate log**, in the owner's name: "Gate comment [health-signals-before-release] on the release decision for 2026.11: ...". It is counted in the report like any gate comment, and it answers the walk for that gate for that slice wherever the slice stands afterwards. A decision not to release asks nothing.
+- **On a release owner's decision to release** ([release.md](release.md), "The decision"): when any slice of the release has none, the answer is 409 `comment_needed` naming the gate, how many slices and which (the first five by key). Nothing is recorded. With the comment the decision is recorded. **The comment is kept whole, in the release decision note** on each slice of the release, beside the reason, with the gates it answers and the slices it was about: readable there on the ticket, and shown with the decision on the release's page. The form says so. **Each slice that broke the gate gets a line in its gate log that points there** and holds none of the owner's words: "Gate comment [health-signals-before-release] on the release decision for 2026.11: ... Comment: see the release decision for 2026.11 on this ticket, which holds it in full." That line is counted in the report like any gate comment, and it answers the walk for that gate for that slice wherever the slice stands afterwards. A decision not to release asks nothing, and holds no gate comment. The gate is worked out from what the pack already read: nothing is read again for it.
 - **A spike or enabling work is not asked**, as for the ready conditions. When one is moved to Released its gate log gets one fixed line, "Health signals not asked on the move to Released: this is a spike, and a spike is not held to them." It is not a gate comment and is not counted. In a release decision it is passed over.
 - **Only with `modules.specify` on.** With it off the gate does not exist: nothing asks it and no report names it.
 
-The gate comment of a release decision is written by the account in `tracker.auth`, as a line of the gate log Rangefinder keeps, naming the owner: the decision itself is written that way.
+The line is written by the account in `tracker.auth`, in the gate log Rangefinder keeps, naming the owner: the decision itself is written that way.
+
+**A comment is never cut without its whole text being kept where a person can read it.** A move's gate comment is the person's own comment on the ticket, whole ("Why: ..."), and the gate log's line beside it may be cut to fit; if that comment could not be written the person is told to add it in Jira. A flag step's gate comment is kept whole in the step's own record (shown with the step on the slice's Proof section), and the gate log's line may be cut. A release decision's is in the decision note, as above.
 
 ## What changed recently
 
@@ -68,10 +75,12 @@ Each line says **when, what, and the slice or feature in plain words, with a lin
 - **Copy as Markdown** puts the same lines, in the same order, on the clipboard, with what it cannot see. Text from the tracker and from source control is escaped.
 - **Nothing is cut without saying so.** At most 200 lines are listed; the count of older ones not shown is said.
 
-What to know about the times:
+How fresh it is, and what to know about the times:
 
-- **A merge is shown at the time its pull request last changed.** The port gives no time for the merge itself. That is the merge unless somebody touched the pull request afterwards; a note on the page says so whenever merges were looked for.
-- **A release has a day and no time**, so it is listed when its day touches the window, and shown without a time.
+- **Merges, releases and flag steps are read each time the page asks.** (The lists of slices are held by the Jira adapter for a few seconds, like everywhere else.)
+- **Moves to Released come from the tracker's history of status changes, which the Jira adapter holds for up to 5 minutes.** A move made a minute ago may not be listed yet. The page says so, says "Oldest reading: ..." with the time the oldest reading it rests on was made, and **Refresh reads all of it again**: the page then asks with `fresh=1`, and the server drops what its tracker holds before reading.
+- **A merge is placed by when it was merged** (GitHub's `merged_at`), not by when its pull request last changed, so an old merge somebody commented on today is not listed as a fresh one. Where a source gives no merge time, the line itself says "merged ... at a time not known; last changed 2026-11-23 08:00 UTC", is placed by that time, and a note counts such lines.
+- **A release has a day and no time, and the day is the tracker site's own local day.** On a site east of UTC "today" is already tomorrow by UTC. So a release is listed when its day falls from one day before the window to one day after now, it is shown as a date and never as a time, and a note says so. Nothing is missed in any time zone; at the edges a release a day outside the window may be listed.
 
 ### What it costs
 
@@ -100,7 +109,8 @@ Open `CLAIM-1`: its specification has two health signals, one with a link and so
 
 - **Slices already Released.** From this version on, with `modules.specify` on, there is one more gate. Slices released before it have no health signals. So where moves and `modules.release` are on, **the walk of the board lists every slice released within `board.releasedWithinDays` that has no health signal**, under "Past a gate with no comment recorded", until a signal is written on it or somebody adds a gate comment saying why. Nothing is blocked and nothing is moved. (The walk reads the slices released lately only with `modules.release` on.)
 - **Release decisions.** With `modules.specify` and `modules.release` both on, a decision to release slices with no health signal now answers 409 `comment_needed` until it carries `comment` and `gates`. Anything of your own that posts to `/api/releases/:id/decision` must send them, or the slices must have their signals.
-- **The specification note.** A specification that holds a health signal is version 3 and cannot be read by an older Rangefinder, which says so and leaves it alone. One with none is unchanged. There is no way back down for a note that holds one other than removing its signals.
+- **The specification note.** A specification that holds, or has held, a health signal is version 3 and cannot be read by an older Rangefinder, which says so and leaves it alone. One that never held one is unchanged. There is no way back down for such a note.
+- **The release decision note and the flag record.** A decision that answered a gate holds `gateComment`, and a flag step that answered one holds `gateComment`: fields an older Rangefinder does not know. It says of such a note that it cannot be read, and leaves it alone.
 - **The report** names one more gate where Specify is on.
 
 ## Not built
@@ -111,4 +121,4 @@ Open `CLAIM-1`: its specification has two health signals, one with a link and so
 
 ## Not yet proved
 
-Nothing here has been run against a real Jira or a real GitHub. In particular: that a pull request's last-changed time is close enough to its merge to order a list by; and that the fix versions' release day in your site is the day they were released.
+Nothing here has been run against a real Jira or a real GitHub. In particular: that GitHub's list of pull requests gives `merged_at` for each merged one, as its single pull request does; and that the fix versions' release day in your site is the day they were released.

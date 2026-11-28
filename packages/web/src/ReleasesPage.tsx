@@ -458,8 +458,8 @@ function Pack({
     pack.items.filter((item) => item.kind === 'slice').map((item) => item.key),
   );
   const learn = useLearnList(pack.items.filter((item) => item.kind === 'slice').map((item) => item.key));
-  // Whether each slice has health signals: read apart from the pack too, and only with Specify on.
-  const health = useHealthSignals(pack.items.filter((item) => item.kind === 'slice').map((item) => item.key));
+  // Whether each slice has health signals: asked apart from the pack, and only with Specify on.
+  const health = useHealthSignals(version.id);
   return (
     <>
       <h1>Release {version.name}</h1>
@@ -468,6 +468,12 @@ function Pack({
         {version.releaseDate ? `, ${version.releaseDate}` : ''}. A slice counts as proved in {pack.proveIn}.
         The flag is {pack.flagLevel}, and "{pack.darkLabel}" is the dark label.
       </p>
+      {health !== null && health.notLookedAt > 0 && (
+        <p>
+          Health signals were not looked at for {plural(health.notLookedAt, 'slice')} of this release: only
+          the slices read in full are. Nothing is known of theirs.
+        </p>
+      )}
       <p>
         {plural(count('proved'), 'ticket')} proved and ready, {count('dark')} dark and safe to ship,{' '}
         {count('attention')} {count('attention') === 1 ? 'needs' : 'need'} attention.
@@ -480,7 +486,7 @@ function Pack({
             items={pack.items.filter((item) => item.group === group)}
             testers={testers}
             learn={learn}
-            health={health}
+            health={health?.slices}
           />
         ))}
       </div>

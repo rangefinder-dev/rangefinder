@@ -272,10 +272,10 @@ test('the sample config to try Operate on loads, lists what changed in the sampl
   // The sample has flag steps and merges of the last days: something is listed, and nobody is named.
   expect(changes.lines.length).toBeGreaterThan(0);
   expect(JSON.stringify(changes)).not.toMatch(/Priya|Ana Lima|Demo User/);
-  const health = (await (await app.request('/api/release/health-signals?keys=CLAIM-1')).json()) as {
+  const health = (await (await app.request('/api/releases/rel-2026-11/health-signals')).json()) as {
     slices: unknown[];
   };
-  expect(health.slices).toEqual([{ key: 'CLAIM-1', state: 'written', count: 2 }]);
+  expect(health.slices).toContainEqual({ key: 'CLAIM-1', state: 'written', count: 2 });
 });
 
 test('a merge is placed by when it was merged, not by when its pull request last changed: an old merge commented on today is not a fresh one', async () => {

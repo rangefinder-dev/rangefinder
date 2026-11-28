@@ -601,12 +601,13 @@ describe("health signals on a release's page", () => {
   const SPECIFY = { ...on, specify: true };
   const signals = {
     slices: [{ key: 'CLAIM-1', state: 'none', count: 0 }],
+    notLookedAt: 0,
   };
 
   it('each slice says whether it has health signals, read in one request apart from the pack, and only where Specify is on', async () => {
     const fetchMock = mockFetch();
     fetchMock.mockImplementation(async (url) =>
-      String(url).startsWith('/api/release/health-signals?keys=')
+      String(url) === '/api/releases/rel-2026-11/health-signals'
         ? jsonResponse(200, signals)
         : jsonResponse(200, pack),
     );
@@ -618,15 +619,13 @@ describe("health signals on a release's page", () => {
     ).toBeVisible();
     const asked = fetchMock.mock.calls
       .map((c) => String(c[0]))
-      .filter((u) => u.startsWith('/api/release/health-signals'));
+      .filter((u) => u === '/api/releases/rel-2026-11/health-signals');
     expect(asked).toHaveLength(1);
     cleanup();
     fetchMock.mockClear();
     show();
     expect(await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' })).toBeVisible();
-    expect(fetchMock.mock.calls.some((c) => String(c[0]).startsWith('/api/release/health-signals'))).toBe(
-      false,
-    );
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('health-signals'))).toBe(false);
     expect(screen.queryByText(/Health signals:/)).toBeNull();
   });
 
@@ -643,12 +642,27 @@ describe("health signals on a release's page", () => {
     answering(() => jsonResponse(200, pack));
     const fetchMock = mockFetch();
     fetchMock.mockImplementation(async (url) =>
-      String(url).startsWith('/api/release/health-signals?keys=')
-        ? jsonResponse(200, { slices: [{ key: 'CLAIM-1', ...said }] })
+      String(url) === '/api/releases/rel-2026-11/health-signals'
+        ? jsonResponse(200, { slices: [{ key: 'CLAIM-1', ...said }], notLookedAt: 0 })
         : jsonResponse(200, pack),
     );
     show(undefined, SPECIFY);
     expect(await screen.findByText(words)).toBeVisible();
+  });
+
+  it('says how many slices were not looked at, when the release has more than are read in full', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url) =>
+      String(url) === '/api/releases/rel-2026-11/health-signals'
+        ? jsonResponse(200, { ...signals, notLookedAt: 5 })
+        : jsonResponse(200, pack),
+    );
+    show(undefined, SPECIFY);
+    expect(
+      await screen.findByText(
+        'Health signals were not looked at for 5 slices of this release: only the slices read in full are. Nothing is known of theirs.',
+      ),
+    ).toBeVisible();
   });
 
   it('a decision held by the gate shows why and asks for a comment; with it the decision is sent again, answering the gate', async () => {
@@ -668,7 +682,7 @@ describe("health signals on a release's page", () => {
           ? jsonResponse(200, pack)
           : jsonResponse(409, { error: 'comment_needed', gates: [gate] });
       }
-      return String(url).startsWith('/api/release/health-signals')
+      return String(url) === '/api/releases/rel-2026-11/health-signals'
         ? jsonResponse(200, signals)
         : jsonResponse(200, { ...pack, canDecide: true, whyNot: null });
     });

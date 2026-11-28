@@ -5,6 +5,7 @@ import { readDecisions } from '@rangefinder-dev/release';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog } from './gate-log.js';
+import { healthSignalsState } from './health-signals.js';
 
 // Health signals on a release's page, and the gate a release owner's decision to release is held to.
 
@@ -47,9 +48,9 @@ const SIGNAL = {
   healthy: 'Quotes are sent in under a minute',
   where: 'Quotes board',
 };
-const LIST = '/api/release/health-signals?keys=CLAIM-1,QUOTE-3,QUOTE-4';
+const LIST = `${RELEASE}/health-signals`;
 
-test("a release's page is told of each slice whether it has health signals: how many, none, or not known", async () => {
+test("a release's page is told of each slice whether it has health signals: how many, none, or not known; and how many slices were not looked at", async () => {
   const { get, act, deps } = setup();
   await act('QUOTE-3', SIGNAL);
   await act('QUOTE-3', { ...SIGNAL, healthy: 'No quote is lost' });
@@ -63,8 +64,9 @@ test("a release's page is told of each slice whether it has health signals: how 
       { key: 'QUOTE-3', state: 'written', count: 2 },
       { key: 'QUOTE-4', state: 'none', count: 0 },
     ],
+    notLookedAt: 0,
   });
-  // A specification that cannot be read is not known to have any; a slice with none has none.
+  // A specification that cannot be read is not known to have any.
   const writer = deps.trackerWriter;
   if (!writer) throw new Error('no writer');
   await writer.upsertNote('QUOTE-4', {
@@ -73,29 +75,33 @@ test("a release's page is told of each slice whether it has health signals: how 
     actor: { id: 'x', name: 'X', email: 'x@example.com' },
   });
   deps.tracker.forget?.();
-  const again = (await get('/api/release/health-signals?keys=QUOTE-4,QUOTE-2')).body;
-  expect(again.slices).toEqual([
-    { key: 'QUOTE-4', state: 'not-known', count: 0 },
-    { key: 'QUOTE-2', state: 'none', count: 0 },
-  ]);
+  const again = (await get(LIST)).body;
+  expect(again.slices[2]).toEqual({ key: 'QUOTE-4', state: 'not-known', count: 0 });
 });
 
-test('a spike or enabling work is said not to be asked, and never counted as lacking', async () => {
-  const { get } = setup();
-  expect((await get('/api/release/health-signals?keys=CLAIM-15,CLAIM-16')).body.slices).toEqual([
-    { key: 'CLAIM-15', state: 'not-asked', count: 0, kind: 'spike' },
-    { key: 'CLAIM-16', state: 'not-asked', count: 0, kind: 'enabling' },
-  ]);
+test('a spike or enabling work is said not to be asked, and never counted as lacking', () => {
+  const none = { state: 'none' } as const;
+  expect(healthSignalsState('CLAIM-15', none, { kind: 'spike' })).toMatchObject({
+    key: 'CLAIM-15',
+    state: 'not-asked',
+    count: 0,
+    kind: 'spike',
+    reason: null,
+  });
+  expect(healthSignalsState('CLAIM-16', none, { kind: 'enabling' })).toMatchObject({
+    state: 'not-asked',
+    kind: 'enabling',
+  });
+  expect(healthSignalsState('CLAIM-2', none, {})).toMatchObject({ state: 'none', count: 0 });
 });
 
-test('the list is bounded and exists only with both modules on', async () => {
+test('the list exists only with both modules on, and only for a release there is', async () => {
   const { get } = setup();
-  const many = Array.from({ length: 51 }, (_, n) => `CLAIM-${n + 1}`).join(',');
-  expect((await get(`/api/release/health-signals?keys=${many}`)).status).toBe(400);
-  expect((await get('/api/release/health-signals?keys=')).status).toBe(400);
-  expect((await get('/api/release/health-signals?keys=a%20b')).status).toBe(400);
+  expect((await get('/api/releases/nope/health-signals')).status).toBe(404);
   expect((await setup({ specify: false, release: true }).get(LIST)).status).toBe(404);
   expect((await setup({ specify: true, release: false }).get(LIST)).status).toBe(404);
+  // The list by keys, which read every slice again and stopped silently at 50, is gone.
+  expect((await get('/api/release/health-signals?keys=CLAIM-1')).status).toBe(404);
 });
 
 test('a decision to release slices with no health signal asks for a comment, names the gate and the slices, and with the comment is recorded; each such slice gets the gate comment', async () => {
