@@ -11,6 +11,7 @@ import {
 } from './flow.js';
 import { GateIdSchema, GateWeekSchema } from './gates.js';
 import { UndecidedWeekSchema } from './learn.js';
+import { ToilWeekSchema } from './operate-items.js';
 import { isLinkUrl, LinkUrlSchema } from './slice.js';
 import { StageSchema } from './stage.js';
 
@@ -142,6 +143,11 @@ export const ReportSchema = z.strictObject({
   releasedNotDecided: z
     .strictObject({ weeks: z.array(UndecidedWeekSchema).max(60), notes: Notes })
     .optional(),
+  /**
+   * Only with Operate on where the tracker recognises toil items: how many times toil happened
+   * again in each week of the period, as people recorded it. A count: no person and no item.
+   */
+  toil: z.strictObject({ weeks: z.array(ToilWeekSchema).max(60), notes: Notes }).optional(),
 });
 export type Report = z.infer<typeof ReportSchema>;
 
@@ -427,6 +433,16 @@ function render(report: Report, own: Own, markdown: boolean): string {
     for (const week of report.releasedNotDecided.weeks) out.push(`- Week of ${week.week}: ${week.count}.`);
     out.push('');
     notes(report.releasedNotDecided.notes);
+  }
+
+  if (report.toil) {
+    out.push(heading(2, 'Toil'), '');
+    const weeks = report.toil.weeks.map((week) => `week of ${week.week}: ${week.count}`);
+    out.push(
+      `- Toil occurrences per week: ${weeks.length === 0 ? 'no week of the period was counted' : weeks.join('; ')}.`,
+      '',
+    );
+    notes(report.toil.notes);
   }
 
   out.push(heading(2, 'Trends'), '');

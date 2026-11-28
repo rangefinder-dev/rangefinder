@@ -20,6 +20,7 @@ import { RoadmapPage } from './RoadmapPage';
 import { SettingsPage } from './SettingsPage';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
+import { ToilPage } from './ToilPage';
 import { TeamPicker, TeamProvider } from './team';
 import { ThemeControl } from './theme';
 import { UpstreamPage } from './UpstreamPage';
@@ -164,6 +165,11 @@ export function App() {
                     What changed
                   </Link>
                 )}
+                {modules?.operate === true && (
+                  <Link to="/toil" aria-current={pathname === '/toil' ? 'page' : undefined}>
+                    Toil
+                  </Link>
+                )}
                 {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
                 <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
                   Settings
@@ -212,6 +218,8 @@ export function App() {
               <Route path="/changes" element={<ChangesPage />} />
               {/* One production incident, and what it left behind. Reached from the Team board's top row. */}
               <Route path="/incidents/:key" element={<IncidentPage />} />
+              {/* The toil list: how often each toil item has happened lately. Operate's. */}
+              <Route path="/toil" element={<ToilPage />} />
               <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFoundPage />} />

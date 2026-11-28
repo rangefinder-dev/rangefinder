@@ -43,6 +43,7 @@ import {
   LeftBehindNoteSchema,
   learnDecisionNoteLines,
   leftBehindLines,
+  occurrenceLines,
   RoughCountNoteSchema,
   roughCountNoteLines,
   ShapeNoteSchema,
@@ -50,6 +51,8 @@ import {
   shapeNoteLines,
   sliceCardNoteLines,
   stageIndex,
+  TOIL_OCCURRENCES_MARKER,
+  ToilOccurrencesNoteSchema,
 } from '@rangefinder-dev/core';
 import type {
   AgentRuntime,
@@ -371,8 +374,36 @@ function sampleLearnNotes(seed: ReturnType<typeof sampleData>, today: Date) {
  * in the hours after it closed. OPS-3, closed, has nothing recorded, and OPS-1 is still open.
  * Every address is invented. Invented, like the rest.
  */
-function sampleOperateNotes(seed: ReturnType<typeof sampleData>) {
+function sampleOperateNotes(seed: ReturnType<typeof sampleData>, today: Date) {
   const notes: Array<{ sliceKey: string; marker: string; text: string; attribution: string }> = [];
+  // The two toil items have happened again, the first more often and more lately than the second.
+  const ago = (days: number): string =>
+    new Date(today.getTime() - days * 24 * 3600_000 - 3600_000).toISOString();
+  const happened: Array<[string, Array<[number, string?]>]> = [
+    ['TOIL-1', [[70], [45, 'Stuck after the weekly deploy.'], [20], [9, 'Stuck again after a deploy.'], [2]]],
+    ['TOIL-2', [[60, 'The supplier file arrived late.'], [12]]],
+  ];
+  for (const [key, days] of happened) {
+    if (!seed.toil?.some((item) => item.key === key)) continue;
+    const held = ToilOccurrencesNoteSchema.parse({
+      v: 1,
+      item: key,
+      earlier: 0,
+      occurrences: days.map(([before, note]) => ({
+        at: ago(before),
+        ...(note === undefined ? {} : { note }),
+        by: 'Sam Okoro',
+        email: 'sam@example.com',
+      })),
+    });
+    const words = occurrenceLines(held);
+    notes.push({
+      sliceKey: key,
+      marker: TOIL_OCCURRENCES_MARKER,
+      text: structuredNoteText(words.summary, held, words.more),
+      attribution: noteAttribution({ id: 'sample', name: 'Sam Okoro', email: 'sam@example.com' }),
+    });
+  }
   const closed = seed.incidents?.find((one) => one.key === 'OPS-2')?.closedAt;
   if (closed != null) {
     const after = (hours: number): string => new Date(Date.parse(closed) + hours * 3600_000).toISOString();
@@ -543,7 +574,7 @@ function makeBareTracker(
         seed.notes = [...seed.notes, ...sampleSlicingNotes(seed, today)];
       }
       // What one closed incident left behind, where Operate shows it.
-      if (config.modules.operate === true) seed.notes = [...seed.notes, ...sampleOperateNotes(seed)];
+      if (config.modules.operate === true) seed.notes = [...seed.notes, ...sampleOperateNotes(seed, today)];
       const memory = new InMemoryTracker(seed);
       return {
         tracker: memory,

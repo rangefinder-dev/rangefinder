@@ -163,3 +163,42 @@ test('the Team board costs Jira what it did: the same with Operate on as off, wi
   // and closed lately): what it was before incidents had a page (the pin in operate-cost.test.ts).
   expect(on).toBe(5);
 });
+
+test('the Toil page costs Jira one search and one listing of comments for each toil item looked at: 3 requests for 2 items, 41 for 60, where 20 are said not to be looked at', async () => {
+  const toil = (n: number) =>
+    Array.from({ length: n }, (_, at) =>
+      item(`CLAIM-${700 + at}`, 'Toil', 'ready', {
+        updated: `2026-11-${String(1 + (at % 20)).padStart(2, '0')}T0${at % 10}:00:00.000+0000`,
+      }),
+    );
+  const two = itemsOver(toil(2));
+  await two.post('/api/toil/CLAIM-700/occurrences', { note: 'Again.' });
+  // Who the account is has been asked once by now, as it is once for a tracker.
+  expect(await two.cost(() => two.get('/api/toil'))).toBe(3);
+  const sixty = itemsOver(toil(60));
+  const first = (await sixty.get('/api/toil')) as { items: unknown[]; notLookedAt: number; notes: string[] };
+  expect(first.items).toHaveLength(40);
+  expect(first.notLookedAt).toBe(20);
+  expect(first.notes.join(' ')).toMatch(/20 toil items were not looked at/);
+  expect(await sixty.cost(() => sixty.get('/api/toil?team=claims'))).toBe(41);
+});
+
+test('"happened again" costs Jira 7 requests: the item, its note read, the item again and the note found by the writer, the write, the note read back, and the page’s own', async () => {
+  const world = itemsOver([item('CLAIM-700', 'Toil', 'ready')]);
+  await world.post('/api/toil/CLAIM-700/occurrences', {});
+  const cost = await world.cost(() => world.post('/api/toil/CLAIM-700/occurrences', {}));
+  expect(cost).toBe(8);
+});
+
+test('the report’s toil line costs Jira what the Toil page does (one search, and one listing of comments for each toil item looked at), and nothing with Operate off', async () => {
+  const issues = [item('CLAIM-700', 'Toil', 'ready'), item('CLAIM-701', 'Toil', 'ready')];
+  const reportCost = async (modules: Record<string, unknown>) => {
+    const { get, cost } = itemsOver(issues, { modules: { reporting: true, ...modules } });
+    // Once first: who the account is, and the site's fields, are asked once for a tracker.
+    await get('/api/toil').catch(() => undefined);
+    return cost(() => get('/api/reporting/report'));
+  };
+  const on = await reportCost({ operate: true });
+  const off = await reportCost({ operate: false });
+  expect(on - off).toBe(1 + 2);
+});

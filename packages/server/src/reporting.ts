@@ -42,6 +42,7 @@ import { buildBoard } from './board.js';
 import { gateComments } from './gates.js';
 import { DECISION_MARKER, EXPECTATION_MARKER, readDecisionNote } from './learn.js';
 import { compareSliceKeys, inBatches, listTeams } from './slices.js';
+import { toilByWeek } from './toil.js';
 
 /**
  * Flow measures and the five-part report (docs/reporting.md): what is read for them, and how
@@ -828,6 +829,21 @@ export class Reporting {
         report.missing = [
           ...report.missing,
           'The notes of the released slices could not be read, so released and not decided is not counted here.',
+        ].slice(0, 20);
+      }
+    }
+    // With Operate on, where the tracker recognises toil items: how often toil happened again in
+    // each week of the period. Counts only. A tracker that fails costs this line, never the report.
+    if (config.modules.operate === true && base.unknown === null && deps.tracker.listToil) {
+      try {
+        const toil = await toilByWeek(deps, team, period);
+        if (toil) report.toil = toil;
+      } catch (error) {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        this.#logError(error);
+        report.missing = [
+          ...report.missing,
+          'The toil items could not be read, so toil occurrences are not counted here.',
         ].slice(0, 20);
       }
     }

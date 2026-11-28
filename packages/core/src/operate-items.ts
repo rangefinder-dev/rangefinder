@@ -311,3 +311,58 @@ export const BoardIncidentsSchema = z.object({
   notes: z.array(z.string().max(600)).max(8).default([]),
 });
 export type BoardIncidents = z.infer<typeof BoardIncidentsSchema>;
+
+/** How many toil items one view reads the occurrences of: the most recently changed first. */
+export const MAX_TOIL_READ = 40;
+/** The windows the Toil page counts over, in days. */
+export const TOIL_WINDOWS = [30, 90] as const;
+
+const Counted = z.object({
+  count: z.number().int().min(0),
+  /** True when some occurrences are no longer kept one by one and may belong in the window too. */
+  atLeast: z.boolean(),
+});
+
+/**
+ * The Toil page: the toil items by how often each happened in the last 30 and 90 days, the most
+ * first. Counts by the moment each occurrence was recorded, up to `asOf`. It names no person:
+ * who recorded an occurrence is kept in the note on the ticket and is not here.
+ */
+export const ToilPageSchema = z.object({
+  /** When this was read: the counts are up to this moment. */
+  asOf: z.iso.datetime(),
+  team: z.string().max(200).nullable(),
+  windows: z.tuple([z.literal(30), z.literal(90)]),
+  items: z
+    .array(
+      z.object({
+        key: z.string().min(1).max(100),
+        title: z.string().max(300),
+        url: LinkUrlSchema.nullable(),
+        /** The team that owns it. Null when none does. */
+        team: z.string().max(200).nullable(),
+        last30: Counted,
+        last90: Counted,
+        /** When it last happened, as recorded. Null when it never has. */
+        lastAt: z.iso.datetime().nullable(),
+        /** True when its note of occurrences is there and cannot be read: its counts are not known. */
+        unreadable: z.boolean(),
+      }),
+    )
+    .max(MAX_TOIL_READ),
+  /** Toil items whose occurrences were not read: past the most one view reads. */
+  notLookedAt: z.number().int().min(0),
+  /** Whether "happened again" can be recorded from here: writing to the tracker is on. */
+  canRecord: z.boolean(),
+  /** How a new toil item is made: text to copy. Rangefinder creates none. */
+  create: z.object({ how: z.string().min(1).max(600), text: z.string().min(1).max(1000) }),
+  notes: z.array(z.string().max(600)).max(10).default([]),
+});
+export type ToilPage = z.infer<typeof ToilPageSchema>;
+
+/** Toil occurrences in a week: the Monday it starts on (UTC), and how many. No name and no item. */
+export const ToilWeekSchema = z.strictObject({
+  week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  count: z.number().int().min(0),
+});
+export type ToilWeek = z.infer<typeof ToilWeekSchema>;
