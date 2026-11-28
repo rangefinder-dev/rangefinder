@@ -66,7 +66,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
-import { buildBoardTopRow } from './board-top-row.js';
+import { BuildStates, buildBoardTopRow } from './board-top-row.js';
 import { buildBoardColumns } from './board-views.js';
 import { buildChanges, FreshAsks } from './changes.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
@@ -171,6 +171,8 @@ export interface AppOptions {
   /** Directory holding the built web app. When absent, only the API is served. */
   staticDir?: string;
   logError?: (error: unknown) => void;
+  /** For tests: how long a Team board view waits for the code host. Left out, BUILD_BUDGET_MS. */
+  buildBudgetMs?: number;
   /** Shown by /healthz so a deployment can be confirmed. */
   version?: string;
   /**
@@ -589,15 +591,36 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     const team = chooseTeam(config, c.req.query('team'));
     // The top row is made beside the columns and never fails them: without it the board is as it was.
+    // Refresh: what is held of the builds is forgotten, under the one bound on reading afresh.
+    forgetBuildsIfAsked(c);
     const [columns, topRow] = await Promise.all([
       buildBoardColumns(c.get('deps'), team, { logError }),
-      buildBoardTopRow(c.get('deps'), team, { logError }).catch((error: unknown) => {
+      buildBoardTopRow(c.get('deps'), team, topRowOptions).catch((error: unknown) => {
         logError(error);
         return undefined;
       }),
     ]);
     return c.json<BoardColumnsResponse>(topRow ? { ...columns, topRow } : columns);
   });
+
+  // The build states the Team board's top row shows, held between views; and who asked afresh,
+  // and when: one bound for every reading afresh there is (the builds here, the history on
+  // "what changed").
+  const builds = new BuildStates();
+  const freshAsks = new FreshAsks();
+  const topRowOptions = {
+    logError,
+    builds,
+    ...(options.buildBudgetMs === undefined ? {} : { budgetMs: options.buildBudgetMs }),
+  };
+  const forgetBuildsIfAsked = (c: {
+    req: { query(name: string): string | undefined };
+    get(name: 'user'): User;
+    get(name: 'deps'): Deps;
+  }): void => {
+    if (c.req.query('fresh') !== '1') return;
+    if (freshAsks.allow(c.get('user').id, c.get('deps').clock.now().getTime()) === true) builds.forget();
+  };
 
   // The replenishment view: Committed in rank order beside Ready and its free places. Read-only.
   app.get('/api/replenishment', async (c) => {
@@ -611,8 +634,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // the board, so that a failure costs only the row.
   app.get('/api/board/top-row', async (c) => {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    forgetBuildsIfAsked(c);
     return c.json<BoardTopRow>(
-      await buildBoardTopRow(c.get('deps'), chooseTeam(config, c.req.query('team')), { logError }),
+      await buildBoardTopRow(c.get('deps'), chooseTeam(config, c.req.query('team')), topRowOptions),
     );
   });
 
@@ -1201,7 +1225,6 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   if (config.modules.operate === true) {
     // It costs the tracker and source control readings, so a page of another site cannot have
     // one made for whoever is signed in.
-    const freshAsks = new FreshAsks();
     app.use('/api/changes', async (c, next) => {
       if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
       await next();
@@ -1215,6 +1238,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       const deps = c.get('deps');
       // And at most MAX_FRESH_A_MINUTE times a minute for everyone together.
       const allowed = asked ? freshAsks.allow(c.get('user').id, deps.clock.now().getTime()) : null;
+      // The same Refresh: what is held of the builds is forgotten with it.
+      if (allowed === true) builds.forget();
       return c.json<ChangesResponse>(
         await buildChanges(deps, chooseTeam(config, c.req.query('team')), window.data, {
           fresh: allowed === true,

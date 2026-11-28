@@ -29,6 +29,7 @@ const row = {
   },
   build: {
     state: 'red',
+    asOf: '2026-11-23T08:58:00.000Z',
     words:
       'The build of the main line is red in insurer/b, since 21 Nov 2026 10:00 UTC. 1 merge was made while it was red. This is advice: nothing is prevented.',
     repos: [
@@ -73,7 +74,12 @@ describe('the Team board’s top row', () => {
     show();
     const region = await screen.findByRole('region', { name: 'Production incidents and the build' });
     expect(region).toHaveTextContent(row.build.words);
-    const merged = within(region).getByRole('list', { name: 'Merged while red in insurer/b' });
+    // Commits, as the code host lists them: not called merges.
+    const merged = within(region).getByRole('list', {
+      name: 'Commits that reached the main line while red in insurer/b',
+    });
+    // The build states are held on the server for a short time: the row says as of when.
+    expect(region).toHaveTextContent('Build as of 08:58 UTC.');
     expect(merged).toHaveTextContent('Add the receipt total (21 Nov 2026 12:00 UTC)');
   });
 

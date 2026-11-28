@@ -66,10 +66,16 @@ function Build({ build }: { build: TopRow['build'] }) {
   return (
     <div>
       <p className={build.state === 'red' ? 'board-flagged' : undefined}>{build.words}</p>
+      {/* Held on the server for a short time: said as of when the oldest reading was made. */}
+      {build.asOf !== null && <p className="muted">Build as of {utcTime(build.asOf).slice(-9)}.</p>}
       {build.repos
         .filter((repo) => repo.mergedWhileRed.length > 0)
         .map((repo) => (
-          <ul key={repo.repo} className="plain-list" aria-label={`Merged while red in ${repo.repo}`}>
+          <ul
+            key={repo.repo}
+            className="plain-list"
+            aria-label={`Commits that reached the main line while red in ${repo.repo}`}
+          >
             {repo.mergedWhileRed.map((merge) => (
               <li key={`${merge.at} ${merge.title}`}>
                 {merge.title} ({utcTime(merge.at)})

@@ -503,6 +503,11 @@ export const BoardTopRowSchema = z.object({
     state: z.enum(['green', 'red', 'not-known']),
     /** The whole of it in a sentence or two: where it is red and since when, or why it is not known. */
     words: z.string().min(1).max(900),
+    /**
+     * When the oldest reading of a build the row rests on was made: the server holds them for a
+     * short time, and the row says "as of". Null when no reading is in hand.
+     */
+    asOf: z.iso.datetime().nullable().default(null),
     repos: z
       .array(
         z.object({
@@ -513,6 +518,10 @@ export const BoardTopRowSchema = z.object({
           redSince: z.iso.datetime().optional(),
           /** True when no green build was found among the commits looked at. */
           redSinceAtLeast: z.boolean().optional(),
+          /** True when the code host has not answered yet: not known yet, and still being read. */
+          pending: z.boolean().optional(),
+          /** For a repo whose state is not known: why, in a few plain words. Never the code host's own text. */
+          why: z.string().min(1).max(200).optional(),
           /** What reached the main line after it went red, oldest first. Advice only. */
           mergedWhileRed: z
             .array(z.object({ title: z.string().min(1).max(200), at: z.iso.datetime() }))

@@ -110,7 +110,8 @@ test('red: since when, and what was merged while red, as advice; no person', asy
   const row = await setup({ builds: { 'insurer/a': GREEN, 'insurer/b': RED } }).get();
   expect(row.build.state).toBe('red');
   expect(row.build.words).toBe(
-    'The build of the main line is red in insurer/b, since 21 Nov 2026 10:00 UTC. 2 merges were made while it was red. This is advice: nothing is prevented.',
+    // Commits, as the code host lists them, and that it cannot tell which checks are required.
+    'The build of the main line is red in insurer/b, since 21 Nov 2026 10:00 UTC. 2 commits reached it while it was red. This is advice: nothing is prevented. Any failing check counts: Rangefinder cannot tell which checks are required.',
   );
   const red = row.build.repos.find((one) => one.repo === 'insurer/b');
   expect(red?.mergedWhileRed).toEqual([
@@ -133,11 +134,15 @@ test('not known: source control not connected, a repo with no main line found, a
   const missing = await setup({ builds: { 'insurer/a': GREEN, 'insurer/b': null } }).get();
   expect(missing.build.state).toBe('not-known');
   expect(missing.build.words).toBe(
-    'The state of the build is not known in 1 of 2 repos (insurer/b); it is green in the other 1.',
+    'The state of the build is not known in 1 of 2 repos (insurer/b: no main-line branch was found); it is green in the other 1.',
   );
   const failing = await setup({ builds: { 'insurer/a': GREEN }, failBuild: true }).get();
   expect(failing.build.state).toBe('not-known');
   expect(failing.build.repos[0]).toMatchObject({ repo: 'insurer/a', state: 'not-known' });
+  // Why, in plain words of our own: never the code host's text, and never a secret.
+  expect(failing.build.words).toBe(
+    'The state of the build is not known in 1 of 1 repo (insurer/a: reading it from the code host failed).',
+  );
 });
 
 test('the sample’s stand-in for source control has a red main line, for a demo', async () => {
