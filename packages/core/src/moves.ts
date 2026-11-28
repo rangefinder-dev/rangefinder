@@ -360,6 +360,12 @@ export const MoveRefusedResponseSchema = z.object({
    * answers both. Nothing was moved. Sent back as `gates` (the ids) with `comment`.
    */
   gates: z.array(BrokenGateSchema).max(MAX_BROKEN_GATES).default([]),
+  /**
+   * Right-sizing at the pull: the one question asked when a slice is moved into In build, where
+   * it has not been answered yet. With `comment_needed` and whatever else one confirmation
+   * answers. Sent back as `rightSize` (yes, no or not-sure). Nothing was moved.
+   */
+  rightSize: z.object({ question: z.string().min(1).max(200), offer: z.string().min(1).max(300) }).optional(),
 });
 export type MoveRefusedResponse = z.infer<typeof MoveRefusedResponseSchema>;
 
@@ -410,3 +416,23 @@ export const CONNECTION_REFUSALS = {
   too_many_requests: 'Too many attempts in a short time: wait a minute and try again.',
 } as const;
 export type ConnectionRefusal = keyof typeof CONNECTION_REFUSALS;
+
+/** Right-sizing at the pull: the question, the answers, and the words that go with them. */
+export const RIGHT_SIZE_QUESTION = 'Is this small enough to finish in a few days?';
+export const RightSizeAnswerSchema = z.enum(['yes', 'no', 'not-sure']);
+export type RightSizeAnswer = z.infer<typeof RightSizeAnswerSchema>;
+export const RIGHT_SIZE_WORDS: Record<RightSizeAnswer, string> = {
+  yes: 'yes',
+  no: 'no',
+  'not-sure': 'not sure',
+};
+export const RIGHT_SIZE_OFFER =
+  'If it is not, mark the slice card too big on the slice’s page, so that it is sliced again before it is started.';
+export const RIGHT_SIZE_AFTER =
+  'If it is too big, mark the slice card too big on the slice’s page, so that it is sliced again.';
+/** The one line of the slice's gate log that keeps the answer. No number, and nothing estimated. */
+export const rightSizeLine = (answer: RightSizeAnswer): string =>
+  `Right size at the pull: "${RIGHT_SIZE_QUESTION}" answered ${RIGHT_SIZE_WORDS[answer]}.`;
+/** Why "no" or "not sure" asks for a comment, as the too-big gate does. */
+export const rightSizeReason = (answer: RightSizeAnswer): string =>
+  `You answered "${RIGHT_SIZE_WORDS[answer]}" to "${RIGHT_SIZE_QUESTION}" A slice that is too big is sliced again before it is started.`;

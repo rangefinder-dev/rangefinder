@@ -780,3 +780,79 @@ describe('a move that breaks a gate', () => {
     expect(within(group).getByRole('button', { name: 'Move with this comment' })).toBeDisabled();
   });
 });
+
+describe('right-sizing at the pull', () => {
+  const MOVE = '/api/issues/QUOTE-2/move';
+  const QUESTION = 'Is this small enough to finish in a few days?';
+  const RIGHT = {
+    question: QUESTION,
+    offer: 'If it is not, mark the slice card too big on the slice’s page.',
+  };
+  const LIMIT = { id: 'column-limit', name: 'Column limit', reason: 'In build already holds 4 of 4 tasks.' };
+  const asks = (gates: unknown[] = [], more: Record<string, unknown> = { rightSize: RIGHT }) =>
+    refused(409, 'comment_needed', { gates, ...more });
+  const ask = (name: string | RegExp = 'Moving QUOTE-2 to In build: one question first') =>
+    screen.findByRole('group', { name });
+
+  it('asks the one question with yes, no and not sure; "yes" moves with no comment, and sends the answer', async () => {
+    const routes = await board();
+    routes.on('POST', MOVE, asks(), now('QUOTE-2', 'in-build'));
+    await chooseMove('QUOTE-2', 'In build');
+    const group = await ask();
+    const question = within(group).getByRole('radiogroup', { name: QUESTION });
+    expect(
+      within(question)
+        .getAllByRole('radio')
+        .map((radio) => radio.getAttribute('value')),
+    ).toEqual(['yes', 'no', 'not-sure']);
+    // No comment is asked for while nothing says it is too big, and nothing is sent until it is answered.
+    expect(within(group).queryByRole('textbox')).not.toBeInTheDocument();
+    const go = within(group).getByRole('button', { name: 'Move' });
+    expect(go).toBeDisabled();
+    await userEvent.click(within(question).getByRole('radio', { name: 'Yes' }));
+    expect(go).toBeEnabled();
+    await userEvent.click(go);
+    expect(routes.sent.at(-1)?.body).toEqual({ toStage: 'in-build', rightSize: 'yes' });
+  });
+
+  it('"no" or "not sure" asks for the comment as the too-big gate does, offers to mark the card too big, and still moves', async () => {
+    const routes = await board();
+    routes.on('POST', MOVE, asks(), now('QUOTE-2', 'in-build'));
+    await chooseMove('QUOTE-2', 'In build');
+    const group = await ask();
+    await userEvent.click(within(group).getByRole('radio', { name: 'Not sure' }));
+    expect(within(group).getByText(RIGHT.offer)).toBeVisible();
+    const box = within(group).getByRole('textbox', { name: 'Why this move is made all the same' });
+    const go = within(group).getByRole('button', { name: 'Move with this comment' });
+    expect(go).toBeDisabled();
+    await userEvent.type(box, 'We will slice it on Monday.');
+    await userEvent.click(go);
+    expect(routes.sent.at(-1)?.body).toEqual({
+      toStage: 'in-build',
+      rightSize: 'not-sure',
+      comment: 'We will slice it on Monday.',
+      gates: ['too-big'],
+    });
+  });
+
+  it('with another gate broken it is one confirmation for both, never a second one', async () => {
+    const routes = await board();
+    routes.on('POST', MOVE, asks([LIMIT]), now('QUOTE-2', 'in-build'));
+    await chooseMove('QUOTE-2', 'In build');
+    const group = await ask('Moving QUOTE-2 to In build breaks a gate');
+    expect(within(group).getByRole('radiogroup', { name: QUESTION })).toBeVisible();
+    const go = within(group).getByRole('button', { name: 'Move with this comment' });
+    await userEvent.type(within(group).getByRole('textbox'), 'The call is tomorrow.');
+    // The comment alone is not enough: the question is part of the same confirmation.
+    expect(go).toBeDisabled();
+    await userEvent.click(within(group).getByRole('radio', { name: 'Yes' }));
+    await userEvent.click(go);
+    expect(routes.sent.at(-1)?.body).toEqual({
+      toStage: 'in-build',
+      rightSize: 'yes',
+      comment: 'The call is tomorrow.',
+      gates: ['column-limit'],
+    });
+    expect(routes.sent).toHaveLength(2);
+  });
+});

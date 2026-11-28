@@ -13,6 +13,7 @@ import {
   moveTargets,
   type PrioritiesResponse,
   PrioritiesResponseSchema,
+  type RightSizeAnswer,
   type Stage,
   stageIndex,
 } from '@rangefinder-dev/core/model';
@@ -70,15 +71,27 @@ interface Sending {
   comment?: string;
   /** The gates those words answer: the ids the server named. */
   gates?: string[];
+  /** Right-sizing at the pull: the person's answer to the one question, where it was asked. */
+  rightSize?: RightSizeAnswer;
 }
+
+/** The right-size question as the server asked it, with what it offers when the answer is not yes. */
+type RightSizeAsk = { question: string; offer: string };
 
 type Status =
   /** A limit would be passed: said, and the person decides. */
   | { phase: 'confirm'; sending: Sending; advice: string }
   /** The move changes labels in Jira: exactly which is said, and the person decides. */
-  | { phase: 'labels'; sending: Sending; add: string[]; remove: string[]; gates: BrokenGate[] }
+  | {
+      phase: 'labels';
+      sending: Sending;
+      add: string[];
+      remove: string[];
+      gates: BrokenGate[];
+      ask?: RightSizeAsk;
+    }
   /** The move breaks a gate: each is named with its reason, and the person says why. Then it goes ahead. */
-  | { phase: 'gate'; sending: Sending; gates: BrokenGate[] }
+  | { phase: 'gate'; sending: Sending; gates: BrokenGate[]; ask?: RightSizeAsk }
   /**
    * The slice is several tickets in Jira: every one the server says would change is listed, and
    * the person decides. `again` when a list was already confirmed and is no longer the one there is.
@@ -91,6 +104,7 @@ type Status =
       again: boolean;
       /** The gates the move breaks as well: answered in the same confirmation, with a comment. */
       gates: BrokenGate[];
+      ask?: RightSizeAsk;
     }
   | { phase: 'moving'; words: string }
   /** `forKeys`: the stories of a slice the choice is for, when it is for some of several. */
@@ -114,7 +128,7 @@ interface Mover {
    * Go ahead with what was asked about: past a limit, with the labels that were named, or past
    * a gate with `comment`, the person's words on why.
    */
-  confirm(issue: MoveIssue, comment?: string): void;
+  confirm(issue: MoveIssue, comment?: string, rightSize?: RightSizeAnswer): void;
   choose(issue: MoveIssue, transitionId: string): void;
   dismiss(key: string): void;
   rank(key: string, where: { before: string } | { after: string }): void;
@@ -141,6 +155,8 @@ type Sent =
       plan: string | null;
       /** The gates the move breaks, when a comment is needed before it is made. */
       gates: BrokenGate[];
+      /** The right-size question, where it is to be answered in the same confirmation. */
+      rightSize: RightSizeAsk | null;
       code: string;
       /** Whether Jira may have been changed all the same: the board is then read again. */
       changed: boolean;
@@ -164,6 +180,7 @@ async function send(path: string, body: unknown): Promise<Sent> {
     members: [],
     plan: null,
     gates: [],
+    rightSize: null,
     code,
     // Not known, unless whoever calls says nothing can have been: read the board again.
     changed,
@@ -207,6 +224,7 @@ async function send(path: string, body: unknown): Promise<Sent> {
     members: refused.data.members,
     plan: refused.data.plan,
     gates: refused.data.gates,
+    rightSize: refused.data.rightSize ?? null,
     code: refused.data.error,
     changed: refused.data.changed,
   };
@@ -392,6 +410,7 @@ export function MovesBoard({
           plan: answer.plan,
           again: sending.confirmMembers !== undefined,
           gates: answer.gates,
+          ...(answer.rightSize ? { ask: answer.rightSize } : {}),
         });
         return;
       }
@@ -402,12 +421,19 @@ export function MovesBoard({
           add: answer.labels.add,
           remove: answer.labels.remove,
           gates: answer.gates,
+          ...(answer.rightSize ? { ask: answer.rightSize } : {}),
         });
         return;
       }
       // The move breaks a gate and nothing else is asked: nothing was moved. With a comment it is.
-      if (answer.code === 'comment_needed' && answer.gates.length > 0 && sending) {
-        set(key, { phase: 'gate', sending, gates: answer.gates });
+      // Or it is a slice going into In build and the one right-size question is to be answered.
+      if (answer.code === 'comment_needed' && (answer.gates.length > 0 || answer.rightSize) && sending) {
+        set(key, {
+          phase: 'gate',
+          sending,
+          gates: answer.gates,
+          ...(answer.rightSize ? { ask: answer.rightSize } : {}),
+        });
         return;
       }
       // Every outcome reads the board again but a refusal made before anything was written.
@@ -443,16 +469,30 @@ export function MovesBoard({
         if (said !== null) set(issue.key, { phase: 'confirm', sending: { toStage }, advice: said });
         else move(issue.key, { toStage });
       },
-      confirm: (issue, comment) => {
+      confirm: (issue, comment, rightSize) => {
         const status = statuses.get(issue.key);
         // The words, and exactly the gates that were named: the server looks at the gates again.
-        const answered = (gates: readonly BrokenGate[]): Pick<Sending, 'comment' | 'gates'> =>
-          gates.length > 0 ? { comment: comment ?? '', gates: gates.map((gate) => gate.id) } : {};
+        // With the right-size question answered "no" or "not sure", the words answer the too-big
+        // gate as well: that answer behaves as that gate does.
+        const answered = (
+          gates: readonly BrokenGate[],
+          ask?: RightSizeAsk,
+        ): Pick<Sending, 'comment' | 'gates' | 'rightSize'> => {
+          const sized = ask ? rightSize : undefined;
+          const ids = gates.map((gate) => gate.id);
+          if (sized !== undefined && sized !== 'yes' && !ids.includes(TOO_BIG)) ids.push(TOO_BIG);
+          return {
+            ...(sized !== undefined ? { rightSize: sized } : {}),
+            ...(ids.length > 0 ? { comment: comment ?? '', gates: ids } : {}),
+          };
+        };
         if (status?.phase === 'confirm') move(issue.key, status.sending);
-        if (status?.phase === 'gate') move(issue.key, { ...status.sending, ...answered(status.gates) });
+        if (status?.phase === 'gate') {
+          move(issue.key, { ...status.sending, ...answered(status.gates, status.ask) });
+        }
         // Exactly the labels that were named: the server works them out again and writes those.
         if (status?.phase === 'labels') {
-          move(issue.key, { ...status.sending, confirmLabels: true, ...answered(status.gates) });
+          move(issue.key, { ...status.sending, confirmLabels: true, ...answered(status.gates, status.ask) });
         }
         // Exactly the tickets that were listed, and what stood for that list. The server finds
         // the tickets again for itself: these only say which list was confirmed.
@@ -461,7 +501,7 @@ export function MovesBoard({
             ...status.sending,
             confirmMembers: status.members.map((member) => member.key),
             confirmPlan: status.plan,
-            ...answered(status.gates),
+            ...answered(status.gates, status.ask),
           });
         }
       },
@@ -870,6 +910,53 @@ function DecisionButton({
   );
 }
 
+/** The gate "no" and "not sure" behave as: the id the words then answer. */
+const TOO_BIG = 'too-big';
+const RIGHT_SIZE_ANSWERS: ReadonlyArray<[RightSizeAnswer, string]> = [
+  ['yes', 'Yes'],
+  ['no', 'No'],
+  ['not-sure', 'Not sure'],
+];
+
+/**
+ * Right-sizing at the pull: the one question, with yes, no and not sure. No number is asked for
+ * and nothing is estimated. "No" or "not sure" asks for the comment, as the too-big gate does,
+ * and offers to mark the card too big; it never prevents the move.
+ */
+function RightSizeQuestion({
+  ask,
+  value,
+  onChange,
+}: {
+  ask: RightSizeAsk;
+  value: RightSizeAnswer | undefined;
+  onChange: (answer: RightSizeAnswer) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="move-gates">
+      <div role="radiogroup" aria-labelledby={id}>
+        <p id={id} className="move-gates-lede">
+          {ask.question}
+        </p>
+        {RIGHT_SIZE_ANSWERS.map(([answer, words]) => (
+          <label key={answer} className="move-right-size">
+            <input
+              type="radio"
+              name={id}
+              value={answer}
+              checked={value === answer}
+              onChange={() => onChange(answer)}
+            />{' '}
+            {words}
+          </label>
+        ))}
+      </div>
+      {value !== undefined && value !== 'yes' && <p className="muted">{ask.offer}</p>}
+    </div>
+  );
+}
+
 /**
  * The gates a move breaks, each with its reason, and the box for the person's words. It asks
  * for a comment and nothing else: with one, the move goes ahead.
@@ -888,18 +975,24 @@ function GateWords({
   const id = useId();
   return (
     <div className="move-gates">
-      <p className="move-gates-lede">
-        {gates.length === 1 ? 'This move breaks a gate.' : `This move breaks ${gates.length} gates.`} Say why,
-        and the move goes ahead.
-      </p>
-      {/* Names and reasons are the server's own words, made from what it read: shown as text. */}
-      <ul className="move-gates-list">
-        {gates.map((gate) => (
-          <li key={gate.id}>
-            <strong>{gate.name}</strong>: {gate.reason}
-          </li>
-        ))}
-      </ul>
+      {gates.length > 0 ? (
+        <>
+          <p className="move-gates-lede">
+            {gates.length === 1 ? 'This move breaks a gate.' : `This move breaks ${gates.length} gates.`} Say
+            why, and the move goes ahead.
+          </p>
+          {/* Names and reasons are the server's own words, made from what it read: shown as text. */}
+          <ul className="move-gates-list">
+            {gates.map((gate) => (
+              <li key={gate.id}>
+                <strong>{gate.name}</strong>: {gate.reason}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="move-gates-lede">Say why, and the move goes ahead.</p>
+      )}
       <label htmlFor={id} className="move-gates-label">
         Why this move is made all the same
       </label>
@@ -923,15 +1016,25 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
   // What the person has written of why, while a gate is being asked about. Null until they
   // type: what was sent before is then shown, so that asking again loses nothing.
   const [words, setWords] = useState<string | null>(null);
-  const gates =
-    status?.phase === 'gate' || status?.phase === 'labels' || status?.phase === 'group' ? status.gates : [];
+  const asking3 = status?.phase === 'gate' || status?.phase === 'labels' || status?.phase === 'group';
+  const gates = asking3 ? status.gates : [];
+  // The right-size question, where the server asked it: answered in the same confirmation.
+  const ask = asking3 ? status.ask : undefined;
+  const [size, setSize] = useState<RightSizeAnswer | undefined>(undefined);
+  const sized = ask ? size : undefined;
+  // "No" or "not sure" asks for the comment, as the too-big gate does.
+  const wordsNeeded = gates.length > 0 || (sized !== undefined && sized !== 'yes');
   const comment =
     words ?? (gates.length > 0 && status && 'sending' in status ? status.sending.comment : '') ?? '';
   // Without something written a move past a gate is not sent: the server would only ask again.
-  const unanswered = gates.length > 0 && !commentCounts(comment);
-  const asked = gates.length > 0;
+  // Nor with the question unanswered.
+  const unanswered = (wordsNeeded && !commentCounts(comment)) || (ask !== undefined && size === undefined);
+  const asked = gates.length > 0 || ask !== undefined;
   useEffect(() => {
-    if (!asked) setWords(null);
+    if (!asked) {
+      setWords(null);
+      setSize(undefined);
+    }
   }, [asked]);
   const box = useRef<HTMLTextAreaElement>(null);
   const gateShown = status?.phase === 'gate';
@@ -988,17 +1091,21 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
           }}
         >
           <legend>
-            Moving {issue.key} to {stageLabel(status.sending.toStage)} breaks{' '}
-            {status.gates.length === 1 ? 'a gate' : `${status.gates.length} gates`}
+            Moving {issue.key} to {stageLabel(status.sending.toStage)}
+            {status.gates.length === 0
+              ? ': one question first'
+              : ` breaks ${status.gates.length === 1 ? 'a gate' : `${status.gates.length} gates`}`}
           </legend>
-          <GateWords gates={status.gates} value={comment} onChange={setWords} box={box} />
+          {/* One confirmation: the question and the gates together, never one after the other. */}
+          {status.ask && <RightSizeQuestion ask={status.ask} value={size} onChange={setSize} />}
+          {wordsNeeded && <GateWords gates={status.gates} value={comment} onChange={setWords} box={box} />}
           <button
             type="button"
             className="button"
             disabled={unanswered}
-            onClick={() => mover.confirm(issue, comment)}
+            onClick={() => mover.confirm(issue, comment, sized)}
           >
-            Move with this comment
+            {wordsNeeded ? 'Move with this comment' : 'Move'}
           </button>{' '}
           <button type="button" className="button" onClick={() => mover.dismiss(issue.key)}>
             Cancel
@@ -1012,13 +1119,14 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
             Moving {issue.key} to {stageLabel(status.sending.toStage)} changes its labels in Jira:{' '}
             {labelChanges(status.add, status.remove)}.
           </span>{' '}
-          {status.gates.length > 0 && <GateWords gates={status.gates} value={comment} onChange={setWords} />}
+          {status.ask && <RightSizeQuestion ask={status.ask} value={size} onChange={setSize} />}
+          {wordsNeeded && <GateWords gates={status.gates} value={comment} onChange={setWords} />}
           <button
             type="button"
             className="button"
             ref={confirm}
             disabled={unanswered}
-            onClick={() => mover.confirm(issue, comment)}
+            onClick={() => mover.confirm(issue, comment, sized)}
           >
             Move and change the labels
           </button>{' '}
@@ -1034,7 +1142,10 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
           cancel={cancel}
           comment={comment}
           onComment={setWords}
-          onConfirm={() => mover.confirm(issue, comment)}
+          question={status.ask && <RightSizeQuestion ask={status.ask} value={size} onChange={setSize} />}
+          wordsNeeded={wordsNeeded}
+          unanswered={unanswered}
+          onConfirm={() => mover.confirm(issue, comment, sized)}
           onCancel={() => mover.dismiss(issue.key)}
         />
       )}
@@ -1134,9 +1245,18 @@ function MoveGroup({
   cancel,
   comment,
   onComment,
+  question,
+  wordsNeeded,
+  unanswered,
   onConfirm,
   onCancel,
 }: {
+  /** The right-size question, where it is asked: part of the same confirmation. */
+  question?: ReactNode;
+  /** Whether the person's words are asked for: a gate is broken, or the answer was not yes. */
+  wordsNeeded: boolean;
+  /** Whether what is asked is not yet answered: the move is then not sent. */
+  unanswered: boolean;
   issueKey: string;
   status: Extract<Status, { phase: 'group' }>;
   /** Where the keyboard goes when the list appears: Cancel, never the button that moves. */
@@ -1173,8 +1293,9 @@ function MoveGroup({
         ))}
       </ul>
       {/* One confirmation for both: the tickets above, and the gates the move breaks. */}
-      {status.gates.length > 0 && <GateWords gates={status.gates} value={comment} onChange={onComment} />}
-      <DecisionButton onDecide={onConfirm} disabled={status.gates.length > 0 && !commentCounts(comment)}>
+      {question}
+      {wordsNeeded && <GateWords gates={status.gates} value={comment} onChange={onComment} />}
+      <DecisionButton onDecide={onConfirm} disabled={unanswered}>
         Move {tickets}
       </DecisionButton>{' '}
       <button type="button" className="button" ref={cancel} onClick={onCancel}>

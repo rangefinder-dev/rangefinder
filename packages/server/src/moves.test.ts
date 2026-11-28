@@ -111,7 +111,13 @@ const NOT_CHECKED = IN_BUILD_GATES.map(([id, name]) => ({
   name,
   reason: `${name} could not be checked just now.`,
 }));
-const NO_LIMITS = { limits: { ready: null, 'in-build': null, 'in-testing': null }, activeSlicesLimit: null };
+// The right-size question at the pull has tests of its own (gates.test.ts): it is off here, so
+// that these stay tests of moves themselves.
+const NO_LIMITS = {
+  limits: { ready: null, 'in-build': null, 'in-testing': null },
+  activeSlicesLimit: null,
+  askRightSize: false,
+};
 const memoryStore = (): Store => openMemoryStore({ key: readKey(newKey(), 'K'), schemas: settingSchemas() });
 const env = { JIRA_EMAIL: 'bot@example.com', JIRA_TOKEN: SHARED_TOKEN };
 
@@ -1124,6 +1130,7 @@ describe('the sample data', () => {
       tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true } },
       identity: local,
       demo: true,
+      board: { askRightSize: false },
     });
     const live = composeLive(config, {});
     const app = createApp(live.deps(), { live });
@@ -2102,7 +2109,13 @@ describe('a slice shown from several stories moves all of them together', () => 
 
 describe('a move that breaks a gate', () => {
   // In build is full: one slice is in it, slices are what is counted, and the limit is one.
-  const FULL = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': null } } };
+  const FULL = {
+    board: {
+      countBy: 'slice',
+      askRightSize: false,
+      limits: { ready: null, 'in-build': 1, 'in-testing': null },
+    },
+  };
   const WHY = 'Agreed at the stand-up: the fix cannot wait.';
   const asPerson = (h: Harness) =>
     h.writes().filter((call) => call.headers.authorization !== authOf('bot@example.com', SHARED_TOKEN));
@@ -2508,7 +2521,7 @@ describe('a move that breaks a gate', () => {
   });
 
   test('with the default board (no limits set) the suggested limits are in force for Jira too', async () => {
-    const h = harness({ board: {} });
+    const h = harness({ board: { askRightSize: false } });
     await connect(h, ADA, ADA_TOKEN);
     const columns = (await h.as(ADA).get('/api/board/columns')).body.columns;
     const testing = columns.find((column: Body) => column.stage === 'in-testing');
@@ -2537,7 +2550,7 @@ describe('a move that breaks a gate', () => {
 describe('what the roadmap costs Jira for the whys', () => {
   test('one listing of comments for each slice in Now and Next, and nothing else beyond what it read before', async () => {
     const h = harness({
-      board: { countBy: 'slice' },
+      board: { countBy: 'slice', askRightSize: false },
       tracker: jira({ enabled: true }, { writes: { enabled: true } }),
     });
     const draw = async () => {
@@ -2567,7 +2580,13 @@ describe('what the roadmap costs Jira for the whys', () => {
 });
 
 describe('what is remembered of whether an item is a slice, past the bound on gate readings', () => {
-  const FULL = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': null } } };
+  const FULL = {
+    board: {
+      countBy: 'slice',
+      askRightSize: false,
+      limits: { ready: null, 'in-build': 1, 'in-testing': null },
+    },
+  };
   const used = async (h: Harness) => {
     await connect(h, ADA, ADA_TOKEN);
     for (let i = 0; i < 20; i += 1) {
@@ -2607,7 +2626,13 @@ describe('what is remembered of whether an item is a slice, past the bound on ga
   });
 
   test('"not a slice" is never remembered: a task made a story a moment later is asked for the comment at once', async () => {
-    const both = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': 1 } } };
+    const both = {
+      board: {
+        countBy: 'slice',
+        askRightSize: false,
+        limits: { ready: null, 'in-build': 1, 'in-testing': 1 },
+      },
+    };
     const h = harness({ ...both, tracker: jira({ enabled: true, perMinute: 4 }) });
     await used(h);
     // Read once, found to be a task, moved with nothing asked.
@@ -2630,7 +2655,13 @@ describe('what is remembered of whether an item is a slice, past the bound on ga
   });
 
   test('an item that is not a slice gets its one small read each time, and only that', async () => {
-    const both = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': 1 } } };
+    const both = {
+      board: {
+        countBy: 'slice',
+        askRightSize: false,
+        limits: { ready: null, 'in-build': 1, 'in-testing': 1 },
+      },
+    };
     const h = harness({ ...both, tracker: jira({ enabled: true, perMinute: 4 }) });
     await used(h);
     for (const stage of ['in-build', 'in-testing', 'in-build']) {

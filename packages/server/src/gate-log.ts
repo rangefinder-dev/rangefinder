@@ -7,6 +7,7 @@ import {
   healthNotAskedLine,
   readGateComment,
   readyNotAskedLine,
+  rightSizeLine,
   type User,
 } from '@rangefinder-dev/core';
 import {
@@ -385,6 +386,10 @@ const NOT_ASKED_LINES: ReadonlySet<string> = new Set([
   readyNotAskedLine('enabling'),
   healthNotAskedLine('spike'),
   healthNotAskedLine('enabling'),
+  // The answer to the right-size question at the pull: a line of the person's, not a gate comment.
+  rightSizeLine('yes'),
+  rightSizeLine('no'),
+  rightSizeLine('not-sure'),
 ]);
 
 /** What is shown for a gate comment whose author the tracker does not name. Never a name from its text. */

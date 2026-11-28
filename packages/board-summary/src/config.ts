@@ -70,6 +70,12 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   activeSlicesLimit: z.number().int().min(1).max(1000).nullable().default(DEFAULT_ACTIVE_SLICES_LIMIT),
   /**
+   * Right-sizing at the pull: when a person moves a slice into In build through Rangefinder they
+   * are asked one question, "Is this small enough to finish in a few days?". No number is
+   * recorded and nothing is estimated. On where moves are on, unless this is false.
+   */
+  askRightSize: z.boolean().default(true),
+  /**
    * The form a slice's name is held to, as a template: the book's "Feature, slice N: outcome"
    * unless set. A template is literal text and the placeholders `{feature}` and `{outcome}` (any
    * text that is not empty) and `{n}` (digits); it is never read as a pattern, and a title is
