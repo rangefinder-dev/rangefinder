@@ -1,0 +1,318 @@
+import type { Deps } from '@rangefinder-dev/compose';
+import {
+  isInDelivery,
+  MAX_EARLIER_SLICE_CARDS,
+  MAX_SLICE_CARDS_READ,
+  neededByAgainstLikely,
+  SIZE_WORDS,
+  SLICE_CARD_VERSION,
+  type Slice,
+  type SliceCardBrief,
+  type SliceCardNote,
+  SliceCardNoteSchema,
+  type SliceCardRequest,
+  type SliceCardResponse,
+  type SliceCardShown,
+  type SliceCardsResponse,
+  sliceCardNoteLines,
+  TIER_WORDS,
+  type User,
+} from '@rangefinder-dev/core';
+import {
+  notesOnce,
+  oneAtATime,
+  PortUnavailableError,
+  readStructuredNote,
+  structuredNoteText,
+} from '@rangefinder-dev/ports';
+import { recordGate } from './gate-log.js';
+import { type Kept, personName, readKept } from './learn.js';
+import { POSITION_WHY_MARKER, positionWhysFor } from './position-why.js';
+import type { Reporting } from './reporting.js';
+import { inBatches } from './slices.js';
+
+/*
+ * Slicing: the slice card. One note of its own kind on the slice's ticket holding its tier and
+ * why, its needed-by point, its size and what was deferred. Written through the same writer as
+ * every other note: only where tracker.writes is on, as a signed-in person's explicit act, and
+ * for a slice shown from several stories in the same way as its other notes. Writing another
+ * deletes nothing: the last few earlier versions stay in the note. A note that cannot be read is
+ * never written over.
+ */
+
+export const SLICE_CARD_MARKER = 'slice-card';
+
+const EARLIEST_DROPPED = 'The earliest of the earlier versions is no longer kept.';
+const AT_ONCE = 4;
+
+/** A request about slicing that cannot be done as asked. */
+export class SlicingRequestError extends Error {
+  constructor(
+    readonly code:
+      | 'slice_not_found'
+      | 'feature_not_found'
+      | 'writes_off'
+      | 'note_unreadable'
+      | 'not_kept'
+      | 'bad_request',
+    readonly status: 400 | 404 | 409 | 502,
+    readonly reason?: string,
+  ) {
+    super(code);
+    this.name = 'SlicingRequestError';
+  }
+}
+
+const parseCard = (text: string): SliceCardNote | null => {
+  const read = SliceCardNoteSchema.safeParse(readStructuredNote(text));
+  return read.success ? read.data : null;
+};
+
+export const readSliceCardNote = (
+  deps: { tracker: Pick<Deps['tracker'], 'getNote'> },
+  sliceKey: string,
+): Promise<Kept<SliceCardNote>> =>
+  readKept(deps, sliceKey, SLICE_CARD_MARKER, 'the slice card of this slice', parseCard);
+
+/**
+ * The same dependencies, with each ticket's comments read once for the notes a board or the
+ * roadmap shows beside a slice (its card and the why of its position), however many parts of one
+ * request ask. For one read-only request: it must never outlive a write.
+ */
+export function withCardNotesOnce<D extends Pick<Deps, 'tracker'>>(deps: D): D {
+  const once = notesOnce(deps.tracker, [POSITION_WHY_MARKER, SLICE_CARD_MARKER]);
+  const slices = new Map<string, ReturnType<Deps['tracker']['getSlice']>>();
+  const tracker = new Proxy(deps.tracker, {
+    get(target, property) {
+      if (property === 'getNote') return once.getNote.bind(once);
+      // The slice itself is read once too, however many parts of the request ask for it.
+      if (property === 'getSlice') {
+        return (key: string) => {
+          let held = slices.get(key);
+          if (!held) {
+            held = target.getSlice(key);
+            slices.set(key, held);
+            held.catch(() => slices.delete(key));
+          }
+          return held;
+        };
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return { ...deps, tracker };
+}
+
+const brief = (note: SliceCardNote): SliceCardBrief => ({
+  ...(note.tier ? { tier: note.tier } : {}),
+  ...(note.tierWhy ? { tierWhy: note.tierWhy } : {}),
+  ...(note.neededBy ? { neededBy: note.neededBy } : {}),
+  ...(note.size ? { size: note.size } : {}),
+  ...(note.deferred && note.deferred.length > 0 ? { deferred: note.deferred } : {}),
+});
+
+const shown = (note: SliceCardNote): SliceCardShown => ({
+  ...brief(note),
+  by: note.by,
+  at: note.at,
+  earlier: note.earlier ?? [],
+});
+
+async function sliceOrFail(deps: Pick<Deps, 'tracker'>, key: string): Promise<Slice> {
+  const slice = await deps.tracker.getSlice(key);
+  if (!slice) throw new SlicingRequestError('slice_not_found', 404);
+  return slice;
+}
+
+type CardDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock' | 'config'>;
+
+/**
+ * The day Reporting says each slice named is likely out by, where it forecasts it. Asked only
+ * for slices in delivery, and only of Reporting's own reading (held for five minutes): nothing
+ * is forecast here. With Reporting off, or failing, nothing is known and nothing is said.
+ */
+export async function likelyDates(
+  deps: Pick<Deps, 'tracker' | 'config' | 'clock'>,
+  team: string | null,
+  reporting: Reporting | null,
+  keys: readonly string[],
+): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  if (reporting === null || keys.length === 0) return found;
+  try {
+    const flow = await reporting.flow(deps as Parameters<Reporting['flow']>[0], team);
+    if (flow.forecast === null || flow.forecast.why !== null) return found;
+    const wanted = new Set(keys);
+    flow.queue.forEach((slice, at) => {
+      const likely = flow.forecast?.items[at]?.p50 ?? null;
+      if (likely !== null && wanted.has(slice.key)) found.set(slice.key, likely);
+    });
+  } catch {
+    // Advice only: a forecast that cannot be had says nothing.
+  }
+  return found;
+}
+
+async function page(
+  deps: CardDeps,
+  slice: Slice,
+  reporting: Reporting | null,
+  kept?: Kept<SliceCardNote>,
+): Promise<SliceCardResponse> {
+  const held = kept ?? (await readSliceCardNote(deps, slice.key));
+  const neededBy = held.note?.neededBy;
+  const likely =
+    neededBy && isInDelivery(slice.stage)
+      ? (await likelyDates(deps, null, reporting, [slice.key])).get(slice.key)
+      : undefined;
+  return {
+    canWrite: deps.trackerWriter !== null,
+    card: held.note ? shown(held.note) : null,
+    late: neededBy ? neededByAgainstLikely(neededBy, likely) : null,
+    notices: held.problem ? [held.problem] : [],
+  };
+}
+
+/** What a slice's page shows of its card. Reads only. */
+export async function readSliceCard(
+  deps: CardDeps,
+  sliceKey: string,
+  reporting: Reporting | null = null,
+): Promise<SliceCardResponse> {
+  return page(deps, await sliceOrFail(deps, sliceKey), reporting);
+}
+
+const trimmed = (request: SliceCardRequest) => ({
+  ...(request.tier ? { tier: request.tier } : {}),
+  ...(request.tierWhy ? { tierWhy: request.tierWhy.trim() } : {}),
+  ...(request.neededBy
+    ? { neededBy: { name: request.neededBy.name.trim(), date: request.neededBy.date } }
+    : {}),
+  ...(request.size ? { size: request.size } : {}),
+  ...(request.deferred && request.deferred.length > 0
+    ? { deferred: request.deferred.map((one) => ({ what: one.what.trim(), to: one.to.trim() })) }
+    : {}),
+});
+
+/** What a card says, in the one line the gate log keeps. */
+function cardLogLine(note: SliceCardNote): string {
+  const parts = [
+    ...(note.tier ? [TIER_WORDS[note.tier].toLowerCase()] : []),
+    ...(note.neededBy ? [`needed by ${note.neededBy.date} for ${note.neededBy.name}`] : []),
+    ...(note.size ? [SIZE_WORDS[note.size].toLowerCase()] : []),
+    ...(note.deferred ? [`${note.deferred.length} deferred`] : []),
+  ];
+  return `Slice card written: ${parts.length === 0 ? 'nothing said' : parts.join(', ')}`.slice(0, 280);
+}
+
+/**
+ * One person's explicit act: this is the slice's card as it is to stand. Replaces the slice's
+ * note of this kind, keeping the last few versions before it. A must-have with no why is kept
+ * as it is and says "no reason given": the why is asked for and never blocks. A note that cannot
+ * be read is never written over: where the tracker can tell it apart the new one goes beside it,
+ * and otherwise the act is refused.
+ */
+export async function writeSliceCard(
+  deps: CardDeps,
+  sliceKey: string,
+  request: SliceCardRequest,
+  user: User,
+  reporting: Reporting | null = null,
+): Promise<SliceCardResponse> {
+  const slice = await sliceOrFail(deps, sliceKey);
+  const writer = deps.trackerWriter;
+  if (!writer) throw new SlicingRequestError('writes_off', 409);
+  return oneAtATime(`${SLICE_CARD_MARKER}\u0001${slice.key}`, async () => {
+    deps.tracker.forgetNotes?.();
+    const kept = await readSliceCardNote(deps, slice.key);
+    if (kept.blocked) throw new SlicingRequestError('note_unreadable', 409, kept.problem ?? undefined);
+    const { version: _v, sliceKey: _k, earlier: before, ...last } = kept.note ?? ({} as SliceCardNote);
+    const note: SliceCardNote = SliceCardNoteSchema.parse({
+      version: SLICE_CARD_VERSION,
+      sliceKey: kept.note?.sliceKey ?? slice.key,
+      ...trimmed(request),
+      by: personName(user),
+      at: deps.clock.now().toISOString(),
+      ...(kept.note ? { earlier: [last, ...(before ?? [])].slice(0, MAX_EARLIER_SLICE_CARDS) } : {}),
+    });
+    const words = sliceCardNoteLines({ ...note, sliceKey: slice.key });
+    let written: Awaited<ReturnType<typeof writer.upsertNote>>;
+    try {
+      written = await writer.upsertNote(slice.key, {
+        marker: SLICE_CARD_MARKER,
+        text: structuredNoteText(words.summary, note, words.more),
+        actor: user,
+        ...(kept.spare.length > 0 ? { spare: kept.spare } : {}),
+      });
+    } finally {
+      deps.tracker.forget?.();
+    }
+    if (written === null) throw new SlicingRequestError('slice_not_found', 404);
+    // What is answered is what the ticket now holds; and it must be this act's.
+    const back = await readSliceCardNote(deps, slice.key);
+    if (back.note?.at !== note.at || back.note.by !== note.by) {
+      throw new SlicingRequestError(
+        'not_kept',
+        502,
+        'The slice card could not be read back from the ticket as it was written. Read the page again before trying once more.',
+      );
+    }
+    await recordGate(deps, slice.key, cardLogLine(note), user);
+    const answer = await page(deps, slice, reporting, back);
+    const dropped = (before ?? []).length >= MAX_EARLIER_SLICE_CARDS;
+    return dropped ? { ...answer, notices: [...answer.notices, EARLIEST_DROPPED].slice(0, 8) } : answer;
+  });
+}
+
+/** The cards of the slices named, each read once, a few at a time. A slice that cannot be read has none. */
+export async function sliceCardNotesOf(
+  deps: Pick<Deps, 'tracker'>,
+  keys: readonly string[],
+): Promise<Map<string, SliceCardNote>> {
+  const found = new Map<string, SliceCardNote>();
+  const read = await inBatches(keys, AT_ONCE, async (key) => {
+    try {
+      return (await readSliceCardNote(deps, key)).note;
+    } catch (error) {
+      if (error instanceof PortUnavailableError) return null;
+      throw error;
+    }
+  });
+  keys.forEach((key, index) => {
+    const note = read[index];
+    if (note) found.set(key, note);
+  });
+  return found;
+}
+
+/**
+ * What a board shows of its slices' notes: the cards and the position whys, from ONE reading of
+ * each slice's ticket. At most MAX_SLICE_CARDS_READ slices are read, in the order asked, and the
+ * rest are counted. Nobody is named beside a card. Where a card has a needed-by point and
+ * Reporting forecasts the slice later than that, it is said.
+ */
+export async function sliceCardsFor(
+  deps: Pick<Deps, 'tracker' | 'config' | 'clock'>,
+  keys: readonly string[],
+  options: { team: string | null; reporting: Reporting | null },
+): Promise<SliceCardsResponse> {
+  const wanted = [...new Set(keys)];
+  const looked = wanted.slice(0, MAX_SLICE_CARDS_READ);
+  const once = withCardNotesOnce(deps);
+  const [notes, whys] = await Promise.all([sliceCardNotesOf(once, looked), positionWhysFor(once, looked)]);
+  const dated = [...notes].filter(([, note]) => note.neededBy !== undefined).map(([key]) => key);
+  const likely = await likelyDates(deps, options.team, options.reporting, dated);
+  const late: Record<string, string> = {};
+  for (const key of dated) {
+    const neededBy = notes.get(key)?.neededBy;
+    const words = neededBy ? neededByAgainstLikely(neededBy, likely.get(key)) : null;
+    if (words !== null) late[key] = words;
+  }
+  return {
+    cards: Object.fromEntries([...notes].map(([key, note]) => [key, brief(note)])),
+    whys: whys.whys,
+    late,
+    notRead: wanted.length - looked.length,
+  };
+}

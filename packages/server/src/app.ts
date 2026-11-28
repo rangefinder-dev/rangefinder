@@ -27,6 +27,7 @@ import type {
   PlanReviewerSuggestions,
   PositionWhyResponse,
   PositionWhysResponse,
+  PositionWhyWithCard,
   PrioritiesResponse,
   ReleaseResponse,
   ReportResponse,
@@ -136,6 +137,8 @@ import {
 } from './shape.js';
 import { shapedAhead, shapedOver } from './shaped-ahead.js';
 import { listSliceSummaries, listTeams } from './slices.js';
+import { readSliceCard, withCardNotesOnce } from './slicing.js';
+import { registerSlicingRoutes } from './slicing-routes.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
 import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } from './story-notes.js';
 import { buildUpstream } from './upstream.js';
@@ -488,9 +491,20 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   });
 
   // Why a slice is where it is in the order: a note on the slice, by a person. See ./position-why.ts.
-  app.get('/api/slices/:key/position-why', async (c) =>
-    c.json<PositionWhyResponse>(await readPositionWhy(c.get('deps'), c.req.param('key'))),
-  );
+  app.get('/api/slices/:key/position-why', async (c) => {
+    if (c.req.query('with') !== 'card') {
+      return c.json<PositionWhyResponse>(await readPositionWhy(c.get('deps'), c.req.param('key')));
+    }
+    // With the slice card beside it, for the slice's page: both notes from ONE reading of the
+    // ticket, and the slice read once. The card never stands in the way of the why.
+    const once = withCardNotesOnce(c.get('deps'));
+    const why = await readPositionWhy(once, c.req.param('key'));
+    const card = await readSliceCard(once, c.req.param('key'), reporting).catch((error: unknown) => {
+      logError(error);
+      return undefined;
+    });
+    return c.json<PositionWhyWithCard>({ ...why, ...(card ? { card } : {}) });
+  });
   app.post('/api/slices/:key/position-why', async (c) => {
     if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
     const sent = await jsonBody(c);
@@ -1073,6 +1087,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     pack: options.releasePack,
     gateNote: (deps, user, sliceKey, line) => moves.gateNote(deps, user, sliceKey, line),
   });
+
+  // --- slicing: the slice card, and a feature's rough count and fund notes. See ./slicing.ts ---
+  registerSlicingRoutes(app, { reporting, jsonBody, fromAnotherSite });
 
   // --- flow measures and the five-part report: see ./reporting.ts. Read-only, and not there at
   // all unless modules.reporting is on ---

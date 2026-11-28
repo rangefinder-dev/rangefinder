@@ -19,6 +19,7 @@ export * from './report.js';
 export * from './roadmap.js';
 export * from './shape.js';
 export * from './slice.js';
+export * from './slicing.js';
 export * from './specification.js';
 export * from './specify-contract.js';
 export * from './stage.js';

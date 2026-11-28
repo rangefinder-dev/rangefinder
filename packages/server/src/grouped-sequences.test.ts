@@ -1783,6 +1783,21 @@ describe('third review: a damaged note on the lead is never written over, and th
           ?.designer ?? null,
       after: ['Name 1', 'Name 2'],
     },
+    'the slice card': {
+      marker: 'slice-card',
+      act: async (w, n) => {
+        const answer = await w.post('/api/slices/CLAIM-12/card', {
+          tier: 'must-have',
+          tierWhy: `Tier ${n}`,
+        });
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+        w.later();
+      },
+      read: async (w) =>
+        ((await w.get('/api/slices/CLAIM-13/card')) as { card: { tierWhy?: string } | null }).card?.tierWhy ??
+        null,
+      after: ['Tier 1', 'Tier 2'],
+    },
     'a why on a line of the specification': {
       marker: 'specification-v1',
       act: async (w, n) => {

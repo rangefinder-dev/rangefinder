@@ -20,6 +20,7 @@ import { DECISION_MARKER, EXPECTATION_MARKER } from './learn.js';
 import { PLAN_APPROVAL_MARKER, PLAN_MARKER } from './plan-page.js';
 import { POSITION_WHY_MARKER } from './position-why.js';
 import { SHAPE_MARKER } from './shape.js';
+import { SLICE_CARD_MARKER } from './slicing.js';
 
 /*
  * A slice the tracker shows from several stories keeps its notes on its stories, and which
@@ -133,6 +134,13 @@ function kindsOf(environments: readonly string[]): Kind[] {
       marker: SHAPE_MARKER,
       noun: 'its shape',
       when: 'its shape was last changed',
+      recorded: inData,
+      named: true,
+    },
+    {
+      marker: SLICE_CARD_MARKER,
+      noun: 'its slice card',
+      when: 'its slice card was written',
       recorded: inData,
       named: true,
     },

@@ -2,8 +2,10 @@ import {
   MAX_POSITION_WHY,
   type PositionWhyResponse,
   PositionWhyResponseSchema,
+  PositionWhyWithCardSchema,
+  type SliceCardResponse,
 } from '@rangefinder-dev/core/model';
-import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
 import { errorMessage, useLoad } from './load';
@@ -29,7 +31,11 @@ class Refused extends ApiError {
   }
 }
 
-async function request(path: string, body?: unknown): Promise<PositionWhyResponse> {
+async function request(
+  path: string,
+  body?: unknown,
+  withCard = false,
+): Promise<PositionWhyResponse & { card?: SliceCardResponse | undefined }> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -52,7 +58,7 @@ async function request(path: string, body?: unknown): Promise<PositionWhyRespons
       typeof reason === 'string' ? reason.slice(0, 600) : null,
     );
   }
-  const parsed = PositionWhyResponseSchema.safeParse(answer);
+  const parsed = (withCard ? PositionWhyWithCardSchema : PositionWhyResponseSchema).safeParse(answer);
   if (!parsed.success) throw new ApiError(response.status, 'bad_response');
   return parsed.data;
 }
@@ -70,13 +76,26 @@ function explain(error: unknown): string {
 export function SlicePositionWhy({
   sliceKey,
   onRecorded,
+  onCard,
 }: {
   sliceKey: string;
   /** Told when a why was kept, so that the gate log on the page reads again. */
   onRecorded?: () => void;
+  /**
+   * Given, the slice's card is asked for in the same request (both are notes on the one ticket,
+   * read together) and handed over when it arrives.
+   */
+  onCard?: (card: SliceCardResponse) => void;
 }) {
   const path = `/api/slices/${encodeURIComponent(sliceKey)}/position-why`;
-  const load = useCallback(() => request(path), [path]);
+  const withCard = onCard !== undefined;
+  const handCard = useRef(onCard);
+  handCard.current = onCard;
+  const load = useCallback(async () => {
+    if (!withCard) return request(path);
+    const answer = await request(`${path}?with=card`, undefined, true);
+    return answer;
+  }, [path, withCard]);
   const { state } = useLoad(load);
   const [written, setWritten] = useState<PositionWhyResponse | null>(null);
   const [open, setOpen] = useState(false);
@@ -92,6 +111,11 @@ export function SlicePositionWhy({
     setTyped('');
     setFailure(null);
   }, [path]);
+
+  const arrived = state.status === 'loaded' ? (state.data as { card?: SliceCardResponse }).card : undefined;
+  useEffect(() => {
+    if (arrived) handCard.current?.(arrived);
+  }, [arrived]);
 
   // Nothing until the answer is in; and a section that cannot be read says nothing at all: the
   // rest of the slice's page stands without it.

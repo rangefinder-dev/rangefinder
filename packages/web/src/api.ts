@@ -21,6 +21,8 @@ import {
   ShapedAheadSchema,
   type ShapesResponse,
   ShapesResponseSchema,
+  type SliceCardsResponse,
+  SliceCardsResponseSchema,
   type SliceDetailResponse,
   SliceDetailResponseSchema,
   type SlicePullRequestsResponse,
@@ -107,6 +109,12 @@ export const api = {
   /** Why each of these slices is where it is in the order: read beside a board, only when asked for. */
   getPositionWhys: (keys: readonly string[]): Promise<PositionWhysResponse> =>
     get(`/api/position-whys?keys=${keys.map(encodeURIComponent).join(',')}`, PositionWhysResponseSchema),
+  /** The slice cards and the position whys of these slices, from one reading of each ticket: read beside a board, only when asked for. */
+  getSliceCards: (keys: readonly string[], teamQuery = ''): Promise<SliceCardsResponse> =>
+    get(
+      `/api/slice-cards?keys=${keys.map(encodeURIComponent).join(',')}${teamQuery.replace(/^\?/, '&')}`,
+      SliceCardsResponseSchema,
+    ),
   /** The designer and the technical lead of these slices: read beside the Upstream board, for slices being shaped. */
   getShapes: (keys: readonly string[]): Promise<ShapesResponse> =>
     get(`/api/shapes?keys=${keys.map(encodeURIComponent).join(',')}`, ShapesResponseSchema),
