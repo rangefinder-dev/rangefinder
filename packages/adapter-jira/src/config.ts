@@ -450,6 +450,22 @@ export const JiraTrackerConfigSchema = z
           });
         }
       }
+      // Nor a defect, a spike or enabling work: one issue type is one kind of thing.
+      const what = kind === 'incidents' ? 'an incident' : 'a toil item';
+      const others: Array<[string, string | undefined]> = [
+        ['tracker.defects.issueType', config.defects?.issueType],
+        ['tracker.workKinds.spike.issueType', config.workKinds?.spike?.issueType],
+        ['tracker.workKinds.enabling.issueType', config.workKinds?.enabling?.issueType],
+      ];
+      for (const [setting, other] of others) {
+        if (other !== undefined && type === other.toLowerCase()) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [kind, 'issueType'],
+            message: `is "${config[kind]?.issueType}", which is also ${setting}: one issue type cannot be two kinds of thing. To recognise ${what} among those, give a label instead (names ignore letter case)`,
+          });
+        }
+      }
     }
     for (const by of ['issueType', 'label'] as const) {
       const incident = config.incidents?.[by]?.toLowerCase();
@@ -566,3 +582,30 @@ export class JiraConfigError extends Error {
     this.name = 'JiraConfigError';
   }
 }
+
+/**
+ * The one place that says an item is an incident or a toil item and so nothing else: it is then
+ * left out of the slices and the defects everywhere. The order is fixed: an incident first, then
+ * a toil item; only what is neither can be a defect, a spike, enabling work or a slice. An issue
+ * type can be one kind only (the config refuses an overlap); a label may overlap, and this order
+ * settles it. Null where the file recognises neither, or the item is neither.
+ */
+export function recognisedAs(
+  config: Pick<JiraTrackerConfig, 'incidents' | 'toil'>,
+  typeName: string,
+  labels: unknown,
+): 'incident' | 'toil' | null {
+  if (!config.incidents && !config.toil) return null;
+  const held = Array.isArray(labels)
+    ? labels.filter((label): label is string => typeof label === 'string').map(lower)
+    : [];
+  const is = (how: { issueType?: string | undefined; label?: string | undefined } | undefined): boolean =>
+    how !== undefined &&
+    ((how.issueType !== undefined && lower(how.issueType) === lower(typeName)) ||
+      (how.label !== undefined && held.includes(lower(how.label))));
+  return is(config.incidents) ? 'incident' : is(config.toil) ? 'toil' : null;
+}
+
+/** Whether a label can make an item an incident or a toil item: the labels are then read wherever items are listed. */
+export const recognisedByLabel = (config: Pick<JiraTrackerConfig, 'incidents' | 'toil'>): boolean =>
+  config.incidents?.label !== undefined || config.toil?.label !== undefined;

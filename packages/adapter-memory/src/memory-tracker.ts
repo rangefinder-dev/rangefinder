@@ -69,7 +69,7 @@ export class InMemoryTracker implements Tracker {
 
   constructor(seed: TrackerSeed, options: InMemoryTrackerOptions = {}) {
     this.#now = options.now ?? Date.now;
-    this.#seed = structuredClone(seed);
+    this.#seed = onlyOneKind(structuredClone(seed));
     // So that a writer built from this tracker writes to what this tracker reads.
     this.#store = shareStore(this, this.#seed);
     this.#store.now = this.#now;
@@ -407,4 +407,23 @@ function timeless(stories: NoteStories | undefined): NoteStories | undefined {
     ...rest,
     ...(stories.others ? { others: stories.others.map((other) => ({ ...other, at: null })) } : {}),
   };
+}
+
+/**
+ * The one place that makes an item one kind of thing. What the seed names as an incident is an
+ * incident and nothing else; what it names as a toil item, and not as an incident, is a toil
+ * item and nothing else. Such an item is no slice and no defect, its tasks are no slice's, and
+ * it is in no history: every reading is made from what is left. The order is fixed: an incident,
+ * then a toil item, then everything else.
+ */
+function onlyOneKind(seed: TrackerSeed): TrackerSeed {
+  if (!seed.incidents && !seed.toil) return seed;
+  const incidents = new Set((seed.incidents ?? []).map((one) => one.key));
+  if (seed.toil) seed.toil = seed.toil.filter((one) => !incidents.has(one.key));
+  const other = new Set([...incidents, ...(seed.toil ?? []).map((one) => one.key)]);
+  seed.slices = seed.slices.filter((one) => !other.has(one.key));
+  seed.tasks = seed.tasks.filter((one) => !other.has(one.key) && !other.has(one.sliceKey));
+  if (seed.defects) seed.defects = seed.defects.filter((one) => !other.has(one.key));
+  if (seed.history) seed.history = seed.history.filter((one) => !other.has(one.key));
+  return seed;
 }

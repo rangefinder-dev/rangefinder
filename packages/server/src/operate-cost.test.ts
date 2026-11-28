@@ -205,21 +205,22 @@ const boardRequests = async (path: string, tracker: Record<string, unknown> = {}
   return world.jira.calls.length - before;
 };
 
-test('the Team board costs Jira what it did where no incident is recognised , and one search more for each way of recognising one', async () => {
+test('the Team board costs Jira what it did where no incident is recognised, and two searches more (open, and closed lately) for each way of recognising one', async () => {
   const before = await boardRequests('/api/board/columns');
   // Pinned: the number itself, so a change to it is seen.
   expect(before).toBe(TEAM_BOARD_REQUESTS);
   const withDefects = await boardRequests('/api/board/columns', { defects: {} });
   expect(withDefects).toBe(before + 1);
+  // Open incidents and those closed in the last 30 days are searched apart.
   expect(
     await boardRequests('/api/board/columns', { defects: {}, incidents: { issueType: 'Incident' } }),
-  ).toBe(withDefects + 1);
+  ).toBe(withDefects + 2);
   expect(
     await boardRequests('/api/board/columns', {
       defects: {},
       incidents: { issueType: 'Incident', label: 'incident' },
     }),
-  ).toBe(withDefects + 2);
+  ).toBe(withDefects + 4);
 });
 
 test('the Release board costs Jira what it did: the open release defects are found in the one reading of defects it already makes, and incidents add nothing', async () => {

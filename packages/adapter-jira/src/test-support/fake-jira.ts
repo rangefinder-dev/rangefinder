@@ -457,6 +457,24 @@ function runJql(
     () => (i) =>
       (i.fields.status as { statusCategory?: { key?: string } } | undefined)?.statusCategory?.key !== 'done',
   );
+  // Done issues only, and when the status came to be so: what the adapter asks of closed incidents.
+  // Believed to be how Jira reads these; not verified against a live site.
+  take(
+    /statusCategory = Done/,
+    () => (i) =>
+      (i.fields.status as { statusCategory?: { key?: string } } | undefined)?.statusCategory?.key === 'done',
+  );
+  take(/statusCategoryChangedDate >= "-(\d+)d"/, (m) => {
+    const since = now() - Number(m[1]) * 24 * 3600_000;
+    const at = (i: JiraIssue) =>
+      Date.parse(
+        String(i.fields.statuscategorychangedate ?? i.fields.resolutiondate ?? '').replace(
+          /([+-]\d{2})(\d{2})$/,
+          '$1:$2',
+        ),
+      ) || 0;
+    return (i) => at(i) >= since;
+  });
   take(/key IN \(([^)]*)\)/, (m) => {
     const keys = quoted(m[1] ?? '');
     return (i) => keys.includes(i.key);

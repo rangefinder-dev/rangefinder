@@ -99,11 +99,13 @@ describe('reading incidents', () => {
     // The one closed more than 30 days ago is counted, not listed.
     expect(list?.notRead).toBe(1);
     for (const one of list?.incidents ?? []) IncidentSchema.parse(one);
-    // One search for the type and one for the label, each the most recently updated first.
-    // (The stand-in pages by two: a search is as many requests as it has pages.)
+    // Open and lately closed are searched apart, for each way of recognising one: an old closed
+    // incident is never read, so it can crowd nothing out.
     expect([...new Set(searches().map((call) => (call.body as { jql: string }).jql))]).toEqual([
-      'project = "CLAIM" AND issuetype = "Incident" ORDER BY updated DESC, key ASC',
-      'project = "CLAIM" AND labels = "incident" ORDER BY updated DESC, key ASC',
+      'project = "CLAIM" AND issuetype = "Incident" AND statusCategory != Done ORDER BY updated DESC, key ASC',
+      'project = "CLAIM" AND labels = "incident" AND statusCategory != Done ORDER BY updated DESC, key ASC',
+      'project = "CLAIM" AND issuetype = "Incident" AND statusCategory = Done AND statusCategoryChangedDate >= "-30d" ORDER BY updated DESC, key ASC',
+      'project = "CLAIM" AND labels = "incident" AND statusCategory = Done AND statusCategoryChangedDate >= "-30d" ORDER BY updated DESC, key ASC',
     ]);
     // For one team: that team's, and those with no team.
     const sales = await tracker.listIncidents?.({ owningTeam: 'sales' });
@@ -120,7 +122,7 @@ describe('reading incidents', () => {
     );
     expect((await tracker.listIncidents?.({}))?.incidents.map((one) => one.key)).toEqual(['CLAIM-900']);
     expect((searches()[0]?.body as { jql: string } | undefined)?.jql).toBe(
-      'project = "CLAIM" AND issuetype = "Incident" AND labels = "claims-scope" ORDER BY updated DESC, key ASC',
+      'project = "CLAIM" AND issuetype = "Incident" AND statusCategory != Done AND labels = "claims-scope" ORDER BY updated DESC, key ASC',
     );
   });
 
@@ -134,7 +136,7 @@ describe('reading incidents', () => {
     const list = await tracker.listIncidents?.({});
     expect(list?.incidents).toHaveLength(200);
     expect(list?.problems.map((problem) => problem.message)).toEqual([
-      'Only the 200 most recently updated incidents were read: there are more, and they are not shown or counted.',
+      'Only the 200 most recently updated open incidents were read: there are more, and they are not shown or counted.',
     ]);
   });
 
@@ -149,4 +151,116 @@ describe('reading incidents', () => {
     const list = await tracker.listToil?.({});
     expect(list?.items.map((one) => one.key)).toEqual(['CLAIM-950']);
   });
+});
+
+const done = { name: STAGE_TO_STATUS.closed, statusCategory: { key: 'done' } };
+
+describe('open incidents are never crowded out by closed ones', () => {
+  test('201 incidents closed long ago and updated lately, and one open and untouched for a year: the open one is read, and none of the old ones is', async () => {
+    const old = Array.from({ length: 201 }, (_, n) =>
+      issue(`CLAIM-${2000 + n}`, 'Incident', 'closed', {
+        status: done,
+        resolutiondate: '2026-06-01T08:00:00.000+0000',
+        statuscategorychangedate: '2026-06-01T08:00:00.000+0000',
+        updated: '2026-11-28T10:00:00.000+0000',
+      }),
+    );
+    const { tracker } = over(
+      [...old, issue('CLAIM-1', 'Incident', 'in-build', { updated: '2025-11-01T10:00:00.000+0000' })],
+      { incidents: { issueType: 'Incident' } },
+    );
+    const list = await tracker.listIncidents?.({});
+    expect(list?.incidents.map((one) => [one.key, one.open])).toEqual([['CLAIM-1', true]]);
+    expect(list?.problems).toEqual([]);
+  });
+
+  test('each search is bounded and says its own cut: more than 200 closed in the last 30 days costs no open one its place', async () => {
+    const lately = Array.from({ length: 203 }, (_, n) =>
+      issue(`CLAIM-${3000 + n}`, 'Incident', 'closed', {
+        status: done,
+        resolutiondate: '2026-11-20T08:00:00.000+0000',
+        statuscategorychangedate: '2026-11-20T08:00:00.000+0000',
+      }),
+    );
+    const { tracker } = over([...lately, issue('CLAIM-1', 'Incident', 'in-build')], {
+      incidents: { issueType: 'Incident' },
+    });
+    const list = await tracker.listIncidents?.({});
+    expect(list?.incidents.filter((one) => one.open).map((one) => one.key)).toEqual(['CLAIM-1']);
+    expect(list?.incidents.filter((one) => !one.open)).toHaveLength(200);
+    expect(list?.incidents.find((one) => !one.open)?.closedAt).toBe('2026-11-20T08:00:00.000Z');
+    expect(list?.problems.map((problem) => problem.message)).toEqual([
+      'Only the 200 most recently updated incidents closed in the last 30 days were read: there are more, and they are not shown or counted.',
+    ]);
+  });
+});
+
+describe('an item recognised as an incident or a toil item is that and nothing else', () => {
+  const both = { incidents: { label: 'incident' }, toil: { label: 'toil' }, defects: {} };
+  const world = () =>
+    over(
+      [
+        issue('CLAIM-10', 'Story', 'in-build', { labels: ['incident'] }),
+        issue('CLAIM-11', 'Story', 'in-build'),
+        issue('CLAIM-12', 'Bug', 'in-build', { labels: ['Incident'], priority: { name: 'High' } }),
+        issue('CLAIM-13', 'Bug', 'in-build', { priority: { name: 'High' } }),
+        issue('CLAIM-14', 'Story', 'ready', { labels: ['toil'] }),
+        // Both labels: an incident comes first in the order, so it is not a toil item as well.
+        issue('CLAIM-15', 'Bug', 'ready', { labels: ['toil', 'incident'], priority: { name: 'Low' } }),
+      ],
+      both,
+    );
+
+  test('it is left out of the slices and the defects, by list and by key, and out of the history the throughput is counted from', async () => {
+    const { tracker } = world();
+    expect((await tracker.listSlices({})).slices.map((slice) => slice.key)).toEqual(['CLAIM-11']);
+    expect(await tracker.getSlice('CLAIM-10')).toBeNull();
+    expect(await tracker.getSlice('CLAIM-14')).toBeNull();
+    expect((await tracker.getSlice('CLAIM-11'))?.key).toBe('CLAIM-11');
+    const defects = await tracker.listDefects({});
+    expect(defects.defects.map((defect) => defect.key)).toEqual(['CLAIM-13']);
+    expect(defects.tally?.byStage.reduce((sum, at) => sum + at.count, 0)).toBe(1);
+    const history = await tracker.stageHistory({}, { since: new Date(NOW - 90 * 24 * 3600_000) });
+    expect(history.items.map((item) => item.key).sort()).toEqual(['CLAIM-11', 'CLAIM-13']);
+  });
+
+  test('it is listed as what it is, once: an incident before a toil item', async () => {
+    const { tracker } = world();
+    expect((await tracker.listIncidents?.({}))?.incidents.map((one) => one.key)).toEqual([
+      'CLAIM-10',
+      'CLAIM-12',
+      'CLAIM-15',
+    ]);
+    expect((await tracker.listToil?.({}))?.items.map((one) => one.key)).toEqual(['CLAIM-14']);
+  });
+
+  test.each([
+    [{ incidents: { issueType: 'Bug' }, defects: {} }, /also tracker\.defects\.issueType/],
+    [{ toil: { issueType: 'bug' }, defects: {} }, /also tracker\.defects\.issueType/],
+    [
+      { incidents: { issueType: 'Spike' }, workKinds: { spike: { issueType: 'spike' } } },
+      /also tracker\.workKinds\.spike\.issueType/,
+    ],
+    [
+      { toil: { issueType: 'Chore' }, workKinds: { enabling: { issueType: 'Chore' } } },
+      /also tracker\.workKinds\.enabling\.issueType/,
+    ],
+  ])('two kinds that overlap by issue type are refused at load: %j', (kinds, message) => {
+    expect(() => config(kinds)).toThrow(message);
+  });
+});
+
+test('where the scope is by sprints, incidents and toil items are not limited to the sprint, and the reading says so; the board is never asked for them', async () => {
+  const { tracker, jira } = over([issue('CLAIM-900', 'Incident', 'in-build')], {
+    incidents: { issueType: 'Incident' },
+    toil: { label: 'toil' },
+    scope: { sprints: { board: 12 } },
+  });
+  const SAID =
+    'Incidents and toil items are not limited to the sprints of the scope (tracker.scope.sprints): an incident is in no sprint’s plan, so every one in the project is read.';
+  const list = await tracker.listIncidents?.({});
+  expect(list?.incidents.map((one) => one.key)).toEqual(['CLAIM-900']);
+  expect(list?.problems.map((problem) => [problem.code, problem.message])).toEqual([['sprint_scope', SAID]]);
+  expect((await tracker.listToil?.({}))?.problems.map((problem) => problem.message)).toEqual([SAID]);
+  expect(jira.calls.some((call) => call.path.includes('/agile/'))).toBe(false);
 });

@@ -67,6 +67,8 @@ import {
   type JiraCredentials,
   type JiraTrackerConfig,
   platformRepos,
+  recognisedAs,
+  recognisedByLabel,
   sliceIssueTypeJql,
   workKindOf,
 } from './config.js';
@@ -289,6 +291,7 @@ export class JiraTracker implements Tracker {
       now: this.#now,
       request: (method, path, body) => this.#request(method, path, body),
       search: (jql, fields, limit, visit) => this.#search(jql, fields, limit, visit),
+      leftOut: (type, labels) => recognisedAs(config, type, labels) !== null,
       stageOf: (status, labels, kind) => {
         const name = status.toLowerCase();
         const stage = this.#stages.get(name);
@@ -711,6 +714,8 @@ export class JiraTracker implements Tracker {
     ];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
+    // Where a label can make a ticket an incident or a toil item, it is read: such a ticket is no defect.
+    if (recognisedByLabel(this.#config)) fields.push('labels');
 
     /** Every defect read that the Team board shows, those ready for release among them. */
     const found: Defect[] = [];
@@ -865,11 +870,21 @@ export class JiraTracker implements Tracker {
    */
   async #recognised(
     how: { issueType?: string | undefined; label?: string | undefined },
+    /** A condition every search carries, such as "still open". */
+    clause: string,
     max: number,
     visit: (issue: Issue) => void,
   ): Promise<{ beyond: boolean }> {
     const scope = this.#scopeClauses({ answer: null, retried: false }) ?? [];
-    const fields = ['summary', 'status', 'issuetype', 'updated', 'resolutiondate', 'labels'];
+    const fields = [
+      'summary',
+      'status',
+      'issuetype',
+      'updated',
+      'resolutiondate',
+      'statuscategorychangedate',
+      'labels',
+    ];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     const seen = new Set<string>();
     let beyond = false;
@@ -877,41 +892,56 @@ export class JiraTracker implements Tracker {
       ...(how.issueType !== undefined ? [`issuetype = ${jqlString(how.issueType)}`] : []),
       ...(how.label !== undefined ? [`labels = ${jqlString(how.label)}`] : []),
     ];
-    {
-      const projectKey = this.#config.projectKey;
-      for (const way of ways) {
-        const jql = `${[`project = ${jqlString(projectKey)}`, way, ...scope].join(' AND ')} ORDER BY updated DESC, key ASC`;
-        await this.#search(jql, fields, max + 1, (issue) => {
-          if (seen.has(issue.key)) return true;
-          if (seen.size >= max) {
-            beyond = true;
-            return false;
-          }
-          seen.add(issue.key);
-          if (!this.#isIgnored(issue)) visit(issue);
-          return true;
-        });
-      }
+    const projectKey = this.#config.projectKey;
+    for (const way of ways) {
+      const jql = `${[`project = ${jqlString(projectKey)}`, way, clause, ...scope].join(' AND ')} ORDER BY updated DESC, key ASC`;
+      await this.#search(jql, fields, max + 1, (issue) => {
+        if (seen.has(issue.key)) return true;
+        if (seen.size >= max) {
+          beyond = true;
+          return false;
+        }
+        seen.add(issue.key);
+        // Its status alone: what it is recognised as is the caller's to say.
+        if (!this.#ignored.has(statusName(issue).toLowerCase())) visit(issue);
+        return true;
+      });
     }
     return { beyond };
   }
 
+  /**
+   * Open incidents and those closed lately are searched apart, so that neither can crowd the
+   * other out: open ones are those Jira does not count as done; closed ones are those it counts
+   * as done whose status came to be so within INCIDENT_CLOSED_DAYS days, said in the search
+   * itself. Each is bounded on its own (MAX_INCIDENTS) and says its own cut.
+   */
   async #listIncidents(
     how: { issueType?: string | undefined; label?: string | undefined },
     query: { owningTeam?: string },
   ): Promise<IncidentList> {
     const since = this.#now() - INCIDENT_CLOSED_DAYS * 24 * 3600_000;
     const incidents: Incident[] = [];
+    const seen = new Set<string>();
     let notRead = 0;
-    const { beyond } = await this.#recognised(how, MAX_INCIDENTS, (issue) => {
+    const take = (issue: Issue): void => {
+      if (seen.has(issue.key)) return;
+      seen.add(issue.key);
+      // An incident first: whatever else its type or labels might say, it is this.
+      if (recognisedAs(this.#config, typeName(issue), issue.fields.labels) !== 'incident') return;
       const team = this.#team(issue);
       if (query.owningTeam !== undefined && team !== null && team !== query.owningTeam) return;
       const stage = this.#stage(issue) ?? null;
       const done =
         (stage !== null && isReleased(stage)) ||
         record(record(issue.fields.status)?.statusCategory)?.key === 'done';
-      // When it closed: the day Jira resolved it, or failing that its last change.
-      const closedAt = done ? (utc(issue.fields.resolutiondate) ?? utc(issue.fields.updated)) : null;
+      // When it closed: the day Jira resolved it, or its status came to be done, or failing those its last change.
+      const closedAt = done
+        ? (utc(issue.fields.resolutiondate) ??
+          utc(issue.fields.statuscategorychangedate) ??
+          utc(issue.fields.updated))
+        : null;
+      // Only a status this site maps as done and Jira does not: closed too long ago is counted, not listed.
       if (done && closedAt !== null && Date.parse(closedAt) < since) {
         notRead += 1;
         return;
@@ -926,35 +956,43 @@ export class JiraTracker implements Tracker {
         owningTeam: team,
         updatedAt: utc(issue.fields.updated),
       });
-    });
+    };
+    const open = await this.#recognised(how, 'statusCategory != Done', MAX_INCIDENTS, take);
+    const closed = await this.#recognised(
+      how,
+      `statusCategory = Done AND statusCategoryChangedDate >= "-${INCIDENT_CLOSED_DAYS}d"`,
+      MAX_INCIDENTS,
+      take,
+    );
     incidents.sort((a, b) => compareKeys(a.key, b.key));
+    const cut = (which: string): TrackerProblem => ({
+      code: 'too_many_incidents',
+      message: `Only the ${MAX_INCIDENTS} most recently updated ${which} were read: there are more, and they are not shown or counted.`,
+    });
     return {
       incidents,
       notRead,
-      problems: beyond
-        ? [
-            {
-              code: 'too_many_incidents',
-              message: `Only the ${MAX_INCIDENTS} most recently updated incidents were read: there are more, and they are not shown or counted.`,
-            },
-          ]
-        : [],
+      problems: [
+        ...this.#notBySprint(),
+        ...(open.beyond ? [cut('open incidents')] : []),
+        ...(closed.beyond ? [cut(`incidents closed in the last ${INCIDENT_CLOSED_DAYS} days`)] : []),
+      ],
     };
   }
 
+  /** The open toil items: those Jira does not count as done, by the search itself. */
   async #listToil(
     how: { issueType?: string | undefined; label?: string | undefined },
     query: { owningTeam?: string },
   ): Promise<ToilList> {
     const items: ToilItem[] = [];
-    const { beyond } = await this.#recognised(how, MAX_TOIL_ITEMS, (issue) => {
+    const { beyond } = await this.#recognised(how, 'statusCategory != Done', MAX_TOIL_ITEMS, (issue) => {
+      // A toil item only where it is not an incident: the order is fixed.
+      if (recognisedAs(this.#config, typeName(issue), issue.fields.labels) !== 'toil') return;
       const team = this.#team(issue);
       if (query.owningTeam !== undefined && team !== null && team !== query.owningTeam) return;
       const stage = this.#stage(issue) ?? null;
-      const done =
-        (stage !== null && isReleased(stage)) ||
-        record(record(issue.fields.status)?.statusCategory)?.key === 'done';
-      if (done) return;
+      if (stage !== null && isReleased(stage)) return;
       items.push({
         key: issue.key,
         title: text(issue.fields.summary).slice(0, 1000),
@@ -965,15 +1003,31 @@ export class JiraTracker implements Tracker {
     items.sort((a, b) => compareKeys(a.key, b.key));
     return {
       items,
-      problems: beyond
-        ? [
-            {
-              code: 'too_many_toil_items',
-              message: `Only the ${MAX_TOIL_ITEMS} most recently updated toil items were read: there are more, and they are not shown or counted.`,
-            },
-          ]
-        : [],
+      problems: [
+        ...this.#notBySprint(),
+        ...(beyond
+          ? [
+              {
+                code: 'too_many_toil_items' as const,
+                message: `Only the ${MAX_TOIL_ITEMS} most recently updated open toil items were read: there are more, and they are not shown or counted.`,
+              },
+            ]
+          : []),
+      ],
     };
+  }
+
+  /** Said with every reading of incidents and toil items where the scope is by sprints: they are not narrowed by it. */
+  #notBySprint(): TrackerProblem[] {
+    return this.#config.scope?.sprints
+      ? [
+          {
+            code: 'sprint_scope',
+            message:
+              'Incidents and toil items are not limited to the sprints of the scope (tracker.scope.sprints): an incident is in no sprint’s plan, so every one in the project is read.',
+          },
+        ]
+      : [];
   }
 
   #toDefect(issue: Issue): Defect | null {
@@ -1575,7 +1629,7 @@ export class JiraTracker implements Tracker {
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     if (rankField) fields.push(rankField);
     // Only when a label can say a stage: where a story stands is decided from this reading alone.
-    if (this.#config.stageLabels) fields.push('labels');
+    if (this.#config.stageLabels || recognisedByLabel(this.#config)) fields.push('labels');
     const issues: Issue[] = [];
     const seen = new Set<string>();
     let looked = 0;
@@ -2440,8 +2494,16 @@ export class JiraTracker implements Tracker {
     return blockers;
   }
 
+  /**
+   * Whether an issue is left out of the slices and the defects: in an ignored status, or
+   * recognised as an incident or a toil item, which is then that and nothing else. Every listing
+   * and every reading by key asks here, so it is decided in one place.
+   */
   #isIgnored(issue: Issue): boolean {
-    return this.#ignored.has(statusName(issue).toLowerCase());
+    return (
+      this.#ignored.has(statusName(issue).toLowerCase()) ||
+      recognisedAs(this.#config, typeName(issue), issue.fields.labels) !== null
+    );
   }
 
   /**

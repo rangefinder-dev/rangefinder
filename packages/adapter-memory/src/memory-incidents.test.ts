@@ -55,3 +55,38 @@ test('the sample has an open incident, two closed lately, and two toil items', a
   for (const one of toil?.items ?? []) ToilItemSchema.parse(one);
   expect(toil?.items).toHaveLength(2);
 });
+
+test('an item recognised as an incident or a toil item is that and nothing else: it is no slice, no defect and in no history; an incident comes before a toil item', async () => {
+  const sample = sampleData(new Date(NOW));
+  const slice = sample.slices.find((one) => one.stage === 'in-build');
+  const other = sample.slices.find((one) => one.stage === 'ready');
+  const defect = sample.defects?.[0];
+  if (!slice || !other || !defect) throw new Error('the sample has slices and a defect');
+  const tracker = new InMemoryTracker(
+    {
+      ...sample,
+      incidents: [incident(slice.key), incident(defect.key)],
+      toil: [
+        { key: other.key, title: 'Toil', url: null, owningTeam: null },
+        // Named as both: it is an incident, so it is not a toil item as well.
+        { key: slice.key, title: 'Both', url: null, owningTeam: null },
+      ],
+    },
+    { now: () => NOW },
+  );
+  const slices = (await tracker.listSlices({})).slices.map((one) => one.key);
+  expect(slices).not.toContain(slice.key);
+  expect(slices).not.toContain(other.key);
+  expect(await tracker.getSlice(slice.key)).toBeNull();
+  expect(await tracker.getSlice(other.key)).toBeNull();
+  expect((await tracker.listDefects({})).defects.map((one) => one.key)).not.toContain(defect.key);
+  const history = await tracker.stageHistory?.({}, { since: new Date(NOW - 365 * 24 * 3600_000) });
+  const inHistory = history?.items.map((item) => item.key) ?? [];
+  for (const key of [slice.key, other.key, defect.key]) expect(inHistory).not.toContain(key);
+  // Its tasks go with it: they are tasks of no slice that is shown.
+  expect((await tracker.listTasks(slice.key)).tasks).toEqual([]);
+  expect((await tracker.listIncidents?.({}))?.incidents.map((one) => one.key).sort()).toEqual(
+    [slice.key, defect.key].sort(),
+  );
+  expect((await tracker.listToil?.({}))?.items.map((one) => one.key)).toEqual([other.key]);
+});
