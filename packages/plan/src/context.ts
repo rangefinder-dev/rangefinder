@@ -1,4 +1,11 @@
-import { type Feature, healthSignalWords, type Plan, type Slice, type Task } from '@rangefinder-dev/core';
+import {
+  type DataIdentifier,
+  type Feature,
+  healthSignalWords,
+  type Plan,
+  type Slice,
+  type Task,
+} from '@rangefinder-dev/core';
 import { fence, fenceRule } from './fence.js';
 import type { GuidanceFile } from './guidance.js';
 
@@ -25,6 +32,11 @@ export interface ContextPackInput {
    * in it, the pack is exactly what it is without: nothing is added, not even a heading.
    */
   whys?: PackWhys | null | undefined;
+  /**
+   * How each environment marks the test data it creates, from the team's environment map
+   * (config, the operator's own words). Left out or empty, the pack is exactly what it is without.
+   */
+  dataIdentifiers?: readonly DataIdentifier[] | undefined;
 }
 
 /**
@@ -196,6 +208,18 @@ const HEALTH_RULE =
 const WHY_RULE =
   'A "Why" under an example or an out-of-scope line is the reason it is there: the rule, the risk, the cost or the number it serves. It is not an extra requirement, so plan nothing for it. Use it to tell when following the letter of a line would defeat its purpose; where it would, say so as an open question and do not guess.';
 
+/** The data identifier conventions, as information for whoever writes the tests. The map is config: the operator's own words. */
+function testDataText(identifiers: readonly DataIdentifier[]): string {
+  return [
+    'Some of the environments this work is tested in are shared with other teams and systems. Each marks the test data it creates, so that it can be told from everybody else\u2019s. From the team\u2019s environment map:',
+    ...identifiers.map(
+      (one) =>
+        `- ${oneLine(one.environment, 40)} (${one.talksTo === 'stand-in' ? 'a stand-in' : 'the real system'}): ${oneLine(one.convention, 300)}`,
+    ),
+    'This is information for any test the plan describes: a test creates the data it needs, marks it this way, and finds it by its mark. It is not a further requirement of the slice, so plan nothing for it that no example asks for.',
+  ].join('\n');
+}
+
 /**
  * What a driver gives their agent to get a plan back: the slice, the standing guidance, and the
  * format the plan must come in. The agent plans; it builds nothing until a person approves the plan.
@@ -209,6 +233,7 @@ export function buildContextPack({
   repos,
   repoTools,
   whys,
+  dataIdentifiers,
 }: ContextPackInput): string {
   const reasons = hasWhys(whys) ? whys : null;
   const signals = signalsOf(whys);
@@ -234,6 +259,9 @@ export function buildContextPack({
         ]),
     ...(repos !== undefined && repos.length > 0 ? ['## The code', reposText(repos)] : []),
     ...(repoTools !== undefined && repoTools.length > 0 ? ['## The code', repoToolsText(repoTools)] : []),
+    ...(dataIdentifiers !== undefined && dataIdentifiers.length > 0
+      ? ['## Test data', testDataText(dataIdentifiers)]
+      : []),
     '## Standing guidance',
     guidance.length
       ? guidance.map((g) => fence(`guidance ${g.repo}/${g.name}`, g.text, marker)).join('\n\n')

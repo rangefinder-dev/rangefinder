@@ -209,3 +209,19 @@ export function standInOnlyAdvice(exampleIds: readonly string[]): string | null 
   const more = exampleIds.length > 10 ? ` and ${exampleIds.length - 10} more` : '';
   return `Proved only against a stand-in: ${shown}${more}. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.`;
 }
+
+/** One environment's data identifier convention, as a context pack carries it. */
+export interface DataIdentifier {
+  environment: string;
+  talksTo: TalksTo;
+  convention: string;
+}
+
+/** The conventions the map gives, in the map's order. None where there is no map or it gives none. */
+export function dataIdentifiersOf(map: EnvironmentMap | null | undefined): DataIdentifier[] {
+  return (map?.environments ?? []).flatMap((one) =>
+    one.dataIdentifier === undefined
+      ? []
+      : [{ environment: one.name, talksTo: one.talksTo, convention: one.dataIdentifier }],
+  );
+}

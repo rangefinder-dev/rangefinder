@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import {
+  dataIdentifiersOf,
   EnvironmentMapSchema,
   environmentMapFindings,
   environmentMapPage,
@@ -151,4 +152,17 @@ test('an example is proved only against a stand-in when every environment it sta
     'Proved only against a stand-in: E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
   );
   expect(standInOnlyAdvice([])).toBeNull();
+});
+
+test('the data identifiers a context pack carries: each environment whose convention the map gives, and none where there is no map', () => {
+  expect(dataIdentifiersOf(map)).toEqual([
+    { environment: 'test', talksTo: 'stand-in', convention: 'Prefix references with RF-TEST-' },
+    { environment: 'pre-production', talksTo: 'real', convention: 'Prefix references with RF-PRE-' },
+  ]);
+  expect(dataIdentifiersOf(undefined)).toEqual([]);
+  expect(
+    dataIdentifiersOf(
+      EnvironmentMapSchema.parse({ owner: 'A', environments: [{ name: 'test', talksTo: 'real' }] }),
+    ),
+  ).toEqual([]);
 });

@@ -30,6 +30,7 @@ import {
 } from '@rangefinder-dev/compose';
 import {
   brief,
+  dataIdentifiersOf,
   type PlanDraftAvailability,
   type PlanDraftResponse,
   type Slice,
@@ -498,6 +499,7 @@ export class ServerDrafting implements PageDrafting {
         tasks: state.tasks,
         repoTools: clones.map((clone) => clone.name),
         whys: await whysOf(deps, slice),
+        dataIdentifiers: dataIdentifiersOf(deps.config.systems?.environmentMap),
       });
       const reader = new RepoReader({
         repos: new Map(clones.map((clone) => [clone.name, clone.dir])),

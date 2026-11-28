@@ -314,3 +314,30 @@ test('health signals are carried as information, inside the fence, and the agent
   // A signal cannot close the fence it is in.
   expect(pack.match(/<<<END M4RK3R>>>/g)?.length).toBe(packOf().match(/<<<END M4RK3R>>>/g)?.length);
 });
+
+// A3: the data identifier of each environment, from the environment map.
+test('with no data identifiers the pack is byte for byte what it was; with some, it carries each as information, by environment, saying stand-in or real', () => {
+  const base = { slice, feature: null, guidance: [], marker: 'M4RK3R' };
+  const plain = buildContextPack(base);
+  expect(buildContextPack({ ...base, dataIdentifiers: [] })).toBe(plain);
+  expect(buildContextPack({ ...base, dataIdentifiers: undefined })).toBe(plain);
+  const pack = buildContextPack({
+    ...base,
+    dataIdentifiers: [
+      { environment: 'test', talksTo: 'stand-in', convention: 'Prefix references with RF-TEST-' },
+      { environment: 'pre-production', talksTo: 'real', convention: 'Prefix references\nwith RF-PRE-' },
+    ],
+  });
+  expect(pack).toContain(
+    [
+      '## Test data',
+      '',
+      'Some of the environments this work is tested in are shared with other teams and systems. Each marks the test data it creates, so that it can be told from everybody else’s. From the team’s environment map:',
+      '- test (a stand-in): Prefix references with RF-TEST-',
+      '- pre-production (the real system): Prefix references with RF-PRE-',
+      'This is information for any test the plan describes: a test creates the data it needs, marks it this way, and finds it by its mark. It is not a further requirement of the slice, so plan nothing for it that no example asks for.',
+    ].join('\n'),
+  );
+  // Everything else is as it was: the section is added, and nothing is changed or removed.
+  expect(pack.replace(/## Test data[\s\S]*?\n\n(?=## )/, '')).toBe(plain);
+});
