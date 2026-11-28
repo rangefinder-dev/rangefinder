@@ -76,6 +76,13 @@ import {
   submitPlan,
 } from './plan-page.js';
 import {
+  KeepSecondOpinionSchema,
+  type SecondOpinionOptions,
+  type SecondOpinionResponse,
+  type SecondOpinionState,
+  SecondOpinions,
+} from './plan-second-opinion.js';
+import {
   type ModelTestResponse,
   type ReposTestResponse,
   ServerDrafting,
@@ -164,6 +171,8 @@ export interface AppOptions {
   releasePack?: PackOptions;
   /** For moving work from the boards: the clock its bound on how often is held by. Tests pass one. */
   moves?: Pick<MovesOptions, 'now'>;
+  /** For a second opinion on a plan: its clock and daily limits. Tests pass their own. */
+  secondOpinion?: SecondOpinionOptions;
   /** For the Specify module: the clock its daily counts go by. Tests pass one. */
   specify?: Pick<SpecifyOptions, 'now'>;
   /** For the reporting module: how long its readings are held, and by which clock. Tests pass their own. */
@@ -684,6 +693,24 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<PlanCheckResponse>(
       await checkPlanText(c.get('deps'), c.req.param('key'), request.data.text),
+    );
+  });
+
+  // A fresh second opinion on the kept plan: advice from one model call, kept only if a person keeps it.
+  const opinions = new SecondOpinions(live, options.secondOpinion);
+  app.get('/api/slices/:key/plan/second-opinion', async (c) =>
+    c.json<SecondOpinionState>(await opinions.state(c.get('deps'), c.req.param('key'), c.get('user'))),
+  );
+  app.post('/api/slices/:key/plan/second-opinion', async (c) =>
+    c.json<SecondOpinionResponse>(await opinions.ask(c.get('deps'), c.req.param('key'), c.get('user'))),
+  );
+  app.post('/api/slices/:key/plan/second-opinion/keep', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = KeepSecondOpinionSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<SecondOpinionState>(
+      await opinions.keep(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
     );
   });
 

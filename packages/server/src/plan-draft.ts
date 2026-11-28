@@ -12,7 +12,13 @@ import {
   type Task,
   type User,
 } from '@rangefinder-dev/core';
-import { buildContextPack, newMarker, parsePlanText, readGuidance } from '@rangefinder-dev/plan';
+import {
+  buildContextPack,
+  type GuidanceFile,
+  newMarker,
+  parsePlanText,
+  readGuidance,
+} from '@rangefinder-dev/plan';
 import { agentFailureOf, agentFailurePhrase, PortUnavailableError } from '@rangefinder-dev/ports';
 import { packWhys } from '@rangefinder-dev/specify';
 import { recordGate } from './gate-log.js';
@@ -289,6 +295,31 @@ export const whysOf = (deps: Pick<Deps, 'config' | 'tracker'>, slice: Pick<Slice
 
 const featureOf = (deps: Deps, slice: Slice) =>
   slice.featureKey ? deps.tracker.getFeature(slice.featureKey).catch(() => null) : null;
+
+/**
+ * The standing guidance of the repos a plan names, for a second opinion on it: the same files a
+ * context pack would hold, from the configured checkouts. What is missing is said, never a reason
+ * to refuse: an opinion on the plan alone is still an opinion.
+ */
+export async function standingGuidance(
+  deps: Pick<Deps, 'config'>,
+  plan: { tasks: readonly Pick<Task, 'repo'>[] },
+): Promise<{ files: GuidanceFile[]; notices: string[] }> {
+  const draft = deps.config.plan.draft;
+  if (draft === undefined) {
+    return {
+      files: [],
+      notices: [
+        'No checkouts are configured here (plan.draft.checkouts), so the model was given the plan and no guidance files.',
+      ],
+    };
+  }
+  const located = await locate(draft.checkouts, plan.tasks);
+  if (!located.ok)
+    return { files: [], notices: [`${located.reason} The model was given the plan and no guidance files.`] };
+  const guidance = await readGuidance(located.checkouts);
+  return { files: guidance.files, notices: guidance.problems };
+}
 
 /**
  * The context pack for a slice, for a person who gives it to an agent of their own. Guidance files

@@ -20,6 +20,7 @@ import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { errorMessage, Loading, TableRegion, useLoad } from './load';
 import { useModules } from './modules';
+import { SecondOpinion } from './SlicePlanSecondOpinion';
 import { heedNotice, shownHeaders } from './slice-shown';
 
 type Stored = NonNullable<PlanPageResponse['plan']>;
@@ -1233,6 +1234,8 @@ function PlanSection({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: 
           {data.plan ? (
             <>
               <StoredPlan stored={data.plan} />
+              {/* Beside the check: advice from a model that saw only the plan and the guidance. */}
+              <SecondOpinion key={data.plan.hash} sliceKey={sliceKey} canWrite={data.canWrite} />
               <Approval
                 stored={data.plan}
                 canWrite={data.canWrite}

@@ -142,6 +142,23 @@ When an agent is configured, it is also asked: is there a plainly simpler approa
 - Its reply must carry a marker made for that one run. Text planted in a plan or a ticket cannot pose as the model's answer, and an agent that only repeats its prompt counts as not having answered.
 - If the agent is not configured, fails or answers badly, the rules still stand and the report says the model pass did not run. Use `--no-model` to skip it.
 
+## A fresh second opinion
+
+The plan gets a second opinion from a reader who was not there when it was written. On the plan's section of the slice's page, beside what the rules say of the plan, **Ask for a second opinion** makes one model call.
+
+- **What the model is given: only the plan and the standing guidance.** Not the conversation the plan was drafted in, not the notes made while exploring the code, not the context pack, and not the slice's ticket. It is told it did not write the plan and starts fresh.
+- **What it is asked: the three challenge questions.** These are the three the model pass of `plan check` has always asked, and the answer comes back as three headed sections, always in this order:
+  1. **Is there a simpler way?**
+  2. **Does this already exist?**
+  3. **Did anyone ask for this?**
+     A question with nothing to raise says "Nothing raised". At most five points a question, 500 characters each. Anything else the model says (a verdict, a rewritten plan) is dropped.
+- **It is advice.** It never changes the plan or its approval: the code that asks reads the plan and writes nothing, and the code that keeps the answer writes one note and nothing else.
+- **It is kept nowhere unless a person keeps it.** "Keep this as a note on the slice" leaves the three sections as one note on the slice's ticket, in that person's name, in place of any second opinion kept before. It is kept the way the plan and its approval are: a note on the ticket, written on your behalf. The server holds nothing in between, so what is kept is what the page sends back, held to the same shape and size. Keeping is refused if the slice's plan has changed since the opinion was given, and with writes off.
+- **The guidance** is the `.rangefinder/` files of the plan's repos, read from the checkouts in `plan.draft.checkouts`, as for a context pack. Where there are none, the model is given the plan alone and the page says so.
+- **How often.** Each ask is one model call, counted for the person for the day (UTC) in the `store`: the numbers are `plan.serverDraft.limits` where server drafting is configured (they are counted apart from drafts), and otherwise 20 a person and 100 for everyone. With no store nothing is counted. An ask that fails is not counted.
+- It needs `agent` configured. Without one the page says there is nobody to ask.
+- The rules' findings under "What to challenge" are unchanged: they are answers to other questions (examples not covered, a plan written against changed examples, risk and review), so they keep their own list.
+
 ## Standing guidance
 
 Put markdown files under `.rangefinder/` in each repo: architecture rules, what to reuse, the simplest-approach default. The context pack gives them to the agent and the model pass checks the plan against them, so both read the same thing. Up to 20 files per repo, 64,000 characters each, one million characters in all. Links are not followed, neither the folder nor a file in it.
