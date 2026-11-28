@@ -250,3 +250,18 @@ test("a team sees its own slices: their merges, flag steps and moves; releases a
 test('the route is there only with the module on', async () => {
   expect((await setup({ modules: { operate: false } }).get('/api/changes')).status).toBe(404);
 });
+
+test('the sample config to try Operate on loads, lists what changed in the sample data, and has a slice with health signals', async () => {
+  const config = loadConfig(fileURLToPath(new URL('../../../config/demo.operate.yaml', import.meta.url)));
+  expect(config.modules).toMatchObject({ operate: true, specify: true, release: true });
+  const app = createApp(compose(config, {}), { logError: () => undefined });
+  const changes = ChangesResponseSchema.parse(await (await app.request('/api/changes?window=7d')).json());
+  expect(changes.cannotSee).toHaveLength(3);
+  // The sample has flag steps and merges of the last days: something is listed, and nobody is named.
+  expect(changes.lines.length).toBeGreaterThan(0);
+  expect(JSON.stringify(changes)).not.toMatch(/Priya|Ana Lima|Demo User/);
+  const health = (await (await app.request('/api/release/health-signals?keys=CLAIM-1')).json()) as {
+    slices: unknown[];
+  };
+  expect(health.slices).toEqual([{ key: 'CLAIM-1', state: 'written', count: 2 }]);
+});

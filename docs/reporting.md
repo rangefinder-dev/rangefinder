@@ -72,6 +72,7 @@ Each is for one team, or for every team together, and each says the count it res
 
 With moves on ([moves.md](moves.md), "Gates"), a move of a slice that breaks a gate goes ahead with the person's comment, and leaves a line in the slice's gate log. The Reporting page counts those lines under "Gate comments": **for each week, how many, by gate, for the team chosen** (or for every team together). It is `GET /api/reporting/gates?team=...`.
 
+- **Which gates.** Every gate there is here is named, so that one with no comment can be said to have none: with `modules.specify` on that includes `health-signals-before-release` ([operate.md](operate.md)), whose comments come from moves to Released and from release decisions.
 - **Never per person.** The count holds a week, a gate and a number. Who wrote each comment is read with the gate log and is in nothing the count gives back: there is no name in it and no field for one. A test holds that.
 - **Weeks are Monday to Sunday in UTC**, as everywhere else here: the whole weeks of `reporting.weeks`, and the week under way last (said as such).
 - **Where it comes from.** The gate logs of the team's slices in flight and of those released within the weeks read, the 60 changed most lately. Where more slices than that exist, or a log could not be read, a note beside the table says so and that the counts may be short.

@@ -9,7 +9,7 @@ Four rules hold everywhere:
 - **The file is the guard.** A few settings can also be changed while Rangefinder runs, by admins, from its Settings page ([settings.md](settings.md)); the file still gives their defaults. Everything that decides who people are, what Rangefinder connects to or whether it may write can only be set here.
 - **Nothing is guessed.** A tracker status with no mapping is hidden and reported, not put in a likely stage.
 
-Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine), `config/example.server-draft.yaml` (drafting a plan on a shared server), `config/demo.specify.yaml` (sample data with the Specify module on) `config/example.specify.yaml` (Specify on a shared server, with Confluence) `config/demo.reporting.yaml` (sample data with flow measures and the report on) and `config/demo.gates.yaml` (sample data with moves and Specify on, a column at its limit and a slice that is not ready, to try the gates).
+Examples: `config/demo.yaml` (sample data), `config/example.jira.yaml`, `config/example.plan-check.yaml`, `config/example.plan-draft.yaml` (drafting a plan on your own machine), `config/example.server-draft.yaml` (drafting a plan on a shared server), `config/demo.specify.yaml` (sample data with the Specify module on) `config/example.specify.yaml` (Specify on a shared server, with Confluence) `config/demo.reporting.yaml` (sample data with flow measures and the report on) `config/demo.gates.yaml` (sample data with moves and Specify on, a column at its limit and a slice that is not ready, to try the gates) and `config/demo.operate.yaml` (sample data with Operate, Specify and proof and release on).
 
 The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder starts: each sample slice was last updated as long before then as it was written to be. So the demo shows the same stale slices, and one released slice and one closed slice inside the default `board.releasedWithinDays` and one released slice outside it, whatever the real date is. Left running for days, it ages like any tracker nobody touches; start it again for the sample as written. The sample pull requests keep the dates they were written with.
 
@@ -57,6 +57,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `review`       | The review screen in the web app and `/api/reviews`. Needs `sourceControl`. The `review` command works regardless.                                                                                                                                                                                                 |
 | `specify`      | The Specification section on a slice's page and `/api/slices/:key/specify`; and, with it on, a slice is read with the examples of its specification where it has one. May be left out, which is off. The `specify` commands work regardless. See [specify.md](specify.md).                                         |
 | `reporting`    | The Reporting tab, `/api/reporting/...` and the `report` and `flow` commands: flow measures and the five-part report. May be left out, which is off, and nothing of it is then there. See [reporting.md](reporting.md).                                                                                            |
+| `operate`      | The "What changed" tab, `/changes` and `/api/changes`: what changed recently, from the tracker and source control. May be left out, which is off, and nothing of it is then there. See [operate.md](operate.md).                                                                                                   |
 | `roadmap`      | The Roadmap tab, `/api/roadmap`, `/api/roadmap.md` and the `roadmap` command: the ordered list in three bands, for people who do not read boards. Left out, it is on exactly when `boardSummary` is; set it to `false` to switch it off, or to `true` to have it without the boards. See [roadmap.md](roadmap.md). |
 
 ## `tracker`
@@ -354,6 +355,14 @@ Flow measures and the five-part report: see [reporting.md](reporting.md). Only r
 | Setting           | Meaning                                                                                                                                                                                           |
 | :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `reporting.weeks` | How many whole weeks of history the measures rest on: 6 to 26, default 12. Weeks are Monday to Sunday in UTC; there is no setting for another zone. More weeks means more of the tracker is read. |
+
+## `operate`
+
+What changed recently: see [operate.md](operate.md). Only read when `modules.operate` is `true`, and only set in this file.
+
+| Setting            | Meaning                                                                                                                                                               |
+| :----------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `operate.mainLine` | The branches that are the main line: a merge into one of these is listed under "what changed recently". One to ten names, compared exactly. Default `[main, master]`. |
 
 ## `review`
 

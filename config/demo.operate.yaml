@@ -1,0 +1,40 @@
+# The demo with Operate switched on, with Specify and proof and release: the same sample data.
+# CLAIM-1 has two health signals on its specification; release 2026.11 holds slices with and
+# without them, so its page and a decision to release show the gate; and the What changed tab
+# lists the merges, flag steps and moves of the sample. Held in memory: a restart puts it back.
+# "demo: true" switches safety checks off. Never use it with a real tracker.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: true
+  boardSummary: true
+  release: true
+  specify: true
+  operate: true
+tracker:
+  kind: memory
+identity:
+  kind: local
+  user:
+    id: demo
+    name: Demo User
+    email: demo@example.com
+defaultTeam: null
+demo: true
+sourceControl:
+  kind: memory
+release:
+  # The claims flag widens in steps, so the ladder has all four rungs, and a slice is proved by
+  # its testers in production.
+  flagLevel: gradual
+  environments: [test, pre-production, production]
+  darkLabel: dark
+  # With local identity the one local person may record the decision; a shared server lists its
+  # release owners here by the address they sign in with.
+  owners: []
+operate:
+  # The branches a merge into which counts as a change to the main line.
+  mainLine: [main, master]
