@@ -389,9 +389,7 @@ describe('a prompt to copy for the solution design', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Copy a prompt for this: a solution design outline' }),
     );
-    expect(copied[0]).toContain(
-      'Draft a solution design for the feature Make a claim, for the slice CLAIM-2',
-    );
+    expect(copied[0]).toContain('<<<DATA solution-design>>>\nSlice: CLAIM-2\nFeature: Make a claim\n');
     expect(copied[0]).toContain('- ADR 7 https://wiki.example.com/adr/7');
     expect(posts()).toEqual([]);
   });

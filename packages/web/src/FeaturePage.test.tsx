@@ -184,7 +184,7 @@ describe('a feature’s page', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Copy a prompt for this: drafting candidate slices' }),
     );
-    expect(copied.at(-1)).toContain('Here is the feature Make a claim as it appears on our roadmap');
+    expect(copied.at(-1)).toContain('<<<DATA candidate-slices>>>\nFeature: Make a claim\n');
     expect(copied.at(-1)).toContain('- Make a claim, slice 1: claim for one item');
     expect(copied.at(-1)).not.toContain('Try the photo library');
     expect(posts()).toEqual([]);

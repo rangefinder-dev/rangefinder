@@ -60,7 +60,9 @@ describe('the decision records of a feature', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Copy a prompt for this: a decision record draft' }),
     );
-    expect(copied[0]).toContain('Draft a decision record for a decision made for the feature Make a claim');
+    expect(copied[0]).toContain(
+      '<<<DATA decision-record>>>\nFeature: Make a claim\n<<<END DATA decision-record>>>',
+    );
   });
 
   it('a person records the day and the one line for one record: one explicit act, and the list is then what the server answers', async () => {

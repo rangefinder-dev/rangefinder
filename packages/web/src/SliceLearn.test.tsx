@@ -359,7 +359,7 @@ describe('the Learn section of a slice: the flag-removal prompt', () => {
     );
     expect(copied).toHaveLength(1);
     expect(copied[0]).toContain(
-      'The slice CLAIM-2 is established and its flag claims.photo is to be removed.',
+      '<<<DATA flag-removal>>>\nSlice: CLAIM-2\nFlag name: claims.photo\n<<<END DATA flag-removal>>>',
     );
     expect(copied[0]).toContain('Show me the list before changing anything.');
     expect(posts()).toEqual([]);
