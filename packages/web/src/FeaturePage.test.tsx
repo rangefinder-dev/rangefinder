@@ -150,6 +150,16 @@ describe('a feature’s page', () => {
   it('with Specify on, candidate slices are asked for only when the button is pressed, come back as text to copy, and nothing is created', async () => {
     const copied: string[] = [];
     const { posts } = start((url, init) => {
+      // With Specify on the page also reads the feature's decision records: answered as none linked.
+      if (url === '/api/features/CLAIM-100/shape') {
+        return jsonResponse(200, {
+          canWrite: true,
+          feature: { key: 'CLAIM-100', title: 'Make a claim' },
+          shape: null,
+          decisionRecords: [],
+          notices: [],
+        });
+      }
       if (init?.method !== 'POST') return jsonResponse(200, pageOf());
       expect(url).toBe('/api/features/CLAIM-100/slice-candidates');
       return jsonResponse(200, {

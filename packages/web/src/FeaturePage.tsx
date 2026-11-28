@@ -15,6 +15,7 @@ import {
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { forgetAfterWrite } from './cache';
+import { FeatureDecisionRecords } from './FeatureDecisionRecords';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { dayOf, explainRefusal, noteRequest, oneLine } from './note-api';
@@ -502,6 +503,8 @@ export function FeaturePage() {
       </section>
       <RoughCount data={data} path={path} onWritten={setWritten} />
       <Fund data={data} path={path} onWritten={setWritten} />
+      {/* Shape is part of Specify: with it off nothing is asked for and nothing is shown. */}
+      {specifyOn && <FeatureDecisionRecords featureKey={data.feature.key} />}
       {specifyOn && <Candidates path={path} given={data.slices.filter((slice) => !slice.kind).length} />}
     </section>
   );

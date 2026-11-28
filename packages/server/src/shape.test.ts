@@ -330,3 +330,112 @@ describe('the sample data', () => {
     expect(names.shapes['RENEW-3']).toEqual({ designer: 'Dee Okafor', technicalLead: 'Sam Reyes' });
   });
 });
+
+// B1: decision records as a kind. The day decided and the decision in one line, kept in a note
+// of its own kind beside the feature's shape note, keyed to the link's address.
+describe('what is recorded of a decision record', () => {
+  const FEATURE = '/api/features/QUOTE/shape';
+  const ADR = (n: number) => `https://wiki.example/adr/${n}`;
+  const linked = async (post: ReturnType<typeof setup>['post']) => {
+    for (const n of [7, 8, 9]) {
+      await post(FEATURE, { type: 'add-decision-record', url: ADR(n), label: `ADR ${n}` });
+    }
+  };
+
+  test('a signed-in person records the day and the one-line decision of a linked record: a note of its own kind, readable on the ticket, with the shape note as it was; the page lists the records newest first', async () => {
+    const { app, post, notes, read } = setup();
+    await linked(post);
+    const shapeBefore = notes('QUOTE', FEATURE_SHAPE_MARKER)[0]?.text;
+    await post(FEATURE, { type: 'describe-decision-record', url: ADR(7), decidedOn: '2026-09-01' });
+    const res = await post(FEATURE, {
+      type: 'describe-decision-record',
+      url: ADR(9),
+      decidedOn: '2026-10-20',
+      decision: 'A quote is priced by the pricing service and nowhere else.',
+    });
+    expect(res.status).toBe(200);
+    const page = FeatureShapeResponseSchema.parse(await res.json());
+    expect(page.decisionRecords).toEqual([
+      {
+        url: ADR(9),
+        label: 'ADR 9',
+        decidedOn: '2026-10-20',
+        decision: 'A quote is priced by the pricing service and nowhere else.',
+      },
+      { url: ADR(7), label: 'ADR 7', decidedOn: '2026-09-01', decision: null },
+      { url: ADR(8), label: 'ADR 8', decidedOn: null, decision: null },
+    ]);
+    // The stored shape of the existing note kind is untouched: byte for byte what it was.
+    expect(notes('QUOTE', FEATURE_SHAPE_MARKER)[0]?.text).toBe(shapeBefore);
+    const kept = notes('QUOTE', 'decision-records');
+    expect(kept).toHaveLength(1);
+    expect((kept[0]?.text ?? '').split('\n').slice(0, 3)).toEqual([
+      'Decision records of the feature QUOTE: when each was decided and what it says. Kept by Rangefinder: change it there, not here.',
+      '- Decided 2026-09-01. https://wiki.example/adr/7 (recorded by Ana Lima on ' +
+        `${new Date().toISOString().slice(0, 10)})`,
+      '- Decided 2026-10-20: A quote is priced by the pricing service and nowhere else. https://wiki.example/adr/9 (recorded by Ana Lima on ' +
+        `${new Date().toISOString().slice(0, 10)})`,
+    ]);
+    // A plain read says the same, and so does the slice's shape page.
+    const again = FeatureShapeResponseSchema.parse(await (await app.request(FEATURE)).json());
+    expect(again.decisionRecords?.map((one) => one.url)).toEqual([ADR(9), ADR(7), ADR(8)]);
+    expect((await read('QUOTE-2')).feature?.decisionRecords?.[0]?.decision).toBe(
+      'A quote is priced by the pricing service and nowhere else.',
+    );
+  });
+
+  test('recording again keeps what was there as an earlier entry; a record that is not linked, a blank line and writes off are refused with nothing written', async () => {
+    const { post, notes } = setup();
+    await linked(post);
+    const refused = async (res: Response) => [res.status, ((await res.json()) as { error: string }).error];
+    expect(
+      await refused(
+        await post(FEATURE, { type: 'describe-decision-record', url: ADR(1), decidedOn: '2026-09-01' }),
+      ),
+    ).toEqual([400, 'shape_refused']);
+    expect(
+      await refused(await post(FEATURE, { type: 'describe-decision-record', url: ADR(7), decision: '  ' })),
+    ).toEqual([400, 'bad_request']);
+    expect(notes('QUOTE', 'decision-records')).toEqual([]);
+    await post(FEATURE, { type: 'describe-decision-record', url: ADR(7), decidedOn: '2026-09-01' });
+    await post(FEATURE, { type: 'describe-decision-record', url: ADR(7), decidedOn: '2026-09-02' });
+    const text = notes('QUOTE', 'decision-records')[0]?.text ?? '';
+    expect(text).toContain('Earlier entries, newest first:');
+    expect(text).toMatch(/- Until \d{4}-\d\d-\d\d: Decided 2026-09-01\. https:\/\/wiki\.example\/adr\/7/);
+    const off = setup({ writes: false });
+    expect(
+      await refused(
+        await off.post(FEATURE, { type: 'describe-decision-record', url: ADR(7), decidedOn: '2026-09-01' }),
+      ),
+    ).toEqual([409, 'writes_off']);
+  });
+
+  test('a note that cannot be read (damaged, or written by a newer version) is never written over: the page says so, shows the links without it, and the act is refused', async () => {
+    const { app, post, notes, writer } = setup();
+    await linked(post);
+    for (const body of ['{"version":2,"featureKey":"QUOTE","facts":[],"newer":true}', 'not data at all']) {
+      await writer?.upsertFeatureNote('QUOTE', {
+        marker: 'decision-records',
+        text: `Decision records of the feature QUOTE.\nKept by Rangefinder. It reads the next line, so please leave it as it is.\n${body}`,
+        actor: { id: 'x', name: 'X', email: 'x@example.test' },
+      });
+      const before = notes('QUOTE', 'decision-records')[0]?.text;
+      const page = FeatureShapeResponseSchema.parse(await (await app.request(FEATURE)).json());
+      expect(page.decisionRecords?.map((one) => [one.url, one.decidedOn])).toEqual([
+        [ADR(7), null],
+        [ADR(8), null],
+        [ADR(9), null],
+      ]);
+      expect(page.notices.join(' ')).toMatch(
+        /note of decision records on this feature that Rangefinder could not read/,
+      );
+      const res = await post(FEATURE, {
+        type: 'describe-decision-record',
+        url: ADR(7),
+        decidedOn: '2026-09-01',
+      });
+      expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([409, 'note_unreadable']);
+      expect(notes('QUOTE', 'decision-records')[0]?.text).toBe(before);
+    }
+  });
+});

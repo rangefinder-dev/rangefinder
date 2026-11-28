@@ -435,6 +435,22 @@ export const FeatureShapeResponseSchema = z.object({
   canWrite: z.boolean(),
   feature: z.object({ key: z.string().min(1).max(100), title: z.string() }),
   shape: FeatureShapeNoteSchema.nullable(),
+  /**
+   * The linked decision records as a page lists them, newest first by the day decided, each with
+   * its one-line decision where one is recorded. From the note beside the shape note. Left out
+   * by a server from before it.
+   */
+  decisionRecords: z
+    .array(
+      z.object({
+        url: z.string(),
+        label: z.string().nullable(),
+        decidedOn: z.string().nullable(),
+        decision: z.string().nullable(),
+      }),
+    )
+    .max(MAX_DECISION_RECORDS)
+    .optional(),
   notices: Notices,
 });
 export type FeatureShapeResponse = z.infer<typeof FeatureShapeResponseSchema>;

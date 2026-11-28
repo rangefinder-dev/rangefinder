@@ -1,8 +1,15 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  applyDecisionFactsAct,
   applyFeatureShapeAct,
   applyShapeAct,
   brief,
+  DECISION_FACTS_MARKER,
+  type DecisionFactsAct,
+  type DecisionFactsNote,
+  DecisionFactsNoteSchema,
+  decisionFactsNoteLines,
+  decisionRecordsNewestFirst,
   type Feature,
   type FeatureShapeAct,
   type FeatureShapeNote,
@@ -205,13 +212,108 @@ function featurePage(
   };
 }
 
+const FACTS_UNREADABLE =
+  'There is a note of decision records on this feature that Rangefinder could not read: it was written by a newer version, or it is damaged. It is left as it is, nothing is written over it, and the day and the decision of each record are not shown.';
+
+/** What is recorded of the feature's decision records: the note beside its shape note. */
+async function readKeptFacts(
+  deps: Pick<Deps, 'tracker'>,
+  featureKey: string,
+): Promise<Kept<DecisionFactsNote>> {
+  const held = (await deps.tracker.getFeatureNote?.(featureKey, DECISION_FACTS_MARKER)) ?? null;
+  if (!held) return { note: null, problem: null, spare: [], blocked: false };
+  const read = DecisionFactsNoteSchema.safeParse(readStructuredNote(held.text));
+  if (!read.success || read.data.featureKey !== featureKey) {
+    return { note: null, problem: FACTS_UNREADABLE, spare: [], blocked: true };
+  }
+  return { note: read.data, problem: null, spare: [], blocked: false };
+}
+
+/** The feature's page with what is recorded of its decision records beside its links. */
+async function featurePageWithFacts(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter'>,
+  feature: Feature,
+  kept: Kept<FeatureShapeNote>,
+): Promise<FeatureShapeResponse> {
+  const answer = featurePage(deps, feature, kept);
+  const links = kept.note?.decisionRecords ?? [];
+  // Nothing more is read for a feature with no decision record linked.
+  if (links.length === 0) return { ...answer, decisionRecords: [] };
+  const facts = await readKeptFacts(deps, feature.key);
+  return {
+    ...answer,
+    decisionRecords: decisionRecordsNewestFirst(links, facts.note?.facts ?? null),
+    notices: [...answer.notices, ...(facts.problem ? [facts.problem] : [])].slice(0, 5),
+  };
+}
+
+/**
+ * One person's explicit act: the day a linked decision record was decided, and its decision in
+ * one line. Kept in a note of its own kind beside the feature's shape note, which is not
+ * touched. Only for an address that is linked now.
+ */
+export async function actOnDecisionFacts(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  featureKey: string,
+  act: DecisionFactsAct,
+  user: User,
+): Promise<FeatureShapeResponse> {
+  const feature = await featureOrFail(deps, featureKey);
+  const writer = deps.trackerWriter;
+  if (!writer?.upsertFeatureNote || !deps.tracker.getFeatureNote) {
+    throw new ShapeRequestError('writes_off', 409);
+  }
+  const write = writer.upsertFeatureNote.bind(writer);
+  return oneAtATime(`${DECISION_FACTS_MARKER}\u0001${feature.key}`, async () => {
+    deps.tracker.forgetNotes?.();
+    const shape = await readKeptFeature(deps, feature.key);
+    if (!(shape.note?.decisionRecords ?? []).some((one) => one.url === act.url)) {
+      throw new ShapeRequestError(
+        'shape_refused',
+        400,
+        'No decision record with that address is linked on this feature. Link it first.',
+      );
+    }
+    const kept = await readKeptFacts(deps, feature.key);
+    if (kept.blocked) throw new ShapeRequestError('note_unreadable', 409, kept.problem ?? FACTS_UNREADABLE);
+    const done = applyDecisionFactsAct(kept.note, feature.key, act, {
+      by: actorName(user),
+      at: deps.clock.now().toISOString(),
+    });
+    if (!done.ok) throw new ShapeRequestError('shape_refused', 400, done.reason);
+    const words = decisionFactsNoteLines(done.note);
+    let written: Awaited<ReturnType<typeof write>>;
+    try {
+      written = await write(feature.key, {
+        marker: DECISION_FACTS_MARKER,
+        text: structuredNoteText(words.summary, done.note, words.more),
+        actor: user,
+      });
+    } finally {
+      deps.tracker.forget?.();
+    }
+    if (written === null) throw new ShapeRequestError('feature_not_found', 404);
+    const back = await readKeptFacts(deps, feature.key);
+    if (back.note?.at !== done.note.at || back.note.by !== done.note.by) {
+      throw new ShapeRequestError('not_kept', 502, NOT_KEPT);
+    }
+    const answer = await featurePageWithFacts(deps, feature, shape);
+    return done.dropped
+      ? {
+          ...answer,
+          notices: [...answer.notices, 'The earliest of the earlier entries is no longer kept.'].slice(0, 5),
+        }
+      : answer;
+  });
+}
+
 /** A feature's links: its journey and its decision records. Reads only. */
 export async function readFeatureShape(
   deps: Pick<Deps, 'tracker' | 'trackerWriter'>,
   featureKey: string,
 ): Promise<FeatureShapeResponse> {
   const feature = await featureOrFail(deps, featureKey);
-  return featurePage(deps, feature, await readKeptFeature(deps, feature.key));
+  return featurePageWithFacts(deps, feature, await readKeptFeature(deps, feature.key));
 }
 
 async function page(
@@ -331,7 +433,7 @@ export async function actOnFeatureShape(
     if (back.note?.at !== done.note.at || back.note.by !== done.note.by) {
       throw new ShapeRequestError('not_kept', 502, NOT_KEPT);
     }
-    const answer = featurePage(deps, feature, back);
+    const answer = await featurePageWithFacts(deps, feature, back);
     return done.dropped ? { ...answer, notices: [...answer.notices, EARLIEST_DROPPED].slice(0, 5) } : answer;
   });
 }

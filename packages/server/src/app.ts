@@ -53,6 +53,7 @@ import type {
 } from '@rangefinder-dev/core';
 import {
   ChangeWindowSchema,
+  DecisionFactsActSchema,
   environmentMapPage,
   FeatureShapeActSchema,
   LeftBehindActSchema,
@@ -145,6 +146,7 @@ import {
   type SettingsResponse,
 } from './settings.js';
 import {
+  actOnDecisionFacts,
   actOnFeatureShape,
   actOnShape,
   readFeatureShape,
@@ -1024,7 +1026,21 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.post('/api/features/:key/shape', async (c) => {
     const sent = await jsonBody(c);
     if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
-    const request = FeatureShapeActSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    const body = sent.status === 200 ? sent.body : undefined;
+    // What is recorded of a decision record is another act, kept in a note of its own kind.
+    if (
+      typeof body === 'object' &&
+      body !== null &&
+      'type' in body &&
+      body.type === 'describe-decision-record'
+    ) {
+      const described = DecisionFactsActSchema.safeParse(body);
+      if (!described.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      return c.json<FeatureShapeResponse>(
+        await actOnDecisionFacts(c.get('deps'), c.req.param('key'), described.data, c.get('user')),
+      );
+    }
+    const request = FeatureShapeActSchema.safeParse(body);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<FeatureShapeResponse>(
       await actOnFeatureShape(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
