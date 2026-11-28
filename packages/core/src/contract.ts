@@ -5,6 +5,7 @@ import { PlanFindingSchema, PlanSchema, ReviewRouteSchema, RiskTierSchema } from
 import { RankSchema } from './rank.js';
 import { ShapedAheadSchema } from './shape.js';
 import { FeatureSchema, LinkUrlSchema, SliceSchema, TaskSchema } from './slice.js';
+import { SliceNamesSchema } from './slice-names.js';
 import { StageSchema } from './stage.js';
 import { UserSchema } from './user.js';
 
@@ -438,6 +439,8 @@ export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;
 export const UpstreamCardSchema = BoardCardSchema.omit({ tasks: true, tasksMore: true }).extend({
   /** Where the slice stands in the tracker's order of priority: see `compareRank`. Null when it has none. */
   rank: RankSchema.nullable(),
+  /** True for a slice whose title does not follow the name form. Left out otherwise: a card says nothing of it. */
+  nameOff: z.literal(true).optional(),
 });
 export type UpstreamCard = z.infer<typeof UpstreamCardSchema>;
 
@@ -473,6 +476,11 @@ export const UpstreamResponseSchema = z.object({
    * `GET /api/shaped-ahead` beside the board. Advice, and no gate.
    */
   shaped: ShapedAheadSchema.optional(),
+  /**
+   * Present only when some slice shown is not named in the form (`board.sliceNamePattern`): how
+   * many, counted before any cut, and the first few. Advice.
+   */
+  names: SliceNamesSchema.optional(),
   problems: z.array(TrackerProblemSchema),
 });
 export type UpstreamResponse = z.infer<typeof UpstreamResponseSchema>;

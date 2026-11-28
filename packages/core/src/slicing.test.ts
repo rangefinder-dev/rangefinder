@@ -1,6 +1,13 @@
 import { expect, test } from 'vitest';
 import { FORECAST_SEED, FORECAST_TRIALS, mulberry32 } from './flow.js';
 import {
+  DEFAULT_SLICE_NAME_PATTERN,
+  isSliceNamePattern,
+  sliceNameFollows,
+  sliceNamesWords,
+  slicesNamedOff,
+} from './slice-names.js';
+import {
   neededByAgainstLikely,
   RoughCountNoteSchema,
   RoughCountRequestSchema,
@@ -213,4 +220,79 @@ test('a feature in Later says its rough count, and the weeks as a range and neve
   );
   expect(roughSizedWords({ rough: { low: 4, high: 7 } })).toBe('roughly 4 to 7 slices');
   expect(roughSizedWords({})).toBeNull();
+});
+
+// --- the name form ---
+
+test('a slice is named "Feature, slice N: outcome": the book’s form is the default pattern', () => {
+  const follows = (title: string) => sliceNameFollows(title, DEFAULT_SLICE_NAME_PATTERN);
+  expect(follows('Make a claim, slice 2: claim with a photo of the receipt')).toBe(true);
+  expect(follows('Make a claim, Slice 12: Track it')).toBe(true);
+  expect(follows('Claim with a photo of the receipt')).toBe(false);
+  expect(follows('Make a claim, slice two: claim with a photo')).toBe(false);
+  expect(follows('Make a claim, slice 2:')).toBe(false);
+  expect(follows(', slice 2: outcome')).toBe(false);
+  expect(follows('Make a claim slice 2 outcome')).toBe(false);
+});
+
+test('a platform prefix is taken off first, so "[iOS] Feature, slice 1: outcome" follows the form', () => {
+  const platforms = [
+    { platform: 'ios', prefixes: ['[iOS]'] },
+    { platform: 'android', prefixes: ['[And] -'] },
+  ];
+  expect(
+    sliceNameFollows('[iOS] Make a claim, slice 2: with a photo', DEFAULT_SLICE_NAME_PATTERN, platforms),
+  ).toBe(true);
+  expect(
+    sliceNameFollows('[And] - Make a claim, slice 2: with a photo', DEFAULT_SLICE_NAME_PATTERN, platforms),
+  ).toBe(true);
+  expect(sliceNameFollows('[iOS] Status polling', DEFAULT_SLICE_NAME_PATTERN, platforms)).toBe(false);
+  // With no platforms configured the prefix is part of the title, and still reads as a feature name.
+  expect(sliceNameFollows('[Web] Make a claim, slice 2: with a photo', DEFAULT_SLICE_NAME_PATTERN)).toBe(
+    true,
+  );
+});
+
+test('the form is a pattern a team may set; null turns the advice off, and a pattern that is not one is refused', () => {
+  expect(sliceNameFollows('CLAIMS / 3 / Track it', '^[A-Z]+ / [0-9]+ / .+$')).toBe(true);
+  expect(sliceNameFollows('Make a claim, slice 2: x', '^[A-Z]+ / [0-9]+ / .+$')).toBe(false);
+  expect(isSliceNamePattern(DEFAULT_SLICE_NAME_PATTERN)).toBe(true);
+  expect(isSliceNamePattern('^(unclosed')).toBe(false);
+  expect(isSliceNamePattern('')).toBe(false);
+  expect(isSliceNamePattern('x'.repeat(301))).toBe(false);
+});
+
+test('which slices are not named in the form: only slices that have not gone out, never a spike or enabling work; ten are named and the rest counted', () => {
+  const slice = (key: string, title: string, more: Record<string, unknown> = {}) => ({
+    key,
+    title,
+    stage: 'in-build' as const,
+    ...more,
+  });
+  const off = slicesNamedOff(
+    [
+      slice('A-1', 'Make a claim, slice 1: by phone'),
+      slice('A-2', 'Status polling'),
+      slice('A-3', 'Released without the form', { stage: 'released' }),
+      slice('A-4', 'Try the new queue', { kind: 'spike' }),
+      ...Array.from({ length: 12 }, (_, n) => slice(`B-${n + 1}`, `Loose title ${n + 1}`)),
+    ],
+    { pattern: DEFAULT_SLICE_NAME_PATTERN },
+  );
+  expect(off?.count).toBe(13);
+  expect(off?.slices.map((one) => one.key)).toEqual([
+    'A-2',
+    ...Array.from({ length: 9 }, (_, n) => `B-${n + 1}`),
+  ]);
+  expect(off?.more).toBe(3);
+  expect(off?.form).toBe('Feature, slice N: outcome');
+  expect(slicesNamedOff([slice('A-2', 'Status polling')], { pattern: null })).toBeNull();
+  // A team's own pattern is said as it is written.
+  expect(slicesNamedOff([slice('A-2', 'x')], { pattern: '^[A-Z]+ / .+$' })?.form).toBe('^[A-Z]+ / .+$');
+  expect(sliceNamesWords({ form: 'Feature, slice N: outcome', count: 3, slices: [], more: 0 })).toBe(
+    '3 slices are not named in the form "Feature, slice N: outcome".',
+  );
+  expect(sliceNamesWords({ form: 'Feature, slice N: outcome', count: 1, slices: [], more: 0 })).toBe(
+    '1 slice is not named in the form "Feature, slice N: outcome".',
+  );
 });

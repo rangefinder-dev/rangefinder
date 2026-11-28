@@ -8,6 +8,7 @@ import {
   MAX_FEATURE_NOTES_READ,
   MAX_SLICE_CARDS_READ,
   neededByAgainstLikely,
+  type PlatformPrefixes,
   ROUGH_COUNT_VERSION,
   type RoughCountNote,
   RoughCountNoteSchema,
@@ -539,4 +540,12 @@ export async function weeklyReleased(
   } catch {
     return null;
   }
+}
+
+/** The title prefixes that name a platform, where the tracker is set to show such stories together: taken off before a title is held to the name form. */
+export function titlePlatforms(config: Pick<Deps['config'], 'tracker'>): PlatformPrefixes[] {
+  const set = (
+    config.tracker as { platformStories?: { platforms?: Record<string, { prefixes?: string[] }> } }
+  ).platformStories?.platforms;
+  return Object.entries(set ?? {}).map(([platform, held]) => ({ platform, prefixes: held.prefixes ?? [] }));
 }

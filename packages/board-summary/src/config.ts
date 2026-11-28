@@ -1,3 +1,4 @@
+import { DEFAULT_SLICE_NAME_PATTERN, isSliceNamePattern } from '@rangefinder-dev/core';
 import { z } from 'zod';
 
 /**
@@ -61,6 +62,17 @@ export const BoardSummaryFileSchema = z.strictObject({
    * is no gate. Null turns the advice off.
    */
   shapedLimit: z.number().int().min(1).max(1000).nullable().default(2),
+  /**
+   * The form a slice's name is held to, as a pattern: the book's "Feature, slice N: outcome"
+   * unless set. A platform prefix on a title is taken off before the pattern is tried. A slice
+   * whose title does not follow it is counted on the Upstream board and in the walk of the board;
+   * it advises only. Null turns the advice off. Only ever set in the file.
+   */
+  sliceNamePattern: z
+    .string()
+    .refine(isSliceNamePattern, 'must be a pattern (a regular expression) of at most 300 characters')
+    .nullable()
+    .default(DEFAULT_SLICE_NAME_PATTERN),
   /**
    * Not something to set: Rangefinder works it out and writes it when a config in use is written
    * down, so that reading it back gives the same config. See `BoardSummaryConfigSchema`.

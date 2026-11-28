@@ -1,8 +1,11 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  heldToNameForm,
   isInDelivery,
   MAX_UPSTREAM_CARDS,
+  sliceNameFollows,
   sliceProgress,
+  slicesNamedOff,
   stageIndex,
   type TrackerProblem,
   type UpstreamCard,
@@ -12,6 +15,7 @@ import { blockersOf, featureOf, staleDays } from './board-views.js';
 import { sliceMovable, withoutStories } from './movable.js';
 import { shapedAhead, shapedOver } from './shaped-ahead.js';
 import { compareSliceKeys, readFlightWithReleased } from './slices.js';
+import { titlePlatforms } from './slicing.js';
 
 /**
  * The upstream board, for one team or for all when `team` is null: every slice in flight, from
@@ -32,6 +36,24 @@ export async function buildUpstream(
   const now = clock.now();
   const { staleAfterDays, releasedWithinDays, upstreamLimit } = config.board;
 
+  // The name form: which slices are not named "Feature, slice N: outcome". Counted from the
+  // titles this answer already holds, over every slice read for the team: nothing more is read.
+  const names = slicesNamedOff(flight.slices, {
+    pattern: config.board.sliceNamePattern,
+    platforms: titlePlatforms(config),
+  });
+  const namedOff = new Set(
+    names === null
+      ? []
+      : flight.slices
+          .filter(
+            (slice) =>
+              heldToNameForm(slice) &&
+              !sliceNameFollows(slice.title, config.board.sliceNamePattern ?? '', titlePlatforms(config)),
+          )
+          .map((slice) => slice.key),
+  );
+
   const cards: UpstreamCard[] = flight.slices.map((slice) => {
     const tasks = flight.tasksBySlice.get(slice.key) ?? [];
     return {
@@ -49,6 +71,7 @@ export async function buildUpstream(
       ...withoutStories(sliceMovable({ config }, slice)),
       // A spike or enabling work says so; a slice says nothing.
       ...(slice.kind ? { kind: slice.kind } : {}),
+      ...(namedOff.has(slice.key) ? { nameOff: true as const } : {}),
     };
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));
@@ -99,6 +122,7 @@ export async function buildUpstream(
     cards: kept,
     inDelivery: { count, limit, state },
     ...(shaped ? { shaped } : {}),
+    ...(names !== null && names.count > 0 ? { names } : {}),
     problems,
   };
 }

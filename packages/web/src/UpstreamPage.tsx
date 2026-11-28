@@ -12,6 +12,7 @@ import {
   type Stage,
   shapedAheadWords,
   sliceCardMarks,
+  sliceNamesWords,
   type UpstreamCard,
   type UpstreamResponse,
   workKindSaid,
@@ -602,7 +603,9 @@ function Board({ board }: { board: UpstreamResponse }) {
   const ranked = board.cards.some((card) => card.rank !== null);
   const byRank = ranked && view.order === 'rank';
   const needle = view.filter.trim().toLowerCase();
-  const filtered = needle !== '';
+  const [onlyNamedOff, setOnlyNamedOff] = useState(false);
+  const textFiltered = needle !== '';
+  const filtered = textFiltered || (onlyNamedOff && board.names !== undefined);
   const columns = COLUMNS.filter(
     (column) =>
       (view.showProposed || !BEFORE_COMMITTED.includes(column.id)) &&
@@ -610,8 +613,14 @@ function Board({ board }: { board: UpstreamResponse }) {
   );
   // The filter works on what is on the page: a slice in a hidden column is neither matched nor counted.
   const onPage = board.cards.filter((card) => columns.some((column) => column.id === columnOf(card.stage)));
+  // "Show only these": the slices not named in the form. A way of looking for now, not a
+  // setting of the board: it is not remembered.
+  const namesOnly = onlyNamedOff && board.names !== undefined;
   const shown = new Set(
-    (filtered ? onPage.filter((card) => matches(card, needle)) : onPage).map((c) => c.key),
+    onPage
+      .filter((card) => !textFiltered || matches(card, needle))
+      .filter((card) => !namesOnly || card.nameOff === true)
+      .map((c) => c.key),
   );
   const isShown = (card: UpstreamCard) => shown.has(card.key);
   const inColumnShown = (card: UpstreamCard) => columns.some((column) => column.id === columnOf(card.stage));
@@ -821,6 +830,20 @@ function Board({ board }: { board: UpstreamResponse }) {
           {shapedAheadWords(one, ahead?.limit ?? 0, true)}
         </p>
       ))}
+      {/* The name form: one count and a filter, never a line on each card. It advises. */}
+      {board.names && (
+        <p className="board-lede">
+          {sliceNamesWords(board.names)}{' '}
+          <label className="board-control">
+            <input
+              type="checkbox"
+              checked={onlyNamedOff}
+              onChange={(event) => setOnlyNamedOff(event.target.checked)}
+            />
+            Show only these
+          </label>
+        </p>
+      )}
       {/* Where the rows stack there is no Released heading to carry it. */}
       {narrow && undecidedLine !== null && <p className="board-lede">{undecidedLine}</p>}
       {/* Where the rows stack there are no column headings to carry the counts: they are listed here. */}

@@ -19,6 +19,8 @@ import {
   type ShapedAhead,
   ShapedAheadSchema,
   type Slice,
+  SliceNamesSchema,
+  slicesNamedOff,
   stageIndex,
   type Task,
   type TrackerProblem,
@@ -28,6 +30,7 @@ import { isRepo, PortUnavailableError, type SourceControl } from '@rangefinder-d
 import { z } from 'zod';
 import { type ReadDefectsOptions, readBoardDefects } from './defects.js';
 import { inBatches, splitRankProblems, uniqueProblems } from './slices.js';
+import { titlePlatforms } from './slicing.js';
 
 export const BoardResponseSchema = z.object({
   summary: BoardSummarySchema,
@@ -53,6 +56,11 @@ export const BoardResponseSchema = z.object({
    * no Learn decision, oldest first, and the counts for the team shown. Advice.
    */
   learn: BoardLearnSchema.optional(),
+  /**
+   * Present only when some slice in flight is not named in the form (`board.sliceNamePattern`):
+   * how many, and the first few. Advice.
+   */
+  names: SliceNamesSchema.optional(),
 });
 export type BoardResponse = z.infer<typeof BoardResponseSchema>;
 
@@ -251,7 +259,13 @@ export async function buildBoard(
   const gates = options.gates ? await options.gates([...list.slices, ...released], team) : undefined;
   const shaped = options.shaped ? await options.shaped(list.slices) : undefined;
   const learn = options.learn ? await options.learn(team) : undefined;
+  // The name form, from the titles already read: nothing more is asked of the tracker.
+  const names = slicesNamedOff(list.slices, {
+    pattern: config.board.sliceNamePattern,
+    platforms: titlePlatforms(config),
+  });
   return {
+    ...(names !== null && names.count > 0 ? { names } : {}),
     ...(learn ? { learn } : {}),
     ...(specify ? { specify } : {}),
     ...(shaped ? { shaped } : {}),
