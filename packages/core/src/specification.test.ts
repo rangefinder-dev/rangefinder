@@ -963,22 +963,68 @@ describe('health signals: what healthy looks like once the slice is released', (
     ).toEqual({ ok: false, reason: 'That health signal is no longer in the specification.' });
   });
 
-  it('a specification without signals is exactly what it was (version 1, or 2 with a why); with one it is version 3, and back again when the last is removed', () => {
+  it('a specification that never held a signal is exactly what it was (version 1, or 2 with a why); from its first signal on it is version 3, and stays so when the last is removed, because it keeps the highest id it gave', () => {
     const plain = after([example]);
     expect(plain.version).toBe(1);
     expect('healthSignals' in plain).toBe(false);
+    expect('healthSignal' in plain.counters).toBe(false);
     const withSignal = after([example], [signal]);
     expect(withSignal.version).toBe(3);
+    expect(withSignal.counters.healthSignal).toBe(1);
     const without = after([example], [signal], [{ type: 'remove-health-signal', id: 'H1' }]);
-    expect(without).toEqual(plain);
-    expect(specRevision(without)).toBe(specRevision(plain));
+    expect('healthSignals' in without).toBe(false);
+    expect(without.counters.healthSignal).toBe(1);
+    // The mark is a field an older Rangefinder does not know: the note says it is a newer one's.
+    expect(without.version).toBe(3);
     const why = { type: 'set-why', on: 'example', id: 'CLAIM-1-E1', why: 'A rule.' };
-    expect(after([example], [why], [signal], [{ type: 'remove-health-signal', id: 'H1' }]).version).toBe(2);
     expect(after([example], [signal], [why]).version).toBe(3);
+    expect(after([example], [why]).version).toBe(2);
     // A version this one does not know is still not read.
     expect(SpecificationSchema.safeParse({ ...JSON.parse(JSON.stringify(plain)), version: 4 }).success).toBe(
       false,
     );
+  });
+
+  it('an id is never given twice in one specification: not after the highest is removed, and not after every signal is', () => {
+    const removeAll = after(
+      [example],
+      [signal],
+      [signal],
+      [{ type: 'remove-health-signal', id: 'H2' }],
+      [signal],
+    );
+    // H2 was the highest and was removed: the next is H3, never H2 again.
+    expect(removeAll.healthSignals?.map((s) => s.id)).toEqual(['H1', 'H3']);
+    const again = after([example], [signal], [{ type: 'remove-health-signal', id: 'H1' }], [signal]);
+    expect(again.healthSignals?.map((s) => s.id)).toEqual(['H2']);
+    // Five at once is still the most, however high the ids have gone.
+    const high = after(
+      [example],
+      [signal],
+      [{ type: 'remove-health-signal', id: 'H1' }],
+      [signal],
+      [signal],
+      [signal],
+      [signal],
+      [signal],
+    );
+    expect(high.healthSignals?.map((s) => s.id)).toEqual(['H2', 'H3', 'H4', 'H5', 'H6']);
+  });
+
+  it('a note kept before the mark existed has none: it is worked out from the ids it holds, and from how many the log says were ever added', () => {
+    const held = after([example], [signal], [signal], [signal], [{ type: 'remove-health-signal', id: 'H3' }]);
+    const { healthSignal: _mark, ...counters } = held.counters;
+    const before = SpecificationSchema.parse(JSON.parse(JSON.stringify({ ...held, counters })));
+    expect('healthSignal' in before.counters).toBe(false);
+    const add = SpecOperationSchema.parse(signal);
+    // From the ids held alone: H3, which was given before. The log knows better.
+    const byIds = applySpecOperation(before, add, ana);
+    if (!byIds.ok) throw new Error(byIds.reason);
+    expect(byIds.spec.healthSignals?.at(-1)?.id).toBe('H3');
+    const byLog = applySpecOperation(before, add, ana, null, { healthSignalsEverAdded: 3 });
+    if (!byLog.ok) throw new Error(byLog.reason);
+    expect(byLog.spec.healthSignals?.at(-1)?.id).toBe('H4');
+    expect(byLog.spec.counters.healthSignal).toBe(4);
   });
 
   it("a signal changes no example: the examples hash, and so a session and the tester's statement, stand", () => {

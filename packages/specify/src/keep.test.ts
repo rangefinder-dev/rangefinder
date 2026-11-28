@@ -666,7 +666,7 @@ describe('health signals, in the note and for a context pack', () => {
     tell: 'The claims on-call',
   };
 
-  it('are kept as version 3, can be read on the ticket by a person, and read back exactly; removing the last writes the note as it was before signals', async () => {
+  it('are kept as version 3, can be read on the ticket by a person, and read back exactly; removing the last leaves what people read as it was before signals, and the highest id given stays in the data line', async () => {
     const w = world();
     const plain = await specFor(w.tracker, scope);
     const before = specNotes(plain, null).single;
@@ -696,7 +696,15 @@ describe('health signals, in the note and for a context pack', () => {
       { type: 'remove-health-signal', id: 'H2' },
     );
     await keepSpecification(w.writer, 'CLAIM-1', none, back, ana);
-    expect(w.text(SPEC_MARKER)).toBe(before);
+    const after = w.text(SPEC_MARKER) ?? '';
+    const readableOf = (text: string | null) => (text ?? '').split('\n').slice(0, -1).join('\n');
+    expect(readableOf(after)).toBe(readableOf(before));
+    // The data line keeps the highest id it gave, so that none is given twice, and so stays
+    // version 3: an older Rangefinder says a newer version kept it, and leaves it alone.
+    expect(after.split('\n').at(-1)).toContain('"healthSignal":2');
+    expect(after.split('\n').at(-1)).toContain('"version":3');
+    expect(after.split('\n').at(-1)).not.toContain('"healthSignals"');
+    expect((await kept(w.tracker)).spec).toEqual(none);
   });
 
   it('a note of a version this Rangefinder does not know is still a newer one, and is left alone', async () => {

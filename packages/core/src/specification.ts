@@ -281,6 +281,11 @@ export const SpecificationSchema = z.strictObject({
     outOfScope: z.number().int().min(0).max(999_999),
     question: z.number().int().min(0).max(999_999),
     decision: z.number().int().min(0).max(999_999),
+    /**
+     * The highest number given to a health signal, so that an id is never given twice. Left out
+     * until the first signal is added: a specification that never held one is as it always was.
+     */
+    healthSignal: z.number().int().min(1).max(999_999).optional(),
   }),
 });
 export type Specification = z.infer<typeof SpecificationSchema>;

@@ -1407,3 +1407,29 @@ describe('health signals on a specification', () => {
     expect(added.conditions).toHaveLength(8);
   });
 });
+
+describe('health signal ids on a note kept before the specification held the highest id it gave', () => {
+  it('the gate log says how many were ever added, so the next id is one never given before', async () => {
+    const { deps, act, page, notes, read } = setup();
+    const signal = { type: 'add-health-signal', healthy: 'Healthy', where: 'A board' };
+    await page(await act(example));
+    await page(await act(signal));
+    await page(await act({ ...signal, healthy: 'Second' }));
+    await page(await act({ ...signal, healthy: 'Third' }));
+    await page(await act({ type: 'remove-health-signal', id: 'H3' }));
+    await page(await act({ type: 'remove-health-signal', id: 'H2' }));
+    // As an earlier version of this change kept it: the same note, without the mark.
+    const kept = notes().find((n) => n.marker === SPEC_MARKER)?.text ?? '';
+    expect(kept).toContain(',"healthSignal":3');
+    await deps.trackerWriter?.upsertNote('CLAIM-2', {
+      marker: SPEC_MARKER,
+      text: kept.replace(',"healthSignal":3', ''),
+      actor: { id: 'x', name: 'X', email: 'x@example.test' },
+    });
+    deps.tracker.forget?.();
+    expect((await read()).specification?.counters.healthSignal).toBeUndefined();
+    const added = await page(await act({ ...signal, healthy: 'Fourth' }));
+    expect(added.specification?.healthSignals?.map((s) => s.id)).toEqual(['H1', 'H4']);
+    expect(added.specification?.counters.healthSignal).toBe(4);
+  });
+});
