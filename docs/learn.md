@@ -128,6 +128,7 @@ Every route answers 404 with `modules.release` off. Every write is a POST of JSO
 | `POST /api/slices/:key/learn/decision`          | Records a decision: `{ decision, why, seen: [{ result, line }], followUp?, flag? }` |
 | `POST /api/slices/:key/learn/flag-removal-task` | Raises the flag-removal task. The body is `{}`                                      |
 | `GET /api/learn?keys=K1,K2`                     | The expectations of up to 50 slices, for a release's page                           |
+| `GET /api/learn/released?team=`                 | Both of the next two together, from one reading: what the Upstream page asks        |
 | `GET /api/learn/undecided?team=`                | Released and not decided, per team                                                  |
 | `GET /api/learn/due?team=`                      | Due for review, with the expectation beside each                                    |
 | `GET /api/learn/reviews.ics?team=&keys=1`       | The review dates as a calendar file                                                 |
@@ -136,9 +137,10 @@ Refusals: 400 `bad_request` (with a reason where what was seen does not answer e
 
 ## What it costs the tracker
 
-- **A slice's Learn section:** one read of the slice and one reading for each of the two notes; once a decision is recorded, also the flag's record, the plan note and the gate log.
-- **Released and not decided, due for review, the calendar file:** one list of the slices released in the last 180 days, and the two notes of each slice read (at most 60).
-- **The walk** pays that once more when it is opened, and the morning message once when it is sent.
+- **A slice's Learn section:** one read of the slice and one reading of its comments for both notes; once a decision is recorded, also the flag's record, the plan note and the gate log.
+- **Released and not decided, due for review, the calendar file:** one list of the slices released in the last 180 days (two searches), and **one listing of each slice's comments, which serves both notes** (at most 60 slices).
+- **The Upstream page makes one call** (`GET /api/learn/released`) for both of its Learn parts, and the server reads the released slices once for it. Against the stand-in for Jira that is 7 requests for 2 released slices and 67 for 60. Before this was put right the page made two calls that each read both notes of every slice apart: 17 requests for 2 slices and 253 for 60. A test holds the numbers. Nothing is held on the server between requests, so Refresh reads again.
+- **The walk** reads each released slice's Learn notes once for its gates and its count together (and people's own gate comments once more: those are other notes). The morning message pays the list and one listing for each slice when it is sent.
 - **The report** asks nothing more of the tracker's lists: it uses the history it has already read, and reads the Learn notes with each ticket's other notes, once, within the same bound of 40 tickets.
 
 ## Trying it with sample data
