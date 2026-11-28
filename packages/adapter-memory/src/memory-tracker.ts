@@ -81,17 +81,8 @@ export class InMemoryTracker implements Tracker {
       this.getIncident = async (key) => {
         this.#maybeFail();
         const found = (this.#seed.incidents ?? []).find((one) => one.key === key);
-        // The sample says no day an incident was opened: a day before it last changed stands in.
-        return found
-          ? {
-              ...structuredClone(found),
-              openedAt:
-                found.openedAt ??
-                (found.updatedAt === null
-                  ? null
-                  : new Date(Date.parse(found.updatedAt) - 26 * 3600_000).toISOString()),
-            }
-          : null;
+        // When it was opened is the seed's to say, and is never made up: null where it says none.
+        return found ? { ...structuredClone(found), openedAt: found.openedAt ?? null } : null;
       };
     }
     if (this.#seed.toil) {

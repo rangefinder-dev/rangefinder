@@ -122,6 +122,9 @@ export function sampleData(
     if (incident.closedAt !== null) {
       incident.closedAt = new Date(Date.parse(incident.closedAt) + moved).toISOString();
     }
+    if (incident.openedAt != null) {
+      incident.openedAt = new Date(Date.parse(incident.openedAt) + moved).toISOString();
+    }
   }
   const later = (at: string): string => new Date(Date.parse(at) + moved).toISOString();
   for (const item of seed.history ?? []) {
@@ -1515,6 +1518,7 @@ function writtenSample(): TrackerSeed {
       title: 'Claims intake queue is backing up',
       url: null,
       stage: 'in-build',
+      openedAt: '2026-11-22T19:40:00.000Z',
       open: true,
       closedAt: null,
       owningTeam: 'claims',
@@ -1526,6 +1530,7 @@ function writtenSample(): TrackerSeed {
       url: null,
       stage: 'closed',
       open: false,
+      openedAt: '2026-11-17T23:10:00.000Z',
       closedAt: '2026-11-18T03:00:00.000Z',
       owningTeam: 'claims',
       updatedAt: '2026-11-18T03:00:00.000Z',
@@ -1536,6 +1541,7 @@ function writtenSample(): TrackerSeed {
       url: null,
       stage: 'closed',
       open: false,
+      openedAt: '2026-11-12T20:05:00.000Z',
       closedAt: '2026-11-12T22:30:00.000Z',
       owningTeam: 'sales',
       updatedAt: '2026-11-12T22:30:00.000Z',
