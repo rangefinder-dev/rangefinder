@@ -19,6 +19,7 @@ import type {
   GateCommentsResponse,
   GateLogResponse,
   MeResponse,
+  PackLineResponse,
   PlanCheckResponse,
   PlanContextResponse,
   PlanDraftResponse,
@@ -650,10 +651,21 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     await next();
   });
 
+  // What is put to a model about a plan or its context pack, one bounded call at a time.
+  const packQuestions = new SecondOpinions(live, options.secondOpinion);
   // The context pack, for a person who gives it to an agent of their own by hand. Reads only.
   app.get('/api/slices/:key/context', async (c) => {
     if (!config.modules.plan) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<PlanContextResponse>(await readContextPack(c.get('deps'), c.req.param('key')));
+  });
+
+  // "Is it clear?", asked of the context pack by one model call. The other four lines of the
+  // pack's check are worked out by rule and come with the pack itself.
+  app.post('/api/slices/:key/context/clear', async (c) => {
+    if (!config.modules.plan) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<PackLineResponse>(
+      await packQuestions.packClear(c.get('deps'), c.req.param('key'), c.get('user')),
+    );
   });
 
   // Drafting starts the configured agent on this machine. The request names the slice and carries
@@ -697,7 +709,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   });
 
   // A fresh second opinion on the kept plan: advice from one model call, kept only if a person keeps it.
-  const opinions = new SecondOpinions(live, options.secondOpinion);
+  const opinions = packQuestions;
   app.get('/api/slices/:key/plan/second-opinion', async (c) =>
     c.json<SecondOpinionState>(await opinions.state(c.get('deps'), c.req.param('key'), c.get('user'))),
   );

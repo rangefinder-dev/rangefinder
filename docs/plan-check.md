@@ -38,6 +38,24 @@ Out of scope for this slice:
 - The same pack is what a draft made from the slice's page, or on a shared server, gives the agent, so the whys are there too.
 - A why is people's text from the tracker: it is fenced like the rest of the slice and cannot close its fence.
 
+## The context pack is checked before it is sent
+
+Before an agent is given a context pack, the pack itself is checked. On the plan section of the slice's page, wherever the pack is offered to copy or a draft is offered, **Check the context pack** shows five lines, each **met**, **not met** or **not checked**, with why:
+
+| Line             | What it asks                              | How it is worked out                                                                                                                                                                                                                                             |
+| :--------------- | :---------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clear            | Could a fresh reader tell what is asked?  | **Not checked** by rule: it takes a reader. Where an `agent` is configured, "Ask a model whether it is clear" makes one call, given the pack and nothing else (cut at the budget below), and the line becomes met or not met with the model's reason.             |
+| Can act          | Is there a task and a goal?               | Not met when the slice has no intent written down, or no examples.                                                                                                                                                                                               |
+| True             | Does it name things that are not there?   | Not met when the pack names an example id the slice does not have, or a guidance file names a file its repo's checkout does not have. Up to 50 file names are looked for. With no checkout configured, files are not checked and the line says so.                 |
+| Lean             | Is it within the budget?                  | The budget is **100,000 characters** (about 25,000 tokens). Over it is not met, with the size.                                                                                                                                                                   |
+| Should have this | Should the agent be given this at all?    | Not met when a guidance file or the ticket holds what looks like a secret (an AWS access key, a GitHub or Slack token, an `sk-` API key, a signed token, a private key, a password or key written out), or the pack draws on a repo with no checkout configured in `plan.draft.checkouts`. |
+
+- **It advises. Sending is never blocked:** the pack is copied, and a draft is started, whatever the lines say. A person decides.
+- A secret is named by its kind and the file it is in, never repeated.
+- The four lines worked out by rule come with the pack (`GET /api/slices/<key>/context`), so they cost nothing but the reading. Only "clear" costs a model call, and only when a person asks; it is counted with the second opinions (below).
+- Where plans are drafted on the server (`plan.serverDraft`), the check is of the pack handed out by hand. The pack the server gives its own model is the same slice and tasks with the server's clones in place of checkouts; it is not checked separately.
+- Not proved: the secret patterns are a short list of well-known shapes. A secret in another shape is not found, and "met" does not mean there is none.
+
 ## What the rules check
 
 These need no judgement and always run:

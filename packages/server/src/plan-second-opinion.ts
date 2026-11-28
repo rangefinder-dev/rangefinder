@@ -2,14 +2,16 @@ import type { Deps, Live } from '@rangefinder-dev/compose';
 import { planHash, type User } from '@rangefinder-dev/core';
 import {
   CHALLENGE_QUESTIONS,
+  judgePackClear,
   MAX_OPINION_POINT_CHARS,
   MAX_OPINION_POINTS,
+  type PackLine,
   type SecondOpinion,
   secondOpinion,
   secondOpinionNote,
 } from '@rangefinder-dev/plan';
 import { z } from 'zod';
-import { standingGuidance } from './plan-draft.js';
+import { readContextPack, standingGuidance } from './plan-draft.js';
 import { PLAN_CHANGED, PlanRequestError, readStoredPlan } from './plan-page.js';
 
 /**
@@ -162,6 +164,31 @@ export class SecondOpinions {
       throw new PlanRequestError('second_opinion_failed', 502, result.reason);
     }
     return { opinion: result.opinion, planHash: planHash(stored.plan), notices };
+  }
+
+  /**
+   * "Is it clear?", asked of the context pack by one model call, counted with the second opinions.
+   * Gives the one line back. Writes nothing.
+   */
+  async packClear(deps: Deps, sliceKey: string, user: User): Promise<PackLine> {
+    const agent = deps.agent;
+    if (!agent) throw new PlanRequestError('second_opinion_no_model', 409, NO_MODEL);
+    const pack = await readContextPack(deps, sliceKey);
+    const store = this.#live.store;
+    const use = this.#use(user);
+    if (store) {
+      const taken = store.usage.take(use);
+      if (!taken.ok) {
+        throw new PlanRequestError(
+          'second_opinion_limit',
+          429,
+          'As many questions have been put to the model about plans today as may be in a day. The count starts again at 00:00 UTC.',
+        );
+      }
+    }
+    const line = await judgePackClear({ text: pack.text, agent });
+    if (line.status === 'not checked') store?.usage.giveBack(use);
+    return line;
   }
 
   /**
