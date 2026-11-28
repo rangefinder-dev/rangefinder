@@ -230,6 +230,23 @@ export function renderInlineComments(result: ReviewResult): InlineComment[] {
   return comments;
 }
 
+/** Tests that look changed so that they pass: by rule, and said before anything else. */
+function testsChangedLines(result: ReviewResult): string[] {
+  const changes = result.testsChanged ?? [];
+  if (changes.length === 0) return [];
+  return [
+    `### Tests changed (${changes.length})`,
+    '',
+    'Found by rule, with no model. A test changed so that the build passes is worth a look in itself.',
+    '',
+    ...changes
+      .slice(0, MAX_LISTED)
+      .map((t) => `- ${code(t.line ? `${t.file}:${t.line}` : t.file)}: ${cell(t.text, 400)}`),
+    ...(changes.length > MAX_LISTED ? [`- ...and ${changes.length - MAX_LISTED} more`] : []),
+    '',
+  ];
+}
+
 /** The single summary comment: what the pre-scan found, what ran, and every finding in rank order. */
 export function renderSummaryComment(result: ReviewResult): string {
   const { classification: c, findings, exampleCoverage, modelPass } = result;
@@ -245,6 +262,7 @@ export function renderSummaryComment(result: ReviewResult): string {
     }),
     '## Rangefinder review',
     '',
+    ...testsChangedLines(result),
     '**Pre-scan** (by rule, no model). Everything below points things out for the people reviewing; they decide what to do with each item.',
     '',
     '| Layer | Signal | Count |',

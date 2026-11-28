@@ -15,6 +15,10 @@ import { MARKER_PREFIX, neutralise, parseReviewMarker } from './render.js';
 import type { ReviewResult } from './review.js';
 import { RISKS } from './risk.js';
 import { MAX_RULES_EDITED } from './rules-edited.js';
+import { MAX_TEST_CHANGE_CHARS, TEST_CHANGE_KINDS } from './tests-changed.js';
+
+/** Test changes kept in the record. More are in the summary's count. */
+export const MAX_RECORDED_TEST_CHANGES = 20;
 
 /**
  * Keeps a review's findings, and what people decided about each, on the pull request itself.
@@ -119,6 +123,18 @@ export const ReviewRecordSchema = z
     alreadyThere: z.array(AlreadyThereSchema).max(MAX_ALREADY_THERE).optional(),
     /** The guidance, lint and config files the change itself edits, by rule. */
     rulesEdited: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(MAX_RULES_EDITED).optional(),
+    /** By rule: tests that look changed so that they pass. */
+    testsChanged: z
+      .array(
+        z.strictObject({
+          kind: z.enum(TEST_CHANGE_KINDS),
+          file: z.string().min(1).max(MAX_PATH_CHARS),
+          line: z.number().int().min(1).nullable(),
+          text: z.string().min(1).max(MAX_TEST_CHANGE_CHARS),
+        }),
+      )
+      .max(MAX_RECORDED_TEST_CHANGES)
+      .optional(),
     /** Whether the change was held against a specification. Left out when the review did not say. */
     specification: z.enum(['used', 'none']).optional(),
   })
@@ -213,6 +229,9 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     ...(result.alreadyThere?.length ? { alreadyThere: result.alreadyThere.slice(0, MAX_ALREADY_THERE) } : {}),
     ...(result.rulesEdited?.length ? { rulesEdited: result.rulesEdited.map((r) => r.file) } : {}),
     ...(result.specification ? { specification: result.specification.status } : {}),
+    ...(result.testsChanged?.length
+      ? { testsChanged: result.testsChanged.slice(0, MAX_RECORDED_TEST_CHANGES) }
+      : {}),
   };
 }
 

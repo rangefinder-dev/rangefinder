@@ -158,4 +158,41 @@ describe('the review screen and the second check', () => {
     expect(await screen.findByText('1 finding to decide')).toBeVisible();
     expect(screen.queryByText(/could not be tied to a slice with a specification/)).toBeNull();
   });
+
+  it('shows tests changed to pass first, under "Tests changed", each with its file and line and asking to be told if it is not so', async () => {
+    start({
+      ...page({
+        testsChanged: [
+          {
+            kind: 'skipped',
+            file: 'src/claims/submit.test.ts',
+            line: 4,
+            text: 'Looks like a test was switched off because `it.skip` was added here: say if it is not so.',
+          },
+        ],
+      }),
+      route: {
+        tier: 'low',
+        taskKey: 'CLAIM-12',
+        reviewer: null,
+        reviewerMissing: false,
+        lines: ['A person samples changes like this one.'],
+      },
+    });
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Tests changed' });
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+    expect(headings[0]).toBe('Tests changed');
+    const section = heading.closest('section') as HTMLElement;
+    expect(within(section).getByText('src/claims/submit.test.ts:4')).toBeVisible();
+    expect(
+      within(section).getByText(/Looks like a test was switched off .*: say if it is not so\./),
+    ).toBeVisible();
+    expect(within(section).getByText(/Found by rule, with no model\./)).toBeVisible();
+  });
+
+  it('has no "Tests changed" section when none were', async () => {
+    start(page());
+    expect(await screen.findByText('1 finding to decide')).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Tests changed' })).toBeNull();
+  });
 });

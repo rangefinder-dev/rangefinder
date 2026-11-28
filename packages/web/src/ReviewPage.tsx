@@ -97,6 +97,10 @@ const ReviewPageSchema = z.object({
         .default([]),
       /** The guidance, lint and config files the change itself edits. */
       rulesEdited: z.array(z.string()).default([]),
+      /** By rule: tests that look changed so that they pass. */
+      testsChanged: z
+        .array(z.object({ file: z.string(), line: z.number().nullable(), text: z.string() }))
+        .default([]),
       /** Whether the change was held against a specification. */
       specification: z.enum(['used', 'none']).nullable().default(null),
     })
@@ -367,6 +371,24 @@ export function ReviewPage() {
         )}
         {review?.sliceKey ? `, for slice ${review.sliceKey}` : ''}
       </p>
+
+      {/* First: tests that look changed so that they pass. Found by rule; a person says if it is not so. */}
+      {review && review.testsChanged.length > 0 && (
+        <section>
+          <h2>Tests changed</h2>
+          <p className="muted">
+            Found by rule, with no model. A test changed so that the build passes is worth a look in itself.
+          </p>
+          <ul>
+            {review.testsChanged.map((item) => (
+              <li key={`${item.file}:${item.line}:${item.text}`}>
+                <code>{item.line ? `${item.file}:${item.line}` : item.file}</code>{' '}
+                <LinkedText text={item.text} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* By the tier of the task: who is asked to look. Words only: nothing here asks anybody for a review. */}
       {data.route && data.route.lines.length > 0 && (

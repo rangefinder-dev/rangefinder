@@ -48,3 +48,4 @@ export * from './route.js';
 export * from './rules-edited.js';
 export * from './select.js';
 export * from './test-matrix.js';
+export * from './tests-changed.js';

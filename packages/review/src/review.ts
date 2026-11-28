@@ -26,6 +26,7 @@ import {
   hardRuleFindings,
   matchExampleCoverage,
 } from './test-matrix.js';
+import { type TestChange, testsChanged } from './tests-changed.js';
 
 /**
  * The review of one change. The deterministic part (parse, classify, test matrix, lens pick) always
@@ -124,6 +125,11 @@ export interface ReviewResult {
   rulesEdited?: RulesEdited[];
   /** Whether the change was held against a specification. Left out when the caller did not say. */
   specification?: SpecificationUse;
+  /**
+   * By rule, no model: tests that look changed so that they pass (tests-changed.ts). Present when
+   * there are any. Each is worded as what it looks like, and asks to be told if it is not so.
+   */
+  testsChanged?: TestChange[];
 }
 
 export const MAX_TITLE_CHARS = 300;
@@ -164,6 +170,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   const exampleCoverage = slice ? matchExampleCoverage(exampleIds, classification.testMatrix) : null;
 
   const rulesEdited = rulesEditedBy(parsed.files);
+  const changedTests = testsChanged(parsed.files);
   const outOfScope = (input.specification?.outOfScope ?? []).slice(0, MAX_OUT_OF_SCOPE_LINES);
   const specification: SpecificationUse | undefined =
     input.specification === undefined
@@ -193,6 +200,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     ...(input.route ? { route: input.route } : {}),
     ...(rulesEdited.length > 0 ? { rulesEdited } : {}),
     ...(specification ? { specification } : {}),
+    ...(changedTests.length > 0 ? { testsChanged: changedTests } : {}),
   };
   const without = (modelPass: ModelPass): ReviewResult => ({
     ...base,

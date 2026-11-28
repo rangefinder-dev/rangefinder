@@ -23,6 +23,12 @@ const DIFF = [
   ' export const a = 1;',
   '+export const b: any = 2;',
   ' export const c = 3;',
+  'diff --git a/src/claims/submit.test.ts b/src/claims/submit.test.ts',
+  '@@ -4,3 +4,3 @@',
+  '-  it("refuses a signed-out caller", () => {',
+  '+  it.skip("refuses a signed-out caller", () => {',
+  '     expect(() => submit(claim)).toThrow();',
+  '   });',
 ].join('\n');
 
 function setup() {
@@ -108,4 +114,17 @@ test('the screen is told which rules the change edits and what was already there
   expect(page.review?.findings).toEqual([]);
   const read = ReviewPageResponseSchema.parse(await (await app.request(BASE)).json());
   expect(read.review?.alreadyThere).toEqual(page.review?.alreadyThere);
+});
+
+test('tests that look changed to pass are found by rule and reach the screen, with or without a model', async () => {
+  const { run } = setup();
+  const page = await run();
+  expect(page.review?.testsChanged).toEqual([
+    {
+      kind: 'skipped',
+      file: 'src/claims/submit.test.ts',
+      line: 4,
+      text: 'Looks like a test was switched off because `it.skip` was added here: say if it is not so.',
+    },
+  ]);
 });
