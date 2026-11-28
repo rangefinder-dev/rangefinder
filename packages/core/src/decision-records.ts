@@ -28,7 +28,9 @@ const line = (max: number) =>
     .max(max)
     .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u, 'must be plain text on one line')
     .refine(hasVisibleCharacter, 'must say something that can be seen');
-const day = z.iso.date();
+const day = z.iso
+  .date('must be a day between 2000 and 2100')
+  .refine((value) => value >= '2000-01-01' && value <= '2100-12-31', 'must be a day between 2000 and 2100');
 
 const fact = {
   url: ShapeUrlSchema,
@@ -47,7 +49,14 @@ export const DecisionFactsNoteSchema = z.strictObject({
   facts: z.array(DecisionFactSchema).max(MAX_DECISION_RECORDS),
   /** Entries another has since been put in place of, or that were taken away: newest first. */
   earlier: z
-    .array(z.strictObject({ ...fact, until: z.iso.datetime() }))
+    .array(
+      z.strictObject({
+        ...fact,
+        until: z.iso.datetime(),
+        /** True for what was recorded of a link no longer on the feature: moved here when the note was next written. */
+        gone: z.literal(true).optional(),
+      }),
+    )
     .max(MAX_EARLIER_DECISION_FACTS)
     .optional(),
   by: line(MAX_SHAPE_NAME),
@@ -74,8 +83,22 @@ export function applyDecisionFactsAct(
   featureKey: string,
   act: DecisionFactsAct,
   actor: { by: string; at: string },
+  /**
+   * The addresses linked on the ticket now. What is recorded for any other address does not
+   * count toward the cap: it is moved to the earlier history, kept, and said to be for a link no
+   * longer here. Left out, nothing is moved.
+   */
+  linked?: readonly string[],
 ): DecisionFactsResult {
-  const facts = current?.facts ?? [];
+  if (act.decidedOn !== undefined && act.decidedOn > actor.at.slice(0, 10)) {
+    return { ok: false, reason: 'A decision cannot be dated after today.' };
+  }
+  const all0 = current?.facts ?? [];
+  const here = (url: string): boolean => linked === undefined || linked.includes(url) || url === act.url;
+  const facts = all0.filter((one) => here(one.url));
+  const left = all0
+    .filter((one) => !here(one.url))
+    .map((one) => ({ ...one, until: actor.at, gone: true as const }));
   const held = facts.find((one) => one.url === act.url);
   const decision = act.decision?.trim();
   const empty = act.decidedOn === undefined && decision === undefined;
@@ -88,7 +111,7 @@ export function applyDecisionFactsAct(
   if (held === undefined && facts.length >= MAX_DECISION_RECORDS) {
     return { ok: false, reason: `At most ${MAX_DECISION_RECORDS} decision records are described.` };
   }
-  const all = held ? [{ ...held, until: actor.at }, ...(current?.earlier ?? [])] : (current?.earlier ?? []);
+  const all = [...(held ? [{ ...held, until: actor.at }] : []), ...left, ...(current?.earlier ?? [])];
   const earlier = all.slice(0, MAX_EARLIER_DECISION_FACTS);
   const made: DecisionFact | null = empty
     ? null
@@ -138,7 +161,7 @@ export function decisionFactsNoteLines(note: DecisionFactsNote): { summary: stri
             'Earlier entries, newest first:',
             ...earlier.map(
               (one) =>
-                `- Until ${one.until.slice(0, 10)}: ${factWords(one)} (recorded by ${one.by} on ${one.at.slice(0, 10)})`,
+                `- Until ${one.until.slice(0, 10)}${one.gone ? ', for a link no longer here' : ''}: ${factWords(one)} (recorded by ${one.by} on ${one.at.slice(0, 10)})`,
             ),
           ]
         : []),

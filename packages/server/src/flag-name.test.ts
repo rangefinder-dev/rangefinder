@@ -146,3 +146,17 @@ test('with the flag recorded on for everyone and the slice not in Released, the 
   expect((await deps.tracker.getSlice('CLAIM-1'))?.stage).toBe(stageBefore);
   expect(stageBefore).not.toBe('released');
 });
+
+// Fix pass: the sixth earlier name is not let go without saying so.
+test('recording a seventh name says, in the answer, that the earliest of the earlier names is no longer kept', async () => {
+  const { post } = setup();
+  for (let n = 1; n <= 7; n += 1) {
+    const res = await post('/api/slices/QUOTE-3/proof/flag-name', { name: `quote.name-${n}` });
+    expect(res.status).toBe(200);
+    const page = SliceProofResponseSchema.parse(await res.json());
+    expect(
+      page.notes.includes('The earliest of the earlier names of the flag is no longer kept.'),
+      `${n}`,
+    ).toBe(n === 7);
+  }
+});

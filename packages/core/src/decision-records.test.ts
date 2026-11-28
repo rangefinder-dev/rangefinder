@@ -153,3 +153,69 @@ test('the note reads on the ticket in plain words', () => {
     ],
   });
 });
+
+// Fix 1: a fact for an address no longer linked does not count toward the cap, and can be taken away.
+test('ten records described, one unlinked, a new one linked and described: it is recorded, and what was recorded of the unlinked one is kept as earlier history', () => {
+  const url = (n: number) => `https://wiki.example.com/adr/${n}`;
+  let note = null as Parameters<typeof applyDecisionFactsAct>[0];
+  const linked = Array.from({ length: 10 }, (_, n) => url(n + 1));
+  for (let n = 1; n <= 10; n += 1) {
+    const done = applyDecisionFactsAct(
+      note,
+      'CLAIM',
+      describe(url(n), '2026-10-01'),
+      actor(`2026-11-${10 + n}T09:00:00.000Z`),
+      linked,
+    );
+    if (!done.ok) throw new Error(done.reason);
+    note = done.note;
+  }
+  const now = [...linked.slice(1), url(11)];
+  const done = applyDecisionFactsAct(
+    note,
+    'CLAIM',
+    describe(url(11), '2026-10-02'),
+    actor('2026-11-25T09:00:00.000Z'),
+    now,
+  );
+  if (!done.ok) throw new Error(done.reason);
+  expect(done.note.facts.map((one) => one.url)).toEqual(now);
+  expect(done.note.earlier?.[0]).toMatchObject({
+    url: url(1),
+    gone: true,
+    until: '2026-11-25T09:00:00.000Z',
+  });
+  expect(decisionFactsNoteLines(done.note).more).toContain(
+    '- Until 2026-11-25, for a link no longer here: Decided 2026-10-01. https://wiki.example.com/adr/1 (recorded by Priya Nair on 2026-11-11)',
+  );
+});
+
+test('what is recorded of an address that is no longer linked can be taken away', () => {
+  const first = applyDecisionFactsAct(
+    null,
+    'CLAIM',
+    describe(A, '2026-10-01'),
+    actor('2026-11-20T09:00:00.000Z'),
+    [A],
+  );
+  if (!first.ok) throw new Error(first.reason);
+  const gone = applyDecisionFactsAct(first.note, 'CLAIM', describe(A), actor('2026-11-21T09:00:00.000Z'), []);
+  if (!gone.ok) throw new Error(gone.reason);
+  expect(gone.note.facts).toEqual([]);
+  expect(gone.note.earlier).toHaveLength(1);
+});
+
+test('the day decided is between 2000 and 2100, and never after today', () => {
+  const at = (decidedOn: string) =>
+    DecisionFactsActSchema.safeParse({ type: 'describe-decision-record', url: A, decidedOn });
+  expect(at('0001-01-01').success).toBe(false);
+  expect(at('2999-01-01').success).toBe(false);
+  expect(at('2000-01-01').success).toBe(true);
+  expect(at('2999-01-01').error?.issues[0]?.message).toBe('must be a day between 2000 and 2100');
+  expect(
+    applyDecisionFactsAct(null, 'CLAIM', describe(A, '2026-11-21'), actor('2026-11-20T09:00:00.000Z')),
+  ).toEqual({
+    ok: false,
+    reason: 'A decision cannot be dated after today.',
+  });
+});

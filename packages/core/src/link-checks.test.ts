@@ -125,3 +125,40 @@ test('a link is due when it was never checked, or last checked more than the num
     'Last checked against the code or the system on 2026-11-01 by Raj Patel.',
   );
 });
+
+// Fix 1: a check for an address no longer linked does not count toward the cap.
+test('fourteen design links replaced one after another, each checked: every check is recorded, the note holds one check, and the checks of links no longer here are kept as earlier history and said to be so', () => {
+  let note = null as Parameters<typeof applyLinkCheckAct>[0];
+  for (let n = 1; n <= 14; n += 1) {
+    const url = `https://design.example.com/v${n}`;
+    const done = applyLinkCheckAct(
+      note,
+      'CLAIM-1',
+      LinkCheckActSchema.parse({ type: 'record-link-check', url, checkedOn: '2026-11-01' }),
+      { by: 'Ana Lima', at: `2026-11-${String(n + 1).padStart(2, '0')}T09:00:00.000Z` },
+      [url],
+    );
+    if (!done.ok) throw new Error(`${n}: ${done.reason}`);
+    note = done.note;
+    expect(note.checks.map((one) => one.url)).toEqual([url]);
+    // From the seventh on, an earlier entry is let go, and the act says so.
+    expect(done.dropped).toBe(n >= 7);
+  }
+  expect(note?.earlier).toHaveLength(5);
+  expect(note?.earlier?.[0]).toMatchObject({ url: 'https://design.example.com/v13', gone: true });
+  expect(linkChecksNoteLines(note as never).more).toContain(
+    '- Checked on 2026-11-01 by Ana Lima, for a link no longer here: https://design.example.com/v13 (recorded by Ana Lima on 2026-11-14)',
+  );
+  expect(LinkChecksNoteSchema.safeParse(note).success).toBe(true);
+});
+
+test('a check day is between 2000 and 2100', () => {
+  const at = (checkedOn: string) =>
+    LinkCheckActSchema.safeParse({ type: 'record-link-check', url: URL_A, checkedOn });
+  expect(at('0001-01-01').success).toBe(false);
+  expect(at('1999-12-31').success).toBe(false);
+  expect(at('2000-01-01').success).toBe(true);
+  expect(at('2100-12-31').success).toBe(true);
+  expect(at('2101-01-01').success).toBe(false);
+  expect(at('0001-01-01').error?.issues[0]?.message).toBe('must be a day between 2000 and 2100');
+});

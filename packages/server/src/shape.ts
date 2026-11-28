@@ -325,7 +325,10 @@ export async function actOnDecisionFacts(
   return oneAtATime(`${DECISION_FACTS_MARKER}\u0001${feature.key}`, async () => {
     deps.tracker.forgetNotes?.();
     const shape = await readKeptFeature(deps, feature.key);
-    if (!(shape.note?.decisionRecords ?? []).some((one) => one.url === act.url)) {
+    const linked = (shape.note?.decisionRecords ?? []).map((one) => one.url);
+    // Describing is for a record linked now. Taking away what was recorded is for any address.
+    const takesAway = act.decidedOn === undefined && act.decision === undefined;
+    if (!takesAway && !linked.includes(act.url)) {
       throw new ShapeRequestError(
         'shape_refused',
         400,
@@ -334,10 +337,13 @@ export async function actOnDecisionFacts(
     }
     const kept = await readKeptFacts(deps, feature.key);
     if (kept.blocked) throw new ShapeRequestError('note_unreadable', 409, kept.problem ?? FACTS_UNREADABLE);
-    const done = applyDecisionFactsAct(kept.note, feature.key, act, {
-      by: actorName(user),
-      at: deps.clock.now().toISOString(),
-    });
+    const done = applyDecisionFactsAct(
+      kept.note,
+      feature.key,
+      act,
+      { by: actorName(user), at: deps.clock.now().toISOString() },
+      linked,
+    );
     if (!done.ok) throw new ShapeRequestError('shape_refused', 400, done.reason);
     const words = decisionFactsNoteLines(done.note);
     let written: Awaited<ReturnType<typeof write>>;
@@ -365,6 +371,7 @@ export async function actOnDecisionFacts(
   });
 }
 
+const EARLIEST_CHECK_DROPPED = 'The earliest of the earlier checks is no longer kept.';
 const CHECKS_UNREADABLE =
   'There is a note of link checks on the ticket that Rangefinder could not read: it was written by a newer version, or it is damaged. It is left as it is, nothing is written over it, and no check is shown.';
 
@@ -430,7 +437,7 @@ export async function recordLinkCheck(
       sliceShape?.note?.solutionDesign?.url,
       featureShape?.note?.journey?.url,
       ...(featureShape?.note?.decisionRecords ?? []).map((one) => one.url),
-    ];
+    ].filter((url): url is string => url !== undefined);
     if (!urls.includes(act.url)) {
       throw new ShapeRequestError(
         'shape_refused',
@@ -440,10 +447,14 @@ export async function recordLinkCheck(
     }
     const kept = await readKeptChecks(deps, kind, own);
     if (kept.blocked) throw new ShapeRequestError('note_unreadable', 409, kept.problem ?? CHECKS_UNREADABLE);
-    const done = applyLinkCheckAct(kept.note, kept.note?.on ?? own, act, {
-      by: actorName(user),
-      at: deps.clock.now().toISOString(),
-    });
+    // A check of a link no longer on the ticket is moved to the earlier history by this write.
+    const done = applyLinkCheckAct(
+      kept.note,
+      kept.note?.on ?? own,
+      act,
+      { by: actorName(user), at: deps.clock.now().toISOString() },
+      urls,
+    );
     if (!done.ok) throw new ShapeRequestError('shape_refused', 400, done.reason);
     const words = linkChecksNoteLines(done.note);
     const input = {
@@ -470,11 +481,14 @@ export async function recordLinkCheck(
     if (back.note?.at !== done.note.at || back.note.by !== done.note.by) {
       throw new ShapeRequestError('not_kept', 502, NOT_KEPT);
     }
+    // An earlier check let go to make room is said, never dropped in silence.
+    const said = <T extends { notices: string[] }>(answer: T): T =>
+      done.dropped ? { ...answer, notices: [...answer.notices, EARLIEST_CHECK_DROPPED].slice(0, 5) } : answer;
     if (slice && sliceShape) {
       await recordGate(deps, own, `Shape: ${brief(done.did, 200)}`, user);
-      return page(deps, slice, sliceShape);
+      return said(await page(deps, slice, sliceShape));
     }
-    return featurePageWithFacts(deps, feature as Feature, featureShape as Kept<FeatureShapeNote>);
+    return said(await featurePageWithFacts(deps, feature as Feature, featureShape as Kept<FeatureShapeNote>));
   });
 }
 

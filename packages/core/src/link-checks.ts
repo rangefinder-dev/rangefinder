@@ -27,7 +27,9 @@ const line = (max: number) =>
     .max(max)
     .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u, 'must be plain text on one line')
     .refine(hasVisibleCharacter, 'must say something that can be seen');
-const day = z.iso.date();
+const day = z.iso
+  .date('must be a day between 2000 and 2100')
+  .refine((value) => value >= '2000-01-01' && value <= '2100-12-31', 'must be a day between 2000 and 2100');
 
 const check = {
   url: ShapeUrlSchema,
@@ -48,7 +50,14 @@ export const LinkChecksNoteSchema = z.strictObject({
   checks: z.array(LinkCheckSchema).max(MAX_LINK_CHECKS),
   /** Checks a later one took the place of, newest first. */
   earlier: z
-    .array(z.strictObject({ ...check, until: z.iso.datetime() }))
+    .array(
+      z.strictObject({
+        ...check,
+        until: z.iso.datetime(),
+        /** True for a check of a link that is no longer on the ticket: moved here when the note was next written. */
+        gone: z.literal(true).optional(),
+      }),
+    )
     .max(MAX_EARLIER_LINK_CHECKS)
     .optional(),
   by: line(MAX_SHAPE_NAME),
@@ -75,10 +84,21 @@ export function applyLinkCheckAct(
   on: string,
   act: LinkCheckAct,
   actor: { by: string; at: string },
+  /**
+   * The addresses linked on the ticket now. What is recorded for any other address does not
+   * count toward the cap: it is moved to the earlier history, kept, and said to be for a link no
+   * longer here. Left out, nothing is moved.
+   */
+  linked?: readonly string[],
 ): LinkCheckResult {
   if (act.checkedOn > actor.at.slice(0, 10))
     return { ok: false, reason: 'A check cannot be dated after today.' };
-  const checks = current?.checks ?? [];
+  const all0 = current?.checks ?? [];
+  const here = (url: string): boolean => linked === undefined || linked.includes(url) || url === act.url;
+  const checks = all0.filter((one) => here(one.url));
+  const left = all0
+    .filter((one) => !here(one.url))
+    .map((one) => ({ ...one, until: actor.at, gone: true as const }));
   const held = checks.find((one) => one.url === act.url);
   const checkedBy = act.checkedBy?.trim() ?? actor.by;
   if (held && held.checkedOn === act.checkedOn && held.checkedBy === checkedBy) {
@@ -87,7 +107,7 @@ export function applyLinkCheckAct(
   if (!held && checks.length >= MAX_LINK_CHECKS) {
     return { ok: false, reason: `At most ${MAX_LINK_CHECKS} links are recorded as checked on one ticket.` };
   }
-  const all = held ? [{ ...held, until: actor.at }, ...(current?.earlier ?? [])] : (current?.earlier ?? []);
+  const all = [...(held ? [{ ...held, until: actor.at }] : []), ...left, ...(current?.earlier ?? [])];
   const earlier = all.slice(0, MAX_EARLIER_LINK_CHECKS);
   const next = {
     version: LINK_CHECKS_VERSION,
@@ -124,7 +144,8 @@ export function linkChecksNoteLines(note: LinkChecksNote): { summary: string; mo
         ? [
             'Earlier checks, newest first:',
             ...earlier.map(
-              (one) => `- Checked on ${one.checkedOn} by ${one.checkedBy}: ${one.url} ${recorded(one)}`,
+              (one) =>
+                `- Checked on ${one.checkedOn} by ${one.checkedBy}${one.gone ? ', for a link no longer here' : ''}: ${one.url} ${recorded(one)}`,
             ),
           ]
         : []),

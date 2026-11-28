@@ -483,9 +483,15 @@ describe('when a linked document was last checked', () => {
     expect(
       await refused(await post(CHECKS('CLAIM-2'), { ...check, url: 'https://other.example/x' })),
     ).toEqual([400, 'shape_refused']);
-    expect(await refused(await post(CHECKS('CLAIM-2'), { ...check, checkedOn: '2999-01-01' }))).toEqual([
+    // A day after today is refused; a day outside 2000 to 2100 is no day at all.
+    const tomorrow = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+    expect(await refused(await post(CHECKS('CLAIM-2'), { ...check, checkedOn: tomorrow }))).toEqual([
       400,
       'shape_refused',
+    ]);
+    expect(await refused(await post(CHECKS('CLAIM-2'), { ...check, checkedOn: '2999-01-01' }))).toEqual([
+      400,
+      'bad_request',
     ]);
     expect(await refused(await post(CHECKS('CLAIM-2'), { ...check, by: 'Someone else' }))).toEqual([
       400,
@@ -589,5 +595,67 @@ describe('when a linked document was last checked', () => {
       { logError: () => undefined },
     );
     expect(await walk(off)).toBeUndefined();
+  });
+});
+
+// Fix pass: the notes never fill up for good, and letting the oldest entry go is said.
+describe('the notes of checks and of decision records do not fill up', () => {
+  test('fourteen design links, one after another, each checked: every check is recorded, and from the seventh the answer says the earliest earlier check is no longer kept', async () => {
+    const { act, post } = setup();
+    for (let n = 1; n <= 14; n += 1) {
+      const url = `https://design.example/v${n}`;
+      expect((await act({ type: 'set-link', what: 'design', url })).status, `link ${n}`).toBe(200);
+      const res = await post('/api/slices/CLAIM-2/link-checks', {
+        type: 'record-link-check',
+        url,
+        checkedOn: '2026-11-01',
+      });
+      expect(res.status, `check ${n}`).toBe(200);
+      const page = ShapeResponseSchema.parse(await res.json());
+      expect(page.checks).toEqual({ [url]: { checkedOn: '2026-11-01', checkedBy: 'Ana Lima' } });
+      expect(
+        page.notices.includes('The earliest of the earlier checks is no longer kept.'),
+        `said ${n}`,
+      ).toBe(n >= 7);
+    }
+  });
+
+  test('ten decision records described, one unlinked, a new one linked and described: it is recorded; and what was recorded of an address no longer linked can be taken away', async () => {
+    const { post } = setup();
+    const FEATURE = '/api/features/QUOTE/shape';
+    const url = (n: number) => `https://wiki.example/adr/${n}`;
+    for (let n = 1; n <= 10; n += 1) {
+      await post(FEATURE, { type: 'add-decision-record', url: url(n) });
+      const res = await post(FEATURE, {
+        type: 'describe-decision-record',
+        url: url(n),
+        decidedOn: '2026-10-01',
+      });
+      expect(res.status, `describe ${n}`).toBe(200);
+    }
+    await post(FEATURE, { type: 'remove-decision-record', url: url(1) });
+    await post(FEATURE, { type: 'remove-decision-record', url: url(2) });
+    // Taken away for an address that is no longer linked: allowed.
+    const gone = await post(FEATURE, { type: 'describe-decision-record', url: url(2) });
+    expect(gone.status).toBe(200);
+    await post(FEATURE, { type: 'add-decision-record', url: url(11) });
+    const res = await post(FEATURE, {
+      type: 'describe-decision-record',
+      url: url(11),
+      decidedOn: '2026-10-02',
+    });
+    expect(res.status).toBe(200);
+    const page = FeatureShapeResponseSchema.parse(await res.json());
+    expect(page.decisionRecords?.find((one) => one.url === url(11))?.decidedOn).toBe('2026-10-02');
+    // Describing an address that is not linked is still refused.
+    const refused = await post(FEATURE, {
+      type: 'describe-decision-record',
+      url: url(1),
+      decidedOn: '2026-10-01',
+    });
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([
+      400,
+      'shape_refused',
+    ]);
   });
 });

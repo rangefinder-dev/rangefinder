@@ -203,6 +203,8 @@ function writerOrFail(deps: Deps) {
   return deps.trackerWriter;
 }
 
+const EARLIEST_FLAG_NAME_DROPPED = 'The earliest of the earlier names of the flag is no longer kept.';
+
 const UNKNOWN_FLAG: FlagReading = { source: 'not configured', steps: [] };
 
 /** Every note the module keeps on a slice: asked for together, so a ticket is read once. */
@@ -470,8 +472,9 @@ export async function recordSliceFlagName(
   const slice = await sliceOrFail(deps, sliceKey);
   writerOrFail(deps);
   let did: string;
+  let dropped: boolean;
   try {
-    did = await recordFlagName(deps, slice, act, actor);
+    ({ did, dropped } = await recordFlagName(deps, slice, act, actor));
   } catch (error) {
     if (!(error instanceof FlagNameError)) throw error;
     if (error.code === 'writes_off') throw new ReleaseRequestError('writes_off', 409);
@@ -481,7 +484,9 @@ export async function recordSliceFlagName(
     throw new ReleaseRequestError('bad_request', 400, error.reason);
   }
   await recordGate(deps, slice.key, `Flag: ${brief(did, 200)}`, actor);
-  return pageOf(deps, slice);
+  const page = await pageOf(deps, slice);
+  // An earlier name let go to make room is said, never dropped in silence.
+  return dropped ? { ...page, notes: [...page.notes, EARLIEST_FLAG_NAME_DROPPED].slice(0, 20) } : page;
 }
 
 /** The two questions as answered for several slices at once: for a release's page. Reads only. */

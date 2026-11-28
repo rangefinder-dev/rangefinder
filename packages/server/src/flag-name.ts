@@ -106,7 +106,7 @@ export async function recordFlagName(
   slice: Pick<Slice, 'key'>,
   act: FlagNameAct,
   user: User,
-): Promise<string> {
+): Promise<{ did: string; dropped: boolean }> {
   const writer = deps.trackerWriter;
   if (!writer) throw new FlagNameError('writes_off');
   return oneAtATime(`${FLAG_NAME_MARKER}\u0001${slice.key}`, async () => {
@@ -138,6 +138,6 @@ export async function recordFlagName(
         'The name could not be read back from the ticket as it was written. Read the page again before trying once more.',
       );
     }
-    return done.did;
+    return { did: done.did, dropped: done.dropped };
   });
 }
