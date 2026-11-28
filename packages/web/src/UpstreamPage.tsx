@@ -31,6 +31,7 @@ import { api } from './api';
 import { matchingText, ShowMore, useCap, useHeadsHeight } from './board-cells';
 import { ALL_FOLDED, FoldsSchema, isLaneFolded, laneId, NO_FOLDS, withFold } from './board-folds';
 import { BoardLoadError, compareKeys, plural, ScrollRegion, useNarrow } from './board-shared';
+import { undecidedWords, useReleasedNotDecided } from './learn-upstream';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { MoveStatusLine, MovesBoard, RankControls, useDropZones, useMoveCard, useMover } from './moves';
@@ -689,6 +690,10 @@ function Board({ board }: { board: UpstreamResponse }) {
   // With Specify off the board's own answer carries it, when a team is over.
   const ahead = specifyOn ? asked : (board.shaped ?? null);
   const aheadOver = ahead === null || ahead.limit === null ? [] : ahead.teams.filter((one) => one.over);
+  // Learn, only with the release module on: how much is released and not yet decided.
+  const releaseOn = useModules()?.release === true;
+  const undecided = useReleasedNotDecided(releaseOn, query);
+  const undecidedLine = undecided === null ? null : undecidedWords(undecided.teams);
   const within = windowInWords(board.releasedWithinDays);
   // The counts of released and closed slices are only of those inside the window, so the sentence says the window.
   const lede = whereInWords(board.cards)
@@ -749,6 +754,8 @@ function Board({ board }: { board: UpstreamResponse }) {
           {shapedAheadWords(one, ahead?.limit ?? 0, true)}
         </p>
       ))}
+      {/* Where the rows stack there is no Released heading to carry it. */}
+      {narrow && undecidedLine !== null && <p className="board-lede">{undecidedLine}</p>}
       {/* Where the rows stack there are no column headings to carry the counts: they are listed here. */}
       {narrow && (
         <ul className="upstream-counts" aria-label="Slices in each column">
@@ -874,6 +881,10 @@ function Board({ board }: { board: UpstreamResponse }) {
                         {/* Only where it is known which Committed slice is first: see `committedLine`. */}
                         {column.id === 'committed' && committedLine !== null && (
                           <span className="upstream-head-note">{committedLine}</span>
+                        )}
+                        {/* Released is not done: how many are released with no Learn decision. */}
+                        {column.id === 'released' && undecidedLine !== null && (
+                          <span className="upstream-head-note">{undecidedLine}</span>
                         )}
                       </div>
                     );

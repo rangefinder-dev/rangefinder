@@ -120,7 +120,7 @@ export function readGateComment(
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 /** The Monday, in UTC, of the week a moment is in. */
-function mondayOf(ms: number): number {
+export function mondayOf(ms: number): number {
   const date = new Date(ms);
   const day = (date.getUTCDay() + 6) % 7;
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - day);

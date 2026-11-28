@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mondayOf } from './gates.js';
 import { hasVisibleCharacter } from './visible.js';
 
 /**
@@ -296,3 +297,147 @@ export const LearnListSchema = z.object({
     .max(MAX_LEARN_KEYS),
 });
 export type LearnList = z.infer<typeof LearnListSchema>;
+
+/** One slice in Released, as far as Learn knows it. */
+export interface ReleasedSliceLearn {
+  key: string;
+  title: string;
+  team: string | null;
+  /** Null where no expectation is written, and so no review date. */
+  reviewOn: string | null;
+  decided: boolean;
+}
+
+export const TeamUndecidedSchema = z.strictObject({
+  /** Null for slices no team owns. */
+  team: z.string().max(200).nullable(),
+  /** Released, no decision, and the review date is still to come. */
+  notReached: z.number().int().min(0),
+  /** Released, no decision, and the review date is today or past. */
+  passed: z.number().int().min(0),
+  /** Released, no decision, and no review date at all. */
+  noDate: z.number().int().min(0),
+});
+export type TeamUndecided = z.infer<typeof TeamUndecidedSchema>;
+
+export const PassedReviewSchema = z.strictObject({
+  key: z.string().max(100),
+  /** As the tracker gave it: untrusted, only ever shown as text. */
+  title: z.string().max(500),
+  team: z.string().max(200).nullable(),
+  reviewOn: z.string().max(10),
+  /** Whole days since the review date: 0 when it is today. */
+  days: z.number().int().min(0),
+});
+export type PassedReview = z.infer<typeof PassedReviewSchema>;
+
+/**
+ * Released and not decided: per team, split by the review date, and the slices whose review date
+ * is today or past, oldest first. A count of the team's system: nothing here is of a person.
+ */
+export function releasedNotDecided(
+  slices: readonly ReleasedSliceLearn[],
+  today: string,
+): { teams: TeamUndecided[]; passed: PassedReview[] } {
+  const teams = new Map<string | null, TeamUndecided>();
+  const passed: PassedReview[] = [];
+  for (const slice of slices) {
+    if (slice.decided) continue;
+    let held = teams.get(slice.team);
+    if (!held) {
+      held = { team: slice.team, notReached: 0, passed: 0, noDate: 0 };
+      teams.set(slice.team, held);
+    }
+    if (slice.reviewOn === null) held.noDate += 1;
+    else {
+      const review = reviewDateSaid(slice.reviewOn, today);
+      if (review.state === 'to-come') held.notReached += 1;
+      else {
+        held.passed += 1;
+        passed.push({
+          key: slice.key,
+          title: slice.title.slice(0, 500),
+          team: slice.team,
+          reviewOn: slice.reviewOn,
+          days: review.days,
+        });
+      }
+    }
+  }
+  return {
+    // By name, and the slices no team owns last.
+    teams: [...teams.values()].sort((a, b) =>
+      a.team === null ? 1 : b.team === null ? -1 : a.team < b.team ? -1 : a.team > b.team ? 1 : 0,
+    ),
+    passed: passed.sort((a, b) =>
+      a.reviewOn < b.reviewOn ? -1 : a.reviewOn > b.reviewOn ? 1 : a.key < b.key ? -1 : 1,
+    ),
+  };
+}
+
+export const UndecidedWeekSchema = z.strictObject({
+  /** The Monday the week starts on, in UTC. */
+  week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  /** How many slices were released and not decided at the end of the week (or now, for the week under way). */
+  count: z.number().int().min(0),
+});
+export type UndecidedWeek = z.infer<typeof UndecidedWeekSchema>;
+
+const WEEK_MS = 7 * DAY_MS;
+
+/**
+ * Released and not decided, for each week of a period: a slice counts from the week it was
+ * released until it is decided, or leaves Released. Times are milliseconds; null for "has not
+ * happened". A slice whose release time is not known counts only in the week under way, where
+ * it is known to be so. It takes no name and gives none back.
+ */
+export function undecidedByWeek(
+  items: ReadonlyArray<{ releasedAt: number | null; decidedAt: number | null; leftAt: number | null }>,
+  period: { since: Date; until: Date },
+): UndecidedWeek[] {
+  const weeks: UndecidedWeek[] = [];
+  const until = period.until.getTime();
+  for (let start = mondayOf(period.since.getTime()); start < until; start += WEEK_MS) {
+    const end = Math.min(start + WEEK_MS, until);
+    const last = start + WEEK_MS >= until;
+    let count = 0;
+    for (const item of items) {
+      const over = Math.min(
+        item.decidedAt ?? Number.POSITIVE_INFINITY,
+        item.leftAt ?? Number.POSITIVE_INFINITY,
+      );
+      if (over <= end) continue;
+      if (item.releasedAt === null ? last : item.releasedAt <= end) count += 1;
+    }
+    weeks.push({ week: new Date(start).toISOString().slice(0, 10), count });
+  }
+  return weeks;
+}
+
+/** Released and not decided, for one team or for all: what the Upstream board and the walk show. */
+export const ReleasedNotDecidedSchema = z.strictObject({
+  team: z.string().max(200).nullable(),
+  generatedAt: z.iso.datetime(),
+  teams: z.array(TeamUndecidedSchema).max(200),
+  /** Review date today or past and no decision, oldest first: at most 20 are listed. */
+  passed: z.array(PassedReviewSchema).max(20),
+  /** How many more are past their review date than are listed. */
+  more: z.number().int().min(0),
+  /** How many released slices' notes were not read: more than are read for one answer. */
+  notRead: z.number().int().min(0),
+  notes: z.array(z.string().max(600)).max(10),
+});
+export type ReleasedNotDecided = z.infer<typeof ReleasedNotDecidedSchema>;
+
+/** What the walk of the board says of Learn: those past their review date, and the counts for the team shown. */
+export const BoardLearnSchema = z.strictObject({
+  passed: z.array(PassedReviewSchema).max(10),
+  more: z.number().int().min(0),
+  counts: z.strictObject({
+    notReached: z.number().int().min(0),
+    passed: z.number().int().min(0),
+    noDate: z.number().int().min(0),
+  }),
+  notRead: z.number().int().min(0),
+});
+export type BoardLearn = z.infer<typeof BoardLearnSchema>;

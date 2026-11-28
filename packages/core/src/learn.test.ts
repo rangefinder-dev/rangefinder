@@ -7,7 +7,9 @@ import {
   LearnDecisionNoteSchema,
   LearnDecisionRequestSchema,
   learnDecisionNoteLines,
+  releasedNotDecided,
   reviewDateSaid,
+  undecidedByWeek,
 } from './learn.js';
 
 const line = {
@@ -123,4 +125,58 @@ test('a Learn decision request: stop says what happens to the flag, only change 
   expect(ok({ ...base, decision: 'continue', by: 'Someone Else' })).toBe(false);
   expect(ok({ ...base, decision: 'continue', seen: [{ result: 'met', line: 'Yes.' }] })).toBe(true);
   expect(ok({ ...base, decision: 'continue', seen: [{ result: 'sort of', line: 'Yes.' }] })).toBe(false);
+});
+
+test('released and not decided is counted per team, split by the review date, and those past it are listed oldest first', () => {
+  const slice = (key: string, team: string | null, reviewOn: string | null, decided = false) => ({
+    key,
+    title: `Title of ${key}`,
+    team,
+    reviewOn,
+    decided,
+  });
+  const counted = releasedNotDecided(
+    [
+      slice('A-1', 'claims', '2026-12-10'),
+      slice('A-2', 'claims', '2026-11-20'),
+      slice('A-3', 'claims', null),
+      slice('A-4', 'claims', '2026-11-01', true),
+      slice('B-1', 'sales', '2026-11-28'),
+      slice('B-2', 'sales', '2026-10-30'),
+      slice('C-1', null, null),
+    ],
+    '2026-11-28',
+  );
+  expect(counted.teams).toEqual([
+    { team: 'claims', notReached: 1, passed: 1, noDate: 1 },
+    { team: 'sales', notReached: 0, passed: 2, noDate: 0 },
+    { team: null, notReached: 0, passed: 0, noDate: 1 },
+  ]);
+  // A review date of today has been reached: it is due, with the ones past it.
+  expect(counted.passed.map((one) => [one.key, one.reviewOn, one.days])).toEqual([
+    ['B-2', '2026-10-30', 29],
+    ['A-2', '2026-11-20', 8],
+    ['B-1', '2026-11-28', 0],
+  ]);
+  expect(JSON.stringify(counted)).not.toContain('A-4');
+});
+
+test('released and not decided by week: a slice counts from the week it was released until it is decided or closed', () => {
+  const at = (day: string) => Date.parse(`${day}T12:00:00Z`);
+  const weeks = undecidedByWeek(
+    [
+      { releasedAt: at('2026-11-03'), decidedAt: null, leftAt: null },
+      { releasedAt: at('2026-11-10'), decidedAt: at('2026-11-18'), leftAt: null },
+      { releasedAt: at('2026-11-10'), decidedAt: null, leftAt: at('2026-11-25') },
+      // When it was released is not known: it is counted in no week but the one under way.
+      { releasedAt: null, decidedAt: null, leftAt: null },
+    ],
+    { since: new Date('2026-11-02T00:00:00Z'), until: new Date('2026-11-28T09:00:00Z') },
+  );
+  expect(weeks).toEqual([
+    { week: '2026-11-02', count: 1 },
+    { week: '2026-11-09', count: 3 },
+    { week: '2026-11-16', count: 2 },
+    { week: '2026-11-23', count: 2 },
+  ]);
 });

@@ -27,7 +27,8 @@ export function setup(
     ...(options.config ?? {}),
   });
   const deps: Deps = compose(config, {});
-  let now = NOW;
+  // The sample data is dated from the real day: a test about what is released lately goes by it.
+  let now = options.clock === 'real' ? new Date() : NOW;
   deps.clock = { now: () => now };
   if (options.writes === false) deps.trackerWriter = null;
   deps.identity = {
@@ -36,7 +37,12 @@ export function setup(
       return { id: who, name: who === 'ana' ? 'Ana Lima' : `Person ${who}`, email: `${who}@example.test` };
     },
   };
-  const app = createApp(deps, { logError: () => undefined, releasePack: { keptMs: 0 } });
+  const app = createApp(deps, {
+    logError: () => undefined,
+    releasePack: { keptMs: 0 },
+    // Nothing a report reads is held between requests: a test changes what there is to read.
+    reporting: { keptMs: 0 },
+  });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
     app.request(path, { method: 'POST', headers: { ...JSON_TYPE, ...headers }, body: JSON.stringify(body) });
   const learn = async (key = 'CLAIM-2') =>
@@ -362,4 +368,84 @@ test('where the tracker has no Closed stage mapped the Learn section still works
   (deps.config as { tracker: unknown }).tracker = { kind: 'jira', statusMap: { Done: 'released' } };
   expect((await learn()).closedMapped).toBe(false);
   expect((await post(DECIDE, { decision: 'continue', why: 'Fine.', seen: [] })).status).toBe(200);
+});
+
+const dayFrom = (days: number): string => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+const json = async (app: ReturnType<typeof setup>['app'], path: string) => {
+  const res = await app.request(path);
+  // biome-ignore lint/suspicious/noExplicitAny: a response body as it arrived; each test says what it expects of it
+  return { status: res.status, body: (await res.json()) as any };
+};
+/** QUOTE-1 with a review date ten days past, QUOTE-6 with one to come: both released, team sales. */
+async function releasedWorld(config: Record<string, unknown> = {}) {
+  const world = setup({ clock: 'real', config });
+  for (const [key, days] of [
+    ['QUOTE-1', -10],
+    ['QUOTE-6', 20],
+  ] as const) {
+    const res = await world.post(`/api/slices/${key}/learn/expectation`, {
+      lines: [{ expect: `What ${key} should show.` }],
+      reviewOn: dayFrom(days),
+    });
+    expect(res.status).toBe(200);
+  }
+  return world;
+}
+
+test('released and not decided: counted per team and split by the review date; a decision takes a slice out', async () => {
+  const { app, post } = await releasedWorld();
+  const first = await json(app, '/api/learn/undecided?team=sales');
+  expect(first.status).toBe(200);
+  expect(first.body.teams).toEqual([{ team: 'sales', notReached: 1, passed: 1, noDate: 0 }]);
+  expect(first.body.passed).toEqual([
+    { key: 'QUOTE-1', title: expect.any(String), team: 'sales', reviewOn: dayFrom(-10), days: 10 },
+  ]);
+  expect(first.body.notRead).toBe(0);
+  // Never per person: the answer has no name in it, and no place for one.
+  expect(JSON.stringify(first.body)).not.toMatch(/Ana Lima/);
+  const decided = await post('/api/slices/QUOTE-1/learn/decision', {
+    decision: 'continue',
+    why: 'It did what we hoped.',
+    seen: [{ result: 'met', line: 'Yes.' }],
+  });
+  expect(decided.status).toBe(200);
+  const after = await json(app, '/api/learn/undecided?team=sales');
+  expect(after.body.teams).toEqual([{ team: 'sales', notReached: 1, passed: 0, noDate: 0 }]);
+  expect(after.body.passed).toEqual([]);
+  expect((await json(setup({ module: false }).app, '/api/learn/undecided')).status).toBe(404);
+});
+
+test('the walk of the board lists the slices released and past their review date with no decision, oldest first; with the module off it says nothing', async () => {
+  const { app } = await releasedWorld();
+  const board = (await json(app, '/api/board?team=sales')).body;
+  expect(board.learn.passed.map((one: { key: string }) => one.key)).toEqual(['QUOTE-1']);
+  expect(board.learn.counts).toEqual({ notReached: 1, passed: 1, noDate: 0 });
+  expect((await json(setup({ module: false }).app, '/api/board?team=sales')).body.learn).toBeUndefined();
+});
+
+test('the five-part report counts released and not decided for each week, and names nobody; the roadmap says nothing of it', async () => {
+  const { app, post } = await releasedWorld({
+    modules: { plan: false, review: true, boardSummary: true, release: true, reporting: true },
+    reporting: { weeks: 6 },
+  });
+  // A period that reaches now: its last week is the one under way, counted as it stands.
+  const REPORT = `/api/reporting/report?since=${dayFrom(-10)}`;
+  const said = await json(app, REPORT);
+  expect(said.status).toBe(200);
+  expect(said.body.markdown ?? JSON.stringify(said.body)).toContain('Released');
+  const counted = said.body.report.releasedNotDecided;
+  expect(counted.weeks.length).toBeGreaterThanOrEqual(1);
+  for (const week of counted.weeks) expect(Object.keys(week).sort()).toEqual(['count', 'week']);
+  const before: number = counted.weeks.at(-1).count;
+  expect(before).toBeGreaterThanOrEqual(2);
+  expect(JSON.stringify(counted)).not.toMatch(/Ana Lima|QUOTE-/);
+  await post('/api/slices/QUOTE-1/learn/decision', {
+    decision: 'continue',
+    why: 'Fine.',
+    seen: [{ result: 'met', line: 'Yes.' }],
+  });
+  const after = (await json(app, REPORT)).body.report.releasedNotDecided;
+  expect(after.weeks.at(-1).count).toBe(before - 1);
+  const roadmap = await json(app, '/api/roadmap');
+  expect(JSON.stringify(roadmap.body)).not.toMatch(/not decided|review date/i);
 });

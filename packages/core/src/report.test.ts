@@ -389,3 +389,39 @@ describe('gate comments in the report', () => {
     expect(ReportSchema.safeParse(report({ gateComments })).success).toBe(true);
   });
 });
+
+describe('released and not decided in the report', () => {
+  const releasedNotDecided = {
+    weeks: [
+      { week: '2026-11-16', count: 0 },
+      { week: '2026-11-23', count: 3 },
+    ],
+    notes: ['Slices in Released with no Learn decision at the end of each week of the period.'],
+  };
+
+  it('is counted by week, after the five parts and before the trends', () => {
+    const text = reportMarkdown(report({ releasedNotDecided }));
+    expect(text).toContain('## Released and not decided');
+    expect(text).toContain(
+      'Slices in Released with no Learn decision (continue, change or stop), at the end of each week. Released is not done. A count for the team, never by person.',
+    );
+    expect(text).toContain('- Week of 2026-11-16: 0.');
+    expect(text).toContain('- Week of 2026-11-23: 3.');
+    expect(text.indexOf('## Released and not decided')).toBeGreaterThan(
+      text.indexOf('## 5. What has changed'),
+    );
+    expect(text.indexOf('## Released and not decided')).toBeLessThan(text.indexOf('## Trends'));
+    expect(reportPlain(report({ releasedNotDecided }))).toContain('Week of 2026-11-23: 3.');
+  });
+
+  it('a report without it says nothing of it, and the shape has no place for a name or a slice', () => {
+    expect(reportMarkdown(report())).not.toContain('Released and not decided');
+    expect(
+      ReportSchema.safeParse(
+        report({
+          releasedNotDecided: { ...releasedNotDecided, weeks: [{ week: '2026-11-23', count: 1, by: 'Ana' }] },
+        }),
+      ).success,
+    ).toBe(false);
+  });
+});

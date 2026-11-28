@@ -10,6 +10,7 @@ import {
   weekStart,
 } from './flow.js';
 import { GateIdSchema, GateWeekSchema } from './gates.js';
+import { UndecidedWeekSchema } from './learn.js';
 import { isLinkUrl, LinkUrlSchema } from './slice.js';
 import { StageSchema } from './stage.js';
 
@@ -133,6 +134,13 @@ export const ReportSchema = z.strictObject({
       weeks: z.array(GateWeekSchema).max(60),
       notes: Notes,
     })
+    .optional(),
+  /**
+   * Only with the release module on: how many slices were released and not yet decided (no Learn
+   * decision) at the end of each week of the period. A count for the team: no place for a person.
+   */
+  releasedNotDecided: z
+    .strictObject({ weeks: z.array(UndecidedWeekSchema).max(60), notes: Notes })
     .optional(),
 });
 export type Report = z.infer<typeof ReportSchema>;
@@ -408,6 +416,17 @@ function render(report: Report, own: Own, markdown: boolean): string {
     }
     out.push('');
     notes(said);
+  }
+
+  if (report.releasedNotDecided) {
+    out.push(heading(2, 'Released and not decided'), '');
+    out.push(
+      'Slices in Released with no Learn decision (continue, change or stop), at the end of each week. Released is not done. A count for the team, never by person.',
+      '',
+    );
+    for (const week of report.releasedNotDecided.weeks) out.push(`- Week of ${week.week}: ${week.count}.`);
+    out.push('');
+    notes(report.releasedNotDecided.notes);
   }
 
   out.push(heading(2, 'Trends'), '');

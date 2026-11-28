@@ -1,4 +1,4 @@
-import type { Deps } from '@rangefinder-dev/compose';
+import { chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import {
   type ErrorResponse,
   ExpectationRequestSchema,
@@ -6,11 +6,13 @@ import {
   type LearnList,
   type LearnResponse,
   MAX_LEARN_KEYS,
+  type ReleasedNotDecided,
   type User,
 } from '@rangefinder-dev/core';
 import type { Context, Hono } from 'hono';
 import type { z } from 'zod';
 import { LearnRequestError, learnFor, readLearn, recordLearnDecision, writeExpectation } from './learn.js';
+import { releasedNotDecidedFor } from './learn-undecided.js';
 
 type Env = {
   Variables: { user: User; deps: Deps };
@@ -83,4 +85,12 @@ export function registerLearnRoutes(app: Hono<Env>, on: boolean, options: LearnR
       return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return answering<LearnList>((inner) => learnFor(inner.get('deps'), keys))(c);
   });
+  // Released and not decided, per team: read beside the Upstream board and never as part of it.
+  app.get(
+    '/api/learn/undecided',
+    answering<ReleasedNotDecided>((c) => {
+      const deps = c.get('deps');
+      return releasedNotDecidedFor(deps, chooseTeam(deps.config, c.req.query('team')));
+    }),
+  );
 }

@@ -23,6 +23,7 @@ import {
   type User,
 } from '@rangefinder-dev/core';
 import {
+  type NoteReader,
   newestReadable,
   oneAtATime,
   PortUnavailableError,
@@ -78,7 +79,7 @@ export interface Kept<T> {
 
 /** One note of a kind that is one thing at a time and names its slice, read by the rule every such note goes by. */
 export async function readKept<T extends { sliceKey: string }>(
-  deps: Pick<Deps, 'tracker'>,
+  deps: { tracker: NoteReader },
   sliceKey: string,
   marker: string,
   what: string,
@@ -101,7 +102,7 @@ const parseExpectation = (text: string): ExpectationNote | null => {
   return read.success ? read.data : null;
 };
 
-export const readExpectationNote = (deps: Pick<Deps, 'tracker'>, sliceKey: string) =>
+export const readExpectationNote = (deps: { tracker: NoteReader }, sliceKey: string) =>
   readKept(deps, sliceKey, EXPECTATION_MARKER, 'what this slice is expected to show', parseExpectation);
 
 export const DECISION_MARKER = 'learn-decision';
@@ -111,7 +112,7 @@ const parseDecision = (text: string): LearnDecisionNote | null => {
   return read.success ? read.data : null;
 };
 
-export const readDecisionNote = (deps: Pick<Deps, 'tracker'>, sliceKey: string) =>
+export const readDecisionNote = (deps: { tracker: NoteReader }, sliceKey: string) =>
   readKept(deps, sliceKey, DECISION_MARKER, 'the Learn decision of this slice', parseDecision);
 
 const shownDecision = ({ replaced: _replaced, ...one }: LearnDecision): ShownLearnDecision => one;

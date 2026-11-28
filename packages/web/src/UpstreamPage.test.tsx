@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1410,5 +1410,71 @@ describe('a spike and enabling work on the upstream board', () => {
     expect(screen.getByRole('link', { name: /CLAIM-16/ })).toHaveTextContent('Enabling work');
     expect(screen.getAllByText('Spike')).toHaveLength(1);
     expect(screen.getAllByText('Enabling work')).toHaveLength(1);
+  });
+});
+
+describe('released and not decided, on the Released column', () => {
+  const undecided = (teams: unknown[]) => ({
+    team: null,
+    generatedAt: '2026-11-28T09:00:00.000Z',
+    teams,
+    passed: [],
+    more: 0,
+    notRead: 0,
+    notes: [],
+  });
+  const serve = (teams: unknown[], release = true) => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/learn/undecided')
+        ? jsonResponse(200, undecided(teams))
+        : String(input).startsWith('/api/learn/due')
+          ? jsonResponse(200, {
+              team: null,
+              generatedAt: '2026-11-28T09:00:00.000Z',
+              due: [],
+              more: 0,
+              notRead: 0,
+            })
+          : jsonResponse(200, sixColumns()),
+    );
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: true, release }}>
+        <MemoryRouter>
+          <UpstreamPage />
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    return fetchMock;
+  };
+
+  it('says how many, split by the review date, counted for every team shown; read beside the board', async () => {
+    const fetchMock = serve([
+      { team: 'claims', notReached: 1, passed: 1, noDate: 0 },
+      { team: 'sales', notReached: 0, passed: 1, noDate: 2 },
+    ]);
+    expect(
+      await screen.findByText(
+        'Released and not decided: 5 slices. 2 at or past the review date, 1 not yet at it, 2 with no review date.',
+      ),
+    ).toBeVisible();
+    expect(
+      fetchMock.mock.calls
+        .map((call) => String(call[0]))
+        .filter((url) => url.startsWith('/api/learn/undecided')),
+    ).toEqual(['/api/learn/undecided']);
+  });
+
+  it('says none when there is none, and asks nothing with the release module off', async () => {
+    serve([]);
+    expect(await screen.findByText('Released and not decided: none.')).toBeVisible();
+    cleanup();
+    const off = serve([], false);
+    await screen.findByRole('heading', { level: 1, name: 'Upstream' });
+    await screen.findAllByRole('heading', { level: 3 });
+    expect(
+      off.mock.calls.map((call) => String(call[0])).filter((url) => url.startsWith('/api/learn')),
+    ).toEqual([]);
+    expect(screen.queryByText(/Released and not decided/)).toBeNull();
   });
 });

@@ -9,6 +9,8 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   type BoardGates,
   BoardGatesSchema,
+  type BoardLearn,
+  BoardLearnSchema,
   type BoardSpecify,
   BoardSpecifySchema,
   flagStageMismatch,
@@ -46,6 +48,11 @@ export const BoardResponseSchema = z.object({
    * recorded for it. A move made in Jira itself is pointed out here, afterwards. Advice.
    */
   gates: BoardGatesSchema.optional(),
+  /**
+   * Present only with the release module on: the slices released and past their review date with
+   * no Learn decision, oldest first, and the counts for the team shown. Advice.
+   */
+  learn: BoardLearnSchema.optional(),
 });
 export type BoardResponse = z.infer<typeof BoardResponseSchema>;
 
@@ -197,6 +204,8 @@ export async function buildBoard(
     shaped?: (slices: readonly Slice[]) => Promise<ShapedAhead | undefined>;
     /** What the gates say of the slices listed, for the team shown. Left out, the walk says nothing of them. */
     gates?: (slices: readonly Slice[], team: string | null) => Promise<BoardGates>;
+    /** Released and not decided, for the team shown. Left out, the walk says nothing of it. */
+    learn?: (team: string | null) => Promise<BoardLearn | undefined>;
   } = {},
 ): Promise<BoardResponse> {
   const flight = async () => {
@@ -241,7 +250,9 @@ export async function buildBoard(
   const specify = options.specify ? await options.specify(list.slices) : undefined;
   const gates = options.gates ? await options.gates([...list.slices, ...released], team) : undefined;
   const shaped = options.shaped ? await options.shaped(list.slices) : undefined;
+  const learn = options.learn ? await options.learn(team) : undefined;
   return {
+    ...(learn ? { learn } : {}),
     ...(specify ? { specify } : {}),
     ...(shaped ? { shaped } : {}),
     ...(gates ? { gates } : {}),

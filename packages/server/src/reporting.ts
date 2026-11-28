@@ -31,6 +31,7 @@ import {
   type StageHistory,
   StageHistorySchema,
   stageIndex,
+  undecidedByWeek,
 } from '@rangefinder-dev/core';
 import { type NoteReader, notesOnce, PortUnavailableError } from '@rangefinder-dev/ports';
 import { RELEASE_DECISION_MARKER, readDecisions } from '@rangefinder-dev/release';
@@ -39,6 +40,7 @@ import { readSpecification, SPEC_LOG_MARKER, SPEC_MARKER } from '@rangefinder-de
 import { z } from 'zod';
 import { buildBoard } from './board.js';
 import { gateComments } from './gates.js';
+import { DECISION_MARKER, EXPECTATION_MARKER, readDecisionNote } from './learn.js';
 import { compareSliceKeys, inBatches, listTeams } from './slices.js';
 
 /**
@@ -136,6 +138,8 @@ interface TicketNotes {
   spec: { openQuestions: SpecQuestion[]; decisions: SpecDecision[] } | 'unreadable' | null;
   decisions: ReleaseDecision[] | 'unreadable';
   rung: Rung | null | 'unreadable';
+  /** With the release module on: whether a Learn decision is kept, and when the earliest still kept was made. */
+  learn: { decidedAt: number | null } | 'unreadable' | null;
 }
 
 const HISTORY_MISSING =
@@ -531,13 +535,23 @@ export class Reporting {
 
   /** One ticket's notes: one reading of the ticket, held, whatever reports ask for it. */
   #ticket(deps: ReportingDeps, key: string, specifyOn: boolean, releaseOn: boolean): Promise<TicketNotes> {
+    const learnOn = deps.config.modules.release === true;
     return this.#holds(deps.tracker).notes.get(key, async () => {
       const markers = [
         ...(specifyOn ? [SPEC_MARKER, SPEC_LOG_MARKER] : []),
         ...(releaseOn ? [RELEASE_DECISION_MARKER, FLAG_NOTE_MARKER] : []),
+        ...(learnOn ? [EXPECTATION_MARKER, DECISION_MARKER] : []),
       ];
       const reader: NoteReader = notesOnce(deps.tracker, markers);
-      const notes: TicketNotes = { spec: null, decisions: [], rung: null };
+      const notes: TicketNotes = { spec: null, decisions: [], rung: null, learn: null };
+      if (learnOn) {
+        const decided = await readDecisionNote({ tracker: reader }, key);
+        const first = decided.note?.decisions.at(-1)?.at;
+        notes.learn =
+          decided.problem !== null
+            ? 'unreadable'
+            : { decidedAt: first === undefined ? null : Date.parse(first) };
+      }
       if (specifyOn) {
         const kept = await readSpecification(reader, key);
         if (kept.state === 'kept') {
@@ -664,6 +678,8 @@ export class Reporting {
     const decisions = new Map<string, ReleaseDecision[]>();
     const rungs = new Map<string, Rung | null | 'unreadable'>();
     let notRead = 0;
+    /** How many tickets' notes this report has asked for: the Learn count below shares the bound. */
+    let ticketsAsked = 0;
     if ((specifyOn || releaseOn) && base.unknown === null) {
       const started = stageIndex('being-sliced');
       const candidates = [
@@ -680,6 +696,7 @@ export class Reporting {
       ];
       const looked = candidates.slice(0, MAX_REPORT_TICKET_READS);
       notRead = candidates.length - looked.length;
+      ticketsAsked = looked.length;
       const wasDelivered = new Set(delivered);
       let read = 0;
       try {
@@ -749,6 +766,68 @@ export class Reporting {
         report.missing = [
           ...report.missing,
           'The gate logs could not be read, so gate comments are not counted here.',
+        ].slice(0, 20);
+      }
+    }
+    // With the release module on: released and not yet decided, at the end of each week of the
+    // period. From the history already read and the notes of the tickets, each read once and
+    // held: nothing more is asked of the tracker's lists, and the bound on tickets read is shared.
+    if (config.modules.release === true && base.unknown === null && base.history !== null) {
+      // Only the slices the tracker still lists: a ticket it no longer gives has no notes to read.
+      const listed = new Set(slices.map((slice) => slice.key));
+      const stood = base.history.flatMap((item) => {
+        if (item.kind !== 'slice' || !listed.has(item.key)) return [];
+        const last = item.transitions.at(-1)?.stage;
+        if (last !== 'released' && last !== 'closed') return [];
+        let releasedAt: number | null = null;
+        let closedAt: number | null = null;
+        for (const move of item.transitions) {
+          const at = Date.parse(move.at);
+          if (!Number.isFinite(at)) continue;
+          if (move.stage === 'released') releasedAt = at;
+          if (move.stage === 'closed') closedAt = at;
+        }
+        return [
+          {
+            key: item.key,
+            releasedAt,
+            leftAt: last === 'closed' ? closedAt : null,
+            closed: last === 'closed',
+          },
+        ];
+      });
+      const room = Math.max(0, MAX_REPORT_TICKET_READS - ticketsAsked);
+      const held = this.#holds(deps.tracker).notes;
+      const looked = stood.filter((one, at) => held.has(one.key) || at < room);
+      const items: Array<{ releasedAt: number | null; decidedAt: number | null; leftAt: number | null }> = [];
+      let unknown = stood.length - looked.length;
+      try {
+        await inBatches(looked, READS_AT_ONCE, async (one) => {
+          const notes = await this.#ticket(deps, one.key, specifyOn, releaseOn);
+          // Closed with no record of when: there is no week it can be placed in.
+          if (notes.learn === null || notes.learn === 'unreadable' || (one.closed && one.leftAt === null)) {
+            unknown += 1;
+            return;
+          }
+          items.push({ releasedAt: one.releasedAt, decidedAt: notes.learn.decidedAt, leftAt: one.leftAt });
+        });
+        report.releasedNotDecided = {
+          weeks: undecidedByWeek(items, period).slice(-60),
+          notes: [
+            'Slices in Released with no Learn decision at the end of each week of the period, from the history read; a week still under way is counted as it stands now. A count for the team, never by person.',
+            ...(unknown > 0
+              ? [
+                  `${unknown} released slice${unknown === 1 ? ' is' : 's are'} left out: ${unknown === 1 ? 'its' : 'their'} notes were not read or could not be read, or when ${unknown === 1 ? 'it was' : 'they were'} closed is not known.`,
+                ]
+              : []),
+          ],
+        };
+      } catch (error) {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        this.#logError(error);
+        report.missing = [
+          ...report.missing,
+          'The notes of the released slices could not be read, so released and not decided is not counted here.',
         ].slice(0, 20);
       }
     }
