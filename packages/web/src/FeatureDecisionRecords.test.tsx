@@ -48,6 +48,21 @@ describe('the decision records of a feature', () => {
     ).toBeVisible();
   });
 
+  // D2: the book-aligned prompt for drafting a decision record, to copy.
+  it('offers a prompt for drafting a decision record, filled with the feature, as text to copy', async () => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+    mockFetch(jsonResponse(200, page()));
+    render(<FeatureDecisionRecords featureKey="CLAIM-100" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Copy a prompt for this: a decision record draft' }),
+    );
+    expect(copied[0]).toContain('Draft a decision record for a decision made for the feature Make a claim');
+  });
+
   it('a person records the day and the one line for one record: one explicit act, and the list is then what the server answers', async () => {
     const fetchMock = mockFetch();
     const sent: unknown[] = [];
@@ -95,7 +110,7 @@ describe('the decision records of a feature', () => {
     mockFetch(jsonResponse(200, page({ canWrite: false, notices: ['A note could not be read.'] })));
     const { unmount } = render(<FeatureDecisionRecords featureKey="CLAIM-100" />);
     await screen.findByRole('list', { name: 'Decision records, newest first' });
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
     expect(screen.getByText('A note could not be read.')).toBeVisible();
     unmount();
     forgetEverything();

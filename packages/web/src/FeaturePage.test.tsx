@@ -180,6 +180,15 @@ describe('a feature’s page', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: async (text: string) => void copied.push(text) } });
     await heading();
     expect(posts()).toEqual([]);
+    // D2: a prompt for drafting candidate slices in the person's own agent, to copy: no model is called.
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Copy a prompt for this: drafting candidate slices' }),
+    );
+    expect(copied.at(-1)).toContain('Here is the feature Make a claim as it appears on our roadmap');
+    expect(copied.at(-1)).toContain('- Make a claim, slice 1: claim for one item');
+    expect(copied.at(-1)).not.toContain('Try the photo library');
+    expect(posts()).toEqual([]);
+    copied.length = 0;
     await userEvent.type(
       screen.getByLabelText('What is known about the feature, pasted (optional)'),
       'Photos matter.',

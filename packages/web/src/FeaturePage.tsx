@@ -1,4 +1,5 @@
 import {
+  candidateSlicesPrompt,
   type FeatureSlicingResponse,
   FeatureSlicingResponseSchema,
   MAX_FUND_LINE,
@@ -14,6 +15,7 @@ import {
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { CopyPrompt } from './CopyPrompt';
 import { forgetAfterWrite } from './cache';
 import { FeatureDecisionRecords } from './FeatureDecisionRecords';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
@@ -505,6 +507,16 @@ export function FeaturePage() {
       <Fund data={data} path={path} onWritten={setWritten} />
       {/* Shape is part of Specify: with it off nothing is asked for and nothing is shown. */}
       {specifyOn && <FeatureDecisionRecords featureKey={data.feature.key} />}
+      {/* For a slicing session: a prompt for the person's own agent, to copy. No model is called by it. */}
+      {specifyOn && (
+        <CopyPrompt
+          what="drafting candidate slices"
+          text={candidateSlicesPrompt({
+            feature: data.feature.title,
+            slices: data.slices.filter((slice) => !slice.kind).map((slice) => slice.title),
+          })}
+        />
+      )}
       {specifyOn && <Candidates path={path} given={data.slices.filter((slice) => !slice.kind).length} />}
     </section>
   );

@@ -224,7 +224,10 @@ describe("a slice's shape, on its page", () => {
     expect(
       screen.getByText('Writing to the tracker is switched off here, so the shape cannot be kept.'),
     ).toBeVisible();
-    expect(screen.queryAllByRole('button')).toEqual([]);
+    // Nothing here acts on the tracker. The one button left copies a prompt, and writes nothing.
+    expect(screen.queryAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Copy a prompt for this: a solution design outline',
+    ]);
   });
 
   it('with the Specify module off it renders nothing and asks for nothing', () => {
@@ -363,5 +366,33 @@ describe('when a linked document was last checked against the code or the system
     await heading();
     expect(screen.getByText('Never checked against the code or the system.')).toBeVisible();
     expect(screen.queryByRole('group', { name: /Record a check/ })).toBeNull();
+  });
+});
+
+// D2: the book-aligned prompt for outlining a solution design, to copy.
+describe('a prompt to copy for the solution design', () => {
+  it('is offered where the solution design is linked, filled with the slice, its feature and the labels of its decision records; nothing is sent', async () => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+    const { posts } = start(() =>
+      jsonResponse(
+        200,
+        pageOf({
+          feature: featureOf({ decisionRecords: [link('https://wiki.example.com/adr/7', 'ADR 7')] }),
+        }),
+      ),
+    );
+    await heading();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Copy a prompt for this: a solution design outline' }),
+    );
+    expect(copied[0]).toContain(
+      'Draft a solution design for the feature Make a claim, for the slice CLAIM-2',
+    );
+    expect(copied[0]).toContain('- ADR 7 https://wiki.example.com/adr/7');
+    expect(posts()).toEqual([]);
   });
 });

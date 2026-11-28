@@ -9,10 +9,12 @@ import {
   MAX_SHAPE_URL,
   type ShapeResponse,
   ShapeResponseSchema,
+  solutionDesignPrompt,
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import type { z } from 'zod';
 import { ApiError } from './api';
+import { CopyPrompt } from './CopyPrompt';
 import { forgetAfterWrite } from './cache';
 import { errorMessage, useLoad } from './load';
 import { useModules } from './modules';
@@ -441,6 +443,17 @@ function ShapeSection({
       )}
       {part('design', 'design', 0)}
       {part('solution-design', 'solution design', 1)}
+      {/* For whoever drafts it: a prompt for their own agent, to copy. No model is called here. */}
+      <CopyPrompt
+        what="a solution design outline"
+        text={solutionDesignPrompt({
+          slice: sliceKey,
+          feature: ofFeature?.feature.title ?? null,
+          decisionRecords: (ofFeature?.shape?.decisionRecords ?? []).map(
+            (record) => `${record.label ? `${record.label} ` : ''}${record.url}`,
+          ),
+        })}
+      />
       <h3>Who is shaping it</h3>
       <p>
         Designer: {kept?.designer ?? 'not named'}. Technical lead: {kept?.technicalLead ?? 'not named'}.

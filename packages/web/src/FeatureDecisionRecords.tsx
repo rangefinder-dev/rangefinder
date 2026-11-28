@@ -1,10 +1,12 @@
 import {
+  decisionRecordPrompt,
   type FeatureShapeResponse,
   FeatureShapeResponseSchema,
   isLinkUrl,
   MAX_DECISION_LINE,
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
+import { CopyPrompt } from './CopyPrompt';
 import { forgetAfterWrite } from './cache';
 import { LoadError, Loading, useLoad } from './load';
 import { explainRefusal, noteRequest, oneLine } from './note-api';
@@ -146,6 +148,12 @@ export function FeatureDecisionRecords({ featureKey }: { featureKey: string }) {
           {notice}
         </p>
       ))}
+      {data !== null && (
+        <CopyPrompt
+          what="a decision record draft"
+          text={decisionRecordPrompt({ feature: data.feature.title })}
+        />
+      )}
       {data !== null &&
         (records.length === 0 ? (
           <p className="muted">

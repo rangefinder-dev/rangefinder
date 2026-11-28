@@ -3,6 +3,7 @@ import {
   type ExpectationLine,
   expectationLineSaid,
   type FlagRemoval,
+  flagRemovalPrompt,
   LEARN_DECISIONS,
   type LearnDecisionKind,
   type LearnList,
@@ -25,6 +26,7 @@ import {
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
 import { ApiError } from './api';
+import { CopyPrompt } from './CopyPrompt';
 import { LearnRefused, learnRequest } from './learn-api';
 import { errorMessage, useLoad } from './load';
 import { useModules } from './modules';
@@ -414,10 +416,12 @@ function DecisionForm({
  */
 function FlagRemovalPrompt({
   path,
+  sliceKey,
   prompt,
   onRaised,
 }: {
   path: string;
+  sliceKey: string;
   prompt: FlagRemoval;
   onRaised: (answer: LearnResponse) => void;
 }) {
@@ -460,6 +464,11 @@ function FlagRemovalPrompt({
         <textarea id={`${id}-text`} readOnly rows={8} value={prompt.text} />
       </div>
       {prompt.task !== null && <p>The flag-removal task is {prompt.task}.</p>}
+      {/* For whoever takes the task: a prompt for their own agent, to copy. No model is called here. */}
+      <CopyPrompt
+        what="removing the flag"
+        text={flagRemovalPrompt({ slice: sliceKey, flagName: prompt.flagName })}
+      />
       {!prompt.canCreate && prompt.whyNot && <p className="muted">{prompt.whyNot}</p>}
       <p>
         <button type="button" className="button" onClick={() => void copy()}>
@@ -585,6 +594,7 @@ function Loaded({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: (() =
       {data.flagRemoval && (
         <FlagRemovalPrompt
           path={path}
+          sliceKey={sliceKey}
           prompt={data.flagRemoval}
           onRaised={(answer) => {
             setWritten(answer);
