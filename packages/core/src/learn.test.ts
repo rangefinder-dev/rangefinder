@@ -4,6 +4,9 @@ import {
   ExpectationRequestSchema,
   expectationNoteLines,
   isRealDay,
+  LearnDecisionNoteSchema,
+  LearnDecisionRequestSchema,
+  learnDecisionNoteLines,
   reviewDateSaid,
 } from './learn.js';
 
@@ -67,4 +70,57 @@ test('a review date is said against today: to come, today, or passed and by how 
   expect(reviewDateSaid('2026-12-10', '2026-11-28')).toEqual({ state: 'to-come', days: 12 });
   expect(reviewDateSaid('2026-11-28', '2026-11-28')).toEqual({ state: 'today', days: 0 });
   expect(reviewDateSaid('2026-11-01', '2026-11-28')).toEqual({ state: 'passed', days: 27 });
+});
+
+test('a Learn decision reads in plain words on the ticket: the decision, why, what was seen against each expectation, and the earlier ones as replaced', () => {
+  const note = LearnDecisionNoteSchema.parse({
+    version: 1,
+    sliceKey: 'CLAIM-7',
+    decisions: [
+      {
+        decision: 'change',
+        why: 'People send photos, but most are refused as blurred.',
+        seen: [{ expect: 'More claims are sent with a photo.', result: 'met', line: '34% in two weeks.' }],
+        followUp: 'CLAIM-31',
+        by: 'Ana Lima',
+        at: '2026-12-10T09:00:00.000Z',
+      },
+      {
+        decision: 'stop',
+        why: 'Too early to tell.',
+        seen: [],
+        flag: 'Left on for the pilot group.',
+        by: 'Ben Okoro',
+        at: '2026-12-01T09:00:00.000Z',
+        replaced: true,
+      },
+    ],
+  });
+  expect(learnDecisionNoteLines(note)).toEqual({
+    summary: 'Learn decision for CLAIM-7: change. Decided by Ana Lima on 2026-12-10.',
+    more: [
+      'Why: People send photos, but most are refused as blurred.',
+      '- Expected: More claims are sent with a photo. Seen: met. 34% in two weeks.',
+      'Follow-up: CLAIM-31',
+      'Earlier decisions, since replaced, newest first:',
+      '- 2026-12-01, Ben Okoro: stop. Why: Too early to tell. What happens to the flag: Left on for the pilot group.',
+    ],
+  });
+});
+
+test('a Learn decision request: stop says what happens to the flag, only change names a follow-up, and who and when are never sent', () => {
+  const ok = (value: unknown) => LearnDecisionRequestSchema.safeParse(value).success;
+  const base = { why: 'It did what we expected.', seen: [] };
+  expect(ok({ ...base, decision: 'continue' })).toBe(true);
+  expect(ok({ ...base, decision: 'change', followUp: 'Shorter form, in the next slice' })).toBe(true);
+  expect(ok({ ...base, decision: 'change' })).toBe(true);
+  expect(ok({ ...base, decision: 'stop', flag: 'Turned off; removed in CLAIM-40.' })).toBe(true);
+  expect(ok({ ...base, decision: 'stop' })).toBe(false);
+  expect(ok({ ...base, decision: 'continue', followUp: 'x' })).toBe(false);
+  expect(ok({ ...base, decision: 'continue', flag: 'x' })).toBe(false);
+  expect(ok({ ...base, decision: 'maybe' })).toBe(false);
+  expect(ok({ decision: 'continue', why: '  ', seen: [] })).toBe(false);
+  expect(ok({ ...base, decision: 'continue', by: 'Someone Else' })).toBe(false);
+  expect(ok({ ...base, decision: 'continue', seen: [{ result: 'met', line: 'Yes.' }] })).toBe(true);
+  expect(ok({ ...base, decision: 'continue', seen: [{ result: 'sort of', line: 'Yes.' }] })).toBe(false);
 });

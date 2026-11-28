@@ -2,6 +2,7 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   type ErrorResponse,
   ExpectationRequestSchema,
+  LearnDecisionRequestSchema,
   type LearnList,
   type LearnResponse,
   MAX_LEARN_KEYS,
@@ -9,7 +10,7 @@ import {
 } from '@rangefinder-dev/core';
 import type { Context, Hono } from 'hono';
 import type { z } from 'zod';
-import { LearnRequestError, learnFor, readLearn, writeExpectation } from './learn.js';
+import { LearnRequestError, learnFor, readLearn, recordLearnDecision, writeExpectation } from './learn.js';
 
 type Env = {
   Variables: { user: User; deps: Deps };
@@ -66,6 +67,12 @@ export function registerLearnRoutes(app: Hono<Env>, on: boolean, options: LearnR
     '/api/slices/:key/learn/expectation',
     writing(ExpectationRequestSchema, (c, request) =>
       writeExpectation(c.get('deps'), key(c), request, c.get('user')),
+    ),
+  );
+  app.post(
+    '/api/slices/:key/learn/decision',
+    writing(LearnDecisionRequestSchema, (c, request) =>
+      recordLearnDecision(c.get('deps'), key(c), request, c.get('user')),
     ),
   );
   // What several slices hold, read beside a release's page and never as part of its pack.

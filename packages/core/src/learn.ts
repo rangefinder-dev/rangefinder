@@ -135,11 +135,147 @@ export const ExpectationSchema = shownExpectation.extend({
 });
 export type Expectation = z.infer<typeof ExpectationSchema>;
 
+/** The three decisions a review ends in. */
+export const LEARN_DECISIONS = ['continue', 'change', 'stop'] as const;
+export const LearnDecisionKindSchema = z.enum(LEARN_DECISIONS);
+export type LearnDecisionKind = z.infer<typeof LearnDecisionKindSchema>;
+
+/** What was seen against one expectation. */
+export const SEEN_RESULTS = ['met', 'not-met', 'could-not-tell'] as const;
+export const SeenResultSchema = z.enum(SEEN_RESULTS);
+export type SeenResult = z.infer<typeof SeenResultSchema>;
+export const SEEN_WORDS: Record<SeenResult, string> = {
+  met: 'met',
+  'not-met': 'not met',
+  'could-not-tell': 'could not tell',
+};
+
+export const MAX_LEARN_WHY = 300;
+export const MAX_SEEN_LINE = 240;
+export const MAX_LEARN_FOLLOW_UP = 200;
+/** How many decisions since replaced a note keeps beside the one that stands. */
+export const MAX_REPLACED_LEARN_DECISIONS = 5;
+
+/** One Learn decision, as it was made. Never edited: a later one replaces it, and this one stays. */
+export const LearnDecisionSchema = z.strictObject({
+  decision: LearnDecisionKindSchema,
+  why: line(MAX_LEARN_WHY),
+  /** What was seen against each expectation, with the expectation's words as they were then. */
+  seen: z
+    .array(
+      z.strictObject({ expect: line(MAX_EXPECTATION), result: SeenResultSchema, line: line(MAX_SEEN_LINE) }),
+    )
+    .max(MAX_EXPECTATION_LINES),
+  /** For a change: the follow-up slice, as a key or in words. */
+  followUp: line(MAX_LEARN_FOLLOW_UP).optional(),
+  /** For a stop: what happens to the flag. */
+  flag: line(MAX_LEARN_FOLLOW_UP).optional(),
+  by: line(80),
+  at: z.iso.datetime(),
+  /** True once a later decision has been recorded in its place. */
+  replaced: z.literal(true).optional(),
+});
+export type LearnDecision = z.infer<typeof LearnDecisionSchema>;
+
+/** What the note holds: the decision that stands first, then those it replaced, newest first. */
+export const LearnDecisionNoteSchema = z.strictObject({
+  version: z.literal(LEARN_VERSION),
+  sliceKey: z.string().min(1).max(100),
+  decisions: z
+    .array(LearnDecisionSchema)
+    .min(1)
+    .max(MAX_REPLACED_LEARN_DECISIONS + 1),
+});
+export type LearnDecisionNote = z.infer<typeof LearnDecisionNoteSchema>;
+
+/**
+ * One person's one act. Who and when are the server's to say, and so are the words of each
+ * expectation: `seen` answers the slice's expectations in their order.
+ */
+export const LearnDecisionRequestSchema = z
+  .strictObject({
+    decision: LearnDecisionKindSchema,
+    why: said(MAX_LEARN_WHY),
+    seen: z
+      .array(z.strictObject({ result: SeenResultSchema, line: said(MAX_SEEN_LINE) }))
+      .max(MAX_EXPECTATION_LINES),
+    followUp: said(MAX_LEARN_FOLLOW_UP).optional(),
+    flag: said(MAX_LEARN_FOLLOW_UP).optional(),
+  })
+  .refine(
+    (value) => value.decision === 'stop' || value.flag === undefined,
+    'only a stop says what happens to the flag',
+  )
+  .refine(
+    (value) => value.decision !== 'stop' || value.flag !== undefined,
+    'a stop says what happens to the flag',
+  )
+  .refine(
+    (value) => value.decision === 'change' || value.followUp === undefined,
+    'only a change names a follow-up',
+  );
+export type LearnDecisionRequest = z.infer<typeof LearnDecisionRequestSchema>;
+
+const decisionTail = (one: LearnDecision): string =>
+  `${one.followUp ? ` Follow-up: ${one.followUp}` : ''}${one.flag ? ` What happens to the flag: ${one.flag}` : ''}`;
+
+/** The readable part of the decision note, for whoever reads the ticket. Nothing reads it back. */
+export function learnDecisionNoteLines(note: LearnDecisionNote): { summary: string; more: string[] } {
+  const [current, ...replaced] = note.decisions;
+  if (!current) return { summary: `Learn decision for ${note.sliceKey}.`, more: [] };
+  return {
+    summary: `Learn decision for ${note.sliceKey}: ${current.decision}. Decided by ${current.by} on ${current.at.slice(0, 10)}.`,
+    more: [
+      `Why: ${current.why}`,
+      ...current.seen.map((one) => `- Expected: ${one.expect} Seen: ${SEEN_WORDS[one.result]}. ${one.line}`),
+      ...(current.followUp ? [`Follow-up: ${current.followUp}`] : []),
+      ...(current.flag ? [`What happens to the flag: ${current.flag}`] : []),
+      ...(replaced.length > 0
+        ? [
+            'Earlier decisions, since replaced, newest first:',
+            ...replaced.map(
+              (one) =>
+                `- ${one.at.slice(0, 10)}, ${one.by}: ${one.decision}. Why: ${one.why}${decisionTail(one)}`,
+            ),
+          ]
+        : []),
+    ],
+  };
+}
+
+const shownDecision = z.object({
+  decision: LearnDecisionKindSchema,
+  why: z.string().min(1).max(MAX_LEARN_WHY),
+  seen: z
+    .array(
+      z.object({
+        expect: z.string().max(MAX_EXPECTATION),
+        result: SeenResultSchema,
+        line: z.string().max(MAX_SEEN_LINE),
+      }),
+    )
+    .max(MAX_EXPECTATION_LINES),
+  followUp: z.string().max(MAX_LEARN_FOLLOW_UP).optional(),
+  flag: z.string().max(MAX_LEARN_FOLLOW_UP).optional(),
+  by: z.string().max(80),
+  at: z.iso.datetime(),
+});
+export type ShownLearnDecision = z.infer<typeof shownDecision>;
+
+/** A slice's Learn decisions as a page shows them: the one that stands, and those it replaced. */
+export const LearnDecisionsSchema = z.object({
+  current: shownDecision.nullable(),
+  /** Newest first, each as it was made. */
+  replaced: z.array(shownDecision).max(MAX_REPLACED_LEARN_DECISIONS).default([]),
+});
+export type LearnDecisions = z.infer<typeof LearnDecisionsSchema>;
+
 /** The Learn section of a slice's page. */
 export const LearnResponseSchema = z.object({
   /** False where writing to the tracker is off. */
   canWrite: z.boolean(),
   expectation: ExpectationSchema.nullable(),
+  decision: LearnDecisionsSchema.default({ current: null, replaced: [] }),
   notices: z.array(z.string().max(600)).max(8).default([]),
 });
 export type LearnResponse = z.infer<typeof LearnResponseSchema>;

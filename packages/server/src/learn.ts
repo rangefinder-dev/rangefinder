@@ -7,10 +7,18 @@ import {
   type ExpectationRequest,
   expectationNoteLines,
   LEARN_VERSION,
+  type LearnDecision,
+  type LearnDecisionNote,
+  LearnDecisionNoteSchema,
+  type LearnDecisionRequest,
+  type LearnDecisions,
   type LearnList,
   type LearnResponse,
+  learnDecisionNoteLines,
   MAX_EARLIER_EXPECTATIONS,
+  MAX_REPLACED_LEARN_DECISIONS,
   reviewDateSaid,
+  type ShownLearnDecision,
   type Slice,
   type User,
 } from '@rangefinder-dev/core';
@@ -94,6 +102,23 @@ const parseExpectation = (text: string): ExpectationNote | null => {
 export const readExpectationNote = (deps: Pick<Deps, 'tracker'>, sliceKey: string) =>
   readKept(deps, sliceKey, EXPECTATION_MARKER, 'what this slice is expected to show', parseExpectation);
 
+export const DECISION_MARKER = 'learn-decision';
+
+const parseDecision = (text: string): LearnDecisionNote | null => {
+  const read = LearnDecisionNoteSchema.safeParse(readStructuredNote(text));
+  return read.success ? read.data : null;
+};
+
+export const readDecisionNote = (deps: Pick<Deps, 'tracker'>, sliceKey: string) =>
+  readKept(deps, sliceKey, DECISION_MARKER, 'the Learn decision of this slice', parseDecision);
+
+const shownDecision = ({ replaced: _replaced, ...one }: LearnDecision): ShownLearnDecision => one;
+
+export function shownDecisions(note: LearnDecisionNote | null): LearnDecisions {
+  const [current, ...replaced] = note?.decisions ?? [];
+  return { current: current ? shownDecision(current) : null, replaced: replaced.map(shownDecision) };
+}
+
 export const today = (deps: Pick<Deps, 'clock'>): string => deps.clock.now().toISOString().slice(0, 10);
 export const personName = (user: User): string =>
   brief(user.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), 80) || 'a signed-in person';
@@ -119,12 +144,102 @@ async function page(
   deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
   slice: Slice,
 ): Promise<LearnResponse> {
-  const kept = await readExpectationNote(deps, slice.key);
+  const [kept, decided] = await Promise.all([
+    readExpectationNote(deps, slice.key),
+    readDecisionNote(deps, slice.key),
+  ]);
   return {
     canWrite: deps.trackerWriter !== null,
     expectation: kept.note ? shownExpectation(kept.note, today(deps), true) : null,
-    notices: kept.problem ? [kept.problem] : [],
+    decision: shownDecisions(decided.note),
+    notices: [kept.problem, decided.problem].filter((one): one is string => one !== null),
   };
+}
+
+const NO_EXPECTATION_DECIDED =
+  'No expectation was written down for this slice, so the decision says nothing of what was seen against one.';
+const EARLIEST_DECISION_DROPPED = 'The earliest of the earlier decisions is no longer kept.';
+
+/**
+ * One person's explicit act: having looked, continue, change or stop. Recorded with why and what
+ * was seen against each expectation, in their name, on this day. A decision is never edited: a
+ * later one is recorded in its place and the earlier stays in the note as it was made, marked as
+ * replaced. Any signed-in person may record one: Rangefinder knows no one's team.
+ */
+export async function recordLearnDecision(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  sliceKey: string,
+  request: LearnDecisionRequest,
+  user: User,
+): Promise<LearnResponse> {
+  const slice = await sliceOrFail(deps, sliceKey);
+  const writer = deps.trackerWriter;
+  if (!writer) throw new LearnRequestError('writes_off', 409);
+  return oneAtATime(`${DECISION_MARKER}\u0001${slice.key}`, async () => {
+    deps.tracker.forgetNotes?.();
+    const [kept, expected] = await Promise.all([
+      readDecisionNote(deps, slice.key),
+      readExpectationNote(deps, slice.key),
+    ]);
+    if (kept.blocked) throw new LearnRequestError('note_unreadable', 409, kept.problem ?? undefined);
+    const lines = expected.note?.lines ?? [];
+    if (request.seen.length !== lines.length) {
+      throw new LearnRequestError(
+        'bad_request',
+        400,
+        lines.length === 0
+          ? 'No expectation is written down for this slice, so there is nothing to say what was seen against.'
+          : `Say what was seen against each of the ${lines.length} expectation${lines.length === 1 ? '' : 's'}: met, not met or could not tell, with a line.`,
+      );
+    }
+    const made: LearnDecision = {
+      decision: request.decision,
+      why: request.why.trim(),
+      // The expectation's own words, as they stand now: the decision keeps what it was made against.
+      seen: request.seen.map((one, at) => ({
+        expect: lines[at]?.expect ?? '',
+        result: one.result,
+        line: one.line.trim(),
+      })),
+      ...(request.followUp ? { followUp: request.followUp.trim() } : {}),
+      ...(request.flag ? { flag: request.flag.trim() } : {}),
+      by: personName(user),
+      at: deps.clock.now().toISOString(),
+    };
+    const earlier = (kept.note?.decisions ?? []).map((one) => ({ ...one, replaced: true as const }));
+    const note: LearnDecisionNote = LearnDecisionNoteSchema.parse({
+      version: LEARN_VERSION,
+      sliceKey: kept.note?.sliceKey ?? slice.key,
+      decisions: [made, ...earlier].slice(0, MAX_REPLACED_LEARN_DECISIONS + 1),
+    });
+    const words = learnDecisionNoteLines({ ...note, sliceKey: slice.key });
+    let written: Awaited<ReturnType<typeof writer.upsertNote>>;
+    try {
+      written = await writer.upsertNote(slice.key, {
+        marker: DECISION_MARKER,
+        text: structuredNoteText(words.summary, note, words.more),
+        actor: user,
+        ...(kept.spare.length > 0 ? { spare: kept.spare } : {}),
+      });
+    } finally {
+      deps.tracker.forget?.();
+    }
+    if (written === null) throw new LearnRequestError('slice_not_found', 404);
+    const back = await readDecisionNote(deps, slice.key);
+    if (back.note?.decisions[0]?.at !== made.at || back.note.decisions[0]?.why !== made.why) {
+      throw new LearnRequestError(
+        'not_kept',
+        502,
+        'The decision could not be read back from the ticket as it was recorded. Read the page again before trying once more.',
+      );
+    }
+    await recordGate(deps, slice.key, `Learn decision: ${made.decision}. ${brief(made.why, 200)}`, user);
+    const answer = await page(deps, slice);
+    const notices = [...answer.notices];
+    if (lines.length === 0) notices.push(NO_EXPECTATION_DECIDED);
+    if (earlier.length > MAX_REPLACED_LEARN_DECISIONS) notices.push(EARLIEST_DECISION_DROPPED);
+    return { ...answer, notices: notices.slice(0, 8) };
+  });
 }
 
 /** What a slice's page shows of Learn. Reads only. */

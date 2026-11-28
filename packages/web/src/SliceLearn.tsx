@@ -2,6 +2,8 @@ import {
   type Expectation,
   type ExpectationLine,
   expectationLineSaid,
+  LEARN_DECISIONS,
+  type LearnDecisionKind,
   type LearnList,
   LearnListSchema,
   type LearnResponse,
@@ -10,7 +12,14 @@ import {
   MAX_EXPECTATION_LINES,
   MAX_EXPECTATION_MEASURED,
   MAX_EXPECTATION_NUMBER,
+  MAX_LEARN_FOLLOW_UP,
+  MAX_LEARN_WHY,
+  MAX_SEEN_LINE,
   type ReviewDateSaid,
+  SEEN_RESULTS,
+  SEEN_WORDS,
+  type SeenResult,
+  type ShownLearnDecision,
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
 import { ApiError } from './api';
@@ -206,6 +215,194 @@ function ExpectationShown({ kept }: { kept: Expectation }) {
   );
 }
 
+const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
+/** One decision in plain words: what, why, what was seen, and what follows. Text, and nothing else. */
+function DecisionShown({ one }: { one: ShownLearnDecision }) {
+  return (
+    <>
+      <p>
+        Decision: {one.decision}. {one.why}
+      </p>
+      {one.seen.length > 0 && (
+        <ul aria-label="What was seen" className="spec-list">
+          {one.seen.map((seen) => (
+            <li key={seen.expect}>
+              Expected: {seen.expect} Seen: {SEEN_WORDS[seen.result]}. {seen.line}
+            </li>
+          ))}
+        </ul>
+      )}
+      {one.followUp && <p>Follow-up: {one.followUp}</p>}
+      {one.flag && <p>What happens to the flag: {one.flag}</p>}
+      <p className="muted">
+        Decided by {one.by} on {day(one.at)}.
+      </p>
+    </>
+  );
+}
+
+function DecisionForm({
+  path,
+  expected,
+  onKept,
+  onCancel,
+}: {
+  path: string;
+  expected: readonly ExpectationLine[];
+  onKept: (answer: LearnResponse) => void;
+  onCancel: () => void;
+}) {
+  const [decision, setDecision] = useState<LearnDecisionKind | null>(null);
+  const [why, setWhy] = useState('');
+  const [seen, setSeen] = useState<Array<{ result: SeenResult | ''; line: string }>>(
+    expected.map(() => ({ result: '', line: '' })),
+  );
+  const [followUp, setFollowUp] = useState('');
+  const [flag, setFlag] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const id = useId();
+  const change = (at: number, next: Partial<{ result: SeenResult | ''; line: string }>) =>
+    setSeen((held) => held.map((one, index) => (index === at ? { ...one, ...next } : one)));
+
+  const send = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const said = seen.map((one) => ({ result: one.result, line: oneLine(one.line) }));
+    if (
+      decision === null ||
+      oneLine(why) === '' ||
+      said.some((one) => one.result === '' || one.line === '')
+    ) {
+      setFailure('Choose continue, change or stop, say why, and say what was seen against each expectation.');
+      return;
+    }
+    if (decision === 'stop' && oneLine(flag) === '') {
+      setFailure('A stop says what happens to the flag.');
+      return;
+    }
+    setBusy(true);
+    setFailure(null);
+    try {
+      onKept(
+        await learnRequest(`${path}/decision`, LearnResponseSchema, {
+          decision,
+          why: oneLine(why),
+          seen: said,
+          ...(decision === 'change' && oneLine(followUp) !== '' ? { followUp: oneLine(followUp) } : {}),
+          ...(decision === 'stop' ? { flag: oneLine(flag) } : {}),
+        }),
+      );
+    } catch (error) {
+      setFailure(explainLearn(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="decision spec-form" onSubmit={send}>
+      <p className="muted">
+        In your name and on today's date: having looked, continue, change or stop. A decision is never edited.
+        Recording another replaces this one, and the earlier stays on the ticket, shown as replaced.
+        Rangefinder closes no card and removes no flag.
+      </p>
+      <fieldset className="proof-choice">
+        <legend>The decision</legend>
+        {LEARN_DECISIONS.map((one) => (
+          <label key={one}>
+            <input
+              type="radio"
+              name={`${id}-decision`}
+              checked={decision === one}
+              onChange={() => setDecision(one)}
+            />{' '}
+            {capital(one)}
+          </label>
+        ))}
+      </fieldset>
+      <div>
+        <label htmlFor={`${id}-why`}>Why</label>
+        <input
+          id={`${id}-why`}
+          type="text"
+          maxLength={MAX_LEARN_WHY}
+          value={why}
+          onChange={(event) => setWhy(event.target.value)}
+        />
+      </div>
+      {expected.map((line, at) => (
+        <fieldset key={line.expect}>
+          <legend>{expectationLineSaid(line)}</legend>
+          <div>
+            <label htmlFor={`${id}-seen-${at}`}>What was seen, expectation {at + 1}</label>
+            <select
+              id={`${id}-seen-${at}`}
+              value={seen[at]?.result ?? ''}
+              onChange={(event) => change(at, { result: event.target.value as SeenResult | '' })}
+            >
+              <option value="">Choose</option>
+              {SEEN_RESULTS.map((result) => (
+                <option key={result} value={result}>
+                  {capital(SEEN_WORDS[result])}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor={`${id}-seen-line-${at}`}>About what was seen, expectation {at + 1}</label>
+            <input
+              id={`${id}-seen-line-${at}`}
+              type="text"
+              maxLength={MAX_SEEN_LINE}
+              value={seen[at]?.line ?? ''}
+              onChange={(event) => change(at, { line: event.target.value })}
+            />
+          </div>
+        </fieldset>
+      ))}
+      {decision === 'change' && (
+        <div>
+          <label htmlFor={`${id}-follow`}>Follow-up slice: a key, or in words (optional)</label>
+          <input
+            id={`${id}-follow`}
+            type="text"
+            maxLength={MAX_LEARN_FOLLOW_UP}
+            value={followUp}
+            onChange={(event) => setFollowUp(event.target.value)}
+          />
+        </div>
+      )}
+      {decision === 'stop' && (
+        <div>
+          <label htmlFor={`${id}-flag`}>What happens to the flag</label>
+          <input
+            id={`${id}-flag`}
+            type="text"
+            maxLength={MAX_LEARN_FOLLOW_UP}
+            value={flag}
+            onChange={(event) => setFlag(event.target.value)}
+          />
+        </div>
+      )}
+      {failure && (
+        <p role="alert" className="notice notice-error">
+          {failure}
+        </p>
+      )}
+      <p>
+        <button type="submit" className="button" aria-disabled={busy}>
+          Record this decision
+        </button>{' '}
+        <button type="button" className="button" onClick={onCancel}>
+          Cancel
+        </button>
+      </p>
+    </form>
+  );
+}
+
 /** The Learn section of a slice's page. Only there with the release module on. */
 export function SliceLearn({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: () => void }) {
   const on = useModules()?.release === true;
@@ -218,7 +415,7 @@ function Loaded({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: (() =
   const load = useCallback(() => learnRequest(path, LearnResponseSchema), [path]);
   const { state } = useLoad(load);
   const [written, setWritten] = useState<LearnResponse | null>(null);
-  const [open, setOpen] = useState<'expectation' | null>(null);
+  const [open, setOpen] = useState<'expectation' | 'decision' | null>(null);
   // Another slice: nothing of the last one stays.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the path is the slice
   useEffect(() => {
@@ -252,6 +449,24 @@ function Loaded({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: (() =
           at.
         </p>
       )}
+      <h3>The decision</h3>
+      {data.decision.current ? (
+        <DecisionShown one={data.decision.current} />
+      ) : (
+        <p className="muted">
+          No Learn decision is recorded: nobody has yet looked and decided to continue, change or stop.
+        </p>
+      )}
+      {data.decision.replaced.length > 0 && (
+        <ul aria-label="Earlier decisions" className="spec-list">
+          {data.decision.replaced.map((one) => (
+            <li key={one.at}>
+              <p className="muted">Replaced by a later decision.</p>
+              <DecisionShown one={one} />
+            </li>
+          ))}
+        </ul>
+      )}
       {!data.canWrite && (
         <p className="muted">Writing to the tracker is switched off here, so nothing can be kept.</p>
       )}
@@ -259,8 +474,14 @@ function Loaded({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: (() =
         <p>
           <button type="button" className="button" onClick={() => setOpen('expectation')}>
             {kept ? 'Write another expectation' : 'Write down what we expect to see'}
+          </button>{' '}
+          <button type="button" className="button" onClick={() => setOpen('decision')}>
+            {data.decision.current ? 'Record another decision' : 'Record the Learn decision'}
           </button>
         </p>
+      )}
+      {data.canWrite && open === 'decision' && (
+        <DecisionForm path={path} expected={kept?.lines ?? []} onKept={done} onCancel={() => setOpen(null)} />
       )}
       {data.canWrite && open === 'expectation' && (
         <ExpectationForm path={path} onKept={done} onCancel={() => setOpen(null)} />

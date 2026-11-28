@@ -5,7 +5,7 @@ import { LearnListSchema, LearnResponseSchema, type User } from '@rangefinder-de
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog } from './gate-log.js';
-import { EXPECTATION_MARKER } from './learn.js';
+import { DECISION_MARKER, EXPECTATION_MARKER } from './learn.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const JSON_TYPE = { 'content-type': 'application/json' };
@@ -208,4 +208,138 @@ test('with moves off, the flag step still asks for the comment, records the step
       /^Gate comment \[expectation-before-on\] on the flag step to on for a group: .* Comment: We will write it on Monday\./,
     ),
   );
+});
+
+const DECIDE = '/api/slices/CLAIM-2/learn/decision';
+const expected = async (post: ReturnType<typeof setup>['post']) =>
+  expect(
+    (
+      await post(EXPECT, {
+        lines: [LINE, { expect: 'Fewer calls about claim status.' }],
+        reviewOn: '2026-11-20',
+      })
+    ).status,
+  ).toBe(200);
+
+test("a Learn decision is one person's act: continue, change or stop, with why and what was seen against each expectation, named and dated", async () => {
+  const { post, learn, notes, deps } = setup();
+  await expected(post);
+  expect((await learn()).decision).toEqual({ current: null, replaced: [] });
+  const res = await post(DECIDE, {
+    decision: 'change',
+    why: 'People send photos, but most are refused as blurred.',
+    seen: [
+      { result: 'met', line: '34% in two weeks.' },
+      { result: 'could-not-tell', line: 'The call log was not kept.' },
+    ],
+    followUp: 'CLAIM-31',
+  });
+  expect(res.status).toBe(200);
+  const page = LearnResponseSchema.parse(await res.json());
+  expect(page.decision.current).toEqual({
+    decision: 'change',
+    why: 'People send photos, but most are refused as blurred.',
+    seen: [
+      { expect: 'More claims are sent with a photo.', result: 'met', line: '34% in two weeks.' },
+      {
+        expect: 'Fewer calls about claim status.',
+        result: 'could-not-tell',
+        line: 'The call log was not kept.',
+      },
+    ],
+    followUp: 'CLAIM-31',
+    by: 'Ana Lima',
+    at: NOW.toISOString(),
+  });
+  expect(await learn()).toEqual(page);
+  expect(notes('CLAIM-2', DECISION_MARKER)[0]?.text.split('\n').slice(0, 5)).toEqual([
+    'Learn decision for CLAIM-2: change. Decided by Ana Lima on 2026-11-28.',
+    'Why: People send photos, but most are refused as blurred.',
+    '- Expected: More claims are sent with a photo. Seen: met. 34% in two weeks.',
+    '- Expected: Fewer calls about claim status. Seen: could not tell. The call log was not kept.',
+    'Follow-up: CLAIM-31',
+  ]);
+  expect((await readGateLog(deps, 'CLAIM-2'))[0]).toMatchObject({
+    by: 'Ana Lima',
+    what: 'Learn decision: change. People send photos, but most are refused as blurred.',
+  });
+});
+
+test('a decision is never edited: a later one replaces it, and the earlier is kept as it was made and shown as replaced', async () => {
+  const { post, learn, at } = setup();
+  await expected(post);
+  const seen = [
+    { result: 'not-met', line: 'No change.' },
+    { result: 'not-met', line: 'No change.' },
+  ];
+  for (let n = 1; n <= 7; n += 1) {
+    at(`2026-12-0${n}T09:00:00.000Z`);
+    const res = await post(
+      DECIDE,
+      { decision: 'continue', why: `Decision ${n}`, seen },
+      { 'x-test-user': n % 2 === 0 ? 'ben' : 'ana' },
+    );
+    expect(res.status).toBe(200);
+    if (n === 7) {
+      expect(LearnResponseSchema.parse(await res.json()).notices).toContain(
+        'The earliest of the earlier decisions is no longer kept.',
+      );
+    }
+  }
+  const { decision } = await learn();
+  expect([decision.current?.why, decision.current?.by, decision.current?.at]).toEqual([
+    'Decision 7',
+    'Ana Lima',
+    '2026-12-07T09:00:00.000Z',
+  ]);
+  // The last five before it, newest first, each as it was made: by whom, and when.
+  expect(decision.replaced.map((one) => [one.why, one.by, one.at.slice(0, 10)])).toEqual([
+    ['Decision 6', 'Person ben', '2026-12-06'],
+    ['Decision 5', 'Ana Lima', '2026-12-05'],
+    ['Decision 4', 'Person ben', '2026-12-04'],
+    ['Decision 3', 'Ana Lima', '2026-12-03'],
+    ['Decision 2', 'Person ben', '2026-12-02'],
+  ]);
+});
+
+test('what was seen is said against each expectation: a decision that leaves one out is refused; with no expectation the decision is still recorded, and says so', async () => {
+  const { post, learn } = setup();
+  const none = await post(DECIDE, {
+    decision: 'stop',
+    why: 'Nobody used it.',
+    seen: [],
+    flag: 'Turned off.',
+  });
+  expect(none.status).toBe(200);
+  const page = LearnResponseSchema.parse(await none.json());
+  expect(page.decision.current).toMatchObject({ decision: 'stop', seen: [], flag: 'Turned off.' });
+  expect(page.notices).toContain(
+    'No expectation was written down for this slice, so the decision says nothing of what was seen against one.',
+  );
+  await expected(post);
+  const short = await post(DECIDE, {
+    decision: 'continue',
+    why: 'Fine.',
+    seen: [{ result: 'met', line: 'Yes.' }],
+  });
+  expect(short.status).toBe(400);
+  expect(((await short.json()) as { reason: string }).reason).toBe(
+    'Say what was seen against each of the 2 expectations: met, not met or could not tell, with a line.',
+  );
+  expect((await learn()).decision.current?.decision).toBe('stop');
+});
+
+test('a decision note that cannot be read is never written over, and with writes off nothing is recorded', async () => {
+  const { post, learn, notes, deps } = setup();
+  await deps.trackerWriter?.upsertNote('CLAIM-2', {
+    marker: DECISION_MARKER,
+    text: 'Somebody typed over this.',
+    actor: { id: 'x', name: 'X', email: 'x@example.test' },
+  });
+  expect((await learn()).notices.join(' ')).toContain('Rangefinder could not read');
+  const res = await post(DECIDE, { decision: 'continue', why: 'Fine.', seen: [] });
+  expect(res.status).toBe(409);
+  expect(notes('CLAIM-2', DECISION_MARKER)[0]?.text).toBe('Somebody typed over this.');
+  const off = setup({ writes: false });
+  expect((await off.post(DECIDE, { decision: 'continue', why: 'Fine.', seen: [] })).status).toBe(409);
 });

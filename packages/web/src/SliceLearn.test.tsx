@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { forgetEverything } from './cache';
@@ -22,7 +22,17 @@ const expectation = (over: Record<string, unknown> = {}) => ({
 const pageOf = (over: Record<string, unknown> = {}) => ({
   canWrite: true,
   expectation: null,
+  decision: { current: null, replaced: [] },
   notices: [],
+  ...over,
+});
+const decided = (over: Record<string, unknown> = {}) => ({
+  decision: 'change',
+  why: 'People send photos, but most are refused as blurred.',
+  seen: [{ expect: 'More claims are sent with a photo.', result: 'met', line: '34% in two weeks.' }],
+  followUp: 'CLAIM-31',
+  by: 'Ana Lima',
+  at: '2026-12-10T09:00:00.000Z',
   ...over,
 });
 
@@ -179,5 +189,121 @@ describe('the Learn section of a slice: the expectation', () => {
       screen.getByText('Writing to the tracker is switched off here, so nothing can be kept.'),
     ).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Write down what we expect to see' })).toBeNull();
+  });
+});
+
+describe('the Learn section of a slice: the decision', () => {
+  it('says when nobody has decided', async () => {
+    start(() => jsonResponse(200, pageOf({ expectation: expectation() })));
+    await heading();
+    expect(
+      screen.getByText(
+        'No Learn decision is recorded: nobody has yet looked and decided to continue, change or stop.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('shows the decision that stands with why, what was seen against each expectation, who and when; and the earlier ones as replaced', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        pageOf({
+          expectation: expectation(),
+          decision: {
+            current: decided(),
+            replaced: [
+              decided({
+                decision: 'stop',
+                why: 'Too early to tell.',
+                seen: [],
+                followUp: undefined,
+                flag: 'Left on for the pilot group.',
+                by: 'Ben Okoro',
+                at: '2026-12-01T09:00:00.000Z',
+              }),
+            ],
+          },
+        }),
+      ),
+    );
+    await heading();
+    expect(
+      screen.getByText('Decision: change. People send photos, but most are refused as blurred.'),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Expected: More claims are sent with a photo. Seen: met. 34% in two weeks.'),
+    ).toBeVisible();
+    expect(screen.getByText('Follow-up: CLAIM-31')).toBeVisible();
+    expect(screen.getByText('Decided by Ana Lima on 2026-12-10.')).toBeVisible();
+    const earlier = within(screen.getByRole('list', { name: 'Earlier decisions' }));
+    for (const line of [
+      'Replaced by a later decision.',
+      'Decision: stop. Too early to tell.',
+      'What happens to the flag: Left on for the pilot group.',
+      'Decided by Ben Okoro on 2026-12-01.',
+    ])
+      expect(earlier.getByText(line)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Record another decision' })).toBeVisible();
+  });
+
+  it("records a decision as the person's act: what was seen against each expectation, why, and for a stop what happens to the flag", async () => {
+    const user = userEvent.setup();
+    const { posts, recorded } = start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(
+            200,
+            pageOf({ expectation: expectation(), decision: { current: decided(), replaced: [] } }),
+          )
+        : jsonResponse(200, pageOf({ expectation: expectation() })),
+    );
+    await heading();
+    await user.click(screen.getByRole('button', { name: 'Record the Learn decision' }));
+    // Without a decision, a why and what was seen, nothing is sent.
+    await user.click(screen.getByRole('button', { name: 'Record this decision' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Choose continue, change or stop, say why, and say what was seen against each expectation.',
+    );
+    expect(posts()).toHaveLength(0);
+    await user.click(screen.getByLabelText('Stop'));
+    await user.type(screen.getByLabelText('Why'), 'Nobody used it.');
+    await user.selectOptions(screen.getByLabelText('What was seen, expectation 1'), 'not-met');
+    await user.type(screen.getByLabelText('About what was seen, expectation 1'), '2% of claims.');
+    await user.type(screen.getByLabelText('What happens to the flag'), 'Turned off; removed in CLAIM-40.');
+    await user.click(screen.getByRole('button', { name: 'Record this decision' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toEqual({
+      url: `${PATH}/decision`,
+      body: {
+        decision: 'stop',
+        why: 'Nobody used it.',
+        seen: [{ result: 'not-met', line: '2% of claims.' }],
+        flag: 'Turned off; removed in CLAIM-40.',
+      },
+    });
+    expect(await screen.findByText('Decided by Ana Lima on 2026-12-10.')).toBeVisible();
+    expect(recorded()).toBe(1);
+  });
+
+  it('offers a follow-up only for a change, and sends it', async () => {
+    const user = userEvent.setup();
+    const { posts } = start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(200, pageOf({ decision: { current: decided({ seen: [] }), replaced: [] } }))
+        : jsonResponse(200, pageOf()),
+    );
+    await heading();
+    await user.click(screen.getByRole('button', { name: 'Record the Learn decision' }));
+    expect(screen.queryByLabelText('Follow-up slice: a key, or in words (optional)')).toBeNull();
+    await user.click(screen.getByLabelText('Change'));
+    await user.type(screen.getByLabelText('Why'), 'The form is too long.');
+    await user.type(screen.getByLabelText('Follow-up slice: a key, or in words (optional)'), 'CLAIM-31');
+    await user.click(screen.getByRole('button', { name: 'Record this decision' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body).toEqual({
+      decision: 'change',
+      why: 'The form is too long.',
+      seen: [],
+      followUp: 'CLAIM-31',
+    });
   });
 });
