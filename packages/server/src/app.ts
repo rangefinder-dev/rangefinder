@@ -9,6 +9,7 @@ import {
   fixedLive,
   type Live,
   movesOf,
+  releaseSettings,
 } from '@rangefinder-dev/compose';
 import type {
   BoardColumnsResponse,
@@ -44,6 +45,7 @@ import type {
   SlicesResponse,
   SpecifyGatherResponse,
   SpecifyPageResponse,
+  SystemsResponse,
   TeamsResponse,
   ToilPage,
   UpstreamResponse,
@@ -51,6 +53,7 @@ import type {
 } from '@rangefinder-dev/core';
 import {
   ChangeWindowSchema,
+  environmentMapPage,
   FeatureShapeActSchema,
   LeftBehindActSchema,
   OccurrenceActSchema,
@@ -397,8 +400,17 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       user: c.get('user'),
       modules: config.modules,
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
+      ...(config.systems?.environmentMap ? { environmentMap: true as const } : {}),
     }),
   );
+
+  // Systems you do not control: the environment map, as the config file gives it. Read-only:
+  // the map is config, with its owner named in it, and nothing here writes it or keeps a copy.
+  app.get('/api/systems', (c) => {
+    const map = config.systems?.environmentMap;
+    const evidence = config.modules.release === true ? releaseSettings(config).environments : null;
+    return c.json<SystemsResponse>({ environmentMap: map ? environmentMapPage(map, evidence) : null });
+  });
 
   app.get('/api/teams', async (c) => c.json<TeamsResponse>(await listTeams(c.get('deps'))));
 

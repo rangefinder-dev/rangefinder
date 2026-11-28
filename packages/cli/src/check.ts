@@ -19,6 +19,8 @@ import {
   DEFAULT_SLICE_NAME_FORM,
   defectOnReleaseBoard,
   defectOnTeamBoard,
+  type EnvironmentMap,
+  environmentMapPage,
   historySince,
   isReleased,
   RUNG_WORDS,
@@ -72,7 +74,8 @@ export type CheckSectionName =
   | 'identity'
   | 'settings'
   | 'release'
-  | 'reporting';
+  | 'reporting'
+  | 'systems';
 
 export interface CheckProblem {
   /** What went wrong, in words, with the adapter's own short cause where there is one. */
@@ -188,6 +191,7 @@ const TITLES: Record<CheckSectionName, string> = {
   settings: 'Settings and store',
   release: 'Proof and release',
   reporting: 'Reporting',
+  systems: 'Systems you do not control',
 };
 
 class GaveUp extends Error {}
@@ -1625,6 +1629,35 @@ async function checkRelease(parts: CheckParts, timeoutMs: number): Promise<Check
 }
 
 /**
+ * The environment map, where the file has one: who keeps it, when the file says it last changed,
+ * each environment, and where its names and the environments evidence is reported against do
+ * not line up. Advice only: the map is the team's to keep, and nothing here is a failure.
+ */
+function checkSystems(parts: CheckParts, map: EnvironmentMap): CheckSection {
+  const { config } = parts;
+  const evidence = config.modules.release === true ? releaseSettings(config).environments : null;
+  const page = environmentMapPage(map, evidence);
+  return section(
+    'systems',
+    [
+      `The environment map is kept by: ${page.owner}.`,
+      page.changed,
+      ...page.environments.map(
+        (one) =>
+          `${one.name}: ${one.talksTo.charAt(0).toLowerCase()}${one.talksTo.slice(1)}. Talks to: ${one.system}. Test data is marked: ${one.dataIdentifier}. Slot owned by: ${one.slotOwner}. Available: ${one.available}.${one.standInChecked === null ? '' : ` ${one.standInChecked}`}`,
+      ),
+      ...(evidence === null
+        ? [
+            'Proof and release is off (modules.release), so no evidence names an environment and the map is not compared with any.',
+          ]
+        : []),
+      ...page.findings,
+    ],
+    [],
+  );
+}
+
+/**
  * What the reporting module can and cannot reach, with the module on: how much history it reads,
  * one reading of that history to show the tracker gives it, and which of the things the report
  * draws on are there to be read.
@@ -1761,6 +1794,7 @@ async function guarded(
 /** Tries each integration on its own, with read-only requests, and says what it found. Never rejects. */
 export async function checkSetup(parts: CheckParts): Promise<CheckReport> {
   const timeoutMs = parts.sectionTimeoutMs ?? DEFAULT_SECTION_TIMEOUT_MS;
+  const map = parts.config.systems?.environmentMap;
   // The two that reach outside run side by side, so the whole check is bounded by one section's time.
   const sections = await Promise.all([
     guarded('config', () => checkConfig(parts)),
@@ -1777,6 +1811,8 @@ export async function checkSetup(parts: CheckParts): Promise<CheckReport> {
     ...(parts.config.modules.reporting === true
       ? [guarded('reporting', () => checkReporting(parts, timeoutMs))]
       : []),
+    // Only where the file has a map: without one the report is what it was.
+    ...(map ? [guarded('systems', async () => checkSystems(parts, map))] : []),
   ]);
   return { ok: sections.every((s) => s.status !== 'problem'), sections };
 }

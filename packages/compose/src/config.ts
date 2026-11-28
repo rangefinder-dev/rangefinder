@@ -21,6 +21,7 @@ import {
 import {
   AuditConfigSchema,
   DEFAULT_HISTORY_WEEKS,
+  EnvironmentMapSchema,
   MAX_HISTORY_WEEKS,
   MIN_FORECAST_WEEKS,
   ModulesSchema,
@@ -506,6 +507,11 @@ export const RangefinderConfigSchema = z
     operate: OperateConfigSchema.optional(),
     /** The review's own settings (docs/review.md). Left out, the defaults are in use. */
     review: ReviewConfigSchema.prefault({}),
+    /**
+     * Systems the team does not control (docs/systems.md): the environment map. Only in the
+     * file: it is config with a named owner, shown read-only and never written by the app.
+     */
+    systems: z.strictObject({ environmentMap: EnvironmentMapSchema.optional() }).optional(),
   })
   .superRefine((config, ctx) => {
     if (config.demo && config.store) {

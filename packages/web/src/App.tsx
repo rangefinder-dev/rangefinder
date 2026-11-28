@@ -20,6 +20,7 @@ import { RoadmapPage } from './RoadmapPage';
 import { SettingsPage } from './SettingsPage';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
+import { SystemsPage } from './SystemsPage';
 import { ToilPage } from './ToilPage';
 import { TeamPicker, TeamProvider } from './team';
 import { ThemeControl } from './theme';
@@ -84,6 +85,8 @@ export function App() {
   const [modules, setModules] = useState<Modules | null>(null);
   /** Whether the config file lets people move work from the boards. False until the server says so. */
   const [movesEnabled, setMovesEnabled] = useState(false);
+  /** Whether the config file holds an environment map: its tab is there only then. */
+  const [hasMap, setHasMap] = useState(false);
   const [meFailed, setMeFailed] = useState<string | null>(null);
   const [meTry, setMeTry] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
@@ -112,6 +115,7 @@ export function App() {
         setUserName(me.user.name);
         setModules(me.modules);
         setMovesEnabled(me.moves?.enabled === true);
+        setHasMap(me.environmentMap === true);
         setMeFailed(null);
       },
       (error: unknown) => {
@@ -170,6 +174,12 @@ export function App() {
                     Toil
                   </Link>
                 )}
+                {/* Only where the config file holds an environment map. */}
+                {hasMap && (
+                  <Link to="/systems" aria-current={pathname === '/systems' ? 'page' : undefined}>
+                    Environments
+                  </Link>
+                )}
                 {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
                 <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
                   Settings
@@ -220,6 +230,8 @@ export function App() {
               <Route path="/incidents/:key" element={<IncidentPage />} />
               {/* The toil list: how often each toil item has happened lately. Operate's. */}
               <Route path="/toil" element={<ToilPage />} />
+              {/* The environment map, as the config file gives it. Read-only. */}
+              <Route path="/systems" element={<SystemsPage />} />
               <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFoundPage />} />

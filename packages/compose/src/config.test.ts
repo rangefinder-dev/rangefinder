@@ -276,3 +276,26 @@ test('modules.roadmap is a switch of its own: left out it follows the boards, an
   expect(on({ roadmap: true })).toBe(true);
   expect(() => on({ roadmap: 'yes' })).toThrow(/modules\.roadmap/);
 });
+
+test('systems.environmentMap is read from the file, strictly: an unknown setting under systems or in the map is rejected by name', () => {
+  const map = {
+    owner: 'The technical lead',
+    environments: [{ name: 'test', talksTo: 'stand-in', dataIdentifier: 'RF-TEST-' }],
+  };
+  const c = loadConfig(tmpConfig({ ...valid(), systems: { environmentMap: map } }));
+  expect(c.systems?.environmentMap?.environments[0]).toEqual({
+    name: 'test',
+    talksTo: 'stand-in',
+    dataIdentifier: 'RF-TEST-',
+  });
+  expect(loadConfig(tmpConfig(valid())).systems).toBeUndefined();
+  expect(() => loadConfig(tmpConfig({ ...valid(), systems: { map } }))).toThrow(/systems/);
+  expect(() =>
+    loadConfig(
+      tmpConfig({
+        ...valid(),
+        systems: { environmentMap: { ...map, environments: [{ name: 'test', talksTo: 'a copy' }] } },
+      }),
+    ),
+  ).toThrow(/systems\.environmentMap\.environments\.0\.talksTo/);
+});
