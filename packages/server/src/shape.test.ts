@@ -549,27 +549,44 @@ describe('when a linked document was last checked', () => {
     expect(again.checks).toEqual(page.checks);
   });
 
-  test('Walk the board lists the links never checked, or checked more than the configured number of days ago, for at most 30 slices and 10 features; null turns it off', async () => {
+  test('Walk the board lists links overdue (never checked and linked longer ago than the window, or last checked longer ago) apart from new links not yet checked, each saying how long ago it was linked; null turns it off', async () => {
     const { app, post, act } = setup();
-    const walk = async (target = app) =>
-      ((await (await target.request('/api/board')).json()) as { links?: Record<string, unknown> }).links;
-    const before = (await walk()) as {
+    type Line = {
+      key: string;
+      on: string;
+      what: string;
+      name: string;
+      checkedOn: string | null;
+      linkedDaysAgo: number;
+    };
+    type Links = {
       days: number;
-      lines: Array<{ key: string; on: string; what: string; name: string; checkedOn: string | null }>;
+      lines: Line[];
+      fresh: Line[];
       more: number;
+      freshMore: number;
       notLookedAt: number;
     };
+    const walk = async (target = app) =>
+      ((await (await target.request('/api/board')).json()) as { links?: Links }).links;
+    const before = (await walk()) as Links;
     expect(before.days).toBe(90);
-    // The sample's shaped slice and its feature: every one of their links is never checked.
+    // The sample's links were recorded four days ago and never checked: new, not overdue.
+    expect(before.lines).toEqual([]);
     expect(
-      before.lines.filter((line) => line.key === 'CLAIM-1').map((line) => [line.what, line.checkedOn]),
+      before.fresh
+        .filter((line) => line.key === 'CLAIM-1')
+        .map((line) => [line.what, line.checkedOn, line.linkedDaysAgo]),
     ).toEqual([
-      ['design', null],
-      ['solution design', null],
+      ['design', null, 4],
+      ['solution design', null, 4],
     ]);
-    expect(before.lines.some((line) => line.on === 'feature' && line.what === 'decision record')).toBe(true);
-    // A check recorded today takes the link off the list; one a year old leaves it there as old.
+    expect(before.fresh.some((line) => line.on === 'feature' && line.what === 'decision record')).toBe(true);
+    // A check recorded today takes the link off both lists; one a year old makes it overdue.
     await act(DESIGN);
+    expect((await walk())?.fresh.some((line) => line.key === 'CLAIM-2' && line.linkedDaysAgo === 0)).toBe(
+      true,
+    );
     await post(CHECKS('CLAIM-2'), { type: 'record-link-check', url: DESIGN.url, checkedOn: today });
     const claim1 = (await (await app.request('/api/slices/CLAIM-1/shape')).json()) as {
       shape: { design: { url: string } };
@@ -579,22 +596,32 @@ describe('when a linked document was last checked', () => {
       url: claim1.shape.design.url,
       checkedOn: '2025-11-01',
     });
-    const after = (await walk()) as typeof before;
-    expect(after.lines.some((line) => line.key === 'CLAIM-2')).toBe(false);
-    expect(after.lines.find((line) => line.key === 'CLAIM-1' && line.what === 'design')?.checkedOn).toBe(
-      '2025-11-01',
-    );
-    // Off: nothing is read for it and nothing is said.
+    const after = (await walk()) as Links;
+    expect([...after.lines, ...after.fresh].some((line) => line.key === 'CLAIM-2')).toBe(false);
+    expect(after.lines.map((line) => [line.key, line.what, line.checkedOn])).toEqual([
+      ['CLAIM-1', 'design', '2025-11-01'],
+    ]);
+    expect(after.fresh.some((line) => line.key === 'CLAIM-1' && line.what === 'design')).toBe(false);
+    // With a window shorter than the links are old, a link never checked is overdue.
     const base = loadConfig(DEMO);
-    const off = createApp(
-      compose({
-        ...base,
-        modules: { ...base.modules, specify: true },
-        specify: { ...base.specify, linksCheckedWithinDays: null } as never,
-      }),
-      { logError: () => undefined },
-    );
-    expect(await walk(off)).toBeUndefined();
+    const make = (days: number | null) =>
+      createApp(
+        compose({
+          ...base,
+          modules: { ...base.modules, specify: true },
+          specify: { ...base.specify, linksCheckedWithinDays: days } as never,
+        }),
+        { logError: () => undefined },
+      );
+    const short = (await walk(make(2))) as Links;
+    expect(short.fresh).toEqual([]);
+    expect(
+      short.lines.some(
+        (line) => line.key === 'CLAIM-1' && line.checkedOn === null && line.linkedDaysAgo === 4,
+      ),
+    ).toBe(true);
+    // Off: nothing is read for it and nothing is said.
+    expect(await walk(make(null))).toBeUndefined();
   });
 });
 

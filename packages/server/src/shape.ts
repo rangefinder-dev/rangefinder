@@ -10,6 +10,7 @@ import {
   type DecisionFactsAct,
   type DecisionFactsNote,
   DecisionFactsNoteSchema,
+  daysBetween,
   decisionFactsNoteLines,
   decisionRecordsNewestFirst,
   type Feature,
@@ -514,6 +515,7 @@ export async function boardLinkChecks(
   const lookedFeatures = featureKeys.slice(0, MAX_LINK_CHECK_FEATURES);
   let notLookedAt = slices.length - looked.length + (featureKeys.length - lookedFeatures.length);
   const lines: BoardLinkChecks['lines'] = [];
+  const fresh: BoardLinkChecks['fresh'] = [];
   const name = (link: { url: string; label?: string | undefined }): string => {
     if (link.label) return link.label.slice(0, 200);
     try {
@@ -526,13 +528,17 @@ export async function boardLinkChecks(
     key: string,
     on: 'slice' | 'feature',
     what: string,
-    link: { url: string; label?: string | undefined } | undefined,
+    link: { url: string; label?: string | undefined; at: string } | undefined,
     checks: LinkChecksNote | null,
   ) => {
     if (!link) return;
     const checkedOn = checks?.checks.find((one) => one.url === link.url)?.checkedOn ?? null;
-    if (linkCheckDue(checkedOn, today, days) !== null)
-      lines.push({ key, on, what, name: name(link), checkedOn });
+    const linkedOn = link.at.slice(0, 10);
+    const state = linkCheckDue(checkedOn, today, days, linkedOn);
+    if (state === null) return;
+    const line = { key, on, what, name: name(link), checkedOn, linkedDaysAgo: daysBetween(linkedOn, today) };
+    // Recorded within the window and never checked: new, and listed apart from what is overdue.
+    (state === 'new' ? fresh : lines).push(line);
   };
   const one = async (kind: 'slice' | 'feature', key: string): Promise<void> => {
     try {
@@ -579,7 +585,9 @@ export async function boardLinkChecks(
   return {
     days,
     lines: lines.slice(0, MAX_LINK_LINES),
+    fresh: fresh.slice(0, MAX_LINK_LINES),
     more: Math.max(0, lines.length - MAX_LINK_LINES),
+    freshMore: Math.max(0, fresh.length - MAX_LINK_LINES),
     notLookedAt,
   };
 }

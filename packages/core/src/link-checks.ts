@@ -179,35 +179,57 @@ export function linkCheckDue(
   checkedOn: string | null | undefined,
   today: string,
   days: number | null,
-): 'never' | 'old' | null {
+  /** The day the link was recorded. Given, a link never checked and recorded within the window is `new`, not overdue. */
+  linkedOn?: string,
+): 'never' | 'old' | 'new' | null {
   if (days === null) return null;
-  if (checkedOn === null || checkedOn === undefined) return 'never';
-  const age = Math.floor(
-    (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${checkedOn}T00:00:00Z`)) / 86_400_000,
-  );
-  return age > days ? 'old' : null;
+  if (checkedOn === null || checkedOn === undefined) {
+    return linkedOn !== undefined && daysBetween(linkedOn, today) <= days ? 'new' : 'never';
+  }
+  return daysBetween(checkedOn, today) > days ? 'old' : null;
 }
 
-/** The walk's part: links never checked, or not checked lately. Advice only. */
+/** Whole days from one day to another, both as 2026-11-20, in UTC. Never less than none. */
+export function daysBetween(from: string, to: string): number {
+  return Math.max(
+    0,
+    Math.floor((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from.slice(0, 10)}T00:00:00Z`)) / 86_400_000),
+  );
+}
+
+/** "linked 3 days ago": when the link was recorded, as the walk says it. */
+export function linkedSaid(daysAgo: number): string {
+  return daysAgo === 0 ? 'linked today' : `linked ${daysAgo} ${daysAgo === 1 ? 'day' : 'days'} ago`;
+}
+
+const BoardLinkLineSchema = z.object({
+  /** The slice, or the feature, the link is kept on. */
+  key: z.string().max(100),
+  on: z.enum(['slice', 'feature']),
+  /** What the link is: design, solution design, journey, decision record. */
+  what: z.string().max(40),
+  /** The link's label, or its host. Never the document: it is not read. */
+  name: z.string().max(200),
+  /** Null: never checked. */
+  checkedOn: z.string().nullable(),
+  /** How many whole days ago the link was recorded. */
+  linkedDaysAgo: z.number().int().min(0),
+});
+
+/**
+ * The walk's part. `lines`: links overdue for a check (last checked longer ago than the window,
+ * or never checked and linked longer ago than it). `fresh`: links recorded within the window and
+ * not yet checked, listed apart and more quietly: a link added yesterday is not one neglected
+ * for a year. Advice only.
+ */
 export const BoardLinkChecksSchema = z.object({
   days: z.number().int(),
-  lines: z
-    .array(
-      z.object({
-        /** The slice, or the feature, the link is kept on. */
-        key: z.string().max(100),
-        on: z.enum(['slice', 'feature']),
-        /** What the link is: design, solution design, journey, decision record. */
-        what: z.string().max(40),
-        /** The link's label, or its host. Never the document: it is not read. */
-        name: z.string().max(200),
-        /** Null: never checked. */
-        checkedOn: z.string().nullable(),
-      }),
-    )
-    .max(40),
-  /** How many more are due and not listed. */
+  lines: z.array(BoardLinkLineSchema).max(40),
+  fresh: z.array(BoardLinkLineSchema).max(40),
+  /** How many more are overdue and not listed. */
   more: z.number().int().min(0),
+  /** How many more new links are not listed. */
+  freshMore: z.number().int().min(0),
   /** Slices and features whose links were not looked at: past the bound on reads, or unreadable. */
   notLookedAt: z.number().int().min(0),
 });

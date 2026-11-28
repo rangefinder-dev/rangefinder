@@ -1,11 +1,13 @@
 import { expect, test } from 'vitest';
 import {
   applyLinkCheckAct,
+  daysBetween,
   LinkCheckActSchema,
   LinkChecksNoteSchema,
   linkCheckDue,
   linkCheckSaid,
   linkChecksNoteLines,
+  linkedSaid,
 } from './link-checks.js';
 
 const URL_A = 'https://wiki.example.com/design/a';
@@ -161,4 +163,20 @@ test('a check day is between 2000 and 2100', () => {
   expect(at('2100-12-31').success).toBe(true);
   expect(at('2101-01-01').success).toBe(false);
   expect(at('0001-01-01').error?.issues[0]?.message).toBe('must be a day between 2000 and 2100');
+});
+
+// Fix pass, minor: a link added lately and never checked is new, not overdue.
+test('a link never checked is new while it was recorded within the window, and overdue once it was recorded longer ago; how long ago it was linked is counted in days', () => {
+  const today = '2026-11-29';
+  expect(linkCheckDue(null, today, 90, '2026-11-26')).toBe('new');
+  expect(linkCheckDue(null, today, 90, '2026-08-31')).toBe('new');
+  expect(linkCheckDue(null, today, 90, '2026-08-30')).toBe('never');
+  expect(linkCheckDue(null, today, 90, '2025-11-29')).toBe('never');
+  // A check that is too old is old, whenever the link was recorded.
+  expect(linkCheckDue('2026-01-01', today, 90, '2026-11-26')).toBe('old');
+  expect(linkCheckDue(null, today, null, '2026-11-26')).toBeNull();
+  expect(daysBetween('2026-11-26', today)).toBe(3);
+  expect(linkedSaid(3)).toBe('linked 3 days ago');
+  expect(linkedSaid(1)).toBe('linked 1 day ago');
+  expect(linkedSaid(0)).toBe('linked today');
 });

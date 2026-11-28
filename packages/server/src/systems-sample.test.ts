@@ -53,7 +53,8 @@ test('the Specify demo has a decision record with the day it was decided and its
   ]);
   expect(feature.checks).toEqual({});
   const walk = (await (await app.request('/api/board')).json()) as {
-    links?: { lines: Array<{ key: string; checkedOn: string | null }> };
+    links?: { fresh: Array<{ key: string; checkedOn: string | null }> };
   };
-  expect(walk.links?.lines.some((line) => line.key === 'CLAIM' && line.checkedOn === null)).toBe(true);
+  // Linked four days ago and never checked: listed as new links not yet checked.
+  expect(walk.links?.fresh.some((line) => line.key === 'CLAIM' && line.checkedOn === null)).toBe(true);
 });

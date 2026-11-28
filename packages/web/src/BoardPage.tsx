@@ -9,6 +9,7 @@ import {
   type BoardLinkChecks,
   BoardLinkChecksSchema,
   BoardSpecifySchema,
+  linkedSaid,
   ShapedAheadSchema,
   SliceNamesSchema,
   StageSchema,
@@ -452,31 +453,55 @@ function NamedOff({ names, level }: { names: NonNullable<BoardResponse['names']>
  * what is listed is what people recorded, or did not. Words and links only.
  */
 function LinksNotChecked({ links, level }: { links: BoardLinkChecks; level: Level }) {
-  if (links.lines.length === 0 && links.notLookedAt === 0) return null;
+  if (links.lines.length === 0 && links.fresh.length === 0 && links.notLookedAt === 0) return null;
+  const where = (line: BoardLinkChecks['lines'][number]) => (
+    <>
+      <Link to={`/${line.on === 'feature' ? 'features' : 'slices'}/${encodeURIComponent(line.key)}`}>
+        {line.key}
+      </Link>
+      {line.on === 'feature' ? ' (a feature)' : ''}: the {line.what}, {line.name},{' '}
+      {linkedSaid(line.linkedDaysAgo)},
+    </>
+  );
   return (
     <section>
       <Heading level={level}>Linked documents not checked lately</Heading>
-      <ul className="plain-list">
-        {links.lines.map((line) => (
-          <li key={`${line.key}:${line.what}:${line.name}`}>
-            <Link to={`/${line.on === 'feature' ? 'features' : 'slices'}/${encodeURIComponent(line.key)}`}>
-              {line.key}
-            </Link>
-            {line.on === 'feature' ? ' (a feature)' : ''}: the {line.what}, {line.name},{' '}
-            {line.checkedOn === null
-              ? 'was never checked against the code or the system.'
-              : `was last checked on ${line.checkedOn}.`}
-          </li>
-        ))}
-      </ul>
+      {links.lines.length > 0 && (
+        <ul className="plain-list" aria-label="Links overdue for a check">
+          {links.lines.map((line) => (
+            <li key={`${line.key}:${line.what}:${line.name}`}>
+              {where(line)}{' '}
+              {line.checkedOn === null
+                ? 'was never checked against the code or the system.'
+                : `was last checked on ${line.checkedOn}.`}
+            </li>
+          ))}
+        </ul>
+      )}
       <p className="muted">
         {links.more > 0 && `And ${links.more} more. `}
         {links.notLookedAt > 0 &&
           `The links of ${links.notLookedAt} ${links.notLookedAt === 1 ? 'slice or feature' : 'slices or features'} were not looked at. `}
-        A link is listed when it was never checked, or last checked more than {links.days} days ago.
-        Rangefinder does not read a link: a person records a check on the slice’s page. This advises: nothing
-        is blocked by it.
+        A link is overdue when it was last checked more than {links.days} days ago, or was linked more than{' '}
+        {links.days} days ago and never checked. Rangefinder does not read a link: a person records a check on
+        the slice’s page. This advises: nothing is blocked by it.
       </p>
+      {links.fresh.length > 0 && (
+        <>
+          {/* A link added lately is not one neglected: listed apart, under a smaller heading, in muted words. */}
+          {level === 2 ? <h3>New links not yet checked</h3> : <h4>New links not yet checked</h4>}
+          <ul className="plain-list muted" aria-label="New links not yet checked">
+            {links.fresh.map((line) => (
+              <li key={`${line.key}:${line.what}:${line.name}`}>{where(line)} never checked.</li>
+            ))}
+          </ul>
+          {links.freshMore > 0 && (
+            <p className="muted">
+              And {links.freshMore} more new {links.freshMore === 1 ? 'link' : 'links'}.
+            </p>
+          )}
+        </>
+      )}
     </section>
   );
 }
