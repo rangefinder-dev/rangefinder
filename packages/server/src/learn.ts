@@ -6,6 +6,10 @@ import {
   ExpectationNoteSchema,
   type ExpectationRequest,
   expectationNoteLines,
+  FLAG_REMOVAL_REF,
+  type FlagRemoval,
+  flagRemovalTask,
+  flagState,
   LEARN_VERSION,
   type LearnDecision,
   type LearnDecisionNote,
@@ -29,9 +33,11 @@ import {
   PortUnavailableError,
   readStructuredNote,
   recordedFor,
+  SliceStoriesRefusedError,
   structuredNoteText,
 } from '@rangefinder-dev/ports';
-import { recordGate } from './gate-log.js';
+import { readGateLog, recordGate } from './gate-log.js';
+import { storedPlan } from './plan-page.js';
 import { inBatches } from './slices.js';
 
 /*
@@ -44,7 +50,7 @@ import { inBatches } from './slices.js';
 
 export const EXPECTATION_MARKER = 'learn-expectation';
 
-type LearnDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock' | 'config'>;
+type LearnDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock' | 'config'> & Pick<Partial<Deps>, 'flags'>;
 
 const UNREADABLE = (what: string): string =>
   `There is a note on the ticket holding ${what} that Rangefinder could not read: it was written by a newer version, or it is damaged. It is left as it is, and nothing is written over it.`;
@@ -56,7 +62,16 @@ const AT_ONCE = 4;
 /** A request about Learn that cannot be done as asked. */
 export class LearnRequestError extends Error {
   constructor(
-    readonly code: 'slice_not_found' | 'writes_off' | 'note_unreadable' | 'not_kept' | 'bad_request',
+    readonly code:
+      | 'slice_not_found'
+      | 'writes_off'
+      | 'note_unreadable'
+      | 'not_kept'
+      | 'bad_request'
+      /** There is no flag-removal task to raise: no decision, or no flag recorded on the ladder. */
+      | 'nothing_to_raise'
+      /** The task cannot be raised through Rangefinder here: the text is for copying. */
+      | 'copy_only',
     readonly status: 400 | 403 | 404 | 409 | 502,
     readonly reason?: string,
     /** More for the answer to carry: the gates a held act is to answer. */
@@ -161,15 +176,66 @@ export function closedStageMapped(tracker: {
   );
 }
 
+const COPY_ONLY_GROUPED =
+  'This slice is shown from several stories, and Rangefinder cannot say which story the task belongs under. Copy the text and raise the task in the tracker.';
+const COPY_ONLY_WRITES =
+  'Writing to the tracker is switched off here. Copy the text and raise the task in the tracker.';
+const RAISED = /^Flag-removal task raised: ([A-Za-z][A-Za-z0-9_]*-\d+)$/;
+
+const severalStories = (slice: Slice): boolean => (slice.grouped?.from.length ?? 0) > 1;
+
+/**
+ * The flag-removal prompt: once a Learn decision is recorded, while the slice's flag is still
+ * recorded on the ladder. The text to use is made here; nothing is raised until a person asks.
+ * A reading that fails says nothing: the prompt is advice, and the page stands without it.
+ */
+async function flagRemovalOf(
+  deps: LearnDeps,
+  slice: Slice,
+  decision: ShownLearnDecision | null,
+  reviewOn: string | null,
+): Promise<FlagRemoval | null> {
+  if (decision === null || !deps.flags) return null;
+  try {
+    const reading = await deps.flags.read(slice.key);
+    const state = reading.unreadable === true ? null : flagState(reading.steps);
+    if (state === null) return null;
+    const [plan, log] = await Promise.all([storedPlan(deps, slice), readGateLog(deps, slice.key)]);
+    const flagName = plan?.plan.flag?.name ?? null;
+    const raised = log.map((entry) => RAISED.exec(entry.what)?.[1]).find((key) => key !== undefined);
+    const canCreate = deps.trackerWriter !== null && !severalStories(slice);
+    return {
+      flagName,
+      rung: state.rung,
+      ...flagRemovalTask({
+        sliceKey: slice.key,
+        sliceTitle: brief(slice.title, 200),
+        flagName,
+        rung: state.rung,
+        reviewOn,
+        decision,
+      }),
+      canCreate,
+      whyNot: canCreate ? null : severalStories(slice) ? COPY_ONLY_GROUPED : COPY_ONLY_WRITES,
+      task: raised ?? null,
+    };
+  } catch (error) {
+    if (error instanceof PortUnavailableError) return null;
+    throw error;
+  }
+}
+
 async function page(deps: LearnDeps, slice: Slice): Promise<LearnResponse> {
   const [kept, decided] = await Promise.all([
     readExpectationNote(deps, slice.key),
     readDecisionNote(deps, slice.key),
   ]);
+  const decision = shownDecisions(decided.note);
   return {
     canWrite: deps.trackerWriter !== null,
     expectation: kept.note ? shownExpectation(kept.note, today(deps), true) : null,
-    decision: shownDecisions(decided.note),
+    decision,
+    flagRemoval: await flagRemovalOf(deps, slice, decision.current, kept.note?.reviewOn ?? null),
     closedMapped: closedStageMapped(deps.config.tracker),
     notices: [kept.problem, decided.problem].filter((one): one is string => one !== null),
   };
@@ -364,4 +430,52 @@ export async function learnFor(
     }
   });
   return { slices: read };
+}
+
+/**
+ * One person's explicit act: raise the flag-removal task under the slice, through the tracker's
+ * writer as every task Rangefinder creates is, in their name. Only where the prompt stands (a
+ * decision recorded, the flag still on the ladder). One task for a slice: asking twice creates
+ * nothing twice. For a slice shown from several stories nothing is created: the text is copied.
+ */
+export async function raiseFlagRemovalTask(
+  deps: LearnDeps,
+  sliceKey: string,
+  user: User,
+): Promise<LearnResponse> {
+  const slice = await sliceOrFail(deps, sliceKey);
+  const writer = deps.trackerWriter;
+  if (!writer) throw new LearnRequestError('writes_off', 409);
+  const before = await page(deps, slice);
+  const prompt = before.flagRemoval;
+  if (!prompt) {
+    throw new LearnRequestError(
+      'nothing_to_raise',
+      409,
+      'There is no flag-removal task to raise: it is prompted once a Learn decision is recorded while the flag is still recorded on the ladder.',
+    );
+  }
+  if (!prompt.canCreate) throw new LearnRequestError('copy_only', 409, prompt.whyNot ?? COPY_ONLY_GROUPED);
+  let made: Awaited<ReturnType<typeof writer.createTasks>>;
+  try {
+    made = await writer.createTasks(
+      slice.key,
+      [{ ref: FLAG_REMOVAL_REF, title: prompt.title, description: prompt.text, repo: null }],
+      user,
+    );
+  } catch (error) {
+    if (error instanceof SliceStoriesRefusedError)
+      throw new LearnRequestError('copy_only', 409, COPY_ONLY_GROUPED);
+    throw error;
+  } finally {
+    deps.tracker.forget?.();
+  }
+  if (made === null) throw new LearnRequestError('slice_not_found', 404);
+  const key = (made.created[0] ?? made.existing[0])?.key;
+  if (key !== undefined) await recordGate(deps, slice.key, `Flag-removal task raised: ${key}`, user);
+  const after = await page(deps, slice);
+  // The answer names the task even where its line in the gate log could not be written.
+  return after.flagRemoval && key !== undefined && after.flagRemoval.task === null
+    ? { ...after, flagRemoval: { ...after.flagRemoval, task: key } }
+    : after;
 }

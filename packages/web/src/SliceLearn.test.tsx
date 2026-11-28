@@ -330,3 +330,68 @@ describe('the Learn section of a slice: closing the card', () => {
     expect(screen.getByRole('button', { name: 'Record the Learn decision' })).toBeVisible();
   });
 });
+
+describe('the Learn section of a slice: the flag-removal prompt', () => {
+  const prompt = (over: Record<string, unknown> = {}) => ({
+    flagName: 'claims.photo',
+    rung: 'everyone',
+    title: 'Remove the flag claims.photo',
+    text: 'Remove the flag claims.photo\n\nSlice: CLAIM-2 Send a photo\nLearn decision: continue, by Ana Lima on 2026-12-10. It did.',
+    canCreate: true,
+    whyNot: null,
+    task: null,
+    ...over,
+  });
+  const withPrompt = (over: Record<string, unknown> = {}) =>
+    pageOf({ decision: { current: decided({ seen: [] }), replaced: [] }, flagRemoval: prompt(over) });
+
+  it('is not there until a decision is recorded with the flag still on the ladder', async () => {
+    start(() => jsonResponse(200, pageOf()));
+    await heading();
+    expect(screen.queryByRole('heading', { name: 'Remove the flag' })).toBeNull();
+  });
+
+  it('prompts with the text to use, ready to copy, and raises nothing until the person asks', async () => {
+    const user = userEvent.setup();
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+    const { posts } = start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(200, withPrompt({ task: 'CLAIM-99' }))
+        : jsonResponse(200, withPrompt()),
+    );
+    await heading();
+    expect(screen.getByRole('heading', { level: 3, name: 'Remove the flag' })).toBeVisible();
+    expect(
+      screen.getByText(
+        'A decision is recorded and the flag is still recorded as on for everyone. Raise the task to remove it. Rangefinder raises nothing by itself.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByLabelText('The flag-removal task, to copy')).toHaveValue(prompt().text);
+    await user.click(screen.getByRole('button', { name: 'Copy the text' }));
+    expect(copied).toEqual([prompt().text]);
+    expect(await screen.findByText('Copied.')).toBeVisible();
+    expect(posts()).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Raise this task in the tracker' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toEqual({ url: `${PATH}/flag-removal-task`, body: {} });
+    expect(await screen.findByText('The flag-removal task is CLAIM-99.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Raise this task in the tracker' })).toBeNull();
+  });
+
+  it('is copy only where the task cannot be raised from here, and says why', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        withPrompt({ canCreate: false, whyNot: 'This slice is shown from several stories. Copy the text.' }),
+      ),
+    );
+    await heading();
+    expect(screen.getByText('This slice is shown from several stories. Copy the text.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy the text' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Raise this task in the tracker' })).toBeNull();
+  });
+});

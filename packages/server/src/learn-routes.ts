@@ -11,8 +11,15 @@ import {
   type User,
 } from '@rangefinder-dev/core';
 import type { Context, Hono } from 'hono';
-import type { z } from 'zod';
-import { LearnRequestError, learnFor, readLearn, recordLearnDecision, writeExpectation } from './learn.js';
+import { z } from 'zod';
+import {
+  LearnRequestError,
+  learnFor,
+  raiseFlagRemovalTask,
+  readLearn,
+  recordLearnDecision,
+  writeExpectation,
+} from './learn.js';
 import { dueForReview, reviewCalendar, reviewEvents } from './learn-diary.js';
 import { releasedNotDecidedFor } from './learn-undecided.js';
 
@@ -78,6 +85,11 @@ export function registerLearnRoutes(app: Hono<Env>, on: boolean, options: LearnR
     writing(LearnDecisionRequestSchema, (c, request) =>
       recordLearnDecision(c.get('deps'), key(c), request, c.get('user')),
     ),
+  );
+  // The flag-removal task: raised only when a person asks, and the request says nothing but that.
+  app.post(
+    '/api/slices/:key/learn/flag-removal-task',
+    writing(z.strictObject({}), (c) => raiseFlagRemovalTask(c.get('deps'), key(c), c.get('user'))),
   );
   // What several slices hold, read beside a release's page and never as part of its pack.
   app.get('/api/learn', async (c) => {

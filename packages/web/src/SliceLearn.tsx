@@ -2,6 +2,7 @@ import {
   type Expectation,
   type ExpectationLine,
   expectationLineSaid,
+  type FlagRemoval,
   LEARN_DECISIONS,
   type LearnDecisionKind,
   type LearnList,
@@ -16,6 +17,7 @@ import {
   MAX_LEARN_WHY,
   MAX_SEEN_LINE,
   type ReviewDateSaid,
+  RUNG_WORDS,
   SEEN_RESULTS,
   SEEN_WORDS,
   type SeenResult,
@@ -403,6 +405,84 @@ function DecisionForm({
   );
 }
 
+/**
+ * The flag-removal prompt: a decision is recorded and the flag is still on the ladder. The text
+ * to use is shown, ready to copy; raising the task in the tracker is the person's own act, made
+ * only by the button. Nothing here happens by itself.
+ */
+function FlagRemovalPrompt({
+  path,
+  prompt,
+  onRaised,
+}: {
+  path: string;
+  prompt: FlagRemoval;
+  onRaised: (answer: LearnResponse) => void;
+}) {
+  const [said, setSaid] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+  const copy = async () => {
+    setFailure(null);
+    try {
+      await navigator.clipboard.writeText(prompt.text);
+      setSaid('Copied.');
+    } catch {
+      // No clipboard here (an address that is not https, or permission refused): the text is on the page.
+      setSaid('The text could not be copied from here: select it in the box and copy it.');
+    }
+  };
+  const raise = async () => {
+    if (busy) return;
+    setBusy(true);
+    setFailure(null);
+    setSaid(null);
+    try {
+      onRaised(await learnRequest(`${path}/flag-removal-task`, LearnResponseSchema, {}));
+    } catch (error) {
+      setFailure(explainLearn(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <h3>Remove the flag</h3>
+      <p>
+        A decision is recorded and the flag is still recorded as {RUNG_WORDS[prompt.rung]}. Raise the task to
+        remove it. Rangefinder raises nothing by itself.
+      </p>
+      <div>
+        <label htmlFor={`${id}-text`}>The flag-removal task, to copy</label>
+        <textarea id={`${id}-text`} readOnly rows={8} value={prompt.text} />
+      </div>
+      {prompt.task !== null && <p>The flag-removal task is {prompt.task}.</p>}
+      {!prompt.canCreate && prompt.whyNot && <p className="muted">{prompt.whyNot}</p>}
+      <p>
+        <button type="button" className="button" onClick={() => void copy()}>
+          Copy the text
+        </button>{' '}
+        {prompt.canCreate && prompt.task === null && (
+          <button type="button" className="button" aria-disabled={busy} onClick={() => void raise()}>
+            Raise this task in the tracker
+          </button>
+        )}
+      </p>
+      {said && (
+        <p role="status" className="muted">
+          {said}
+        </p>
+      )}
+      {failure && (
+        <p role="alert" className="notice notice-error">
+          {failure}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** The Learn section of a slice's page. Only there with the release module on. */
 export function SliceLearn({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: () => void }) {
   const on = useModules()?.release === true;
@@ -466,6 +546,16 @@ function Loaded({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: (() =
             </li>
           ))}
         </ul>
+      )}
+      {data.flagRemoval && (
+        <FlagRemovalPrompt
+          path={path}
+          prompt={data.flagRemoval}
+          onRaised={(answer) => {
+            setWritten(answer);
+            onRecorded?.();
+          }}
+        />
       )}
       <p className="muted">
         {data.closedMapped

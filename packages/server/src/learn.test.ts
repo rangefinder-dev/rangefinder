@@ -537,3 +537,79 @@ test('text from a ticket cannot start a line of its own in the calendar file', a
   expect(lines).toContain('SUMMARY:Learn review: A title\\; with\\, commas\\\\ and BEGIN:VALARM');
   expect(lines).toContain('DTSTAMP:20261128T090000Z');
 });
+
+test('the flag-removal prompt: only once a decision is recorded and the flag is recorded on the ladder; the text is ready to copy, and nothing is created by itself', async () => {
+  const { post, learn, deps } = setup();
+  // CLAIM-3 has a step of its flag recorded in the sample data; CLAIM-2 has none.
+  expect((await learn('CLAIM-3')).flagRemoval).toBeNull();
+  const tasksBefore = (await deps.tracker.listTasks('CLAIM-3'))?.tasks.length ?? 0;
+  const decided = await post('/api/slices/CLAIM-3/learn/decision', {
+    decision: 'continue',
+    why: 'It did what we expected.',
+    seen: [],
+  });
+  const page = LearnResponseSchema.parse(await decided.json());
+  expect(page.flagRemoval).toMatchObject({ rung: 'off', canCreate: true, task: null });
+  expect(page.flagRemoval?.title).toBe('Remove the flag of CLAIM-3');
+  expect(page.flagRemoval?.text).toContain(
+    'Learn decision: continue, by Ana Lima on 2026-11-28. It did what we expected.',
+  );
+  expect(page.flagRemoval?.text).toContain('The flag is recorded as off.');
+  // Never automatic: recording the decision raised no task.
+  expect((await deps.tracker.listTasks('CLAIM-3'))?.tasks.length).toBe(tasksBefore);
+  // No step of the flag recorded: nothing is known to remove, and nothing is prompted.
+  await post(DECIDE, { decision: 'continue', why: 'Fine.', seen: [] });
+  expect((await learn('CLAIM-2')).flagRemoval).toBeNull();
+});
+
+test("raising the flag-removal task is the person's explicit act: one task under the slice, a line in the gate log, and asking twice creates nothing twice", async () => {
+  const { post, learn, deps } = setup();
+  const RAISE = '/api/slices/CLAIM-3/learn/flag-removal-task';
+  // Without a decision there is nothing to raise.
+  expect((await post(RAISE, {})).status).toBe(409);
+  await post('/api/slices/CLAIM-3/learn/decision', { decision: 'continue', why: 'It did.', seen: [] });
+  const before = (await deps.tracker.listTasks('CLAIM-3'))?.tasks ?? [];
+  const raised = await post(RAISE, {});
+  expect(raised.status).toBe(200);
+  const page = LearnResponseSchema.parse(await raised.json());
+  const after = (await deps.tracker.listTasks('CLAIM-3'))?.tasks ?? [];
+  expect(after).toHaveLength(before.length + 1);
+  const made = after.find((task) => !before.some((old) => old.key === task.key));
+  expect(made?.title).toBe('Remove the flag of CLAIM-3');
+  expect(page.flagRemoval?.task).toBe(made?.key);
+  expect((await readGateLog(deps, 'CLAIM-3'))[0]).toMatchObject({
+    by: 'Ana Lima',
+    what: `Flag-removal task raised: ${made?.key}`,
+  });
+  // The page says so from then on, and a second asking creates nothing.
+  expect((await learn('CLAIM-3')).flagRemoval?.task).toBe(made?.key);
+  expect((await post(RAISE, {})).status).toBe(200);
+  expect((await deps.tracker.listTasks('CLAIM-3'))?.tasks).toHaveLength(before.length + 1);
+  // From another site, or with a body that says anything, it is refused.
+  expect((await post(RAISE, {}, { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+  expect((await post(RAISE, { title: 'Something else' })).status).toBe(400);
+});
+
+test('for a slice shown from several stories the flag-removal text is copy only: no task is created through Rangefinder', async () => {
+  const base = loadConfig(DEMO);
+  const { post, learn } = setup({
+    config: { tracker: { ...base.tracker, groupedSlice: true } },
+  });
+  const flagged = await post('/api/slices/CLAIM-30/proof/flag', {
+    rung: 'off',
+    audience: null,
+    note: '',
+    rehearsed: null,
+    rehearsalNote: '',
+    reason: null,
+  });
+  expect(flagged.status).toBe(200);
+  expect(
+    (await post('/api/slices/CLAIM-30/learn/decision', { decision: 'continue', why: 'Fine.', seen: [] }))
+      .status,
+  ).toBe(200);
+  expect((await learn('CLAIM-30')).flagRemoval).toMatchObject({ canCreate: false, task: null });
+  const refused = await post('/api/slices/CLAIM-30/learn/flag-removal-task', {});
+  expect(refused.status).toBe(409);
+  expect(((await refused.json()) as { error: string }).error).toBe('copy_only');
+});

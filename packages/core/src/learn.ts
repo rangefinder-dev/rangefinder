@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RUNG_WORDS, type Rung, RungSchema } from './flags.js';
 import { mondayOf } from './gates.js';
 import { hasVisibleCharacter } from './visible.js';
 
@@ -271,6 +272,59 @@ export const LearnDecisionsSchema = z.object({
 });
 export type LearnDecisions = z.infer<typeof LearnDecisionsSchema>;
 
+/** The ref the flag-removal task is known by: one for each slice, so asking twice creates nothing twice. */
+export const FLAG_REMOVAL_REF = 'flag-removal';
+
+/**
+ * The flag-removal task as a person would raise it: a title, and the text to use. The flag by
+ * its name where a plan kept one, the decision, and the review question with what was seen.
+ * Plain text made from what is kept on the ticket; it is for a person to copy or to raise.
+ */
+export function flagRemovalTask(input: {
+  sliceKey: string;
+  sliceTitle: string;
+  flagName: string | null;
+  rung: Rung;
+  reviewOn: string | null;
+  decision: ShownLearnDecision;
+}): { title: string; text: string } {
+  const { decision } = input;
+  const flag = input.flagName ? `the flag ${input.flagName}` : `the flag of ${input.sliceKey}`;
+  const title = `Remove ${flag}`;
+  const lines = [
+    title,
+    '',
+    `Slice: ${input.sliceKey} ${input.sliceTitle}`,
+    `The flag is recorded as ${RUNG_WORDS[input.rung]}.`,
+    `Learn decision: ${decision.decision}, by ${decision.by} on ${decision.at.slice(0, 10)}. ${decision.why}`,
+    decision.seen.length > 0
+      ? `Review question: did we see what we expected${input.reviewOn ? `, at the review on ${input.reviewOn}` : ''}?`
+      : 'Review question: no expectation was written down, so there was nothing to hold it against.',
+    ...decision.seen.map((one) => `- Expected: ${one.expect} Seen: ${SEEN_WORDS[one.result]}. ${one.line}`),
+    ...(decision.flag ? [`What happens to the flag, as the decision says: ${decision.flag}`] : []),
+    'The decision is made, so the flag has done its work: remove it from the code and from the flag service.',
+  ];
+  return { title, text: lines.join('\n') };
+}
+
+/** What the page prompts once a decision is recorded and the flag is still recorded on the ladder. */
+export const FlagRemovalSchema = z.object({
+  /** The flag's name, where a plan kept on the slice gives one. */
+  flagName: z.string().max(200).nullable(),
+  /** Where the ladder says the flag stands. */
+  rung: RungSchema,
+  title: z.string().min(1).max(300),
+  /** The text to use, ready to copy. */
+  text: z.string().min(1).max(6000),
+  /** Whether the task can be raised through Rangefinder here. False: copy the text and raise it in the tracker. */
+  canCreate: z.boolean(),
+  /** Why not, in a sentence, where it cannot. */
+  whyNot: z.string().max(600).nullable().default(null),
+  /** The key of the flag-removal task raised through Rangefinder, once one was. */
+  task: z.string().max(100).nullable(),
+});
+export type FlagRemoval = z.infer<typeof FlagRemovalSchema>;
+
 /** The Learn section of a slice's page. */
 export const LearnResponseSchema = z.object({
   /** False where writing to the tracker is off. */
@@ -279,6 +333,8 @@ export const LearnResponseSchema = z.object({
   decision: LearnDecisionsSchema.default({ current: null, replaced: [] }),
   /** False where the tracker has no Closed stage mapped: the section says so, and works all the same. */
   closedMapped: z.boolean().default(true),
+  /** Present once a decision is recorded while the flag is still recorded on the ladder. Never acted on by itself. */
+  flagRemoval: FlagRemovalSchema.nullable().default(null),
   notices: z.array(z.string().max(600)).max(8).default([]),
 });
 export type LearnResponse = z.infer<typeof LearnResponseSchema>;

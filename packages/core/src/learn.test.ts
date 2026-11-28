@@ -3,6 +3,7 @@ import {
   ExpectationNoteSchema,
   ExpectationRequestSchema,
   expectationNoteLines,
+  flagRemovalTask,
   isRealDay,
   LearnDecisionNoteSchema,
   LearnDecisionRequestSchema,
@@ -179,4 +180,53 @@ test('released and not decided by week: a slice counts from the week it was rele
     { week: '2026-11-16', count: 2 },
     { week: '2026-11-23', count: 2 },
   ]);
+});
+
+test('the flag-removal task, ready to copy: the flag by name, the decision, and the review question with what was seen', () => {
+  const task = flagRemovalTask({
+    sliceKey: 'CLAIM-7',
+    sliceTitle: 'Send a photo of the receipt',
+    flagName: 'claims.photo',
+    rung: 'everyone',
+    reviewOn: '2026-12-10',
+    decision: {
+      decision: 'continue',
+      why: 'It did what we expected.',
+      seen: [{ expect: 'More claims are sent with a photo.', result: 'met', line: '34% in two weeks.' }],
+      by: 'Ana Lima',
+      at: '2026-12-10T09:00:00.000Z',
+    },
+  });
+  expect(task.title).toBe('Remove the flag claims.photo');
+  expect(task.text.split('\n')).toEqual([
+    'Remove the flag claims.photo',
+    '',
+    'Slice: CLAIM-7 Send a photo of the receipt',
+    'The flag is recorded as on for everyone.',
+    'Learn decision: continue, by Ana Lima on 2026-12-10. It did what we expected.',
+    'Review question: did we see what we expected, at the review on 2026-12-10?',
+    '- Expected: More claims are sent with a photo. Seen: met. 34% in two weeks.',
+    'The decision is made, so the flag has done its work: remove it from the code and from the flag service.',
+  ]);
+  // No flag name kept, no expectation, and a stop that says what happens to the flag.
+  const bare = flagRemovalTask({
+    sliceKey: 'CLAIM-7',
+    sliceTitle: 'Send a photo',
+    flagName: null,
+    rung: 'testers',
+    reviewOn: null,
+    decision: {
+      decision: 'stop',
+      why: 'Nobody used it.',
+      seen: [],
+      flag: 'Turned off today.',
+      by: 'Ana Lima',
+      at: '2026-12-10T09:00:00.000Z',
+    },
+  });
+  expect(bare.title).toBe('Remove the flag of CLAIM-7');
+  expect(bare.text).toContain(
+    'Review question: no expectation was written down, so there was nothing to hold it against.',
+  );
+  expect(bare.text).toContain('What happens to the flag, as the decision says: Turned off today.');
 });
