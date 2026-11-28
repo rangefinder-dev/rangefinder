@@ -84,10 +84,10 @@ A team has one or two active slices. An active slice is a slice in build (never 
 
 Both ask for a comment and never prevent a move ([moves.md](moves.md), "Gates").
 
-| Id                  | Asks when a slice is moved into In build and                                                       |
-| :------------------ | :------------------------------------------------------------------------------------------------- |
-| `two-active-slices` | its team already has `board.activeSlicesLimit` slices in build                                     |
-| `too-big`           | its slice card marks it too big. A slice with no card, or a card that cannot be read, is not asked |
+| Id                  | Asks when a slice is moved into In build and                                                                                                                                                                                                                                                                                                      |
+| :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `two-active-slices` | its team already has `board.activeSlicesLimit` slices in build                                                                                                                                                                                                                                                                                    |
+| `too-big`           | its slice card marks it too big; or the card is there and cannot be read (damaged, or of a newer version), which is treated as a reading that failed: the gate asks, says "Too big to start could not be checked: the slice card on CLAIM-15 cannot be read.", and the move goes ahead with the comment. A slice with no card at all is not asked |
 
 Right-sizing as "one question at the pull" is not built: there is no question flow.
 

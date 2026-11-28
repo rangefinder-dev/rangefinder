@@ -15,7 +15,7 @@ function setup(
   options: {
     board?: Record<string, unknown>;
     stages?: Record<string, Stage>;
-    cards?: Record<string, Record<string, unknown>>;
+    cards?: Record<string, Record<string, unknown> | 'damaged'>;
   } = {},
 ) {
   const base = loadConfig(DEMO);
@@ -29,6 +29,7 @@ function setup(
   const card = (key: string) => {
     const held = options.cards?.[key];
     if (!held) return null;
+    if (held === 'damaged') return { text: 'Somebody typed over this.', by: 'Rangefinder' };
     const note = { version: 1, sliceKey: key, by: 'Dana', at: '2026-11-20T09:00:00.000Z', ...held };
     return { text: structuredNoteText(`Slice card for ${key}.`, note, []), by: 'Rangefinder' };
   };
@@ -192,4 +193,29 @@ test('the Team board and the walk point out a team with more than two slices in 
   expect(
     BoardResponseSchema.parse(await (await off.app.request('/api/board')).json()).activeSlices,
   ).toBeUndefined();
+});
+
+test('too-big: a slice card that cannot be read (damaged, or of a newer version) asks, saying it could not be checked; it is never passed over in silence', async () => {
+  const board = { limits: { ready: null, 'in-build': null, 'in-testing': null }, activeSlicesLimit: null };
+  const probe = setup({ board });
+  // Slices, that is: a spike or enabling work is not asked by this gate at all.
+  const [a, b, c] = (await probe.slices()).filter(
+    (s) => s.kind === undefined && ['ready', 'committed', 'being-sliced', 'proposed'].includes(s.stage),
+  );
+  if (!a || !b || !c) throw new Error('the sample has three slices waiting');
+  const { moving } = setup({
+    board,
+    cards: { [a.key]: 'damaged', [b.key]: { version: 2, size: 'small', more: 1 } },
+  });
+  for (const key of [a.key, b.key]) {
+    expect(await moving(key)).toEqual([
+      {
+        id: 'too-big',
+        name: 'Too big to start',
+        reason: `Too big to start could not be checked: the slice card on ${key} cannot be read.`,
+      },
+    ]);
+  }
+  // No card at all: nothing is asked, as before.
+  expect(await moving(c.key)).toEqual([]);
 });

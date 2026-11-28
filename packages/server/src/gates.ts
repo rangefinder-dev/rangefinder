@@ -230,8 +230,15 @@ const tooBigGate: Gate = {
   broken: async (deps, at) => {
     if (workKind(at.slice) !== 'slice') return null;
     const kept = await readSliceCardNote(deps, at.slice.key);
-    // A card that cannot be read says nothing of the slice's size: nothing is asked on a guess.
-    return kept.note?.size === 'too-big'
+    // A card that is there and cannot be read (damaged, or written by a newer version) is like a
+    // reading that failed: what it says of the slice's size is not known, so the gate asks, and
+    // says so. A slice with no card at all is not asked.
+    if (kept.note === null) {
+      return kept.problem !== null
+        ? `${tooBigGate.name} could not be checked: the slice card on ${at.slice.key} cannot be read.`
+        : null;
+    }
+    return kept.note.size === 'too-big'
       ? 'This slice is marked too big on its slice card. A slice that is too big is sliced again before it is started.'
       : null;
   },
