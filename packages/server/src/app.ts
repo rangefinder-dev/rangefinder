@@ -1056,6 +1056,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     jsonBody,
     fromAnotherSite,
     pack: options.releasePack,
+    gateNote: (deps, user, sliceKey, line) => moves.gateNote(deps, user, sliceKey, line),
   });
 
   // --- flow measures and the five-part report: see ./reporting.ts. Read-only, and not there at

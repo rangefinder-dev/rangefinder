@@ -213,7 +213,9 @@ export async function buildBoard(
   const merged = sourceControl ? await mergedWork(sourceControl, taskList.tasks, notes) : null;
   // Only with the release module on: without it no flag is known, and the summary is as it was.
   let flagged: Awaited<ReturnType<typeof flagMismatches>> = null;
-  if (config.modules.release === true && flags) {
+  // Released lately: read once, for the flags and for the gates that guard Released and Closed.
+  let released: Slice[] = [];
+  if (config.modules.release === true && (flags || options.gates)) {
     // Both directions: on for everyone and not yet Released (work in flight), and Released while
     // the flag is recorded as less (work released lately, which the walk does not otherwise read).
     const lately = await tracker
@@ -221,7 +223,10 @@ export async function buildBoard(
         ...(team === null ? {} : { owningTeam: team }),
         released: { withinDays: config.board.releasedWithinDays },
       })
-      .then((found) => found.slices.filter((slice) => isReleased(slice.stage)))
+      .then((found) => {
+        const flight = new Set(list.slices.map((slice) => slice.key));
+        return found.slices.filter((slice) => isReleased(slice.stage) && !flight.has(slice.key));
+      })
       .catch((error: unknown) => {
         if (!(error instanceof PortUnavailableError)) throw error;
         notes.push({
@@ -230,10 +235,11 @@ export async function buildBoard(
         });
         return [];
       });
-    flagged = await flagMismatches(flags, [...list.slices, ...lately], notes);
+    released = lately;
+    if (flags) flagged = await flagMismatches(flags, [...list.slices, ...lately], notes);
   }
   const specify = options.specify ? await options.specify(list.slices) : undefined;
-  const gates = options.gates ? await options.gates(list.slices, team) : undefined;
+  const gates = options.gates ? await options.gates([...list.slices, ...released], team) : undefined;
   const shaped = options.shaped ? await options.shaped(list.slices) : undefined;
   return {
     ...(specify ? { specify } : {}),

@@ -1,4 +1,5 @@
 import {
+  BrokenGateSchema,
   type ReleasePackResponse,
   ReleasePackResponseSchema,
   type ReleaseVersionsResponse,
@@ -18,6 +19,8 @@ export class ReleaseApiError extends ApiError {
     code: string,
     readonly reason: string | null,
     readonly advice: string[],
+    /** The gates a held step is to answer with a comment. */
+    readonly gates: Array<{ id: string; name: string; reason: string }> = [],
   ) {
     super(status, code);
   }
@@ -45,11 +48,13 @@ async function request<T>(path: string, schema: Parser<T>, body?: unknown): Prom
   // Something may have been written: what other pages hold about this slice may now be wrong.
   if (body !== undefined) forgetAfterWrite();
   if (!response.ok) {
-    const { error, reason, advice } = (answer ?? {}) as {
+    const { error, reason, advice, gates } = (answer ?? {}) as {
       error?: unknown;
       reason?: unknown;
       advice?: unknown;
+      gates?: unknown;
     };
+    const asked = z.array(BrokenGateSchema).max(10).safeParse(gates);
     throw new ReleaseApiError(
       response.status,
       typeof error === 'string' ? error : 'unknown',
@@ -60,6 +65,7 @@ async function request<T>(path: string, schema: Parser<T>, body?: unknown): Prom
             .slice(0, 5)
             .map((line) => line.slice(0, 600))
         : [],
+      asked.success ? asked.data : [],
     );
   }
   const parsed = schema.safeParse(answer);
@@ -94,6 +100,9 @@ export interface FlagStepRequest {
   rehearsed: boolean | null;
   rehearsalNote: string;
   reason: string | null;
+  /** Where the step breaks a gate: the comment, and the gates it answers. */
+  comment?: string;
+  gates?: string[];
 }
 
 export const releaseApi = {

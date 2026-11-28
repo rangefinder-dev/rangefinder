@@ -790,6 +790,24 @@ export class Moves {
   }
 
   /**
+   * A gate comment for an act that is not a move (a step of the flag recorded as on for users),
+   * written as the person with their own connection, as a move's is. True when it was written
+   * so. False where moves are off, the person has no connection, or the write failed: nothing
+   * is refused for it, and the caller keeps the line another way.
+   */
+  async gateNote(deps: Deps, user: User, key: string, line: string): Promise<boolean> {
+    if (!this.enabled || !deps.trackerMoves) return false;
+    try {
+      await deps.trackerMoves.addGateNote(this.#issueKey(key), line, await this.#credential(deps, user));
+      deps.tracker.forgetNotes?.();
+      return true;
+    } catch (error) {
+      this.#logError(error);
+      return false;
+    }
+  }
+
+  /**
    * The gate-log line for a spike or enabling work moved into Ready without the ready conditions
    * being asked, written with the person's own connection as every line of a move is. Answers
    * with what there is to say when it could not be written; the move stands either way.

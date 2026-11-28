@@ -21,7 +21,8 @@ import {
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { readSpecification } from '@rangefinder-dev/specify';
 import { buildBoardColumns } from './board-views.js';
-import { readGateComments } from './gate-log.js';
+import { readGateComments, readGateLog } from './gate-log.js';
+import { readExpectationNote } from './learn.js';
 import { shapeForReady } from './shape.js';
 
 /**
@@ -142,8 +143,56 @@ function bringing(board: BoardColumnsResponse, at: GateCase): number {
   return stories.filter((key) => !there.has(key)).length;
 }
 
-/** Every gate there is, in the order they are named. The first two; the registry is made for more. */
-export const GATES: readonly Gate[] = [readyConditionsGate, columnLimitGate];
+const NO_EXPECTATION =
+  'Nobody has written down what this slice is expected to show once it is on, or when it will be looked at.';
+
+/**
+ * On for users without an expectation: to Released, or a step of the flag onto a rung users see,
+ * while the slice has no expectation written down. Only where the release module is on.
+ */
+const expectationGate: Gate = {
+  id: 'expectation-before-on',
+  name: 'On for users without an expectation',
+  guards: (config, stage) => config.modules.release === true && stage === 'released',
+  broken: async (deps, at) => {
+    const kept = await readExpectationNote(deps, at.slice.key);
+    if (kept.note) return null;
+    return kept.problem !== null
+      ? 'The note holding what this slice is expected to show could not be read, so it is not known to have an expectation.'
+      : NO_EXPECTATION;
+  },
+};
+
+/** Every gate there is, in the order they are named. The registry is made for more. */
+export const GATES: readonly Gate[] = [readyConditionsGate, columnLimitGate, expectationGate];
+
+/** The gates that come with the release module: with it off they do not exist, and nothing names them. */
+const OF_RELEASE: ReadonlySet<string> = new Set([expectationGate.id]);
+
+/** The gates there are here at all, by the config: what a report names, so that a gate with no comment can be said to have none. */
+export const gatesThere = (config: Deps['config']): Gate[] =>
+  GATES.filter((gate) => !OF_RELEASE.has(gate.id) || config.modules.release === true);
+
+/**
+ * The gate a step of the flag onto a rung users see is held to, with its reason when the slice
+ * breaks it. Null when it does not, and where the release module is off. A reading that fails
+ * asks for the comment all the same, as it does for a move.
+ */
+export async function expectationGateBroken(deps: GateDeps, slice: Slice): Promise<BrokenGate | null> {
+  if (deps.config.modules.release !== true) return null;
+  let reason: string | null;
+  try {
+    reason = await expectationGate.broken(
+      deps,
+      { slice, stage: 'released', team: slice.owningTeam ?? null, sitting: false },
+      gateReading(deps),
+    );
+  } catch (error) {
+    if (!(error instanceof PortUnavailableError)) throw error;
+    reason = `${expectationGate.name} could not be checked just now: the tracker could not be read.`;
+  }
+  return reason === null ? null : { id: expectationGate.id, name: expectationGate.name, reason };
+}
 
 /** The gates that are there for a stage, by the config alone. With none, nothing need be read. */
 export const gatesGuarding = (config: Deps['config'], stage: Stage): Gate[] =>
@@ -414,13 +463,26 @@ export async function gateComments(
   }
   const entries: GateEntry[] = [];
   // Counted by the gates there are, once for each comment a person made: see `readGateComments`.
-  const registered = new Set(GATES.map((gate) => gate.id));
+  const there = gatesThere(deps.config);
+  const registered = new Set(there.map((gate) => gate.id));
+  // A gate comment for a step of the flag made where the person has no connection of their own
+  // is a line of the log Rangefinder keeps: counted too, and only with the release module on.
+  const flagSteps = async (key: string): Promise<GateEntry[]> =>
+    deps.config.modules.release === true
+      ? (await readGateLog(deps, key)).filter((entry) => {
+          const said = readGateComment(entry.what);
+          return said !== null && !said.followUp && said.stage === null && registered.has(said.gate);
+        })
+      : [];
   let read = 0;
   try {
     for (let i = 0; i < looked.length; i += AT_ONCE) {
       const batch = looked.slice(i, i + AT_ONCE);
       const logs = await Promise.all(
-        batch.map((slice) => readGateComments(deps, slice.key, { oncePerGate: registered })),
+        batch.map(async (slice) => [
+          ...(await readGateComments(deps, slice.key, { oncePerGate: registered })),
+          ...(await flagSteps(slice.key)),
+        ]),
       );
       read += batch.length;
       entries.push(...logs.flat());
@@ -437,7 +499,7 @@ export async function gateComments(
   return {
     team,
     generatedAt: now.toISOString(),
-    gates: GATES.map((gate) => ({ id: gate.id, name: gate.name })),
+    gates: there.map((gate) => ({ id: gate.id, name: gate.name })),
     // Only when and what: the name on each entry is left behind here.
     weeks: gateCommentsByWeek(
       entries.map((entry) => ({ at: entry.at, what: entry.what })),

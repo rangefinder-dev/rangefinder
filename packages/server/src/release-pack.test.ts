@@ -407,6 +407,9 @@ test('the walk summary points out a slice whose flag is on for everyone while it
     rehearsed: true,
     rehearsalNote: '',
     reason: 'Switched on early for the campaign.',
+    // No expectation is written for it: the gate is answered, as a person would.
+    comment: 'Agreed with the campaign owner.',
+    gates: ['expectation-before-on'],
   });
   const after = (await (await app.request('/api/board')).json()) as {
     summary: { flagDisagrees?: Array<{ key: string; message: string }> };
@@ -718,6 +721,9 @@ test('the walk summary points out status against flag in both directions', async
     rehearsed: true,
     rehearsalNote: '',
     reason: 'Switched on early.',
+    // No expectation is written for it: the gate is answered, as a person would.
+    comment: 'Agreed with the campaign owner.',
+    gates: ['expectation-before-on'],
   });
   const board = (await (await app.request('/api/board')).json()) as {
     summary: { flagDisagrees?: Array<{ key: string; message: string }> };

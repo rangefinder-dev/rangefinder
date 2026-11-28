@@ -186,3 +186,26 @@ test('the expectations of several slices are read for a release page: only what 
   const many = Array.from({ length: 51 }, (_, n) => `CLAIM-${n + 1}`).join(',');
   expect((await app.request(`/api/learn?keys=${many}`)).status).toBe(400);
 });
+
+test('with moves off, the flag step still asks for the comment, records the step, and the gate log says what was answered', async () => {
+  const { post, deps } = setup();
+  const FLAG = '/api/slices/CLAIM-3/proof/flag';
+  const step = { rung: 'group', audience: '10%', note: '', rehearsed: true, rehearsalNote: '', reason: null };
+  const asked = await post(FLAG, step);
+  expect(asked.status).toBe(409);
+  const body = (await asked.json()) as { error: string; gates: Array<{ id: string }> };
+  expect(body.error).toBe('comment_needed');
+  expect(body.gates.map((gate) => gate.id)).toEqual(['expectation-before-on']);
+  const done = await post(FLAG, {
+    ...step,
+    reason: 'The pilot group is waiting.',
+    comment: 'We will write it on Monday.',
+    gates: ['expectation-before-on'],
+  });
+  expect(done.status).toBe(200);
+  expect((await readGateLog(deps, 'CLAIM-3')).map((entry) => entry.what)).toContainEqual(
+    expect.stringMatching(
+      /^Gate comment \[expectation-before-on\] on the flag step to on for a group: .* Comment: We will write it on Monday\./,
+    ),
+  );
+});

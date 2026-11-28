@@ -263,6 +263,8 @@ function world(issues: JiraIssue[], options: { grouped?: boolean; release?: stri
       rehearsed: rung === 'group' ? true : null,
       rehearsalNote: '',
       reason: 'Agreed.',
+      // On for users with no expectation written is a gate: answered here, as a person would.
+      ...(rung === 'group' ? { comment: 'Agreed.', gates: ['expectation-before-on'] } : {}),
     });
   const decide = async (key: string, reason: string) => {
     const decision: ReleaseDecision = {

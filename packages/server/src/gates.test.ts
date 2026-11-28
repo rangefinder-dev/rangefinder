@@ -443,6 +443,11 @@ describe('never prevented', () => {
         to: 'ready',
       },
       'column-limit': { over: {}, key: 'CLAIM-2', to: 'in-build' },
+      'expectation-before-on': {
+        over: { modules: { release: true }, board: { limits: { ready: null, 'in-build': null } } },
+        key: 'QUOTE-3',
+        to: 'released',
+      },
     };
     // Every gate in the registry is tried: a gate added later has to be added here.
     expect(Object.keys(broken).sort()).toEqual(GATES.map((gate) => gate.id).sort());
@@ -840,5 +845,158 @@ describe('a deployment that sets no limits at all', () => {
     const { move } = make({ board: { limits: { 'in-testing': null } } });
     expect((await move('CLAIM-13', { toStage: 'in-testing' })).status).toBe(200);
     expect((await move('CLAIM-3', { toStage: 'in-testing' })).status).toBe(200);
+  });
+});
+
+describe('on for users without an expectation', () => {
+  const RELEASE = { modules: { release: true }, board: { limits: { ready: null, 'in-build': null } } };
+  const post = async (app: ReturnType<typeof make>['app'], path: string, body: unknown) => {
+    const res = await app.request(path, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as Body };
+  };
+  const EXPECTED = { lines: [{ expect: 'More quotes are finished.' }], reviewOn: '2030-01-10' };
+
+  test('the gate is in the registry, and only with the release module on does it guard anything', async () => {
+    const gate = GATES.find((one) => one.id === 'expectation-before-on');
+    expect(gate?.name).toBe('On for users without an expectation');
+    const on = make(RELEASE).live.deps().config;
+    const off = make().live.deps().config;
+    expect(gate?.guards(on, 'released')).toBe(true);
+    expect(gate?.guards(on, 'ready')).toBe(false);
+    expect(gate?.guards(off, 'released')).toBe(false);
+    // A gate has two parts only: whether it is there, and why a slice breaks it. Nothing refuses.
+    expect(Object.keys(gate ?? {}).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+  });
+
+  test('a move to Released with no expectation asks for a comment and then moves; with one written it moves at once', async () => {
+    const { move, stageOf, log, app } = make(RELEASE);
+    const asked = await move('QUOTE-3', { toStage: 'released' });
+    expect(asked.status).toBe(409);
+    expect(asked.body.error).toBe('comment_needed');
+    expect(asked.body.gates).toEqual([
+      {
+        id: 'expectation-before-on',
+        name: 'On for users without an expectation',
+        reason:
+          'Nobody has written down what this slice is expected to show once it is on, or when it will be looked at.',
+      },
+    ]);
+    expect(await stageOf('QUOTE-3')).toBe('ready-for-release');
+    const done = await move('QUOTE-3', {
+      toStage: 'released',
+      comment: WHY,
+      gates: ['expectation-before-on'],
+    });
+    expect(done.status).toBe(200);
+    expect(await stageOf('QUOTE-3')).toBe('released');
+    expect((await log('QUOTE-3')).map((entry) => entry.what)).toContainEqual(
+      expect.stringMatching(
+        /^Gate comment \[expectation-before-on\] on the move to Released: .* Comment: The customer call/,
+      ),
+    );
+    expect((await post(app, '/api/slices/QUOTE-4/learn/expectation', EXPECTED)).status).toBe(200);
+    expect((await move('QUOTE-4', { toStage: 'released' })).status).toBe(200);
+  });
+
+  test('with the release module off the same move asks nothing', async () => {
+    const { move, get } = make({ modules: { reporting: true }, board: RELEASE.board });
+    expect((await move('QUOTE-3', { toStage: 'released' })).status).toBe(200);
+    expect((await get('/api/reporting/gates')).body.gates.map((gate: Body) => gate.id)).toEqual([
+      'ready-conditions',
+      'column-limit',
+    ]);
+  });
+
+  test('recording the flag step that turns it on for users asks the same gate, records the step with the comment, and leaves the person’s own gate note', async () => {
+    const { app, log, get } = make({ ...RELEASE, modules: { release: true, reporting: true } });
+    const FLAG = '/api/slices/QUOTE-3/proof/flag';
+    const step = {
+      rung: 'everyone',
+      audience: null,
+      note: '',
+      rehearsed: true,
+      rehearsalNote: 'Done.',
+      reason: null,
+    };
+    const asked = await post(app, FLAG, step);
+    expect(asked.status).toBe(409);
+    expect(asked.body.error).toBe('comment_needed');
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['expectation-before-on']);
+    // Whatever else there is to point out comes in the same answer: one confirmation, not two.
+    expect(asked.body.advice.length).toBeGreaterThan(0);
+    // A comment of white space does not count; and nothing was recorded.
+    const blank = await post(app, FLAG, {
+      ...step,
+      reason: 'Go.',
+      comment: '  ',
+      gates: ['expectation-before-on'],
+    });
+    expect(blank.status).toBe(409);
+    const done = await post(app, FLAG, {
+      ...step,
+      reason: 'Go.',
+      comment: WHY,
+      gates: ['expectation-before-on'],
+    });
+    expect(done.status).toBe(200);
+    const last = done.body.flag.steps.at(-1);
+    expect(last.rung).toBe('everyone');
+    expect(last.advice).toContain(
+      'Nobody has written down what this slice is expected to show once it is on, or when it will be looked at.',
+    );
+    const whats = (await log('QUOTE-3')).map((entry) => entry.what);
+    expect(whats).toContainEqual(
+      expect.stringMatching(
+        /^Gate comment \[expectation-before-on\] on the flag step to on for everyone: Nobody has written .* Comment: The customer call/,
+      ),
+    );
+    // Counted in the report like any gate comment, and by nobody's name.
+    const said = (await get('/api/reporting/gates')).body;
+    expect(said.gates.map((gate: Body) => gate.id)).toContain('expectation-before-on');
+    const total = said.weeks.reduce(
+      (sum: number, week: Body) => sum + ((week.counts['expectation-before-on'] as number | undefined) ?? 0),
+      0,
+    );
+    expect(total).toBe(1);
+  });
+
+  test('a step that does not turn it on for users asks nothing of the gate; nor does any step once an expectation is written', async () => {
+    const { app } = make(RELEASE);
+    const FLAG = '/api/slices/QUOTE-3/proof/flag';
+    const off = await post(app, FLAG, {
+      rung: 'off',
+      audience: null,
+      note: '',
+      rehearsed: null,
+      rehearsalNote: '',
+      reason: null,
+    });
+    expect(off.status).toBe(200);
+    expect((await post(app, '/api/slices/QUOTE-3/learn/expectation', EXPECTED)).status).toBe(200);
+    const on = await post(app, FLAG, {
+      rung: 'everyone',
+      audience: null,
+      note: '',
+      rehearsed: true,
+      rehearsalNote: '',
+      reason: null,
+    });
+    // What is left is the advice the ladder always gave, asked the way it always was.
+    expect(on.status).toBe(409);
+    expect(on.body.error).toBe('flag_advice');
+    expect(on.body.gates).toBeUndefined();
+  });
+
+  test('the walk lists a slice sitting in Released with no expectation and no comment', async () => {
+    const { get } = make(RELEASE);
+    const sitting: Body[] = (await get('/api/board?team=sales')).body.gates.sitting;
+    expect(
+      sitting.filter((one) => one.gate.id === 'expectation-before-on').map((one) => [one.key, one.stage]),
+      // Of the slices released within the board's window: QUOTE-1 was released before it.
+    ).toEqual([['QUOTE-6', 'released']]);
   });
 });

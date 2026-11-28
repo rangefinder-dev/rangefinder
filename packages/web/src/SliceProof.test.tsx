@@ -405,6 +405,47 @@ describe('the Proof section of a slice', () => {
     expect(await screen.findByText('Recorded.')).toBeVisible();
   });
 
+  it('asks for a comment when the step turns the flag on for users and no expectation is written: one box answers the gate and the advice, and the step is then recorded', async () => {
+    const user = userEvent.setup();
+    const gate = {
+      id: 'expectation-before-on',
+      name: 'On for users without an expectation',
+      reason:
+        'Nobody has written down what this slice is expected to show once it is on, or when it will be looked at.',
+    };
+    const fetchMock = mockFetch(
+      jsonResponse(200, proof),
+      jsonResponse(409, {
+        error: 'comment_needed',
+        gates: [gate],
+        advice: ['The slice is not proved in production.'],
+      }),
+      jsonResponse(200, proof),
+    );
+    show();
+    await user.click(await screen.findByText('Record a step of the flag'));
+    await user.selectOptions(screen.getByLabelText('The flag is now'), 'everyone');
+    await user.click(screen.getByLabelText('Yes, turning it off was rehearsed'));
+    await user.click(screen.getByRole('button', { name: 'Record this step' }));
+    const pointed = await screen.findByRole('group', { name: 'Before you confirm' });
+    expect(within(pointed).getByText(`${gate.name}: ${gate.reason}`)).toBeVisible();
+    expect(within(pointed).getByText('The slice is not proved in production.')).toBeVisible();
+    expect(
+      within(pointed).getByText(
+        'This asks for a comment and never stops you: with your comment the step is recorded, and the comment is kept in the gate log.',
+      ),
+    ).toBeVisible();
+    await user.type(within(pointed).getByLabelText('Why you are going ahead'), 'We write it on Monday.');
+    await user.click(within(pointed).getByRole('button', { name: 'Record it all the same' }));
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({
+      rung: 'everyone',
+      reason: 'We write it on Monday.',
+      comment: 'We write it on Monday.',
+      gates: ['expectation-before-on'],
+    });
+    expect(await screen.findByText('Recorded.')).toBeVisible();
+  });
+
   it('draws every result a cell holds: a failure after a pass, and a run and a person who disagree', async () => {
     mockFetch(jsonResponse(200, troubled));
     show();

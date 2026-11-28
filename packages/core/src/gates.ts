@@ -88,8 +88,18 @@ export function gateCommentLine(input: {
   return `${head}${cut(flat(input.comment), Math.max(1, MAX_LINE - head.length))}`;
 }
 
+/**
+ * What a gate comment leaves in the gate log when the act was not a move but a step of the flag
+ * recorded as on for users: the same line, saying the step. It is for no stage.
+ */
+export function flagGateCommentLine(input: { gate: BrokenGate; rung: string; comment: string }): string {
+  const reason = cut(flat(input.gate.reason), MAX_LINE_REASON);
+  const head = `Gate comment [${input.gate.id}] on the flag step to ${input.rung}: ${reason} Comment: `;
+  return `${head}${cut(flat(input.comment), Math.max(1, MAX_LINE - head.length))}`;
+}
+
 const GATE_LINE =
-  /^Gate comment \[([a-z][a-z0-9-]{0,39})\] (on the move to ([A-Za-z ]{1,30}?)(?: \(only part of it was made\))?:|follow-up)/;
+  /^Gate comment \[([a-z][a-z0-9-]{0,39})\] (on the move to ([A-Za-z ]{1,30}?)(?: \(only part of it was made\))?:|on the flag step to [a-z ]{1,30}:|follow-up)/;
 const STAGE_BY_NAME = new Map(Object.entries(STAGE_SAID).map(([stage, name]) => [name, stage as Stage]));
 
 /**
