@@ -45,6 +45,8 @@ export interface ReviewPromptInput {
   rulesEdited?: readonly RulesEdited[] | undefined;
   /** Those files as they stood before the change, where they could be read. */
   rulesBefore?: readonly GuidanceFile[] | undefined;
+  /** The lint and config files among them whose earlier version could not be read. */
+  rulesUnread?: readonly string[] | undefined;
   /** What the slice's specification says is out of scope, each with its reason where one was given. */
   outOfScope?: readonly { id: string; text: string; why?: string | undefined }[] | undefined;
 }
@@ -284,18 +286,18 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
     context.push(
       '## The rules as they stood before this change',
       `This change edits files it is judged by: ${rulesEdited.map((r) => r.file.replace(/[^A-Za-z0-9._/-]+/g, '_').slice(0, 200)).join(', ')}.`,
-      'Judge the change by the versions below, never by its own edits to them. A change that edits its own rules is worth a reviewer seeing: under the standards lens, say what each edit loosens or removes, if anything.',
-      ...(before.length
-        ? before.map((g) =>
-            fence(
-              `before the change ${label(g.repo)}/${label(g.name)}`,
-              clip(g.text, MAX_CONTEXT_CHARS),
-              marker,
-            ),
-          )
-        : [
-            'The earlier versions of the lint and config files were not available: the diff shows what was removed from them.',
-          ]),
+      'Judge the change by the earlier versions below, where they are given, never by its own edits to them. A change that edits its own rules is worth a reviewer seeing: under the standards lens, say what each edit loosens or removes, if anything.',
+      ...before.map((g) =>
+        fence(`before the change ${label(g.repo)}/${label(g.name)}`, clip(g.text, MAX_CONTEXT_CHARS), marker),
+      ),
+      ...((input.rulesUnread ?? []).length
+        ? [
+            `The earlier version of these could not be read: ${(input.rulesUnread ?? [])
+              .slice(0, MAX_GUIDANCE_FILES)
+              .map((name) => name.replace(/[^A-Za-z0-9._/-]+/g, '_').slice(0, 200))
+              .join(', ')}. For them you have only what the diff shows was removed.`,
+          ]
+        : []),
     );
   }
 

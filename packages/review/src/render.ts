@@ -233,6 +233,22 @@ export function renderInlineComments(result: ReviewResult): InlineComment[] {
   return comments;
 }
 
+/**
+ * What can truthfully be said of how the edited rules were used: judged by their earlier versions
+ * only where a model ran and those versions were read. Never claimed otherwise.
+ */
+function rulesJudgedSaid(result: ReviewResult): string {
+  if (result.modelPass.status !== 'ran')
+    return 'No model read this change, so nothing was judged by these files: they are pointed out by rule.';
+  const unread = result.rulesUnread ?? [];
+  if (unread.length === 0) return 'The review judged the change by these files as they stood before it.';
+  const names = unread.slice(0, 5).map((name) => code(name));
+  const more = unread.length > 5 ? ` and ${unread.length - 5} more` : '';
+  return unread.length === 1
+    ? `The earlier version of ${names[0]} could not be read, so the change was not judged by it as it stood before the change.`
+    : `The earlier versions of ${names.join(', ')}${more} could not be read, so the change was not judged by them as they stood before the change.`;
+}
+
 /** A cut list says what it does not show. */
 const andMore = (n: number | undefined): string[] =>
   n !== undefined && n > 0 ? [`- ...and ${n} more that ${n === 1 ? 'is' : 'are'} not listed here.`] : [];
@@ -320,7 +336,7 @@ export function renderSummaryComment(result: ReviewResult): string {
       ...result.rulesEdited.slice(0, MAX_LISTED).map((r) => `- ${code(r.file)} (${r.kind})`),
       ...andMore(Math.max(0, result.rulesEdited.length - MAX_LISTED) + (result.notShown?.rulesEdited ?? 0)),
       '',
-      'The review judged the change by these files as they stood before it. Looks like the change alters the rules it is held to: say if that is meant.',
+      `${rulesJudgedSaid(result)} Looks like the change alters the rules it is held to: say if that is meant.`,
       '',
     );
   }

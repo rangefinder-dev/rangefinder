@@ -31,7 +31,9 @@ const DIFF = [
   '   });',
 ].join('\n');
 
-function setup() {
+const MERGE_BASE = 'd'.repeat(40);
+
+function setup(mergeBase: string | null | 'absent' = MERGE_BASE) {
   const base = loadConfig(DEMO);
   const deps: Deps = compose({ ...base, modules: { ...base.modules, review: true } });
   const real = deps.sourceControl as SourceControl;
@@ -46,11 +48,21 @@ function setup() {
   };
   real.getDiff = async () => ({ text: DIFF, truncated: false });
   real.readTextFile = async (repo, path, ref) => {
-    reads.push(`${path}@${ref === baseRef ? 'base' : 'head'}`);
+    reads.push(`${path}@${ref === MERGE_BASE ? 'merge-base' : ref === baseRef ? 'base-branch' : 'head'}`);
+    if (path === 'biome.json' && ref === MERGE_BASE)
+      return { text: '{ "noExplicitAny": "error" } MERGE-BASE-VERSION', truncated: false };
+    // The base branch has moved on since the pull request was cut: its head holds newer rules.
     if (path === 'biome.json' && ref === baseRef)
-      return { text: '{ "noExplicitAny": "error" } BASE-VERSION', truncated: false };
+      return { text: 'NEWER-RULES-ON-THE-BASE-BRANCH', truncated: false };
     return readTextFile(repo, path, ref);
   };
+  const asked: string[] = [];
+  if (mergeBase === 'absent') delete (real as { mergeBase?: unknown }).mergeBase;
+  else
+    real.mergeBase = async (_repo, base, head) => {
+      asked.push(`${base === baseRef ? 'base' : base}...${head}`);
+      return mergeBase;
+    };
   const prompts: string[] = [];
   deps.agent = {
     run: async ({ prompt }) => {
@@ -90,19 +102,52 @@ function setup() {
         })
       ).json(),
     );
-  return { run, prompts, reads, app };
+  const comment = async () =>
+    ((await real.listIssueComments('insurer/claims-service', 42)) ?? [])
+      .filter((c) => c.own)
+      .map((c) => c.body)
+      .join('\n');
+  return { run, prompts, reads, app, asked, comment };
 }
 
-test('lint and config files the change edits are read as they stood at the base, and the model judges by those', async () => {
-  const { run, prompts, reads } = setup();
-  await run();
-  expect(reads).toContain('biome.json@base');
+test('lint and config files the change edits are read at the merge base of the pull request, not at the head of the base branch', async () => {
+  const { run, prompts, reads, asked, comment } = setup();
+  const page = await run();
+  expect(asked[0]).toMatch(/^base\.\.\.[0-9a-f]{7,64}$/);
+  expect(reads).toContain('biome.json@merge-base');
+  expect(reads).not.toContain('biome.json@base-branch');
   expect(reads).not.toContain('biome.json@head');
-  expect(prompts[0]).toContain('BASE-VERSION');
+  expect(prompts[0]).toContain('MERGE-BASE-VERSION');
+  expect(prompts[0]).not.toContain('NEWER-RULES-ON-THE-BASE-BRANCH');
   expect(prompts[0]).toContain(
     'This change edits files it is judged by: biome.json, .rangefinder/review.md.',
   );
+  expect(page.review?.rulesUnread).toEqual([]);
+  expect(await comment()).toContain('The review judged the change by these files as they stood before it.');
 });
+
+for (const [why, mergeBase] of [
+  ['the code host names no merge base', null],
+  ['the adapter cannot say', 'absent'],
+] as const) {
+  test(`when the merge base cannot be read (${why}), the model is told so and nothing claims the change was judged by the earlier rules`, async () => {
+    const { run, prompts, reads, comment } = setup(mergeBase);
+    const page = await run();
+    expect(reads.filter((r) => r.startsWith('biome.json'))).toEqual([]);
+    expect(prompts[0]).not.toContain('NEWER-RULES-ON-THE-BASE-BRANCH');
+    expect(prompts[0]).toContain(
+      'The earlier version of these could not be read: biome.json. For them you have only what the diff shows was removed.',
+    );
+    expect(page.review?.rulesEdited).toEqual(['biome.json', '.rangefinder/review.md']);
+    expect(page.review?.rulesUnread).toEqual(['biome.json']);
+    const body = await comment();
+    expect(body).not.toContain('The review judged the change by these files as they stood before it.');
+    expect(body).toContain(
+      'The earlier version of `biome.json` could not be read, so the change was not judged by it as it stood before the change.',
+    );
+    expect(page.notices.join(' ')).toContain('could not be read as it stood before the change');
+  });
+}
 
 test('the screen is told which rules the change edits and what was already there, and neither is a finding', async () => {
   const { run, app } = setup();

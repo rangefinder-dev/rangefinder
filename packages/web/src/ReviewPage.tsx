@@ -101,6 +101,8 @@ const ReviewPageSchema = z.object({
         .default([]),
       /** The guidance, lint and config files the change itself edits. */
       rulesEdited: z.array(z.string()).default([]),
+      /** Of those, the ones whose earlier version could not be read. */
+      rulesUnread: z.array(z.string()).default([]),
       /** By rule: tests that look changed so that they pass. */
       testsChanged: z
         .array(z.object({ file: z.string(), line: z.number().nullable(), text: z.string() }))
@@ -498,8 +500,14 @@ export function ReviewPage() {
           </ul>
           <AndMore count={review.notShown.rulesEdited} />
           <p>
-            The review judged the change by these files as they stood before it. Looks like the change alters
-            the rules it is held to: say if that is meant.
+            {review.modelPass !== 'ran'
+              ? 'No model read this change, so nothing was judged by these files: they are pointed out by rule.'
+              : review.rulesUnread.length === 0
+                ? 'The review judged the change by these files as they stood before it.'
+                : review.rulesUnread.length === 1
+                  ? `The earlier version of ${review.rulesUnread[0]} could not be read, so the change was not judged by it as it stood before the change.`
+                  : `The earlier versions of ${review.rulesUnread.slice(0, 5).join(', ')}${review.rulesUnread.length > 5 ? ` and ${review.rulesUnread.length - 5} more` : ''} could not be read, so the change was not judged by them as they stood before the change.`}{' '}
+            Looks like the change alters the rules it is held to: say if that is meant.
           </p>
         </section>
       )}

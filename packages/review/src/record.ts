@@ -123,6 +123,8 @@ export const ReviewRecordSchema = z
     alreadyThere: z.array(AlreadyThereSchema).max(MAX_ALREADY_THERE).optional(),
     /** The guidance, lint and config files the change itself edits, by rule. */
     rulesEdited: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(MAX_RULES_EDITED).optional(),
+    /** Of those, the lint and config files whose earlier version could not be read. */
+    rulesUnread: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(MAX_RULES_EDITED).optional(),
     /** By rule: tests that look changed so that they pass. */
     testsChanged: z
       .array(
@@ -251,6 +253,7 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     ...(result.disproved ? { disproved: result.disproved.slice(0, MAX_RECORDED_DISPROVED) } : {}),
     ...(result.alreadyThere?.length ? { alreadyThere: result.alreadyThere.slice(0, MAX_ALREADY_THERE) } : {}),
     ...(result.rulesEdited?.length ? { rulesEdited: result.rulesEdited.map((r) => r.file) } : {}),
+    ...(result.rulesUnread?.length ? { rulesUnread: result.rulesUnread.slice(0, MAX_RULES_EDITED) } : {}),
     ...(result.specification ? { specification: result.specification.status } : {}),
     ...(result.testsChanged?.length
       ? { testsChanged: result.testsChanged.slice(0, MAX_RECORDED_TEST_CHANGES) }

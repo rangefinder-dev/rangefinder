@@ -180,17 +180,44 @@ export async function runReview(
   }
 
   const guidance = await readRepoGuidance(sourceControl, repo, pullRequest.baseRef, notes);
-  // Lint and config files the change itself edits, as they stood at the base: the change is judged
-  // by the rules as they were before it. (Guidance is read at the base just above.)
+  // Lint and config files the change itself edits, as they stood where the pull request's branch
+  // left the base: its merge base. Not the head of the base branch, which may have moved on and
+  // hold newer rules than the change started from. What cannot be read is said, never assumed.
   const rulesBefore: GuidanceFile[] = [];
   const edited = rulesEditedBy(parseDiff(diff.text).files).filter((r) => r.kind === 'lint or config');
-  for (const rule of edited.slice(0, MAX_RULES_BEFORE)) {
+  if (edited.length > 0) {
+    let mergeBase: string | null = null;
     try {
-      const file = await sourceControl.readTextFile(repo, rule.file, pullRequest.baseRef);
-      if (file) rulesBefore.push({ repo, name: rule.file, text: file.text.slice(0, MAX_GUIDANCE_CHARS) });
+      mergeBase = (await sourceControl.mergeBase?.(repo, pullRequest.baseRef, pullRequest.headSha)) ?? null;
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
-      notes.push(`${brief(rule.file, 80)} could not be read as it stood before the change.`);
+    }
+    const unread: string[] = [];
+    for (const [index, rule] of edited.entries()) {
+      if (mergeBase === null || index >= MAX_RULES_BEFORE) {
+        unread.push(rule.file);
+        continue;
+      }
+      try {
+        const file = await sourceControl.readTextFile(repo, rule.file, mergeBase);
+        if (file) rulesBefore.push({ repo, name: rule.file, text: file.text.slice(0, MAX_GUIDANCE_CHARS) });
+        else unread.push(rule.file);
+      } catch (error) {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        unread.push(rule.file);
+      }
+    }
+    if (unread.length > 0) {
+      const names = unread
+        .slice(0, 5)
+        .map((name) => brief(name, 80))
+        .join(', ');
+      const more = unread.length > 5 ? ` and ${unread.length - 5} more` : '';
+      notes.push(
+        mergeBase === null
+          ? `Where this pull request left its base branch could not be read, so ${names}${more} could not be read as it stood before the change: the change was not judged by the earlier version.`
+          : `${names}${more} could not be read as it stood before the change (it was not there, could not be read, or is past the ${MAX_RULES_BEFORE} such files read for one review): the change was not judged by the earlier version.`,
+      );
     }
   }
   // What the review asks of people, by the tier of the task the change names.

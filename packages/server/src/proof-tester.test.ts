@@ -126,3 +126,43 @@ test('the answers of several slices are read in one request, for the release pag
       .status,
   ).toBe(400);
 });
+
+test('a note of the answers that cannot be read, or was written by a newer version, is spared: never written over, and nothing in it stripped', async () => {
+  for (const data of [
+    // Written by a newer version: a field this version does not know.
+    { version: 99, automatedBuild: null, leftByHand: null, risk: { answer: 'yes' } },
+    { version: 1, automatedBuild: null, leftByHand: null, signedOffBy: 'Someone' },
+    // Damaged: edited by hand into something else.
+    { version: 1, automatedBuild: 'yes' },
+  ]) {
+    const { post, proof, deps } = setup();
+    const text = `Edited by hand.\n${JSON.stringify(data)}`;
+    await deps.trackerWriter?.upsertNote('CLAIM-2', {
+      marker: TESTER_MARKER,
+      text,
+      actor: { id: 'x', name: 'Somebody', email: 'x@example.test' },
+    });
+    const before = (await deps.tracker.getNote('CLAIM-2', TESTER_MARKER))?.text;
+    const page = await proof();
+    expect(page.tester).toEqual({ automatedBuild: null, leftByHand: null });
+    expect(page.notes.join(' ')).toContain('could not read');
+    expect(page.notes.join(' ')).toContain('nothing can be answered until it is removed or repaired');
+
+    const res = await post(TESTER, { question: 'automated-build', answer: 'yes', line: 'x' });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string; reason: string };
+    expect(body.error).toBe('note_unreadable');
+    expect(body.reason).toContain('Nothing was written, so that it is not overwritten.');
+    expect((await deps.tracker.getNote('CLAIM-2', TESTER_MARKER))?.text).toBe(before);
+  }
+});
+
+test('a note this version wrote is read back and written again with everything it held', async () => {
+  const { post, deps } = setup();
+  await post(TESTER, { question: 'automated-build', answer: 'yes', line: 'In the pipeline.' });
+  const data = JSON.parse(
+    (await deps.tracker.getNote('CLAIM-2', TESTER_MARKER))?.text.split('\n').at(-1) ?? '{}',
+  );
+  expect(data.version).toBe(1);
+  expect(Object.keys(data).sort()).toEqual(['automatedBuild', 'leftByHand', 'version']);
+});

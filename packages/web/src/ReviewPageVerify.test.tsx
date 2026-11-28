@@ -252,4 +252,26 @@ describe('the review screen and the second check', () => {
     expect(screen.getByText('And 31 more that are not listed here.')).toBeVisible();
     expect(screen.getByText('And 2 more that are not listed here.')).toBeVisible();
   });
+
+  it('does not say the change was judged by the earlier rules where they could not be read', async () => {
+    start(page({ rulesEdited: ['biome.json', '.rangefinder/review.md'], rulesUnread: ['biome.json'] }));
+    expect(
+      await screen.findByText(
+        /The earlier version of biome\.json could not be read, so the change was not judged by it as it stood before the change\./,
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/The review judged the change by these files as they stood before it\./),
+    ).toBeNull();
+  });
+
+  it('does not say it either where no model read the change', async () => {
+    start(page({ modelPass: 'skipped', rulesEdited: ['biome.json'] }));
+    expect(
+      await screen.findByText(/No model read this change, so nothing was judged by these files:/),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/The review judged the change by these files as they stood before it\./),
+    ).toBeNull();
+  });
 });

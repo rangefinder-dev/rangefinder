@@ -1,5 +1,6 @@
 import {
   TESTER_QUESTIONS,
+  TesterAnswerSchema,
   type TesterAnswers,
   TesterAnswersSchema,
   type TesterQuestion,
@@ -47,15 +48,32 @@ export const TesterAnswersListSchema = z.object({
 });
 export type TesterAnswersList = z.infer<typeof TesterAnswersListSchema>;
 
-/** What a slice's ticket holds of the two questions. A note that cannot be read is said to be so, never taken as empty. */
+/**
+ * The note's data as this version writes and reads it. Strict: a field this version does not know
+ * means a newer version wrote the note, and it is then not read here and never written over, so
+ * nothing in it is stripped.
+ */
+const TesterNoteSchema = z.strictObject({
+  version: z.literal(1),
+  automatedBuild: TesterAnswerSchema.strict().nullable(),
+  leftByHand: TesterAnswerSchema.strict().nullable(),
+});
+
+/**
+ * What a slice's ticket holds of the two questions. A note that is there and cannot be read (a
+ * newer version's, or edited into something else) is said to be so and names the story it is on:
+ * it is never taken as empty.
+ */
 export async function readTesterAnswers(
   reader: NoteReader,
   sliceKey: string,
-): Promise<{ tester: TesterAnswers; unreadable: boolean }> {
+): Promise<{ tester: TesterAnswers; unreadable: boolean; on?: string | undefined }> {
   const note = await reader.getNote(sliceKey, TESTER_MARKER);
   if (!note) return { tester: NOT_SAID, unreadable: false };
-  const parsed = TesterAnswersSchema.safeParse(readStructuredNote(note.text));
-  return parsed.success ? { tester: parsed.data, unreadable: false } : { tester: NOT_SAID, unreadable: true };
+  const parsed = TesterNoteSchema.safeParse(readStructuredNote(note.text));
+  if (!parsed.success) return { tester: NOT_SAID, unreadable: true, on: note.stories?.on };
+  const { automatedBuild, leftByHand } = parsed.data;
+  return { tester: { automatedBuild, leftByHand }, unreadable: false };
 }
 
 const SAID = { yes: 'Yes', no: 'No' } as const;
@@ -70,7 +88,7 @@ export function testerNoteText(tester: TesterAnswers): string {
   });
   return structuredNoteText(
     "The tester's two questions about this slice's proof. They advise; nothing is gated on them.",
-    tester,
+    { version: 1, ...tester },
     lines,
   );
 }

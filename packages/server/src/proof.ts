@@ -292,7 +292,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
 }
 
 const TESTER_UNREADABLE =
-  'There is a note of the tester\u2019s two questions on the ticket that Rangefinder could not read. Its answers are not shown, and it is replaced when somebody answers again.';
+  'There is a note of the tester\u2019s two questions on the ticket that Rangefinder could not read: it was written by a newer version, or it is damaged. Its answers are not shown, it is never written over, and nothing can be answered until it is removed or repaired in the tracker.';
 
 /**
  * One person's answer to one of the tester's two questions, or its taking back ("not said").
@@ -308,7 +308,10 @@ export async function recordTesterAnswer(
   const slice = await sliceOrFail(deps, sliceKey);
   const writer = writerOrFail(deps);
   const { field, asks } = TESTER_QUESTIONS[request.question];
-  const { tester } = await readTesterAnswers(deps.tracker, slice.key);
+  const read = await readTesterAnswers(deps.tracker, slice.key);
+  // A note that cannot be read is somebody's, or a newer version's: spared, never written over.
+  if (read.unreadable) refuseUnkept(new NoteUnreadableError(TESTER_MARKER, read.on));
+  const { tester } = read;
   const next: TesterAnswers = {
     ...tester,
     [field]:

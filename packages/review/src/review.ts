@@ -123,6 +123,11 @@ export interface ReviewResult {
   alreadyThere?: AlreadyThereFinding[];
   /** By rule: the guidance, lint and config files this change edits. Present when it edits any. */
   rulesEdited?: RulesEdited[];
+  /**
+   * The lint and config files among them whose earlier version was not given to the review: the
+   * change was not judged by those as they stood before it, and nothing says it was.
+   */
+  rulesUnread?: string[];
   /** Whether the change was held against a specification. Left out when the caller did not say. */
   specification?: SpecificationUse;
   /**
@@ -191,6 +196,10 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   const rulesEdited = rules.rules;
   const tests = testsChangedIn(parsed.files);
   const changedTests = tests.changes;
+  const given = new Set((input.rulesBefore ?? []).map((g) => g.name));
+  const rulesUnread = rulesEdited
+    .filter((r) => r.kind === 'lint or config' && !given.has(r.file))
+    .map((r) => r.file);
   const cutByRule = {
     testsChanged: tests.total - changedTests.length,
     rulesEdited: rules.total - rulesEdited.length,
@@ -229,6 +238,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     exampleCoverage,
     ...(input.route ? { route: input.route } : {}),
     ...(rulesEdited.length > 0 ? { rulesEdited } : {}),
+    ...(rulesUnread.length > 0 ? { rulesUnread } : {}),
     ...(specification ? { specification } : {}),
     ...(changedTests.length > 0 ? { testsChanged: changedTests } : {}),
   };
@@ -261,6 +271,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
       marker,
       rulesEdited,
       rulesBefore: input.rulesBefore,
+      rulesUnread,
       outOfScope,
     });
     answer = (await input.agent.run({ prompt })).text;

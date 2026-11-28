@@ -59,7 +59,13 @@ export interface SeedRepo {
   files: Record<string, string>;
   pullRequests: SeedPullRequest[];
   /** What comparing two refs answers, for the pairs a test or the demo names. Any other pair is not found. */
-  comparisons?: Array<{ base: string; head: string; commits: CommitComparison['commits'] }>;
+  comparisons?: Array<{
+    base: string;
+    head: string;
+    commits: CommitComparison['commits'];
+    /** The commit the two refs both grew from, when the seed says. */
+    mergeBase?: string;
+  }>;
   /** The repo's commits, newest first, each as the one path it changed and who made it. */
   history?: Array<{ path: string; author: string; login?: string }>;
 }
@@ -233,6 +239,13 @@ export class InMemorySourceControl implements SourceControl {
     const found = (this.#repo(repo)?.comparisons ?? []).find((c) => c.base === base && c.head === head);
     if (!found) return null;
     return { commits: structuredClone(found.commits), total: found.commits.length, truncated: false };
+  }
+
+  async mergeBase(repo: string, base: string, head: string): Promise<string | null> {
+    this.#maybeFail();
+    if (!isRef(base) || !isRef(head)) return null;
+    const found = (this.#repo(repo)?.comparisons ?? []).find((c) => c.base === base && c.head === head);
+    return found?.mergeBase ?? null;
   }
 
   async recentAuthors(repo: string, paths: readonly string[]): Promise<RecentAuthors | null> {

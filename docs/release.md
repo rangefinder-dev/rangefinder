@@ -134,7 +134,7 @@ The Proof section of a slice asks two questions that the evidence cannot answer 
 - **Shown on a release's page beside the slice**, as two plain lines: "Tests part of the automated build: yes. ..." and "Anything left to test by hand: not said." They are read apart from the release pack and are not part of it, so answering one does not change the pack's hash or a decision made on it.
 - **They advise. Nothing is gated on them:** they do not change whether a slice is proved, which group it falls in, or whether a release can be decided. A slice where both are "not said" is treated exactly as before.
 - Cost: one more note read for each slice's Proof section, and one read per slice (at most 50 slices) when a release's page is opened.
-- A note that is there and cannot be read is said to be so on the slice's page, its answers are not shown, and it is replaced when somebody answers again.
+- **A note that is there and cannot be read is spared**, like every other note: one written by a newer version (any field this version does not know) or edited into something else is said to be so on the slice's page, its answers are not shown, it is never written over and nothing in it is stripped. Answering is refused, naming the story the note is on where that is known, until it is repaired or removed in the tracker.
 
 ## The dark marker
 

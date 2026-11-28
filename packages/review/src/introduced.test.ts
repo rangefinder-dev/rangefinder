@@ -149,7 +149,11 @@ test('a change that edits the guidance or the lint and config files it is judged
   ]);
   const summary = renderSummaryComment(result);
   expect(summary).toContain('**This change edits its own rules (3)**');
-  expect(summary).toContain('The review judged the change by these files as they stood before it.');
+  // No model read it: nothing is claimed to have been judged by the earlier rules.
+  expect(summary).toContain(
+    'No model read this change, so nothing was judged by these files: they are pointed out by rule.',
+  );
+  expect(summary).not.toContain('The review judged the change by these files as they stood before it.');
   // A change that edits none says nothing of it.
   const plain = await reviewDiff({ diff: GIT_DIFF, pullRequest, agent: null });
   expect(plain.rulesEdited).toBeUndefined();
@@ -213,5 +217,35 @@ test('the model is given those files as they stood before the change, told the c
     'This change edits files it is judged by: .rangefinder/review.md, biome.json, packages/api/AGENTS.md.',
   );
   expect(prompt).toContain('{ "noExplicitAny": "error" }');
-  expect(prompt).toContain('Judge the change by the versions below, never by its own edits to them.');
+  expect(prompt).toContain(
+    'Judge the change by the earlier versions below, where they are given, never by its own edits to them.',
+  );
+});
+
+test('the claim to have judged by the earlier rules is made only where a model ran and the earlier versions were read', async () => {
+  const before = [{ repo: 'insurer/claims-service', name: 'biome.json', text: '{}' }];
+  const read = await reviewDiff({
+    diff: RULES_DIFF,
+    pullRequest,
+    agent: agentWith([]).agent,
+    rulesBefore: before,
+  });
+  expect(read.rulesUnread).toBeUndefined();
+  expect(renderSummaryComment(read)).toContain(
+    'The review judged the change by these files as they stood before it.',
+  );
+  expect(recordOf(read).rulesUnread).toBeUndefined();
+
+  const { agent, prompts } = agentWith([]);
+  const unread = await reviewDiff({ diff: RULES_DIFF, pullRequest, agent });
+  expect(unread.rulesUnread).toEqual(['biome.json']);
+  const summary = renderSummaryComment(unread);
+  expect(summary).not.toContain('The review judged the change by these files as they stood before it.');
+  expect(summary).toContain(
+    'The earlier version of `biome.json` could not be read, so the change was not judged by it as it stood before the change.',
+  );
+  expect(prompts[0]).toContain(
+    'The earlier version of these could not be read: biome.json. For them you have only what the diff shows was removed.',
+  );
+  expect(recordOf(unread).rulesUnread).toEqual(['biome.json']);
 });
