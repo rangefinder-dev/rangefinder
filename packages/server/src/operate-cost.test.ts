@@ -178,3 +178,21 @@ test('the history is held for up to five minutes: the answer says when its oldes
   expect(changelogs()).toBeGreaterThan(read);
   expect(fresh.oldestReadingAt).toBe(fresh.generatedAt);
 });
+
+test.each([
+  [2, 8],
+  [30, 66],
+])(
+  "the gate answers are read from the listing a release's page and a slice's Proof section already make: the page costs what it did (%i slices, %i requests), and the Proof section too",
+  async (slices, requests) => {
+    const { jira, get } = releaseOf(slices, true);
+    await get('/api/releases/rel-1');
+    expect(jira.calls.length).toBe(requests);
+    const before = jira.calls.length;
+    await get('/api/slices/CLAIM-1/proof');
+    expect(jira.calls.length - before).toBe(4);
+    // As before gate answers: one listing serves its proof, its flag, its decisions and now its
+    // gate answers; the other is the tester's two questions, which are read apart.
+    expect(jira.calls.slice(before).filter((call) => call.path.includes('/CLAIM-1/comment')).length).toBe(2);
+  },
+);

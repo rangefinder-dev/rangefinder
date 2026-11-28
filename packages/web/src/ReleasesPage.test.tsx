@@ -698,7 +698,7 @@ describe("health signals on a release's page", () => {
     expect(asked).toHaveTextContent('Nothing was recorded. With your comment the decision is recorded.');
     // The page says where the comment is kept: whole, with the decision, and shown on this page.
     expect(asked).toHaveTextContent(
-      'Your comment is kept whole with the decision, on each slice of the release, and shown here with it. The gate log of each slice it is about points to it.',
+      'Your comment is kept whole in a note of its own beside the decision, on each slice of the release, and shown here with the decision. The gate log of each slice it is about points to it.',
     );
     // A comment nobody can see is not sent.
     await user.click(screen.getByRole('button', { name: 'Record my decision with this comment' }));

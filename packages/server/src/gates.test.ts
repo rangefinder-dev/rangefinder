@@ -3,6 +3,7 @@ import type { InMemoryTrackerMoves } from '@rangefinder-dev/adapter-memory';
 import { composeLive, type Live, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import { MOVE_PHRASES } from '@rangefinder-dev/core';
 import { MoveRefusedError, PortUnavailableError, type TrackerMoves } from '@rangefinder-dev/ports';
+import { readGateAnswers } from '@rangefinder-dev/release';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog, readSliceGateLog } from './gate-log.js';
@@ -18,7 +19,13 @@ type Body = any;
 const FULL_BUILD = { countBy: 'slice', limits: { ready: null, 'in-build': 1 } };
 
 function make(
-  over: { modules?: Record<string, boolean>; board?: unknown; tracker?: Record<string, unknown> } = {},
+  over: {
+    modules?: Record<string, boolean>;
+    board?: unknown;
+    tracker?: Record<string, unknown>;
+    /** A clock that stands still. */
+    clock?: Date;
+  } = {},
   wrap: (moves: TrackerMoves) => TrackerMoves = (moves) => moves,
 ) {
   const config = RangefinderConfigSchema.parse({
@@ -46,7 +53,15 @@ function make(
       }) as TrackerMoves)
     : null;
   const moves = bound ? wrap(bound) : null;
-  const live: Live = { ...composed, deps: () => ({ ...composed.deps(), trackerMoves: moves }) };
+  const at = over.clock;
+  const live: Live = {
+    ...composed,
+    deps: () => ({
+      ...composed.deps(),
+      trackerMoves: moves,
+      ...(at ? { clock: { now: () => at } } : {}),
+    }),
+  };
   const app = createApp(live.deps(), { live });
   const move = async (
     key: string,
@@ -1301,35 +1316,88 @@ describe('released without health signals', () => {
   });
 });
 
-describe('a gate comment at a flag step is kept whole', () => {
-  test('the step itself holds every word of it, beside the reason; the gate log line may be cut, and is never the only copy', async () => {
-    const { app, log } = make({
-      modules: { release: true },
-      board: { limits: { ready: null, 'in-build': null } },
-    });
-    const LONG = `${'The expectation is written on Monday, once the numbers are agreed. '.repeat(14)}END`;
-    expect(LONG.length).toBeGreaterThan(900);
-    const res = await app.request('/api/slices/QUOTE-3/proof/flag', {
+describe('a gate comment at a flag step is kept whole, in a note of its own kind', () => {
+  const RELEASE_ON = { modules: { release: true }, board: { limits: { ready: null, 'in-build': null } } };
+  const LONG = `${'The expectation is written on Monday, once the numbers are agreed. '.repeat(14)}END`;
+  /** A flag step as main (58bf54a) keeps it: these fields, in this order, and no other. */
+  const MAIN_STEP_FIELDS = [
+    'rung',
+    'audience',
+    'at',
+    'by',
+    'note',
+    'rehearsed',
+    'rehearsalNote',
+    'advice',
+    'reason',
+  ];
+  const step = (comment: string) => ({
+    rung: 'everyone',
+    audience: null,
+    note: '',
+    rehearsed: true,
+    rehearsalNote: '',
+    reason: 'Go.',
+    comment,
+    gates: ['expectation-before-on'],
+  });
+  const record = async (w: ReturnType<typeof make>, comment: string) => {
+    const res = await w.app.request('/api/slices/QUOTE-3/proof/flag', {
       method: 'POST',
       headers: JSON_HEADERS,
-      body: JSON.stringify({
-        rung: 'everyone',
-        audience: null,
-        note: '',
-        rehearsed: true,
-        rehearsalNote: '',
-        reason: 'Go.',
-        comment: LONG,
-        gates: ['expectation-before-on'],
-      }),
+      body: JSON.stringify(step(comment)),
     });
     expect(res.status).toBe(200);
-    const last = ((await res.json()) as Body).flag.steps.at(-1);
+    return (await res.json()) as Body;
+  };
+
+  test('the step is kept as main keeps it; the gate answer note beside it holds every word, with the step it answers; the page shows it with the step', async () => {
+    const w = make(RELEASE_ON);
+    expect(LONG.length).toBeGreaterThan(900);
+    const page = await record(w, LONG);
+    const last = page.flag.steps.at(-1);
+    expect(Object.keys(last)).toEqual(MAIN_STEP_FIELDS);
     expect(last.reason).toBe('Go.');
-    expect(last.gateComment).toBe(LONG);
-    const line = (await log('QUOTE-3'))
+    // Shown with the step it belongs to, whole.
+    expect(page.flag.gateAnswers).toEqual([
+      { rung: 'everyone', at: last.at, comment: LONG, gates: ['expectation-before-on'] },
+    ]);
+    const answers = await readGateAnswers(w.live.deps().tracker, 'QUOTE-3');
+    expect(answers.answers).toEqual([
+      {
+        act: { kind: 'flag-step', rung: 'everyone', at: last.at },
+        gates: ['expectation-before-on'],
+        slices: ['QUOTE-3'],
+        comment: LONG,
+        by: 'Local Person',
+        email: 'me@example.com',
+        at: last.at,
+      },
+    ]);
+    const line = (await w.log('QUOTE-3'))
       .map((entry) => entry.what)
       .find((what) => what.startsWith('Gate comment'));
     expect(line?.endsWith('END')).toBe(false);
+    // Read again, it is still there with its step.
+    const again = (await w.get('/api/slices/QUOTE-3/proof')).body;
+    expect(again.flag.gateAnswers).toHaveLength(1);
+  });
+
+  test('the flag note holds nothing of the comment: whatever the comment says, the note is byte for byte the same', async () => {
+    const AT = new Date('2026-11-27T10:00:00.000Z');
+    const text = async (comment: string) => {
+      const w = make({ ...RELEASE_ON, clock: AT });
+      await record(w, comment);
+      // The sample's own earlier step is dated from the moment each world was made: only its
+      // milliseconds can differ between two worlds, and they are no part of what is compared.
+      return ((await w.live.deps().tracker.getNote('QUOTE-3', 'flag'))?.text ?? '').replace(
+        /("rung":"off","audience":null,"at":"[^"]{19})\.\d{3}Z/,
+        '$1Z',
+      );
+    };
+    const long = await text(LONG);
+    expect(long).toContain('"rung":"everyone"');
+    expect(long).toBe(await text('Short.'));
+    expect(long).not.toContain('Monday');
   });
 });

@@ -320,6 +320,33 @@ describe('the Proof section of a slice', () => {
     expect(screen.getByText('Dark')).toBeVisible();
   });
 
+  it('shows a gate comment whole, with the step it was given with and no other', async () => {
+    const LONG = `${'The expectation is written on Monday. '.repeat(25)}END`;
+    mockFetch(
+      jsonResponse(200, {
+        ...proof,
+        flag: {
+          ...proof.flag,
+          gateAnswers: [
+            {
+              rung: 'group',
+              at: '2026-11-17T09:30:00.000Z',
+              comment: LONG,
+              gates: ['expectation-before-on'],
+            },
+          ],
+        },
+      }),
+    );
+    show();
+    await screen.findByRole('list', { name: 'Flag ladder' });
+    const rows = screen.getAllByRole('row');
+    const group = rows.find((row) => row.textContent?.includes('Pilot: 200 policy holders'));
+    const off = rows.find((row) => row.textContent?.includes('Deployed dark.'));
+    expect(group).toHaveTextContent(`Gate comment (expectation-before-on): ${LONG}`);
+    expect(off).not.toHaveTextContent('Gate comment');
+  });
+
   it('shows nothing that is empty', async () => {
     mockFetch(jsonResponse(200, empty));
     show();

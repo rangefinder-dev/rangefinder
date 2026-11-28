@@ -289,18 +289,6 @@ export const ReleaseDecisionSchema = z.strictObject({
    * changed and never removed to make way for another: it stays as it was made, with this mark.
    */
   replaced: z.literal(true).optional(),
-  /**
-   * The owner's comment where the decision broke a gate: every word of it, the gates it answers
-   * and the slices of the release it was about. This is where the comment is kept; the gate log
-   * of each such slice holds a line that points here. Left out when no gate was broken.
-   */
-  gateComment: z
-    .strictObject({
-      comment: z.string().min(1).max(MAX_GATE_COMMENT),
-      gates: z.array(GateIdSchema).min(1).max(MAX_BROKEN_GATES),
-      slices: z.array(z.string().min(1).max(100)).min(1).max(MAX_RELEASE_PACK_SLICES),
-    })
-    .optional(),
 });
 export type ReleaseDecision = z.infer<typeof ReleaseDecisionSchema>;
 
@@ -313,6 +301,18 @@ export const ReleaseDecisionShownSchema = ReleaseDecisionSchema.extend({
   /** How many of the release's slices hold it, of how many there are. */
   slices: z.number().int().min(0),
   of: z.number().int().min(0),
+  /**
+   * The owner's comment where the decision broke a gate: every word of it, the gates it answers
+   * and the slices it was about. Read from the gate answer note beside the decision, never from
+   * the decision note, which holds no such field. Left out when no gate was broken.
+   */
+  gateComment: z
+    .object({
+      comment: z.string().min(1).max(MAX_GATE_COMMENT),
+      gates: z.array(GateIdSchema).max(MAX_BROKEN_GATES),
+      slices: z.array(z.string().min(1).max(100)).max(MAX_RELEASE_PACK_SLICES),
+    })
+    .optional(),
 });
 export type ReleaseDecisionShown = z.infer<typeof ReleaseDecisionShownSchema>;
 
@@ -402,6 +402,16 @@ export const ReleasePackResponseSchema = z.object({
 export type ReleasePackResponse = z.infer<typeof ReleasePackResponseSchema>;
 
 /** What the flag ladder of one slice shows. */
+/** A gate answer as a slice's flag ladder shows it, with the step it belongs to. */
+export const FlagGateAnswerSchema = z.object({
+  rung: RungSchema,
+  /** The step's own moment: with the rung, which step it is. */
+  at: z.iso.datetime(),
+  comment: z.string().min(1).max(MAX_GATE_COMMENT),
+  gates: z.array(GateIdSchema).max(MAX_BROKEN_GATES),
+});
+export type FlagGateAnswer = z.infer<typeof FlagGateAnswerSchema>;
+
 export const SliceFlagSchema = z.object({
   level: FlagLevelSchema,
   /** Empty where slices are released behind no flag at all. */
@@ -415,6 +425,11 @@ export const SliceFlagSchema = z.object({
   mismatch: z.string().max(300).nullable(),
   /** How many of the oldest steps are no longer kept. */
   dropped: z.number().int().min(0),
+  /**
+   * The gate comments given with steps, each whole and with the step it belongs to: read from
+   * the gate answer note beside the flag's record. Left out when there are none.
+   */
+  gateAnswers: z.array(FlagGateAnswerSchema).max(40).optional(),
 });
 export type SliceFlag = z.infer<typeof SliceFlagSchema>;
 

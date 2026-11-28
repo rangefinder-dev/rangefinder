@@ -1,10 +1,12 @@
 import { type Deps, isReleaseOwner, releaseSettings } from '@rangefinder-dev/compose';
 import {
+  answersDecision,
   brief,
   commentCounts,
   type Feature,
   flagStageMismatch,
   flagState,
+  type GateAnswer,
   GateIdSchema,
   isTeamDone,
   MAX_BROKEN_GATES,
@@ -36,6 +38,7 @@ import {
   isRef,
   isRepo,
   NoteNotKeptError,
+  NoteOfAnotherError,
   NoteUnreadableError,
   notesOnce,
   PortUnavailableError,
@@ -46,12 +49,14 @@ import {
   buildDocuments,
   DecisionNoteFullError,
   keepDecision,
+  keepGateAnswer,
   type PackChanges,
   type PackPullRequest,
   type PackSlice,
   packHash,
   readDecisions,
   readEvidence,
+  readGateAnswers,
 } from '@rangefinder-dev/release';
 import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
@@ -120,6 +125,8 @@ interface ReadSlice {
   /** Null when the proof for the environment that matters could not be read. */
   proved: Proved | null;
   decisions: ReleaseDecision[];
+  /** The gate answers kept beside them: the comment given with a decision that broke a gate. */
+  answers: GateAnswer[];
 }
 
 /** `compare: owner/name base...head`, one to a line of the release's description. */
@@ -348,6 +355,8 @@ function decisionsShown(
   versionId: string,
   hash: string,
   of: number,
+  /** Every gate answer read on the release's slices: a decision is shown with the one given with it. */
+  answers: readonly GateAnswer[] = [],
 ): ReleaseDecisionShown[] {
   const found = new Map<string, { decision: ReleaseDecision; slices: number }>();
   for (const decisions of held) {
@@ -379,9 +388,13 @@ function decisionsShown(
       .some((later) => later.decision.email.toLowerCase() === decision.email.toLowerCase());
     // Only the newest can be current, and never while some slice of the release does not hold
     // it (it is then partly recorded) or while it is of another pack.
+    const answer = answers.find((one) => answersDecision(one, decision));
     return {
       ...decision,
       ...(replaced ? { replaced: true as const } : {}),
+      ...(answer
+        ? { gateComment: { comment: answer.comment, gates: answer.gates, slices: answer.slices } }
+        : {}),
       samePack,
       slices,
       of,
@@ -482,13 +495,21 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
   const read = new Map<string, ReadSlice>();
   // The notes of a slice are read once, however many of its stories carry the release.
   await inBatches([...slicesToRead], READS_AT_ONCE, async ([key, slice]) => {
-    const [evidence, reading, decisions, specification] = await Promise.all([
+    const [evidence, reading, decisions, specification, answers] = await Promise.all([
       readEvidence(notesReader, key, settings.environments, now),
       flags ? flags.read(key, notesReader) : null,
       releaseSlices.has(key) ? readDecisions(notesReader, key) : { decisions: [], unreadable: false },
       // Without the decision log, which is another note: only the specification's own.
       specify && releaseSlices.has(key) ? readSpecification(notesReader, key, { history: false }) : null,
+      // The gate answers beside the decisions, from the same listing. One that cannot be read
+      // shows no comment; the decision is shown all the same.
+      releaseSlices.has(key) ? readGateAnswers(notesReader, key) : null,
     ]);
+    if (answers?.unreadable === true) {
+      notes.push(
+        `${key}: there is a note of gate answers that could not be read, so a comment given with a decision may not be shown.`,
+      );
+    }
     if (specification !== null) health.push(healthSignalsState(key, specification, slice));
     for (const note of evidenceNotes(evidence)) notes.push(`${key}: ${note}`);
     if (reading?.unreadable === true) {
@@ -527,6 +548,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
         ? null
         : provedIn(slice.examples, evidence.evidence, settings.proveIn, settings.flagLevel),
       decisions: decisions.decisions,
+      answers: answers?.answers ?? [],
     });
   });
   const taskList = await tracker.listTasksFor([...read.keys()]);
@@ -811,6 +833,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
         list.version.id,
         hash,
         sliceKeys.length,
+        sliceKeys.flatMap((key) => read.get(key)?.answers ?? []),
       ),
       notes: notes.slice(0, 40),
     },
@@ -963,16 +986,6 @@ export async function recordReleaseDecision(
   }
   const lacking = new Map((health?.lacking ?? []).map((slice) => [slice.key, slice.reason]));
   const decision: ReleaseDecision = {
-    // The comment whole, with the decision: the one place it is kept. Never cut.
-    ...(health
-      ? {
-          gateComment: {
-            comment: (request.comment ?? '').trim(),
-            gates: [health.gate.id],
-            slices: health.lacking.map((slice) => slice.key).slice(0, MAX_RELEASE_PACK_SLICES),
-          },
-        }
-      : {}),
     release: pack.response.version.name,
     versionId: pack.response.version.id,
     decision: request.decision,
@@ -986,8 +999,53 @@ export async function recordReleaseDecision(
   const words = `Release ${brief(decision.release, 80)}: decided ${request.decision === 'release' ? 'to release' : 'not to release'}, on pack ${decision.packHash.slice(0, 12)}`;
   // A note with no room for one more standing decision of this pack: said in the refusal.
   let full: string | null = null;
+  // The owner's comment where the decision broke a gate: every word of it, in a note of its own
+  // kind beside the decision on each slice. The decision note is not changed for it.
+  const answer: GateAnswer | null = health
+    ? {
+        act: {
+          kind: 'release-decision',
+          release: decision.release,
+          versionId: decision.versionId,
+          at: decision.at,
+        },
+        gates: [health.gate.id],
+        slices: health.lacking.map((slice) => slice.key).slice(0, MAX_RELEASE_PACK_SLICES),
+        comment: (request.comment ?? '').trim(),
+        by: decision.by,
+        email: decision.email,
+        at: decision.at,
+      }
+    : null;
   const written = await inBatches(pack.sliceKeys, READS_AT_ONCE, async (key) => {
     let gone: ReleaseDecision[] = [];
+    if (answer) {
+      // Kept first: the gate log's line only points to it, so it is never the decision that is
+      // there without the comment. A slice it could not be kept on is one the decision is not on.
+      const kept = await keepGateAnswer({ tracker: deps.tracker, writer }, key, answer, actor).catch(
+        (error: unknown) => {
+          if (
+            error instanceof PortUnavailableError ||
+            error instanceof NoteUnreadableError ||
+            error instanceof NoteNotKeptError ||
+            error instanceof NoteOfAnotherError ||
+            error instanceof SliceStoriesRefusedError
+          ) {
+            return null;
+          }
+          throw error;
+        },
+      );
+      if (!kept) return false;
+      if (kept.letGo > 0) {
+        await recordGate(
+          deps,
+          key,
+          `Gate answers no longer kept on this slice, to make room: the ${kept.letGo} oldest`,
+          actor,
+        );
+      }
+    }
     const done = await keepDecision({ tracker: deps.tracker, writer }, key, decision, actor, {
       letGo: (those) => {
         gone = those;
@@ -1069,7 +1127,16 @@ export async function recordReleaseDecision(
       response: {
         ...pack.response,
         decisions: [
-          { ...decision, samePack: true, slices: count, of: pack.sliceKeys.length, current: true },
+          {
+            ...decision,
+            ...(answer
+              ? { gateComment: { comment: answer.comment, gates: answer.gates, slices: answer.slices } }
+              : {}),
+            samePack: true,
+            slices: count,
+            of: pack.sliceKeys.length,
+            current: true,
+          },
           ...others.map((one) => ({ ...one, current: false })),
         ].slice(0, MAX_DECISIONS_SHOWN),
       },

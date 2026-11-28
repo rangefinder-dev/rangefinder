@@ -202,7 +202,7 @@ describe('health signals before release: what the gate log says', () => {
       release: 'Claims 1.4',
     });
     expect(line).toBe(
-      'Gate comment [health-signals-before-release] on the release decision for Claims 1.4: No health signal. Comment: see the release decision for Claims 1.4 on this ticket, which holds it in full.',
+      'Gate comment [health-signals-before-release] on the release decision for Claims 1.4: No health signal. Comment: see the gate answer for the release decision for Claims 1.4 on this ticket, which holds it in full.',
     );
     expect(readGateComment(line)).toEqual({
       gate: 'health-signals-before-release',

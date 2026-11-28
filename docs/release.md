@@ -20,11 +20,12 @@ Every setting under `release` is the config file's alone. None can be changed fr
 
 In the tracker, on the slice's ticket, as notes Rangefinder writes and reads back: the same way the plan is kept. Rangefinder holds none of it.
 
-| Note                  | Holds                                                                   | Written by                                                      |
-| :-------------------- | :---------------------------------------------------------------------- | :-------------------------------------------------------------- |
-| `proof:<environment>` | The evidence for each example in that one environment, by flag and kind | `rangefinder evidence report` in a build, and people in the app |
-| `flag`                | Each step of the slice's flag, as a person recorded it                  | People in the app                                               |
-| `release-decision`    | Release owners' decisions for the last few releases (five entries)      | A release owner in the app                                      |
+| Note                  | Holds                                                                                                                   | Written by                                                      |
+| :-------------------- | :---------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------- |
+| `proof:<environment>` | The evidence for each example in that one environment, by flag and kind                                                 | `rangefinder evidence report` in a build, and people in the app |
+| `flag`                | Each step of the slice's flag, as a person recorded it                                                                  | People in the app                                               |
+| `release-decision`    | Release owners' decisions for the last few releases (five entries)                                                      | A release owner in the app                                      |
+| `gate-answer`         | The whole comment given when a decision or a flag step broke a gate, with the act it answers ([operate.md](operate.md)) | People in the app                                               |
 
 Learn keeps two more notes on the slice, the expectation and the Learn decision: see [learn.md](learn.md). Health signals are a part of the specification: see [operate.md](operate.md).
 
@@ -231,7 +232,7 @@ The pack's hash covers exactly: the version's id, its name and whether the track
 
 The release owner records **release** or **do not release**, with a reason. It is their act, in their name.
 
-- **Health signals.** With `modules.specify` on, a decision to **release** while a slice of the release has no health signal is held by a gate (`health-signals-before-release`): the answer is 409 `comment_needed` naming the gate and the slices, nothing is recorded, and with the owner's comment the decision is recorded. The comment is kept whole in the `release-decision` note, beside the reason, with the gates it answers and the slices it was about, and is shown with the decision; the gate log of each such slice gets a line that points to it. It asks for a comment and never prevents. A decision not to release asks nothing. See [operate.md](operate.md).
+- **Health signals.** With `modules.specify` on, a decision to **release** while a slice of the release has no health signal is held by a gate (`health-signals-before-release`): the answer is 409 `comment_needed` naming the gate and the slices, nothing is recorded, and with the owner's comment the decision is recorded. The comment is kept whole in a note of its own kind (`gate-answer`) beside the `release-decision` note, which is not changed for it, with the decision it answers, the gates and the slices it was about, and is shown with the decision; the gate log of each such slice gets a line that points to it. It asks for a comment and never prevents. A decision not to release asks nothing. See [operate.md](operate.md).
 - **Who.** Only an address in `release.owners`, compared exactly but for letter case, and only when the identity provider says the address is verified (as for `admins`). With local identity the one local person may. Nobody else is offered the form, and the server refuses anyone else.
 - **On what.** The request carries the hash of the pack the person was shown. The server makes the pack once more; if the hash is not the same, nothing is recorded and the person is told to read it again. Nobody can decide on a pack they were not shown.
 - **Where.** It is written on each slice carrying the release, as the `release-decision` note, with the pack's hash and the list of tickets at that moment, and as a line in each slice's gate log. A release with more than 30 slices, or with more tickets than are read, is refused a decision and says why: it would rest on tickets nobody read.

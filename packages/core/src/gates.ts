@@ -117,9 +117,9 @@ const MAX_LINE_RELEASE = 60;
  */
 export function releaseDecisionGateCommentLine(input: { gate: BrokenGate; release: string }): string {
   const release = cut(flat(input.release.replace(/:/g, ' ')), MAX_LINE_RELEASE);
-  // The person's words are not here, cut or whole: the release decision note on the same ticket
+  // The person's words are not here, cut or whole: the gate answer note on the same ticket
   // holds every one of them, and this line says so. What gives way to fit the line is the reason.
-  const tail = ` Comment: see the release decision for ${release} on this ticket, which holds it in full.`;
+  const tail = ` Comment: see the gate answer for the release decision for ${release} on this ticket, which holds it in full.`;
   const head = `Gate comment [${input.gate.id}] on the release decision for ${release}: `;
   const room = Math.max(1, Math.min(MAX_LINE_REASON, MAX_LINE - head.length - tail.length));
   return `${head}${cut(flat(input.gate.reason), room)}${tail}`;

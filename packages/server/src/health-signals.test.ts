@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
-import { ReleasePackResponseSchema } from '@rangefinder-dev/core';
-import { readDecisions } from '@rangefinder-dev/release';
+import { GATE_ANSWER_MARKER, ReleasePackResponseSchema } from '@rangefinder-dev/core';
+import { readDecisions, readGateAnswers } from '@rangefinder-dev/release';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog } from './gate-log.js';
@@ -16,7 +16,12 @@ const ID = 'health-signals-before-release';
 // biome-ignore lint/suspicious/noExplicitAny: a response body as it arrived; each test says what it expects of it
 type Body = any;
 
-function setup(modules: Record<string, boolean> = { specify: true, release: true }, moves = false) {
+function setup(
+  modules: Record<string, boolean> = { specify: true, release: true },
+  moves = false,
+  /** A clock that stands still, where two worlds are to write the same act at the same moment. */
+  at?: Date,
+) {
   const base = loadConfig(DEMO);
   const config = RangefinderConfigSchema.parse({
     ...base,
@@ -26,7 +31,8 @@ function setup(modules: Record<string, boolean> = { specify: true, release: true
     // With moves on the walk looks at the gates slices sit past.
     ...(moves ? { tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true } } } : {}),
   });
-  const deps: Deps = compose(config, {});
+  const composed = compose(config, {});
+  const deps: Deps = at ? { ...composed, clock: { now: () => at } } : composed;
   const app = createApp(deps, { logError: () => undefined, releasePack: { keptMs: 0 } });
   const post = (path: string, body: unknown) =>
     app.request(path, { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(body) });
@@ -136,7 +142,7 @@ test('a decision to release slices with no health signal asks for a comment, nam
   const whats = async (key: string) => (await readGateLog(deps, key)).map((entry) => entry.what);
   expect(await whats('QUOTE-4')).toContainEqual(
     expect.stringMatching(
-      /^Gate comment \[health-signals-before-release\] on the release decision for 2026\.11: This slice has no specification, so no health signal is written: .* Comment: see the release decision for 2026\.11 on this ticket, which holds it in full\.$/,
+      /^Gate comment \[health-signals-before-release\] on the release decision for 2026\.11: This slice has no specification, so no health signal is written: .* Comment: see the gate answer for the release decision for 2026\.11 on this ticket, which holds it in full\.$/,
     ),
   );
   // A slice that has its signals gets no gate comment: it broke nothing.
@@ -198,10 +204,23 @@ test('a slice that sits in Released after such a decision is not listed by the w
   expect(await sitting()).not.toContain('QUOTE-4');
 });
 
-test('the whole comment is kept, in the release decision note on each slice, with the gates it answers and the slices it was about; the gate log points there', async () => {
+/** A decision as main (58bf54a) keeps it: these fields, in this order, and no other. */
+const MAIN_DECISION_FIELDS = [
+  'release',
+  'versionId',
+  'decision',
+  'reason',
+  'by',
+  'email',
+  'at',
+  'packHash',
+  'tickets',
+];
+const LONG = `${'We release without them because the dashboards are not built yet. '.repeat(14)}END`;
+
+test('the whole comment is kept in a note of its own kind beside the decision, on each slice, with the act it answers, the gates and the slices; the gate log points there', async () => {
   const { post, pack, deps, act } = setup();
   await act('QUOTE-3', SIGNAL);
-  const LONG = `${'We release without them because the dashboards are not built yet. '.repeat(14)}END`;
   expect(LONG.length).toBeGreaterThan(900);
   const done = await post(`${RELEASE}/decision`, {
     decision: 'release',
@@ -216,19 +235,60 @@ test('the whole comment is kept, in the release decision note on each slice, wit
   expect(ReleasePackResponseSchema.parse(await done.json()).decisions[0]?.gateComment).toEqual(answered);
   expect((await pack()).decisions[0]?.gateComment).toEqual(answered);
   for (const key of ['CLAIM-1', 'QUOTE-3', 'QUOTE-4']) {
-    expect((await readDecisions(deps.tracker, key)).decisions[0]?.gateComment).toEqual(answered);
+    const decision = (await readDecisions(deps.tracker, key)).decisions[0];
+    // The decision note is what it is on main: no field was added to it.
+    expect(Object.keys(decision ?? {})).toEqual(MAIN_DECISION_FIELDS);
+    const answers = await readGateAnswers(deps.tracker, key);
+    expect(answers.unreadable).toBe(false);
+    expect(answers.answers).toEqual([
+      {
+        act: { kind: 'release-decision', release: '2026.11', versionId: 'rel-2026-11', at: decision?.at },
+        gates: [ID],
+        slices: ['QUOTE-4'],
+        comment: LONG,
+        by: 'Demo User',
+        email: 'demo@example.com',
+        at: decision?.at,
+      },
+    ]);
     // And readable on the ticket by a person, in the part of the note people read.
-    const note = await deps.tracker.getNote(key, 'release-decision');
+    const note = await deps.tracker.getNote(key, GATE_ANSWER_MARKER);
     const readable = (note?.text ?? '').split('\n').slice(0, -2).join(' ');
-    expect(readable).toContain(`Gate comment (health-signals-before-release; about QUOTE-4): ${LONG}`);
+    expect(readable).toContain('Gate answer for the release decision for 2026.11 by Demo User');
+    expect(readable).toContain(LONG);
   }
   const whats = (await readGateLog(deps, 'QUOTE-4')).map((entry) => entry.what);
   expect(whats).toContainEqual(
     expect.stringMatching(
-      /^Gate comment \[health-signals-before-release\] on the release decision for 2026\.11: .* Comment: see the release decision for 2026\.11 on this ticket, which holds it in full\.$/,
+      /^Gate comment \[health-signals-before-release\] on the release decision for 2026\.11: .* Comment: see the gate answer for the release decision for 2026\.11 on this ticket, which holds it in full\.$/,
     ),
   );
   expect(whats.join(' ')).not.toContain('dashboards');
+});
+
+test('the release decision note written with a gate comment is byte for byte the note written for the same decision without one', async () => {
+  const AT = new Date('2026-11-27T10:00:00.000Z');
+  // The same decision at the same moment: once where the gate asks and is answered, once where
+  // there is no gate (Specify off), which is the note main writes.
+  const texts = async (specify: boolean) => {
+    const { post, pack, deps } = setup({ specify, release: true }, false, AT);
+    const done = await post(`${RELEASE}/decision`, {
+      decision: 'release',
+      reason: 'Proved.',
+      packHash: (await pack()).hash,
+      ...(specify ? { comment: LONG, gates: [ID] } : {}),
+    });
+    expect(done.status).toBe(200);
+    const notes: string[] = [];
+    for (const key of ['CLAIM-1', 'QUOTE-3', 'QUOTE-4']) {
+      notes.push((await deps.tracker.getNote(key, 'release-decision'))?.text ?? '');
+    }
+    return notes;
+  };
+  const withComment = await texts(true);
+  expect(withComment.every((text) => text.length > 0)).toBe(true);
+  expect(withComment).toEqual(await texts(false));
+  expect(withComment.join(' ')).not.toContain('dashboards');
 });
 
 test('a decision that broke no gate holds no gate comment, whatever was sent', async () => {

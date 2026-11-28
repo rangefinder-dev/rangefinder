@@ -1,5 +1,6 @@
 import {
   type Evidence,
+  type FlagGateAnswer,
   type FlagStep,
   facesCustomers,
   type ProofCell,
@@ -483,7 +484,7 @@ function FlagForm({ sliceKey, proof, onDone }: FormProps) {
   );
 }
 
-function stepDetail(step: FlagStep): string {
+function stepDetail(step: FlagStep, answers: readonly FlagGateAnswer[] = []): string {
   const parts: string[] = [];
   if (step.note) parts.push(step.note);
   if (step.rehearsed === true)
@@ -494,7 +495,12 @@ function stepDetail(step: FlagStep): string {
     parts.push(
       `Pointed out first: ${step.advice.join(' ')} Went ahead because: ${step.reason ?? 'no reason given'}`,
     );
-  if (step.gateComment) parts.push(`Gate comment: ${step.gateComment}`);
+  // The gate comment given with this step, whole: kept in a note of its own beside the flag's record.
+  for (const answer of answers) {
+    if (answer.rung === step.rung && answer.at === step.at) {
+      parts.push(`Gate comment (${answer.gates.join(', ')}): ${answer.comment}`);
+    }
+  }
   return parts.join(' ');
 }
 
@@ -562,7 +568,7 @@ function Flag({ flag }: { flag: SliceProofResponse['flag'] }) {
                   </td>
                   <td>{step.by}</td>
                   <td>
-                    <LinkedText text={stepDetail(step)} />
+                    <LinkedText text={stepDetail(step, flag.gateAnswers)} />
                   </td>
                 </tr>
               ))}

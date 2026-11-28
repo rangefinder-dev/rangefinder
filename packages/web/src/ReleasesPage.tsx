@@ -408,8 +408,8 @@ function Decision({
               </ul>
               <p className="muted">
                 Nothing was recorded. With your comment the decision is recorded. Your comment is kept whole
-                with the decision, on each slice of the release, and shown here with it. The gate log of each
-                slice it is about points to it.
+                in a note of its own beside the decision, on each slice of the release, and shown here with
+                the decision. The gate log of each slice it is about points to it.
               </p>
               <label htmlFor={`${id}-comment`}>Your comment</label>
               <textarea
