@@ -70,6 +70,8 @@ export const ReviewPageResponseSchema = z.object({
       alreadyThere: z.array(AlreadyThereSchema).default([]),
       /** The guidance, lint and config files the change itself edits. */
       rulesEdited: z.array(z.string()).default([]),
+      /** Whether the change was held against a specification. Null: a review made before it said. */
+      specification: z.enum(['used', 'none']).nullable().default(null),
     })
     .nullable(),
 });
@@ -168,6 +170,7 @@ function pageOf(
       disproved: record.disproved ?? [],
       alreadyThere: record.alreadyThere ?? [],
       rulesEdited: record.rulesEdited ?? [],
+      specification: record.specification ?? null,
     },
   };
 }

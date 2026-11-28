@@ -119,6 +119,8 @@ export const ReviewRecordSchema = z
     alreadyThere: z.array(AlreadyThereSchema).max(MAX_ALREADY_THERE).optional(),
     /** The guidance, lint and config files the change itself edits, by rule. */
     rulesEdited: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(MAX_RULES_EDITED).optional(),
+    /** Whether the change was held against a specification. Left out when the review did not say. */
+    specification: z.enum(['used', 'none']).optional(),
   })
   .superRefine((record, ctx) => {
     const known = new Set(record.findings.map((f) => f.fingerprint));
@@ -210,6 +212,7 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     ...(result.disproved ? { disproved: result.disproved.slice(0, MAX_RECORDED_DISPROVED) } : {}),
     ...(result.alreadyThere?.length ? { alreadyThere: result.alreadyThere.slice(0, MAX_ALREADY_THERE) } : {}),
     ...(result.rulesEdited?.length ? { rulesEdited: result.rulesEdited.map((r) => r.file) } : {}),
+    ...(result.specification ? { specification: result.specification.status } : {}),
   };
 }
 

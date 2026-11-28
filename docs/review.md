@@ -61,6 +61,16 @@ A finding has to point at lines the diff shows, and both passes are asked the sa
 - **A change that edits its own rules is pointed out, by rule, with no model:** "This change edits its own rules", with the files, in the summary comment and on the review screen. Recognised as guidance: `.rangefinder/*.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CONTRIBUTING.md`, `.cursorrules`, `.cursor/rules/`, `.github/copilot-instructions.md`. Recognised as lint or config: Biome, ESLint, Prettier, `tsconfig*.json`, `.editorconfig`, Stylelint, the Vitest, Jest, Playwright and Cypress config files, Ruff, Flake8, Pylint, mypy, `setup.cfg`, `tox.ini`, `pytest.ini`, golangci-lint, RuboCop, Checkstyle, PMD and detekt. A rules file under another name is not recognised.
 - "The base" is the pull request's base branch as it is when the review runs, not the commit the branch was cut from. If the base branch has moved on, its newer rules are the ones used.
 
+## Against the specification
+
+Where the pull request can be tied to a slice (below) and that slice has a specification ([specify.md](specify.md), with `modules.specify` on), the change is held against it:
+
+- **The examples**, as before: the model says which examples a changed test checks, and raises an example the change appears to break or not to meet.
+- **What the specification says is out of scope.** Each out-of-scope line is given to the model with its why, marked as a reason and not a rule. Work that a line says is not part of this slice is raised as a finding that **quotes the line**: 'The specification says this is out of scope (O1): "...". Advice: say if it is meant.' Such a finding is held to low risk whatever the model asked for: whether the work belongs is for people to say. It is decided on like any other finding.
+- At most 50 out-of-scope lines are given. A finding that names a line the specification does not have keeps its words and loses the quote.
+- The summary comment says what the change was checked against: "Checked against the specification: 4 examples and 2 out-of-scope lines."
+- **Without a specification** (no slice was found, the slice has none, or Specify is off), the review says so once, in the summary comment and on the review screen: "This pull request could not be tied to a slice with a specification, so the change was not checked against one." The rest of the review is as it was.
+
 ## The slice
 
 The review looks for the slice in the keys the pull request mentions in its title, branch name and description: first a key that is a slice, then the slice of a task. If nothing matches, the review runs without one and says so. If the tracker is down, the review still runs.

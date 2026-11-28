@@ -75,7 +75,20 @@ export interface ReviewInput {
    * which). The model judges by these. Guidance files are in `guidance`, read at the base already.
    */
   rulesBefore?: readonly GuidanceFile[] | undefined;
+  /**
+   * What the slice's specification says is out of scope. Null: whoever asked looked and there is
+   * no specification, and the review says so once. Left out: nothing is said either way.
+   */
+  specification?: ReviewSpecification | null | undefined;
 }
+
+/** The part of a slice's specification the review holds a change against, beside the examples. */
+export interface ReviewSpecification {
+  outOfScope: readonly { id: string; text: string; why?: string | undefined }[];
+}
+
+/** What the review was held against: a specification, or none. */
+export type SpecificationUse = { status: 'used'; outOfScope: number; examples: number } | { status: 'none' };
 
 export interface ReviewResult {
   version: 1;
@@ -109,11 +122,15 @@ export interface ReviewResult {
   alreadyThere?: AlreadyThereFinding[];
   /** By rule: the guidance, lint and config files this change edits. Present when it edits any. */
   rulesEdited?: RulesEdited[];
+  /** Whether the change was held against a specification. Left out when the caller did not say. */
+  specification?: SpecificationUse;
 }
 
 export const MAX_TITLE_CHARS = 300;
 export const MAX_BODY_CHARS = 20_000;
 const MAX_REASON_CHARS = 200;
+/** Out-of-scope lines given to the model. A specification holds few. */
+export const MAX_OUT_OF_SCOPE_LINES = 50;
 
 export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   const problems: string[] = [];
@@ -147,6 +164,13 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   const exampleCoverage = slice ? matchExampleCoverage(exampleIds, classification.testMatrix) : null;
 
   const rulesEdited = rulesEditedBy(parsed.files);
+  const outOfScope = (input.specification?.outOfScope ?? []).slice(0, MAX_OUT_OF_SCOPE_LINES);
+  const specification: SpecificationUse | undefined =
+    input.specification === undefined
+      ? undefined
+      : input.specification === null
+        ? { status: 'none' }
+        : { status: 'used', outOfScope: outOfScope.length, examples: slice ? slice.examples.length : 0 };
   const base = {
     version: 1 as const,
     pullRequest: {
@@ -168,6 +192,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     exampleCoverage,
     ...(input.route ? { route: input.route } : {}),
     ...(rulesEdited.length > 0 ? { rulesEdited } : {}),
+    ...(specification ? { specification } : {}),
   };
   const without = (modelPass: ModelPass): ReviewResult => ({
     ...base,
@@ -197,6 +222,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
       marker,
       rulesEdited,
       rulesBefore: input.rulesBefore,
+      outOfScope,
     });
     answer = (await input.agent.run({ prompt })).text;
   } catch (error) {
@@ -216,6 +242,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     lenses: selectedLensNames(lenses),
     exampleIds,
     planTaskIds: plan ? plan.tasks.map((t) => t.id) : [],
+    outOfScope,
     marker,
   });
   if (!read.ok) return without({ status: 'failed', reason: read.reason });

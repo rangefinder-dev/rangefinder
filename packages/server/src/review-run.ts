@@ -12,10 +12,12 @@ import {
   type GuidanceFile,
   parseDiff,
   type ReviewResult,
+  type ReviewSpecification,
   renderInlineComments,
   reviewDiff,
   rulesEditedBy,
 } from '@rangefinder-dev/review';
+import { readSpecification } from '@rangefinder-dev/specify';
 import { reviewRouteOf } from './review-route.js';
 
 /** What the caller gave could not be reviewed: no such pull request, no such slice. One plain line. */
@@ -160,6 +162,23 @@ export async function runReview(
     }
   }
 
+  // The slice's specification, where Specify is on and the slice has one: the change is held
+  // against what it says is out of scope as well as its examples. Null means none was found.
+  let specification: ReviewSpecification | null = null;
+  if (slice && deps.config.modules.specify === true) {
+    try {
+      const kept = await readSpecification(deps.tracker, slice.key);
+      if (kept.state === 'kept') {
+        specification = {
+          outOfScope: kept.spec.outOfScope.map((o) => ({ id: o.id, text: o.text, why: o.why })),
+        };
+      }
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      notes.push('The tracker could not be reached, so the change was not checked against a specification.');
+    }
+  }
+
   const guidance = await readRepoGuidance(sourceControl, repo, pullRequest.baseRef, notes);
   // Lint and config files the change itself edits, as they stood at the base: the change is judged
   // by the rules as they were before it. (Guidance is read at the base just above.)
@@ -187,6 +206,7 @@ export async function runReview(
     route: routed.route ?? undefined,
     // The disproving pass: one more call for each finding, up to the cap the config gives.
     rulesBefore,
+    specification,
     disprove: deps.config.review.disprove,
     // The file as the change leaves it, for that pass. A file that cannot be read is done without.
     readFile: async (path) => {

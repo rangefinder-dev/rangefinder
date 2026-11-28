@@ -45,6 +45,8 @@ export interface ReviewPromptInput {
   rulesEdited?: readonly RulesEdited[] | undefined;
   /** Those files as they stood before the change, where they could be read. */
   rulesBefore?: readonly GuidanceFile[] | undefined;
+  /** What the slice's specification says is out of scope, each with its reason where one was given. */
+  outOfScope?: readonly { id: string; text: string; why?: string | undefined }[] | undefined;
 }
 
 /** The original's budget for the line-numbered diff; past 70% of it test files are collapsed. */
@@ -201,7 +203,7 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
   const format = [
     '## Answer format',
     'Reply with one JSON object and nothing else, in exactly this shape:',
-    `{"marker":"${marker}","findings":[{"risk":"high|medium|low|nit|design","layer":2,"lens":"one of the lenses run","file":"path exactly as the diff shows it, or null","line":123,"endLine":125,"title":"the outcome as a fact, under 90 characters","body":"what breaks and for whom; the mechanism, with path:line; when it applies","action":"one thing the author could do, and how they would know it worked","exampleIds":["optional"],"planTaskId":"optional","alreadyThere":false}],"examples":[{"exampleId":"id","covered":true,"note":"the changed test that checks it, or what is missing"}]}`,
+    `{"marker":"${marker}","findings":[{"risk":"high|medium|low|nit|design","layer":2,"lens":"one of the lenses run","file":"path exactly as the diff shows it, or null","line":123,"endLine":125,"title":"the outcome as a fact, under 90 characters","body":"what breaks and for whom; the mechanism, with path:line; when it applies","action":"one thing the author could do, and how they would know it worked","exampleIds":["optional"],"planTaskId":"optional","alreadyThere":false,"outOfScope":"optional: the id of an out-of-scope line"}],"examples":[{"exampleId":"id","covered":true,"note":"the changed test that checks it, or what is missing"}]}`,
     '"marker" must be exactly the value shown: it shows the reply is yours. An object without it is not read.',
     `"layer" is where a reviewer should meet the finding: ${Object.entries(REVIEW_LAYERS)
       .map(([n, name]) => `${n} ${name}`)
@@ -230,6 +232,28 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
         'For every example, say in "examples" whether a test changed in this diff checks its "Then", and name the test. Judge by what the test asserts, whatever its name claims. A slice is often built over several changes, so an example with no test here is a fact to report, and only a finding when this change claims to deliver that example.',
       );
     }
+  }
+  const outOfScope = input.outOfScope ?? [];
+  if (outOfScope.length) {
+    context.push(
+      '## What the specification says is out of scope',
+      'People agreed these lines with the examples. Hold the change against the specification and report:',
+      '- an example the change appears to break or not to meet: name it in "exampleIds";',
+      '- work that an out-of-scope line says is not part of this slice: put the line\'s id in "outOfScope".',
+      'A finding with "outOfScope" is advice: people decide whether the work belongs. A reason, where one is given, says why the line is there. It helps you read the line; it is not a rule of its own.',
+      fence(
+        'specification: out of scope',
+        clip(
+          outOfScope
+            .map(
+              (o) => `${o.id}: ${o.text}${o.why ? `\n  Reason given (a reason, not a rule): ${o.why}` : ''}`,
+            )
+            .join('\n'),
+          MAX_CONTEXT_CHARS,
+        ),
+        marker,
+      ),
+    );
   }
   if (plan) {
     context.push(

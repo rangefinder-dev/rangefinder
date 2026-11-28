@@ -39,7 +39,9 @@ export {
   type PullRequest,
   type ReviewInput,
   type ReviewResult,
+  type ReviewSpecification,
   reviewDiff,
+  type SpecificationUse,
 } from './review.js';
 export * from './risk.js';
 export * from './route.js';

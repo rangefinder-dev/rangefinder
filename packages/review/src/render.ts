@@ -186,6 +186,12 @@ function checkLine(finding: Finding): string {
 function findingText(finding: Finding): string[] {
   const lines = [block(finding.body), ''];
   if (finding.action) lines.push('**Suggested action:**', '', block(finding.action), '');
+  if (finding.outOfScope) {
+    lines.push(
+      `The specification says this is out of scope (${cell(finding.outOfScope.id, 20)}): "${cell(finding.outOfScope.text, 300)}". Advice: say if it is meant.`,
+      '',
+    );
+  }
   const checked = checkLine(finding);
   if (checked) lines.push(checked, '');
   lines.push(footer(finding));
@@ -332,6 +338,18 @@ export function renderSummaryComment(result: ReviewResult): string {
     lines.push('');
   }
 
+  if (result.specification?.status === 'used') {
+    const { examples, outOfScope } = result.specification;
+    lines.push(
+      `**Checked against the specification:** ${examples} example${examples === 1 ? '' : 's'} and ${outOfScope} out-of-scope line${outOfScope === 1 ? '' : 's'}.`,
+      '',
+    );
+  } else if (result.specification?.status === 'none') {
+    lines.push(
+      'This pull request could not be tied to a slice with a specification, so the change was not checked against one.',
+      '',
+    );
+  }
   const run = selectedLensNames(result.lenses);
   lines.push(
     `**Lenses triggered (${run.length} of ${result.lenses.length}):** ${run.join(', ') || 'none'}`,

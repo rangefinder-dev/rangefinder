@@ -33,6 +33,8 @@ export const MAX_BODY_CHARS = 4_000;
 export const MAX_ACTION_CHARS = 2_000;
 export const MAX_EXAMPLE_NOTE_CHARS = 300;
 export const MAX_CHECK_NOTE_CHARS = 400;
+/** An out-of-scope line as a finding quotes it. */
+export const MAX_OUT_OF_SCOPE_CHARS = 300;
 export const FINDING_CHECKS = ['stands', 'not-confirmed', 'not-checked'] as const;
 export type FindingCheck = (typeof FINDING_CHECKS)[number];
 const MAX_PROBLEMS = 50;
@@ -65,6 +67,13 @@ export const FindingSchema = z.strictObject({
    * What the disproving pass made of it (disprove.ts): it stands, it could not be confirmed, or it
    * was not checked. Left out when that pass is switched off. A disproved finding is not a finding.
    */
+  /**
+   * The out-of-scope line of the slice's specification that the finding says the change goes
+   * against, quoted as the specification has it. Such a finding is advice at low risk.
+   */
+  outOfScope: z
+    .strictObject({ id: z.string().min(1).max(20), text: z.string().min(1).max(MAX_OUT_OF_SCOPE_CHARS) })
+    .optional(),
   check: z.enum(FINDING_CHECKS).optional(),
   /** The evidence that it stands, or why it could not be told. In the checker's words: untrusted. */
   checkNote: z.string().max(MAX_CHECK_NOTE_CHARS).optional(),
@@ -122,6 +131,8 @@ export interface ParseContext {
   exampleIds?: readonly string[];
   /** Task ids of the plan, if one was supplied. */
   planTaskIds?: readonly string[];
+  /** The out-of-scope lines of the slice's specification, if there is one. */
+  outOfScope?: readonly { id: string; text: string }[];
   /**
    * This run's marker. Only an object carrying it is the agent's answer: the marker is stripped from
    * every piece of outside text before the agent sees it, so nothing planted in a diff, a description
@@ -158,6 +169,7 @@ const FINDING_KEYS = new Set([
   'exampleIds',
   'planTaskId',
   'alreadyThere',
+  'outOfScope',
 ]);
 
 /**
@@ -265,8 +277,14 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
     const planTaskId =
       typeof item.planTaskId === 'string' && planTaskIds.has(item.planTaskId) ? item.planTaskId : undefined;
 
+    const scopeLine =
+      typeof item.outOfScope === 'string'
+        ? (context.outOfScope ?? []).find((o) => o.id === item.outOfScope)
+        : undefined;
+    const allowed = allowedRisk(lens, risk, `${cleanTitle}\n${cleanBody}`);
     const built = {
-      risk: allowedRisk(lens, risk, `${cleanTitle}\n${cleanBody}`),
+      // Work the specification leaves out is advice: whether it belongs is for people to say.
+      risk: scopeLine && RISK_RANK[allowed] > RISK_RANK.low ? ('low' as const) : allowed,
       layer: isLayer(layer) ? layer : defaultLayer(lens, path),
       lens,
       file: path,
@@ -276,6 +294,9 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
       action: cleanAction,
       ...(examples.length ? { exampleIds: examples } : {}),
       ...(planTaskId ? { planTaskId } : {}),
+      ...(scopeLine
+        ? { outOfScope: { id: scopeLine.id, text: oneLine(scopeLine.text, MAX_OUT_OF_SCOPE_CHARS) } }
+        : {}),
     };
     // Only what this change introduced is a finding. What the model says was already so is kept apart.
     if (item.alreadyThere === true) {

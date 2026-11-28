@@ -133,4 +133,29 @@ describe('the review screen and the second check', () => {
       screen.getByText(/The review judged the change by these files as they stood before it\./),
     ).toBeVisible();
   });
+
+  it('says once when there was no specification to check the change against, and quotes the out-of-scope line a finding goes against', async () => {
+    start(
+      page({
+        specification: 'none',
+        findings: [finding({ risk: 'low', outOfScope: { id: 'O1', text: 'Refunds are not part of this' } })],
+      }),
+    );
+    expect(
+      await screen.findAllByText(
+        'This pull request could not be tied to a slice with a specification, so the change was not checked against one.',
+      ),
+    ).toHaveLength(1);
+    expect(
+      screen.getByText(
+        'The specification says this is out of scope (O1): "Refunds are not part of this". Advice: say if it is meant.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('says nothing of a specification when one was used, or when the review did not say', async () => {
+    start(page({ specification: 'used' }));
+    expect(await screen.findByText('1 finding to decide')).toBeVisible();
+    expect(screen.queryByText(/could not be tied to a slice with a specification/)).toBeNull();
+  });
 });

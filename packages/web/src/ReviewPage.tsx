@@ -28,6 +28,8 @@ const FindingSchema = z.object({
   /** What the second pass, asked to disprove it, made of the finding. Left out when there was none. */
   check: z.enum(['stands', 'not-confirmed', 'not-checked']).optional(),
   checkNote: z.string().optional(),
+  /** The out-of-scope line of the specification the finding says the change goes against. */
+  outOfScope: z.object({ id: z.string(), text: z.string() }).optional(),
 });
 const CHECK_TEXT = {
   stands: 'Checked by a second pass: it stands.',
@@ -95,6 +97,8 @@ const ReviewPageSchema = z.object({
         .default([]),
       /** The guidance, lint and config files the change itself edits. */
       rulesEdited: z.array(z.string()).default([]),
+      /** Whether the change was held against a specification. */
+      specification: z.enum(['used', 'none']).nullable().default(null),
     })
     .nullable(),
 });
@@ -207,6 +211,13 @@ function FindingCard({
           <span>
             <LinkedText text={finding.action} />
           </span>
+        </p>
+      )}
+      {finding.outOfScope && (
+        <p>
+          <LinkedText
+            text={`The specification says this is out of scope (${finding.outOfScope.id}): "${finding.outOfScope.text}". Advice: say if it is meant.`}
+          />
         </p>
       )}
       {finding.check && (
@@ -417,6 +428,12 @@ export function ReviewPage() {
         </p>
       )}
 
+      {review?.specification === 'none' && (
+        <p className="notice">
+          This pull request could not be tied to a slice with a specification, so the change was not checked
+          against one.
+        </p>
+      )}
       {review && review.rulesEdited.length > 0 && (
         <section>
           <h2>This change edits its own rules</h2>
