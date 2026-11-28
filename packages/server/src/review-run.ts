@@ -202,19 +202,24 @@ export async function runReview(
     }
   }
 
-  const guidance = await readRepoGuidance(sourceControl, repo, pullRequest.baseRef, notes);
+  // Where the pull request's branch left its base: the rules the change started from are read
+  // there. Not the head of the base branch, which may have moved on since.
+  let mergeBase: string | null = null;
+  try {
+    mergeBase = (await sourceControl.mergeBase?.(repo, pullRequest.baseRef, pullRequest.headSha)) ?? null;
+  } catch (error) {
+    if (!(error instanceof PortUnavailableError)) throw error;
+  }
+  // The repo's guidance at the merge base where it is known; else at the base branch as it is
+  // now, and the review then says that is the version it used.
+  const guidanceAt = mergeBase === null ? ('base-branch' as const) : ('merge-base' as const);
+  const guidance = await readRepoGuidance(sourceControl, repo, mergeBase ?? pullRequest.baseRef, notes);
   // Lint and config files the change itself edits, as they stood where the pull request's branch
   // left the base: its merge base. Not the head of the base branch, which may have moved on and
   // hold newer rules than the change started from. What cannot be read is said, never assumed.
   const rulesBefore: GuidanceFile[] = [];
   const edited = rulesEditedBy(parseDiff(diff.text).files).filter((r) => r.kind === 'lint or config');
   if (edited.length > 0) {
-    let mergeBase: string | null = null;
-    try {
-      mergeBase = (await sourceControl.mergeBase?.(repo, pullRequest.baseRef, pullRequest.headSha)) ?? null;
-    } catch (error) {
-      if (!(error instanceof PortUnavailableError)) throw error;
-    }
     const unread: string[] = [];
     for (const [index, rule] of edited.entries()) {
       if (mergeBase === null || index >= MAX_RULES_BEFORE) {
@@ -258,6 +263,7 @@ export async function runReview(
     rulesBefore,
     specification,
     sliceTie,
+    guidanceAt,
     disprove: deps.config.review.disprove,
     // The file as the change leaves it, for that pass. A file that cannot be read is done without.
     readFile: async (path) => {

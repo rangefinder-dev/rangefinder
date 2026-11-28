@@ -235,18 +235,42 @@ export function renderInlineComments(result: ReviewResult): InlineComment[] {
 
 /**
  * What can truthfully be said of how the edited rules were used: judged by their earlier versions
- * only where a model ran and those versions were read. Never claimed otherwise.
+ * only where a model ran and those versions were what it was given. Never claimed otherwise.
+ * Plain text: file names are given as they are, for whoever shows it to make safe.
  */
-function rulesJudgedSaid(result: ReviewResult): string {
+export function rulesJudgedSaid(result: ReviewResult): string {
   if (result.modelPass.status !== 'ran')
     return 'No model read this change, so nothing was judged by these files: they are pointed out by rule.';
+  const edited = result.rulesEdited ?? [];
   const unread = result.rulesUnread ?? [];
-  if (unread.length === 0) return 'The review judged the change by these files as they stood before it.';
-  const names = unread.slice(0, 5).map((name) => code(name));
-  const more = unread.length > 5 ? ` and ${unread.length - 5} more` : '';
-  return unread.length === 1
-    ? `The earlier version of ${names[0]} could not be read, so the change was not judged by it as it stood before the change.`
-    : `The earlier versions of ${names.join(', ')}${more} could not be read, so the change was not judged by them as they stood before the change.`;
+  const guidance = edited.some((r) => r.kind === 'guidance');
+  const lint = edited.some((r) => r.kind === 'lint or config');
+  const said: string[] = [];
+  if (unread.length === 1) {
+    said.push(
+      `The earlier version of \`${unread[0]}\` could not be read, so the change was not judged by it as it stood before the change.`,
+    );
+  } else if (unread.length > 1) {
+    const more = unread.length > 5 ? ` and ${unread.length - 5} more` : '';
+    said.push(
+      `The earlier versions of ${unread
+        .slice(0, 5)
+        .map((name) => `\`${name}\``)
+        .join(
+          ', ',
+        )}${more} could not be read, so the change was not judged by them as they stood before the change.`,
+    );
+  }
+  if (guidance && result.guidanceAt !== 'merge-base') {
+    said.push(
+      result.guidanceAt === 'base-branch'
+        ? `The guidance files were read as they stand on the base branch now, which may not be how they stood when this change began${lint && unread.length === 0 ? '; the lint and config files were read as they stood before the change' : ''}.`
+        : 'Which version of the guidance files the review was given is not known here, so nothing is claimed of them.',
+    );
+  }
+  return said.length > 0
+    ? said.join(' ')
+    : 'The review judged the change by these files as they stood before it.';
 }
 
 /** A cut list says what it does not show. */
@@ -336,7 +360,7 @@ export function renderSummaryComment(result: ReviewResult): string {
       ...result.rulesEdited.slice(0, MAX_LISTED).map((r) => `- ${code(r.file)} (${r.kind})`),
       ...andMore(Math.max(0, result.rulesEdited.length - MAX_LISTED) + (result.notShown?.rulesEdited ?? 0)),
       '',
-      `${rulesJudgedSaid(result)} Looks like the change alters the rules it is held to: say if that is meant.`,
+      `${cell(rulesJudgedSaid(result), 900)} Looks like the change alters the rules it is held to: say if that is meant.`,
       '',
     );
   }

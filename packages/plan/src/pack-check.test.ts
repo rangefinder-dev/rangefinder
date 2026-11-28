@@ -228,3 +228,50 @@ test('secret shapes: placeholders and ordinary words are not secrets; real ones 
     expect(await kindsIn(real), real).toContain(kind);
   }
 });
+
+test('secret shapes, second pass: a miss is worse than a false alarm. Every one of these is caught, and only clear placeholders are let through', async () => {
+  const said = async (text: string) => {
+    const line = (await lines({ text }))[4];
+    return line?.[1] === 'met' ? 'met' : (line?.[2] as string);
+  };
+  for (const [real, kind] of [
+    ['password: $2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'a password'],
+    ['password=(S3cretPa55!', 'a password'],
+    ['password: prod-value-9f8e7d6c', 'a password'],
+    ['password: changeme123!', 'a password'],
+    ['password = "hunter2hunter2"', 'a password'],
+    ['passwd: hunter2', 'a password'],
+    ['key sk-abcdefghijklmnopqrstuvwx', 'an API key'],
+    ['key sk-proj-A1b2C3d4E5f6G7h8I9j0K1l2M3n4', 'an API key'],
+    ['api_key = abcdefghijklmnopqrstuvwxyz', 'a key or token written out'],
+    ['secret: 12345678901234567890', 'a key or token written out'],
+    ['api_key = "9f8e7d6c5b4a39281706f5e4d3c2b1a0"', 'a key or token written out'],
+    ['AKIAIOSFODNN7EXAMPLE', 'an AWS access key'],
+  ] as const) {
+    const line = await said(real);
+    expect(line, real).toContain(`looks like a secret: ${kind}`);
+    // The kind of thing and where, never the value.
+    expect(line, real).not.toContain(
+      real
+        .split(/[:= ]+/)
+        .at(-1)
+        ?.replace(/"/g, '') ?? 'x',
+    );
+  }
+  for (const harmless of [
+    'password: <your-password-here>',
+    'password = required',
+    'password: example',
+    'password: changeme',
+    'password: xxxxxxxx',
+    ['password: $', '{DB_PASSWORD}'].join(''),
+    'cd "$(pwd)" && PWD=$(pwd) make',
+    'Enter your password:',
+    'the password is kept in the vault',
+    'api_key: configuration_value_here',
+    'the sk-learn-style-pipeline-with-many-steps is used',
+    'see the risk-based-review-of-every-change section',
+  ]) {
+    expect(await said(harmless), harmless).toBe('met');
+  }
+});

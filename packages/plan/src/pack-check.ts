@@ -50,16 +50,13 @@ export const SECRET_PATTERNS: ReadonlyArray<{ kind: string; re: RegExp; value?: 
     re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}/g,
   },
   { kind: 'a Slack token', re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/g },
-  // "sk-" and then, after at most three short parts, one unbroken run of twenty or more that
-  // mixes letters and digits: a key, not hyphenated words that happen to begin "sk-".
-  {
-    kind: 'an API key',
-    re: /\bsk-(?:[A-Za-z0-9]{2,8}-){0,3}(?=[A-Za-z0-9_]*\d)(?=[A-Za-z0-9_]*[A-Za-z])[A-Za-z0-9_]{20,}/g,
-  },
+  // "sk-" and then, after at most three short parts, one unbroken run of twenty or more: a key,
+  // not hyphenated words that happen to begin "sk-" (no word in them runs to twenty).
+  { kind: 'an API key', re: /\bsk-(?:[A-Za-z0-9]{2,8}-){0,3}[A-Za-z0-9_]{20,}/g },
   { kind: 'a signed token', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g },
   { kind: 'a private key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g },
-  // The value (group 1) is looked at: a placeholder or a reference to a variable is not a password.
-  { kind: 'a password', re: /\b(?:password|passwd|pwd)\s*[:=]\s*["']?([^\s"']{8,})/gi, value: 1 },
+  // The value (group 1) is looked at, and let through only when it is clearly a placeholder.
+  { kind: 'a password', re: /\b(?:password|passwd|pwd)\s*[:=]\s*["']?([^\s"']{6,})/gi, value: 1 },
   {
     kind: 'a key or token written out',
     re: /\b(?:secret|api[_-]?key|access[_-]?token)\s*[:=]\s*["']?([A-Za-z0-9/+_-]{16,})/gi,
@@ -67,15 +64,25 @@ export const SECRET_PATTERNS: ReadonlyArray<{ kind: string; re: RegExp; value?: 
   },
 ];
 
-/** A value that stands for a secret and is not one: a placeholder, or a reference to where the secret is kept. */
+/**
+ * A value that is clearly a placeholder and not a secret. Kept narrow on purpose: this check asks
+ * whether an agent should have the pack at all, so a miss is worse than a false alarm. Let
+ * through: an angle-bracketed name, a shell or template reference (`${...}`, `$(...)`, `{{...}}`,
+ * `%NAME%`), a reference to where secrets are kept, one of a few words standing alone, and a
+ * value that says of itself that it is a placeholder. Anything else is taken for a secret.
+ */
 function isPlaceholder(value: string): boolean {
+  const bare = value.replace(/[,;.)]+$/, '');
   return (
-    /^[<$%{[(*]/.test(value) ||
-    /^(?:required|optional|redacted|changeme|change[-_]?me|placeholder|example|none|null|true|false|x{3,}|\*{3,})/i.test(
-      value,
+    /^<[^<>]*>?$/.test(bare) ||
+    /^(?:\$\{|\$\(|\{\{|%\w+%$)/.test(bare) ||
+    /^(?:process\.env|os\.environ|env\.|secrets\.|vault:)/i.test(bare) ||
+    /^(?:required|optional|example|changeme|change[-_]me|placeholder|redacted|string|x{3,}|\*{3,})$/i.test(
+      bare,
     ) ||
-    /(?:^|[-_.])(?:here|placeholder|example|value|your|changeme)(?:$|[-_.])/i.test(value) ||
-    /^(?:process\.env|os\.environ|env\.|secrets\.|vault:)/i.test(value)
+    /placeholder/i.test(bare) ||
+    /(?:^|[-_])here$/i.test(bare) ||
+    /^your[-_]/i.test(bare)
   );
 }
 
@@ -91,10 +98,7 @@ export function secretKindsIn(text: string): string[] {
         break;
       }
       const value = match[pattern.value] ?? '';
-      // A key written out mixes letters and digits; a word of sixteen letters is a word.
-      const shaped =
-        pattern.kind !== 'a key or token written out' || (/\d/.test(value) && /[A-Za-z]/.test(value));
-      if (shaped && !isPlaceholder(value)) {
+      if (!isPlaceholder(value)) {
         found = true;
         break;
       }

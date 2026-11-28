@@ -111,7 +111,7 @@ function setup(mergeBase: string | null | 'absent' = MERGE_BASE) {
       .filter((c) => c.own)
       .map((c) => c.body)
       .join('\n');
-  return { run, prompts, reads, app, asked, comment };
+  return { run, prompts, reads, app, asked, comment, deps };
 }
 
 test('lint and config files the change edits are read at the merge base of the pull request, not at the head of the base branch', async () => {
@@ -176,4 +176,26 @@ test('tests that look changed to pass are found by rule and reach the screen, wi
       text: 'Looks like a test was switched off because `it.skip` was added here: say if it is not so.',
     },
   ]);
+});
+
+test('guidance is read at the merge base too, where the code host gives one; where it does not, the comment says which version was used', async () => {
+  const withBase = setup();
+  const dirs: string[] = [];
+  const sc = withBase.deps.sourceControl as SourceControl;
+  const list = sc.listDirectory.bind(sc);
+  sc.listDirectory = async (repo, path, ref) => {
+    dirs.push(`${path}@${ref === MERGE_BASE ? 'merge-base' : 'other'}`);
+    return list(repo, path, ref);
+  };
+  await withBase.run();
+  expect(dirs).toEqual(['.rangefinder@merge-base']);
+  expect(await withBase.comment()).toContain(
+    'The review judged the change by these files as they stood before it.',
+  );
+
+  const without = setup(null);
+  await without.run();
+  const body = await without.comment();
+  expect(body).not.toContain('The review judged the change by these files as they stood before it.');
+  expect(body).toContain('as they stand on the base branch now');
 });

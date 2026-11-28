@@ -86,6 +86,12 @@ export interface ReviewInput {
    * so that a wrong tie (the author's text happened to name another slice first) can be seen.
    */
   sliceTie?: string | undefined;
+  /**
+   * Which version of the repo's guidance `guidance` holds: as it stood where the pull request
+   * left its base ("merge-base"), or as it stands on the base branch now. Left out, nothing is
+   * claimed of it.
+   */
+  guidanceAt?: 'merge-base' | 'base-branch' | undefined;
 }
 
 /** The part of a slice's specification the review holds a change against, beside the examples. */
@@ -137,6 +143,8 @@ export interface ReviewResult {
   specification?: SpecificationUse;
   /** Which slice the change was tied to, and why. Left out when the caller did not say. */
   sliceTie?: string;
+  /** Which version of the guidance the review was given. Left out when the caller did not say. */
+  guidanceAt?: 'merge-base' | 'base-branch';
   /**
    * By rule, no model: tests that look changed so that they pass (tests-changed.ts). Present when
    * there are any. Each is worded as what it looks like, and asks to be told if it is not so.
@@ -247,6 +255,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     ...(input.route ? { route: input.route } : {}),
     ...(rulesEdited.length > 0 ? { rulesEdited } : {}),
     ...(rulesUnread.length > 0 ? { rulesUnread } : {}),
+    ...(input.guidanceAt ? { guidanceAt: input.guidanceAt } : {}),
     ...(specification ? { specification } : {}),
     ...(typeof input.sliceTie === 'string' && input.sliceTie.trim() !== ''
       ? { sliceTie: input.sliceTie.replace(/\s+/g, ' ').trim().slice(0, MAX_SLICE_TIE_CHARS) }

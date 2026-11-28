@@ -101,6 +101,8 @@ const ReviewPageSchema = z.object({
         .default([]),
       /** The guidance, lint and config files the change itself edits. */
       rulesEdited: z.array(z.string()).default([]),
+      /** What can truthfully be said of how those files were used, as the review recorded it. */
+      rulesSaid: z.string().nullable().default(null),
       /** Of those, the ones whose earlier version could not be read. */
       rulesUnread: z.array(z.string()).default([]),
       /** By rule: tests that look changed so that they pass. */
@@ -114,6 +116,7 @@ const ReviewPageSchema = z.object({
           alreadyThere: z.number().optional(),
           testsChanged: z.number().optional(),
           rulesEdited: z.number().optional(),
+          earlier: z.number().optional(),
         })
         .default({}),
       /** Which slice the change was tied to, and why. */
@@ -508,13 +511,15 @@ export function ReviewPage() {
           </ul>
           <AndMore count={review.notShown.rulesEdited} />
           <p>
-            {review.modelPass !== 'ran'
-              ? 'No model read this change, so nothing was judged by these files: they are pointed out by rule.'
-              : review.rulesUnread.length === 0
-                ? 'The review judged the change by these files as they stood before it.'
-                : review.rulesUnread.length === 1
-                  ? `The earlier version of ${review.rulesUnread[0]} could not be read, so the change was not judged by it as it stood before the change.`
-                  : `The earlier versions of ${review.rulesUnread.slice(0, 5).join(', ')}${review.rulesUnread.length > 5 ? ` and ${review.rulesUnread.length - 5} more` : ''} could not be read, so the change was not judged by them as they stood before the change.`}{' '}
+            {review.rulesSaid !== null
+              ? review.rulesSaid.replace(/`/g, '')
+              : review.modelPass !== 'ran'
+                ? 'No model read this change, so nothing was judged by these files: they are pointed out by rule.'
+                : review.rulesUnread.length === 0
+                  ? 'The review judged the change by these files as they stood before it.'
+                  : review.rulesUnread.length === 1
+                    ? `The earlier version of ${review.rulesUnread[0]} could not be read, so the change was not judged by it as it stood before the change.`
+                    : `The earlier versions of ${review.rulesUnread.slice(0, 5).join(', ')}${review.rulesUnread.length > 5 ? ` and ${review.rulesUnread.length - 5} more` : ''} could not be read, so the change was not judged by them as they stood before the change.`}{' '}
             Looks like the change alters the rules it is held to: say if that is meant.
           </p>
         </section>
@@ -608,6 +613,7 @@ export function ReviewPage() {
                   </li>
                 ))}
               </ul>
+              <AndMore count={review.notShown.earlier} />
             </section>
           )}
         </>

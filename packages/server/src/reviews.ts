@@ -70,6 +70,8 @@ export const ReviewPageResponseSchema = z.object({
       alreadyThere: z.array(AlreadyThereSchema).default([]),
       /** The guidance, lint and config files the change itself edits. */
       rulesEdited: z.array(z.string()).default([]),
+      /** What can truthfully be said of how those files were used. Null: a review from before it said. */
+      rulesSaid: z.string().nullable().default(null),
       /** Of those, the ones whose earlier version could not be read: the change was not judged by them. */
       rulesUnread: z.array(z.string()).default([]),
       /** By rule: tests that look changed so that they pass. Shown first on the screen. */
@@ -90,6 +92,7 @@ export const ReviewPageResponseSchema = z.object({
           alreadyThere: z.number().optional(),
           testsChanged: z.number().optional(),
           rulesEdited: z.number().optional(),
+          earlier: z.number().optional(),
         })
         .default({}),
       /** Which slice the change was tied to, and why: so that a wrong tie can be seen. */
@@ -195,6 +198,7 @@ function pageOf(
       alreadyThere: record.alreadyThere ?? [],
       rulesEdited: record.rulesEdited ?? [],
       rulesUnread: record.rulesUnread ?? [],
+      rulesSaid: record.rulesSaid ?? null,
       specification: record.specification ?? null,
       testsChanged: record.testsChanged ?? [],
       notShown: record.notShown ?? {},

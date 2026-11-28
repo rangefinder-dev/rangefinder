@@ -1,7 +1,7 @@
 import type { AgentRuntime } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { GIT_DIFF, GIT_DIFF_WITH_UNTOUCHED_HUNK } from './fixtures/diffs.js';
-import { recordOf } from './record.js';
+import { attachRecord, decide, recordOf } from './record.js';
 import { renderInlineComments, renderSummaryComment } from './render.js';
 import { reviewDiff } from './review.js';
 
@@ -207,4 +207,29 @@ test('the summary and the record carry which slice was used and why', async () =
     'Checked against CLAIM-1: the first slice the pull request names (in its title).',
   );
   expect(recordOf(result).sliceTie).toBe(result.sliceTie);
+});
+
+test('the twenty-first decision on a finding that has gone is not dropped unsaid: the record and the comment say how many are not shown', async () => {
+  const decided = (n: number) => ({
+    decision: 'comment' as const,
+    note: '',
+    by: 'Ana Lima',
+    at: new Date(Date.UTC(2026, 10, 1, 0, n)).toISOString(),
+  });
+  // A review with 25 findings, each decided on; then a run in which none of them is reported.
+  const first = await run(
+    Array.from({ length: 25 }, (_, i) => finding(`GONE-${i}`, 4, { risk: 'low' })),
+    undefined,
+    false,
+  );
+  let record = recordOf(first);
+  for (const [i, f] of record.findings.entries()) record = decide(record, f.fingerprint, decided(i));
+  const later = recordOf(await run([], undefined, false), record);
+  expect(later.earlier).toHaveLength(20);
+  expect(later.notShown).toEqual({ earlier: 5 });
+  // And it is carried: a run after that still says so.
+  const again = recordOf(await run([], undefined, false), later);
+  expect(again.notShown).toEqual({ earlier: 5 });
+  const comment = attachRecord('summary', later, 60_000);
+  expect(comment).toContain('5 more decisions on earlier versions are no longer kept here.');
 });

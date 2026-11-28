@@ -289,4 +289,35 @@ describe('the review screen and the second check', () => {
       ),
     ).toBeVisible();
   });
+
+  it('says of the edited rules exactly what the review recorded, where it recorded it', async () => {
+    start(
+      page({
+        rulesEdited: ['.rangefinder/review.md'],
+        rulesSaid:
+          'The guidance files were read as they stand on the base branch now, which may not be how they stood when this change began.',
+      }),
+    );
+    expect(
+      await screen.findByText(/The guidance files were read as they stand on the base branch now/),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/The review judged the change by these files as they stood before it\./),
+    ).toBeNull();
+  });
+
+  it('says how many decisions on earlier versions are no longer kept', async () => {
+    start(
+      page({
+        earlier: [
+          {
+            title: 'Gone',
+            decision: { decision: 'comment', note: '', by: 'Ana', at: '2026-11-01T00:00:00.000Z' },
+          },
+        ],
+        notShown: { earlier: 5 },
+      }),
+    );
+    expect(await screen.findByText('And 5 more that are not listed here.')).toBeVisible();
+  });
 });

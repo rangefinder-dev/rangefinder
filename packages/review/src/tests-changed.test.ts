@@ -308,13 +308,7 @@ test('misses: a skip behind another modifier, a test marked as expected to fail,
   ]);
 });
 
-test('a renamed test, or a test moved to another file in the same change, is not called deleted', () => {
-  const renamed = diffOf('src/a.test.ts', [
-    '-  it("refuses a signed out caller", () => {',
-    '+  it("refuses a caller who is not signed in", () => {',
-    '     expect(() => submit(claim)).toThrow();',
-  ]);
-  expect(found(renamed)).toEqual([]);
+test('a test is called moved only when the same test, title and body, is added in the same change: then it is said once, as moved', () => {
   const moved = [
     diffOf('src/a.test.ts', [
       '-  it("records the claim", () => {',
@@ -324,17 +318,149 @@ test('a renamed test, or a test moved to another file in the same change, is not
     ]),
     diffOf(
       'src/b.test.ts',
-      ['+  it("records the claim", () => {', '+    expect(submit(claim, user).id).toBe("c1");', '+  });'],
+      ['+it("records the claim", () => {', '+  expect(submit(claim, user).id).toBe("c1");', '+});'],
       '@@ -0,0 +1,3 @@',
     ),
   ].join('\n');
-  expect(found(moved)).toEqual([]);
-  // A test that is simply gone is still pointed out.
+  expect(found(moved)).toEqual([
+    [
+      'moved-test',
+      'src/a.test.ts',
+      10,
+      'Looks like a test was moved because "records the claim" was removed here and the same test, word for word, was added in src/b.test.ts: say if it is not so.',
+    ],
+  ]);
+});
+
+test('better a move reported as a possible deletion than a deletion hidden', () => {
+  // The same title added elsewhere, but it is another test.
+  const sameName = [
+    diffOf('src/a.test.ts', [
+      '-  it("works", () => {',
+      '-    expect(pay(order)).toBe(true);',
+      '-  });',
+      '   afterAll(() => {});',
+    ]),
+    diffOf('src/z.test.ts', ['+it("works", () => {', '+  expect(1).toBe(1);', '+});'], '@@ -0,0 +1,3 @@'),
+  ].join('\n');
+  expect(found(sameName)).toEqual([
+    [
+      'deleted-test',
+      'src/a.test.ts',
+      10,
+      'Looks like a test was deleted because "works" was removed and the test of that name added in this change is not the same test: say if it is not so.',
+    ],
+  ]);
+
+  // A test deleted and an unrelated new test added in the same part of the diff: not a rename.
+  const beside = diffOf('src/a.test.ts', [
+    '-  it("refuses a signed-out caller", () => {',
+    '-    expect(() => submit(claim)).toThrow();',
+    '-  });',
+    '+  it("formats the date", () => {',
+    '+    expect(format(day)).toBe("1 May");',
+    '+  });',
+  ]);
+  expect(found(beside).map(([kind, , , text]) => [kind, (text as string).match(/"([^"]+)"/)?.[1]])).toEqual([
+    ['deleted-test', 'refuses a signed-out caller'],
+  ]);
+
+  // A rename is reported as a deletion: the person says if it is not so.
+  const renamed = diffOf('src/a.test.ts', [
+    '-  it("refuses a signed out caller", () => {',
+    '+  it("refuses a caller who is not signed in", () => {',
+    '     expect(() => submit(claim)).toThrow();',
+  ]);
+  expect(found(renamed).map(([kind]) => kind)).toEqual(['deleted-test']);
+
+  // The opening line of a test that stays, edited in place, is not a deletion.
+  const edited = diffOf('src/a.test.ts', [
+    '-  it("records the claim", () => {',
+    '+  it("records the claim", async () => {',
+    '     expect(submit(claim, user).id).toBe("c1");',
+  ]);
+  expect(found(edited)).toEqual([]);
+});
+
+test('assertions deleted from a test that stays are counted whatever else the hunk holds, and each surviving test is counted on its own', () => {
+  const diff = [
+    diffOf('src/a.test.ts', [
+      '   it("records the claim", () => {',
+      '     const result = submit(claim, user);',
+      '-    expect(result.state).toBe("submitted");',
+      '-    expect(audit.entries).toHaveLength(1);',
+      '   });',
+      '-  it("is moved away", () => {',
+      '-    expect(moved()).toBe(true);',
+      '-  });',
+      '   it("lists claims", () => {',
+      '-    expect(list()).toHaveLength(2);',
+      '+    expect(list()).toBeDefined();',
+      '   });',
+      '+  it("a new test", () => {',
+      '+    expect(a).toBe(1);',
+      '+    expect(b).toBe(2);',
+      '+  });',
+    ]),
+    diffOf(
+      'src/b.test.ts',
+      ['+it("is moved away", () => {', '+  expect(moved()).toBe(true);', '+});'],
+      '@@ -0,0 +1,3 @@',
+    ),
+  ].join('\n');
+  expect(found(diff).map(([kind, file, line]) => [kind, file, line])).toEqual([
+    ['deleted-assertion', 'src/a.test.ts', 12],
+    ['moved-test', 'src/a.test.ts', 13],
+  ]);
+  expect(found(diff)[0]?.[3]).toBe(
+    'Looks like this test checks less than it did because 2 assertions were removed here and none were added: say if it is not so.',
+  );
+});
+
+test('a skip is recognised whatever its first argument is and across a line break; fixme too; the earlier false alarms stay fixed', () => {
+  const diff = diffOf('src/a.test.ts', [
+    '+  it.skip(',
+    '+    "title on the next line",',
+    '+    () => {},',
+    '+  );',
+    '+  it.skip(TITLE, () => {});',
+    '+  test.skip(true, "flaky on CI");',
+    '+  test.fixme("broken", async () => {});',
+    '+  test.fixme();',
+    '+  describe.only(`suite one`, () => {});',
+    // None of these is a test switched off.
+    '+  const hint = "use it.skip(name) to switch a test off";',
+    '+  // it.skip(TITLE, () => {});',
+    '+  model.fit(data);',
+    '+  await clf.fit(X, y);',
+    '+  fit(X, y);',
+    '+  expect(a).toBe(1); expect(b).toBe(2);',
+  ]);
   expect(
-    found(
-      diffOf('src/a.test.ts', ['-  it("records the claim", () => {', '-  });', '   afterAll(() => {});']),
-    ).map(([kind]) => kind),
-  ).toEqual(['deleted-test']);
+    found(diff).map(([kind, , line, text]) => [kind, line, (text as string).match(/`([^`]+)`/)?.[1]]),
+  ).toEqual([
+    ['skipped', 10, 'it.skip'],
+    ['skipped', 14, 'it.skip'],
+    ['skipped', 15, 'test.skip'],
+    ['skipped', 16, 'test.fixme'],
+    ['skipped', 17, 'test.fixme'],
+    ['only', 18, 'describe.only'],
+  ]);
+});
+
+test('a deleted test whose title is on the line after the call is still named', () => {
+  const diff = diffOf('src/a.test.ts', [
+    '-  it(',
+    '-    "refuses a signed-out caller",',
+    '-    () => {',
+    '-      expect(() => submit(claim)).toThrow();',
+    '-    },',
+    '-  );',
+    '   afterAll(() => {});',
+  ]);
+  expect(found(diff).map(([kind, , , text]) => [kind, (text as string).match(/"([^"]+)"/)?.[1]])).toEqual([
+    ['deleted-test', 'refuses a signed-out caller'],
+  ]);
 });
 
 test('two assertions joined on one line are counted as two: nothing is said to check less', () => {

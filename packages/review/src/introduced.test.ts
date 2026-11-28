@@ -235,6 +235,7 @@ test('the claim to have judged by the earlier rules is made only where a model r
     pullRequest,
     agent: agentWith([]).agent,
     rulesBefore: before,
+    guidanceAt: 'merge-base',
   });
   expect(read.rulesUnread).toBeUndefined();
   expect(renderSummaryComment(read)).toContain(
@@ -254,4 +255,31 @@ test('the claim to have judged by the earlier rules is made only where a model r
     'The earlier version of these could not be read: biome.json. For them you have only what the diff shows was removed.',
   );
   expect(recordOf(unread).rulesUnread).toEqual(['biome.json']);
+});
+
+test('guidance the change edits: the claim says which version was read, and never more', async () => {
+  const before = [{ repo: 'insurer/claims-service', name: 'biome.json', text: '{}' }];
+  const at = async (guidanceAt: 'merge-base' | 'base-branch' | undefined) => {
+    const result = await reviewDiff({
+      diff: RULES_DIFF,
+      pullRequest,
+      agent: agentWith([]).agent,
+      rulesBefore: before,
+      ...(guidanceAt ? { guidanceAt } : {}),
+    });
+    return { summary: renderSummaryComment(result), said: recordOf(result).rulesSaid };
+  };
+  const CLAIM = 'The review judged the change by these files as they stood before it.';
+  expect((await at('merge-base')).summary).toContain(CLAIM);
+  const branch = await at('base-branch');
+  expect(branch.summary).not.toContain(CLAIM);
+  expect(branch.summary).toContain(
+    'The guidance files were read as they stand on the base branch now, which may not be how they stood when this change began; the lint and config files were read as they stood before the change.',
+  );
+  expect(branch.said).toContain('as they stand on the base branch now');
+  const unknown = await at(undefined);
+  expect(unknown.summary).not.toContain(CLAIM);
+  expect(unknown.summary).toContain(
+    'Which version of the guidance files the review was given is not known here',
+  );
 });

@@ -11,7 +11,7 @@ import {
   MAX_TITLE_CHARS,
 } from './findings.js';
 import { LENS_NAMES } from './lenses/index.js';
-import { MARKER_PREFIX, neutralise, parseReviewMarker } from './render.js';
+import { MARKER_PREFIX, neutralise, parseReviewMarker, rulesJudgedSaid } from './render.js';
 import type { ReviewResult } from './review.js';
 import { RISKS } from './risk.js';
 import { MAX_RULES_EDITED } from './rules-edited.js';
@@ -125,6 +125,8 @@ export const ReviewRecordSchema = z
     rulesEdited: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(MAX_RULES_EDITED).optional(),
     /** Of those, the lint and config files whose earlier version could not be read. */
     rulesUnread: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(MAX_RULES_EDITED).optional(),
+    /** What can truthfully be said of how the edited rules files were used, in the review's own words. */
+    rulesSaid: z.string().min(1).max(900).optional(),
     /** By rule: tests that look changed so that they pass. */
     testsChanged: z
       .array(
@@ -148,6 +150,8 @@ export const ReviewRecordSchema = z
         alreadyThere: z.number().int().min(1).optional(),
         testsChanged: z.number().int().min(1).optional(),
         rulesEdited: z.number().int().min(1).optional(),
+        /** Decisions on findings that have gone, past the newest MAX_EARLIER_DECISIONS: counted, not kept. */
+        earlier: z.number().int().min(1).optional(),
       })
       .optional(),
   })
@@ -169,7 +173,7 @@ export class RecordError extends Error {
 }
 
 /** What the record's lists do not hold: what the result already counted as cut, and what is cut here. */
-function notShownIn(result: ReviewResult): Pick<ReviewRecord, 'notShown'> {
+function notShownIn(result: ReviewResult, earlierCut: number): Pick<ReviewRecord, 'notShown'> {
   const over = (list: readonly unknown[] | undefined, kept: number, more: number | undefined): number =>
     Math.max(0, (list?.length ?? 0) - kept) + (more ?? 0);
   const counts = {
@@ -177,6 +181,7 @@ function notShownIn(result: ReviewResult): Pick<ReviewRecord, 'notShown'> {
     alreadyThere: over(result.alreadyThere, MAX_ALREADY_THERE, result.notShown?.alreadyThere),
     testsChanged: over(result.testsChanged, MAX_RECORDED_TEST_CHANGES, result.notShown?.testsChanged),
     rulesEdited: over(result.rulesEdited, MAX_RULES_EDITED, result.notShown?.rulesEdited),
+    earlier: earlierCut,
   };
   const cut = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
   return Object.keys(cut).length > 0 ? { notShown: cut } : {};
@@ -240,6 +245,7 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     gone.sort((a, b) => Date.parse(b.decision.at) - Date.parse(a.decision.at));
   }
 
+  const everyEarlier = [...gone, ...(earlier?.earlier ?? [])];
   const { number, headSha } = result.pullRequest;
   const { sliceKey } = result;
   return {
@@ -251,17 +257,22 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     modelPass: result.modelPass.status,
     findings,
     decisions,
-    earlier: [...gone, ...(earlier?.earlier ?? [])].slice(0, MAX_EARLIER_DECISIONS),
+    earlier: everyEarlier.slice(0, MAX_EARLIER_DECISIONS),
     ...(result.disproved ? { disproved: result.disproved.slice(0, MAX_RECORDED_DISPROVED) } : {}),
     ...(result.alreadyThere?.length ? { alreadyThere: result.alreadyThere.slice(0, MAX_ALREADY_THERE) } : {}),
     ...(result.rulesEdited?.length ? { rulesEdited: result.rulesEdited.map((r) => r.file) } : {}),
     ...(result.rulesUnread?.length ? { rulesUnread: result.rulesUnread.slice(0, MAX_RULES_EDITED) } : {}),
+    ...(result.rulesEdited?.length ? { rulesSaid: rulesJudgedSaid(result) } : {}),
     ...(result.specification ? { specification: result.specification.status } : {}),
     ...(result.testsChanged?.length
       ? { testsChanged: result.testsChanged.slice(0, MAX_RECORDED_TEST_CHANGES) }
       : {}),
     ...(result.sliceTie ? { sliceTie: result.sliceTie } : {}),
-    ...notShownIn(result),
+    // What is past the newest of them is counted, and the count is carried from run to run.
+    ...notShownIn(
+      result,
+      Math.max(0, everyEarlier.length - MAX_EARLIER_DECISIONS) + (earlier?.notShown?.earlier ?? 0),
+    ),
   };
 }
 
@@ -402,6 +413,13 @@ function decisionsSection(record: ReviewRecord, notes: SectionNotes): string {
     } else {
       lines.push(
         ...record.earlier.map((e) => `- ${LABEL[e.decision.decision]}: ${words(e.title, MAX_TITLE_CHARS)}`),
+      );
+    }
+    const cut = record.notShown?.earlier ?? 0;
+    if (cut > 0) {
+      lines.push(
+        '',
+        `${cut} more decision${cut === 1 ? '' : 's'} on earlier versions ${cut === 1 ? 'is' : 'are'} no longer kept here.`,
       );
     }
   }
