@@ -1,5 +1,6 @@
 import type { TesterAnswers } from '@rangefinder-dev/core/model';
 import {
+  hasVisibleCharacter,
   RELEASE_GROUP_WORDS,
   RELEASE_GROUPS,
   type ReleaseDefectLine,
@@ -13,8 +14,9 @@ import { ApiError } from './api';
 import { Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { Notices } from './Notices';
+import { type ReleaseHealth, ReleaseHealthLine, useHealthSignals } from './ReleaseHealth';
 import { ReleaseList } from './ReleaseMarks';
-import { explainRelease, releaseApi } from './release-api';
+import { explainRelease, ReleaseApiError, releaseApi } from './release-api';
 import { ReleaseLearnLine, useLearnList } from './SliceLearn';
 import { DarkMark } from './SliceProof';
 import { ReleaseTesterLines, useTesterAnswers } from './SliceProofTester';
@@ -30,10 +32,12 @@ function Item({
   item,
   tester,
   learn,
+  health,
 }: {
   item: ReleaseItem;
   tester?: TesterAnswers | undefined;
   learn?: LearnLine | undefined;
+  health?: ReleaseHealth | undefined;
 }) {
   // A task has no page of its own: it opens its slice's.
   const page = item.kind === 'slice' ? item.key : item.sliceKey;
@@ -78,6 +82,8 @@ function Item({
       {item.kind === 'slice' && tester && <ReleaseTesterLines tester={tester} />}
       {/* What the slice is expected to show once it is on, and when somebody will look. */}
       {item.kind === 'slice' && learn && <ReleaseLearnLine learn={learn} />}
+      {/* Whether anyone has said what healthy looks like once it is released. Advice: it places nothing. */}
+      {item.kind === 'slice' && health && <ReleaseHealthLine health={health} />}
       {item.url !== null && (
         <p className="release-item-reason">
           <TrackerLink url={item.url} name={`Open ${item.key}`}>
@@ -94,11 +100,13 @@ function Group({
   items,
   testers,
   learn,
+  health,
 }: {
   group: ReleaseGroup;
   items: ReleaseItem[];
   testers?: Map<string, TesterAnswers> | null | undefined;
   learn?: Map<string, LearnLine> | null | undefined;
+  health?: Map<string, ReleaseHealth> | null | undefined;
 }) {
   const headingId = useId();
   return (
@@ -111,7 +119,13 @@ function Group({
       ) : (
         <ul className="release-items">
           {items.map((item) => (
-            <Item key={item.key} item={item} tester={testers?.get(item.key)} learn={learn?.get(item.key)} />
+            <Item
+              key={item.key}
+              item={item}
+              tester={testers?.get(item.key)}
+              learn={learn?.get(item.key)}
+              health={health?.get(item.key)}
+            />
           ))}
         </ul>
       )}
@@ -249,7 +263,40 @@ function Decision({
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The gates the decision broke, and what was being decided: held until a comment answers them.
+  const [held, setHeld] = useState<{
+    decision: 'release' | 'do-not-release';
+    reason: string;
+    gates: ReleaseApiError['gates'];
+  } | null>(null);
+  const [comment, setComment] = useState('');
+  const [commentError, setCommentError] = useState<string | null>(null);
   const { decisions } = pack;
+  const send = async (
+    decision: 'release' | 'do-not-release',
+    reason: string,
+    answer?: { comment: string; gates: string[] },
+  ) => {
+    setBusy(true);
+    setError(null);
+    try {
+      // Bound to the pack on this page: if the release has changed since, the server refuses.
+      onDecided(
+        await releaseApi.decide(pack.version.id, { decision, reason, packHash: pack.hash, ...answer }),
+      );
+      setHeld(null);
+      setComment('');
+    } catch (caught) {
+      // A gate asks for a comment and never prevents: nothing was recorded, and with it it is.
+      if (caught instanceof ReleaseApiError && caught.code === 'comment_needed' && caught.gates.length > 0) {
+        setHeld({ decision, reason, gates: caught.gates });
+      } else {
+        setError(explainRelease(caught));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
@@ -259,16 +306,16 @@ function Decision({
     if (chosen !== 'release' && chosen !== 'do-not-release')
       return setError('Choose: release, or do not release.');
     if (reason === '') return setError('Give your reason.');
-    setBusy(true);
-    setError(null);
-    try {
-      // Bound to the pack on this page: if the release has changed since, the server refuses.
-      onDecided(await releaseApi.decide(pack.version.id, { decision: chosen, reason, packHash: pack.hash }));
-    } catch (caught) {
-      setError(explainRelease(caught));
-    } finally {
-      setBusy(false);
-    }
+    await send(chosen, reason);
+  };
+  const answer = async () => {
+    if (busy || !held) return;
+    if (!hasVisibleCharacter(comment)) return setCommentError('Say why, in a few words.');
+    setCommentError(null);
+    await send(held.decision, held.reason, {
+      comment: comment.trim(),
+      gates: held.gates.map((gate) => gate.id),
+    });
   };
   return (
     <section className="release-decision">
@@ -285,6 +332,12 @@ function Decision({
                 {decision.replaced && <strong>Replaced by a later decision of {decision.by}. </strong>}
                 {decision.decision === 'release' ? 'Release' : 'Do not release'}, by {decision.by} on{' '}
                 {decision.at.slice(0, 10)}. <span className="muted">{decision.reason}</span>{' '}
+                {decision.gateComment && (
+                  <span className="muted">
+                    Gate comment ({decision.gateComment.gates.join(', ')}; about{' '}
+                    {decision.gateComment.slices.join(', ')}): {decision.gateComment.comment}{' '}
+                  </span>
+                )}
                 {decision.current
                   ? 'Recorded on every slice of the release, on this pack.'
                   : `${
@@ -343,6 +396,39 @@ function Decision({
           <button type="submit" className="button" aria-disabled={busy}>
             Record my decision
           </button>
+          {held && (
+            <fieldset className="proof-choice">
+              <legend>A comment is needed to go on</legend>
+              <ul>
+                {held.gates.map((gate) => (
+                  <li key={gate.id}>
+                    <strong>{gate.name}.</strong> {gate.reason}
+                  </li>
+                ))}
+              </ul>
+              <p className="muted">
+                Nothing was recorded. With your comment the decision is recorded. Your comment is kept whole
+                in a note of its own beside the decision, on each slice of the release, and shown here with
+                the decision. The gate log of each slice it is about points to it.
+              </p>
+              <label htmlFor={`${id}-comment`}>Your comment</label>
+              <textarea
+                id={`${id}-comment`}
+                rows={2}
+                maxLength={1000}
+                value={comment}
+                onChange={(event) => setComment(event.target.value)}
+              />
+              {commentError && (
+                <p className="field-error" role="alert">
+                  {commentError}
+                </p>
+              )}
+              <button type="button" className="button" aria-disabled={busy} onClick={() => void answer()}>
+                Record my decision with this comment
+              </button>
+            </fieldset>
+          )}
           {error && (
             <p className="field-error" role="alert">
               {error}
@@ -372,6 +458,8 @@ function Pack({
     pack.items.filter((item) => item.kind === 'slice').map((item) => item.key),
   );
   const learn = useLearnList(pack.items.filter((item) => item.kind === 'slice').map((item) => item.key));
+  // Whether each slice has health signals: asked apart from the pack, and only with Specify on.
+  const health = useHealthSignals(version.id);
   return (
     <>
       <h1>Release {version.name}</h1>
@@ -380,6 +468,12 @@ function Pack({
         {version.releaseDate ? `, ${version.releaseDate}` : ''}. A slice counts as proved in {pack.proveIn}.
         The flag is {pack.flagLevel}, and "{pack.darkLabel}" is the dark label.
       </p>
+      {health !== null && health.notLookedAt > 0 && (
+        <p>
+          Health signals were not looked at for {plural(health.notLookedAt, 'slice')} of this release: only
+          the slices read in full are. Nothing is known of theirs.
+        </p>
+      )}
       <p>
         {plural(count('proved'), 'ticket')} proved and ready, {count('dark')} dark and safe to ship,{' '}
         {count('attention')} {count('attention') === 1 ? 'needs' : 'need'} attention.
@@ -392,6 +486,7 @@ function Pack({
             items={pack.items.filter((item) => item.group === group)}
             testers={testers}
             learn={learn}
+            health={health?.slices}
           />
         ))}
       </div>

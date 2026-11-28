@@ -166,7 +166,7 @@ const compareKeys = (a: string, b: string): number => a.localeCompare(b, 'en', {
 
 export class JiraHistory {
   readonly #deps: JiraHistoryDeps;
-  #held = new Map<number, { until: number; reading: Promise<Reading> }>();
+  #held = new Map<number, { until: number; at: number; reading: Promise<Reading> }>();
 
   constructor(deps: JiraHistoryDeps) {
     this.#deps = deps;
@@ -186,9 +186,11 @@ export class JiraHistory {
     const days = Math.max(1, Math.ceil((now - since) / DAY_MS));
     const held = this.#held.get(days);
     let reading = held && now < held.until ? held.reading : null;
+    // When the reading answered with was made: now, unless it is one held from before.
+    const readAt = reading && held ? held.at : now;
     if (!reading) {
       reading = this.#read(days);
-      const entry = { until: now + HISTORY_KEPT_MS, reading };
+      const entry = { until: now + HISTORY_KEPT_MS, at: now, reading };
       if (this.#held.size >= MAX_HELD) this.#held.clear();
       this.#held.set(days, entry);
       // A failure is never held: the next asking tries again.
@@ -204,6 +206,8 @@ export class JiraHistory {
       since: new Date(since).toISOString(),
       notes: [...notes],
       defectsRead: this.#deps.config.defects !== undefined,
+      readAt: new Date(readAt).toISOString(),
+      heldForMs: HISTORY_KEPT_MS,
     };
   }
 

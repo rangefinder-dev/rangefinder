@@ -60,6 +60,11 @@ export const PullRequestSchema = z.strictObject({
   updatedAt: z.iso.datetime(),
   /** The commit the merge made, when it was merged and the system says which. A change log names it. */
   mergeCommitSha: Sha.optional(),
+  /**
+   * When it was merged, when it was and the system says when. Left out otherwise: a reader must
+   * not take `updatedAt` for it, which moves whenever anybody comments.
+   */
+  mergedAt: z.iso.datetime().optional(),
 });
 export type PullRequest = z.infer<typeof PullRequestSchema>;
 

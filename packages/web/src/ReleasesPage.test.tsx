@@ -1,5 +1,5 @@
 import type { ReleasePackResponse } from '@rangefinder-dev/core/model';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -594,5 +594,156 @@ describe("what a slice is expected to show, on a release's page", () => {
     show();
     expect(await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' })).toBeVisible();
     expect(screen.queryByText(/^Expected:/)).toBeNull();
+  });
+});
+
+describe("health signals on a release's page", () => {
+  const SPECIFY = { ...on, specify: true };
+  const signals = {
+    slices: [{ key: 'CLAIM-1', state: 'none', count: 0 }],
+    notLookedAt: 0,
+  };
+
+  it('each slice says whether it has health signals, read in one request apart from the pack, and only where Specify is on', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url) =>
+      String(url) === '/api/releases/rel-2026-11/health-signals'
+        ? jsonResponse(200, signals)
+        : jsonResponse(200, pack),
+    );
+    show(undefined, SPECIFY);
+    expect(
+      await screen.findByText(
+        'Health signals: none written. Nobody has said what healthy looks like once this is released.',
+      ),
+    ).toBeVisible();
+    const asked = fetchMock.mock.calls
+      .map((c) => String(c[0]))
+      .filter((u) => u === '/api/releases/rel-2026-11/health-signals');
+    expect(asked).toHaveLength(1);
+    cleanup();
+    fetchMock.mockClear();
+    show();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' })).toBeVisible();
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('health-signals'))).toBe(false);
+    expect(screen.queryByText(/Health signals:/)).toBeNull();
+  });
+
+  it.each([
+    [{ state: 'written', count: 2 }, 'Health signals: 2 written.'],
+    [{ state: 'written', count: 1 }, 'Health signals: 1 written.'],
+    [
+      { state: 'not-known', count: 0 },
+      'Health signals: not known. The specification on this slice could not be read.',
+    ],
+    [{ state: 'not-asked', count: 0, kind: 'spike' }, 'Health signals: not asked of a spike.'],
+    [{ state: 'not-asked', count: 0, kind: 'enabling' }, 'Health signals: not asked of enabling work.'],
+  ])('says %j as "%s"', async (said, words) => {
+    answering(() => jsonResponse(200, pack));
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url) =>
+      String(url) === '/api/releases/rel-2026-11/health-signals'
+        ? jsonResponse(200, { slices: [{ key: 'CLAIM-1', ...said }], notLookedAt: 0 })
+        : jsonResponse(200, pack),
+    );
+    show(undefined, SPECIFY);
+    expect(await screen.findByText(words)).toBeVisible();
+  });
+
+  it('says how many slices were not looked at, when the release has more than are read in full', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url) =>
+      String(url) === '/api/releases/rel-2026-11/health-signals'
+        ? jsonResponse(200, { ...signals, notLookedAt: 5 })
+        : jsonResponse(200, pack),
+    );
+    show(undefined, SPECIFY);
+    expect(
+      await screen.findByText(
+        'Health signals were not looked at for 5 slices of this release: only the slices read in full are. Nothing is known of theirs.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('a decision held by the gate shows why and asks for a comment; with it the decision is sent again, answering the gate', async () => {
+    const user = userEvent.setup();
+    const gate = {
+      id: 'health-signals-before-release',
+      name: 'Released without health signals',
+      reason: '1 of the 3 slices of this release has no health signal written: QUOTE-4.',
+    };
+    const fetchMock = mockFetch();
+    const posts: unknown[] = [];
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        posts.push(body);
+        return body.comment
+          ? jsonResponse(200, pack)
+          : jsonResponse(409, { error: 'comment_needed', gates: [gate] });
+      }
+      return String(url) === '/api/releases/rel-2026-11/health-signals'
+        ? jsonResponse(200, signals)
+        : jsonResponse(200, { ...pack, canDecide: true, whyNot: null });
+    });
+    show(undefined, SPECIFY);
+    await user.click(await screen.findByRole('radio', { name: 'Release' }));
+    await user.type(screen.getByLabelText('Your reason'), 'Proved.');
+    await user.click(screen.getByRole('button', { name: 'Record my decision' }));
+    const asked = await screen.findByRole('group', { name: 'A comment is needed to go on' });
+    expect(asked).toHaveTextContent('Released without health signals');
+    expect(asked).toHaveTextContent(
+      '1 of the 3 slices of this release has no health signal written: QUOTE-4.',
+    );
+    expect(asked).toHaveTextContent('Nothing was recorded. With your comment the decision is recorded.');
+    // The page says where the comment is kept: whole, with the decision, and shown on this page.
+    expect(asked).toHaveTextContent(
+      'Your comment is kept whole in a note of its own beside the decision, on each slice of the release, and shown here with the decision. The gate log of each slice it is about points to it.',
+    );
+    // A comment nobody can see is not sent.
+    await user.click(screen.getByRole('button', { name: 'Record my decision with this comment' }));
+    expect(posts).toHaveLength(1);
+    expect(screen.getByText('Say why, in a few words.')).toBeVisible();
+    await user.type(screen.getByLabelText('Your comment'), 'They come on Monday.');
+    await user.click(screen.getByRole('button', { name: 'Record my decision with this comment' }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toEqual({
+      decision: 'release',
+      reason: 'Proved.',
+      packHash: pack.hash,
+      comment: 'They come on Monday.',
+      gates: ['health-signals-before-release'],
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: 'A comment is needed to go on' })).toBeNull(),
+    );
+  });
+});
+
+describe('the gate comment of a decision', () => {
+  it('is shown whole with the decision it was given with, saying which gate and which slices', async () => {
+    const LONG = `${'Signals come with the next slice. '.repeat(25)}END`;
+    const decided = {
+      release: '2026.11',
+      versionId: 'rel-2026-11',
+      decision: 'release',
+      reason: 'Proved.',
+      by: 'Ana Lima',
+      email: 'ana@example.test',
+      at: '2026-11-24T09:00:00.000Z',
+      packHash: pack.hash,
+      tickets: pack.tickets,
+      gateComment: { comment: LONG, gates: ['health-signals-before-release'], slices: ['QUOTE-4'] },
+      current: true,
+      samePack: true,
+      slices: 3,
+      of: 3,
+    };
+    answering(() => jsonResponse(200, { ...pack, decisions: [decided] }));
+    show();
+    const line = within(await screen.findByRole('list', { name: 'Decisions recorded' })).getByRole(
+      'listitem',
+    );
+    expect(line).toHaveTextContent(`Gate comment (health-signals-before-release; about QUOTE-4): ${LONG}`);
   });
 });

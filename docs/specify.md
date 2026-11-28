@@ -8,15 +8,16 @@ Off unless the config says `modules.specify: true`. With it off nothing here exi
 
 ## What a specification holds
 
-| Part               | What it is                                                                                                                                                                                              |
-| :----------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Examples           | Each with an id that never changes, a title, and Given / When / Then. Each says where it came from: the ticket's description, a person, or drafted by a model and accepted by a named person on a date. |
-| Out of scope       | What this slice will not do, each line with the later slice it belongs to when someone has said.                                                                                                        |
-| Why                | One line on any example or out-of-scope line: the rule, the risk, the cost or the number it serves. Optional on each line. See "Write down why".                                                        |
-| Open questions     | What has not been decided, who would know, and whether the answer would change what gets built. Answering one records a decision.                                                                       |
-| Decision log       | What was decided, when, why, and who put their name to it.                                                                                                                                              |
-| Sessions           | Each three-perspectives session: when, who was named for the business, technical and testing view (and design, if any), who recorded it, and what changed in the specification while it was open.       |
-| Tester's statement | The tester's own word that test scenarios are drafted from the examples: who and when. It speaks for the examples as they were then, and lapses when they change.                                       |
+| Part               | What it is                                                                                                                                                                                                                                                              |
+| :----------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Examples           | Each with an id that never changes, a title, and Given / When / Then. Each says where it came from: the ticket's description, a person, or drafted by a model and accepted by a named person on a date.                                                                 |
+| Out of scope       | What this slice will not do, each line with the later slice it belongs to when someone has said.                                                                                                                                                                        |
+| Why                | One line on any example or out-of-scope line: the rule, the risk, the cost or the number it serves. Optional on each line. See "Write down why".                                                                                                                        |
+| Open questions     | What has not been decided, who would know, and whether the answer would change what gets built. Answering one records a decision.                                                                                                                                       |
+| Decision log       | What was decided, when, why, and who put their name to it.                                                                                                                                                                                                              |
+| Sessions           | Each three-perspectives session: when, who was named for the business, technical and testing view (and design, if any), who recorded it, and what changed in the specification while it was open.                                                                       |
+| Health signals     | Up to five lines saying what healthy looks like once the slice is released, where to look (a name, or an https link that is shown and never fetched) and optionally who is told when it is not. Information: they are no ready condition. See [operate.md](operate.md). |
+| Tester's statement | The tester's own word that test scenarios are drafted from the examples: who and when. It speaks for the examples as they were then, and lapses when they change.                                                                                                       |
 
 Every text is one line of plain text, at most 600 characters (a title 120, a name 80, a why 300). There are at most 40 examples, 30 out-of-scope lines, 40 questions and 60 decisions. One more than fits is refused, never dropped.
 
@@ -47,6 +48,8 @@ The book: "A requirement with no reason can only be obeyed or fought." Each exam
 - **The part people read may differ, in one way.** A decision recorded with no reason is now pointed out there as "No reason given.", so a note written before that, holding such a decision, has that sentence added to its readable part the next time the note is written for any act. Nothing a person wrote is changed, and nothing reads the readable part back.
 
 The other choice would have been to keep such a decision's readable line as it was until the decision itself is touched. A decision is never edited, so that line would have stayed unmarked for good: the claim is made true by saying what differs instead. From the first why to the last the note is version 2. That is so that a Rangefinder from before whys says of such a note what it says of any newer version ("kept by a newer version ... Upgrade this deployment") and leaves it alone; with the version left at 1 it would have met a field it does not know and called the note unreadable. Take the last why away and the note is version 1 again. See "Upgrading" in [moves.md](moves.md).
+
+**Version 3: health signals.** The same rule again. A specification that holds a health signal ([operate.md](operate.md)) is version 3 from its first signal on, and stays so when the last is removed, because it keeps the highest id it gave so that none is given twice; one that never held a signal is kept character for character as before.
 
 ## The review holds a change against the specification
 
@@ -314,7 +317,7 @@ Every `POST` must be JSON sent as JSON, and is refused (`403 cross_site`) when t
 rangefinder serve --config config/demo.specify.yaml
 ```
 
-Open `CLAIM-1`. It carries the book's insurer example: two examples, one open question that would change what gets built, and automatic approval of small claims written down as out of scope, belonging to `CLAIM-2`. The out-of-scope line and the first example say why; the second example does not. Three of the eight conditions are not met, and the page says why. Edits are kept in memory until the server stops. That config has no `agent`, so the page says gathering is not available; add one ([agents.md](agents.md)) to try it.
+Open `CLAIM-1`. It carries the book's insurer example: two examples, one open question that would change what gets built, and automatic approval of small claims written down as out of scope, belonging to `CLAIM-2`. The out-of-scope line and the first example say why; the second example does not. It has two health signals, one with a link and somebody to tell and one with a name only. Three of the eight conditions are not met, and the page says why. Edits are kept in memory until the server stops. That config has no `agent`, so the page says gathering is not available; add one ([agents.md](agents.md)) to try it.
 
 ## Not built
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isLinkUrl } from './slice.js';
 
 /**
  * The specification of a slice (the book's chapter 8): what it must do, said as examples someone
@@ -17,9 +18,16 @@ import { z } from 'zod';
  * Rangefinder from before whys says of such a note that a newer version kept it, and leaves it
  * alone, where it would otherwise find a field it does not know and call the note damaged.
  */
-export const SPEC_VERSION = 2;
+export const SPEC_VERSION = 3;
 /** The version of a specification no line of which carries a why. */
 export const SPEC_VERSION_PLAIN = 1;
+/** The version of a specification that carries a why and no health signal. */
+export const SPEC_VERSION_WHY = 2;
+/**
+ * The version of a specification that holds health signals: 3 from the first signal to the last,
+ * for the reason whys made it 2. With none it is 1 or 2, exactly as before health signals.
+ */
+export const SPEC_VERSION_HEALTH = 3;
 
 export const MAX_SPEC_EXAMPLES = 40;
 export const MAX_SPEC_OUT_OF_SCOPE = 30;
@@ -34,6 +42,12 @@ export const MAX_SPEC_LINE = 600;
 export const MAX_SPEC_NAME = 80;
 /** A why: the rule, the risk, the cost or the number a line serves. One line. */
 export const MAX_SPEC_WHY = 300;
+/** Health signals: what healthy looks like once the slice is released. A few, so they are read. */
+export const MAX_SPEC_HEALTH_SIGNALS = 5;
+/** Where to look for a health signal: a name, or an https link. */
+export const MAX_SPEC_WHERE = 300;
+/** Who is told when a health signal is not met. */
+export const MAX_SPEC_TELL = 200;
 
 /** One paragraph of plain text: nothing that ends a line and no control or invisible characters. */
 const line = (max: number) =>
@@ -107,6 +121,36 @@ export const SpecOutOfScopeSchema = z.strictObject({
   why: whyOf,
 });
 export type SpecOutOfScope = z.infer<typeof SpecOutOfScopeSchema>;
+
+/**
+ * One health signal (the book's chapter 13): what healthy looks like once the slice is released,
+ * where somebody would look to see it, and who is told when it is not so. Written by a person
+ * before release. Rangefinder never looks: the place is shown, a link is never fetched.
+ */
+export const SpecHealthSignalSchema = z.strictObject({
+  id: id('H'),
+  healthy: text(MAX_SPEC_LINE),
+  /** A name ("the claims dashboard") or a link that starts with https://. */
+  where: text(MAX_SPEC_WHERE),
+  /** Who is told when it is not healthy. Left out when nobody has said. */
+  tell: text(MAX_SPEC_TELL).optional(),
+  by: name,
+  at: when,
+});
+export type SpecHealthSignal = z.infer<typeof SpecHealthSignalSchema>;
+
+/**
+ * Whether where-to-look reads as a link and not as a name: it begins with a scheme and a colon
+ * with no space after ("http://...", "javascript:..."). "Grafana: the claims board" is a name.
+ */
+export function whereIsLink(where: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:\S/i.test(where.trim());
+}
+/** Whether where-to-look may be kept: a name, or a link the shared link rule allows (https only). */
+export function whereIsAllowed(where: string): boolean {
+  const value = where.trim();
+  return !whereIsLink(value) || isLinkUrl(value);
+}
 
 export const SpecQuestionSchema = z.strictObject({
   id: id('Q'),
@@ -209,7 +253,11 @@ export const SpecActiveSessionSchema = z.strictObject({
 export type SpecActiveSession = z.infer<typeof SpecActiveSessionSchema>;
 
 export const SpecificationSchema = z.strictObject({
-  version: z.union([z.literal(SPEC_VERSION_PLAIN), z.literal(SPEC_VERSION)]),
+  version: z.union([
+    z.literal(SPEC_VERSION_PLAIN),
+    z.literal(SPEC_VERSION_WHY),
+    z.literal(SPEC_VERSION_HEALTH),
+  ]),
   sliceKey: z.string().min(1).max(100),
   examples: z.array(SpecExampleSchema).max(MAX_SPEC_EXAMPLES),
   outOfScope: z.array(SpecOutOfScopeSchema).max(MAX_SPEC_OUT_OF_SCOPE),
@@ -222,12 +270,22 @@ export const SpecificationSchema = z.strictObject({
    * for which examples. It speaks for those examples only, and lapses when they change.
    */
   scenariosDrafted: z.strictObject({ by: name, at: when, examplesHash: hash }).nullable(),
+  /**
+   * The health signals. Left out while there are none, never kept empty: a specification without
+   * them is, character for character, what it was before they existed.
+   */
+  healthSignals: z.array(SpecHealthSignalSchema).min(1).max(MAX_SPEC_HEALTH_SIGNALS).optional(),
   /** The last number given out for each kind of id, so that a removed id is never given again. */
   counters: z.strictObject({
     example: z.number().int().min(0).max(999_999),
     outOfScope: z.number().int().min(0).max(999_999),
     question: z.number().int().min(0).max(999_999),
     decision: z.number().int().min(0).max(999_999),
+    /**
+     * The highest number given to a health signal, so that an id is never given twice. Left out
+     * until the first signal is added: a specification that never held one is as it always was.
+     */
+    healthSignal: z.number().int().min(1).max(999_999).optional(),
   }),
 });
 export type Specification = z.infer<typeof SpecificationSchema>;
@@ -320,6 +378,14 @@ export const SpecOperationSchema = z.discriminatedUnion('type', [
     sameReason: line(300).nullable().default(null),
   }),
   z.strictObject({ type: z.literal('end-session') }),
+  /** Adds one health signal: what healthy looks like, where to look, and optionally who is told. */
+  z.strictObject({
+    type: z.literal('add-health-signal'),
+    healthy: line(MAX_SPEC_LINE),
+    where: line(MAX_SPEC_WHERE),
+    tell: line(MAX_SPEC_TELL).default(''),
+  }),
+  z.strictObject({ type: z.literal('remove-health-signal'), id: id('H') }),
   z.strictObject({ type: z.literal('declare-scenarios') }),
 ]);
 export type SpecOperation = z.infer<typeof SpecOperationSchema>;

@@ -18,6 +18,7 @@ import {
   type GroupMember,
   GroupPlanSchema,
   gateCommentLine,
+  healthNotAskedLine,
   MAX_BROKEN_GATES,
   MAX_GATE_COMMENT,
   MOVE_PHRASES,
@@ -43,7 +44,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { type Store, StoreError, VaultError } from '@rangefinder-dev/store';
 import { z } from 'zod';
-import { brokenGates, gatesGuarding, readyExemption } from './gates.js';
+import { brokenGates, gatesGuarding, healthExemption, readyExemption } from './gates.js';
 
 /**
  * Moving work from the boards, and each person's own connection to the tracker.
@@ -574,7 +575,8 @@ export class Moves {
     const said = this.#said(done);
     // A spike or enabling work now in Ready, not asked the ready conditions: one line of its
     // gate log says so and why. Nobody is asked for a comment, and the move is already made.
-    const notAsked = looked.exempt ? await this.#notAsked(deps, user, own, looked.exempt) : [];
+    // The same for one now in Released, not asked the health signals.
+    const notAsked = looked.notAsked ? await this.#notAsked(deps, user, own, looked.notAsked) : [];
     if (gates.length === 0) {
       // Words were sent and there was no gate for them to answer: not written, and said so.
       const beside = [
@@ -603,7 +605,12 @@ export class Moves {
     stage: Stage,
     /** The request itself says the issue is a slice: it carries what only a slice's move does. */
     saysSlice: boolean,
-  ): Promise<{ gates: BrokenGate[]; read: boolean; exempt?: 'spike' | 'enabling' | null }> {
+  ): Promise<{
+    gates: BrokenGate[];
+    read: boolean;
+    /** What was not asked of a spike or enabling work, as the line its gate log gets and what that line is about. */
+    notAsked?: { line: string; about: string } | null;
+  }> {
     const guarding = gatesGuarding(deps.config, stage);
     if (guarding.length === 0) return { gates: [], read: true };
     // Somebody who cannot move anything is told so before anything is read for them.
@@ -642,7 +649,18 @@ export class Moves {
         sitting: false,
       });
       // A spike or enabling work going into Ready is not asked the ready conditions: said in its gate log.
-      return { gates, read: true, exempt: readyExemption(deps.config, slice, stage) };
+      const ready = readyExemption(deps.config, slice, stage);
+      // Nor is one going to Released asked the health signals. A stage is one or the other.
+      const health = healthExemption(deps.config, slice, stage);
+      return {
+        gates,
+        read: true,
+        notAsked: ready
+          ? { line: readyNotAskedLine(ready), about: 'the ready conditions' }
+          : health
+            ? { line: healthNotAskedLine(health), about: 'the health signals' }
+            : null,
+      };
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
       // The reading failed, so it is not known whether a gate is broken. That never refuses the
@@ -822,9 +840,14 @@ export class Moves {
    * being asked, written with the person's own connection as every line of a move is. Answers
    * with what there is to say when it could not be written; the move stands either way.
    */
-  async #notAsked(deps: Deps, user: User, key: string, kind: 'spike' | 'enabling'): Promise<string[]> {
+  async #notAsked(
+    deps: Deps,
+    user: User,
+    key: string,
+    said: { line: string; about: string },
+  ): Promise<string[]> {
     try {
-      await this.#tracker(deps).addGateNote(key, readyNotAskedLine(kind), await this.#credential(deps, user));
+      await this.#tracker(deps).addGateNote(key, said.line, await this.#credential(deps, user));
       deps.tracker.forgetNotes?.();
       return [];
     } catch (error) {
@@ -837,7 +860,7 @@ export class Moves {
       }
       this.#logError(error);
       return [
-        `The move was made. The line in the gate log of ${key} that says the ready conditions were not asked could not be written with your Jira connection.`,
+        `The move was made. The line in the gate log of ${key} that says ${said.about} were not asked could not be written with your Jira connection.`,
       ];
     }
   }

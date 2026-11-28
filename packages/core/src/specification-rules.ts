@@ -9,6 +9,7 @@ import {
   type DraftedFrom,
   MAX_SPEC_DECISIONS,
   MAX_SPEC_EXAMPLES,
+  MAX_SPEC_HEALTH_SIGNALS,
   MAX_SPEC_NAME,
   MAX_SPEC_OUT_OF_SCOPE,
   MAX_SPEC_PART,
@@ -16,15 +17,18 @@ import {
   MAX_SPEC_SESSIONS,
   REMOVED_QUESTION_WORDS,
   type ReadyCondition,
-  SPEC_VERSION,
+  SPEC_VERSION_HEALTH,
   SPEC_VERSION_PLAIN,
+  SPEC_VERSION_WHY,
   type SpecActiveSession,
   type SpecDecision,
   type SpecExample,
+  type SpecHealthSignal,
   type Specification,
   type SpecOperation,
   type SpecSessionChanges,
   type SpecViews,
+  whereIsAllowed,
 } from './specification.js';
 import { visibleOrBlank } from './visible.js';
 
@@ -86,6 +90,33 @@ export function specRevision(spec: Specification): string {
 /** Whether any example or out-of-scope line says why it is there. */
 export function specHasWhy(spec: Pick<Specification, 'examples' | 'outOfScope'>): boolean {
   return spec.examples.some((e) => e.why !== undefined) || spec.outOfScope.some((o) => o.why !== undefined);
+}
+
+/** The health signals a specification holds: none when the field is left out. */
+export function specHealthSignals(spec: Pick<Specification, 'healthSignals'>): readonly SpecHealthSignal[] {
+  return spec.healthSignals ?? [];
+}
+
+const fullStop = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`);
+/** One health signal as a sentence or three, the same wherever it is read: the ticket, the pack, a page. */
+export function healthSignalWords(signal: Pick<SpecHealthSignal, 'healthy' | 'where' | 'tell'>): string {
+  return `${fullStop(signal.healthy)} Where to look: ${fullStop(signal.where)}${
+    signal.tell ? ` Told when it is not: ${fullStop(signal.tell)}` : ''
+  }`;
+}
+
+/**
+ * The version a specification is kept as: it follows what the specification holds, and nothing
+ * else. 3 while it holds a health signal or the mark of the highest id it gave one (a field an
+ * older Rangefinder does not know), 2 while a line says why, otherwise 1.
+ */
+export function specVersionFor(
+  spec: Pick<Specification, 'examples' | 'outOfScope' | 'healthSignals' | 'counters'>,
+): Specification['version'] {
+  if (specHealthSignals(spec).length > 0 || spec.counters.healthSignal !== undefined) {
+    return SPEC_VERSION_HEALTH;
+  }
+  return specHasWhy(spec) ? SPEC_VERSION_WHY : SPEC_VERSION_PLAIN;
 }
 
 export type StartedSpecification =
@@ -274,13 +305,21 @@ export function applySpecOperation(
    * is the person's own.
    */
   drafted?: DraftedFrom | null,
+  /**
+   * What is known from outside the specification. `healthSignalsEverAdded`: how many health
+   * signals the slice's log says were ever added, for a note kept before the specification held
+   * the highest id it gave: with it no id is given twice even there.
+   */
+  known: { healthSignalsEverAdded?: number } = {},
 ): SpecOperationResult {
   const spec = structuredClone(current);
   const by = brief(actor.replace(/[\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), MAX_SPEC_NAME) || 'a signed-in person';
   const at = now.toISOString();
   const done = (did: string): SpecOperationResult => {
     // The version follows what is held: 2 while any line carries a why, 1 otherwise, as before whys.
-    spec.version = specHasWhy(spec) ? SPEC_VERSION : SPEC_VERSION_PLAIN;
+    // And 3 while it holds a health signal. With none the field is left out, as before signals.
+    if (spec.healthSignals !== undefined && spec.healthSignals.length === 0) delete spec.healthSignals;
+    spec.version = specVersionFor(spec);
     return { ok: true, spec, did: `Specification: ${did}` };
   };
 
@@ -388,6 +427,52 @@ export function applySpecOperation(
           ? `why removed from ${named}`
           : `why ${had === undefined ? 'written' : 'changed'} for ${named}`,
       );
+    }
+    case 'add-health-signal': {
+      const signals = [...specHealthSignals(spec)];
+      if (signals.length >= MAX_SPEC_HEALTH_SIGNALS) {
+        return no(
+          `A specification holds at most ${MAX_SPEC_HEALTH_SIGNALS} health signals. Remove one to add another.`,
+        );
+      }
+      const healthy = visibleOrBlank(op.healthy);
+      if (healthy === '') return no('Say what healthy looks like. Nothing was kept.');
+      const where = visibleOrBlank(op.where);
+      if (where === '') return no('Say where to look: a name, or a link. Nothing was kept.');
+      if (!whereIsAllowed(where)) {
+        return no('Where to look is a name or a link that starts with https://. Nothing was kept.');
+      }
+      const tell = visibleOrBlank(op.tell);
+      // Never an id this specification has given before: the next after the highest it gave. A
+      // note kept before it held that mark has none: it is worked out from the ids held and from
+      // how many the log says were ever added, whichever is higher.
+      const given = Math.max(
+        spec.counters.healthSignal ?? 0,
+        signals.reduce((most, s) => Math.max(most, Number(s.id.slice(1))), 0),
+        spec.counters.healthSignal === undefined
+          ? Math.max(0, Math.floor(known.healthSignalsEverAdded ?? 0))
+          : 0,
+      );
+      const next = given + 1;
+      if (next > 999_999) return no('This specification has given out every health signal id it can.');
+      signals.push({ id: `H${next}`, healthy, where, ...(tell ? { tell } : {}), by, at });
+      spec.healthSignals = signals;
+      spec.counters.healthSignal = next;
+      return done(`health signal added (${said(healthy)})`);
+    }
+    case 'remove-health-signal': {
+      const signals = [...specHealthSignals(spec)];
+      const index = signals.findIndex((s) => s.id === op.id);
+      if (index === -1) return no('That health signal is no longer in the specification.');
+      const [removed] = signals.splice(index, 1);
+      spec.healthSignals = signals;
+      // The mark stays, and is set where an older note had none: the id removed is never given again.
+      spec.counters.healthSignal = Math.max(
+        spec.counters.healthSignal ?? 0,
+        Number(op.id.slice(1)),
+        ...signals.map((s) => Number(s.id.slice(1))),
+      );
+      return done(`health signal removed (${said(removed?.healthy ?? '')})`);
     }
     case 'add-question': {
       if (spec.openQuestions.length >= MAX_SPEC_QUESTIONS) {

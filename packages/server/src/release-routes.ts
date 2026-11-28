@@ -9,6 +9,7 @@ import {
 } from '@rangefinder-dev/core';
 import type { Context, Hono } from 'hono';
 import type { z } from 'zod';
+import type { HealthSignalsList } from './health-signals.js';
 import { registerLearnRoutes } from './learn-routes.js';
 import {
   ConfirmWordingSchema,
@@ -34,6 +35,7 @@ import {
   type ReleaseMarks,
   readReleaseMarks,
   recordReleaseDecision,
+  releaseHealthSignals,
 } from './release-pack.js';
 import { readFlightWithReleased } from './slices.js';
 
@@ -173,6 +175,15 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
       buildReleasePack(c.get('deps'), id(c), c.get('user'), options.pack),
     ),
   );
+  // Whether each slice of a release has health signals: from its specification, so only where
+  // Specify is on too. It is the reading the release's page has just made, held for a moment:
+  // nothing more is asked of the tracker. Beside the pack: it is advice, and no part of its hash.
+  app.get('/api/releases/:id/health-signals', async (c) => {
+    if (!on || c.get('deps').config.modules.specify !== true) return notThere(c);
+    return answering<HealthSignalsList>((inner) =>
+      releaseHealthSignals(inner.get('deps'), id(inner), options.pack),
+    )(c);
+  });
   app.post(
     '/api/releases/:id/decision',
     writing(ReleaseDecisionRequestSchema, (c, request) =>

@@ -104,7 +104,7 @@ function pullJson(pr: SeedPullRequest, single: boolean) {
     user: { login: pr.author },
     state: pr.state === 'open' ? 'open' : 'closed',
     draft: pr.draft,
-    merged_at: pr.state === 'merged' ? ghTime(pr.updatedAt) : null,
+    merged_at: pr.state === 'merged' ? ghTime(pr.mergedAt ?? pr.updatedAt) : null,
     ...(single ? { merged: pr.state === 'merged' } : {}),
     ...(pr.mergeCommitSha !== undefined ? { merge_commit_sha: pr.mergeCommitSha } : {}),
     html_url: pr.url,
