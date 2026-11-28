@@ -202,3 +202,13 @@ test('the report’s toil line costs Jira what the Toil page does (one search, a
   const off = await reportCost({ operate: false });
   expect(on - off).toBe(1 + 2);
 });
+
+test('recording a key as left behind costs Jira the one read of that ticket more than recording a link: 2 requests for a slice (the slice as its page reads it), 1 for a toil item', async () => {
+  const world = itemsOver([item('CLAIM-900', 'Incident', 'closed'), item('CLAIM-700', 'Toil', 'ready')]);
+  const record = (body: unknown) =>
+    world.cost(() => world.post('/api/incidents/CLAIM-900/left-behind', body));
+  await record({ kind: 'alert', value: 'First' });
+  const link = await record({ kind: 'test', value: 'https://example.com/t' });
+  expect((await record({ kind: 'slice', value: 'CLAIM-1' })) - link).toBe(2);
+  expect((await record({ kind: 'toil', value: 'CLAIM-700' })) - link).toBe(1);
+});

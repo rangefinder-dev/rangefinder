@@ -107,6 +107,17 @@ describe('what an incident left behind', () => {
     expect(twice.ok).toBe(false);
   });
 
+  it('an incident is never what it left behind itself, as a slice or as a toil item, in any letter case', () => {
+    for (const kind of ['slice', 'toil'] as const) {
+      const done = addLeftBehind(null, 'OPS-2', { kind, value: 'ops-2' }, who);
+      expect(done).toEqual({
+        ok: false,
+        reason:
+          'An incident cannot be what it left behind itself: name another ticket. Nothing was recorded.',
+      });
+    }
+  });
+
   it('a note of a newer version, or of another incident, does not read as this one', () => {
     expect(LeftBehindNoteSchema.safeParse({ v: 2, incident: 'OPS-2', entries: [] }).success).toBe(false);
     expect(() =>

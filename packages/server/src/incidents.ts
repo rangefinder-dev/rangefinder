@@ -42,6 +42,7 @@ export class OperateItemError extends Error {
       | 'note_unreadable'
       | 'left_behind_refused'
       | 'occurrence_refused'
+      | 'key_not_checked'
       | 'not_kept',
     readonly status: 400 | 404 | 409 | 502,
     readonly reason?: string,
@@ -147,6 +148,34 @@ export async function recordLeftBehind(
     const at = deps.clock.now().toISOString();
     const done = addLeftBehind(kept.note, incident.key, act, { by: actorName(user), email: user.email, at });
     if (!done.ok) throw new OperateItemError('left_behind_refused', 400, done.reason);
+    // A key is checked against the tracker, with one read of that one ticket: a slice must be
+    // a slice (or a spike or enabling work) in scope, a toil item one the tracker recognises.
+    const named = done.note.entries.at(-1);
+    if (named && (named.kind === 'slice' || named.kind === 'toil')) {
+      let there: boolean;
+      try {
+        there =
+          named.kind === 'slice'
+            ? (await deps.tracker.getSlice(named.value)) !== null
+            : ((await deps.tracker.getToilItem?.(named.value)) ?? null) !== null;
+      } catch (error) {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        throw new OperateItemError(
+          'key_not_checked',
+          502,
+          `${named.value} could not be checked just now: the tracker could not be read. Nothing was recorded. Try again, or record "nothing, because ..." with the reason.`,
+        );
+      }
+      if (!there) {
+        throw new OperateItemError(
+          'left_behind_refused',
+          400,
+          named.kind === 'slice'
+            ? `${named.value} is not a slice Rangefinder can see here (a slice, a spike or enabling work, in scope). Nothing was recorded.`
+            : `${named.value} is not a toil item recognised here (tracker.toil). Nothing was recorded.`,
+        );
+      }
+    }
     const words = leftBehindLines(done.note);
     const written = await write(incident.key, {
       marker: LEFT_BEHIND_MARKER,

@@ -314,3 +314,57 @@ describe('walk the board: incidents closed in the last 30 days that left nothing
     expect(read).toBe(0);
   });
 });
+
+describe('a key recorded as left behind is checked against the tracker, with one read', () => {
+  test.each([
+    [{ kind: 'slice', value: 'ZZZ-999' }, /ZZZ-999 is not a slice Rangefinder can see here/],
+    [{ kind: 'slice', value: 'TOIL-1' }, /TOIL-1 is not a slice Rangefinder can see here/],
+    [{ kind: 'slice', value: 'CLAIM-11' }, /CLAIM-11 is not a slice Rangefinder can see here/],
+    [{ kind: 'toil', value: 'CLAIM-1' }, /CLAIM-1 is not a toil item recognised here/],
+    [{ kind: 'toil', value: 'OPS-3' }, /OPS-3 is not a toil item recognised here/],
+    [{ kind: 'toil', value: 'ops-1' }, /cannot be what it left behind itself/],
+    [{ kind: 'slice', value: 'OPS-1' }, /cannot be what it left behind itself/],
+  ])('refuses %j, says why, and records nothing', async (body, why) => {
+    const { post, writer } = setup();
+    const refused = await post('OPS-1', body);
+    expect([refused.status, refused.body.error]).toEqual([400, 'left_behind_refused']);
+    expect(String(refused.body.reason)).toMatch(why);
+    expect(String(refused.body.reason)).toMatch(/Nothing was recorded\.$/);
+    expect(writer?.notes('OPS-1')).toEqual([]);
+  });
+
+  test('a slice, a spike and enabling work that are there are taken, and so is a toil item; each costs one read of that one item', async () => {
+    const { post, deps } = setup();
+    const asked: string[] = [];
+    const tracker = deps.tracker;
+    const slice = tracker.getSlice.bind(tracker);
+    const toil = tracker.getToilItem?.bind(tracker);
+    tracker.getSlice = async (key) => {
+      asked.push(`slice ${key}`);
+      return slice(key);
+    };
+    tracker.getToilItem = async (key) => {
+      asked.push(`toil ${key}`);
+      return (await toil?.(key)) ?? null;
+    };
+    expect((await post('OPS-1', { kind: 'slice', value: 'claim-2' })).status).toBe(200);
+    expect((await post('OPS-1', { kind: 'toil', value: 'TOIL-1' })).status).toBe(200);
+    // A link, a name and a reason are not keys: nothing is read for them.
+    expect((await post('OPS-1', { kind: 'alert', value: 'Queue depth' })).status).toBe(200);
+    expect(asked).toEqual(['slice CLAIM-2', 'toil TOIL-1']);
+  });
+
+  test('when the read fails it says the key could not be checked and records nothing; "nothing, because" can still be recorded', async () => {
+    const { post, writer, deps } = setup();
+    deps.tracker.getSlice = async () => {
+      throw new PortUnavailableError('tracker', new Error('down'));
+    };
+    const refused = await post('OPS-1', { kind: 'slice', value: 'CLAIM-2' });
+    expect([refused.status, refused.body.error]).toEqual([502, 'key_not_checked']);
+    expect(refused.body.reason).toBe(
+      'CLAIM-2 could not be checked just now: the tracker could not be read. Nothing was recorded. Try again, or record "nothing, because ..." with the reason.',
+    );
+    expect(writer?.notes('OPS-1')).toEqual([]);
+    expect((await post('OPS-1', { kind: 'nothing', value: 'The tracker was down too.' })).status).toBe(200);
+  });
+});

@@ -109,6 +109,11 @@ export function addLeftBehind(
     }
   }
   const kept = act.kind === 'toil' || act.kind === 'slice' ? value.toUpperCase() : value;
+  if ((act.kind === 'toil' || act.kind === 'slice') && kept === incident.toUpperCase()) {
+    return refuse(
+      'An incident cannot be what it left behind itself: name another ticket. Nothing was recorded.',
+    );
+  }
   const entries = held?.entries ?? [];
   if (entries.some((entry) => entry.kind === act.kind && entry.value === kept)) {
     return refuse('That is already recorded on this incident. Nothing was recorded again.');
