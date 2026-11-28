@@ -43,6 +43,14 @@ export const ChangeLineSchema = z.strictObject({
   at: z.iso.datetime(),
   /** True when only the day is known (a release's date in the tracker): the time is not shown. */
   dayOnly: z.literal(true).optional(),
+  /**
+   * That day, as the tracker says it: the site's own local day, shown as a date and never as a
+   * time. `at` then only places the line in the list. Present exactly when `dayOnly` is.
+   */
+  day: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
   kind: z.enum(CHANGE_KINDS),
   what: z.string().min(1).max(MAX_CHANGE_TEXT),
   /** The slice or feature, in plain words. Null when the change is about none that is known. */
@@ -129,7 +137,7 @@ export function changesMarkdown(changes: ChangesResponse): string {
   for (const line of changes.lines) {
     const link = line.url?.startsWith('https://') ? ` <${line.url.replace(/[<>\s]/g, '')}>` : '';
     out.push(
-      `- ${line.dayOnly ? line.at.slice(0, 10) : minute(line.at)}: ${sentence(markdownText(line.what))}${
+      `- ${line.dayOnly ? (line.day ?? line.at.slice(0, 10)) : minute(line.at)}: ${sentence(markdownText(line.what))}${
         line.about ? ` ${sentence(markdownText(line.about))}` : ''
       }${link}`,
     );

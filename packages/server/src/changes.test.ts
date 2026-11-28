@@ -25,6 +25,7 @@ const pull = (number: number, over: Record<string, unknown> = {}) => ({
   headSha: SHA,
   url: `https://github.example.com/insurer/claims-service/pull/${number}`,
   updatedAt: ago(2),
+  mergedAt: ago(2),
   ...over,
 });
 const step = (rung: FlagStep['rung'], at: string): FlagStep => ({
@@ -44,6 +45,8 @@ function setup(
     modules?: Record<string, boolean>;
     pulls?: Array<ReturnType<typeof pull>> | 'none' | 'down';
     operate?: Record<string, unknown>;
+    /** Release days, each a version marked released on that day. */
+    releasedOn?: string[];
   } = {},
 ) {
   const base = loadConfig(DEMO);
@@ -110,11 +113,19 @@ function setup(
     releases: {
       darkLabel: 'dark',
       listVersions: async () => ({
-        versions: [
-          { id: 'rel-1', name: '2026.11', released: true, releaseDate: '2026-11-22', description: '' },
-          { id: 'rel-0', name: '2026.10', released: true, releaseDate: '2026-10-01', description: '' },
-          { id: 'rel-2', name: '2026.12', released: false, releaseDate: '2026-11-23', description: '' },
-        ],
+        versions: options.releasedOn
+          ? options.releasedOn.map((day, n) => ({
+              id: `rel-${n}`,
+              name: `on ${day}`,
+              released: true,
+              releaseDate: day,
+              description: '',
+            }))
+          : [
+              { id: 'rel-1', name: '2026.11', released: true, releaseDate: '2026-11-22', description: '' },
+              { id: 'rel-0', name: '2026.10', released: true, releaseDate: '2026-10-01', description: '' },
+              { id: 'rel-2', name: '2026.12', released: false, releaseDate: '2026-11-23', description: '' },
+            ],
         notes: [],
       }),
       listTickets: async () => null,
@@ -171,8 +182,9 @@ test('lists, newest first, the merges to the main line, the releases, the flag s
     {
       at: '2026-11-22T00:00:00.000Z',
       dayOnly: true,
+      day: '2026-11-22',
       kind: 'release',
-      what: 'Release 2026.11 marked released in the tracker',
+      what: 'Release 2026.11 marked released in the tracker on 2026-11-22',
       about: null,
       url: '/releases/rel-1',
     },
@@ -211,7 +223,7 @@ test('only merges to the main line, merged, and inside the window; the main line
     pull(2, { state: 'open' }),
     pull(3, { state: 'closed' }),
     pull(4, { baseRef: 'release/1.2' }),
-    pull(5, { updatedAt: ago(100) }),
+    pull(5, { updatedAt: ago(100), mergedAt: ago(100) }),
     pull(6, { baseRef: 'trunk' }),
   ];
   const merges = async (operate?: Record<string, unknown>) =>
@@ -264,4 +276,57 @@ test('the sample config to try Operate on loads, lists what changed in the sampl
     slices: unknown[];
   };
   expect(health.slices).toEqual([{ key: 'CLAIM-1', state: 'written', count: 2 }]);
+});
+
+test('a merge is placed by when it was merged, not by when its pull request last changed: an old merge commented on today is not a fresh one', async () => {
+  const pulls = [
+    // Merged long ago, commented on two hours ago: outside the window.
+    pull(1, { mergedAt: ago(400), updatedAt: ago(2) }),
+    // Merged ten hours ago, touched an hour ago: listed at ten hours.
+    pull(2, { mergedAt: ago(10), updatedAt: ago(1) }),
+  ];
+  const said = (await setup({ pulls }).get('/api/changes?window=3d')).body;
+  const merges = said.lines.filter((line) => line.kind === 'merge');
+  expect(merges.map((line) => [line.what.match(/#(\d+)/)?.[1], line.at])).toEqual([['2', ago(10)]]);
+  expect(said.notes.join(' ')).not.toMatch(/last changed/);
+});
+
+test('where source control gives no merge time the line itself says so, is placed by when the pull request last changed, and the note counts such lines', async () => {
+  const { mergedAt: _none, ...bare } = pull(3, { updatedAt: ago(4) });
+  const said = (await setup({ pulls: [bare as never, pull(4)] }).get('/api/changes?window=3d')).body;
+  const merges = said.lines.filter((line) => line.kind === 'merge');
+  expect(merges.map((line) => line.what)).toEqual([
+    'Merged to main in insurer/claims-service: pull request #4, "CLAIM-11 the claims table 4"',
+    `Merged to main in insurer/claims-service at a time not known; last changed ${ago(4).slice(0, 10)} ${ago(4).slice(11, 16)} UTC: pull request #3, "CLAIM-11 the claims table 3"`,
+  ]);
+  expect(merges[1]?.at).toBe(ago(4));
+  expect(said.notes).toContain(
+    '1 merge is listed at the time its pull request last changed, and says so: source control gave no time for the merge itself.',
+  );
+});
+
+test("a release's day is the site's local day, with no time: one marked released today on a site east of UTC, where it is already tomorrow, is listed, and so is one a day before the window on a site west of it", async () => {
+  // It is 12:00 UTC on the 23rd, and the window is the last 24 hours (from 12:00 on the 22nd).
+  const { get } = setup({
+    releasedOn: ['2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25'],
+  });
+  const said = (await get('/api/changes?window=24h')).body;
+  const releases = said.lines.filter((line) => line.kind === 'release');
+  expect(releases.map((line) => line.what).sort()).toEqual([
+    'Release on 2026-11-21 marked released in the tracker on 2026-11-21',
+    'Release on 2026-11-22 marked released in the tracker on 2026-11-22',
+    'Release on 2026-11-23 marked released in the tracker on 2026-11-23',
+    'Release on 2026-11-24 marked released in the tracker on 2026-11-24',
+  ]);
+  // Shown as a date, never as a time: the line says its day, and is marked as a day only.
+  expect(releases.every((line) => line.dayOnly === true)).toBe(true);
+  expect(releases.map((line) => line.day).sort()).toEqual([
+    '2026-11-21',
+    '2026-11-22',
+    '2026-11-23',
+    '2026-11-24',
+  ]);
+  expect(said.notes).toContain(
+    "A release has a day and no time, and the day is the tracker site's own: releases dated from a day before the window to a day after now are listed, so that none is missed in any time zone.",
+  );
 });

@@ -37,6 +37,7 @@ const REPOS_AT_ONCE = 3;
 export const MAX_FLAGS_READ = 40;
 const FLAGS_AT_ONCE = 4;
 const MAX_FEATURES_READ = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** How many slices that moved to Released and are in neither list are asked for by key. */
 const MAX_SLICES_ASKED = 20;
 
@@ -148,23 +149,37 @@ export async function buildChanges(
   } else {
     try {
       const { versions } = await deps.releases.listVersions();
-      // A release has a day and no time: every day the window touches counts.
-      const firstDay = since.toISOString().slice(0, 10);
-      const lastDay = now.toISOString().slice(0, 10);
+      // A release has a day and no time, and the day is the tracker site's own local day: on a
+      // site east of UTC "today" is already tomorrow here, and west of it still yesterday. So the
+      // window is widened by a day on each side, and no release is missed in any time zone.
+      const firstDay = new Date(since.getTime() - DAY_MS).toISOString().slice(0, 10);
+      const lastDay = new Date(now.getTime() + DAY_MS).toISOString().slice(0, 10);
+      let listed = 0;
       for (const version of versions) {
         if (!version.released || version.releaseDate === null) continue;
         if (version.releaseDate < firstDay || version.releaseDate > lastDay) continue;
+        listed += 1;
         lines.push({
-          // Placed at the window's start when its day began before it, so that it is not cut off.
+          // Only to place it in the list: the start of its day, held inside the window. What is
+          // shown is the day.
           at: new Date(
-            Math.max(Date.parse(`${version.releaseDate}T00:00:00.000Z`), since.getTime()),
+            Math.min(
+              now.getTime(),
+              Math.max(Date.parse(`${version.releaseDate}T00:00:00.000Z`), since.getTime()),
+            ),
           ).toISOString(),
           dayOnly: true,
+          day: version.releaseDate,
           kind: 'release',
-          what: cut(`Release ${version.name} marked released in the tracker`),
+          what: cut(`Release ${version.name} marked released in the tracker on ${version.releaseDate}`),
           about: null,
           url: `/releases/${encodeURIComponent(version.id)}`,
         });
+      }
+      if (listed > 0) {
+        notes.push(
+          "A release has a day and no time, and the day is the tracker site's own: releases dated from a day before the window to a day after now are listed, so that none is missed in any time zone.",
+        );
       }
       if (team !== null) {
         notes.push("Releases are the whole project's: they are listed whichever team is chosen.");
@@ -303,6 +318,8 @@ async function merges(
     return keys.slice(0, MAX_MENTION_KEYS);
   };
   const lines: ChangeLine[] = [];
+  /** Merges source control gave no merge time for. */
+  let unknown = 0;
   try {
     for (let i = 0; i < repos.length; i += REPOS_AT_ONCE) {
       const batch = repos.slice(i, i + REPOS_AT_ONCE);
@@ -322,17 +339,24 @@ async function merges(
         }
         for (const { pullRequest, mentions } of list.matches) {
           if (pullRequest.state !== 'merged' || !mainLine.has(pullRequest.baseRef)) continue;
-          // Source control gives no time of the merge itself through this port: the time is when
-          // the pull request last changed, which is the merge unless it was touched afterwards.
-          if (!with_.inWindow(pullRequest.updatedAt)) continue;
+          // Placed by when it was merged. Where source control gave no time for that, by when
+          // the pull request last changed, and the line itself says so: never silently.
+          const at = pullRequest.mergedAt ?? pullRequest.updatedAt;
+          if (!with_.inWindow(at)) continue;
+          const when = new Date(at).toISOString();
+          if (pullRequest.mergedAt === undefined) unknown += 1;
           const named = mentions[0];
           const task = named ? taskByKey.get(named) : undefined;
           const slice = named ? byKey.get(task?.sliceKey ?? named) : undefined;
           lines.push({
-            at: new Date(pullRequest.updatedAt).toISOString(),
+            at: when,
             kind: 'merge',
             what: cut(
-              `Merged to ${pullRequest.baseRef} in ${pullRequest.repo}: pull request #${pullRequest.number}, "${brief(pullRequest.title, 120)}"`,
+              `Merged to ${pullRequest.baseRef} in ${pullRequest.repo}${
+                pullRequest.mergedAt === undefined
+                  ? ` at a time not known; last changed ${when.slice(0, 10)} ${when.slice(11, 16)} UTC`
+                  : ''
+              }: pull request #${pullRequest.number}, "${brief(pullRequest.title, 120)}"`,
             ),
             about: slice
               ? cut(task ? `${task.key}, a task of ${with_.sliceWords(slice)}` : with_.sliceWords(slice))
@@ -342,9 +366,9 @@ async function merges(
         }
       });
     }
-    if (lines.length > 0 || repos.length > 0) {
+    if (unknown > 0) {
       notes.push(
-        'The time shown for a merge is when its pull request last changed: the merge itself, unless somebody touched it afterwards.',
+        `${unknown} merge${unknown === 1 ? ' is' : 's are'} listed at the time ${unknown === 1 ? 'its' : 'their'} pull request last changed, and ${unknown === 1 ? 'says' : 'say'} so: source control gave no time for the merge itself.`,
       );
     }
   } catch (error) {

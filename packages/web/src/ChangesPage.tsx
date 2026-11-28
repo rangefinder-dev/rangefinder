@@ -16,7 +16,7 @@ import { useTeam } from './team';
 
 const WINDOW_LABELS: Record<ChangeWindow, string> = { '24h': '24 hours', '3d': '3 days', '7d': '7 days' };
 const when = (line: ChangeLine): string =>
-  line.dayOnly ? line.at.slice(0, 10) : `${line.at.slice(0, 10)} ${line.at.slice(11, 16)} UTC`;
+  line.dayOnly ? (line.day ?? line.at.slice(0, 10)) : `${line.at.slice(0, 10)} ${line.at.slice(11, 16)} UTC`;
 
 /** Where a line leads: source control and the tracker open in a new tab; a page of Rangefinder's own is a link within it. */
 function Out({ line }: { line: ChangeLine }) {

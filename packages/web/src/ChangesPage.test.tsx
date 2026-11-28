@@ -67,6 +67,38 @@ afterEach(() => {
 });
 
 describe('What changed recently', () => {
+  it('a release is shown on the day the tracker says, as a date, wherever in the list it is placed', async () => {
+    const written: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    });
+    show(() =>
+      jsonResponse(
+        200,
+        changes({
+          lines: [
+            {
+              at: '2026-11-23T12:00:00.000Z',
+              dayOnly: true,
+              day: '2026-11-24',
+              kind: 'release',
+              what: 'Release 2026.12 marked released in the tracker on 2026-11-24',
+              about: null,
+              url: '/releases/rel-2',
+            },
+          ],
+        }),
+      ),
+    );
+    const item = within(await screen.findByRole('list', { name: 'Changes, newest first' })).getByRole(
+      'listitem',
+    );
+    expect(item.querySelector('.key')).toHaveTextContent(/^2026-11-24$/);
+    await userEvent.click(screen.getByRole('button', { name: 'Copy as Markdown' }));
+    await waitFor(() => expect(written[0]).toContain('- 2026-11-24: Release 2026.12'));
+  });
+
   it('says how fresh each kind is and when its oldest reading was made, and Refresh asks the server to read afresh', async () => {
     const fetchMock = show(() =>
       jsonResponse(200, changes({ oldestReadingAt: '2026-11-23T11:56:00.000Z', historyHeldMinutes: 5 })),

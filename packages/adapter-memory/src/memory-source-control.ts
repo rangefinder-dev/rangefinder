@@ -471,6 +471,11 @@ function writtenSourceControl(): SourceControlSeed {
     issueComments: [],
     reviewComments: [],
     ...fields,
+    // A merged pull request of the sample says when it was merged, as a real system does: when
+    // it last changed, unless it says another time.
+    ...(fields.state === 'merged'
+      ? { mergedAt: fields.mergedAt ?? fields.updatedAt ?? '2026-11-20T04:00:00.000Z' }
+      : {}),
   });
 
   const claimsService: SeedRepo = {
