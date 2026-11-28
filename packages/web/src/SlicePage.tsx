@@ -238,9 +238,12 @@ function SliceDetail({
           <dt>Feature</dt>
           <dd>
             {feature ? (
-              <TrackerLink url={feature.url} name={feature.title}>
-                {feature.title}
-              </TrackerLink>
+              <>
+                <TrackerLink url={feature.url} name={feature.title}>
+                  {feature.title}
+                </TrackerLink>{' '}
+                <Link to={`/features/${encodeURIComponent(feature.key)}`}>Its slices and notes</Link>
+              </>
             ) : (
               <span className="muted">No feature</span>
             )}

@@ -269,6 +269,17 @@ describe('the Roadmap page', () => {
     expect(later[1]).not.toHaveTextContent('not sliced yet');
   });
 
+  it('with ticket keys shown, a feature’s key links to its page, where a rough count is written', async () => {
+    const user = userEvent.setup();
+    serve();
+    show();
+    await user.click(await screen.findByRole('checkbox', { name: 'Show ticket keys' }));
+    expect(within(band('Later')).getByRole('link', { name: 'MONTHLY' })).toHaveAttribute(
+      'href',
+      '/features/MONTHLY',
+    );
+  });
+
   it('points out a slice needed before it is likely out, in plain words under the slice', async () => {
     const base = roadmap();
     serve(

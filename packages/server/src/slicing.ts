@@ -1,11 +1,20 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  compareRank,
   type Feature,
   type FeatureSlicingResponse,
+  FUND_VERSION,
+  type FundNote,
+  FundNoteSchema,
+  type FundRequest,
+  type FundToReadAgain,
+  fundNoteLines,
   isInDelivery,
+  MAX_EARLIER_FUNDS,
   MAX_EARLIER_ROUGH_COUNTS,
   MAX_EARLIER_SLICE_CARDS,
   MAX_FEATURE_NOTES_READ,
+  MAX_FEATURE_SLICES,
   MAX_SLICE_CARDS_READ,
   neededByAgainstLikely,
   type PlatformPrefixes,
@@ -39,7 +48,7 @@ import { recordGate } from './gate-log.js';
 import { type Kept, personName, readKept } from './learn.js';
 import { POSITION_WHY_MARKER, positionWhysFor } from './position-why.js';
 import type { Reporting } from './reporting.js';
-import { inBatches } from './slices.js';
+import { compareSliceKeys, inBatches } from './slices.js';
 
 /*
  * Slicing: the slice card. One note of its own kind on the slice's ticket holding its tier and
@@ -371,22 +380,106 @@ const parseRoughCount = (data: unknown): RoughCountNote | null => {
 export const readRoughCountNote = (deps: Pick<Deps, 'tracker'>, featureKey: string) =>
   readFeatureKept(deps, featureKey, ROUGH_COUNT_MARKER, 'its rough count of slices', parseRoughCount);
 
+export const FUND_MARKER = 'fund';
+
+const parseFund = (data: unknown): FundNote | null => {
+  const read = FundNoteSchema.safeParse(data);
+  return read.success ? read.data : null;
+};
+
+export const readFundNote = (deps: Pick<Deps, 'tracker'>, featureKey: string) =>
+  readFeatureKept(deps, featureKey, FUND_MARKER, 'how it was funded', parseFund);
+
+/**
+ * The fund note of a slice's feature, for the Learn section of the slice's page: read again at
+ * each Learn checkpoint. Undefined for a slice with no feature, a feature with no fund note, or
+ * a reading that fails: it stands beside the decision, never in its way. Nobody is named.
+ */
+export async function fundToReadAgain(
+  deps: Pick<Deps, 'tracker'>,
+  slice: Pick<Slice, 'featureKey'>,
+): Promise<FundToReadAgain | undefined> {
+  if (slice.featureKey === null || !deps.tracker.getFeatureNote) return undefined;
+  try {
+    const kept = await readFundNote(deps, slice.featureKey);
+    if (!kept.note) return undefined;
+    const feature = await deps.tracker.getFeature(slice.featureKey);
+    return {
+      featureKey: slice.featureKey,
+      featureTitle: (feature?.title ?? '').slice(0, 500),
+      range: kept.note.range,
+      assumptions: kept.note.assumptions,
+      stopConditions: kept.note.stopConditions,
+    };
+  } catch (error) {
+    if (error instanceof PortUnavailableError) return undefined;
+    throw error;
+  }
+}
+
 async function featureOrFail(deps: Pick<Deps, 'tracker'>, key: string): Promise<Feature> {
   const feature = await deps.tracker.getFeature(key);
   if (!feature) throw new SlicingRequestError('feature_not_found', 404);
   return feature;
 }
 
-type FeatureDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>;
+type FeatureDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock' | 'config'>;
 
 const canWriteFeature = (deps: Pick<Deps, 'tracker' | 'trackerWriter'>): boolean =>
   deps.trackerWriter?.upsertFeatureNote !== undefined && deps.tracker.getFeatureNote !== undefined;
 
+/**
+ * The feature's slices as its page lists them: those the boards read (in flight, and released
+ * lately), those with a place in the tracker's order first and in that order, the rest by key.
+ * Read-only, and nothing of who works on a slice is in it.
+ */
+async function featureSlices(
+  deps: Pick<Deps, 'tracker' | 'config'>,
+  featureKey: string,
+): Promise<Pick<FeatureSlicingResponse, 'slices' | 'slicesNotShown'>> {
+  const { slices } = await deps.tracker.listSlices({
+    released: { withinDays: deps.config.board.releasedWithinDays },
+  });
+  const own = slices
+    .filter((slice) => slice.featureKey === featureKey)
+    .sort(
+      (a, b) =>
+        Number((a.rank ?? null) === null) - Number((b.rank ?? null) === null) ||
+        compareRank(a.rank ?? null, b.rank ?? null) ||
+        compareSliceKeys(a.key, b.key),
+    );
+  return {
+    slices: own.slice(0, MAX_FEATURE_SLICES).map((slice) => ({
+      key: slice.key,
+      title: slice.title.slice(0, 500),
+      stage: slice.stage,
+      ranked: (slice.rank ?? null) !== null,
+      ...(slice.kind ? { kind: slice.kind } : {}),
+    })),
+    slicesNotShown: Math.max(0, own.length - MAX_FEATURE_SLICES),
+  };
+}
+
 async function featurePage(deps: FeatureDeps, feature: Feature): Promise<FeatureSlicingResponse> {
-  const rough = await readRoughCountNote(deps, feature.key);
+  const [rough, fund, listed] = await Promise.all([
+    readRoughCountNote(deps, feature.key),
+    readFundNote(deps, feature.key),
+    featureSlices(deps, feature.key),
+  ]);
   return {
     canWrite: canWriteFeature(deps),
     feature: { key: feature.key, title: feature.title.slice(0, 500) },
+    ...listed,
+    fund: fund.note
+      ? {
+          range: fund.note.range,
+          assumptions: fund.note.assumptions,
+          stopConditions: fund.note.stopConditions,
+          by: fund.note.by,
+          at: fund.note.at,
+          earlier: fund.note.earlier ?? [],
+        }
+      : null,
     roughCount: rough.note
       ? {
           low: rough.note.low,
@@ -396,7 +489,7 @@ async function featurePage(deps: FeatureDeps, feature: Feature): Promise<Feature
           earlier: rough.note.earlier ?? [],
         }
       : null,
-    notices: [rough.problem].filter((one): one is string => one !== null),
+    notices: [rough.problem, fund.problem].filter((one): one is string => one !== null),
   };
 }
 
@@ -494,6 +587,53 @@ export async function writeRoughCount(
   const answer = await featurePage(deps, feature);
   const dropped = (before?.earlier ?? []).length >= MAX_EARLIER_ROUGH_COUNTS;
   return dropped ? { ...answer, notices: [...answer.notices, EARLIEST_VALUE_DROPPED].slice(0, 8) } : answer;
+}
+
+const EARLIEST_FUND_DROPPED = 'The earliest of the earlier versions is no longer kept.';
+
+/**
+ * One person's explicit act: this is how the feature was funded, as a range, with its
+ * assumptions and stop conditions. Free text: no money figure is asked for or read. Kept with
+ * who and when; the versions before it stay in the note, the last few.
+ */
+export async function writeFund(
+  deps: FeatureDeps,
+  featureKey: string,
+  request: FundRequest,
+  user: User,
+): Promise<FeatureSlicingResponse> {
+  const feature = await featureOrFail(deps, featureKey);
+  const { before } = await writeFeatureNote<FundNote>(deps, feature, user, {
+    marker: FUND_MARKER,
+    read: readFundNote,
+    make: (kept, who) =>
+      FundNoteSchema.parse({
+        version: FUND_VERSION,
+        featureKey: feature.key,
+        range: request.range.trim(),
+        assumptions: request.assumptions.map((one) => one.trim()),
+        stopConditions: request.stopConditions.map((one) => one.trim()),
+        ...who,
+        ...(kept
+          ? {
+              earlier: [
+                {
+                  range: kept.range,
+                  assumptions: kept.assumptions,
+                  stopConditions: kept.stopConditions,
+                  by: kept.by,
+                  at: kept.at,
+                },
+                ...(kept.earlier ?? []),
+              ].slice(0, MAX_EARLIER_FUNDS),
+            }
+          : {}),
+      }),
+    words: fundNoteLines,
+  });
+  const answer = await featurePage(deps, feature);
+  const dropped = (before?.earlier ?? []).length >= MAX_EARLIER_FUNDS;
+  return dropped ? { ...answer, notices: [...answer.notices, EARLIEST_FUND_DROPPED].slice(0, 8) } : answer;
 }
 
 /**

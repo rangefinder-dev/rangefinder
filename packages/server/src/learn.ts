@@ -40,6 +40,7 @@ import {
 import { GATE_LOG_MARKER, readGateLog, recordGate } from './gate-log.js';
 import { storedPlan } from './plan-page.js';
 import { inBatches } from './slices.js';
+import { fundToReadAgain } from './slicing.js';
 
 /*
  * Learn: what a slice is expected to show once it is on for users, and when somebody will look.
@@ -271,11 +272,14 @@ async function page(deps: LearnDeps, slice: Slice): Promise<LearnResponse> {
     readDecisionNote(notes, slice.key),
   ]);
   const decision = shownDecisions(decided.note);
+  const fund = await fundToReadAgain(deps, slice);
   return {
     canWrite: deps.trackerWriter !== null,
     expectation: kept.note ? shownExpectation(kept.note, today(deps), true) : null,
     decision,
     flagRemoval: await flagRemovalOf(deps, slice, decision.current, kept.note?.reviewOn ?? null),
+    // The fund note of the slice's feature, to be read again beside the decision.
+    ...(fund ? { fund } : {}),
     closedMapped: closedStageMapped(deps.config.tracker),
     notices: [kept.problem, decided.problem].filter((one): one is string => one !== null),
   };

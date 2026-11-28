@@ -3,6 +3,7 @@ import type { InMemoryTrackerWriter } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import {
   FeatureSlicingResponseSchema,
+  LearnResponseSchema,
   type RoadmapResponse,
   RoadmapResponseSchema,
   roadmapMarkdown,
@@ -12,7 +13,7 @@ import {
 } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
-import { ROUGH_COUNT_MARKER } from './slicing.js';
+import { FUND_MARKER, ROUGH_COUNT_MARKER } from './slicing.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const JSON_TYPE = { 'content-type': 'application/json' };
@@ -186,4 +187,98 @@ test('with Reporting on, a feature with a rough count is sized in weeks as a ran
   expect(drawn.later.notes.join(' ')).toContain(
     'The weeks beside a rough count are weeks of work at the rate slices have gone out lately, not dates',
   );
+});
+
+// --- fund notes, the feature's page, and the Learn decision ---
+
+const FUND = {
+  range: '8 to 14 weeks of one team',
+  assumptions: ['The pilot starts in March.', 'One team, with nothing else in its way.'],
+  stopConditions: ['Fewer than 1 in 10 quotes are bought online after the first slice.'],
+};
+
+test("a fund note is one person's act: the funded range, assumptions and stop conditions, kept on the feature's ticket with who and when", async () => {
+  const { post, feature, notes, later } = setup();
+  const { sliced } = await later();
+  expect((await feature(sliced)).fund).toBeNull();
+  const res = await post(`/api/features/${sliced}/fund`, FUND);
+  expect(res.status).toBe(200);
+  const page = FeatureSlicingResponseSchema.parse(await res.json());
+  expect(page.fund).toEqual({ ...FUND, by: 'Ana Lima', at: NOW.toISOString(), earlier: [] });
+  expect(await feature(sliced)).toEqual(page);
+  expect(notes(sliced, FUND_MARKER)[0]?.text.split('\n').slice(0, 2)).toEqual([
+    `Funding of ${sliced}: funded as a range, 8 to 14 weeks of one team.`,
+    'Assumptions:',
+  ]);
+  // The rough count is another note, and is left as it is.
+  expect(page.roughCount).toBeNull();
+  for (const bad of [{}, { range: '', assumptions: [], stopConditions: [] }, { ...FUND, amount: 5 }])
+    expect((await post(`/api/features/${sliced}/fund`, bad)).status, JSON.stringify(bad)).toBe(400);
+});
+
+test('earlier versions of a fund note are kept, newest first, the last five; a note that cannot be read is never written over', async () => {
+  const { post, feature, later, at, deps, notes } = setup();
+  const { sliced, bare } = await later();
+  for (let n = 1; n <= 7; n += 1) {
+    at(`2026-11-2${n}T09:00:00.000Z`);
+    expect((await post(`/api/features/${sliced}/fund`, { ...FUND, range: `Range ${n}` })).status).toBe(200);
+  }
+  const page = await feature(sliced);
+  expect(page.fund?.range).toBe('Range 7');
+  expect(page.fund?.earlier.map((one) => one.range)).toEqual([
+    'Range 6',
+    'Range 5',
+    'Range 4',
+    'Range 3',
+    'Range 2',
+  ]);
+  await deps.trackerWriter?.upsertFeatureNote?.(bare, {
+    marker: FUND_MARKER,
+    text: 'Somebody typed over this.',
+    actor: { id: 'x', name: 'X', email: 'x@example.test' },
+  });
+  const before = notes(bare, FUND_MARKER)[0]?.text;
+  expect((await feature(bare)).notices[0]).toContain('Rangefinder could not read');
+  const res = await post(`/api/features/${bare}/fund`, FUND);
+  expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([409, 'note_unreadable']);
+  expect(notes(bare, FUND_MARKER)[0]?.text).toBe(before);
+});
+
+test('the feature’s page lists its slices in the tracker’s order, each with its stage, and names nobody on them', async () => {
+  const { feature, deps } = setup();
+  const { slices } = await deps.tracker.listSlices({});
+  const key = slices.find((slice) => slice.key === 'CLAIM-2')?.featureKey as string;
+  const page = await feature(key);
+  const own = slices.filter((slice) => slice.featureKey === key);
+  expect(page.slices.length).toBeGreaterThanOrEqual(own.length);
+  expect(page.slices.map((slice) => slice.key)).toEqual(
+    expect.arrayContaining(own.map((slice) => slice.key)),
+  );
+  // In the tracker's own order: those with a rank first, in rank order.
+  const ranks = page.slices.filter((slice) => slice.ranked).map((slice) => slice.key);
+  const expected = own
+    .filter((slice) => (slice.rank ?? null) !== null)
+    .sort((a, b) => ((a.rank ?? '') < (b.rank ?? '') ? -1 : 1))
+    .map((slice) => slice.key);
+  expect(ranks.filter((one) => expected.includes(one))).toEqual(expected);
+  expect(page.slices.every((slice) => typeof slice.stage === 'string' && slice.title !== '')).toBe(true);
+  expect(JSON.stringify(page.slices)).not.toMatch(/owningTeam|assignee/);
+  expect(page.slicesNotShown).toBe(0);
+});
+
+test('beside the Learn decision of a slice, its feature’s fund note is shown to be read again; a slice whose feature has none says nothing', async () => {
+  const { post, app, deps } = setup();
+  const { slices } = await deps.tracker.listSlices({ released: { withinDays: 30 } });
+  const slice = slices.find((one) => one.featureKey !== null);
+  if (!slice?.featureKey) throw new Error('the sample has a slice with a feature');
+  const before = (await (await app.request(`/api/slices/${slice.key}/learn`)).json()) as Record<
+    string,
+    unknown
+  >;
+  expect('fund' in before).toBe(false);
+  expect((await post(`/api/features/${slice.featureKey}/fund`, FUND)).status).toBe(200);
+  const learn = LearnResponseSchema.parse(await (await app.request(`/api/slices/${slice.key}/learn`)).json());
+  expect(learn.fund).toMatchObject({ featureKey: slice.featureKey, ...FUND });
+  // Read these again: the words are the feature's, and who wrote them is on the feature's page.
+  expect(JSON.stringify(learn.fund)).not.toContain('Ana');
 });

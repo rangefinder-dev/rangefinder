@@ -47,4 +47,20 @@ describe('the slice card on the slice’s page', () => {
     expect(asked.filter((path) => path.endsWith('/card'))).toEqual([]);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
   });
+
+  it('links to the page of the slice’s feature, where its slices, its rough count and how it was funded are', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url) =>
+      String(url).endsWith('/gate-log') ? jsonResponse(200, { entries: [] }) : jsonResponse(200, sliceDetail),
+    );
+    render(
+      <MemoryRouter initialEntries={['/slices/CLAIM-1']}>
+        <Routes>
+          <Route path="/slices/:key" element={<SlicePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const link = await screen.findByRole('link', { name: 'Its slices and notes' });
+    expect(link).toHaveAttribute('href', `/features/${sliceDetail.feature?.key}`);
+  });
 });

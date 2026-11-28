@@ -420,12 +420,113 @@ export function roughSizedWords(feature: {
   return `${said}, ${weeks} at the recent rate if nothing else were in its way (${shares})`;
 }
 
-/** What a feature's page shows of its slicing: its rough count, where a person has written one. */
+// --- fund notes on a feature (a note on the feature's own ticket) ---
+
+export const FUND_VERSION = 1;
+export const MAX_FUND_RANGE = 200;
+export const MAX_FUND_LINE = 300;
+export const MAX_FUND_LINES = 10;
+export const MAX_EARLIER_FUNDS = 5;
+
+/** What a fund note says: the funded range in free text, its assumptions and its stop conditions. No money figure is asked for or read. */
+const funded = {
+  range: line(MAX_FUND_RANGE),
+  assumptions: z.array(line(MAX_FUND_LINE)).max(MAX_FUND_LINES),
+  stopConditions: z.array(line(MAX_FUND_LINE)).max(MAX_FUND_LINES),
+};
+
+export const FundNoteSchema = z.strictObject({
+  version: z.literal(FUND_VERSION),
+  featureKey: z.string().min(1).max(100),
+  ...funded,
+  by: line(80),
+  at: z.iso.datetime(),
+  /** The versions written before this one, newest first. Left out when there is none. */
+  earlier: z
+    .array(z.strictObject({ ...funded, by: line(80), at: z.iso.datetime() }))
+    .max(MAX_EARLIER_FUNDS)
+    .optional(),
+});
+export type FundNote = z.infer<typeof FundNoteSchema>;
+
+/** One person's one act: the fund note as it is to stand. Who and when are the server's to say. */
+export const FundRequestSchema = z.strictObject({
+  range: said(MAX_FUND_RANGE),
+  assumptions: z.array(said(MAX_FUND_LINE)).max(MAX_FUND_LINES),
+  stopConditions: z.array(said(MAX_FUND_LINE)).max(MAX_FUND_LINES),
+});
+export type FundRequest = z.infer<typeof FundRequestSchema>;
+
+const countOf = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** The readable part of the note, for whoever reads the feature's ticket. Nothing reads it back. */
+export function fundNoteLines(note: FundNote): { summary: string; more: string[] } {
+  const earlier = note.earlier ?? [];
+  const list = (title: string, lines: string[]): string[] =>
+    lines.length > 0 ? [`${title}:`, ...lines.map((one) => `- ${one}`)] : [`${title}: none written.`];
+  return {
+    summary: `Funding of ${note.featureKey}: funded as a range, ${ended(note.range)}`,
+    more: [
+      ...list('Assumptions', note.assumptions),
+      ...list('Stop conditions', note.stopConditions),
+      'Read these again at each Learn checkpoint.',
+      `Written by ${note.by} on ${note.at.slice(0, 10)}.`,
+      ...(earlier.length > 0
+        ? [
+            'Earlier versions, newest first:',
+            ...earlier.map(
+              (one) =>
+                `- ${one.at.slice(0, 10)}, ${one.by}: ${one.range} (${countOf(one.assumptions.length, 'assumption', 'assumptions')}, ${countOf(one.stopConditions.length, 'stop condition', 'stop conditions')}).`,
+            ),
+          ]
+        : []),
+    ],
+  };
+}
+
+const shownFund = {
+  range: z.string().max(MAX_FUND_RANGE),
+  assumptions: z.array(z.string().max(MAX_FUND_LINE)).max(MAX_FUND_LINES),
+  stopConditions: z.array(z.string().max(MAX_FUND_LINE)).max(MAX_FUND_LINES),
+};
+/** A feature's fund note as its page shows it. */
+export const FundShownSchema = z.object({
+  ...shownFund,
+  by: z.string().max(80),
+  at: z.iso.datetime(),
+  earlier: z
+    .array(z.object({ ...shownFund, by: z.string().max(80), at: z.iso.datetime() }))
+    .max(MAX_EARLIER_FUNDS)
+    .default([]),
+});
+export type FundShown = z.infer<typeof FundShownSchema>;
+
+/** The most slices a feature's page lists. More are counted and said. */
+export const MAX_FEATURE_SLICES = 200;
+
+/** What a feature's page shows: its slices in the tracker's order, its rough count and its fund note. */
 export const FeatureSlicingResponseSchema = z.object({
   /** False where writing to the tracker is off, or the tracker keeps no notes on a feature. */
   canWrite: z.boolean(),
   feature: z.object({ key: z.string().max(100), title: z.string().max(500) }),
+  /** The feature's slices, those with a place in the tracker's order first, in that order. Read-only, and nobody is named. */
+  slices: z
+    .array(
+      z.object({
+        key: z.string().min(1).max(100),
+        title: z.string().max(500),
+        /** A stage's identifier. */
+        stage: z.string().min(1).max(40),
+        ranked: z.boolean(),
+        kind: z.enum(['spike', 'enabling']).optional(),
+      }),
+    )
+    .max(MAX_FEATURE_SLICES)
+    .default([]),
+  /** How many of its slices are not listed: more than a page lists. */
+  slicesNotShown: z.number().int().min(0).default(0),
   roughCount: RoughCountShownSchema.nullable(),
+  fund: FundShownSchema.nullable().default(null),
   notices: z.array(z.string().max(600)).max(8).default([]),
 });
 export type FeatureSlicingResponse = z.infer<typeof FeatureSlicingResponseSchema>;

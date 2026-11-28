@@ -2,6 +2,7 @@ import { chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import {
   type ErrorResponse,
   type FeatureSlicingResponse,
+  FundRequestSchema,
   NEEDED_BY_DATE_RULE,
   RoughCountRequestSchema,
   SliceCardRequestSchema,
@@ -17,6 +18,7 @@ import {
   readSliceCard,
   SlicingRequestError,
   sliceCardsFor,
+  writeFund,
   writeRoughCount,
   writeSliceCard,
 } from './slicing.js';
@@ -87,6 +89,11 @@ export function registerSlicingRoutes(app: Hono<Env>, options: SlicingRouteOptio
     writing(RoughCountRequestSchema, (c, request) =>
       writeRoughCount(c.get('deps'), key(c), request, c.get('user')),
     ),
+  );
+  // How a feature was funded: a note on the feature's own ticket.
+  app.post(
+    '/api/features/:key/fund',
+    writing(FundRequestSchema, (c, request) => writeFund(c.get('deps'), key(c), request, c.get('user'))),
   );
   // The cards and the position whys of the slices a board shows, from one reading of each
   // ticket: read beside the board and never as part of it.

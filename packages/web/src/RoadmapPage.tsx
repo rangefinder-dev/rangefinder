@@ -145,7 +145,11 @@ function SliceLists({
 function FeatureItem({ feature, keys }: { feature: RoadmapFeature; keys: boolean }) {
   return (
     <li className="roadmap-item">
-      {keys && <span className="roadmap-key">{feature.key}</span>}
+      {keys && (
+        <Link className="roadmap-key" to={`/features/${encodeURIComponent(feature.key)}`}>
+          {feature.key}
+        </Link>
+      )}
       <span className="roadmap-title">{feature.title}</span>
       <span className="roadmap-feature muted">{roadmapFeatureSized(feature)}</span>
       {feature.firstSlice === null ? (

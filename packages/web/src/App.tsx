@@ -5,6 +5,7 @@ import { ApiError, api } from './api';
 import { BoardPage } from './BoardPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { newView, refreshEverything, useCacheStatus } from './cache';
+import { FeaturePage } from './FeaturePage';
 import { ModulesContext } from './modules';
 import { MovesEnabledContext } from './moves';
 import { ReleasePage } from './ReleasePage';
@@ -187,6 +188,8 @@ export function App() {
               <Route path="/upstream" element={<UpstreamPage />} />
               {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
               <Route path="/features" element={<Navigate to="/upstream" replace />} />
+              {/* One feature: its slices in order, its rough count and how it was funded. */}
+              <Route path="/features/:key" element={<FeaturePage />} />
               <Route path="/release" element={<ReleasePage />} />
               {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
               <Route path="/releases" element={<ReleasesPage />} />

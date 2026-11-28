@@ -16,7 +16,7 @@ const ROADMAP_REQUESTS_BEFORE_NEEDED_BY = 9;
 /** The same with one feature in Later: the 11 it cost before, and two requests for its rough count. */
 const ROADMAP_REQUESTS_WITH_ONE_LATER_FEATURE = 13;
 
-function over(building: number, waiting: number, asked = 0, moves = false) {
+function over(building: number, waiting: number, asked = 0, moves = false, release = false) {
   const stages = [
     ...Array.from({ length: building }, () => 'in-build' as const),
     ...Array.from({ length: waiting }, () => 'committed' as const),
@@ -59,6 +59,7 @@ function over(building: number, waiting: number, asked = 0, moves = false) {
   const composed = compose(
     RangefinderConfigSchema.parse({
       ...base,
+      ...(release ? { modules: { ...base.modules, release: true } } : {}),
       // With moves on the walk also looks at the gates that guard where each slice sits.
       ...(moves ? { tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true } } } : {}),
     }),
@@ -149,4 +150,17 @@ test('the walk, with moves on: the gate on a slice marked too big costs one comm
   const off = over(3, 2);
   await off.get('/api/board');
   expect((await off.get('/api/board')).listings).toEqual([]);
+});
+
+test('the Learn section of a slice reads its feature’s fund note: one listing of the feature’s comments and two readings of its ticket, and nothing for a slice with no feature', async () => {
+  const { get } = over(1, 0, 1, false, true);
+  // CLAIM-1 has no feature; CLAIM-2 is a slice of the feature CLAIM-900.
+  await get('/api/slices/CLAIM-1/learn');
+  const without = await get('/api/slices/CLAIM-1/learn');
+  const with_ = await get('/api/slices/CLAIM-2/learn');
+  expect(without.made.filter((path) => path.includes('CLAIM-900'))).toEqual([]);
+  const feature = with_.made.filter((path) => path.includes('/issue/CLAIM-900'));
+  expect(feature.filter((path) => path.includes('/comment'))).toHaveLength(1);
+  expect(feature).toHaveLength(2);
+  expect(with_.requests).toBe(without.requests + 2);
 });

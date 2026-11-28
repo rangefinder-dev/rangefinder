@@ -8,6 +8,9 @@ import {
   slicesNamedOff,
 } from './slice-names.js';
 import {
+  FundNoteSchema,
+  FundRequestSchema,
+  fundNoteLines,
   neededByAgainstLikely,
   RoughCountNoteSchema,
   RoughCountRequestSchema,
@@ -295,4 +298,58 @@ test('which slices are not named in the form: only slices that have not gone out
   expect(sliceNamesWords({ form: 'Feature, slice N: outcome', count: 1, slices: [], more: 0 })).toBe(
     '1 slice is not named in the form "Feature, slice N: outcome".',
   );
+});
+
+// --- fund notes on a feature ---
+
+test('a fund note is the funded range in free text, assumptions and stop conditions as lines; no money figure is asked for or read', () => {
+  const ok = (value: unknown) => FundRequestSchema.safeParse(value).success;
+  expect(ok({ range: '8 to 14 weeks of one team', assumptions: [], stopConditions: [] })).toBe(true);
+  expect(
+    ok({
+      range: 'Between a quarter and half a year, one team',
+      assumptions: ['The pilot starts in March.'],
+      stopConditions: ['Fewer than 1 in 10 quotes are bought online after the first slice.'],
+    }),
+  ).toBe(true);
+  expect(ok({ range: '  ', assumptions: [], stopConditions: [] })).toBe(false);
+  expect(ok({ range: 'x', assumptions: ['​'], stopConditions: [] })).toBe(false);
+  expect(ok({ range: 'x', assumptions: Array.from({ length: 11 }, () => 'a'), stopConditions: [] })).toBe(
+    false,
+  );
+  expect(ok({ range: 'x', assumptions: [], stopConditions: [], amount: 100000 })).toBe(false);
+});
+
+test('the fund note reads on the feature’s ticket, with who and when and the earlier versions', () => {
+  const words = fundNoteLines(
+    FundNoteSchema.parse({
+      version: 1,
+      featureKey: 'CLAIM-100',
+      range: '8 to 14 weeks of one team',
+      assumptions: ['The pilot starts in March.'],
+      stopConditions: ['Fewer than 1 in 10 claims use it after the second slice.'],
+      by: 'Ana Lima',
+      at: '2026-11-28T09:00:00.000Z',
+      earlier: [
+        {
+          range: '6 to 10 weeks of one team',
+          assumptions: [],
+          stopConditions: [],
+          by: 'Tom Okafor',
+          at: '2026-10-01T09:00:00.000Z',
+        },
+      ],
+    }),
+  );
+  expect(words.summary).toBe('Funding of CLAIM-100: funded as a range, 8 to 14 weeks of one team.');
+  expect(words.more).toEqual([
+    'Assumptions:',
+    '- The pilot starts in March.',
+    'Stop conditions:',
+    '- Fewer than 1 in 10 claims use it after the second slice.',
+    'Read these again at each Learn checkpoint.',
+    'Written by Ana Lima on 2026-11-28.',
+    'Earlier versions, newest first:',
+    '- 2026-10-01, Tom Okafor: 6 to 10 weeks of one team (0 assumptions, 0 stop conditions).',
+  ]);
 });

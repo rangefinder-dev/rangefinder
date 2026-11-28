@@ -531,6 +531,39 @@ function Loaded({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: (() =
           at.
         </p>
       )}
+      {/* How the slice's feature was funded: its assumptions and stop conditions, read again here. */}
+      {data.fund && (
+        <div>
+          <h3>Read these again</h3>
+          <p>
+            {data.fund.featureTitle || data.fund.featureKey} was funded as a range:{' '}
+            {/[.!?]$/.test(data.fund.range) ? data.fund.range : `${data.fund.range}.`}
+          </p>
+          <p className="muted">Assumptions</p>
+          {data.fund.assumptions.length > 0 ? (
+            <ul className="spec-list" aria-label="Assumptions the feature was funded on">
+              {data.fund.assumptions.map((one) => (
+                <li key={one}>{one}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">No assumptions were written down.</p>
+          )}
+          <p className="muted">Stop conditions</p>
+          {data.fund.stopConditions.length > 0 ? (
+            <ul className="spec-list" aria-label="Stop conditions of the feature">
+              {data.fund.stopConditions.map((one) => (
+                <li key={one}>{one}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">No stop conditions were written down.</p>
+          )}
+          <p className="muted">
+            Read the assumptions and the stop conditions again before you decide to continue, change or stop.
+          </p>
+        </div>
+      )}
       <h3>The decision</h3>
       {data.decision.current ? (
         <DecisionShown one={data.decision.current} />
