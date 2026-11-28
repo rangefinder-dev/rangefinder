@@ -192,6 +192,86 @@ describe('the release page', () => {
     expect(screen.getByText(/neither a slice, a task nor a defect/)).toBeVisible();
   });
 
+  it('with an environment map, each slice says what its proving environment talks to, and one proved only against a stand-in is pointed out as advice', async () => {
+    const mapped = {
+      ...pack,
+      items: pack.items.map((one) =>
+        one.key === 'CLAIM-1' ? { ...one, provedAgainst: 'stand-in', standInOnly: ['CLAIM-1-E2'] } : one,
+      ),
+    };
+    answering(() => jsonResponse(200, mapped));
+    show();
+    await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' });
+    const group = screen.getByRole('region', { name: 'Proved and ready (1)' });
+    expect(within(group).getByText('Evidence in production is against a stand-in.')).toBeVisible();
+    expect(
+      within(group).getByText(
+        'Proved only against a stand-in: CLAIM-1-E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
+      ),
+    ).toBeVisible();
+    // Nothing is said beside a ticket the server said nothing of.
+    expect(screen.getAllByText(/Evidence in production is/)).toHaveLength(1);
+  });
+
+  it('says beside the documents when they were drawn, what from, and how long a drawn copy is held', async () => {
+    answering(() =>
+      jsonResponse(200, {
+        ...pack,
+        drawn: { at: '2026-11-23T09:00:00.000Z', from: 'the tickets and the notes', heldSeconds: 5 },
+      }),
+    );
+    show();
+    expect(
+      await screen.findByText(
+        'Drawn on 2026-11-23 at 09:00 UTC from the tickets and the notes. None is written by hand. A drawn copy is served again for up to 5 seconds, so what is shown may be that much older than its source; nothing older is kept.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('shows each slice’s one flag name where one is known, and points out two different names', async () => {
+    answering(() =>
+      jsonResponse(200, {
+        ...pack,
+        items: pack.items.map((one) =>
+          one.key === 'CLAIM-1'
+            ? {
+                ...one,
+                flagName: {
+                  name: 'claims.photo-upload',
+                  from: 'approved-plan',
+                  pointedOut: ['Two names for one flag: a and b.'],
+                },
+              }
+            : one,
+        ),
+      }),
+    );
+    show();
+    await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' });
+    const group = screen.getByRole('region', { name: 'Proved and ready (1)' });
+    expect(within(group).getByText('Flag: claims.photo-upload.')).toBeVisible();
+    expect(within(group).getByText('Two names for one flag: a and b.')).toBeVisible();
+    expect(screen.getAllByText(/^Flag: /)).toHaveLength(1);
+  });
+
+  it('offers the move to Released beside a slice the server says it of, and beside no other', async () => {
+    answering(() =>
+      jsonResponse(200, {
+        ...pack,
+        items: pack.items.map((one) => (one.key === 'CLAIM-1' ? { ...one, offerReleased: true } : one)),
+      }),
+    );
+    show();
+    await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' });
+    const group = screen.getByRole('region', { name: 'Proved and ready (1)' });
+    expect(
+      within(group).getByText(
+        'The flag is recorded as on for everyone, and this slice is not in Released. If it is released, move it there: it is your own move, and every gate is asked as usual. Rangefinder never moves it for you.',
+      ),
+    ).toBeVisible();
+    expect(screen.getAllByText(/If it is released, move it there/)).toHaveLength(1);
+  });
+
   it('a slice shown from several stories is one ticket, with each of its stories and what it is to the release', async () => {
     const grouped: ReleasePackResponse = {
       ...pack,

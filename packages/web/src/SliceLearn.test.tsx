@@ -345,6 +345,26 @@ describe('the Learn section of a slice: the flag-removal prompt', () => {
   const withPrompt = (over: Record<string, unknown> = {}) =>
     pageOf({ decision: { current: decided({ seen: [] }), replaced: [] }, flagRemoval: prompt(over) });
 
+  // D2: the book-aligned prompt for removing a flag, to copy into the person's own agent.
+  it('offers a prompt for removing the flag, filled with the slice and the flag\u2019s one name, as text to copy: nothing is sent', async () => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+    const { posts } = start(() => jsonResponse(200, withPrompt()));
+    await heading();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Copy a prompt for this: removing the flag' }),
+    );
+    expect(copied).toHaveLength(1);
+    expect(copied[0]).toContain(
+      '<<<DATA flag-removal>>>\nSlice: CLAIM-2\nFlag name: claims.photo\n<<<END DATA flag-removal>>>',
+    );
+    expect(copied[0]).toContain('Show me the list before changing anything.');
+    expect(posts()).toEqual([]);
+  });
+
   it('is not there until a decision is recorded with the flag still on the ladder', async () => {
     start(() => jsonResponse(200, pageOf()));
     await heading();

@@ -7,18 +7,29 @@ import {
   RUNG_WORDS,
   type Rung,
   type SliceProofResponse,
+  STOOD_AGAINST_WORDS,
+  type StoodAgainst,
+  standInOnlyAdvice,
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useId, useRef, useState } from 'react';
 import { ApiError } from './api';
 import { LinkedText } from './LinkedText';
 import { TableRegion, useLoad } from './load';
 import { useModules } from './modules';
+import { OfferReleased } from './OfferReleased';
 import { explainRelease, ReleaseApiError, releaseApi } from './release-api';
 import { TesterQuestions } from './SliceProofTester';
 import './release-proof.css';
 
 const day = (at: string): string => at.slice(0, 10);
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What an environment talks to, beside its name at the head of its column. */
+const COLUMN_STOOD: Record<StoodAgainst, string> = {
+  'stand-in': 'a stand-in',
+  real: 'the real system',
+  'not-known': STOOD_AGAINST_WORDS['not-known'],
+};
 
 const STATE_WORDS: Record<ProofCell['state'], string> = {
   passed: 'Passed',
@@ -47,9 +58,10 @@ const RESULT_WORDS: Record<Evidence['result'], string> = {
 };
 
 /** One result in full: what, who or which run, when, with which flag state. All of it text. */
-function resultLine(evidence: Evidence, hash: string): string {
+function resultLine(evidence: Evidence, hash: string, stood?: StoodAgainst): string {
   const what = `${RESULT_WORDS[evidence.result]}${evidence.override ? ', as an override of the failing run' : ''}`;
-  const flag = evidence.flag === 'n/a' ? ', no flag state' : `, flag ${evidence.flag}`;
+  // Stand-in or real, by the environment map: said of every result, only where there is a map.
+  const flag = `${evidence.flag === 'n/a' ? ', no flag state' : `, flag ${evidence.flag}`}${stood ? `, ${STOOD_AGAINST_WORDS[stood]}` : ''}`;
   const extra = [
     evidence.passedAt ? ` (it passed on ${day(evidence.passedAt)})` : '',
     evidence.exampleHash !== hash ? ' (for earlier wording)' : '',
@@ -68,10 +80,12 @@ function Cell({
   cell,
   row,
   onConfirm,
+  stood,
 }: {
   cell: ProofCell;
   row: { exampleId: string; hash: string };
   onConfirm: ((exampleId: string, environment: string) => void) | null;
+  stood?: StoodAgainst | undefined;
 }) {
   return (
     <td className={`proof-cell proof-${cell.state}`}>
@@ -79,7 +93,7 @@ function Cell({
       {/* Every result the cell holds is drawn: a pass never hides a failure behind it. */}
       {cell.results.map((one) => (
         <span key={`${one.kind}:${one.flag}:${one.exampleHash}:${one.at}`} className="proof-by">
-          {resultLine(one, row.hash)}
+          {resultLine(one, row.hash, stood)}
           {/* A person's note is on the page as text: a phone has no hover. */}
           {one.note && <span className="proof-note">“{one.note}”</span>}
         </span>
@@ -510,6 +524,83 @@ function stepDetail(step: FlagStep, answers: readonly FlagGateAnswer[] = []): st
   return parts.join(' ');
 }
 
+/**
+ * The flag's one name: from the approved plan where it gives one, else as a person recorded it.
+ * Two different names are pointed out. Where the approved plan names it, the name is the plan's
+ * to change, and nothing here records over it.
+ */
+function FlagName({
+  sliceKey,
+  flag,
+  canRecord,
+  onDone,
+}: {
+  sliceKey: string;
+  flag: SliceProofResponse['flag'];
+  canRecord: boolean;
+  onDone(next: SliceProofResponse): void;
+}) {
+  const id = useId();
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const held = flag.name;
+  if (held === undefined || flag.level === 'none') return null;
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onDone(await releaseApi.recordFlagName(sliceKey, name.trim()));
+      setName('');
+    } catch (failed) {
+      setError(
+        failed instanceof ReleaseApiError || failed instanceof ApiError
+          ? explainRelease(failed)
+          : 'That could not be recorded just now.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <p>
+        {held.name === null
+          ? 'No name is known for this slice’s flag.'
+          : `Flag name: ${held.name}, ${held.from === 'approved-plan' ? 'from the approved plan' : 'as a person recorded it'}.`}
+      </p>
+      {held.pointedOut.map((line) => (
+        <p key={line} className="notice">
+          {line}
+        </p>
+      ))}
+      {canRecord && held.from !== 'approved-plan' && (
+        <form onSubmit={(event) => void submit(event)} className="inline-form">
+          <label htmlFor={`${id}-name`}>The flag’s name, as it is in the code</label>{' '}
+          <input
+            id={`${id}-name`}
+            type="text"
+            maxLength={120}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />{' '}
+          <button type="submit" className="button" disabled={busy || name.trim() === ''}>
+            Record the flag’s name
+          </button>
+          <span className="muted"> One slice, one flag, one name: the same in every repository.</span>
+          {error && (
+            <p className="field-error" role="alert">
+              {error}
+            </p>
+          )}
+        </form>
+      )}
+    </>
+  );
+}
+
 function Flag({ flag }: { flag: SliceProofResponse['flag'] }) {
   const now = flag.steps.at(-1) ?? null;
   // Newest first, as the gate log is; a row is told apart by its place, since two steps can read alike.
@@ -685,6 +776,7 @@ function Proof({
                   {proof.environments.map((name) => (
                     <th key={name} scope="col">
                       {name}
+                      {proof.stoodAgainst && ` (${COLUMN_STOOD[proof.stoodAgainst[name] ?? 'not-known']})`}
                     </th>
                   ))}
                 </tr>
@@ -701,6 +793,11 @@ function Proof({
                         key={cell.environment}
                         cell={cell}
                         row={row}
+                        stood={
+                          proof.stoodAgainst
+                            ? (proof.stoodAgainst[cell.environment] ?? 'not-known')
+                            : undefined
+                        }
                         onConfirm={
                           canRecord ? (example, environment) => void confirm(example, environment) : null
                         }
@@ -711,6 +808,9 @@ function Proof({
               </tbody>
             </table>
           </TableRegion>
+          {standInOnlyAdvice(proof.standInOnly ?? []) !== null && (
+            <p className="notice">{standInOnlyAdvice(proof.standInOnly ?? [])}</p>
+          )}
           <p className="muted">
             The letters after each example are the short hash of its wording now. A test may carry them in its
             tag, as in [{proof.grid[0]?.exampleId}@{proof.grid[0]?.hash.slice(0, 6)}], to say which wording it
@@ -771,6 +871,8 @@ function Proof({
         <SystemForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
       )}
       <Flag flag={proof.flag} />
+      {proof.offerReleased === true && <OfferReleased sliceKey={sliceKey} />}
+      <FlagName sliceKey={sliceKey} flag={proof.flag} canRecord={canRecord} onDone={onDone} />
       {canRecord && proof.flag.recordable && proof.flag.rungs.length > 0 && (
         <FlagForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
       )}

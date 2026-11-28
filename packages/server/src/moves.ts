@@ -60,6 +60,7 @@ import {
   incidentGatesGuarding,
   readyExemption,
 } from './gates.js';
+import { ITEM_KEY } from './incidents.js';
 
 /**
  * Moving work from the boards, and each person's own connection to the tracker.
@@ -641,6 +642,28 @@ export class Moves {
     // The move is made first, and what goes beside it after: see `#written` for why.
     const beside = [...(await this.#written(deps, user, own, stage, gates, comment, false)), ...notAsked];
     return beside.length > 0 ? { ...said, beside } : said;
+  }
+
+  /**
+   * The incident page's own move: for an incident and nothing else. The item is read once, to
+   * refuse what is read to be no incident (`null`: nothing was moved). That one read is a
+   * reading for gates and is counted against the same bound for the person: past the bound it
+   * is not made, and neither is it when the tracker cannot say. The move is then passed on
+   * unread, exactly as the ordinary route would take it: what the item is is decided where its
+   * gates are, and a bound on readings never refuses a move.
+   */
+  async moveIncident(deps: Deps, user: User, key: string, body: unknown): Promise<MoveSaid | null> {
+    if (!ITEM_KEY.test(key) || !deps.tracker.getIncident) return null;
+    if (this.#mayLook(user)) {
+      try {
+        if ((await deps.tracker.getIncident(key.toUpperCase())) === null) return null;
+      } catch (error) {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        // A move is not refused for a reading that failed.
+        this.#logError(error);
+      }
+    }
+    return this.move(deps, user, key, body);
   }
 
   /**

@@ -1,16 +1,20 @@
 /** Browser-safe part of core: schemas and types only, no Node APIs. */
 export * from './active-slices.js';
 export * from './contract.js';
+export * from './copy-prompts.js';
+export * from './decision-records.js';
 export * from './defect.js';
 export * from './defect-count.js';
 export * from './example.js';
 export * from './example-tag.js';
+export * from './flag-name.js';
 export * from './flags.js';
 export * from './flow.js';
 export * from './gate-answer.js';
 export * from './gates.js';
 export * from './incident.js';
 export * from './learn.js';
+export * from './link-checks.js';
 export * from './moves.js';
 export * from './operate.js';
 export * from './operate-items.js';
@@ -30,5 +34,6 @@ export * from './slicing.js';
 export * from './specification.js';
 export * from './specify-contract.js';
 export * from './stage.js';
+export * from './systems.js';
 export * from './user.js';
 export * from './visible.js';

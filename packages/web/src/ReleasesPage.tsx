@@ -7,6 +7,8 @@ import {
   type ReleaseGroup,
   type ReleaseItem,
   type ReleasePackResponse,
+  STOOD_AGAINST_WORDS,
+  standInOnlyAdvice,
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useId, useState } from 'react';
 import { Link, useParams } from 'react-router';
@@ -14,6 +16,7 @@ import { ApiError } from './api';
 import { Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { Notices } from './Notices';
+import { OfferReleased } from './OfferReleased';
 import { type ReleaseHealth, ReleaseHealthLine, useHealthSignals } from './ReleaseHealth';
 import { ReleaseList } from './ReleaseMarks';
 import { ReleaseOpenDefectsNote } from './ReleaseOpenDefects';
@@ -31,11 +34,14 @@ type LearnLine = Parameters<typeof ReleaseLearnLine>[0]['learn'];
 
 function Item({
   item,
+  proveIn,
   tester,
   learn,
   health,
 }: {
   item: ReleaseItem;
+  /** The environment a slice is to be proved in. */
+  proveIn: string;
   tester?: TesterAnswers | undefined;
   learn?: LearnLine | undefined;
   health?: ReleaseHealth | undefined;
@@ -79,6 +85,24 @@ function Item({
         <p className="release-item-reason">Dark tasks in this release: {item.darkTasks.join(', ')}.</p>
       )}
       {item.mismatch && <p className="release-item-reason">{item.mismatch}</p>}
+      {/* On for everyone and not yet in Released: the move is offered, as the person's own act. */}
+      {item.kind === 'slice' && item.offerReleased === true && <OfferReleased sliceKey={item.key} />}
+      {/* The flag's one name, where one is known, and two different names pointed out. */}
+      {item.flagName?.name != null && <p className="release-item-reason">Flag: {item.flagName.name}.</p>}
+      {(item.flagName?.pointedOut ?? []).map((line) => (
+        <p key={line} className="release-item-reason">
+          {line}
+        </p>
+      ))}
+      {/* Stand-in or real, by the environment map: said only where the server says it. Advice. */}
+      {item.provedAgainst !== undefined && (
+        <p className="release-item-reason">
+          Evidence in {proveIn} is {STOOD_AGAINST_WORDS[item.provedAgainst]}.
+        </p>
+      )}
+      {standInOnlyAdvice(item.standInOnly ?? []) !== null && (
+        <p className="release-item-reason">{standInOnlyAdvice(item.standInOnly ?? [])}</p>
+      )}
       {/* The tester's two questions as answered on the slice. Advice: they place nothing. */}
       {item.kind === 'slice' && tester && <ReleaseTesterLines tester={tester} />}
       {/* What the slice is expected to show once it is on, and when somebody will look. */}
@@ -98,12 +122,14 @@ function Item({
 
 function Group({
   group,
+  proveIn,
   items,
   testers,
   learn,
   health,
 }: {
   group: ReleaseGroup;
+  proveIn: string;
   items: ReleaseItem[];
   testers?: Map<string, TesterAnswers> | null | undefined;
   learn?: Map<string, LearnLine> | null | undefined;
@@ -123,6 +149,7 @@ function Group({
             <Item
               key={item.key}
               item={item}
+              proveIn={proveIn}
               tester={testers?.get(item.key)}
               learn={learn?.get(item.key)}
               health={health?.get(item.key)}
@@ -486,6 +513,7 @@ function Pack({
           <Group
             key={group}
             group={group}
+            proveIn={pack.proveIn}
             items={pack.items.filter((item) => item.group === group)}
             testers={testers}
             learn={learn}
@@ -531,7 +559,13 @@ function Pack({
       )}
       <h2>Documents</h2>
       <p className="muted">
-        Made from the tracker and source control each time this page is read. None is written by hand.
+        {pack.drawn
+          ? `Drawn on ${pack.drawn.at.slice(0, 10)} at ${pack.drawn.at.slice(11, 16)} UTC from ${pack.drawn.from}. None is written by hand. ${
+              pack.drawn.heldSeconds > 0
+                ? `A drawn copy is served again for up to ${pack.drawn.heldSeconds} seconds, so what is shown may be that much older than its source; nothing older is kept.`
+                : 'It is drawn again each time this page is read, and no copy is kept.'
+            }`
+          : 'Made from the tracker and source control each time this page is read. None is written by hand.'}
       </p>
       {DOCUMENTS.map(([field, title, name, about]) => (
         <Document

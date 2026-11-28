@@ -263,6 +263,10 @@ export function roadmapRangeWords(
   return `likely by ${likely}, safely by ${roadmapDay(forecast.safelyBy, drawnAt)}`;
 }
 
+/** What the roadmap is drawn from, said in its copy under the day it was drawn. */
+export const ROADMAP_DRAWN_FROM =
+  'Drawn from the tracker: the ordered list of slices, their stages and the history of their status changes. Nobody writes this by hand, and no copy is kept: a copy is as old as the day above.';
+
 /** "Drawn on 26 Nov 2026 UTC. Team: claims." */
 export function roadmapDrawnLine(
   roadmap: Pick<RoadmapResponse, 'drawnAt' | 'team'>,
@@ -455,6 +459,7 @@ export function roadmapMarkdown(roadmap: RoadmapResponse, options: RoadmapCopyOp
     '# Roadmap',
     '',
     roadmapDrawnLine(roadmap, roadmap.team === null ? null : mdText(roadmap.team)),
+    ROADMAP_DRAWN_FROM,
     ROADMAP_SHARE_LINE,
     '',
   ];

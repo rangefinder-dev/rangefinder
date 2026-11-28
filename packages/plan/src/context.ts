@@ -1,4 +1,11 @@
-import { type Feature, healthSignalWords, type Plan, type Slice, type Task } from '@rangefinder-dev/core';
+import {
+  type DataIdentifier,
+  type Feature,
+  healthSignalWords,
+  type Plan,
+  type Slice,
+  type Task,
+} from '@rangefinder-dev/core';
 import { fence, fenceRule } from './fence.js';
 import type { GuidanceFile } from './guidance.js';
 
@@ -25,6 +32,11 @@ export interface ContextPackInput {
    * in it, the pack is exactly what it is without: nothing is added, not even a heading.
    */
   whys?: PackWhys | null | undefined;
+  /**
+   * How each environment marks the test data it creates, from the team's environment map
+   * (config, the operator's own words). Left out or empty, the pack is exactly what it is without.
+   */
+  dataIdentifiers?: readonly DataIdentifier[] | undefined;
 }
 
 /**
@@ -196,6 +208,18 @@ const HEALTH_RULE =
 const WHY_RULE =
   'A "Why" under an example or an out-of-scope line is the reason it is there: the rule, the risk, the cost or the number it serves. It is not an extra requirement, so plan nothing for it. Use it to tell when following the letter of a line would defeat its purpose; where it would, say so as an open question and do not guess.';
 
+/** The data identifier conventions, as information for whoever writes the tests. The map is config: the operator's own words. */
+function testDataText(identifiers: readonly DataIdentifier[]): string {
+  return [
+    'Some of the environments this work is tested in are shared with other teams and systems. Each marks the test data it creates, so that it can be told from everybody else\u2019s. From the team\u2019s environment map:',
+    ...identifiers.map(
+      (one) =>
+        `- ${oneLine(one.environment, 40)} (${one.talksTo === 'stand-in' ? 'a stand-in' : 'the real system'}): ${oneLine(one.convention, 300)}`,
+    ),
+    'This is information for any test the plan describes: a test creates the data it needs, marks it this way, and finds it by its mark. It is not a further requirement of the slice, so plan nothing for it that no example asks for.',
+  ].join('\n');
+}
+
 /**
  * What a driver gives their agent to get a plan back: the slice, the standing guidance, and the
  * format the plan must come in. The agent plans; it builds nothing until a person approves the plan.
@@ -209,6 +233,7 @@ export function buildContextPack({
   repos,
   repoTools,
   whys,
+  dataIdentifiers,
 }: ContextPackInput): string {
   const reasons = hasWhys(whys) ? whys : null;
   const signals = signalsOf(whys);
@@ -234,6 +259,9 @@ export function buildContextPack({
         ]),
     ...(repos !== undefined && repos.length > 0 ? ['## The code', reposText(repos)] : []),
     ...(repoTools !== undefined && repoTools.length > 0 ? ['## The code', repoToolsText(repoTools)] : []),
+    ...(dataIdentifiers !== undefined && dataIdentifiers.length > 0
+      ? ['## Test data', testDataText(dataIdentifiers)]
+      : []),
     '## Standing guidance',
     guidance.length
       ? guidance.map((g) => fence(`guidance ${g.repo}/${g.name}`, g.text, marker)).join('\n\n')
@@ -242,16 +270,18 @@ export function buildContextPack({
     [
       '- It satisfies every example, and builds nothing no example asks for.',
       '- It is the simplest approach that works. Reuse what the repos already have before adding anything new.',
-      '- It is split into tasks that can each be deployed on their own, dark, behind one flag.',
+      '- It is split into tasks that can each be reviewed and deployed on their own, dark, behind one flag, listed in the order you would do them.',
+      '- The slice has one flag, with one name, the same in every repo. Say in the flag\u2019s "description" what it hides and the one place in each repo where it is checked. Include a task that removes the flag once the slice is established.',
       '- Interfaces between tasks are agreed first, so tasks in different repos can proceed apart.',
       '- Each task says which examples it serves and what it touches: contract, data, security, money, ui, config, infra or other.',
       '- Each task has a risk tier, "low", "medium" or "high", and a one-line reason. The tier decides how much human attention the change gets: low is checked by the automated review with a person sampling; medium has a person read the important information; high has a named person who knows that code review it, chosen before the work starts.',
       '- A task that changes stored data, touches authentication, payments or permissions, or deletes data is not low.',
-      '- Each task says whether it changes stored data (a schema, a migration, a backfill, a deletion), what changes, and how that is rolled back. In "storedData": "changes" true or false, and when true "what" and "rollback", a line each.',
+      '- Each task says whether it changes stored data (a schema, a migration, a backfill, a deletion), what changes, and how that is rolled back. In "storedData": "changes" true or false, and when true "what" and "rollback", a line each. Under "rollback" say how the old code and the new both work with the data, and what the old path does with records created while the flag was on.',
       '- Each task lists the files or directories it expects to change, under "files", as paths in its repo: they are how a reviewer who knows that code is found.',
       '- Each task says how it is verified, under "verify", and any step somebody has to make by hand when it is deployed, under "manualDeployStep" (leave it empty when there is none).',
-      '- Anything new (a dependency, a screen, an endpoint, a pattern) is listed under "introduces", with the example that needs it.',
-      '- Anything you cannot decide is an open question for the product owner, not a guess.',
+      '- Anything new (a dependency, a screen, an endpoint, a pattern, a table) is listed under "introduces", with the example that needs it and why nothing that already exists will do.',
+      '- Anything you cannot decide, and anything in the slice you found unclear, is an open question for the product owner, not a guess.',
+      '- It is short: about a page. A person reads it before anything is built.',
     ].join('\n'),
     '## The format',
     'Reply with one JSON object and nothing else, in exactly this shape. Keep "version", "sliceKey" and "examples" as given.',

@@ -37,8 +37,8 @@ import {
   SliceStoriesRefusedError,
   structuredNoteText,
 } from '@rangefinder-dev/ports';
+import { readFlagName } from './flag-name.js';
 import { GATE_LOG_MARKER, readGateLog, recordGate } from './gate-log.js';
-import { storedPlan } from './plan-page.js';
 import { inBatches } from './slices.js';
 import { fundToReadAgain } from './slicing.js';
 
@@ -240,8 +240,9 @@ async function flagRemovalOf(
     const reading = await deps.flags.read(slice.key);
     const state = reading.unreadable === true ? null : flagState(reading.steps);
     if (state === null) return null;
-    const [plan, log] = await Promise.all([storedPlan(deps, slice), readGateLog(deps, slice.key)]);
-    const flagName = plan?.plan.flag?.name ?? null;
+    // The flag's one name: the approved plan's, or what a person recorded.
+    const [named, log] = await Promise.all([readFlagName(deps.tracker, slice), readGateLog(deps, slice.key)]);
+    const flagName = named.said.name;
     const raised = log.map((entry) => RAISED.exec(entry.what)?.[1]).find((key) => key !== undefined);
     const canCreate = deps.trackerWriter !== null && !severalStories(slice);
     return {

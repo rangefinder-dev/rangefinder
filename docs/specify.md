@@ -323,6 +323,16 @@ rangefinder serve --config config/demo.specify.yaml
 
 Open `CLAIM-1`. It carries the book's insurer example: two examples, one open question that would change what gets built, and automatic approval of small claims written down as out of scope, belonging to `CLAIM-2`. The out-of-scope line and the first example say why; the second example does not. It has two health signals, one with a link and somebody to tell and one with a name only. Three of the eight conditions are not met, and the page says why. Edits are kept in memory until the server stops. That config has no `agent`, so the page says gathering is not available; add one ([agents.md](agents.md)) to try it.
 
+## What the gather prompt asks
+
+"Gather from sources" asks what the book's prompts for questioning a specification, drafting acceptance examples and gathering a decision ask, inside the app's own rules (sources fenced, every item cited and quoted, nothing kept until a person accepts it):
+
+- **Challenges** are the questions of a sceptical tester who has to prove the slice works: a rule with no example, an error or an empty state, a limit or a boundary, a step repeated or abandoned, anything that depends on another system, a line that says how to build it where it should say what the user experiences, and a requirement that gives no reason. Questions only, never answered, the most telling first.
+- **Examples** are one behaviour each, in the business's own words, covering the normal case, every rule and every failure, as far as the sources support. An example that would rest on the model's own assumption is not offered as an example: it is asked as a question. (The book marks such an example ASSUMED; here it is not offered at all, because an offer must quote its source.)
+- **Decisions** are said in one sentence, with the reasons the source gives and, where it says them, who decided and when, what was rejected and what would reopen it. Where two sources disagree, both are returned and neither is chosen.
+
+Not gathered: an "out of scope" list from the sources. Out-of-scope lines are written by people on the specification.
+
 ## Not built
 
 - **A "draft solution design" offer.** A model is not asked to draft a solution design or a design for a slice. The two offers above are questions about what is already written; drafting a design is out of scope for this change.

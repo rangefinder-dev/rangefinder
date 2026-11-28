@@ -330,3 +330,359 @@ describe('the sample data', () => {
     expect(names.shapes['RENEW-3']).toEqual({ designer: 'Dee Okafor', technicalLead: 'Sam Reyes' });
   });
 });
+
+// B1: decision records as a kind. The day decided and the decision in one line, kept in a note
+// of its own kind beside the feature's shape note, keyed to the link's address.
+describe('what is recorded of a decision record', () => {
+  const FEATURE = '/api/features/QUOTE/shape';
+  const ADR = (n: number) => `https://wiki.example/adr/${n}`;
+  const linked = async (post: ReturnType<typeof setup>['post']) => {
+    for (const n of [7, 8, 9]) {
+      await post(FEATURE, { type: 'add-decision-record', url: ADR(n), label: `ADR ${n}` });
+    }
+  };
+
+  test('a signed-in person records the day and the one-line decision of a linked record: a note of its own kind, readable on the ticket, with the shape note as it was; the page lists the records newest first', async () => {
+    const { app, post, notes, read } = setup();
+    await linked(post);
+    const shapeBefore = notes('QUOTE', FEATURE_SHAPE_MARKER)[0]?.text;
+    await post(FEATURE, { type: 'describe-decision-record', url: ADR(7), decidedOn: '2026-09-01' });
+    const res = await post(FEATURE, {
+      type: 'describe-decision-record',
+      url: ADR(9),
+      decidedOn: '2026-10-20',
+      decision: 'A quote is priced by the pricing service and nowhere else.',
+    });
+    expect(res.status).toBe(200);
+    const page = FeatureShapeResponseSchema.parse(await res.json());
+    expect(page.decisionRecords).toEqual([
+      {
+        url: ADR(9),
+        label: 'ADR 9',
+        decidedOn: '2026-10-20',
+        decision: 'A quote is priced by the pricing service and nowhere else.',
+      },
+      { url: ADR(7), label: 'ADR 7', decidedOn: '2026-09-01', decision: null },
+      { url: ADR(8), label: 'ADR 8', decidedOn: null, decision: null },
+    ]);
+    // The stored shape of the existing note kind is untouched: byte for byte what it was.
+    expect(notes('QUOTE', FEATURE_SHAPE_MARKER)[0]?.text).toBe(shapeBefore);
+    const kept = notes('QUOTE', 'decision-records');
+    expect(kept).toHaveLength(1);
+    expect((kept[0]?.text ?? '').split('\n').slice(0, 3)).toEqual([
+      'Decision records of the feature QUOTE: when each was decided and what it says. Kept by Rangefinder: change it there, not here.',
+      '- Decided 2026-09-01. https://wiki.example/adr/7 (recorded by Ana Lima on ' +
+        `${new Date().toISOString().slice(0, 10)})`,
+      '- Decided 2026-10-20: A quote is priced by the pricing service and nowhere else. https://wiki.example/adr/9 (recorded by Ana Lima on ' +
+        `${new Date().toISOString().slice(0, 10)})`,
+    ]);
+    // A plain read says the same, and so does the slice's shape page.
+    const again = FeatureShapeResponseSchema.parse(await (await app.request(FEATURE)).json());
+    expect(again.decisionRecords?.map((one) => one.url)).toEqual([ADR(9), ADR(7), ADR(8)]);
+    expect((await read('QUOTE-2')).feature?.decisionRecords?.[0]?.decision).toBe(
+      'A quote is priced by the pricing service and nowhere else.',
+    );
+  });
+
+  test('recording again keeps what was there as an earlier entry; a record that is not linked, a blank line and writes off are refused with nothing written', async () => {
+    const { post, notes } = setup();
+    await linked(post);
+    const refused = async (res: Response) => [res.status, ((await res.json()) as { error: string }).error];
+    expect(
+      await refused(
+        await post(FEATURE, { type: 'describe-decision-record', url: ADR(1), decidedOn: '2026-09-01' }),
+      ),
+    ).toEqual([400, 'shape_refused']);
+    expect(
+      await refused(await post(FEATURE, { type: 'describe-decision-record', url: ADR(7), decision: '  ' })),
+    ).toEqual([400, 'bad_request']);
+    expect(notes('QUOTE', 'decision-records')).toEqual([]);
+    await post(FEATURE, { type: 'describe-decision-record', url: ADR(7), decidedOn: '2026-09-01' });
+    await post(FEATURE, { type: 'describe-decision-record', url: ADR(7), decidedOn: '2026-09-02' });
+    const text = notes('QUOTE', 'decision-records')[0]?.text ?? '';
+    expect(text).toContain('Earlier entries, newest first:');
+    expect(text).toMatch(/- Until \d{4}-\d\d-\d\d: Decided 2026-09-01\. https:\/\/wiki\.example\/adr\/7/);
+    const off = setup({ writes: false });
+    expect(
+      await refused(
+        await off.post(FEATURE, { type: 'describe-decision-record', url: ADR(7), decidedOn: '2026-09-01' }),
+      ),
+    ).toEqual([409, 'writes_off']);
+  });
+
+  test('a note that cannot be read (damaged, or written by a newer version) is never written over: the page says so, shows the links without it, and the act is refused', async () => {
+    const { app, post, notes, writer } = setup();
+    await linked(post);
+    for (const body of ['{"version":2,"featureKey":"QUOTE","facts":[],"newer":true}', 'not data at all']) {
+      await writer?.upsertFeatureNote('QUOTE', {
+        marker: 'decision-records',
+        text: `Decision records of the feature QUOTE.\nKept by Rangefinder. It reads the next line, so please leave it as it is.\n${body}`,
+        actor: { id: 'x', name: 'X', email: 'x@example.test' },
+      });
+      const before = notes('QUOTE', 'decision-records')[0]?.text;
+      const page = FeatureShapeResponseSchema.parse(await (await app.request(FEATURE)).json());
+      expect(page.decisionRecords?.map((one) => [one.url, one.decidedOn])).toEqual([
+        [ADR(7), null],
+        [ADR(8), null],
+        [ADR(9), null],
+      ]);
+      expect(page.notices.join(' ')).toMatch(
+        /note of decision records on this feature that Rangefinder could not read/,
+      );
+      const res = await post(FEATURE, {
+        type: 'describe-decision-record',
+        url: ADR(7),
+        decidedOn: '2026-09-01',
+      });
+      expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([409, 'note_unreadable']);
+      expect(notes('QUOTE', 'decision-records')[0]?.text).toBe(before);
+    }
+  });
+});
+
+// B2: a document people keep elsewhere cannot be read, so a person records when it was last
+// checked against the code or the system: a note of its own kind beside the links.
+describe('when a linked document was last checked', () => {
+  const CHECKS = (key: string) => `/api/slices/${key}/link-checks`;
+  const today = new Date().toISOString().slice(0, 10);
+
+  test('a signed-in person records a check for a slice’s link: one readable note of its own kind, the shape note as it was, a line in the gate log, and the page shows it', async () => {
+    const { act, post, notes, read, deps } = setup();
+    await act(DESIGN);
+    const shapeBefore = notes('CLAIM-2')[0]?.text;
+    expect((await read()).checks).toEqual({});
+    const res = await post(CHECKS('CLAIM-2'), {
+      type: 'record-link-check',
+      url: DESIGN.url,
+      checkedOn: '2026-11-01',
+      checkedBy: 'Raj Patel',
+    });
+    expect(res.status).toBe(200);
+    const page = ShapeResponseSchema.parse(await res.json());
+    expect(page.checks).toEqual({ [DESIGN.url]: { checkedOn: '2026-11-01', checkedBy: 'Raj Patel' } });
+    expect(notes('CLAIM-2')[0]?.text).toBe(shapeBefore);
+    const kept = notes('CLAIM-2', 'link-checks');
+    expect(kept).toHaveLength(1);
+    expect((kept[0]?.text ?? '').split('\n').slice(0, 2)).toEqual([
+      'When the linked documents of CLAIM-2 were last checked against the code or the system. Kept by Rangefinder: change it there, not here.',
+      `- Last checked on 2026-11-01 by Raj Patel: ${DESIGN.url} (recorded by Ana Lima on ${today})`,
+    ]);
+    const log = await readGateLog(deps, 'CLAIM-2');
+    expect(
+      log.some((entry) =>
+        /recorded as checked against the code or the system on 2026-11-01/.test(entry.what),
+      ),
+    ).toBe(true);
+  });
+
+  test('a link that is not on the ticket, a day after today, a request from another site and writes off are refused with nothing written', async () => {
+    const { act, post, notes } = setup();
+    await act(DESIGN);
+    const refused = async (res: Response) => [res.status, ((await res.json()) as { error: string }).error];
+    const check = { type: 'record-link-check', url: DESIGN.url, checkedOn: '2026-11-01' };
+    expect(
+      await refused(await post(CHECKS('CLAIM-2'), { ...check, url: 'https://other.example/x' })),
+    ).toEqual([400, 'shape_refused']);
+    // A day after today is refused; a day outside 2000 to 2100 is no day at all.
+    const tomorrow = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+    expect(await refused(await post(CHECKS('CLAIM-2'), { ...check, checkedOn: tomorrow }))).toEqual([
+      400,
+      'shape_refused',
+    ]);
+    expect(await refused(await post(CHECKS('CLAIM-2'), { ...check, checkedOn: '2999-01-01' }))).toEqual([
+      400,
+      'bad_request',
+    ]);
+    expect(await refused(await post(CHECKS('CLAIM-2'), { ...check, by: 'Someone else' }))).toEqual([
+      400,
+      'bad_request',
+    ]);
+    expect(
+      await refused(
+        await post(CHECKS('CLAIM-2'), check, { ...JSON_HEADERS, 'sec-fetch-site': 'cross-site' }),
+      ),
+    ).toEqual([403, 'cross_site']);
+    expect(notes('CLAIM-2', 'link-checks')).toEqual([]);
+    const off = setup({ writes: false });
+    expect(await refused(await off.post(CHECKS('CLAIM-2'), check))).toEqual([409, 'writes_off']);
+  });
+
+  test('a note of checks that cannot be read is never written over: the page says so, shows no check, and recording is refused', async () => {
+    const { act, post, notes, read, writer } = setup();
+    await act(DESIGN);
+    await writer?.upsertNote('CLAIM-2', {
+      marker: 'link-checks',
+      text: 'Checks.\nKept by Rangefinder. It reads the next line, so please leave it as it is.\n{"version":2,"on":"CLAIM-2","checks":[],"newer":1}',
+      actor: { id: 'x', name: 'X', email: 'x@example.test' },
+    });
+    const before = notes('CLAIM-2', 'link-checks')[0]?.text;
+    const page = await read();
+    expect(page.checks).toEqual({});
+    expect(page.notices.join(' ')).toMatch(
+      /note of link checks on the ticket that Rangefinder could not read/,
+    );
+    const res = await post(CHECKS('CLAIM-2'), {
+      type: 'record-link-check',
+      url: DESIGN.url,
+      checkedOn: '2026-11-01',
+    });
+    expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([409, 'note_unreadable']);
+    expect(notes('CLAIM-2', 'link-checks')[0]?.text).toBe(before);
+  });
+
+  test('a feature’s journey and decision records are recorded the same way, on the feature’s own ticket', async () => {
+    const { post, notes, app } = setup();
+    const FEATURE = '/api/features/QUOTE/shape';
+    await post(FEATURE, { type: 'set-journey', url: 'https://wiki.example/journey' });
+    const res = await post('/api/features/QUOTE/link-checks', {
+      type: 'record-link-check',
+      url: 'https://wiki.example/journey',
+      checkedOn: '2026-11-01',
+    });
+    expect(res.status).toBe(200);
+    const page = FeatureShapeResponseSchema.parse(await res.json());
+    expect(page.checks).toEqual({
+      'https://wiki.example/journey': { checkedOn: '2026-11-01', checkedBy: 'Ana Lima' },
+    });
+    expect(notes('QUOTE', 'link-checks')).toHaveLength(1);
+    const again = FeatureShapeResponseSchema.parse(await (await app.request(FEATURE)).json());
+    expect(again.checks).toEqual(page.checks);
+  });
+
+  test('Walk the board lists links overdue (never checked and linked longer ago than the window, or last checked longer ago) apart from new links not yet checked, each saying how long ago it was linked; null turns it off', async () => {
+    const { app, post, act } = setup();
+    type Line = {
+      key: string;
+      on: string;
+      what: string;
+      name: string;
+      checkedOn: string | null;
+      linkedDaysAgo: number;
+    };
+    type Links = {
+      days: number;
+      lines: Line[];
+      fresh: Line[];
+      more: number;
+      freshMore: number;
+      notLookedAt: number;
+    };
+    const walk = async (target = app) =>
+      ((await (await target.request('/api/board')).json()) as { links?: Links }).links;
+    const before = (await walk()) as Links;
+    expect(before.days).toBe(90);
+    // The sample's links were recorded four days ago and never checked: new, not overdue.
+    expect(before.lines).toEqual([]);
+    expect(
+      before.fresh
+        .filter((line) => line.key === 'CLAIM-1')
+        .map((line) => [line.what, line.checkedOn, line.linkedDaysAgo]),
+    ).toEqual([
+      ['design', null, 4],
+      ['solution design', null, 4],
+    ]);
+    expect(before.fresh.some((line) => line.on === 'feature' && line.what === 'decision record')).toBe(true);
+    // A check recorded today takes the link off both lists; one a year old makes it overdue.
+    await act(DESIGN);
+    expect((await walk())?.fresh.some((line) => line.key === 'CLAIM-2' && line.linkedDaysAgo === 0)).toBe(
+      true,
+    );
+    await post(CHECKS('CLAIM-2'), { type: 'record-link-check', url: DESIGN.url, checkedOn: today });
+    const claim1 = (await (await app.request('/api/slices/CLAIM-1/shape')).json()) as {
+      shape: { design: { url: string } };
+    };
+    await post(CHECKS('CLAIM-1'), {
+      type: 'record-link-check',
+      url: claim1.shape.design.url,
+      checkedOn: '2025-11-01',
+    });
+    const after = (await walk()) as Links;
+    expect([...after.lines, ...after.fresh].some((line) => line.key === 'CLAIM-2')).toBe(false);
+    expect(after.lines.map((line) => [line.key, line.what, line.checkedOn])).toEqual([
+      ['CLAIM-1', 'design', '2025-11-01'],
+    ]);
+    expect(after.fresh.some((line) => line.key === 'CLAIM-1' && line.what === 'design')).toBe(false);
+    // With a window shorter than the links are old, a link never checked is overdue.
+    const base = loadConfig(DEMO);
+    const make = (days: number | null) =>
+      createApp(
+        compose({
+          ...base,
+          modules: { ...base.modules, specify: true },
+          specify: { ...base.specify, linksCheckedWithinDays: days } as never,
+        }),
+        { logError: () => undefined },
+      );
+    const short = (await walk(make(2))) as Links;
+    expect(short.fresh).toEqual([]);
+    expect(
+      short.lines.some(
+        (line) => line.key === 'CLAIM-1' && line.checkedOn === null && line.linkedDaysAgo === 4,
+      ),
+    ).toBe(true);
+    // Off: nothing is read for it and nothing is said.
+    expect(await walk(make(null))).toBeUndefined();
+  });
+});
+
+// Fix pass: the notes never fill up for good, and letting the oldest entry go is said.
+describe('the notes of checks and of decision records do not fill up', () => {
+  test('fourteen design links, one after another, each checked: every check is recorded, and from the seventh the answer says the earliest earlier check is no longer kept', async () => {
+    const { act, post } = setup();
+    for (let n = 1; n <= 14; n += 1) {
+      const url = `https://design.example/v${n}`;
+      expect((await act({ type: 'set-link', what: 'design', url })).status, `link ${n}`).toBe(200);
+      const res = await post('/api/slices/CLAIM-2/link-checks', {
+        type: 'record-link-check',
+        url,
+        checkedOn: '2026-11-01',
+      });
+      expect(res.status, `check ${n}`).toBe(200);
+      const page = ShapeResponseSchema.parse(await res.json());
+      expect(page.checks).toEqual({ [url]: { checkedOn: '2026-11-01', checkedBy: 'Ana Lima' } });
+      expect(
+        page.notices.includes('The earliest of the earlier checks is no longer kept.'),
+        `said ${n}`,
+      ).toBe(n >= 7);
+    }
+  });
+
+  test('ten decision records described, one unlinked, a new one linked and described: it is recorded; and what was recorded of an address no longer linked can be taken away', async () => {
+    const { post } = setup();
+    const FEATURE = '/api/features/QUOTE/shape';
+    const url = (n: number) => `https://wiki.example/adr/${n}`;
+    for (let n = 1; n <= 10; n += 1) {
+      await post(FEATURE, { type: 'add-decision-record', url: url(n) });
+      const res = await post(FEATURE, {
+        type: 'describe-decision-record',
+        url: url(n),
+        decidedOn: '2026-10-01',
+      });
+      expect(res.status, `describe ${n}`).toBe(200);
+    }
+    await post(FEATURE, { type: 'remove-decision-record', url: url(1) });
+    await post(FEATURE, { type: 'remove-decision-record', url: url(2) });
+    // Taken away for an address that is no longer linked: allowed.
+    const gone = await post(FEATURE, { type: 'describe-decision-record', url: url(2) });
+    expect(gone.status).toBe(200);
+    await post(FEATURE, { type: 'add-decision-record', url: url(11) });
+    const res = await post(FEATURE, {
+      type: 'describe-decision-record',
+      url: url(11),
+      decidedOn: '2026-10-02',
+    });
+    expect(res.status).toBe(200);
+    const page = FeatureShapeResponseSchema.parse(await res.json());
+    expect(page.decisionRecords?.find((one) => one.url === url(11))?.decidedOn).toBe('2026-10-02');
+    // Describing an address that is not linked is still refused.
+    const refused = await post(FEATURE, {
+      type: 'describe-decision-record',
+      url: url(1),
+      decidedOn: '2026-10-01',
+    });
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([
+      400,
+      'shape_refused',
+    ]);
+  });
+});

@@ -34,6 +34,8 @@ import {
   SlicePullRequestsResponseSchema,
   type SlicesResponse,
   SlicesResponseSchema,
+  type SystemsResponse,
+  SystemsResponseSchema,
   type UpstreamResponse,
   UpstreamResponseSchema,
 } from '@rangefinder-dev/core/model';
@@ -134,6 +136,8 @@ export const api = {
       `/api/changes?window=${window}${teamQuery.replace(/^\?/, '&')}${fresh ? '&fresh=1' : ''}`,
       ChangesResponseSchema,
     ),
+  /** The environment map, as the config file gives it. Read-only. */
+  getSystems: (): Promise<SystemsResponse> => get('/api/systems', SystemsResponseSchema),
   /** The replenishment view: Committed in rank order beside Ready and its free places. */
   getReplenishment: (teamQuery = '', shaped = false): Promise<Replenishment> =>
     get(

@@ -1,14 +1,31 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  applyDecisionFactsAct,
   applyFeatureShapeAct,
+  applyLinkCheckAct,
   applyShapeAct,
+  type BoardLinkChecks,
   brief,
+  DECISION_FACTS_MARKER,
+  type DecisionFactsAct,
+  type DecisionFactsNote,
+  DecisionFactsNoteSchema,
+  daysBetween,
+  decisionFactsNoteLines,
+  decisionRecordsNewestFirst,
   type Feature,
   type FeatureShapeAct,
   type FeatureShapeNote,
   FeatureShapeNoteSchema,
   type FeatureShapeResponse,
   featureShapeNoteLines,
+  LINK_CHECKS_MARKER,
+  type LinkCheckAct,
+  type LinkChecksNote,
+  LinkChecksNoteSchema,
+  linkCheckDue,
+  linkChecksNoteLines,
+  linkChecksShown,
   MAX_SHAPES_READ,
   type ShapeAct,
   type ShapeForReady,
@@ -28,6 +45,7 @@ import {
   readStructuredNote,
   recordedFor,
   structuredNoteText,
+  type TrackerNote,
 } from '@rangefinder-dev/ports';
 import { recordGate } from './gate-log.js';
 import { inBatches } from './slices.js';
@@ -97,9 +115,28 @@ interface Kept<T> {
   blocked: boolean;
 }
 
-async function readKept(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<Kept<ShapeNote>> {
+/**
+ * A slice's shape note and its note of link checks, read in one reading of the ticket where the
+ * tracker can read several notes at once. Nothing is read until one is asked for.
+ */
+function sliceNotesOnce(deps: Pick<Deps, 'tracker'>, sliceKey: string): FeatureNotes {
+  let all: Promise<Record<string, TrackerNote | null>> | undefined;
+  return async (marker) => {
+    if (deps.tracker.getNotes) {
+      all ??= deps.tracker.getNotes(sliceKey, [SHAPE_MARKER, LINK_CHECKS_MARKER]);
+      return (await all)[marker] ?? null;
+    }
+    return deps.tracker.getNote(sliceKey, marker);
+  };
+}
+
+async function readKept(
+  deps: Pick<Deps, 'tracker'>,
+  sliceKey: string,
+  notes?: FeatureNotes,
+): Promise<Kept<ShapeNote>> {
   const picked = newestReadable(
-    await deps.tracker.getNote(sliceKey, SHAPE_MARKER),
+    notes ? await notes(SHAPE_MARKER) : await deps.tracker.getNote(sliceKey, SHAPE_MARKER),
     (text) => parseSlice(text) !== null,
   );
   const spare = picked.damaged.map((one) => one.id);
@@ -114,11 +151,32 @@ async function readKept(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<
   return { note, problem, spare, blocked: false };
 }
 
+/** A feature's notes by marker. */
+type FeatureNotes = (marker: string) => Promise<TrackerNote | null>;
+
+/**
+ * The notes kept on a feature's own ticket (its shape, what is recorded of its decision
+ * records, its link checks), read once for all three where the tracker can: one listing of the
+ * ticket's comments however many of them are then asked for. Nothing is read until one is.
+ */
+function featureNotesOnce(deps: Pick<Deps, 'tracker'>, featureKey: string): FeatureNotes {
+  const markers = [FEATURE_SHAPE_MARKER, DECISION_FACTS_MARKER, LINK_CHECKS_MARKER];
+  let all: Promise<Record<string, TrackerNote | null>> | undefined;
+  return async (marker) => {
+    if (deps.tracker.getFeatureNotes) {
+      all ??= deps.tracker.getFeatureNotes(featureKey, markers);
+      return (await all)[marker] ?? null;
+    }
+    return (await deps.tracker.getFeatureNote?.(featureKey, marker)) ?? null;
+  };
+}
+
 async function readKeptFeature(
   deps: Pick<Deps, 'tracker'>,
   featureKey: string,
+  notes: FeatureNotes = featureNotesOnce(deps, featureKey),
 ): Promise<Kept<FeatureShapeNote>> {
-  const held = (await deps.tracker.getFeatureNote?.(featureKey, FEATURE_SHAPE_MARKER)) ?? null;
+  const held = await notes(FEATURE_SHAPE_MARKER);
   if (!held) return { note: null, problem: null, spare: [], blocked: false };
   const note = parseFeature(held.text);
   if (!note || note.featureKey !== featureKey) {
@@ -205,19 +263,351 @@ function featurePage(
   };
 }
 
+const FACTS_UNREADABLE =
+  'There is a note of decision records on this feature that Rangefinder could not read: it was written by a newer version, or it is damaged. It is left as it is, nothing is written over it, and the day and the decision of each record are not shown.';
+
+/** What is recorded of the feature's decision records: the note beside its shape note. */
+async function readKeptFacts(
+  deps: Pick<Deps, 'tracker'>,
+  featureKey: string,
+  notes: FeatureNotes = featureNotesOnce(deps, featureKey),
+): Promise<Kept<DecisionFactsNote>> {
+  const held = await notes(DECISION_FACTS_MARKER);
+  if (!held) return { note: null, problem: null, spare: [], blocked: false };
+  const read = DecisionFactsNoteSchema.safeParse(readStructuredNote(held.text));
+  if (!read.success || read.data.featureKey !== featureKey) {
+    return { note: null, problem: FACTS_UNREADABLE, spare: [], blocked: true };
+  }
+  return { note: read.data, problem: null, spare: [], blocked: false };
+}
+
+/** The feature's page with what is recorded of its decision records beside its links. */
+async function featurePageWithFacts(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter'>,
+  feature: Feature,
+  kept: Kept<FeatureShapeNote>,
+  notes: FeatureNotes = featureNotesOnce(deps, feature.key),
+): Promise<FeatureShapeResponse> {
+  const answer = featurePage(deps, feature, kept);
+  const links = kept.note?.decisionRecords ?? [];
+  // Nothing more is read for a feature with no link at all: no note of checks, no note of records.
+  if (links.length === 0 && !kept.note?.journey) return { ...answer, decisionRecords: [], checks: {} };
+  const checks = await readKeptChecks(deps, 'feature', feature.key, notes);
+  const facts = links.length > 0 ? await readKeptFacts(deps, feature.key, notes) : null;
+  return {
+    ...answer,
+    decisionRecords: decisionRecordsNewestFirst(links, facts?.note?.facts ?? null),
+    checks: linkChecksShown(checks.note),
+    notices: [
+      ...answer.notices,
+      ...(facts?.problem ? [facts.problem] : []),
+      ...(checks.problem ? [checks.problem] : []),
+    ].slice(0, 5),
+  };
+}
+
+/**
+ * One person's explicit act: the day a linked decision record was decided, and its decision in
+ * one line. Kept in a note of its own kind beside the feature's shape note, which is not
+ * touched. Only for an address that is linked now.
+ */
+export async function actOnDecisionFacts(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  featureKey: string,
+  act: DecisionFactsAct,
+  user: User,
+): Promise<FeatureShapeResponse> {
+  const feature = await featureOrFail(deps, featureKey);
+  const writer = deps.trackerWriter;
+  if (!writer?.upsertFeatureNote || !deps.tracker.getFeatureNote) {
+    throw new ShapeRequestError('writes_off', 409);
+  }
+  const write = writer.upsertFeatureNote.bind(writer);
+  return oneAtATime(`${DECISION_FACTS_MARKER}\u0001${feature.key}`, async () => {
+    deps.tracker.forgetNotes?.();
+    const shape = await readKeptFeature(deps, feature.key);
+    const linked = (shape.note?.decisionRecords ?? []).map((one) => one.url);
+    // Describing is for a record linked now. Taking away what was recorded is for any address.
+    const takesAway = act.decidedOn === undefined && act.decision === undefined;
+    if (!takesAway && !linked.includes(act.url)) {
+      throw new ShapeRequestError(
+        'shape_refused',
+        400,
+        'No decision record with that address is linked on this feature. Link it first.',
+      );
+    }
+    const kept = await readKeptFacts(deps, feature.key);
+    if (kept.blocked) throw new ShapeRequestError('note_unreadable', 409, kept.problem ?? FACTS_UNREADABLE);
+    const done = applyDecisionFactsAct(
+      kept.note,
+      feature.key,
+      act,
+      { by: actorName(user), at: deps.clock.now().toISOString() },
+      linked,
+    );
+    if (!done.ok) throw new ShapeRequestError('shape_refused', 400, done.reason);
+    const words = decisionFactsNoteLines(done.note);
+    let written: Awaited<ReturnType<typeof write>>;
+    try {
+      written = await write(feature.key, {
+        marker: DECISION_FACTS_MARKER,
+        text: structuredNoteText(words.summary, done.note, words.more),
+        actor: user,
+      });
+    } finally {
+      deps.tracker.forget?.();
+    }
+    if (written === null) throw new ShapeRequestError('feature_not_found', 404);
+    const back = await readKeptFacts(deps, feature.key);
+    if (back.note?.at !== done.note.at || back.note.by !== done.note.by) {
+      throw new ShapeRequestError('not_kept', 502, NOT_KEPT);
+    }
+    const answer = await featurePageWithFacts(deps, feature, shape);
+    return done.dropped
+      ? {
+          ...answer,
+          notices: [...answer.notices, 'The earliest of the earlier entries is no longer kept.'].slice(0, 5),
+        }
+      : answer;
+  });
+}
+
+const EARLIEST_CHECK_DROPPED = 'The earliest of the earlier checks is no longer kept.';
+const CHECKS_UNREADABLE =
+  'There is a note of link checks on the ticket that Rangefinder could not read: it was written by a newer version, or it is damaged. It is left as it is, nothing is written over it, and no check is shown.';
+
+/** When the links kept on a slice's ticket, or a feature's, were last checked: the note beside the shape note. */
+async function readKeptChecks(
+  deps: Pick<Deps, 'tracker'>,
+  kind: 'slice' | 'feature',
+  key: string,
+  notes: FeatureNotes = featureNotesOnce(deps, key),
+  /** For a slice: its notes as read with its shape note, where they were. */
+  sliceNotes?: FeatureNotes,
+): Promise<Kept<LinkChecksNote>> {
+  const parse = (text: string): LinkChecksNote | null => {
+    const read = LinkChecksNoteSchema.safeParse(readStructuredNote(text));
+    return read.success ? read.data : null;
+  };
+  if (kind === 'feature') {
+    const held = await notes(LINK_CHECKS_MARKER);
+    if (!held) return { note: null, problem: null, spare: [], blocked: false };
+    const note = parse(held.text);
+    if (!note || note.on !== key) return { note: null, problem: CHECKS_UNREADABLE, spare: [], blocked: true };
+    return { note, problem: null, spare: [], blocked: false };
+  }
+  const picked = newestReadable(
+    sliceNotes ? await sliceNotes(LINK_CHECKS_MARKER) : await deps.tracker.getNote(key, LINK_CHECKS_MARKER),
+    (text) => parse(text) !== null,
+  );
+  const spare = picked.damaged.map((one) => one.id);
+  const problem = picked.damaged.length > 0 ? CHECKS_UNREADABLE : null;
+  if (!picked.note) return { note: null, problem, spare, blocked: false };
+  const note = parse(picked.note.text);
+  if (!note || !recordedFor(picked.note, key, note.on)) {
+    return { note: null, problem: CHECKS_UNREADABLE, spare, blocked: true };
+  }
+  return { note, problem, spare, blocked: false };
+}
+
+/**
+ * One person's explicit act: a linked document was checked against the code or the system on a
+ * day. Only for a link the ticket holds now. Kept in a note of its own kind beside the shape
+ * note, which is not touched. Rangefinder checks nothing itself: a link is never read.
+ */
+export async function recordLinkCheck(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  kind: 'slice' | 'feature',
+  key: string,
+  act: LinkCheckAct,
+  user: User,
+): Promise<ShapeResponse | FeatureShapeResponse> {
+  const writer = deps.trackerWriter;
+  const slice = kind === 'slice' ? await sliceOrFail(deps, key) : null;
+  const feature = kind === 'feature' ? await featureOrFail(deps, key) : null;
+  const own = slice?.key ?? feature?.key ?? key;
+  if (!writer || (kind === 'feature' && (!writer.upsertFeatureNote || !deps.tracker.getFeatureNote))) {
+    throw new ShapeRequestError('writes_off', 409);
+  }
+  return oneAtATime(`${LINK_CHECKS_MARKER}\u0001${own}`, async () => {
+    deps.tracker.forgetNotes?.();
+    const sliceShape = slice ? await readKept(deps, own) : null;
+    const featureShape = feature ? await readKeptFeature(deps, own) : null;
+    const urls = [
+      sliceShape?.note?.design?.url,
+      sliceShape?.note?.solutionDesign?.url,
+      featureShape?.note?.journey?.url,
+      ...(featureShape?.note?.decisionRecords ?? []).map((one) => one.url),
+    ].filter((url): url is string => url !== undefined);
+    if (!urls.includes(act.url)) {
+      throw new ShapeRequestError(
+        'shape_refused',
+        400,
+        'No link with that address is kept here. Link it first.',
+      );
+    }
+    const kept = await readKeptChecks(deps, kind, own);
+    if (kept.blocked) throw new ShapeRequestError('note_unreadable', 409, kept.problem ?? CHECKS_UNREADABLE);
+    // A check of a link no longer on the ticket is moved to the earlier history by this write.
+    const done = applyLinkCheckAct(
+      kept.note,
+      kept.note?.on ?? own,
+      act,
+      { by: actorName(user), at: deps.clock.now().toISOString() },
+      urls,
+    );
+    if (!done.ok) throw new ShapeRequestError('shape_refused', 400, done.reason);
+    const words = linkChecksNoteLines(done.note);
+    const input = {
+      marker: LINK_CHECKS_MARKER,
+      text: structuredNoteText(words.summary, done.note, words.more),
+      actor: user,
+    };
+    let written: unknown;
+    try {
+      written =
+        kind === 'feature'
+          ? await writer.upsertFeatureNote?.(own, input)
+          : await writer.upsertNote(own, {
+              ...input,
+              ...(kept.spare.length > 0 ? { spare: kept.spare } : {}),
+            });
+    } finally {
+      deps.tracker.forget?.();
+    }
+    if (written === null || written === undefined) {
+      throw new ShapeRequestError(kind === 'feature' ? 'feature_not_found' : 'slice_not_found', 404);
+    }
+    const back = await readKeptChecks(deps, kind, own);
+    if (back.note?.at !== done.note.at || back.note.by !== done.note.by) {
+      throw new ShapeRequestError('not_kept', 502, NOT_KEPT);
+    }
+    // An earlier check let go to make room is said, never dropped in silence.
+    const said = <T extends { notices: string[] }>(answer: T): T =>
+      done.dropped ? { ...answer, notices: [...answer.notices, EARLIEST_CHECK_DROPPED].slice(0, 5) } : answer;
+    if (slice && sliceShape) {
+      await recordGate(deps, own, `Shape: ${brief(done.did, 200)}`, user);
+      return said(await page(deps, slice, sliceShape));
+    }
+    return said(await featurePageWithFacts(deps, feature as Feature, featureShape as Kept<FeatureShapeNote>));
+  });
+}
+
+/** How many slices' and features' links one walk looks at. More are counted as not looked at. */
+export const MAX_LINK_CHECK_SLICES = 30;
+export const MAX_LINK_CHECK_FEATURES = 10;
+const MAX_LINK_LINES = 40;
+
+/**
+ * For Walk the board: the linked documents never checked against the code or the system, or
+ * last checked more than `days` days ago. The slices listed, in the order given, at most 30,
+ * and their features, at most 10: the rest are counted as not looked at. A ticket whose notes
+ * cannot be read is counted so too, never taken for one with nothing due. Advice only.
+ */
+export async function boardLinkChecks(
+  deps: Pick<Deps, 'tracker' | 'clock'>,
+  slices: readonly Pick<Slice, 'key' | 'featureKey'>[],
+  days: number,
+): Promise<BoardLinkChecks> {
+  const today = deps.clock.now().toISOString().slice(0, 10);
+  const looked = slices.slice(0, MAX_LINK_CHECK_SLICES);
+  const featureKeys = [...new Set(looked.flatMap((slice) => (slice.featureKey ? [slice.featureKey] : [])))];
+  const lookedFeatures = featureKeys.slice(0, MAX_LINK_CHECK_FEATURES);
+  let notLookedAt = slices.length - looked.length + (featureKeys.length - lookedFeatures.length);
+  const lines: BoardLinkChecks['lines'] = [];
+  const fresh: BoardLinkChecks['fresh'] = [];
+  const name = (link: { url: string; label?: string | undefined }): string => {
+    if (link.label) return link.label.slice(0, 200);
+    try {
+      return new URL(link.url).host.slice(0, 200);
+    } catch {
+      return 'a link';
+    }
+  };
+  const due = (
+    key: string,
+    on: 'slice' | 'feature',
+    what: string,
+    link: { url: string; label?: string | undefined; at: string } | undefined,
+    checks: LinkChecksNote | null,
+  ) => {
+    if (!link) return;
+    const checkedOn = checks?.checks.find((one) => one.url === link.url)?.checkedOn ?? null;
+    const linkedOn = link.at.slice(0, 10);
+    const state = linkCheckDue(checkedOn, today, days, linkedOn);
+    if (state === null) return;
+    const line = { key, on, what, name: name(link), checkedOn, linkedDaysAgo: daysBetween(linkedOn, today) };
+    // Recorded within the window and never checked: new, and listed apart from what is overdue.
+    (state === 'new' ? fresh : lines).push(line);
+  };
+  const one = async (kind: 'slice' | 'feature', key: string): Promise<void> => {
+    try {
+      if (kind === 'slice') {
+        const notes = sliceNotesOnce(deps, key);
+        const shape = await readKept(deps, key, notes);
+        if (shape.problem && !shape.note) {
+          notLookedAt += 1;
+          return;
+        }
+        if (!shape.note?.design && !shape.note?.solutionDesign) return;
+        const checks = await readKeptChecks(deps, 'slice', key, undefined, notes);
+        if (checks.blocked) {
+          notLookedAt += 1;
+          return;
+        }
+        due(key, 'slice', 'design', shape.note.design, checks.note);
+        due(key, 'slice', 'solution design', shape.note.solutionDesign, checks.note);
+        return;
+      }
+      const notes = featureNotesOnce(deps, key);
+      const shape = await readKeptFeature(deps, key, notes);
+      if (shape.blocked) {
+        notLookedAt += 1;
+        return;
+      }
+      const records = shape.note?.decisionRecords ?? [];
+      if (!shape.note?.journey && records.length === 0) return;
+      const checks = await readKeptChecks(deps, 'feature', key, notes);
+      if (checks.blocked) {
+        notLookedAt += 1;
+        return;
+      }
+      due(key, 'feature', 'journey', shape.note?.journey, checks.note);
+      for (const record of records) due(key, 'feature', 'decision record', record, checks.note);
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      notLookedAt += 1;
+    }
+  };
+  // In order, a few at a time: the lines come out in the order the slices were given.
+  for (const key of looked.map((slice) => slice.key)) await one('slice', key);
+  for (const key of lookedFeatures) await one('feature', key);
+  return {
+    days,
+    lines: lines.slice(0, MAX_LINK_LINES),
+    fresh: fresh.slice(0, MAX_LINK_LINES),
+    more: Math.max(0, lines.length - MAX_LINK_LINES),
+    freshMore: Math.max(0, fresh.length - MAX_LINK_LINES),
+    notLookedAt,
+  };
+}
+
 /** A feature's links: its journey and its decision records. Reads only. */
 export async function readFeatureShape(
   deps: Pick<Deps, 'tracker' | 'trackerWriter'>,
   featureKey: string,
 ): Promise<FeatureShapeResponse> {
   const feature = await featureOrFail(deps, featureKey);
-  return featurePage(deps, feature, await readKeptFeature(deps, feature.key));
+  // The feature's three notes come from one reading of its ticket.
+  const notes = featureNotesOnce(deps, feature.key);
+  return featurePageWithFacts(deps, feature, await readKeptFeature(deps, feature.key, notes), notes);
 }
 
 async function page(
   deps: Pick<Deps, 'tracker' | 'trackerWriter'>,
   slice: Slice,
   kept: Kept<ShapeNote>,
+  notes?: FeatureNotes,
 ): Promise<ShapeResponse> {
   let feature: FeatureShapeResponse | null = null;
   if (slice.featureKey !== null) {
@@ -228,12 +618,15 @@ async function page(
       if (!(error instanceof ShapeRequestError) && !(error instanceof PortUnavailableError)) throw error;
     }
   }
+  // The checks of the slice's own links: from the same listing of the ticket's comments.
+  const checks = await readKeptChecks(deps, 'slice', slice.key, undefined, notes);
   return {
     canWrite: deps.trackerWriter !== null,
     shape: kept.note,
     conditions: shapeReadyConditions(kept.note ?? (kept.problem ? 'unreadable' : null)),
     feature,
-    notices: kept.problem ? [kept.problem] : [],
+    checks: linkChecksShown(checks.note),
+    notices: [...(kept.problem ? [kept.problem] : []), ...(checks.problem ? [checks.problem] : [])],
   };
 }
 
@@ -243,7 +636,9 @@ export async function readShape(
   sliceKey: string,
 ): Promise<ShapeResponse> {
   const slice = await sliceOrFail(deps, sliceKey);
-  return page(deps, slice, await readKept(deps, slice.key));
+  // The shape note and the link checks come from one reading of the slice's notes.
+  const notes = sliceNotesOnce(deps, slice.key);
+  return page(deps, slice, await readKept(deps, slice.key, notes), notes);
 }
 
 /**
@@ -331,7 +726,7 @@ export async function actOnFeatureShape(
     if (back.note?.at !== done.note.at || back.note.by !== done.note.by) {
       throw new ShapeRequestError('not_kept', 502, NOT_KEPT);
     }
-    const answer = featurePage(deps, feature, back);
+    const answer = await featurePageWithFacts(deps, feature, back);
     return done.dropped ? { ...answer, notices: [...answer.notices, EARLIEST_DROPPED].slice(0, 5) } : answer;
   });
 }

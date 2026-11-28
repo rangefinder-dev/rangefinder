@@ -1,9 +1,11 @@
 import type { SliceProofResponse } from '@rangefinder-dev/core/model';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { forgetEverything } from './cache';
 import { ModulesContext } from './modules';
+import { MovesEnabledContext } from './moves';
 import { SliceProof } from './SliceProof';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
@@ -294,6 +296,47 @@ describe('the Proof section of a slice', () => {
     expect(screen.getByText(/CLAIM-1-E9/)).toBeVisible();
   });
 
+  it('with an environment map, every evidence line says stand-in, real or not known, the column says it too, and an example proved only against a stand-in is pointed out', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...proof,
+        stoodAgainst: { test: 'stand-in', 'pre-production': 'real', production: 'not-known' },
+        standInOnly: ['CLAIM-1-E2'],
+      }),
+    );
+    show();
+    const grid = await screen.findByRole('region', { name: 'Examples against environments' });
+    expect(
+      within(grid)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent),
+    ).toEqual([
+      'Example',
+      'test (a stand-in)',
+      'pre-production (the real system)',
+      'production (stand-in or real: not known)',
+    ]);
+    const first = within(grid).getByRole('row', { name: /CLAIM-1-E1/ });
+    expect(
+      within(first)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    ).toEqual([
+      'None',
+      'PassedPassed: run 5f3a9c1, 2026-11-07, flag on, against the real system',
+      'PassedPassed: Priya <b>Nair</b>, 2026-11-07, flag on, stand-in or real: not known“A kettle.”',
+    ]);
+    const second = within(grid).getByRole('row', { name: /CLAIM-1-E2/ });
+    expect(within(second).getAllByRole('cell')[0]).toHaveTextContent(
+      'FailedFailed: run 5f3a9c1, 2026-11-07, flag on, against a stand-in',
+    );
+    expect(
+      screen.getByText(
+        'Proved only against a stand-in: CLAIM-1-E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
+      ),
+    ).toBeVisible();
+  });
+
   it('shows the ladder with where the flag stands, its history, and what is dark', async () => {
     mockFetch(jsonResponse(200, proof));
     show();
@@ -318,6 +361,112 @@ describe('the Proof section of a slice', () => {
     ).toBeVisible();
     expect(screen.getByText(/CLAIM-13, CLAIM-14/)).toBeVisible();
     expect(screen.getByText('Dark')).toBeVisible();
+  });
+
+  it('the ladder shows the flag’s one name and where it comes from; two different names are pointed out; with none a person records one, and the approved plan’s is not replaced from here', async () => {
+    const sent: unknown[] = [];
+    const fetchMock = mockFetch();
+    const named = (name: unknown) => ({ ...proof, flag: { ...proof.flag, name } });
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === 'POST') {
+        sent.push([String(url), JSON.parse(String(init.body))]);
+        return jsonResponse(200, named({ name: 'claims.photo-upload', from: 'person', pointedOut: [] }));
+      }
+      return jsonResponse(200, named({ name: null, from: null, pointedOut: [] }));
+    });
+    const first = show();
+    expect(await screen.findByText('No name is known for this slice’s flag.')).toBeVisible();
+    await userEvent.type(
+      screen.getByLabelText('The flag’s name, as it is in the code'),
+      'claims.photo-upload',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Record the flag’s name' }));
+    expect(await screen.findByText('Flag name: claims.photo-upload, as a person recorded it.')).toBeVisible();
+    expect(sent).toEqual([['/api/slices/CLAIM-1/proof/flag-name', { name: 'claims.photo-upload' }]]);
+    first.unmount();
+    forgetEverything();
+    mockFetch(
+      jsonResponse(
+        200,
+        named({
+          name: 'claims.photo-upload',
+          from: 'approved-plan',
+          pointedOut: [
+            'Two names for one flag: the approved plan names it claims.photo-upload, and Raj recorded it as x.',
+          ],
+        }),
+      ),
+    );
+    show();
+    expect(await screen.findByText('Flag name: claims.photo-upload, from the approved plan.')).toBeVisible();
+    expect(screen.getByText(/Two names for one flag/)).toBeVisible();
+    // The approved plan's name is the plan's to change: no form here records over it.
+    expect(screen.queryByLabelText('The flag’s name, as it is in the code')).toBeNull();
+  });
+
+  it('offers the move to Released when the server says the flag is on for everyone and the slice is not there yet: the person’s own move, a gate asking for its comment in the same place; nothing is sent until the button is pressed', async () => {
+    const sent: unknown[] = [];
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path === '/api/connection') {
+        return jsonResponse(200, { enabled: true, connected: true, via: 'token', displayName: 'Ana' });
+      }
+      if (path === '/api/issues/CLAIM-1/move') {
+        const body = JSON.parse(String(init?.body));
+        sent.push(body);
+        if (body.comment === undefined) {
+          return jsonResponse(409, {
+            error: 'comment_needed',
+            message: 'This move needs a comment saying why.',
+            gates: [
+              { id: 'health-signals', name: 'Released without health signals', reason: 'None is written.' },
+            ],
+          });
+        }
+        return jsonResponse(200, {
+          now: { key: 'CLAIM-1', stage: 'released', status: 'Released', priority: null, rank: null },
+          written: 'Jira now has it in Released.',
+          beside: [],
+        });
+      }
+      return jsonResponse(200, { ...proof, offerReleased: true });
+    });
+    render(
+      <MovesEnabledContext.Provider value={true}>
+        <MemoryRouter>
+          <ModulesContext.Provider value={on}>
+            <SliceProof sliceKey="CLAIM-1" />
+          </ModulesContext.Provider>
+        </MemoryRouter>
+      </MovesEnabledContext.Provider>,
+    );
+    expect(
+      await screen.findByText(
+        'The flag is recorded as on for everyone, and this slice is not in Released. If it is released, move it there: it is your own move, and every gate is asked as usual. Rangefinder never moves it for you.',
+      ),
+    ).toBeVisible();
+    expect(sent).toEqual([]);
+    await userEvent.click(screen.getByRole('button', { name: 'Move to Released' }));
+    expect(await screen.findByText(/None is written\./)).toBeVisible();
+    await userEvent.type(
+      screen.getByLabelText('Why this move is made all the same'),
+      'They follow this week.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Move with this comment' }));
+    expect(await screen.findByText('Jira now has it in Released.')).toBeVisible();
+    expect(sent).toEqual([
+      { toStage: 'released' },
+      { toStage: 'released', comment: 'They follow this week.', gates: ['health-signals'] },
+    ]);
+  });
+
+  it('offers nothing when the server does not say so', async () => {
+    mockFetch(jsonResponse(200, proof));
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Proof' });
+    expect(screen.queryByText(/If it is released, move it there/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Move to Released' })).toBeNull();
   });
 
   it('shows a gate comment whole, with the step it was given with and no other', async () => {

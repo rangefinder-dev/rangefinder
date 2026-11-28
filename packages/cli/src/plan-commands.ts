@@ -1,7 +1,15 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
-import { brief, checkPlanRules, type Plan, planHash, routeSaid, type User } from '@rangefinder-dev/core';
+import {
+  brief,
+  checkPlanRules,
+  dataIdentifiersOf,
+  type Plan,
+  planHash,
+  routeSaid,
+  type User,
+} from '@rangefinder-dev/core';
 import {
   buildContextPack,
   checkPlan,
@@ -55,7 +63,14 @@ export async function contextCommand(deps: Deps, sliceKey: string, guidanceDirs:
   ]);
   return {
     out: [
-      buildContextPack({ slice, feature, guidance: guidance.files, marker: newMarker(), whys }).trimEnd(),
+      buildContextPack({
+        slice,
+        feature,
+        guidance: guidance.files,
+        marker: newMarker(),
+        whys,
+        dataIdentifiers: dataIdentifiersOf(deps.config.systems?.environmentMap),
+      }).trimEnd(),
     ],
     err: guidance.problems.map((p) => `Note: ${p}`),
   };

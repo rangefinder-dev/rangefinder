@@ -224,7 +224,10 @@ describe("a slice's shape, on its page", () => {
     expect(
       screen.getByText('Writing to the tracker is switched off here, so the shape cannot be kept.'),
     ).toBeVisible();
-    expect(screen.queryAllByRole('button')).toEqual([]);
+    // Nothing here acts on the tracker. The one button left copies a prompt, and writes nothing.
+    expect(screen.queryAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Copy a prompt for this: a solution design outline',
+    ]);
   });
 
   it('with the Specify module off it renders nothing and asks for nothing', () => {
@@ -294,5 +297,100 @@ describe("the feature's links, on a slice's page", () => {
     await heading();
     expect(screen.queryByRole('heading', { name: /^The feature/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Journey|decision record/i)).not.toBeInTheDocument();
+  });
+});
+
+// B2: a linked document cannot be read here, so a person records when it was last checked.
+describe('when a linked document was last checked against the code or the system', () => {
+  const DESIGN = 'https://design.example.com/receipt';
+  const JOURNEY = 'https://wiki.example.com/journey';
+  const page = (over: Record<string, unknown> = {}) =>
+    pageOf({
+      shape: shaped({ design: link(DESIGN, 'Receipt screens') }),
+      checks: {},
+      feature: { ...featureOf({ journey: link(JOURNEY, 'The journey') }), checks: {} },
+      ...over,
+    });
+
+  it('each link says when it was last checked and by whom, or that it never was; recording a check is one explicit act, sent to the ticket that holds the link', async () => {
+    const { posts } = start((url, init) => {
+      if (init?.method !== 'POST') return jsonResponse(200, page());
+      if (url === '/api/slices/CLAIM-2/link-checks') {
+        return jsonResponse(
+          200,
+          page({ checks: { [DESIGN]: { checkedOn: '2026-11-01', checkedBy: 'Raj Patel' } } }),
+        );
+      }
+      return jsonResponse(200, {
+        ...featureOf({ journey: link(JOURNEY, 'The journey') }),
+        checks: { [JOURNEY]: { checkedOn: '2026-11-02', checkedBy: 'Ana Lima' } },
+      });
+    });
+    await heading();
+    expect(screen.getAllByText('Never checked against the code or the system.')).toHaveLength(2);
+    const design = screen.getByRole('group', { name: 'Record a check of Receipt screens' });
+    await userEvent.clear(within(design).getByLabelText('Checked on'));
+    await userEvent.type(within(design).getByLabelText('Checked on'), '2026-11-01');
+    await userEvent.type(within(design).getByLabelText('By (left empty: you)'), 'Raj Patel');
+    expect(posts()).toEqual([]);
+    await userEvent.click(within(design).getByRole('button', { name: 'Record this check' }));
+    expect(
+      await screen.findByText('Last checked against the code or the system on 2026-11-01 by Raj Patel.'),
+    ).toBeVisible();
+    const journey = screen.getByRole('group', { name: 'Record a check of The journey' });
+    await userEvent.clear(within(journey).getByLabelText('Checked on'));
+    await userEvent.type(within(journey).getByLabelText('Checked on'), '2026-11-02');
+    await userEvent.click(within(journey).getByRole('button', { name: 'Record this check' }));
+    expect(
+      await screen.findByText('Last checked against the code or the system on 2026-11-02 by Ana Lima.'),
+    ).toBeVisible();
+    expect(posts()).toEqual([
+      {
+        url: '/api/slices/CLAIM-2/link-checks',
+        body: { type: 'record-link-check', url: DESIGN, checkedOn: '2026-11-01', checkedBy: 'Raj Patel' },
+      },
+      {
+        url: '/api/features/CLAIM-101/link-checks',
+        body: { type: 'record-link-check', url: JOURNEY, checkedOn: '2026-11-02' },
+      },
+    ]);
+    expect(
+      screen.getAllByText(
+        'Rangefinder does not read this link, so it cannot check the document itself: this is what a person recorded.',
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('with writing off the line is shown and there is nothing to record with', async () => {
+    start(() => jsonResponse(200, page({ canWrite: false, feature: null })));
+    await heading();
+    expect(screen.getByText('Never checked against the code or the system.')).toBeVisible();
+    expect(screen.queryByRole('group', { name: /Record a check/ })).toBeNull();
+  });
+});
+
+// D2: the book-aligned prompt for outlining a solution design, to copy.
+describe('a prompt to copy for the solution design', () => {
+  it('is offered where the solution design is linked, filled with the slice, its feature and the labels of its decision records; nothing is sent', async () => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+    const { posts } = start(() =>
+      jsonResponse(
+        200,
+        pageOf({
+          feature: featureOf({ decisionRecords: [link('https://wiki.example.com/adr/7', 'ADR 7')] }),
+        }),
+      ),
+    );
+    await heading();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Copy a prompt for this: a solution design outline' }),
+    );
+    expect(copied[0]).toContain('<<<DATA solution-design>>>\nSlice: CLAIM-2\nFeature: Make a claim\n');
+    expect(copied[0]).toContain('- ADR 7 https://wiki.example.com/adr/7');
+    expect(posts()).toEqual([]);
   });
 });

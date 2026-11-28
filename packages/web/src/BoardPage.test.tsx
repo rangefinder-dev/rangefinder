@@ -433,3 +433,87 @@ describe('released and not decided, in the walk', () => {
     expect(section).toHaveTextContent('3 more closed incidents were not looked at.');
   });
 });
+
+describe('linked documents not checked lately, in the walk', () => {
+  const links = {
+    days: 90,
+    lines: [
+      {
+        key: 'CLAIM-1',
+        on: 'slice',
+        what: 'design',
+        name: 'Receipt screens',
+        checkedOn: null,
+        linkedDaysAgo: 400,
+      },
+      {
+        key: 'CLAIM',
+        on: 'feature',
+        what: 'decision record',
+        name: 'ADR 7',
+        checkedOn: '2026-06-01',
+        linkedDaysAgo: 200,
+      },
+    ],
+    fresh: [
+      {
+        key: 'CLAIM-2',
+        on: 'slice',
+        what: 'solution design',
+        name: 'Photo upload',
+        checkedOn: null,
+        linkedDaysAgo: 3,
+      },
+    ],
+    more: 2,
+    freshMore: 1,
+    notLookedAt: 3,
+  };
+
+  it('lists the overdue links, each saying how long ago it was linked, and under a quieter heading of their own the new links not yet checked; says how many more and how many were not looked at', async () => {
+    mockFetch(jsonResponse(200, { ...board, links }));
+    renderBoard();
+    const section = (
+      await screen.findByRole('heading', { name: 'Linked documents not checked lately' })
+    ).closest('section');
+    if (!section) throw new Error('no section');
+    const overdue = within(section).getByRole('list', { name: 'Links overdue for a check' });
+    expect(
+      within(overdue)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'CLAIM-1: the design, Receipt screens, linked 400 days ago, was never checked against the code or the system.',
+      'CLAIM (a feature): the decision record, ADR 7, linked 200 days ago, was last checked on 2026-06-01.',
+    ]);
+    expect(within(section).getByRole('link', { name: 'CLAIM-1' })).toHaveAttribute('href', '/slices/CLAIM-1');
+    expect(within(section).getByRole('link', { name: 'CLAIM' })).toHaveAttribute('href', '/features/CLAIM');
+    // The new ones are apart, under a smaller heading, and are not among the overdue.
+    const quiet = within(section).getByRole('heading', { name: 'New links not yet checked' });
+    expect(quiet.tagName).toBe('H3');
+    const fresh = within(section).getByRole('list', { name: 'New links not yet checked' });
+    expect(
+      within(fresh)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['CLAIM-2: the solution design, Photo upload, linked 3 days ago, never checked.']);
+    expect(within(section).getByText('And 1 more new link.')).toBeVisible();
+    expect(
+      within(section).getByText(
+        'And 2 more. The links of 3 slices or features were not looked at. A link is overdue when it was last checked more than 90 days ago, or was linked more than 90 days ago and never checked. Rangefinder does not read a link: a person records a check on the slice\u2019s page. This advises: nothing is blocked by it.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('says nothing where the answer carries none, or nothing is listed and everything was looked at', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        links: { days: 90, lines: [], fresh: [], more: 0, freshMore: 0, notLookedAt: 0 },
+      }),
+    );
+    renderBoard();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('heading', { name: 'Linked documents not checked lately' })).toBeNull();
+  });
+});

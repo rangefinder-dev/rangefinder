@@ -24,10 +24,11 @@ afterAll(async () => {
   await rm(scratch, { recursive: true, force: true });
 });
 
-function setup(options: { checkouts?: boolean; agent?: (prompt: string) => string } = {}) {
+function setup(options: { checkouts?: boolean; agent?: (prompt: string) => string; systems?: unknown } = {}) {
   const base = loadConfig(DEMO);
   const deps: Deps = compose({
     ...base,
+    ...(options.systems ? { systems: options.systems as never } : {}),
     modules: { ...base.modules, plan: true },
     ...(options.checkouts
       ? {
@@ -136,4 +137,27 @@ test('while "should have this" is not met the pack is not sent to a model by thi
       'The pack was not sent to a model: "Should have this" is not met. Deal with what it names first. Giving the pack to an agent yourself is still yours to decide.',
   });
   expect(prompts).toHaveLength(0);
+});
+
+// A3: the data identifier convention of each environment, from the environment map.
+test('with an environment map that gives a data identifier, the pack carries it; with no map the pack has no such section', async () => {
+  const withMap = await setup({
+    systems: {
+      environmentMap: {
+        owner: 'The technical lead',
+        environments: [
+          { name: 'test', talksTo: 'stand-in', dataIdentifier: 'Prefix references with RF-TEST-' },
+          { name: 'production', talksTo: 'real' },
+        ],
+      },
+    },
+  }).pack();
+  expect(withMap.text).toContain('## Test data');
+  expect(withMap.text).toContain('- test (a stand-in): Prefix references with RF-TEST-');
+  expect(withMap.text).not.toContain('- production');
+  const without = await setup().pack();
+  expect(without.text).not.toContain('## Test data');
+  // But for the marker, which is made for each pack, the rest is the same text.
+  const unmarked = (text: string) => text.replace(/[0-9a-f]{24}/g, 'M');
+  expect(unmarked(withMap.text).replace(/## Test data[\s\S]*?\n\n(?=## )/, '')).toBe(unmarked(without.text));
 });

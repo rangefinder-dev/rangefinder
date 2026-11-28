@@ -123,6 +123,9 @@ export const releaseApi = {
     key: string,
     confirmed: { exampleId: string; environment: string },
   ): Promise<SliceProofResponse> => request(`${slicePath(key)}/confirm`, SliceProofResponseSchema, confirmed),
+  /** A person's act: the slice's flag is named so. A small note on the ticket. */
+  recordFlagName: (key: string, name: string): Promise<SliceProofResponse> =>
+    request(`${slicePath(key)}/flag-name`, SliceProofResponseSchema, { name }),
   recordFlagStep: (key: string, step: FlagStepRequest): Promise<SliceProofResponse> =>
     request(`${slicePath(key)}/flag`, SliceProofResponseSchema, step),
   listReleases: (): Promise<ReleaseVersionsResponse> =>

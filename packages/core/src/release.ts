@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_PRIORITY_NAME } from './defect.js';
+import { SliceFlagNameSchema } from './flag-name.js';
 import {
   type FlagLevel,
   FlagLevelSchema,
@@ -19,6 +20,7 @@ import {
 } from './proof.js';
 import { LinkUrlSchema, MAX_GROUPED_FROM } from './slice.js';
 import { StageSchema } from './stage.js';
+import { StoodAgainstSchema } from './systems.js';
 
 /**
  * A release, as the tracker names it (in Jira, a fix version), and what Rangefinder can say of it.
@@ -234,6 +236,17 @@ export const ReleaseItemSchema = z.strictObject({
   mismatch: z.string().max(300).nullable(),
   merged: MergeStateSchema,
   /**
+   * Only for a slice, where the config file holds an environment map: what the environment it
+   * is to be proved in talks to, and its examples proved only against a stand-in. Advice: they
+   * place nothing, and are no part of the documents or of the pack's hash.
+   */
+  /** Only for a slice whose flag is recorded as on for everyone while it is not yet in Released: the page offers the move. */
+  offerReleased: z.literal(true).optional(),
+  /** Only for a slice: its flag's one name, where one is known, and what to point out. No part of the documents or the hash. */
+  flagName: SliceFlagNameSchema.optional(),
+  provedAgainst: StoodAgainstSchema.optional(),
+  standInOnly: z.array(z.string().min(1).max(100)).max(200).optional(),
+  /**
    * Only for a slice the tracker shows from several stories: each of them, whether it carries
    * the release, and whether it carries the dark label (null for a story that is not in the
    * release: its labels were not read). The item is the slice, under the key it is shown under.
@@ -349,7 +362,19 @@ export const ReleaseVersionsResponseSchema = z.object({
 });
 export type ReleaseVersionsResponse = z.infer<typeof ReleaseVersionsResponseSchema>;
 
+/** What a release's documents are drawn from, said beside them. */
+export const RELEASE_DRAWN_FROM =
+  'the tickets that carry the release in the tracker, the evidence, flag and decision notes on its slices, and the merges source control shows';
+
 export const ReleasePackResponseSchema = z.object({
+  /**
+   * When the pack and its documents were drawn, what from, and for how many seconds a drawn
+   * pack is held and served again. Beside the documents and no part of them or of the hash: a
+   * date inside them would change the hash every time. Left out by a server from before it.
+   */
+  drawn: z
+    .object({ at: z.iso.datetime(), from: z.string().max(300), heldSeconds: z.number().min(0) })
+    .optional(),
   version: ReleaseVersionSchema,
   flagLevel: FlagLevelSchema,
   proveIn: EnvironmentSchema,
@@ -440,6 +465,11 @@ export const SliceFlagSchema = z.object({
    * the gate answer note beside the flag's record. Left out when there are none.
    */
   gateAnswers: z.array(FlagGateAnswerSchema).max(40).optional(),
+  /**
+   * The flag's one name: from the approved plan where it gives one, else as a person recorded
+   * it, with what there is to point out (two different names). Left out by a server from before it.
+   */
+  name: SliceFlagNameSchema.optional(),
 });
 export type SliceFlag = z.infer<typeof SliceFlagSchema>;
 
@@ -502,5 +532,17 @@ export const SliceProofResponseSchema = z.object({
    * Left out by a server from before the questions: the page then reads both as not said.
    */
   tester: TesterAnswersSchema.optional(),
+  /**
+   * Only where the config file holds an environment map: for each environment here, whether it
+   * talks to a stand-in or the real system by the map, or is not known (not on the map).
+   */
+  /**
+   * Present, and true, only when the flag is recorded as on for everyone and the slice is not
+   * yet in Released: the page then offers the move, as the person's own act. Never made for them.
+   */
+  offerReleased: z.literal(true).optional(),
+  stoodAgainst: z.record(EnvironmentSchema, StoodAgainstSchema).optional(),
+  /** With a map: the examples proved only against a stand-in. Advice; nothing is gated on it. */
+  standInOnly: z.array(z.string().min(1).max(100)).max(200).optional(),
 });
 export type SliceProofResponse = z.infer<typeof SliceProofResponseSchema>;

@@ -45,8 +45,19 @@ describe('the config for Specify', () => {
       allowedSpaces: ['CLAIMS'],
       timeoutSeconds: 15,
     });
-    expect(ok.data?.specify).toEqual({ limits: { perPersonPerDay: 5, perDay: 200 } });
-    expect(parse({ specify: {} }).data?.specify).toEqual({ limits: { perPersonPerDay: 30, perDay: 200 } });
+    expect(ok.data?.specify).toEqual({
+      limits: { perPersonPerDay: 5, perDay: 200 },
+      linksCheckedWithinDays: 90,
+    });
+    expect(parse({ specify: {} }).data?.specify).toEqual({
+      limits: { perPersonPerDay: 30, perDay: 200 },
+      linksCheckedWithinDays: 90,
+    });
+    // B2: the number of days a linked document may go unchecked; null turns the advice off.
+    expect(
+      parse({ specify: { linksCheckedWithinDays: null } }).data?.specify?.linksCheckedWithinDays,
+    ).toBeNull();
+    expect(parse({ specify: { linksCheckedWithinDays: 0 } }).success).toBe(false);
     for (const bad of [
       { documents: { ...documents, kind: 'sharepoint' } },
       { documents: { ...documents, allowedSpaces: [] } },

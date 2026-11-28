@@ -150,6 +150,16 @@ describe('a feature’s page', () => {
   it('with Specify on, candidate slices are asked for only when the button is pressed, come back as text to copy, and nothing is created', async () => {
     const copied: string[] = [];
     const { posts } = start((url, init) => {
+      // With Specify on the page also reads the feature's decision records: answered as none linked.
+      if (url === '/api/features/CLAIM-100/shape') {
+        return jsonResponse(200, {
+          canWrite: true,
+          feature: { key: 'CLAIM-100', title: 'Make a claim' },
+          shape: null,
+          decisionRecords: [],
+          notices: [],
+        });
+      }
       if (init?.method !== 'POST') return jsonResponse(200, pageOf());
       expect(url).toBe('/api/features/CLAIM-100/slice-candidates');
       return jsonResponse(200, {
@@ -170,6 +180,15 @@ describe('a feature’s page', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: async (text: string) => void copied.push(text) } });
     await heading();
     expect(posts()).toEqual([]);
+    // D2: a prompt for drafting candidate slices in the person's own agent, to copy: no model is called.
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Copy a prompt for this: drafting candidate slices' }),
+    );
+    expect(copied.at(-1)).toContain('<<<DATA candidate-slices>>>\nFeature: Make a claim\n');
+    expect(copied.at(-1)).toContain('- Make a claim, slice 1: claim for one item');
+    expect(copied.at(-1)).not.toContain('Try the photo library');
+    expect(posts()).toEqual([]);
+    copied.length = 0;
     await userEvent.type(
       screen.getByLabelText('What is known about the feature, pasted (optional)'),
       'Photos matter.',

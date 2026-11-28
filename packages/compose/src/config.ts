@@ -21,6 +21,8 @@ import {
 import {
   AuditConfigSchema,
   DEFAULT_HISTORY_WEEKS,
+  DEFAULT_LINK_CHECK_DAYS,
+  EnvironmentMapSchema,
   MAX_HISTORY_WEEKS,
   MIN_FORECAST_WEEKS,
   ModulesSchema,
@@ -340,6 +342,13 @@ export const SpecifyConfigSchema = z.strictObject({
       perDay: z.number().int().min(1).max(10_000).default(200),
     })
     .prefault({}),
+  /**
+   * How many days a linked document (a design, a solution design, a journey, a decision record)
+   * may go since it was last checked against the code or the system before Walk the board
+   * lists it. Links never checked are listed too. `null` turns the advice off: nothing is then
+   * read for it. Only in the file.
+   */
+  linksCheckedWithinDays: z.number().int().min(1).max(3650).nullable().default(DEFAULT_LINK_CHECK_DAYS),
 });
 export type SpecifyConfig = z.infer<typeof SpecifyConfigSchema>;
 /** The limits in use when the config says nothing of them. */
@@ -506,6 +515,11 @@ export const RangefinderConfigSchema = z
     operate: OperateConfigSchema.optional(),
     /** The review's own settings (docs/review.md). Left out, the defaults are in use. */
     review: ReviewConfigSchema.prefault({}),
+    /**
+     * Systems the team does not control (docs/systems.md): the environment map. Only in the
+     * file: it is config with a named owner, shown read-only and never written by the app.
+     */
+    systems: z.strictObject({ environmentMap: EnvironmentMapSchema.optional() }).optional(),
   })
   .superRefine((config, ctx) => {
     if (config.demo && config.store) {

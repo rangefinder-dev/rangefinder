@@ -406,6 +406,10 @@ test('the Markdown carries the date drawn, the team, the line about sharing, the
   expect(roadmapMarkdown(roadmap(), { keys: true })).toMatch(/\bA-1\b/);
   expect(text).not.toContain('—');
   expect(roadmapMarkdown(roadmap({ team: null }))).toContain('Drawn on 26 Nov 2026 UTC. All teams.');
+  // B2: the copy says what it was drawn from, under the day it was drawn.
+  expect(roadmapMarkdown(roadmap({ team: null }))).toContain(
+    'Drawn on 26 Nov 2026 UTC. All teams.\nDrawn from the tracker: the ordered list of slices, their stages and the history of their status changes. Nobody writes this by hand, and no copy is kept: a copy is as old as the day above.\n',
+  );
 });
 
 test('the Markdown says why a band has no dates, and that needed-by points are not recorded', () => {

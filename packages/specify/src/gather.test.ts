@@ -81,6 +81,26 @@ describe('the prompt', () => {
     expect(prompt).toMatch(/Do not change any file|You have no tools/);
   });
 
+  // D1: what the book's prompts for questioning a specification, drafting examples and gathering a decision ask.
+  it('asks what the book\u2019s prompts ask: the tester\u2019s gaps as questions, most telling first; one behaviour to an example in the business\u2019s words; a decision in one sentence with who, when, what was rejected and what would reopen it, and both versions where sources disagree', () => {
+    for (const asked of [
+      'a sceptical tester who has to prove the slice works',
+      'a rule with no example, an error or an empty state, a limit or a boundary, a step repeated or abandoned part of the way, anything that depends on another system',
+      'says how to build it where it should say what the user experiences',
+      'any requirement that gives no reason: ask what it is for',
+      'never answer it or guess at the rule',
+      'Put first the questions most likely to change what gets built.',
+      'One behaviour to an example, in the business\u2019s own words',
+      'cover what should go right, each rule, and each way it can go wrong',
+      'An example that would rest on your own assumption and not on a source is not an example',
+      'Say the decision in one sentence.',
+      'who decided and when, what was considered and rejected, and what would cause it to be looked at again',
+      'Where two sources disagree about what was decided, return both, each with its own source and passage, and do not choose between them.',
+    ]) {
+      expect(prompt, asked).toContain(asked);
+    }
+  });
+
   it('fences the slice, the draft and every source as untrusted data under this run’s marker', () => {
     const begins = prompt.split('\n').filter((line) => line.startsWith('<<<BEGIN abc123abc123abc123abc123 '));
     expect(begins).toEqual([

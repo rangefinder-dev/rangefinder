@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -381,4 +381,24 @@ test('context carries the whys of the specification where the Specify module is 
   const off = io();
   expect(await run(['context', 'CLAIM-1'], off.value)).toBe(0);
   expect(off.text()).not.toMatch(/Why \(the reason|"Why" under an example/);
+});
+
+// A3: the data identifier convention of each environment, from the environment map.
+test('context carries the data identifier of each environment the map gives one for, and nothing of it with no map', async () => {
+  const yaml = `${readFileSync(DEMO, 'utf8')}
+systems:
+  environmentMap:
+    owner: The technical lead
+    environments:
+      - name: test
+        talksTo: stand-in
+        dataIdentifier: Prefix references with RF-TEST-
+`;
+  const mapped = io({ RANGEFINDER_CONFIG_YAML: yaml });
+  expect(await run(['context', 'CLAIM-1'], mapped.value)).toBe(0);
+  expect(mapped.text()).toContain('## Test data');
+  expect(mapped.text()).toContain('- test (a stand-in): Prefix references with RF-TEST-');
+  const plain = io();
+  expect(await run(['context', 'CLAIM-1'], plain.value)).toBe(0);
+  expect(plain.text()).not.toContain('## Test data');
 });

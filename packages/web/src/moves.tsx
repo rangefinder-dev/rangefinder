@@ -76,7 +76,7 @@ interface Sending {
 }
 
 /** The right-size question as the server asked it, with what it offers when the answer is not yes. */
-type RightSizeAsk = { question: string; offer: string };
+export type RightSizeAsk = { question: string; offer: string };
 
 type Status =
   /** A limit would be passed: said, and the person decides. */
@@ -911,7 +911,7 @@ function DecisionButton({
 }
 
 /** The gate "no" and "not sure" behave as: the id the words then answer. */
-const TOO_BIG = 'too-big';
+export const TOO_BIG = 'too-big';
 const RIGHT_SIZE_ANSWERS: ReadonlyArray<[RightSizeAnswer, string]> = [
   ['yes', 'Yes'],
   ['no', 'No'],
@@ -923,7 +923,7 @@ const RIGHT_SIZE_ANSWERS: ReadonlyArray<[RightSizeAnswer, string]> = [
  * and nothing is estimated. "No" or "not sure" asks for the comment, as the too-big gate does,
  * and offers to mark the card too big; it never prevents the move.
  */
-function RightSizeQuestion({
+export function RightSizeQuestion({
   ask,
   value,
   onChange,

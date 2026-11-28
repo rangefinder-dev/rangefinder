@@ -2147,6 +2147,33 @@ export class JiraTracker implements Tracker {
     return found === null || found === 'gone' ? null : readNote(found.body, wanted);
   }
 
+  /** Several notes on a feature's own ticket in one listing of its comments: see `Tracker.getFeatureNotes`. */
+  async getFeatureNotes(
+    featureKey: string,
+    markers: readonly string[],
+  ): Promise<Record<string, TrackerNote | null>> {
+    const wanted = markers.map((marker) => NoteMarkerSchema.parse(marker));
+    const none = Object.fromEntries(wanted.map((marker) => [marker, null]));
+    const key = this.#ownKey(featureKey);
+    if (!key || wanted.length === 0) return none;
+    const issue = await this.#issue(key, ['issuetype']);
+    if (!issue || !same(typeName(issue), this.#config.issueTypes.feature)) return none;
+    const account = await this.#account();
+    const found = await findOwnNotes(
+      (path) => this.#request('GET', path, undefined, true),
+      key,
+      wanted,
+      account,
+    );
+    if (found === 'gone') return none;
+    return Object.fromEntries(
+      wanted.map((marker) => {
+        const note = found.get(marker);
+        return [marker, note ? readNote(note.body, marker) : null];
+      }),
+    );
+  }
+
   /** The gate notes people wrote themselves, by ticket, as last listed: kept as briefly as the notes are. */
   readonly #personGateHeld = new Map<string, { at: number; texts: Promise<PersonGateNote[]> }>();
 

@@ -113,7 +113,7 @@ What is read: the slices in Released that were released in the last 180 days, at
 
 ## The flag-removal prompt
 
-The flag is removed once the decision is made. When a Learn decision is recorded and the slice's flag is still recorded on the ladder (any step recorded, at whatever rung), the Learn section prompts the person to raise the flag-removal task, with the text to use ready to copy: the flag by its name where a plan kept on the slice names one (otherwise "the flag of CLAIM-7"), where the ladder says it stands, the decision, and the review question with what was seen.
+The flag is removed once the decision is made. When a Learn decision is recorded and the slice's flag is still recorded on the ladder (any step recorded, at whatever rung), the Learn section prompts the person to raise the flag-removal task, with the text to use ready to copy: the flag by its one name (the approved plan's, or the name a person recorded: [release.md](release.md), "The flag's one name"; otherwise "the flag of CLAIM-7"), where the ladder says it stands, the decision, and the review question with what was seen.
 
 - **Copy the text**, and raise the task wherever tasks are raised.
 - **Or raise it in the tracker** with the button: one task under the slice, created through the same writer as the tasks of an approved plan, with the same credential rules (`tracker.writes.enabled`, the account in `tracker.auth`, saying on whose behalf). It is the person's explicit act. There is one such task for a slice: asking twice creates nothing twice. Several people asking at the same moment make one task and one line. It leaves a line in the gate log, "Flag-removal task raised: CLAIM-99", and the page names the task from then on.
@@ -121,6 +121,8 @@ The flag is removed once the decision is made. When a Learn decision is recorded
 - **Never automatic.** Recording a decision raises nothing.
 
 The ladder has no rung for "removed", so the prompt stays for as long as a step is recorded; once the task is raised the page says which task it is.
+
+**A prompt to copy for whoever takes the task.** Beside the task's text is "Copy a prompt for this: removing the flag": a prompt for the person's own agent, filled with the slice and the flag's one name. It asks the agent to list every place the flag is read and every test that sets it before changing anything, to remove the check and the old path one repository at a time, to leave behaviour with the flag on unchanged, and to list stored data the old path used as a separate task for a person. Copying it sends nothing and calls no model ([documentation.md](documentation.md), "Prompts to copy").
 
 ## The API
 

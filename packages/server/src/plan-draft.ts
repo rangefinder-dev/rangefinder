@@ -4,6 +4,7 @@ import { basename, isAbsolute, parse, resolve, sep } from 'node:path';
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
+  dataIdentifiersOf,
   MAX_PLAN_TEXT_CHARS,
   type PlanContextResponse,
   type PlanDraftAvailability,
@@ -373,6 +374,7 @@ export async function readContextPack(deps: Deps, sliceKey: string): Promise<Pla
     marker: newMarker(),
     tasks,
     whys: await whysOf(deps, slice),
+    dataIdentifiers: dataIdentifiersOf(deps.config.systems?.environmentMap),
   });
   // The check a person reads before they give the pack to an agent. It advises: the pack is
   // given whatever it says.
@@ -493,6 +495,7 @@ export async function draftPlan(
       tasks: state.tasks,
       repos: state.checkouts,
       whys: await whysOf(deps, slice),
+      dataIdentifiers: dataIdentifiersOf(deps.config.systems?.environmentMap),
     });
     if (signal?.aborted) throw withdrawn();
     try {

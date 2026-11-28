@@ -9,6 +9,7 @@ import {
   fixedLive,
   type Live,
   movesOf,
+  releaseSettings,
 } from '@rangefinder-dev/compose';
 import type {
   BoardColumnsResponse,
@@ -44,6 +45,7 @@ import type {
   SlicesResponse,
   SpecifyGatherResponse,
   SpecifyPageResponse,
+  SystemsResponse,
   TeamsResponse,
   ToilPage,
   UpstreamResponse,
@@ -51,8 +53,12 @@ import type {
 } from '@rangefinder-dev/core';
 import {
   ChangeWindowSchema,
+  DEFAULT_LINK_CHECK_DAYS,
+  DecisionFactsActSchema,
+  environmentMapPage,
   FeatureShapeActSchema,
   LeftBehindActSchema,
+  LinkCheckActSchema,
   OccurrenceActSchema,
   PositionWhyRequestSchema,
   RequestTextSchema,
@@ -75,13 +81,7 @@ import { buildBoardColumns } from './board-views.js';
 import { buildChanges, FreshAsks } from './changes.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
-import {
-  boardIncidents,
-  incidentPage,
-  isIncidentOrUnread,
-  OperateItemError,
-  recordLeftBehind,
-} from './incidents.js';
+import { boardIncidents, incidentPage, OperateItemError, recordLeftBehind } from './incidents.js';
 import { withLearnNotesOnce } from './learn.js';
 import { boardLearn } from './learn-undecided.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
@@ -148,10 +148,13 @@ import {
   type SettingsResponse,
 } from './settings.js';
 import {
+  actOnDecisionFacts,
   actOnFeatureShape,
   actOnShape,
+  boardLinkChecks,
   readFeatureShape,
   readShape,
+  recordLinkCheck,
   ShapeRequestError,
   shapesFor,
 } from './shape.js';
@@ -403,8 +406,17 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       user: c.get('user'),
       modules: config.modules,
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
+      ...(config.systems?.environmentMap ? { environmentMap: true as const } : {}),
     }),
   );
+
+  // Systems you do not control: the environment map, as the config file gives it. Read-only:
+  // the map is config, with its owner named in it, and nothing here writes it or keeps a copy.
+  app.get('/api/systems', (c) => {
+    const map = config.systems?.environmentMap;
+    const evidence = config.modules.release === true ? releaseSettings(config).environments : null;
+    return c.json<SystemsResponse>({ environmentMap: map ? environmentMapPage(map, evidence) : null });
+  });
 
   app.get('/api/teams', async (c) => c.json<TeamsResponse>(await listTeams(c.get('deps'))));
 
@@ -565,6 +577,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // The gates of the walk and its Learn count read the same notes: each ticket's once. The
     // slice card is among them: the gate on a slice marked too big reads it.
     const learnOnce = withLearnNotesOnce(deps, [SLICE_CARD_MARKER]);
+    const linkCheckDays =
+      config.specify === undefined ? DEFAULT_LINK_CHECK_DAYS : config.specify.linksCheckedWithinDays;
     return c.json<BoardResponse>(
       await buildBoard(deps, chooseTeam(config, c.req.query('team')), {
         logError,
@@ -575,6 +589,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         // none over it the answer is exactly what it always was.
         shaped: async (slices) =>
           shapedOver(await shapedAhead(deps, slices, { specify: config.modules.specify === true })),
+        // Linked documents never checked against the code, or not lately. Only with Specify on
+        // and the number of days set: off, nothing is read for it.
+        ...(config.modules.specify === true && linkCheckDays !== null
+          ? { links: (slices) => boardLinkChecks(deps, slices, linkCheckDays) }
+          : {}),
         // With moves on, the walk also points out the slices sitting past a gate with no comment
         // recorded: what was moved in Jira itself. With moves off there are no gates at all.
         ...(movesOf(live.file) ? { gates: (slices, team) => gatesSitting(learnOnce, slices, team) } : {}),
@@ -1000,6 +1019,20 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.all('/api/slices/:key/shape', specifyOn);
   app.all('/api/features/:key/shape', specifyOn);
   app.all('/api/shapes', specifyOn);
+  app.all('/api/slices/:key/link-checks', specifyOn);
+  app.all('/api/features/:key/link-checks', specifyOn);
+  // When a linked document was last checked against the code or the system: a person's act.
+  for (const kind of ['slice', 'feature'] as const) {
+    app.post(`/api/${kind}s/:key/link-checks`, async (c) => {
+      const sent = await jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      const request = LinkCheckActSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+      if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      return c.json<ShapeResponse | FeatureShapeResponse>(
+        await recordLinkCheck(c.get('deps'), kind, c.req.param('key'), request.data, c.get('user')),
+      );
+    });
+  }
   app.get('/api/slices/:key/shape', async (c) =>
     c.json<ShapeResponse>(await readShape(c.get('deps'), c.req.param('key'))),
   );
@@ -1018,7 +1051,21 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.post('/api/features/:key/shape', async (c) => {
     const sent = await jsonBody(c);
     if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
-    const request = FeatureShapeActSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    const body = sent.status === 200 ? sent.body : undefined;
+    // What is recorded of a decision record is another act, kept in a note of its own kind.
+    if (
+      typeof body === 'object' &&
+      body !== null &&
+      'type' in body &&
+      body.type === 'describe-decision-record'
+    ) {
+      const described = DecisionFactsActSchema.safeParse(body);
+      if (!described.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      return c.json<FeatureShapeResponse>(
+        await actOnDecisionFacts(c.get('deps'), c.req.param('key'), described.data, c.get('user')),
+      );
+    }
+    const request = FeatureShapeActSchema.safeParse(body);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<FeatureShapeResponse>(
       await actOnFeatureShape(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
@@ -1298,10 +1345,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       if (sent.status !== 200) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
       const deps = c.get('deps');
       const key = c.req.param('key');
-      if (!(await isIncidentOrUnread(deps, key))) {
-        return c.json<ErrorResponse>({ error: 'incident_not_found' }, 404);
-      }
-      return c.json<MoveSaid>(await moves.move(deps, c.get('user'), key, sent.body));
+      // One read of the item, inside the person's bound on readings for gates: see `moveIncident`.
+      const said = await moves.moveIncident(deps, c.get('user'), key, sent.body);
+      if (said === null) return c.json<ErrorResponse>({ error: 'incident_not_found' }, 404);
+      return c.json<MoveSaid>(said);
     });
     app.post('/api/incidents/:key/left-behind', async (c) => {
       const sent = await jsonBody(c);

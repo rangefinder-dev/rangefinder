@@ -60,6 +60,10 @@ test('the prompt holds the plan and the standing guidance and nothing else, and 
     'You did not write this plan. You start fresh: you have not seen the conversation in which it was drafted, the notes made while exploring the code, or the context pack its author was given.',
   );
   expect(prompt).toContain('Your job is to challenge the plan, not to improve its wording.');
+  // D1: evidence for each point, and no invented problems, as the book's prompt asks.
+  expect(prompt).toContain(
+    'For each point say what you rely on: the task, or the line of the guidance. Do not invent problems.',
+  );
   // Exactly two fences: the guidance and the plan.
   expect(prompt.split('\n').filter((line) => line.startsWith('<<<BEGIN '))).toEqual([
     `<<<BEGIN ${MARKER} guidance>>>`,

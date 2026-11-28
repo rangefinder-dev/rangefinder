@@ -19,10 +19,13 @@ import {
   MAX_RELEASE_PACK_SLICES,
   MAX_RELEASE_ROW_KEYS,
   type MergeState,
+  offersReleased,
   type Proved,
   placeInRelease,
   proofGrid,
   provedIn,
+  provedOnlyAgainstStandIn,
+  RELEASE_DRAWN_FROM,
   RELEASE_ROWS,
   type ReleaseBoardRow,
   type ReleaseDecision,
@@ -37,6 +40,8 @@ import {
   releaseDecisionGateCommentLine,
   type Slice,
   type SliceEvidence,
+  type SliceFlagName,
+  stoodAgainst,
   type Task,
   type User,
   VERSION_ID,
@@ -68,6 +73,7 @@ import {
 import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
 import { defectsUnreadable, openReleaseDefects, readBoardDefects } from './defects.js';
+import { readFlagName } from './flag-name.js';
 import { gateAnswersGone, gateAnswersLetGo, recordGate, sayBeside } from './gate-log.js';
 import {
   type HealthSaid,
@@ -132,6 +138,10 @@ interface ReadSlice {
   audience: string | null;
   /** Null when the proof for the environment that matters could not be read. */
   proved: Proved | null;
+  /** With an environment map: the examples proved only against a stand-in. */
+  standInOnly?: string[];
+  /** The flag's one name, where it could be read. */
+  flagName?: SliceFlagName;
   decisions: ReleaseDecision[];
   /** The gate answers kept beside them: the comment given with a decision that broke a gate. */
   answers: GateAnswer[];
@@ -501,9 +511,11 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     if (slice && !slicesToRead.has(slice.key)) slicesToRead.set(slice.key, slice);
   });
   const read = new Map<string, ReadSlice>();
+  // Stand-in or real, by the environment map: advice beside each slice, and no part of the pack.
+  const map = deps.config.systems?.environmentMap;
   // The notes of a slice are read once, however many of its stories carry the release.
   await inBatches([...slicesToRead], READS_AT_ONCE, async ([key, slice]) => {
-    const [evidence, reading, decisions, specification, answers] = await Promise.all([
+    const [evidence, reading, decisions, specification, answers, named] = await Promise.all([
       readEvidence(notesReader, key, settings.environments, now),
       flags ? flags.read(key, notesReader) : null,
       releaseSlices.has(key) ? readDecisions(notesReader, key) : { decisions: [], unreadable: false },
@@ -512,6 +524,11 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       // The gate answers beside the decisions, from the same listing. One that cannot be read
       // shows no comment; the decision is shown all the same.
       releaseSlices.has(key) ? readGateAnswers(notesReader, key) : null,
+      // The flag's one name, from the same reading of the ticket's notes. Detail: never the pack's cost.
+      readFlagName(notesReader, slice).catch((error: unknown) => {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        return null;
+      }),
     ]);
     if (answers?.unreadable === true) {
       notes.push(
@@ -558,6 +575,21 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       proved: evidence.unreadable.includes(settings.proveIn)
         ? null
         : provedIn(slice.examples, evidence.evidence, settings.proveIn, settings.flagLevel),
+      ...(map
+        ? {
+            standInOnly: provedOnlyAgainstStandIn(
+              proofGrid(
+                slice.examples.slice(0, 200),
+                evidence.evidence,
+                settings.environments,
+                settings.flagLevel,
+              ),
+              map,
+              evidence.unreadable,
+            ),
+          }
+        : {}),
+      ...(named ? { flagName: named.said } : {}),
       decisions: decisions.decisions,
       answers: answers?.answers ?? [],
     });
@@ -697,6 +729,13 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       mismatch:
         isSlice && held && stage ? flagStageMismatch(stage, held.rung ? { rung: held.rung } : null) : null,
       merged,
+      ...(isSlice && held?.flagName ? { flagName: held.flagName } : {}),
+      ...(isSlice && held && stage && offersReleased(stage, held.rung ? { rung: held.rung } : null)
+        ? { offerReleased: true as const }
+        : {}),
+      ...(map && isSlice && held
+        ? { provedAgainst: stoodAgainst(map, settings.proveIn), standInOnly: held.standInOnly ?? [] }
+        : {}),
       ...(stories ? { stories } : {}),
     });
   }
@@ -826,6 +865,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     health: sliceKeys.flatMap((key) => health.filter((one) => one.key === key)),
     healthNotLookedAt: specify ? sliceKeys.filter((key) => !health.some((one) => one.key === key)).length : 0,
     response: {
+      drawn: { at: now.toISOString(), from: RELEASE_DRAWN_FROM, heldSeconds: 0 },
       ...(apart.length > 0
         ? { leftOut: apart.slice(0, 100).map((key) => ({ key, why: LEFT_OUT_WHY })) }
         : {}),
@@ -870,6 +910,15 @@ export interface PackOptions {
 function packOf(deps: Deps, versionId: string, options: PackOptions = {}): Promise<Pack> {
   const keptMs = options.keptMs ?? PACK_KEPT_MS;
   if (keptMs <= 0) return buildPack(deps, versionId);
+  // A pack that is held says for how long: what is served may be that much older than its source.
+  const heldFor = (pack: Promise<Pack>): Promise<Pack> =>
+    pack.then((made) => ({
+      ...made,
+      response: {
+        ...made.response,
+        ...(made.response.drawn ? { drawn: { ...made.response.drawn, heldSeconds: keptMs / 1000 } } : {}),
+      },
+    }));
   const now = (options.now ?? Date.now)();
   let held = kept.get(deps.tracker);
   if (!held) {
@@ -878,7 +927,7 @@ function packOf(deps: Deps, versionId: string, options: PackOptions = {}): Promi
   }
   const found = held.get(versionId);
   if (found && now - found.at < keptMs) return found.pack;
-  const pack = buildPack(deps, versionId);
+  const pack = heldFor(buildPack(deps, versionId));
   held.set(versionId, { at: now, pack });
   pack.catch(() => {
     if (held.get(versionId)?.pack === pack) held.delete(versionId);
