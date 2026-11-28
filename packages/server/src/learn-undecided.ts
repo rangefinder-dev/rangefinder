@@ -37,6 +37,8 @@ export interface ReleasedLearn {
   reviewOn: string | null;
   /** What it is expected to show: empty where no expectation is written. */
   lines: ExpectationLine[];
+  /** When the expectation was last written. Null where there is none. */
+  writtenAt: string | null;
   decided: boolean;
   /** True where a note is there and could not be read: what it holds is not known. */
   unreadable: boolean;
@@ -78,12 +80,13 @@ export async function readReleasedLearn(
         slice,
         reviewOn: expected.note?.reviewOn ?? null,
         lines: expected.note?.lines ?? [],
+        writtenAt: expected.note?.at ?? null,
         decided: decided.note !== null,
         unreadable: expected.problem !== null || decided.problem !== null,
       };
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
-      return { slice, reviewOn: null, lines: [], decided: false, unreadable: true };
+      return { slice, reviewOn: null, lines: [], writtenAt: null, decided: false, unreadable: true };
     }
   });
   return { read, notRead: wanted.length - looked.length };

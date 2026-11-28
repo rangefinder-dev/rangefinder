@@ -27,7 +27,7 @@ Each note is lines of plain words for whoever reads the ticket, a line asking th
 One to three lines of what we expect to see, each optionally with a number and where it is measured, and a review date: "put the decision in the diary".
 
 - Each line is free text, one plain line of at most 240 characters. The number (60) and where it is measured (120) are optional.
-- **The review date must be a real date**, written `YYYY-MM-DD`: the 30th of February is refused. **A date already past is allowed, and said**: the answer carries "The review date, 2026-11-01, is already past: it was kept as written."
+- **The review date must be a real date in a year from 2000 to 2100**, written `YYYY-MM-DD`: the 30th of February is refused, and so is the year 202 or 20226, with the reason in plain words ("The review date must be a real date between the years 2000 and 2100, written YYYY-MM-DD."). A note kept before this rule is still read as it is. **A date already past is allowed, and said**: the answer carries "The review date, 2026-11-01, is already past: it was kept as written."
 - Who wrote it and when are taken from the sign-in and the clock. A request that carries either is refused.
 - It leaves a line in the slice's gate log: "Expectation written: 2 lines, review on 2026-12-10".
 
@@ -50,7 +50,8 @@ It is shown in the **Learn** section of the slice's page, with the review date s
 
 - **Recording a flag step onto a rung users see.** The ladder's rungs that users see are "on for a group" and "on for everyone" ([release.md](release.md)). When a person records such a step and the slice has no expectation, nothing is recorded and the answer is 409 `comment_needed`, naming the gate; whatever the ladder itself points out (rehearsal, proof, a skipped rung) comes in the same answer, so there is one confirmation and not two. Sent again with `comment` and `gates: ["expectation-before-on"]`, the step is recorded. The step's own record says the gate among what was pointed out. Steps down, "off" and "on for testers" ask nothing.
 - **The move to Released**, where moves are on (`tracker.moves`): the same gate, asked by the ordinary flow of a move.
-- **The comment.** For a move it is written as every gate comment is, with the person's own Jira connection. For a flag step it is the person's own gate note where moves are on and they have a connection; otherwise it is a line of the gate log Rangefinder keeps, in their name, since the flag step itself is recorded that way. Both are counted in the report's gate comments. A comment for a flag step is for no stage, so it does not answer the walk for a slice that later sits in Released: the move is another act.
+- **The comment, and who writes it.** For a move it is written as every gate comment is, with the person's own Jira connection. For a flag step it is the person's own gate note where moves are on and they have a connection of their own. **Where moves are off, or the person has no connection, the comment is written by the account in `tracker.auth`, as a line of the gate log Rangefinder keeps, naming the person.** That is the owner's decision: the flag step itself is recorded by that account in the person's name, so its comment is too, and a person is never stopped from recording a step for want of a connection. Such a line is the service account's writing and says whose words it holds; it is not that person's own Jira comment. Nothing is logged as a failure for it. Both kinds are counted in the report's gate comments.
+- **It answers the walk.** A comment given at the flag step, written either way, answers the walk for this gate for this slice from then on: the slice is not listed under "Past a gate with no comment recorded" for `expectation-before-on` when it later sits in Released. It answers no other gate.
 - A note that is there and cannot be read asks for the comment too: it is not known to hold an expectation.
 
 ## The decision
@@ -58,7 +59,7 @@ It is shown in the **Learn** section of the slice's page, with the review date s
 Having looked, a person records **continue**, **change** or **stop**, with a line of why and what was seen against each expectation: **met**, **not met** or **could not tell**, each with a line.
 
 - **By a named person, on a date**: from the sign-in and the clock.
-- **Against each expectation.** The request answers the slice's expectations in their order, and one that leaves an expectation out is refused, saying how many there are. The decision keeps each expectation's words as they stood, so a later rewording does not change what was decided on. With no expectation written, a decision is still recorded and says nothing of what was seen.
+- **Against each expectation.** The request answers the slice's expectations in their order, and one that leaves an expectation out is refused, saying how many there are. The decision keeps each expectation in full as it stood (its words, its number and where it is measured), so a later rewording does not change what was decided on. With no expectation written, a decision is still recorded and says nothing of what was seen. **Where the expectation is there and cannot be read**, the decision is recorded too and says exactly that: never that none was written.
 - **A change may name the follow-up slice**, as a key or in words. **A stop says what happens to the flag.** Neither field is taken with another decision.
 - **Never edited.** A later decision replaces: the earlier ones stay in the note exactly as they were made and are shown as "Replaced by a later decision", the same rule as release decisions. The last five replaced are kept.
 - It leaves a line in the gate log: "Learn decision: continue. It did what we expected."
@@ -68,7 +69,7 @@ What the ticket shows:
 ```text
 Learn decision for CLAIM-7: change. Decided by Ana Lima on 2026-12-10.
 Why: People send photos, but most are refused as blurred.
-- Expected: More claims are sent with a photo. Seen: met. 34% in two weeks.
+- Expected: More claims are sent with a photo. Number: 30% of claims. Measured in: Claims dashboard. Seen: met. 34% in two weeks.
 Follow-up: CLAIM-31
 Earlier decisions, since replaced, newest first:
 - 2026-12-01, Ben Okoro: stop. Why: Too early to tell. What happens to the flag: Left on for the pilot group.
@@ -102,8 +103,11 @@ What is read: the slices in Released that were released in the last 180 days, at
 
 ## The diary
 
-- **Due for review**, on the Upstream page: the slices whose review date is today or past and that have no decision, oldest first, each with what it was expected to show.
+- **Due for review**, on the Upstream page: the slices whose review date is today or past and that have no decision, oldest first, each with what it was expected to show. **It says what it could not read**: how many released slices hold a Learn note that could not be read (whether they are due is not known), and how many were not looked at; with either, it does not say "Nothing is due" as if that were known.
 - **A calendar file.** "Review dates as a calendar file (.ics)" gives the review dates of the team shown: one all-day event for each slice that has a review date and no decision (released, or from in testing onward). The title is in plain words, "Learn review: " and the slice's title; the description is what the slice was expected to show. **No ticket keys unless asked** (`?keys=1`), **no people** (no organiser, no attendee, no address) and no alarm. A person adds it to their own calendar. **The tool sends nothing by itself.**
+  - **An event is known by its slice and its tracker, never by its date** (its `UID` is made from both and is not the key). When a review date is changed and the file is taken in again, a calendar moves the event it has; `LAST-MODIFIED` (when the expectation was last written) and `SEQUENCE` (which grows each time it is written) tell it that the event changed.
+  - **It never holds a date that is not one.** An event whose review date is not a real day from 2000 to 2100 is left out.
+  - **It says when it may be incomplete**, in the calendar's own description (the calendar's `DESCRIPTION`): how many slices' notes could not be read, how many were not looked at, how many were left out for their date.
 - **The morning message.** Where a notifier is configured ([board.md](board.md)) and something is due, the walk-the-board message gains one line: "Due for a Learn review: 3 slices released with the review date reached and no decision." The count only: no slice and no person is named.
 
 ## The flag-removal prompt
@@ -111,7 +115,7 @@ What is read: the slices in Released that were released in the last 180 days, at
 The flag is removed once the decision is made. When a Learn decision is recorded and the slice's flag is still recorded on the ladder (any step recorded, at whatever rung), the Learn section prompts the person to raise the flag-removal task, with the text to use ready to copy: the flag by its name where a plan kept on the slice names one (otherwise "the flag of CLAIM-7"), where the ladder says it stands, the decision, and the review question with what was seen.
 
 - **Copy the text**, and raise the task wherever tasks are raised.
-- **Or raise it in the tracker** with the button: one task under the slice, created through the same writer as the tasks of an approved plan, with the same credential rules (`tracker.writes.enabled`, the account in `tracker.auth`, saying on whose behalf). It is the person's explicit act. There is one such task for a slice: asking twice creates nothing twice. It leaves a line in the gate log, "Flag-removal task raised: CLAIM-99", and the page names the task from then on.
+- **Or raise it in the tracker** with the button: one task under the slice, created through the same writer as the tasks of an approved plan, with the same credential rules (`tracker.writes.enabled`, the account in `tracker.auth`, saying on whose behalf). It is the person's explicit act. There is one such task for a slice: asking twice creates nothing twice. Several people asking at the same moment make one task and one line. It leaves a line in the gate log, "Flag-removal task raised: CLAIM-99", and the page names the task from then on.
 - **Copy only** for a slice shown from several stories: Rangefinder cannot say which story the task belongs under, so nothing is created there.
 - **Never automatic.** Recording a decision raises nothing.
 

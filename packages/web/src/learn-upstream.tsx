@@ -58,7 +58,11 @@ export function DueForReview({ due, teamQuery }: { due: LearnDue; teamQuery: str
     <section aria-label="Due for review" className="upstream-due">
       <h2>Due for review</h2>
       {due.due.length === 0 ? (
-        <p className="muted">Nothing is due for review.</p>
+        <p className="muted">
+          {due.unreadable + due.notRead > 0
+            ? 'Nothing that could be read is due for review.'
+            : 'Nothing is due for review.'}
+        </p>
       ) : (
         <ul className="plain-list">
           {due.due.map((slice) => (
@@ -72,6 +76,12 @@ export function DueForReview({ due, teamQuery }: { due: LearnDue; teamQuery: str
         </ul>
       )}
       {due.more > 0 && <p className="muted">And {due.more} more.</p>}
+      {due.unreadable > 0 && (
+        <p className="muted">
+          The Learn notes of {due.unreadable} released {due.unreadable === 1 ? 'slice' : 'slices'} could not
+          be read, so whether {due.unreadable === 1 ? 'it is' : 'they are'} due is not known.
+        </p>
+      )}
       {due.notRead > 0 && (
         <p className="muted">
           {due.notRead} more released {due.notRead === 1 ? 'slice was' : 'slices were'} not looked at.

@@ -360,23 +360,42 @@ const sameTestKey = (title: string, lines: readonly DiffLine[], start: number, e
 
 const indentOf = (content: string): number => content.length - content.trimStart().length;
 
+/** A line that opens a block left open at its end: `describe.skip("x", () => {`. */
+const OPENS = /(?:[{([]|=>)\s*(?:\/\/.*)?$/;
+/** A line that closes one: it begins with the bracket. */
+const CLOSES = /^\s*[})\]]/;
+
 /**
  * What already switches off the block each added line sits inside, by the lines the diff shows
- * above it that the change did not add: a `describe.skip(` (or the like) indented less than the
- * line and not yet closed by a line at or before its indent. One pass over the hunk. Only what
- * the diff shows is said: a block opened above the hunk is not known.
+ * above it that the change did not add: a `describe.skip(` (or the like) that is still open.
+ *
+ * Open and closed go by the brackets at the ends of lines, with the indent only to tell which
+ * line closes which: a line that leaves a bracket open holds everything after it, however that
+ * is indented, until a line that begins with a closing bracket at its indent or before it. So a
+ * test pasted under `describe.skip(...{` with its body not indented again is still inside it,
+ * and a test after the block's own `});` is not. One pass over the hunk. Only what the diff
+ * shows is said: a block opened above the hunk is not known.
  */
 function enclosingOffs(lines: DiffHunk['lines']): Array<string | null> {
-  const open: Array<{ indent: number; off: string | null }> = [];
+  const open: Array<{ indent: number; off: string | null; opens: boolean }> = [];
   return lines.map((line) => {
     if (line.type === 'del' || line.content.trim() === '') return null;
     const indent = indentOf(line.content);
-    while (open.length > 0 && (open.at(-1)?.indent ?? 0) >= indent) open.pop();
+    const closes = CLOSES.test(line.content);
+    for (let top = open.at(-1); top !== undefined; top = open.at(-1)) {
+      // Deeper than this line: it has ended. At this line's indent: ended unless it is a block
+      // still open, which only a closing bracket ends.
+      if (top.indent > indent || (top.indent === indent && (!top.opens || closes))) open.pop();
+      else break;
+    }
     const within = open.at(-1)?.off ?? null;
     const off = line.type === 'add' ? null : offOf(line.content);
+    const opens = OPENS.test(line.content);
     open.push({
       indent,
-      off: off?.kind === 'skipped' || off?.kind === 'todo' ? off.marker : within,
+      // Only a line that leaves its block open switches off what follows it.
+      off: opens && (off?.kind === 'skipped' || off?.kind === 'todo') ? off.marker : within,
+      opens,
     });
     return within;
   });

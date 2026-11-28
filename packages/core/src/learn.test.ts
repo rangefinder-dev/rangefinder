@@ -230,3 +230,45 @@ test('the flag-removal task, ready to copy: the flag by name, the decision, and 
   );
   expect(bare.text).toContain('What happens to the flag, as the decision says: Turned off today.');
 });
+
+test('years: a review date a person may give is a real day from 2000 to 2100', () => {
+  const ok = (reviewOn: string) => ExpectationRequestSchema.safeParse({ lines: [line], reviewOn }).success;
+  expect(['2000-01-01', '2100-12-31', '2028-02-29'].map(ok)).toEqual([true, true, true]);
+  expect(['1999-12-31', '2101-01-01', '0000-01-01', '9999-12-31', '2026-02-30'].map(ok)).toEqual([
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
+  // A note kept before this rule still reads: it is never taken for damaged.
+  expect(
+    ExpectationNoteSchema.safeParse({
+      version: 1,
+      sliceKey: 'CLAIM-7',
+      lines: [line],
+      reviewOn: '2150-01-01',
+      by: 'Ana Lima',
+      at: '2026-11-28T09:00:00.000Z',
+    }).success,
+  ).toBe(true);
+});
+
+test('a decision note says each expectation in full: its number and where it is measured too', () => {
+  const note = LearnDecisionNoteSchema.parse({
+    version: 1,
+    sliceKey: 'CLAIM-7',
+    decisions: [
+      {
+        decision: 'continue',
+        why: 'It did.',
+        seen: [{ ...line, result: 'met', line: '34% in two weeks.' }],
+        by: 'Ana Lima',
+        at: '2026-12-10T09:00:00.000Z',
+      },
+    ],
+  });
+  expect(learnDecisionNoteLines(note).more[1]).toBe(
+    '- Expected: More claims are sent with a photo. Number: 30% of claims. Measured in: Claims dashboard. Seen: met. 34% in two weeks.',
+  );
+});

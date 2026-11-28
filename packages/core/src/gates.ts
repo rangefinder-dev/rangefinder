@@ -118,6 +118,11 @@ export function readGateComment(
   };
 }
 
+/** Whether a gate comment's line was made when a step of the flag was recorded, not at a move: it is for no stage. */
+export function isFlagStepComment(what: string): boolean {
+  return (GATE_LINE.exec(what)?.[2] ?? '').startsWith('on the flag step to ');
+}
+
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 /** The Monday, in UTC, of the week a moment is in. */
 export function mondayOf(ms: number): number {

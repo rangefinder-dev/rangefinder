@@ -247,7 +247,7 @@ test("a Learn decision is one person's act: continue, change or stop, with why a
     decision: 'change',
     why: 'People send photos, but most are refused as blurred.',
     seen: [
-      { expect: 'More claims are sent with a photo.', result: 'met', line: '34% in two weeks.' },
+      { ...LINE, result: 'met', line: '34% in two weeks.' },
       {
         expect: 'Fewer calls about claim status.',
         result: 'could-not-tell',
@@ -262,7 +262,7 @@ test("a Learn decision is one person's act: continue, change or stop, with why a
   expect(notes('CLAIM-2', DECISION_MARKER)[0]?.text.split('\n').slice(0, 5)).toEqual([
     'Learn decision for CLAIM-2: change. Decided by Ana Lima on 2026-11-28.',
     'Why: People send photos, but most are refused as blurred.',
-    '- Expected: More claims are sent with a photo. Seen: met. 34% in two weeks.',
+    '- Expected: More claims are sent with a photo. Number: 30% of claims. Measured in: Claims dashboard. Seen: met. 34% in two weeks.',
     '- Expected: Fewer calls about claim status. Seen: could not tell. The call log was not kept.',
     'Follow-up: CLAIM-31',
   ]);
@@ -526,10 +526,11 @@ test('text from a ticket cannot start a line of its own in the calendar file', a
         key: 'CLAIM-1',
         title: 'A title; with, commas\\ and\r\nBEGIN:VALARM',
         reviewOn: '2026-12-10',
+        writtenAt: '2026-11-20T09:00:00.000Z',
         lines: [{ expect: 'One\u2028END:VCALENDAR' }],
       },
     ],
-    { now: new Date('2026-11-28T09:00:00.000Z'), keys: false },
+    { now: new Date('2026-11-28T09:00:00.000Z'), keys: false, tracker: 'memory' },
   );
   const lines = text.replaceAll('\r\n ', '').split('\r\n');
   expect(lines.filter((line) => line.startsWith('BEGIN:'))).toEqual(['BEGIN:VCALENDAR', 'BEGIN:VEVENT']);
@@ -635,4 +636,187 @@ test('the sample data, to try Learn on: a released slice past its review date, o
   // Every name in it is invented, and with the release module off none of it is there.
   const off = compose(RangefinderConfigSchema.parse(loadConfig(DEMO)), {});
   expect(await off.tracker.getNote('QUOTE-1', EXPECTATION_MARKER)).toBeNull();
+});
+
+// ---- the fix pass ----
+
+test('with moves off the count of gate comments says what is so: no move makes one, and those made at flag steps are counted', async () => {
+  const base = loadConfig(DEMO);
+  const { post, app } = setup({
+    config: { modules: { ...base.modules, release: true, reporting: true }, reporting: { weeks: 6 } },
+  });
+  const step = {
+    rung: 'group',
+    audience: '10%',
+    note: '',
+    rehearsed: true,
+    rehearsalNote: '',
+    reason: 'Go.',
+  };
+  expect(
+    (
+      await post('/api/slices/CLAIM-3/proof/flag', {
+        ...step,
+        comment: 'On Monday.',
+        gates: ['expectation-before-on'],
+      })
+    ).status,
+  ).toBe(200);
+  const said = (await json(app, '/api/reporting/gates')).body;
+  const total = said.weeks.reduce(
+    (sum: number, week: { counts: Record<string, number> }) =>
+      sum + (week.counts['expectation-before-on'] ?? 0),
+    0,
+  );
+  expect(total).toBe(1);
+  expect(said.notes.join(' ')).not.toContain('so no gate comment is made.');
+  expect(said.notes).toContain(
+    'Moving work from the boards is not switched on here, so no move makes a gate comment. The comments counted are those made when a flag step was recorded.',
+  );
+});
+
+test('a review date is taken only for the years 2000 to 2100, and the refusal says so in plain words', async () => {
+  const { post } = setup();
+  for (const reviewOn of ['1999-12-31', '2101-01-01', '0001-01-01', '9999-12-31', '2026-02-30']) {
+    const res = await post(EXPECT, { lines: [LINE], reviewOn });
+    expect(res.status, reviewOn).toBe(400);
+    expect(((await res.json()) as { reason?: string }).reason, reviewOn).toBe(
+      'The review date must be a real date between the years 2000 and 2100, written YYYY-MM-DD.',
+    );
+  }
+  expect((await post(EXPECT, { lines: [LINE], reviewOn: '2000-01-01' })).status).toBe(200);
+  expect((await post(EXPECT, { lines: [LINE], reviewOn: '2100-12-31' })).status).toBe(200);
+});
+
+test('a decision keeps each expectation in full as it stood: its words, its number and where it is measured', async () => {
+  const { post, learn, notes } = setup();
+  await expected(post);
+  const res = await post(DECIDE, {
+    decision: 'continue',
+    why: 'It did what we expected.',
+    seen: [
+      { result: 'met', line: '34% in two weeks.' },
+      { result: 'met', line: 'Down by a third.' },
+    ],
+  });
+  expect(res.status).toBe(200);
+  expect((await learn()).decision.current?.seen).toEqual([
+    { ...LINE, result: 'met', line: '34% in two weeks.' },
+    { expect: 'Fewer calls about claim status.', result: 'met', line: 'Down by a third.' },
+  ]);
+  expect(notes('CLAIM-2', DECISION_MARKER)[0]?.text.split('\n')[2]).toBe(
+    '- Expected: More claims are sent with a photo. Number: 30% of claims. Measured in: Claims dashboard. Seen: met. 34% in two weeks.',
+  );
+  // The expectation is rewritten afterwards: the decision still says what it was made against.
+  await post(EXPECT, { lines: [{ expect: 'Something else.' }], reviewOn: '2026-12-20' });
+  expect((await learn()).decision.current?.seen[0]).toMatchObject(LINE);
+});
+
+test('a decision over an expectation that cannot be read says so: never that none was written', async () => {
+  const { post, deps } = setup();
+  await deps.trackerWriter?.upsertNote('CLAIM-2', {
+    marker: EXPECTATION_MARKER,
+    text: 'Somebody typed over this.',
+    actor: { id: 'x', name: 'X', email: 'x@example.test' },
+  });
+  const res = await post(DECIDE, { decision: 'continue', why: 'Fine.', seen: [] });
+  expect(res.status).toBe(200);
+  const { notices } = LearnResponseSchema.parse(await res.json());
+  expect(notices.join(' ')).not.toContain('No expectation was written down');
+  expect(notices).toContain(
+    'The expectation on this slice could not be read, so the decision says nothing of what was seen against it.',
+  );
+  const tried = await post(DECIDE, {
+    decision: 'continue',
+    why: 'Fine.',
+    seen: [{ result: 'met', line: 'Yes.' }],
+  });
+  expect(tried.status).toBe(400);
+  expect(((await tried.json()) as { reason: string }).reason).toBe(
+    'The expectation on this slice could not be read, so there is nothing to say what was seen against.',
+  );
+});
+
+test('the due list says how many released slices could not be read, and the calendar file says it may be incomplete', async () => {
+  const { app, deps } = await releasedWorld();
+  await deps.trackerWriter?.upsertNote('QUOTE-6', {
+    marker: EXPECTATION_MARKER,
+    text: 'Somebody typed over this.',
+    actor: { id: 'x', name: 'X', email: 'x@example.test' },
+  });
+  deps.tracker.forget?.();
+  const due = (await json(app, '/api/learn/due?team=sales')).body;
+  expect(due.unreadable).toBe(1);
+  expect(due.notRead).toBe(0);
+  const text = (await (await app.request('/api/learn/reviews.ics?team=sales')).text()).replaceAll(
+    '\r\n ',
+    '',
+  );
+  expect(text.split('\r\n')).toContain(
+    'DESCRIPTION:Review dates for Learn decisions. This file may be incomplete: the notes of 1 slice could not be read.',
+  );
+});
+
+test('the calendar file: an event keeps its identity when the review date changes, and carries what lets a calendar take the change', () => {
+  const event = (reviewOn: string, writtenAt: string) => ({
+    key: 'CLAIM-1',
+    title: 'A slice',
+    reviewOn,
+    writtenAt,
+    lines: [{ expect: 'Something.' }],
+  });
+  const made = (reviewOn: string, writtenAt: string, tracker = 'jira:https://example.atlassian.net:CLAIM') =>
+    reviewCalendar([event(reviewOn, writtenAt)], { now: NOW, keys: false, tracker })
+      .replaceAll('\r\n ', '')
+      .split('\r\n');
+  const field = (lines: string[], name: string) =>
+    lines.find((line) => line.startsWith(`${name}:`))?.slice(name.length + 1);
+  const first = made('2026-12-10', '2026-11-20T09:00:00.000Z');
+  const moved = made('2026-12-17', '2026-11-27T09:30:00.000Z');
+  expect(field(moved, 'UID')).toBe(field(first, 'UID'));
+  expect(field(first, 'UID')).not.toContain('CLAIM-1');
+  // Another tracker's CLAIM-1 is another event.
+  expect(field(made('2026-12-10', '2026-11-20T09:00:00.000Z', 'memory'), 'UID')).not.toBe(
+    field(first, 'UID'),
+  );
+  expect(field(first, 'LAST-MODIFIED')).toBe('20261120T090000Z');
+  expect(field(moved, 'LAST-MODIFIED')).toBe('20261127T093000Z');
+  expect(Number(field(moved, 'SEQUENCE'))).toBeGreaterThan(Number(field(first, 'SEQUENCE')));
+  expect(field(first, 'SEQUENCE')).toMatch(/^\d{1,9}$/);
+});
+
+test('the calendar file never holds a date that is not one: such an event is left out, and the file says so', () => {
+  const text = reviewCalendar(
+    [
+      { key: 'CLAIM-1', title: 'Good', reviewOn: '2026-12-10', writtenAt: NOW.toISOString(), lines: [] },
+      { key: 'CLAIM-2', title: 'Bad', reviewOn: '2026-02-30', writtenAt: NOW.toISOString(), lines: [] },
+      { key: 'CLAIM-3', title: 'Far', reviewOn: '9999-12-31', writtenAt: NOW.toISOString(), lines: [] },
+      { key: 'CLAIM-4', title: 'Typed', reviewOn: '2026-12-1\r\nX', writtenAt: 'when', lines: [] },
+    ],
+    { now: NOW, keys: false, tracker: 'memory', leftOut: { notRead: 2 } },
+  ).replaceAll('\r\n ', '');
+  const lines = text.split('\r\n');
+  expect(lines.filter((line) => line === 'BEGIN:VEVENT')).toHaveLength(1);
+  for (const line of lines.filter((one) => /^(DTSTART|DTEND)/.test(one))) expect(line).toMatch(/:20\d{6}$/);
+  expect(lines).toContain(
+    'DESCRIPTION:Review dates for Learn decisions. This file may be incomplete: 2 slices were not looked at\\; 3 slices have a review date that is not a date between 2000 and 2100.',
+  );
+});
+
+test('three people raising the flag-removal task at once make one task and one line in the gate log', async () => {
+  const { post, deps } = setup();
+  await post('/api/slices/CLAIM-3/learn/decision', { decision: 'continue', why: 'It did.', seen: [] });
+  const before = (await deps.tracker.listTasks('CLAIM-3'))?.tasks.length ?? 0;
+  const answers = await Promise.all(
+    ['ana', 'ben', 'cat'].map((who) =>
+      post('/api/slices/CLAIM-3/learn/flag-removal-task', {}, { 'x-test-user': who }),
+    ),
+  );
+  expect(answers.map((res) => res.status)).toEqual([200, 200, 200]);
+  expect((await deps.tracker.listTasks('CLAIM-3'))?.tasks).toHaveLength(before + 1);
+  expect(
+    (await readGateLog(deps, 'CLAIM-3')).filter((entry) =>
+      entry.what.startsWith('Flag-removal task raised:'),
+    ),
+  ).toHaveLength(1);
 });

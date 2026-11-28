@@ -37,7 +37,7 @@ import {
   SliceStoriesRefusedError,
   structuredNoteText,
 } from '@rangefinder-dev/ports';
-import { readGateLog, recordGate } from './gate-log.js';
+import { GATE_LOG_MARKER, readGateLog, recordGate } from './gate-log.js';
 import { storedPlan } from './plan-page.js';
 import { inBatches } from './slices.js';
 
@@ -151,7 +151,8 @@ export const learnNotesOnce = (reader: NoteReader): NoteReader =>
  * read-only request: it must never outlive a write.
  */
 export function withLearnNotesOnce<D extends Pick<Deps, 'tracker'>>(deps: D): D {
-  const once = learnNotesOnce(deps.tracker);
+  // The gate log too: the walk reads it for a comment given at a flag step, from the same listing.
+  const once = notesOnce(deps.tracker, [EXPECTATION_MARKER, DECISION_MARKER, GATE_LOG_MARKER]);
   const tracker = new Proxy(deps.tracker, {
     get(target, property) {
       if (property === 'getNote') return once.getNote.bind(once);
@@ -278,6 +279,8 @@ async function page(deps: LearnDeps, slice: Slice): Promise<LearnResponse> {
 
 const NO_EXPECTATION_DECIDED =
   'No expectation was written down for this slice, so the decision says nothing of what was seen against one.';
+const EXPECTATION_UNREADABLE_DECIDED =
+  'The expectation on this slice could not be read, so the decision says nothing of what was seen against it.';
 const EARLIEST_DECISION_DROPPED = 'The earliest of the earlier decisions is no longer kept.';
 
 /**
@@ -303,13 +306,17 @@ export async function recordLearnDecision(
     ]);
     if (kept.blocked) throw new LearnRequestError('note_unreadable', 409, kept.problem ?? undefined);
     const lines = expected.note?.lines ?? [];
+    // A note that is there and cannot be read is not "none written": what it holds is not known.
+    const unreadable = expected.note === null && expected.problem !== null;
     if (request.seen.length !== lines.length) {
       throw new LearnRequestError(
         'bad_request',
         400,
-        lines.length === 0
-          ? 'No expectation is written down for this slice, so there is nothing to say what was seen against.'
-          : `Say what was seen against each of the ${lines.length} expectation${lines.length === 1 ? '' : 's'}: met, not met or could not tell, with a line.`,
+        unreadable
+          ? 'The expectation on this slice could not be read, so there is nothing to say what was seen against.'
+          : lines.length === 0
+            ? 'No expectation is written down for this slice, so there is nothing to say what was seen against.'
+            : `Say what was seen against each of the ${lines.length} expectation${lines.length === 1 ? '' : 's'}: met, not met or could not tell, with a line.`,
       );
     }
     const made: LearnDecision = {
@@ -318,6 +325,8 @@ export async function recordLearnDecision(
       // The expectation's own words, as they stand now: the decision keeps what it was made against.
       seen: request.seen.map((one, at) => ({
         expect: lines[at]?.expect ?? '',
+        ...(lines[at]?.number ? { number: lines[at]?.number } : {}),
+        ...(lines[at]?.measuredIn ? { measuredIn: lines[at]?.measuredIn } : {}),
         result: one.result,
         line: one.line.trim(),
       })),
@@ -356,7 +365,8 @@ export async function recordLearnDecision(
     await recordGate(deps, slice.key, `Learn decision: ${made.decision}. ${brief(made.why, 200)}`, user);
     const answer = await page(deps, slice);
     const notices = [...answer.notices];
-    if (lines.length === 0) notices.push(NO_EXPECTATION_DECIDED);
+    if (unreadable) notices.push(EXPECTATION_UNREADABLE_DECIDED);
+    else if (lines.length === 0) notices.push(NO_EXPECTATION_DECIDED);
     if (earlier.length > MAX_REPLACED_LEARN_DECISIONS) notices.push(EARLIEST_DECISION_DROPPED);
     return { ...answer, notices: notices.slice(0, 8) };
   });
@@ -481,6 +491,16 @@ export async function raiseFlagRemovalTask(
   const slice = await sliceOrFail(deps, sliceKey);
   const writer = deps.trackerWriter;
   if (!writer) throw new LearnRequestError('writes_off', 409);
+  // One at a time for a slice: three people asking at once make one task, and one line says so.
+  return oneAtATime(`flag-removal\u0001${slice.key}`, () => raiseOnce(deps, slice, writer, user));
+}
+
+async function raiseOnce(
+  deps: LearnDeps,
+  slice: Slice,
+  writer: NonNullable<Deps['trackerWriter']>,
+  user: User,
+): Promise<LearnResponse> {
   const before = await page(deps, slice);
   const prompt = before.flagRemoval;
   if (!prompt) {
@@ -507,7 +527,11 @@ export async function raiseFlagRemovalTask(
   }
   if (made === null) throw new LearnRequestError('slice_not_found', 404);
   const key = (made.created[0] ?? made.existing[0])?.key;
-  if (key !== undefined) await recordGate(deps, slice.key, `Flag-removal task raised: ${key}`, user);
+  // The line is written once, by whoever raised the task: asking again says nothing more.
+  if (key !== undefined && prompt.task !== key) {
+    await recordGate(deps, slice.key, `Flag-removal task raised: ${key}`, user);
+    deps.tracker.forgetNotes?.();
+  }
   const after = await page(deps, slice);
   // The answer names the task even where its line in the gate log could not be written.
   return after.flagRemoval && key !== undefined && after.flagRemoval.task === null

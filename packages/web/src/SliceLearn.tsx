@@ -161,6 +161,8 @@ function ExpectationForm({
         <input
           id={`${id}-review`}
           type="date"
+          min="2000-01-01"
+          max="2100-12-31"
           value={reviewOn}
           onChange={(event) => setReviewOn(event.target.value)}
         />
@@ -230,7 +232,7 @@ function DecisionShown({ one }: { one: ShownLearnDecision }) {
         <ul aria-label="What was seen" className="spec-list">
           {one.seen.map((seen) => (
             <li key={seen.expect}>
-              Expected: {seen.expect} Seen: {SEEN_WORDS[seen.result]}. {seen.line}
+              Expected: {expectationLineSaid(seen)} Seen: {SEEN_WORDS[seen.result]}. {seen.line}
             </li>
           ))}
         </ul>

@@ -1567,3 +1567,49 @@ describe('due for review, on the Upstream page', () => {
     expect(screen.queryByRole('region', { name: 'Due for review' })).toBeNull();
   });
 });
+
+describe('due for review says what it could not read', () => {
+  it('says how many released slices could not be read and how many were not looked at', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/learn/released')
+        ? jsonResponse(200, {
+            undecided: {
+              team: null,
+              generatedAt: '2026-11-28T09:00:00.000Z',
+              teams: [],
+              passed: [],
+              more: 0,
+              notRead: 0,
+              notes: [],
+            },
+            due: {
+              team: null,
+              generatedAt: '2026-11-28T09:00:00.000Z',
+              due: [],
+              more: 0,
+              notRead: 3,
+              unreadable: 1,
+            },
+          })
+        : jsonResponse(200, sixColumns()),
+    );
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: true, release: true }}>
+        <MemoryRouter>
+          <UpstreamPage />
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    const region = await screen.findByRole('region', { name: 'Due for review' });
+    expect(
+      within(region).getByText(
+        'The Learn notes of 1 released slice could not be read, so whether it is due is not known.',
+      ),
+    ).toBeVisible();
+    expect(within(region).getByText('3 more released slices were not looked at.')).toBeVisible();
+    // With something unknown, "nothing is due" is not said as if it were known.
+    expect(within(region).queryByText('Nothing is due for review.')).toBeNull();
+    expect(within(region).getByText('Nothing that could be read is due for review.')).toBeVisible();
+  });
+});

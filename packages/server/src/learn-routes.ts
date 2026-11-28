@@ -8,6 +8,7 @@ import {
   type LearnReleased,
   type LearnResponse,
   MAX_LEARN_KEYS,
+  REVIEW_DATE_RULE,
   type ReleasedNotDecided,
   type User,
 } from '@rangefinder-dev/core';
@@ -21,7 +22,7 @@ import {
   recordLearnDecision,
   writeExpectation,
 } from './learn.js';
-import { dueForReview, reviewCalendar, reviewEvents } from './learn-diary.js';
+import { dueForReview, reviewCalendar, reviewEvents, trackerIdentity } from './learn-diary.js';
 import { readReleasedLearn, releasedNotDecidedFor } from './learn-undecided.js';
 
 type Env = {
@@ -66,7 +67,11 @@ export function registerLearnRoutes(app: Hono<Env>, on: boolean, options: LearnR
       const sent = await options.jsonBody(c);
       if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
       const request = schema.safeParse(sent.status === 200 ? sent.body : undefined);
-      if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      if (!request.success) {
+        // Said in plain words where it is the review date that is wrong: a person typed it.
+        const date = request.error.issues.some((issue) => issue.path.join('.') === 'reviewOn');
+        return c.json({ error: 'bad_request', ...(date ? { reason: REVIEW_DATE_RULE } : {}) }, 400);
+      }
       return answering((inner) => run(inner, request.data))(c);
     };
   const key = (c: Context<Env>): string => c.req.param('key') ?? '';
@@ -136,8 +141,14 @@ export function registerLearnRoutes(app: Hono<Env>, on: boolean, options: LearnR
     const keys = c.req.query('keys');
     if (keys !== undefined && keys !== '1') return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     const deps = c.get('deps');
-    const events = await reviewEvents(deps, chooseTeam(deps.config, c.req.query('team')));
-    return c.body(reviewCalendar(events, { now: deps.clock.now(), keys: keys === '1' }), 200, {
+    const { events, leftOut } = await reviewEvents(deps, chooseTeam(deps.config, c.req.query('team')));
+    const file = reviewCalendar(events, {
+      now: deps.clock.now(),
+      keys: keys === '1',
+      tracker: trackerIdentity(deps.config.tracker),
+      leftOut,
+    });
+    return c.body(file, 200, {
       'content-type': 'text/calendar; charset=utf-8',
       'content-disposition': 'attachment; filename="review-dates.ics"',
       'cache-control': 'no-store',

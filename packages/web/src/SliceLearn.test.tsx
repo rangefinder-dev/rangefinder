@@ -395,3 +395,58 @@ describe('the Learn section of a slice: the flag-removal prompt', () => {
     expect(screen.queryByRole('button', { name: 'Raise this task in the tracker' })).toBeNull();
   });
 });
+
+describe('the Learn section of a slice: the fix pass', () => {
+  it('shows a decision against each expectation in full: its number and where it is measured', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        pageOf({
+          decision: {
+            current: decided({
+              seen: [
+                {
+                  expect: 'More claims are sent with a photo.',
+                  number: '30% of claims',
+                  measuredIn: 'Claims dashboard',
+                  result: 'met',
+                  line: '34% in two weeks.',
+                },
+              ],
+            }),
+            replaced: [],
+          },
+        }),
+      ),
+    );
+    await heading();
+    expect(
+      screen.getByText(
+        'Expected: More claims are sent with a photo. Number: 30% of claims. Measured in: Claims dashboard. Seen: met. 34% in two weeks.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('says in plain words which years a review date may be in, when the server refuses one', async () => {
+    const user = userEvent.setup();
+    start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(400, {
+            error: 'bad_request',
+            reason:
+              'The review date must be a real date between the years 2000 and 2100, written YYYY-MM-DD.',
+          })
+        : jsonResponse(200, pageOf()),
+    );
+    await heading();
+    await user.click(screen.getByRole('button', { name: 'Write down what we expect to see' }));
+    await user.type(screen.getByLabelText('What we expect to see, line 1'), 'Something.');
+    await user.type(screen.getByLabelText('Review date'), '2026-12-10');
+    expect(screen.getByLabelText('Review date')).toHaveAttribute('min', '2000-01-01');
+    expect(screen.getByLabelText('Review date')).toHaveAttribute('max', '2100-12-31');
+    await user.click(screen.getByRole('button', { name: 'Keep this expectation' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The review date must be a real date between the years 2000 and 2100, written YYYY-MM-DD.',
+    );
+  });
+});

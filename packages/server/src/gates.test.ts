@@ -7,6 +7,7 @@ import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog, readSliceGateLog } from './gate-log.js';
 import { GATES } from './gates.js';
+import { Moves } from './moves.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 const local = { kind: 'local', user: { id: 'u', name: 'Local Person', email: 'me@example.com' } };
@@ -1076,5 +1077,106 @@ describe('to Closed without a Learn decision', () => {
     deps.tracker.forget?.();
     expect(await stageOf('QUOTE-6')).toBe('closed');
     expect(await closedOnes()).toEqual(['QUOTE-6:closed']);
+  });
+});
+
+describe('a comment given at the flag step answers the walk for that gate', () => {
+  const RELEASE = { modules: { release: true }, board: { limits: { ready: null, 'in-build': null } } };
+  const step = {
+    rung: 'everyone',
+    audience: null,
+    note: '',
+    rehearsed: true,
+    rehearsalNote: '',
+    reason: 'Go.',
+    comment: WHY,
+    gates: ['expectation-before-on'],
+  };
+  const listed = async (get: ReturnType<typeof make>['get']) =>
+    ((await get('/api/board?team=sales')).body.gates.sitting as Body[])
+      .filter((one) => one.gate.id === 'expectation-before-on')
+      .map((one) => one.key);
+  const record = async (app: ReturnType<typeof make>['app']) => {
+    const res = await app.request('/api/slices/QUOTE-6/proof/flag', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(step),
+    });
+    expect(res.status).toBe(200);
+  };
+
+  test("written as the person's own gate note", async () => {
+    const { app, get } = make(RELEASE);
+    // QUOTE-6 sits in Released with no expectation: listed until somebody has said why.
+    expect(await listed(get)).toEqual(['QUOTE-6']);
+    await record(app);
+    expect(await listed(get)).toEqual([]);
+  });
+
+  test('written in the gate log Rangefinder keeps, where the person has no connection of their own', async () => {
+    const { app, get, live } = make(
+      RELEASE,
+      (moves) =>
+        Object.assign(Object.create(null) as object, moves, {
+          addGateNote: async () => {
+            throw new MoveRefusedError('not_connected');
+          },
+        }) as TrackerMoves,
+    );
+    await record(app);
+    expect((await readGateLog(live.deps(), 'QUOTE-6')).map((entry) => entry.what)).toContainEqual(
+      expect.stringMatching(/^Gate comment \[expectation-before-on\] on the flag step to on for everyone:/),
+    );
+    expect(await listed(get)).toEqual([]);
+  });
+
+  test('it answers that gate only: a slice closed with no decision is still listed for the other', async () => {
+    const { app, get, live } = make(RELEASE);
+    await record(app);
+    const deps = live.deps();
+    if (!deps.trackerMoves || !deps.configuredAccount) throw new Error('no moves');
+    await deps.trackerMoves.moveToStage('QUOTE-6', { stage: 'closed' }, deps.configuredAccount);
+    deps.tracker.forget?.();
+    const sitting = (await get('/api/board?team=sales')).body.gates.sitting as Body[];
+    expect(sitting.filter((one) => one.key === 'QUOTE-6').map((one) => one.gate.id)).toEqual([
+      'learn-decision',
+    ]);
+  });
+});
+
+describe('a person with no connection of their own, at a flag step', () => {
+  test('nothing is logged as a failure with its stack: the comment is kept another way, and that is all', async () => {
+    const { live } = make({ modules: { release: true } });
+    const logged: unknown[] = [];
+    const moves = new Moves(live, { logError: (error) => logged.push(error) });
+    const deps = { ...live.deps(), configuredAccount: null };
+    const written = await moves.gateNote(
+      deps,
+      { id: 'someone', name: 'Someone Else', email: 'someone@example.com' },
+      'QUOTE-6',
+      'Gate comment [expectation-before-on] on the flag step to on for everyone: None. Comment: Why.',
+    );
+    expect(written).toBe(false);
+    expect(logged.filter((one) => one instanceof Error)).toEqual([]);
+    expect(logged.length).toBeLessThanOrEqual(1);
+    // A write that fails for another reason is still logged as what it is.
+    const failing = {
+      ...live.deps(),
+      trackerMoves: Object.assign(Object.create(null) as object, live.deps().trackerMoves, {
+        tokenCredential: live.deps().trackerMoves?.tokenCredential,
+        addGateNote: async () => {
+          throw new PortUnavailableError('tracker');
+        },
+      }) as TrackerMoves,
+    };
+    expect(
+      await moves.gateNote(
+        failing,
+        { id: 'u', name: 'Local Person', email: 'me@example.com' },
+        'QUOTE-6',
+        'x',
+      ),
+    ).toBe(false);
+    expect(logged.some((one) => one instanceof PortUnavailableError)).toBe(true);
   });
 });

@@ -39,6 +39,19 @@ export function isRealDay(text: string): boolean {
 }
 export const DaySchema = z.string().refine(isRealDay, 'must be a real date, written YYYY-MM-DD');
 
+/** The years a person may give a review date in. A date outside them is a slip of the hand. */
+export const REVIEW_YEARS = { from: 2000, to: 2100 } as const;
+export const REVIEW_DATE_RULE =
+  'The review date must be a real date between the years 2000 and 2100, written YYYY-MM-DD.';
+/** Whether text is a day a review may be put in the diary for: a real day, in a year from 2000 to 2100. */
+export function isReviewDay(text: string): boolean {
+  if (!isRealDay(text)) return false;
+  const year = Number(text.slice(0, 4));
+  return year >= REVIEW_YEARS.from && year <= REVIEW_YEARS.to;
+}
+/** What a request may give. A note already kept is read by `DaySchema`, so none is taken for damaged. */
+export const ReviewDaySchema = z.string().refine(isReviewDay, REVIEW_DATE_RULE);
+
 /** One thing we expect to see, optionally with a number and where it is measured. */
 export const ExpectationLineSchema = z.strictObject({
   expect: said(MAX_EXPECTATION),
@@ -73,7 +86,7 @@ export const ExpectationNoteSchema = z.strictObject({
 export type ExpectationNote = z.infer<typeof ExpectationNoteSchema>;
 
 /** One person's one act: the lines and the date. Who and when are the server's to say. */
-export const ExpectationRequestSchema = z.strictObject({ lines, reviewOn: DaySchema });
+export const ExpectationRequestSchema = z.strictObject({ lines, reviewOn: ReviewDaySchema });
 export type ExpectationRequest = z.infer<typeof ExpectationRequestSchema>;
 
 /** One line as a person reads it: what, then the number and where it is measured when given. */
@@ -162,10 +175,19 @@ export const MAX_REPLACED_LEARN_DECISIONS = 5;
 export const LearnDecisionSchema = z.strictObject({
   decision: LearnDecisionKindSchema,
   why: line(MAX_LEARN_WHY),
-  /** What was seen against each expectation, with the expectation's words as they were then. */
+  /**
+   * What was seen against each expectation, with the expectation in full as it stood then: its
+   * words, and its number and where it is measured where it had them.
+   */
   seen: z
     .array(
-      z.strictObject({ expect: line(MAX_EXPECTATION), result: SeenResultSchema, line: line(MAX_SEEN_LINE) }),
+      z.strictObject({
+        expect: line(MAX_EXPECTATION),
+        number: line(MAX_EXPECTATION_NUMBER).optional(),
+        measuredIn: line(MAX_EXPECTATION_MEASURED).optional(),
+        result: SeenResultSchema,
+        line: line(MAX_SEEN_LINE),
+      }),
     )
     .max(MAX_EXPECTATION_LINES),
   /** For a change: the follow-up slice, as a key or in words. */
@@ -218,6 +240,15 @@ export const LearnDecisionRequestSchema = z
   );
 export type LearnDecisionRequest = z.infer<typeof LearnDecisionRequestSchema>;
 
+/** One line of what was seen: the expectation in full, then the result and the person's line. */
+export const seenSaid = (one: {
+  expect: string;
+  number?: string | undefined;
+  measuredIn?: string | undefined;
+  result: SeenResult;
+  line: string;
+}): string => `- Expected: ${expectationLineSaid(one)} Seen: ${SEEN_WORDS[one.result]}. ${one.line}`;
+
 const decisionTail = (one: LearnDecision): string =>
   `${one.followUp ? ` Follow-up: ${one.followUp}` : ''}${one.flag ? ` What happens to the flag: ${one.flag}` : ''}`;
 
@@ -229,7 +260,7 @@ export function learnDecisionNoteLines(note: LearnDecisionNote): { summary: stri
     summary: `Learn decision for ${note.sliceKey}: ${current.decision}. Decided by ${current.by} on ${current.at.slice(0, 10)}.`,
     more: [
       `Why: ${current.why}`,
-      ...current.seen.map((one) => `- Expected: ${one.expect} Seen: ${SEEN_WORDS[one.result]}. ${one.line}`),
+      ...current.seen.map(seenSaid),
       ...(current.followUp ? [`Follow-up: ${current.followUp}`] : []),
       ...(current.flag ? [`What happens to the flag: ${current.flag}`] : []),
       ...(replaced.length > 0
@@ -252,6 +283,8 @@ const shownDecision = z.object({
     .array(
       z.object({
         expect: z.string().max(MAX_EXPECTATION),
+        number: z.string().max(MAX_EXPECTATION_NUMBER).optional(),
+        measuredIn: z.string().max(MAX_EXPECTATION_MEASURED).optional(),
         result: SeenResultSchema,
         line: z.string().max(MAX_SEEN_LINE),
       }),
@@ -300,7 +333,7 @@ export function flagRemovalTask(input: {
     decision.seen.length > 0
       ? `Review question: did we see what we expected${input.reviewOn ? `, at the review on ${input.reviewOn}` : ''}?`
       : 'Review question: no expectation was written down, so there was nothing to hold it against.',
-    ...decision.seen.map((one) => `- Expected: ${one.expect} Seen: ${SEEN_WORDS[one.result]}. ${one.line}`),
+    ...decision.seen.map(seenSaid),
     ...(decision.flag ? [`What happens to the flag, as the decision says: ${decision.flag}`] : []),
     'The decision is made, so the flag has done its work: remove it from the code and from the flag service.',
   ];
@@ -513,6 +546,8 @@ export const LearnDueSchema = z.strictObject({
   more: z.number().int().min(0),
   /** How many released slices' notes were not read. */
   notRead: z.number().int().min(0),
+  /** How many released slices hold a Learn note that could not be read: whether they are due is not known. */
+  unreadable: z.number().int().min(0).default(0),
 });
 export type LearnDue = z.infer<typeof LearnDueSchema>;
 

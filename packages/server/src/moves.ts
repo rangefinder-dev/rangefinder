@@ -802,7 +802,17 @@ export class Moves {
       deps.tracker.forgetNotes?.();
       return true;
     } catch (error) {
-      this.#logError(error);
+      // No connection of their own is no failure: the caller keeps the line another way, by the
+      // owner's decision. Nothing is logged for it. Anything else is logged as what it is.
+      const refusal =
+        error instanceof MoveRefusedError
+          ? error.code
+          : error instanceof MovesRequestError
+            ? String(error.body.error)
+            : null;
+      if (refusal !== 'not_connected' && refusal !== 'reconnect_needed' && refusal !== 'not_found') {
+        this.#logError(error);
+      }
       return false;
     }
   }

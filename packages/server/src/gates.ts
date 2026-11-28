@@ -6,6 +6,7 @@ import {
   type GateCommentsResponse,
   type GateEntry,
   gateCommentsByWeek,
+  isFlagStepComment,
   MAX_BROKEN_GATES,
   MAX_GATE_REASON,
   notReadyWords,
@@ -402,18 +403,37 @@ export async function gatesSitting(
     }
     // Then the gate log of each slice still in question, read once: a comment for that gate and
     // that stage, recorded at or after the slice came in, answers it.
-    const logs = new Map<string, Promise<Array<{ gate: string; stage: Stage | null; at: number }>>>();
+    const logs = new Map<
+      string,
+      Promise<Array<{ gate: string; stage: Stage | null; at: number; flagStep: boolean }>>
+    >();
+    const said = (entries: readonly GateEntry[]) =>
+      entries.flatMap((entry) => {
+        const read = readGateComment(entry.what);
+        return read && !read.followUp
+          ? [
+              {
+                gate: read.gate,
+                stage: read.stage,
+                at: Date.parse(entry.at),
+                flagStep: isFlagStepComment(entry.what),
+              },
+            ]
+          : [];
+      });
     const logOf = (key: string) => {
       let held = logs.get(key);
       if (!held) {
-        held = readGateComments(deps, key).then((log) =>
-          log.flatMap((entry) => {
-            const said = readGateComment(entry.what);
-            return said && !said.followUp
-              ? [{ gate: said.gate, stage: said.stage, at: Date.parse(entry.at) }]
+        held = (async () => {
+          const own = said(await readGateComments(deps, key));
+          // A comment given when a flag step was recorded may be a line of the log Rangefinder
+          // keeps (the person had no connection of their own): it answers the same.
+          const kept =
+            deps.config.modules.release === true
+              ? said(await readGateLog(deps, key)).filter((one) => one.flagStep)
               : [];
-          }),
-        );
+          return [...own, ...kept];
+        })();
         logs.set(key, held);
       }
       return held;
@@ -424,10 +444,14 @@ export async function gatesSitting(
         batch.map(async ({ slice, gate }) => {
           const came = enteredAt(slice.key, slice.stage);
           return (await logOf(slice.key)).some(
-            (said) =>
-              said.gate === gate.id &&
-              said.stage === slice.stage &&
-              (came === null || (Number.isFinite(said.at) && said.at >= came)),
+            (one) =>
+              one.gate === gate.id &&
+              // Given at the flag step: the person has said why for this gate, from the time of
+              // the step on, wherever the slice stands since. Given at a move: for that stage
+              // and that visit only.
+              (one.flagStep ||
+                (one.stage === slice.stage &&
+                  (came === null || (Number.isFinite(one.at) && one.at >= came)))),
           );
         }),
       );
@@ -469,7 +493,11 @@ export async function gateComments(
   const since = new Date(now.getTime() - weeks * 7 * DAY_MS);
   const notes: string[] = [];
   if (!options.movesOn) {
-    notes.push('Moving work from the boards is not switched on here, so no gate comment is made.');
+    notes.push(
+      deps.config.modules.release === true
+        ? 'Moving work from the boards is not switched on here, so no move makes a gate comment. The comments counted are those made when a flag step was recorded.'
+        : 'Moving work from the boards is not switched on here, so no gate comment is made.',
+    );
   }
   const of = team === null ? {} : { owningTeam: team };
   const [flight, released] = await Promise.all([
