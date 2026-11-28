@@ -1050,18 +1050,31 @@ describe('to Closed without a Learn decision', () => {
     const decided = await post(app, '/api/slices/QUOTE-1/learn/decision', {
       decision: 'continue',
       why: 'It did what we hoped.',
-      seen: [],
+      // The sample data gives QUOTE-1 two expectations: what was seen is said against each.
+      seen: [
+        { result: 'met', line: '5 in 10.' },
+        { result: 'could-not-tell', line: 'Calls are not counted by reason.' },
+      ],
     });
     expect(decided.status).toBe(200);
     expect(await stageOf('QUOTE-1')).toBe('released');
     expect((await move('QUOTE-1', { toStage: 'closed' })).status).toBe(200);
   });
 
-  test('the walk lists a slice sitting in Closed with no decision and no comment', async () => {
-    const { get } = make(RELEASE);
-    const sitting: Body[] = (await get('/api/board?team=sales')).body.gates.sitting;
-    expect(
-      sitting.filter((one) => one.gate.id === 'learn-decision').map((one) => [one.key, one.stage]),
-    ).toEqual([['QUOTE-7', 'closed']]);
+  test('the walk lists a slice sitting in Closed with no decision and no comment; one closed on a decision is not listed', async () => {
+    const { get, live, stageOf } = make(RELEASE);
+    const closedOnes = async (): Promise<string[]> =>
+      ((await get('/api/board?team=sales')).body.gates.sitting as Body[])
+        .filter((one) => one.gate.id === 'learn-decision')
+        .map((one) => `${one.key}:${one.stage}`);
+    // The sample's closed slice, QUOTE-7, was closed on a recorded decision.
+    expect(await closedOnes()).toEqual([]);
+    // QUOTE-6 is closed in the tracker itself, past the gate: no comment was asked for or made.
+    const deps = live.deps();
+    if (!deps.trackerMoves || !deps.configuredAccount) throw new Error('no moves');
+    await deps.trackerMoves.moveToStage('QUOTE-6', { stage: 'closed' }, deps.configuredAccount);
+    deps.tracker.forget?.();
+    expect(await stageOf('QUOTE-6')).toBe('closed');
+    expect(await closedOnes()).toEqual(['QUOTE-6:closed']);
   });
 });

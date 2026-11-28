@@ -613,3 +613,26 @@ test('for a slice shown from several stories the flag-removal text is copy only:
   expect(refused.status).toBe(409);
   expect(((await refused.json()) as { error: string }).error).toBe('copy_only');
 });
+
+test('the sample data, to try Learn on: a released slice past its review date, one with a decision, and one with neither', async () => {
+  const { app, learn } = setup({ clock: 'real' });
+  const past = await learn('QUOTE-1');
+  expect(past.expectation?.review.state).toBe('passed');
+  expect(past.expectation?.lines.length).toBeGreaterThanOrEqual(1);
+  expect(past.decision.current).toBeNull();
+  const decided = await learn('QUOTE-7');
+  expect(decided.expectation).not.toBeNull();
+  expect(decided.decision.current).toMatchObject({ decision: 'continue' });
+  expect(decided.decision.current?.seen).toHaveLength(decided.expectation?.lines.length ?? -1);
+  const neither = await learn('QUOTE-6');
+  expect([neither.expectation, neither.decision.current]).toEqual([null, null]);
+  expect((await json(app, '/api/learn/undecided?team=sales')).body.teams).toEqual([
+    { team: 'sales', notReached: 0, passed: 1, noDate: 1 },
+  ]);
+  expect(
+    (await json(app, '/api/learn/due?team=sales')).body.due.map((one: { key: string }) => one.key),
+  ).toEqual(['QUOTE-1']);
+  // Every name in it is invented, and with the release module off none of it is there.
+  const off = compose(RangefinderConfigSchema.parse(loadConfig(DEMO)), {});
+  expect(await off.tracker.getNote('QUOTE-1', EXPECTATION_MARKER)).toBeNull();
+});
