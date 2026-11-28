@@ -7,6 +7,8 @@ import {
 } from '@rangefinder-dev/board-summary';
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  ActiveSlicesSchema,
+  activeSlices,
   type BoardGates,
   BoardGatesSchema,
   type BoardLearn,
@@ -56,6 +58,11 @@ export const BoardResponseSchema = z.object({
    * no Learn decision, oldest first, and the counts for the team shown. Advice.
    */
   learn: BoardLearnSchema.optional(),
+  /**
+   * Present only when a team has more slices in build than `board.activeSlicesLimit`: those
+   * teams, each with the slices counted. Advice.
+   */
+  activeSlices: ActiveSlicesSchema.optional(),
   /**
    * Present only when some slice in flight is not named in the form (`board.sliceNamePattern`):
    * how many, and the first few. Advice.
@@ -264,7 +271,10 @@ export async function buildBoard(
     pattern: config.board.sliceNamePattern,
     platforms: titlePlatforms(config),
   });
+  // Active slices: counted from the slices already read.
+  const active = activeSlices(list.slices, config.board.activeSlicesLimit);
   return {
+    ...(active ? { activeSlices: active } : {}),
     ...(names !== null && names.count > 0 ? { names } : {}),
     ...(learn ? { learn } : {}),
     ...(specify ? { specify } : {}),

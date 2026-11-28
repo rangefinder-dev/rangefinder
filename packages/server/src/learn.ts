@@ -150,9 +150,13 @@ export const learnNotesOnce = (reader: NoteReader): NoteReader =>
  * request ask for them (the gates of the walk, and what is released and not decided). For one
  * read-only request: it must never outlive a write.
  */
-export function withLearnNotesOnce<D extends Pick<Deps, 'tracker'>>(deps: D): D {
+export function withLearnNotesOnce<D extends Pick<Deps, 'tracker'>>(
+  deps: D,
+  /** Other kinds of note the same request reads of the same tickets: read in the same one listing. */
+  beside: readonly string[] = [],
+): D {
   // The gate log too: the walk reads it for a comment given at a flag step, from the same listing.
-  const once = notesOnce(deps.tracker, [EXPECTATION_MARKER, DECISION_MARKER, GATE_LOG_MARKER]);
+  const once = notesOnce(deps.tracker, [EXPECTATION_MARKER, DECISION_MARKER, GATE_LOG_MARKER, ...beside]);
   const tracker = new Proxy(deps.tracker, {
     get(target, property) {
       if (property === 'getNote') return once.getNote.bind(once);

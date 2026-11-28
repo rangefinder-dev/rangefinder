@@ -137,7 +137,7 @@ import {
 } from './shape.js';
 import { shapedAhead, shapedOver } from './shaped-ahead.js';
 import { listSliceSummaries, listTeams } from './slices.js';
-import { readSliceCard, withCardNotesOnce } from './slicing.js';
+import { readSliceCard, SLICE_CARD_MARKER, withCardNotesOnce } from './slicing.js';
 import { registerSlicingRoutes } from './slicing-routes.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
 import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } from './story-notes.js';
@@ -532,8 +532,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // A module that is switched off is simply not there.
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     const deps = c.get('deps');
-    // The gates of the walk and its Learn count read the same notes: each ticket's once.
-    const learnOnce = withLearnNotesOnce(deps);
+    // The gates of the walk and its Learn count read the same notes: each ticket's once. The
+    // slice card is among them: the gate on a slice marked too big reads it.
+    const learnOnce = withLearnNotesOnce(deps, [SLICE_CARD_MARKER]);
     return c.json<BoardResponse>(
       await buildBoard(deps, chooseTeam(config, c.req.query('team')), {
         logError,

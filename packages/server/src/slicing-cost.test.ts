@@ -16,7 +16,7 @@ const ROADMAP_REQUESTS_BEFORE_NEEDED_BY = 9;
 /** The same with one feature in Later: the 11 it cost before, and two requests for its rough count. */
 const ROADMAP_REQUESTS_WITH_ONE_LATER_FEATURE = 13;
 
-function over(building: number, waiting: number, asked = 0) {
+function over(building: number, waiting: number, asked = 0, moves = false) {
   const stages = [
     ...Array.from({ length: building }, () => 'in-build' as const),
     ...Array.from({ length: waiting }, () => 'committed' as const),
@@ -55,7 +55,15 @@ function over(building: number, waiting: number, asked = 0) {
     { email: 'bot@example.com', token: 'tok' },
     { fetch: jira.fetch },
   );
-  const composed = compose(RangefinderConfigSchema.parse(loadConfig(DEMO)), {});
+  const base = loadConfig(DEMO);
+  const composed = compose(
+    RangefinderConfigSchema.parse({
+      ...base,
+      // With moves on the walk also looks at the gates that guard where each slice sits.
+      ...(moves ? { tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true } } } : {}),
+    }),
+    {},
+  );
   const deps: Deps = { ...composed, tracker, trackerWriter: null, clock: { now: () => NOW } };
   const app = createApp(deps, { logError: () => undefined });
   const get = async (path: string) => {
@@ -129,4 +137,16 @@ test('a feature in Later costs two requests: its ticket, to see that it is a fea
   // Three requests name the feature: the one that read its name before, and these two.
   expect(drawn.made.filter((path) => path.includes('/issue/CLAIM-900'))).toHaveLength(3);
   expect(drawn.requests).toBe(ROADMAP_REQUESTS_WITH_ONE_LATER_FEATURE);
+});
+
+test('the walk, with moves on: the gate on a slice marked too big costs one comment listing for each slice sitting in In build, and none for a slice elsewhere', async () => {
+  const { get } = over(3, 2, 0, true);
+  await get('/api/board');
+  const walk = await get('/api/board');
+  expect(walk.listings).toHaveLength(3);
+  expect(new Set(walk.listings).size).toBe(3);
+  // With moves off there are no gates, and the walk lists no comments at all.
+  const off = over(3, 2);
+  await off.get('/api/board');
+  expect((await off.get('/api/board')).listings).toEqual([]);
 });

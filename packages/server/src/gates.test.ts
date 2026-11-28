@@ -437,7 +437,16 @@ describe('the flow', () => {
 
 describe('never prevented', () => {
   test('for each gate there is, a move that breaks it goes ahead with a comment', async () => {
-    const broken: Record<string, { over: Parameters<typeof make>[0]; key: string; to: string }> = {
+    const broken: Record<
+      string,
+      {
+        over: Parameters<typeof make>[0];
+        key: string;
+        to: string;
+        /** What has to be so before the move, where the sample does not already make it so. */
+        first?: (app: ReturnType<typeof make>['app']) => Promise<void>;
+      }
+    > = {
       'ready-conditions': {
         over: { modules: { specify: true }, board: { limits: { ready: null } } },
         key: 'CLAIM-20',
@@ -454,12 +463,32 @@ describe('never prevented', () => {
         key: 'QUOTE-6',
         to: 'closed',
       },
+      // The sample has one slice in build: with the team's number set to one, a second is asked.
+      'two-active-slices': {
+        over: { board: { limits: { ready: null, 'in-build': null }, activeSlicesLimit: 1 } },
+        key: 'CLAIM-2',
+        to: 'in-build',
+      },
+      'too-big': {
+        over: { board: { limits: { ready: null, 'in-build': null }, activeSlicesLimit: null } },
+        key: 'CLAIM-2',
+        to: 'in-build',
+        first: async (app) => {
+          const res = await app.request('/api/slices/CLAIM-2/card', {
+            method: 'POST',
+            headers: JSON_HEADERS,
+            body: JSON.stringify({ size: 'too-big' }),
+          });
+          expect(res.status).toBe(200);
+        },
+      },
     };
     // Every gate in the registry is tried: a gate added later has to be added here.
     expect(Object.keys(broken).sort()).toEqual(GATES.map((gate) => gate.id).sort());
     for (const gate of GATES) {
-      const { over, key, to } = broken[gate.id] as (typeof broken)[string];
-      const { move, stageOf } = make(over);
+      const { over, key, to, first } = broken[gate.id] as (typeof broken)[string];
+      const { move, stageOf, app } = make(over);
+      await first?.(app);
       const asked = await move(key, { toStage: to });
       expect(asked.body.gates.map((held: Body) => held.id)).toEqual([gate.id]);
       const done = await move(key, { toStage: to, comment: 'because', gates: [gate.id] });
@@ -727,6 +756,8 @@ describe('the report', () => {
     expect(said.body.gates).toEqual([
       { id: 'ready-conditions', name: 'Ready conditions' },
       { id: 'column-limit', name: 'Column limit' },
+      { id: 'two-active-slices', name: 'More than two active slices' },
+      { id: 'too-big', name: 'Too big to start' },
     ]);
     const total: Record<string, number> = {};
     for (const week of said.body.weeks) {
@@ -758,7 +789,12 @@ describe('the report', () => {
     const said = await get(`/api/reporting/report?since=${since}`);
     expect(said.status).toBe(200);
     const counts = said.body.report.gateComments;
-    expect(counts.gates.map((gate: Body) => gate.id)).toEqual(['ready-conditions', 'column-limit']);
+    expect(counts.gates.map((gate: Body) => gate.id)).toEqual([
+      'ready-conditions',
+      'column-limit',
+      'two-active-slices',
+      'too-big',
+    ]);
     const total = counts.weeks.reduce(
       (sum: number, week: Body) => sum + ((week.counts['column-limit'] as number | undefined) ?? 0),
       0,
@@ -914,6 +950,8 @@ describe('on for users without an expectation', () => {
     expect((await get('/api/reporting/gates')).body.gates.map((gate: Body) => gate.id)).toEqual([
       'ready-conditions',
       'column-limit',
+      'two-active-slices',
+      'too-big',
     ]);
   });
 

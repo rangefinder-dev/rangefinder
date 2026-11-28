@@ -1,4 +1,8 @@
-import { DEFAULT_SLICE_NAME_PATTERN, isSliceNamePattern } from '@rangefinder-dev/core';
+import {
+  DEFAULT_ACTIVE_SLICES_LIMIT,
+  DEFAULT_SLICE_NAME_PATTERN,
+  isSliceNamePattern,
+} from '@rangefinder-dev/core';
 import { z } from 'zod';
 
 /**
@@ -62,6 +66,13 @@ export const BoardSummaryFileSchema = z.strictObject({
    * is no gate. Null turns the advice off.
    */
   shapedLimit: z.number().int().min(1).max(1000).nullable().default(2),
+  /**
+   * The most slices one team may have in build at once: the book's "a team has one or two active
+   * slices". More is pointed out on the Team board and in the walk of the board, and a move into
+   * In build that would make one more asks for a comment (the gate `two-active-slices`): it never
+   * prevents anything. Null turns both the advice and the gate off. Only ever set in the file.
+   */
+  activeSlicesLimit: z.number().int().min(1).max(1000).nullable().default(DEFAULT_ACTIVE_SLICES_LIMIT),
   /**
    * The form a slice's name is held to, as a pattern: the book's "Feature, slice N: outcome"
    * unless set. A platform prefix on a title is taken off before the pattern is tried. A slice

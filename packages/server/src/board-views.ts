@@ -1,6 +1,7 @@
 import { SUGGESTED_LIMITS } from '@rangefinder-dev/board-summary';
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  activeSlices,
   type BoardBlocker,
   type BoardCard,
   type BoardColumn,
@@ -118,13 +119,17 @@ export const featureOf = (slice: Slice, flight: FlightData) =>
 export async function buildBoardColumns(
   { tracker, config, clock }: Pick<Deps, 'tracker' | 'config' | 'clock'>,
   team: string | null,
-  options: ReadDefectsOptions = {},
+  options: ReadDefectsOptions & {
+    /** Told the slices the board was made from, so that whoever asked need not read them again. */
+    onSlices?: (slices: readonly Slice[]) => void;
+  } = {},
 ): Promise<BoardColumnsResponse> {
   // Side by side: the defects are one more search, and need not wait for the slices and their tasks.
   const [flight, read] = await Promise.all([
     readFlight({ tracker }, team),
     readBoardDefects(tracker, team, options),
   ]);
+  options.onSlices?.(flight.slices);
   const now = clock.now();
   const { limits, staleAfterDays, countBy, suggestedLimits } = config.board;
 
@@ -220,6 +225,7 @@ export async function buildBoardColumns(
     });
   }
 
+  const active = activeSlices(flight.slices, config.board.activeSlicesLimit);
   return {
     asOf: now.toISOString(),
     countBy,
@@ -229,6 +235,9 @@ export async function buildBoardColumns(
     defects,
     defectsPastBoard: read.pastBoard,
     teamsKnown: read.teamsKnown,
+    // A team with more slices in build than the limit is pointed out: counted from the slices
+    // this answer was made from, so nothing more is read.
+    ...(active ? { activeSlices: active } : {}),
     problems,
   };
 }

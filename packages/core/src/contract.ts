@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ActiveSlicesSchema } from './active-slices.js';
 import { MAX_PRIORITY_NAME } from './defect.js';
 import { GROUP_MOVE_CAP } from './moves.js';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema, RiskTierSchema } from './plan.js';
@@ -423,6 +424,11 @@ export const BoardColumnsResponseSchema = z.object({
    * then nothing to remark on: nobody could have routed it.
    */
   teamsKnown: z.boolean().default(true),
+  /**
+   * Present only when a team has more slices in build than `board.activeSlicesLimit`: those
+   * teams, each with the slices counted. Advice; the gate `two-active-slices` asks at the move.
+   */
+  activeSlices: ActiveSlicesSchema.optional(),
   problems: z.array(TrackerProblemSchema),
 });
 export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;

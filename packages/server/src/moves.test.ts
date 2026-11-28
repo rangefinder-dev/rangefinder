@@ -98,7 +98,20 @@ const fileConfig = (over: Record<string, unknown> = {}): RangefinderConfig =>
     board: NO_LIMITS,
     ...over,
   });
-const NO_LIMITS = { limits: { ready: null, 'in-build': null, 'in-testing': null } };
+// Nor is a team held to a number of active slices here: that gate has its tests in active-slices.test.ts.
+/** The gates that guard a slice's move into In build where a limit is set, in the registry's order. */
+const IN_BUILD_GATES = [
+  ['column-limit', 'Column limit'],
+  ['two-active-slices', 'More than two active slices'],
+  ['too-big', 'Too big to start'],
+] as const;
+/** What a move is answered with when nothing could be read for its gates: each asks all the same. */
+const NOT_CHECKED = IN_BUILD_GATES.map(([id, name]) => ({
+  id,
+  name,
+  reason: `${name} could not be checked just now.`,
+}));
+const NO_LIMITS = { limits: { ready: null, 'in-build': null, 'in-testing': null }, activeSlicesLimit: null };
 const memoryStore = (): Store => openMemoryStore({ key: readKey(newKey(), 'K'), schemas: settingSchemas() });
 const env = { JIRA_EMAIL: 'bot@example.com', JIRA_TOKEN: SHARED_TOKEN };
 
@@ -594,7 +607,12 @@ describe('connecting', () => {
   test('a move that Jira answers 401 marks the connection as needing reconnection', async () => {
     const h = harness();
     await connect(h, ADA, ADA_TOKEN);
-    h.jira.failWhen((call) => call.path.includes('/issue/CLAIM-2'), 401);
+    // Jira answers the person's own request with 401: it is their token that is no longer taken.
+    // (A gate now guards every move of a slice into In build, and reads with the shared account.)
+    h.jira.failWhen(
+      (call) => call.path.includes('/issue/CLAIM-2') && call.headers.authorization === authOf(ADA, ADA_TOKEN),
+      401,
+    );
     const move = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
     expect(move.body.error).toBe('reconnect_needed');
     expect((await h.as(ADA).get('/api/connection')).body).toMatchObject({
@@ -2168,18 +2186,19 @@ describe('a move that breaks a gate', () => {
     h.jira.failWhen((call) => call.method === 'GET' && call.path.includes('/issue/CLAIM-2'), 503);
     const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
-    expect(asked.body.gates).toEqual([
-      {
-        id: 'column-limit',
-        name: 'Column limit',
-        reason: 'Column limit could not be checked just now: the tracker could not be read.',
-      },
-    ]);
+    // Every gate that guards In build asks: none of them could be checked.
+    expect(asked.body.gates).toEqual(
+      IN_BUILD_GATES.map(([id, name]) => ({
+        id,
+        name,
+        reason: `${name} could not be checked just now: the tracker could not be read.`,
+      })),
+    );
     expect(statusOf(h, 'CLAIM-2')).toBe('Ready for Dev');
     const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
       toStage: 'in-build',
       comment: WHY,
-      gates: ['column-limit'],
+      gates: IN_BUILD_GATES.map(([id]) => id),
     });
     expect(done.status).toBe(200);
     expect(statusOf(h, 'CLAIM-2')).toBe('In Dev');
@@ -2211,21 +2230,19 @@ describe('a move that breaks a gate', () => {
       expect([i, over.status, over.body.error]).toEqual([i, 409, 'comment_needed']);
     }
     expect(over.body.error).toBe('comment_needed');
-    expect(over.body.gates).toEqual([
-      { id: 'column-limit', name: 'Column limit', reason: 'Column limit could not be checked just now.' },
-    ]);
+    expect(over.body.gates).toEqual(NOT_CHECKED);
     expect(h.all().length).toBe(asked);
     // And a move with a comment is never refused by it: only the ordinary bound on moves applies.
     const still = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', {
       toStage: 'in-build',
       comment: WHY,
-      gates: ['column-limit'],
+      gates: IN_BUILD_GATES.map(([id]) => id),
     });
     expect(still.status).toBe(200);
     const third = await h.as(ADA).send('POST', '/api/issues/CLAIM-4/move', {
       toStage: 'in-build',
       comment: WHY,
-      gates: ['column-limit'],
+      gates: IN_BUILD_GATES.map(([id]) => id),
     });
     expect([third.status, third.body.error]).toEqual([429, 'too_many_requests']);
   });
@@ -2266,9 +2283,7 @@ describe('a move that breaks a gate', () => {
     const before = h.all().length;
     const fresh = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
     expect([fresh.status, fresh.body.error]).toEqual([409, 'comment_needed']);
-    expect(fresh.body.gates).toEqual([
-      { id: 'column-limit', name: 'Column limit', reason: 'Column limit could not be checked just now.' },
-    ]);
+    expect(fresh.body.gates).toEqual(NOT_CHECKED);
     const made = h.all().slice(before);
     expect(made.map((call) => [call.method, call.path.split('?')[0]])).toEqual([
       ['GET', '/rest/api/3/issue/CLAIM-3'],
