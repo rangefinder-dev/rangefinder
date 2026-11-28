@@ -212,3 +212,130 @@ test('an offer counts towards the same daily limits as a gathering', async () =>
   ]);
   expect(agent.run).toHaveBeenCalledTimes(1);
 });
+
+// --- fix pass: checks before reading, a bound on what is read, and a limit with no store ---
+
+/** Counts what a request asks of the tracker. */
+function counting(deps: Deps) {
+  const calls: string[] = [];
+  const inner = deps.tracker;
+  deps.tracker = new Proxy(inner, {
+    get(target, name) {
+      const value = Reflect.get(target, name, target) as unknown;
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]) => {
+        calls.push(String(name));
+        return (value as (...given: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
+  return calls;
+}
+
+test('overlap asks nothing of the tracker until it is known that the agent may be asked: with no agent, or past the day’s limit, nothing is read', async () => {
+  const none = setup();
+  const quiet = counting(none.deps);
+  const refused = await none.post('/api/requests/overlap', { text: 'A request.' });
+  expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([
+    409,
+    'gather_not_configured',
+  ]);
+  expect(quiet).toEqual([]);
+
+  const { agent } = answering({ overlaps: [] });
+  const limited = setup({ agent, store: true, limits: { perPersonPerDay: 1, perDay: 5 } });
+  expect((await limited.post('/api/requests/overlap', { text: 'A request.' })).status).toBe(200);
+  const calls = counting(limited.deps);
+  const again = await limited.post('/api/requests/overlap', { text: 'A request.' });
+  expect([again.status, ((await again.json()) as { error: string }).error]).toEqual([
+    429,
+    'gather_daily_limit',
+  ]);
+  expect(calls).toEqual([]);
+  expect(agent.run).toHaveBeenCalledTimes(1);
+});
+
+test('overlap reads a bounded amount: the names of at most 100 features, and the answer says how many titles were not given', async () => {
+  const { agent, prompts } = answering({ overlaps: [] });
+  const { post, deps } = setup({ agent });
+  const inner = deps.tracker;
+  const looked: string[] = [];
+  const model = (await inner.listSlices({})).slices[0];
+  if (!model) throw new Error('the sample has slices');
+  deps.tracker = new Proxy(inner, {
+    get(target, name) {
+      if (name === 'listSlices') {
+        return async () => ({
+          slices: Array.from({ length: 350 }, (_, n) => ({
+            ...model,
+            key: `MANY-${n + 1}`,
+            title: `Slice number ${n + 1}`,
+            featureKey: n < 150 ? `FEAT-${n + 1}` : null,
+            kind: undefined,
+          })),
+          problems: [],
+        });
+      }
+      if (name === 'getFeature') {
+        return async (key: string) => {
+          looked.push(key);
+          return { key, title: `Feature ${key}`, url: null };
+        };
+      }
+      const value = Reflect.get(target, name, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const res = await post('/api/requests/overlap', { text: 'A request.' });
+  expect(res.status).toBe(200);
+  const answer = RequestOverlapResponseSchema.parse(await res.json());
+  expect(looked).toHaveLength(100);
+  expect(answer.given).toEqual({ features: 100, slices: 300, notGiven: 100 });
+  expect(answer.notices).toContain(
+    'The agent was given the titles of the first 300 slices and the first 100 features: 50 slices and 50 features were not read or not given.',
+  );
+  expect(prompts[0]).toContain('Slice number 300');
+  expect(prompts[0]).not.toContain('Slice number 301');
+});
+
+test('with no store these offers are still counted for the day, in memory, by the same numbers: asking is never unbounded', async () => {
+  const { agent } = answering({ known: ['x'], overlaps: [], candidates: [] });
+  const { post } = setup({ agent, limits: { perPersonPerDay: 2, perDay: 3 } });
+  expect((await post('/api/requests/summary', { text: 'A request.' })).status).toBe(200);
+  expect((await post('/api/requests/overlap', { text: 'A request.' })).status).toBe(200);
+  const third = await post('/api/requests/summary', { text: 'A request.' });
+  expect([third.status, ((await third.json()) as { error: string }).error]).toEqual([
+    429,
+    'gather_daily_limit',
+  ]);
+  // Another person has their own count, until everyone together reaches the day's.
+  const other = { ...JSON_HEADERS, 'x-test-user': 'ben' };
+  expect((await post('/api/requests/summary', { text: 'A request.' }, other)).status).toBe(200);
+  expect((await post('/api/requests/summary', { text: 'A request.' }, other)).status).toBe(429);
+  expect(agent.run).toHaveBeenCalledTimes(3);
+  // How many are left is said even with no store.
+  const fresh = setup({
+    agent: answering({ known: ['x'] }).agent,
+    limits: { perPersonPerDay: 2, perDay: 3 },
+  });
+  const first = RequestSummaryResponseSchema.parse(
+    await (await fresh.post('/api/requests/summary', { text: 'A request.' })).json(),
+  );
+  expect(first.leftToday).toBe(1);
+});
+
+test('with no store an offer the agent failed to give is not counted', async () => {
+  let fail = true;
+  const agent: AgentRuntime = {
+    run: async ({ prompt }: { prompt: string }) => {
+      if (fail) throw new PortUnavailableError('agent');
+      const marker = /"marker": "([0-9a-f]+)"/.exec(prompt)?.[1] ?? 'none';
+      return { text: JSON.stringify({ marker, known: ['x'] }) };
+    },
+  };
+  const { post } = setup({ agent, limits: { perPersonPerDay: 1, perDay: 5 } });
+  expect((await post('/api/requests/summary', { text: 'A request.' })).status).toBe(502);
+  fail = false;
+  expect((await post('/api/requests/summary', { text: 'A request.' })).status).toBe(200);
+  expect((await post('/api/requests/summary', { text: 'A request.' })).status).toBe(429);
+});

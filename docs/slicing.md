@@ -130,7 +130,8 @@ With `modules.specify` on and an `agent` configured, a model can draft three thi
 
 - **Candidate slices** are text to copy into the tracker. One that repeats an existing slice is left out.
 - **The summary** is in the book's shape: who asked, the outcome wanted, what is known, what is not. What the request does not say is said to be not said, never filled in.
-- **Overlap** is advice. An overlap that names a title that was not given is left out and counted: a model cannot invent what exists.
+- **Overlap** is advice. An overlap that names a title that was not given is left out and counted: a model cannot invent what exists. Nothing is asked of the tracker until sign-in, the configuration and the day's limits have been checked. Then one list of the slices in flight is read and the names of at most 100 features, four at a time; at most 300 slice titles are given. The page says how many slices and features were not read or not given.
+- **Limits with no store.** These three offers are counted for the day by `specify.limits` whether or not a `store` is configured: in the store where there is one, and otherwise in the server's memory, as the second opinion on a plan is, so asking a model is never unbounded. The count in memory starts again when the server does.
 
 Rangefinder holds no description of a feature (only its key, title and address), so the candidate slices are drafted from the title, the existing slices and whatever the person pastes.
 

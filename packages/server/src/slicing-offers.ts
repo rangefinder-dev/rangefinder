@@ -94,9 +94,19 @@ export async function requestSummary(
   };
 }
 
+/** The most features whose names are read for one look at overlap. More are counted and said. */
+export const MAX_OVERLAP_FEATURES = 100;
+const FEATURES_AT_ONCE = 4;
+
 /**
  * Where a pasted request appears to overlap with the features and slices there are, from their
  * titles only: no key, no intent, no team and no person is given to the model. Advice.
+ *
+ * Nothing is asked of the tracker until it is known that the agent may be asked: sign-in,
+ * configuration and the day's limits are checked first, by `asking`. Then one list of the slices
+ * in flight is read, and the names of at most MAX_OVERLAP_FEATURES features, a few at a time; at
+ * most MAX_OVERLAP_TITLES slice titles are given. What was not read or not given is counted, and
+ * the answer says so.
  */
 export async function requestOverlap(
   specifying: Specifying,
@@ -104,31 +114,39 @@ export async function requestOverlap(
   request: RequestText,
   user: User,
 ): Promise<RequestOverlapResponse> {
-  const { slices } = await deps.tracker.listSlices({});
-  const own = slices.filter((slice) => workKind(slice) === 'slice');
-  const featureKeys = [...new Set(own.flatMap((slice) => slice.featureKey ?? []))];
-  const features: string[] = [];
-  for (const key of featureKeys.slice(0, MAX_OVERLAP_TITLES)) {
-    const feature = await deps.tracker.getFeature(key);
-    if (feature) features.push(feature.title);
-  }
-  const titles = own.map((slice) => slice.title);
-  const given = titles.slice(0, MAX_OVERLAP_TITLES);
+  let given = { features: 0, slices: 0 };
+  let notGiven = { features: 0, slices: 0 };
   const asked = await specifying.asking<{ overlaps: RequestOverlapResponse['overlaps'] }>(
     deps,
     user,
-    (agent) => offerOverlap({ text: tidySourceText(request.text), features, slices: given, agent }),
+    async (agent) => {
+      const { slices } = await deps.tracker.listSlices({});
+      const own = slices.filter((slice) => workKind(slice) === 'slice');
+      const featureKeys = [...new Set(own.flatMap((slice) => slice.featureKey ?? []))];
+      const looked = featureKeys.slice(0, MAX_OVERLAP_FEATURES);
+      const features: string[] = [];
+      for (let at = 0; at < looked.length; at += FEATURES_AT_ONCE) {
+        const read = await Promise.all(
+          looked.slice(at, at + FEATURES_AT_ONCE).map((key) => deps.tracker.getFeature(key)),
+        );
+        for (const feature of read) if (feature) features.push(feature.title);
+      }
+      const titles = own.map((slice) => slice.title).slice(0, MAX_OVERLAP_TITLES);
+      given = { features: features.length, slices: titles.length };
+      notGiven = { features: featureKeys.length - looked.length, slices: own.length - titles.length };
+      return offerOverlap({ text: tidySourceText(request.text), features, slices: titles, agent });
+    },
   );
-  const notGiven = titles.length - given.length + Math.max(0, featureKeys.length - MAX_OVERLAP_TITLES);
+  const said = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
   return {
     draftedBy: asked.draftedBy,
     overlaps: asked.made.overlaps,
-    given: { features: features.length, slices: given.length, notGiven },
+    given: { ...given, notGiven: notGiven.features + notGiven.slices },
     notices: [
       ...asked.notices,
-      ...(notGiven > 0
+      ...(notGiven.features + notGiven.slices > 0
         ? [
-            `Only the first ${MAX_OVERLAP_TITLES} titles of each kind were given to the agent: ${notGiven} were not.`,
+            `The agent was given the titles of the first ${MAX_OVERLAP_TITLES} slices and the first ${MAX_OVERLAP_FEATURES} features: ${said(notGiven.slices, 'slice', 'slices')} and ${said(notGiven.features, 'feature', 'features')} were not read or not given.`,
           ]
         : []),
     ],

@@ -80,7 +80,7 @@ interface Held {
  * The same counting the store does, in memory, for a deployment with no store: so that asking a
  * model is never unbounded. It starts again with the server; the store's does not.
  */
-class MemoryUsage {
+export class MemoryUsage {
   readonly #counts = new Map<string, number>();
   #day = '';
   #roll(day: string): void {
