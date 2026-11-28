@@ -7,7 +7,7 @@ import {
   reviewDateSaid,
 } from '@rangefinder-dev/core';
 import { today } from './learn.js';
-import { readReleasedLearn } from './learn-undecided.js';
+import { type ReleasedReading, readReleasedLearn } from './learn-undecided.js';
 
 /*
  * The diary. "Put the decision in the diary": the slices due for review, and the review dates of
@@ -19,8 +19,13 @@ import { readReleasedLearn } from './learn-undecided.js';
 type DiaryDeps = Pick<Deps, 'tracker' | 'clock' | 'config'>;
 
 /** The slices whose review date is today or past and that have no Learn decision, oldest first. */
-export async function dueForReview(deps: DiaryDeps, team: string | null): Promise<LearnDue> {
-  const { read, notRead } = await readReleasedLearn(deps, team);
+export async function dueForReview(
+  deps: DiaryDeps,
+  team: string | null,
+  /** A reading made already for the same answer: nothing is then read again. */
+  reading?: ReleasedReading,
+): Promise<LearnDue> {
+  const { read, notRead } = reading ?? (await readReleasedLearn(deps, team));
   const day = today(deps);
   const due = read
     .flatMap((one) => {

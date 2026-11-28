@@ -5,6 +5,7 @@ import {
   LearnDecisionRequestSchema,
   type LearnDue,
   type LearnList,
+  type LearnReleased,
   type LearnResponse,
   MAX_LEARN_KEYS,
   type ReleasedNotDecided,
@@ -21,7 +22,7 @@ import {
   writeExpectation,
 } from './learn.js';
 import { dueForReview, reviewCalendar, reviewEvents } from './learn-diary.js';
-import { releasedNotDecidedFor } from './learn-undecided.js';
+import { readReleasedLearn, releasedNotDecidedFor } from './learn-undecided.js';
 
 type Env = {
   Variables: { user: User; deps: Deps };
@@ -105,6 +106,20 @@ export function registerLearnRoutes(app: Hono<Env>, on: boolean, options: LearnR
     answering<ReleasedNotDecided>((c) => {
       const deps = c.get('deps');
       return releasedNotDecidedFor(deps, chooseTeam(deps.config, c.req.query('team')));
+    }),
+  );
+  // What the Upstream page shows of Learn, both parts from ONE reading of the released slices:
+  // the page makes this one call, and nothing is read twice.
+  app.get(
+    '/api/learn/released',
+    answering<LearnReleased>(async (c) => {
+      const deps = c.get('deps');
+      const team = chooseTeam(deps.config, c.req.query('team'));
+      const reading = await readReleasedLearn(deps, team);
+      return {
+        undecided: await releasedNotDecidedFor(deps, team, reading),
+        due: await dueForReview(deps, team, reading),
+      };
     }),
   );
   // The diary: what is due for review, with the expectation beside each. Reads only.

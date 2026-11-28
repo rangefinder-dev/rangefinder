@@ -8,7 +8,7 @@ import {
   stageIndex,
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
-import { readDecisionNote, readExpectationNote, today } from './learn.js';
+import { learnNotesOnce, readDecisionNote, readExpectationNote, today } from './learn.js';
 import { inBatches } from './slices.js';
 
 /*
@@ -25,6 +25,12 @@ export const MAX_LEARN_READ = 60;
 const AT_ONCE = 4;
 
 type UndecidedDeps = Pick<Deps, 'tracker' | 'clock' | 'config'>;
+
+/** One reading of the released slices and their Learn notes. */
+export interface ReleasedReading {
+  read: ReleasedLearn[];
+  notRead: number;
+}
 
 export interface ReleasedLearn {
   slice: Slice;
@@ -60,11 +66,13 @@ export async function readReleasedLearn(
     // The longest untouched first: it is the old ones that were never looked at.
     .sort((a, b) => ((a.updatedAt ?? '') < (b.updatedAt ?? '') ? -1 : 1));
   const looked = wanted.slice(0, MAX_LEARN_READ);
+  // One reading of each ticket's comments serves both kinds of note.
+  const notes = { tracker: learnNotesOnce(deps.tracker) };
   const read = await inBatches(looked, AT_ONCE, async (slice): Promise<ReleasedLearn> => {
     try {
       const [expected, decided] = await Promise.all([
-        readExpectationNote(deps, slice.key),
-        readDecisionNote(deps, slice.key),
+        readExpectationNote(notes, slice.key),
+        readDecisionNote(notes, slice.key),
       ]);
       return {
         slice,
@@ -116,8 +124,10 @@ function counted(deps: UndecidedDeps, read: readonly ReleasedLearn[]) {
 export async function releasedNotDecidedFor(
   deps: UndecidedDeps,
   team: string | null,
+  /** A reading made already for the same answer: nothing is then read again. */
+  reading?: ReleasedReading,
 ): Promise<ReleasedNotDecided> {
-  const { read, notRead } = await readReleasedLearn(deps, team);
+  const { read, notRead } = reading ?? (await readReleasedLearn(deps, team));
   const { teams, passed } = counted(deps, read);
   return {
     team,
@@ -134,8 +144,12 @@ export async function releasedNotDecidedFor(
 }
 
 /** For the walk of the board: those past their review date, oldest first, and the counts for the team shown. */
-export async function boardLearn(deps: UndecidedDeps, team: string | null): Promise<BoardLearn> {
-  const { read, notRead } = await readReleasedLearn(deps, team);
+export async function boardLearn(
+  deps: UndecidedDeps,
+  team: string | null,
+  reading?: ReleasedReading,
+): Promise<BoardLearn> {
+  const { read, notRead } = reading ?? (await readReleasedLearn(deps, team));
   const { teams, passed } = counted(deps, read);
   const sum = (field: 'notReached' | 'passed' | 'noDate') => teams.reduce((all, one) => all + one[field], 0);
   return {

@@ -1426,17 +1426,12 @@ describe('released and not decided, on the Released column', () => {
   const serve = (teams: unknown[], release = true) => {
     const fetchMock = mockFetch();
     fetchMock.mockImplementation(async (input) =>
-      String(input).startsWith('/api/learn/undecided')
-        ? jsonResponse(200, undecided(teams))
-        : String(input).startsWith('/api/learn/due')
-          ? jsonResponse(200, {
-              team: null,
-              generatedAt: '2026-11-28T09:00:00.000Z',
-              due: [],
-              more: 0,
-              notRead: 0,
-            })
-          : jsonResponse(200, sixColumns()),
+      String(input).startsWith('/api/learn/released')
+        ? jsonResponse(200, {
+            undecided: undecided(teams),
+            due: { team: null, generatedAt: '2026-11-28T09:00:00.000Z', due: [], more: 0, notRead: 0 },
+          })
+        : jsonResponse(200, sixColumns()),
     );
     render(
       <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: true, release }}>
@@ -1461,8 +1456,9 @@ describe('released and not decided, on the Released column', () => {
     expect(
       fetchMock.mock.calls
         .map((call) => String(call[0]))
-        .filter((url) => url.startsWith('/api/learn/undecided')),
-    ).toEqual(['/api/learn/undecided']);
+        // One call for everything the page shows of Learn: the server reads the released slices once.
+        .filter((url) => url.startsWith('/api/learn')),
+    ).toEqual(['/api/learn/released']);
   });
 
   it('says none when there is none, and asks nothing with the release module off', async () => {
@@ -1490,10 +1486,9 @@ describe('due for review, on the Upstream page', () => {
   const serve = (answer: unknown, release = true) => {
     const fetchMock = mockFetch();
     fetchMock.mockImplementation(async (input) =>
-      String(input).startsWith('/api/learn/due')
-        ? jsonResponse(200, answer)
-        : String(input).startsWith('/api/learn/undecided')
-          ? jsonResponse(200, {
+      String(input).startsWith('/api/learn/released')
+        ? jsonResponse(200, {
+            undecided: {
               team: null,
               generatedAt: '2026-11-28T09:00:00.000Z',
               teams: [],
@@ -1501,8 +1496,10 @@ describe('due for review, on the Upstream page', () => {
               more: 0,
               notRead: 0,
               notes: [],
-            })
-          : jsonResponse(200, sixColumns()),
+            },
+            due: answer,
+          })
+        : jsonResponse(200, sixColumns()),
     );
     render(
       <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: true, release }}>

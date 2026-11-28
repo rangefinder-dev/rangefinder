@@ -521,3 +521,10 @@ export function dueLine(due: number): string | null {
   if (due <= 0) return null;
   return `Due for a Learn review: ${due} slice${due === 1 ? '' : 's'} released with the review date reached and no decision.`;
 }
+
+/** What the Upstream page shows of Learn, answered together from one reading of the released slices. */
+export const LearnReleasedSchema = z.strictObject({
+  undecided: ReleasedNotDecidedSchema,
+  due: LearnDueSchema,
+});
+export type LearnReleased = z.infer<typeof LearnReleasedSchema>;

@@ -31,7 +31,7 @@ import { api } from './api';
 import { matchingText, ShowMore, useCap, useHeadsHeight } from './board-cells';
 import { ALL_FOLDED, FoldsSchema, isLaneFolded, laneId, NO_FOLDS, withFold } from './board-folds';
 import { BoardLoadError, compareKeys, plural, ScrollRegion, useNarrow } from './board-shared';
-import { DueForReview, undecidedWords, useDueForReview, useReleasedNotDecided } from './learn-upstream';
+import { DueForReview, undecidedWords, useLearnReleased } from './learn-upstream';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { MoveStatusLine, MovesBoard, RankControls, useDropZones, useMoveCard, useMover } from './moves';
@@ -692,9 +692,9 @@ function Board({ board }: { board: UpstreamResponse }) {
   const aheadOver = ahead === null || ahead.limit === null ? [] : ahead.teams.filter((one) => one.over);
   // Learn, only with the release module on: how much is released and not yet decided.
   const releaseOn = useModules()?.release === true;
-  const undecided = useReleasedNotDecided(releaseOn, query);
-  const undecidedLine = undecided === null ? null : undecidedWords(undecided.teams);
-  const due = useDueForReview(releaseOn, query);
+  const learn = useLearnReleased(releaseOn, query);
+  const undecidedLine = learn === null ? null : undecidedWords(learn.undecided.teams);
+  const due = learn?.due ?? null;
   const within = windowInWords(board.releasedWithinDays);
   // The counts of released and closed slices are only of those inside the window, so the sentence says the window.
   const lede = whereInWords(board.cards)

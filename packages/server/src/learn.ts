@@ -29,6 +29,7 @@ import {
 import {
   type NoteReader,
   newestReadable,
+  notesOnce,
   oneAtATime,
   PortUnavailableError,
   readStructuredNote,
@@ -137,6 +138,39 @@ export function shownDecisions(note: LearnDecisionNote | null): LearnDecisions {
   return { current: current ? shownDecision(current) : null, replaced: replaced.map(shownDecision) };
 }
 
+/**
+ * A reader that reads each ticket's comments once for both kinds of Learn note. Made for one
+ * request and thrown away: it must never outlive a write.
+ */
+export const learnNotesOnce = (reader: NoteReader): NoteReader =>
+  notesOnce(reader, [EXPECTATION_MARKER, DECISION_MARKER]);
+
+/**
+ * The same dependencies, with each ticket's Learn notes read once however many parts of one
+ * request ask for them (the gates of the walk, and what is released and not decided). For one
+ * read-only request: it must never outlive a write.
+ */
+export function withLearnNotesOnce<D extends Pick<Deps, 'tracker'>>(deps: D): D {
+  const once = learnNotesOnce(deps.tracker);
+  const tracker = new Proxy(deps.tracker, {
+    get(target, property) {
+      if (property === 'getNote') return once.getNote.bind(once);
+      // Asked for several kinds together: answered from the same one reading, kind by kind.
+      if (property === 'getNotes') {
+        return async (sliceKey: string, markers: readonly string[]) =>
+          Object.fromEntries(
+            await Promise.all(
+              markers.map(async (marker) => [marker, await once.getNote(sliceKey, marker)] as const),
+            ),
+          );
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return { ...deps, tracker };
+}
+
 export const today = (deps: Pick<Deps, 'clock'>): string => deps.clock.now().toISOString().slice(0, 10);
 export const personName = (user: User): string =>
   brief(user.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), 80) || 'a signed-in person';
@@ -226,9 +260,10 @@ async function flagRemovalOf(
 }
 
 async function page(deps: LearnDeps, slice: Slice): Promise<LearnResponse> {
+  const notes = { tracker: learnNotesOnce(deps.tracker) };
   const [kept, decided] = await Promise.all([
-    readExpectationNote(deps, slice.key),
-    readDecisionNote(deps, slice.key),
+    readExpectationNote(notes, slice.key),
+    readDecisionNote(notes, slice.key),
   ]);
   const decision = shownDecisions(decided.note);
   return {

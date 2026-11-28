@@ -1,9 +1,8 @@
 import {
   expectationLineSaid,
   type LearnDue,
-  LearnDueSchema,
-  type ReleasedNotDecided,
-  ReleasedNotDecidedSchema,
+  type LearnReleased,
+  LearnReleasedSchema,
   type TeamUndecided,
 } from '@rangefinder-dev/core/model';
 import { useEffect, useState } from 'react';
@@ -26,32 +25,17 @@ export function undecidedWords(teams: readonly TeamUndecided[]): string {
   return `Released and not decided: ${slices(total)}. ${passed} at or past the review date, ${notReached} not yet at it, ${noDate} with no review date.`;
 }
 
-/** Released and not decided for the team shown. Null until it is in, where it cannot be read, and with the module off. */
-export function useReleasedNotDecided(on: boolean, teamQuery: string): ReleasedNotDecided | null {
-  const [held, setHeld] = useState<{ query: string; value: ReleasedNotDecided } | null>(null);
+/**
+ * What the Upstream page shows of Learn for the team shown, in ONE call: the server reads the
+ * released slices once for both parts. Null until it is in, where it cannot be read, and with
+ * the module off.
+ */
+export function useLearnReleased(on: boolean, teamQuery: string): LearnReleased | null {
+  const [held, setHeld] = useState<{ query: string; value: LearnReleased } | null>(null);
   useEffect(() => {
     if (!on) return;
     let live = true;
-    learnRequest(`/api/learn/undecided${teamQuery}`, ReleasedNotDecidedSchema).then(
-      (value) => {
-        if (live) setHeld({ query: teamQuery, value });
-      },
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [on, teamQuery]);
-  return on && held?.query === teamQuery ? held.value : null;
-}
-
-/** What is due for review for the team shown. Null until it is in, where it cannot be read, and with the module off. */
-export function useDueForReview(on: boolean, teamQuery: string): LearnDue | null {
-  const [held, setHeld] = useState<{ query: string; value: LearnDue } | null>(null);
-  useEffect(() => {
-    if (!on) return;
-    let live = true;
-    learnRequest(`/api/learn/due${teamQuery}`, LearnDueSchema).then(
+    learnRequest(`/api/learn/released${teamQuery}`, LearnReleasedSchema).then(
       (value) => {
         if (live) setHeld({ query: teamQuery, value });
       },
