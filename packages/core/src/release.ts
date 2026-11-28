@@ -405,6 +405,35 @@ export const SliceFlagSchema = z.object({
 });
 export type SliceFlag = z.infer<typeof SliceFlagSchema>;
 
+/** One of the tester's two questions as somebody answered it: yes or no, with a line, who and when. */
+export const MAX_TESTER_LINE = 300;
+export const TesterAnswerSchema = z.object({
+  answer: z.enum(['yes', 'no']),
+  /** One line in the person's own words. May be empty. */
+  line: z.string().max(MAX_TESTER_LINE),
+  by: z.string().max(200),
+  at: z.iso.datetime(),
+});
+export type TesterAnswer = z.infer<typeof TesterAnswerSchema>;
+
+/**
+ * The tester's two questions about a slice's proof. Null is "not said": nobody has answered.
+ * They advise the people deciding on a release. Nothing is gated on them.
+ */
+export const TesterAnswersSchema = z.object({
+  /** "Are the tests part of the automated build?" */
+  automatedBuild: TesterAnswerSchema.nullable(),
+  /** "Is anything left to test by hand?" */
+  leftByHand: TesterAnswerSchema.nullable(),
+});
+export type TesterAnswers = z.infer<typeof TesterAnswersSchema>;
+
+export const TESTER_QUESTIONS = {
+  'automated-build': { field: 'automatedBuild', asks: 'Are the tests part of the automated build?' },
+  'left-by-hand': { field: 'leftByHand', asks: 'Is anything left to test by hand?' },
+} as const;
+export type TesterQuestion = keyof typeof TESTER_QUESTIONS;
+
 export const SliceProofResponseSchema = z.object({
   /** Whether anything can be recorded: writing to the tracker is switched on. */
   canWrite: z.boolean(),
@@ -430,5 +459,10 @@ export const SliceProofResponseSchema = z.object({
     known: z.boolean(),
   }),
   notes: z.array(z.string().max(600)).max(20),
+  /**
+   * The tester's two questions, as answered. Each is "not said" (null) until a person answers.
+   * Left out by a server from before the questions: the page then reads both as not said.
+   */
+  tester: TesterAnswersSchema.optional(),
 });
 export type SliceProofResponse = z.infer<typeof SliceProofResponseSchema>;

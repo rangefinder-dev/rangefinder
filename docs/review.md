@@ -28,11 +28,92 @@ It needs `sourceControl` configured ([github.md](github.md)). The model part nee
 - Attention signals: guards that were removed, high-risk changes the description does not mention, shortcuts left in (`TODO`, "for now") with no limit or trigger, files changed that the description said were out of scope.
 - Example coverage, when the slice is known: which examples a changed test names. A slice built over several pull requests is expected to look partly uncovered in each one.
 
-**From the model, when an agent is configured.** Only the lenses the diff triggers are run (correctness, adversarial, security, tests, structure, architecture, contracts, intent and others; 15 in all). Each finding has a risk, a lens, the file and lines, what is wrong and a suggested action. Findings are ranked, at most five nits are kept, and a finding that does not point at lines actually in the diff is dropped.
+**From the model, when an agent is configured.** Only the lenses the diff triggers are run (correctness, adversarial, security, tests, structure, architecture, contracts, intent and others; 15 in all). Each finding has a risk, a lens, the file and lines, what is wrong and a suggested action. Findings are ranked, at most five nits are kept, and a finding that does not point at lines actually in the diff is dropped. Each finding is then tested by a second, separate pass before a person sees it (below).
+
+## The checker is not the builder
+
+The model that reviews is set up as a checker, and the prompts are pinned by tests to say so:
+
+- **It starts fresh.** Each pass is one call with nothing carried over. It is told it did not build the change and has not seen how the change was built or the reasoning behind it.
+- **It does not see the builder's reasoning.** The pull request's title and description are given under "What the author says", as the claims of whoever built the change: claims to test against the diff, never facts. A change that does something the author does not mention, or does not do what the author says, is a finding. Commit messages are not given at all.
+- **It is asked to prove the work wrong:** to look for the input, the sequence or the caller that makes the change fail, and to say nothing where it cannot.
+
+The second check of each finding (below) has the same stance toward the finding, and is given nothing the author says.
+
+## Tests changed
+
+A test changed so that the build passes is a finding in itself. These are found **by rule, from the diff, with no model**, so they are there with `--no-model` too. They are shown first: at the top of the summary comment and first on the review screen, under **Tests changed**, each with its file and line.
+
+| What is pointed out        | How it is recognised                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| :------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A test newly switched off  | An added call to a test function with `.skip`, `.fixme`, `.skipIf(...)`, `.runIf(...)`, `.fails` or `.failing` among its modifiers (so `it.concurrent.skip` too), **whatever its first argument is** (`it.skip(TITLE, ...)`, `test.skip(true, "flaky")`) and when the title is on the next line; or `xit(`, `xtest(`, `xdescribe(` with a title. Not when the line it replaced was already so, or the same line was only moved.                                                                                 |
+| A test marked todo or only | An added `it.todo` or `test.todo`; an added `.only` (behind other modifiers too), `fit(` or `fdescribe(`.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| A deleted test             | A removed `it("name"` or `test("name"` (the title may be on the next line); a deleted test file. **A removed test is called moved only when the same test, title and body word for word, is added in the same change**: it is then said once, as "Looks like a test was moved ...". Anything else removed is reported as deleted, a renamed test included: it is better to report a move as a possible deletion than to hide a deletion. A test whose opening line alone was edited stays, and nothing is said. |
+| A deleted assertion        | More `expect(` or `assert` calls removed than added in a test that stays. Counted for each surviving test on its own, whatever else that part of the diff holds (a moved test, a new test beside it), and by call, not by line: two joined on one line are two.                                                                                                                                                                                                                                                 |
+| A raised timeout           | A line with a timeout whose one number went up, in a test or in the Vitest, Jest, Playwright, Cypress, Karma, WebdriverIO or Mocha config.                                                                                                                                                                                                                                                                                                                                                                      |
+| A loosened threshold       | An assertion whose one number became more permissive: `toBeLessThan` and its kin raised, `toBeGreaterThan` and its kin lowered, fewer digits in `toBeCloseTo`, a larger `tolerance`, `threshold`, `epsilon`, `delta` or `margin`; a coverage threshold lowered in the runner's config.                                                                                                                                                                                                                          |
+| A snapshot rewritten       | A `.snap` (or `__snapshots__/`, `.ambr`) file with at least 10 lines removed that are at least 80% of the old lines the diff shows.                                                                                                                                                                                                                                                                                                                                                                             |
+| A retry added              | An added `retry:` or `retries:` with a number, `jest.retryTimes(n)`, `this.retries(n)`, `@flaky`, `@retry`, `--retries`.                                                                                                                                                                                                                                                                                                                                                                                        |
+
+- **A test function is matched only as a call at the start of a statement.** So `.skip(` inside a string or a comment is not a skipped test, and `model.fit(data)` or `clf.fit(X, y)` is not a focused one. A bare `fit(` or `xit(` counts only with a title, so `fit(X, y)` is left alone.
+- Each is worded as what it looks like and why, and asks to be told otherwise: "Looks like a test was switched off because `it.skip` was added here: say if it is not so." A rule cannot know why a test changed, and there are good reasons for each of these.
+- **Languages.** Built for JavaScript and TypeScript tests (Vitest, Jest, Mocha, Jasmine, Playwright). Also recognised: a test switched off in Python (`@pytest.mark.skip`, `skipif`, `xfail`, `@unittest.skip`), Go (`t.Skip`), JUnit (`@Ignore`, `@Disabled`), NUnit (`[Ignore]`) and Rust (`#[ignore]`); a deleted `def test_...` or `func Test...`; `assert` style assertions. Anything else is not recognised, and nothing is said about it.
+- Only test files, snapshot files and test runner config are read for this. At most 50 are found by name; 20 are listed in the comment and on the screen, and both say how many more there are. The work is linear in the size of the diff.
+- They are not findings to decide on and they are not counted in the totals: they are where to look first.
+
+## The second check: a finding is tested before a person sees it
+
+After the finding pass, each finding is given to a **separate model call that is asked to prove it wrong**. That call starts fresh. It is given the one finding, the part of the diff the finding points at, and the file around those lines as the change leaves it (40 lines either side, when the file can be read). It is not given the reasoning behind the finding, the other findings, the pull request's description, the slice, the plan or the guidance. It answers one of three things:
+
+| Answer      | What happens to the finding                                                                                                                                                                                                                                          |
+| :---------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stands      | Shown, with "Checked: it stands" and the evidence the check named.                                                                                                                                                                                                   |
+| disproved   | **A medium or high finding stays a finding**, counted and decided on like any other, with "A second check argued against this: ..." shown on it. Only a **low** finding (low, design or nit) is folded under **Raised and disproved**, with its risk and the reason. |
+| cannot tell | Shown, marked **not confirmed**, with what the check would have needed to see.                                                                                                                                                                                       |
+
+**A model may add to what a person sees. It never takes a medium or high finding out of view.** One model call arguing that a high finding is wrong is information for the person deciding, not a reason to hide the finding. The summary says how many findings the second check argued against and how many low ones were folded.
+
+- **The cap.** At most 10 findings are checked in one review, most severe first (`review.disprove.cap`, 0 to 50). Findings beyond the cap are kept and marked **not checked**, and a note says how many.
+- **Not checked** also covers a finding about the change as a whole (it names no lines to hold it against; no call is made), and a check that failed or gave an answer that could not be read. A finding is never taken away because its check failed.
+- **What it costs.** Before this pass a review was one model call. Now it is one call plus one for each finding that names lines, up to the cap: at most 11 with the default. A review with no findings is still one call.
+- **Switching it off.** `review: { disprove: { enabled: false } }` in the config file. The review is then exactly what it was: one call, and nothing says "checked". It is on by default and runs only where a model is configured. It uses the same `agent` as the finding pass, with the same limits and timeouts; the review has no daily limit of its own.
+- The check's words are a model's, about text anyone could have written: they are shown as text and made inert like any finding's.
+
+## Only what this change introduced
+
+A finding has to point at lines the diff shows, and both passes are asked the same question: **was this already so before the change?**
+
+- The finding pass is told to leave such a fault out, or to mark it when a reader needs to know of it. The second check answers the question for every finding it tests.
+- **A medium or high finding is never moved to "Already there before this change", by either pass, whatever lines it names.** It stays a finding, counted and decided on, with the model's view shown on it as a note ("The second check thinks this may have been so before the change: ..."). So a finding about removed code, such as a deleted authorisation check, which can only point at the unchanged lines around the deletion, cannot be taken out of view by a model saying it was already so.
+- **A low, design or nit finding is moved only when a model says it was already so AND code finds that none of the lines it names lie in a changed hunk.** A hunk is changed when the change added or removed anything in it, and the whole hunk counts, its unchanged lines too: anything in or beside a deletion or an addition touches the change. A finding that names no lines is never moved.
+- **In practice little is moved.** A finding can only name lines the diff shows, and a diff as git writes it shows only hunks in which something changed. The list fills only from a diff that carries a part where nothing changed. The list says what code checked and what is only the review's view.
+- That list is folded, in the summary comment and on the review screen, and says which pass said so. What is in it is not counted in any total, not posted inline, and has nothing to decide.
+
+**Nothing is dropped without being counted and said.** Every list the review cuts says how many it holds and how many are not shown, in the comment, on the screen and in the record: disproved (20 listed), already there (20), tests changed (20 in the comment and on the screen), rules files (20), notes on the run (20), the model's reading of the examples (20), and out-of-scope lines given to the model (50, with a note).
+
+**Rules as they stood before the change.** The change is judged by the rules it started from:
+
+- The repo's `.rangefinder/*.md` guidance is read from the base branch (see Guidance below).
+- Where the change edits a lint, type-check, format or test-runner configuration file, the review reads that file **at the merge base of the pull request** (the commit where its branch left the base branch; up to 5 files) and gives the model that version as "the rules as they stood before this change". The head of the base branch is not used for this: it may have moved on since, and hold newer rules than the change started from.
+- **Nothing claims more than was done.** If the merge base cannot be read (the code host names none, or the adapter cannot say), or a file is not there at the merge base, cannot be read, or is past the 5 read, the model is told which earlier versions it does not have, and the comment and the screen say "The earlier version of `biome.json` could not be read, so the change was not judged by it as it stood before the change" in place of saying it was. Where no model ran, they say nothing was judged by these files: they are pointed out by rule.
+- **A change that edits its own rules is pointed out, by rule, with no model:** "This change edits its own rules", with the files, in the summary comment and on the review screen. Recognised as guidance: `.rangefinder/*.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CONTRIBUTING.md`, `.cursorrules`, `.cursor/rules/`, `.github/copilot-instructions.md`. Recognised as lint or config: Biome, ESLint, Prettier, `tsconfig*.json`, `.editorconfig`, Stylelint, the Vitest, Jest, Playwright and Cypress config files, Ruff, Flake8, Pylint, mypy, `setup.cfg`, `tox.ini`, `pytest.ini`, golangci-lint, RuboCop, Checkstyle, PMD and detekt. A rules file under another name is not recognised.
+- **The `.rangefinder/` guidance is read at the merge base too**, where the code host gives one. Where it does not, the guidance is read from the base branch as it stands now, and for a change that edits guidance the comment and the screen say so ("The guidance files were read as they stand on the base branch now, which may not be how they stood when this change began") in place of claiming the change was judged by them as they stood before it.
+
+## Against the specification
+
+Where the pull request can be tied to a slice (below) and that slice has a specification ([specify.md](specify.md), with `modules.specify` on), the change is held against it:
+
+- **The examples**, as before: the model says which examples a changed test checks, and raises an example the change appears to break or not to meet.
+- **What the specification says is out of scope.** Each out-of-scope line is given to the model with its why, marked as a reason and not a rule. Work that a line says is not part of this slice is raised as a finding that **quotes the line**: 'The specification says this is out of scope (O1): "...". Advice: say if it is meant.' **Being out of scope never changes a finding's risk:** a defect in out-of-scope work keeps the risk the defect has and carries the quoted line as well. The model is told to report a finding that is only "this work is out of scope", with no defect, as advice at low risk. It is decided on like any other finding.
+- At most 50 out-of-scope lines are given. A finding that names a line the specification does not have keeps its words and loses the quote.
+- The summary comment says what the change was checked against: "Checked against the specification: 4 examples and 2 out-of-scope lines."
+- **Without a specification** (no slice was found, the slice has none, or Specify is off), the review says so once, in the summary comment and on the review screen: "This pull request could not be tied to a slice with a specification, so the change was not checked against one." The rest of the review is as it was.
 
 ## The slice
 
 The review looks for the slice in the keys the pull request mentions in its title, branch name and description: first a key that is a slice, then the slice of a task. If nothing matches, the review runs without one and says so. If the tracker is down, the review still runs.
+
+**Which slice, and why, is said.** A tie made from what the author wrote can be wrong: the text may simply name another slice first. So the summary comment and the review screen say which slice the change was checked against and how it was found, for example "Checked against CLAIM-1: the slice of CLAIM-11, the first task the pull request names (in its title). If that is the wrong slice, run the review again and name the right one." A slice given with `--slice` is said to be "the slice named by whoever ran the review".
 
 ## Who is asked to look
 
@@ -55,7 +136,7 @@ The review uses the risk tier of the task the change belongs to ([plan-check.md]
 
 ## Guidance
 
-The repo's `.rangefinder/*.md` files are given to the model as the team's standing rules. They are read from the pull request's **base** branch, not from the change, so a pull request cannot rewrite the rules it is judged by.
+The repo's `.rangefinder/*.md` files are given to the model as the team's standing rules. They are never read from the change itself, so a pull request cannot rewrite the rules it is judged by: they are read at the merge base of the pull request (where its branch left the base branch), and where the code host cannot say what that is, from the base branch as it stands now.
 
 ## Publishing
 
@@ -95,8 +176,9 @@ If no review has been left on the pull request yet, or the pull request has move
 
 Rangefinder holds nothing itself. The findings and the decisions live in the one summary comment Rangefinder owns on the pull request: the decisions are listed there for anyone reading the pull request, and a hidden line in the same comment carries the record the screen reads back. So everyone sees the same state, and restarting or replacing Rangefinder loses nothing.
 
+- The record also holds what the screen shows beside the findings: what was raised and disproved, what was already there before the change, the tests that look changed to pass (up to 20 of each), the rules files the change edits, and whether there was a specification. A review left before these existed reads as it did, with none of them.
 - That record is believed only in a comment written by Rangefinder's own account. The same text pasted into a comment by anyone else is ignored.
-- When the review is run again, a decision is carried over to the same finding if it is still there (same lens, file and title). A decision whose finding has gone is listed under "Decided on an earlier version".
+- When the review is run again, a decision is carried over to the same finding if it is still there (same lens, file and title). A decision whose finding has gone is listed under "Decided on an earlier version". The newest 20 of those are kept; past that, the record, the comment and the screen say how many are no longer kept.
 - Two people deciding at the same moment: the later save wins for the whole record. Reload if someone else is working on the same pull request.
 - Decisions are never given up to make room. A decision whose note would not fit in the comment is refused, and nothing already decided is touched. A run in which the model did not answer keeps the findings and decisions already there. If a new review could not be kept alongside existing decisions, the earlier review is left as it is and the run says so.
 - A review too long to fit its record in one comment, on a pull request with no decisions yet, is still left there but cannot be decided on in the app; the run says so.

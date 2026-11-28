@@ -2,7 +2,9 @@ import { ConfigError, type Deps } from '@rangefinder-dev/compose';
 import { brief, type User } from '@rangefinder-dev/core';
 import { hasMarker, MAX_COMMENT_CHARS, type PullRequest } from '@rangefinder-dev/ports';
 import {
+  AlreadyThereSchema,
   attachRecord,
+  DisprovedFindingSchema,
   decide,
   MAX_DECISION_NOTE_CHARS,
   RecordError,
@@ -62,6 +64,41 @@ export const ReviewPageResponseSchema = z.object({
       modelPass: z.enum(['ran', 'skipped', 'failed']),
       findings: z.array(RecordedFindingSchema.extend({ decision: ReviewDecisionSchema.nullable() })),
       earlier: z.array(z.object({ title: z.string(), decision: ReviewDecisionSchema })),
+      /** Raised by the review and then disproved by its second check: shown apart, with why. */
+      disproved: z.array(DisprovedFindingSchema).default([]),
+      /** Raised about code that was already so before the change: shown apart, never decided on. */
+      alreadyThere: z.array(AlreadyThereSchema).default([]),
+      /** The guidance, lint and config files the change itself edits. */
+      rulesEdited: z.array(z.string()).default([]),
+      /** What can truthfully be said of how those files were used. Null: a review from before it said. */
+      rulesSaid: z.string().nullable().default(null),
+      /** Of those, the ones whose earlier version could not be read: the change was not judged by them. */
+      rulesUnread: z.array(z.string()).default([]),
+      /** By rule: tests that look changed so that they pass. Shown first on the screen. */
+      testsChanged: z
+        .array(
+          z.object({
+            kind: z.string(),
+            file: z.string(),
+            line: z.number().nullable(),
+            text: z.string(),
+          }),
+        )
+        .default([]),
+      /** For each list here that was cut, how many it holds beyond those listed. Nothing is dropped unsaid. */
+      notShown: z
+        .object({
+          disproved: z.number().optional(),
+          alreadyThere: z.number().optional(),
+          testsChanged: z.number().optional(),
+          rulesEdited: z.number().optional(),
+          earlier: z.number().optional(),
+        })
+        .default({}),
+      /** Which slice the change was tied to, and why: so that a wrong tie can be seen. */
+      sliceTie: z.string().nullable().default(null),
+      /** Whether the change was held against a specification. Null: a review made before it said. */
+      specification: z.enum(['used', 'none']).nullable().default(null),
     })
     .nullable(),
 });
@@ -157,6 +194,15 @@ function pageOf(
         decision: record.decisions[finding.fingerprint] ?? null,
       })),
       earlier: record.earlier,
+      disproved: record.disproved ?? [],
+      alreadyThere: record.alreadyThere ?? [],
+      rulesEdited: record.rulesEdited ?? [],
+      rulesUnread: record.rulesUnread ?? [],
+      rulesSaid: record.rulesSaid ?? null,
+      specification: record.specification ?? null,
+      testsChanged: record.testsChanged ?? [],
+      notShown: record.notShown ?? {},
+      sliceTie: record.sliceTie ?? null,
     },
   };
 }

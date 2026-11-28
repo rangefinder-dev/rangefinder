@@ -1,3 +1,4 @@
+import type { TesterAnswers } from '@rangefinder-dev/core/model';
 import {
   RELEASE_GROUP_WORDS,
   RELEASE_GROUPS,
@@ -15,13 +16,14 @@ import { Notices } from './Notices';
 import { ReleaseList } from './ReleaseMarks';
 import { explainRelease, releaseApi } from './release-api';
 import { DarkMark } from './SliceProof';
+import { ReleaseTesterLines, useTesterAnswers } from './SliceProofTester';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 import './release-proof.css';
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
-function Item({ item }: { item: ReleaseItem }) {
+function Item({ item, tester }: { item: ReleaseItem; tester?: TesterAnswers | undefined }) {
   // A task has no page of its own: it opens its slice's.
   const page = item.kind === 'slice' ? item.key : item.sliceKey;
   return (
@@ -61,6 +63,8 @@ function Item({ item }: { item: ReleaseItem }) {
         <p className="release-item-reason">Dark tasks in this release: {item.darkTasks.join(', ')}.</p>
       )}
       {item.mismatch && <p className="release-item-reason">{item.mismatch}</p>}
+      {/* The tester's two questions as answered on the slice. Advice: they place nothing. */}
+      {item.kind === 'slice' && tester && <ReleaseTesterLines tester={tester} />}
       {item.url !== null && (
         <p className="release-item-reason">
           <TrackerLink url={item.url} name={`Open ${item.key}`}>
@@ -72,7 +76,15 @@ function Item({ item }: { item: ReleaseItem }) {
   );
 }
 
-function Group({ group, items }: { group: ReleaseGroup; items: ReleaseItem[] }) {
+function Group({
+  group,
+  items,
+  testers,
+}: {
+  group: ReleaseGroup;
+  items: ReleaseItem[];
+  testers?: Map<string, TesterAnswers> | null | undefined;
+}) {
   const headingId = useId();
   return (
     <section className={`release-group-box release-group-${group}`} aria-labelledby={headingId}>
@@ -84,7 +96,7 @@ function Group({ group, items }: { group: ReleaseGroup; items: ReleaseItem[] }) 
       ) : (
         <ul className="release-items">
           {items.map((item) => (
-            <Item key={item.key} item={item} />
+            <Item key={item.key} item={item} tester={testers?.get(item.key)} />
           ))}
         </ul>
       )}
@@ -339,6 +351,11 @@ function Pack({
   const { version, defects } = pack;
   const stem = fileStem(version.name);
   const count = (group: ReleaseGroup) => pack.items.filter((item) => item.group === group).length;
+  // The tester's two questions for the slices here, read apart from the pack: they are advice, and
+  // no part of what a decision is made on.
+  const testers = useTesterAnswers(
+    pack.items.filter((item) => item.kind === 'slice').map((item) => item.key),
+  );
   return (
     <>
       <h1>Release {version.name}</h1>
@@ -353,7 +370,12 @@ function Pack({
       </p>
       <div className="release-groups">
         {RELEASE_GROUPS.map((group) => (
-          <Group key={group} group={group} items={pack.items.filter((item) => item.group === group)} />
+          <Group
+            key={group}
+            group={group}
+            items={pack.items.filter((item) => item.group === group)}
+            testers={testers}
+          />
         ))}
       </div>
       {pack.notes.length > 0 && (

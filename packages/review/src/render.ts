@@ -173,9 +173,30 @@ function footer(finding: Finding): string {
   return `<sub>${bits.join(' · ')}</sub>`;
 }
 
+/** What the disproving pass made of a finding, in one line. Nothing when that pass did not run. */
+function checkLine(finding: Finding): string {
+  if (finding.check === 'stands')
+    return `Checked: it stands.${finding.checkNote ? ` ${cell(finding.checkNote, 400)}` : ''}`;
+  if (finding.check === 'argued-against')
+    return `A second check argued against this: ${cell(finding.checkNote ?? 'no reason was given', 400)} It is still a finding: the second check does not remove a medium or high finding. You decide.`;
+  if (finding.check === 'not-confirmed')
+    return `Not confirmed: a second check could not tell.${finding.checkNote ? ` ${cell(finding.checkNote, 400)}` : ''}`;
+  if (finding.check === 'not-checked') return 'Not checked: no second check was made of this finding.';
+  return '';
+}
+
 function findingText(finding: Finding): string[] {
   const lines = [block(finding.body), ''];
   if (finding.action) lines.push('**Suggested action:**', '', block(finding.action), '');
+  if (finding.outOfScope) {
+    lines.push(
+      `The specification says this is out of scope (${cell(finding.outOfScope.id, 20)}): "${cell(finding.outOfScope.text, 300)}". Advice: say if it is meant.`,
+      '',
+    );
+  }
+  if (finding.beforeNote) lines.push(cell(finding.beforeNote, 600), '');
+  const checked = checkLine(finding);
+  if (checked) lines.push(checked, '');
   lines.push(footer(finding));
   return lines;
 }
@@ -212,6 +233,82 @@ export function renderInlineComments(result: ReviewResult): InlineComment[] {
   return comments;
 }
 
+/**
+ * What can truthfully be said of how the edited rules were used: judged by their earlier versions
+ * only where a model ran and those versions were what it was given. Never claimed otherwise.
+ * Plain text: file names are given as they are, for whoever shows it to make safe.
+ */
+export function rulesJudgedSaid(result: ReviewResult): string {
+  if (result.modelPass.status !== 'ran')
+    return 'No model read this change, so nothing was judged by these files: they are pointed out by rule.';
+  const edited = result.rulesEdited ?? [];
+  const unread = result.rulesUnread ?? [];
+  const guidance = edited.some((r) => r.kind === 'guidance');
+  const lint = edited.some((r) => r.kind === 'lint or config');
+  const said: string[] = [];
+  if (unread.length === 1) {
+    said.push(
+      `The earlier version of \`${unread[0]}\` could not be read, so the change was not judged by it as it stood before the change.`,
+    );
+  } else if (unread.length > 1) {
+    const more = unread.length > 5 ? ` and ${unread.length - 5} more` : '';
+    said.push(
+      `The earlier versions of ${unread
+        .slice(0, 5)
+        .map((name) => `\`${name}\``)
+        .join(
+          ', ',
+        )}${more} could not be read, so the change was not judged by them as they stood before the change.`,
+    );
+  }
+  if (guidance && result.guidanceAt !== 'merge-base') {
+    said.push(
+      result.guidanceAt === 'base-branch'
+        ? `The guidance files were read as they stand on the base branch now, which may not be how they stood when this change began${lint && unread.length === 0 ? '; the lint and config files were read as they stood before the change' : ''}.`
+        : 'Which version of the guidance files the review was given is not known here, so nothing is claimed of them.',
+    );
+  }
+  return said.length > 0
+    ? said.join(' ')
+    : 'The review judged the change by these files as they stood before it.';
+}
+
+/** A cut list says what it does not show. */
+const andMore = (n: number | undefined): string[] =>
+  n !== undefined && n > 0 ? [`- ...and ${n} more that ${n === 1 ? 'is' : 'are'} not listed here.`] : [];
+
+/** What the second check did, in one sentence: how many it argued against, and how many low ones were folded. */
+function secondCheckSaid(result: ReviewResult): string {
+  const argued = result.findings.filter((f) => f.check === 'argued-against').length;
+  const folded = (result.disproved?.length ?? 0) + (result.notShown?.disproved ?? 0);
+  const parts: string[] = [];
+  if (argued > 0)
+    parts.push(
+      `the second check argued against ${argued} of them, which ${argued === 1 ? 'is' : 'are'} still shown`,
+    );
+  if (folded > 0) parts.push(`${folded} low finding${folded === 1 ? ' was' : 's were'} folded as disproved`);
+  if (parts.length === 0) return '';
+  const said = parts.join(', and ');
+  return ` ${said.charAt(0).toUpperCase()}${said.slice(1)}.`;
+}
+
+/** Tests that look changed so that they pass: by rule, and said before anything else. */
+function testsChangedLines(result: ReviewResult): string[] {
+  const changes = result.testsChanged ?? [];
+  if (changes.length === 0) return [];
+  const listed = changes.slice(0, MAX_LISTED);
+  const unlisted = changes.length - listed.length + (result.notShown?.testsChanged ?? 0);
+  return [
+    `### Tests changed (${changes.length + (result.notShown?.testsChanged ?? 0)})`,
+    '',
+    'Found by rule, with no model. A test changed so that the build passes is worth a look in itself.',
+    '',
+    ...listed.map((t) => `- ${code(t.line ? `${t.file}:${t.line}` : t.file)}: ${cell(t.text, 400)}`),
+    ...andMore(unlisted),
+    '',
+  ];
+}
+
 /** The single summary comment: what the pre-scan found, what ran, and every finding in rank order. */
 export function renderSummaryComment(result: ReviewResult): string {
   const { classification: c, findings, exampleCoverage, modelPass } = result;
@@ -227,6 +324,7 @@ export function renderSummaryComment(result: ReviewResult): string {
     }),
     '## Rangefinder review',
     '',
+    ...testsChangedLines(result),
     '**Pre-scan** (by rule, no model). Everything below points things out for the people reviewing; they decide what to do with each item.',
     '',
     '| Layer | Signal | Count |',
@@ -251,6 +349,18 @@ export function renderSummaryComment(result: ReviewResult): string {
       '**Who is asked to look**',
       '',
       ...result.route.lines.slice(0, 4).map((l) => cell(l, 600)),
+      '',
+    );
+  }
+  // By rule: a change that edits what it is judged by. Said early, because it colours everything below.
+  if (result.rulesEdited?.length) {
+    lines.push(
+      `**This change edits its own rules (${result.rulesEdited.length + (result.notShown?.rulesEdited ?? 0)})**`,
+      '',
+      ...result.rulesEdited.slice(0, MAX_LISTED).map((r) => `- ${code(r.file)} (${r.kind})`),
+      ...andMore(Math.max(0, result.rulesEdited.length - MAX_LISTED) + (result.notShown?.rulesEdited ?? 0)),
+      '',
+      `${cell(rulesJudgedSaid(result), 900)} Looks like the change alters the rules it is held to: say if that is meant.`,
       '',
     );
   }
@@ -306,9 +416,26 @@ export function renderSummaryComment(result: ReviewResult): string {
         `- ${code(n.exampleId, 100)}: ${n.covered ? 'checked by a changed test' : 'not checked'}${n.note ? `. ${cell(n.note, 300)}` : ''}`,
       );
     }
+    if (result.exampleNotes.length > MAX_LISTED)
+      lines.push(
+        `- ...and ${result.exampleNotes.length - MAX_LISTED} more examples that are not listed here.`,
+      );
     lines.push('');
   }
 
+  if (result.sliceTie) lines.push(cell(result.sliceTie, 400), '');
+  if (result.specification?.status === 'used') {
+    const { examples, outOfScope } = result.specification;
+    lines.push(
+      `**Checked against the specification:** ${examples} example${examples === 1 ? '' : 's'} and ${outOfScope} out-of-scope line${outOfScope === 1 ? '' : 's'}.`,
+      '',
+    );
+  } else if (result.specification?.status === 'none') {
+    lines.push(
+      'This pull request could not be tied to a slice with a specification, so the change was not checked against one.',
+      '',
+    );
+  }
   const run = selectedLensNames(result.lenses);
   lines.push(
     `**Lenses triggered (${run.length} of ${result.lenses.length}):** ${run.join(', ') || 'none'}`,
@@ -316,7 +443,7 @@ export function renderSummaryComment(result: ReviewResult): string {
   );
   lines.push(
     modelPass.status === 'ran'
-      ? `**Model pass:** ran. ${findings.length} finding(s), each one advice to check.`
+      ? `**Model pass:** ran. ${findings.length} finding(s), each one advice to check.${secondCheckSaid(result)}`
       : `**Model pass:** ${modelPass.status}. ${cell(modelPass.reason, 300)}`,
     '',
   );
@@ -332,6 +459,14 @@ export function renderSummaryComment(result: ReviewResult): string {
       ),
       '',
     );
+    if (findings.some((f) => f.check)) {
+      lines.push(
+        '**The second check of each finding** (a separate pass, starting fresh, asked to prove it wrong)',
+        '',
+        ...findings.map((f) => `- \`${f.id}\` ${checkLine(f)}`),
+        '',
+      );
+    }
     const unplaced = findings.filter((f) => !f.file || !f.lines);
     if (unplaced.length) {
       lines.push('### Findings with no line in the diff', '');
@@ -356,11 +491,54 @@ export function renderSummaryComment(result: ReviewResult): string {
     }
   }
 
+  // Nothing is silently dropped: what the second check disproved is listed, folded away, with why.
+  if (result.disproved?.length) {
+    lines.push(
+      `<details><summary>Raised and disproved (${result.disproved.length + (result.notShown?.disproved ?? 0)})</summary>`,
+      '',
+      'The review raised these low findings, and a second check with a fresh start argued each to be wrong. They are folded here and not counted among the findings. A medium or high finding is never folded: it stays above with the argument shown.',
+      '',
+      ...result.disproved
+        .slice(0, MAX_LISTED)
+        .map(
+          (d) =>
+            `- **${RISK_LABEL[d.risk]}** ${cell(d.title)} (${d.file ? code(d.line ? `${d.file}:${d.line}` : d.file) : 'whole change'}). Why it is not so: ${cell(d.reason, 400)}`,
+        ),
+      ...andMore(Math.max(0, result.disproved.length - MAX_LISTED) + (result.notShown?.disproved ?? 0)),
+      '',
+      '</details>',
+      '',
+    );
+  }
+
+  // Only what this change introduced is a finding. The rest is here so that nothing is silently dropped.
+  if (result.alreadyThere?.length) {
+    lines.push(
+      `<details><summary>Already there before this change (${result.alreadyThere.length + (result.notShown?.alreadyThere ?? 0)})</summary>`,
+      '',
+      "Checked by code: each is a low finding, and none of the lines it names lie in a part of the diff where this change added or removed anything. The review's view, not checked: that the fault was there before the change. A medium or high finding is never put here. These are not counted and nobody is asked to decide on them here.",
+      '',
+      ...result.alreadyThere
+        .slice(0, MAX_LISTED)
+        .map(
+          (a) =>
+            `- ${cell(a.title)} (${a.file ? code(a.line ? `${a.file}:${a.line}` : a.file) : 'whole change'}; said by ${a.saidBy}). ${cell(a.body, 400)}`,
+        ),
+      ...andMore(Math.max(0, result.alreadyThere.length - MAX_LISTED) + (result.notShown?.alreadyThere ?? 0)),
+      '',
+      '</details>',
+      '',
+    );
+  }
+
   if (result.problems.length) {
     lines.push(
       '**Notes on this run**',
       '',
       ...result.problems.slice(0, MAX_LISTED).map((p) => `- ${cell(p, 300)}`),
+      ...(result.problems.length > MAX_LISTED
+        ? [`- ...and ${result.problems.length - MAX_LISTED} more notes that are not listed here.`]
+        : []),
       '',
     );
   }

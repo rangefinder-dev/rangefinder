@@ -1,10 +1,14 @@
 export * from './classify.js';
 export * from './diff.js';
+export * from './disprove.js';
 export { FENCE_RULE } from './fence.js';
 export {
+  type AlreadyThereFinding,
   type ExampleNote,
   ExampleNoteSchema,
+  FINDING_CHECKS,
   type Finding,
+  type FindingCheck,
   FindingSchema,
   MAX_FINDINGS,
   MAX_NITS,
@@ -32,12 +36,17 @@ export {
 } from './render.js';
 export {
   type ModelPass,
+  type NotShown,
   type PullRequest,
   type ReviewInput,
   type ReviewResult,
+  type ReviewSpecification,
   reviewDiff,
+  type SpecificationUse,
 } from './review.js';
 export * from './risk.js';
 export * from './route.js';
+export * from './rules-edited.js';
 export * from './select.js';
 export * from './test-matrix.js';
+export * from './tests-changed.js';

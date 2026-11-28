@@ -20,6 +20,8 @@ import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { errorMessage, Loading, TableRegion, useLoad } from './load';
 import { useModules } from './modules';
+import { PackCheck } from './SlicePlanPackCheck';
+import { SecondOpinion } from './SlicePlanSecondOpinion';
 import { heedNotice, shownHeaders } from './slice-shown';
 
 type Stored = NonNullable<PlanPageResponse['plan']>;
@@ -325,7 +327,11 @@ function SubmitPlan({
       }}
     >
       {draft && !draft.available && draft.reason && (
-        <DraftUnavailable reason={draft.reason} contextPath={contextPath} />
+        <DraftUnavailable
+          reason={draft.reason}
+          contextPath={contextPath}
+          canAskModel={draft.agent !== null}
+        />
       )}
       {canDraft && (
         <p>
@@ -343,6 +349,10 @@ function SubmitPlan({
           </button>{' '}
           <span className="muted">{draftingTerms(draft)}</span>
         </p>
+      )}
+      {/* Before the agent is given the pack: the five lines of its check. Advice; drafting is never held back. */}
+      {canDraft && drafting.step === 'idle' && (
+        <PackCheck contextPath={contextPath} canAskModel={draft.agent !== null} />
       )}
       {canDraft && draft.server && (
         <ul className="muted" aria-label="Repos the server will read">
@@ -499,7 +509,15 @@ function SubmitPlan({
  * Said once when a plan cannot be drafted here: why, where to set it up, and the pack to give an
  * agent of one's own instead. Only ever shown with the plan box, which it speaks of.
  */
-function DraftUnavailable({ reason, contextPath }: { reason: string; contextPath: string }) {
+function DraftUnavailable({
+  reason,
+  contextPath,
+  canAskModel,
+}: {
+  reason: string;
+  contextPath: string;
+  canAskModel: boolean;
+}) {
   const [state, setState] = useState<
     | { step: 'idle' | 'working' | 'copied' }
     | { step: 'shown'; text: string }
@@ -538,6 +556,8 @@ function DraftUnavailable({ reason, contextPath }: { reason: string; contextPath
           {state.step === 'shown' && 'It could not be copied for you. It is here: select it and copy it.'}
         </span>
       </p>
+      {/* Before the pack is sent: the five lines of its check. Advice; copying is never held back. */}
+      <PackCheck contextPath={contextPath} canAskModel={canAskModel} />
       {state.step === 'failed' && (
         <p role="alert" className="field-error">
           {state.why}
@@ -1233,6 +1253,8 @@ function PlanSection({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: 
           {data.plan ? (
             <>
               <StoredPlan stored={data.plan} />
+              {/* Beside the check: advice from a model that saw only the plan and the guidance. */}
+              <SecondOpinion key={data.plan.hash} sliceKey={sliceKey} canWrite={data.canWrite} />
               <Approval
                 stored={data.plan}
                 canWrite={data.canWrite}

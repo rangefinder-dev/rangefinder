@@ -35,6 +35,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `store`         | no       | Where what is changed from the app is kept: `path` and `keyEnv`. Default: no store, and nothing can be changed from the app. See below.                |
 | `release`       | no       | Proof and release: the flag level, the environments, the dark label and the release owners. Only read with `modules.release` on. See below.            |
 | `reporting`     | no       | Flow measures and the report: how many weeks of history are read. Only read with `modules.reporting` on. See below.                                    |
+| `review`        | no       | The review's second check of each finding: on or off, and how many findings it checks. See below.                                                      |
 
 ## `modules`
 
@@ -351,6 +352,15 @@ Flow measures and the five-part report: see [reporting.md](reporting.md). Only r
 | Setting           | Meaning                                                                                                                                                                                           |
 | :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `reporting.weeks` | How many whole weeks of history the measures rest on: 6 to 26, default 12. Weeks are Monday to Sunday in UTC; there is no setting for another zone. More weeks means more of the tracker is read. |
+
+## `review`
+
+The review's own settings: see [review.md](review.md). Only the model part has any. Only set in this file.
+
+| Setting                   | Meaning                                                                                                                                                                                             |
+| :------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `review.disprove.enabled` | The second check: one more model call for each finding, asked to prove it wrong. Default `true`. It runs only where an `agent` is configured. `false` gives the review as it was before that check. |
+| `review.disprove.cap`     | The most findings checked in one review, one call each: 0 to 50, default 10. Findings beyond it are kept and marked "not checked".                                                                  |
 
 ## `audit`
 

@@ -688,11 +688,25 @@ export const PlanDraftResponseSchema = z.object({
 export type PlanDraftResponse = z.infer<typeof PlanDraftResponseSchema>;
 
 /** The context pack for a slice, for a person who gives it to an agent of their own by hand. */
+/** One line of the check of a context pack: is it clear, can the agent act, is it true, is it lean, should it have this. */
+export const PackLineSchema = z.object({
+  id: z.enum(['clear', 'can-act', 'true', 'lean', 'should-have']),
+  label: z.string().max(40),
+  status: z.enum(['met', 'not met', 'not checked']),
+  why: z.string().max(700),
+});
+export type PackLineResponse = z.infer<typeof PackLineSchema>;
+
 export const PlanContextResponseSchema = z.object({
   text: z.string(),
   /** The repos whose guidance files are in it. */
   repos: z.array(z.string()),
   notices: z.array(z.string()).default([]),
+  /**
+   * The check of the pack, for the person to read before they give it to an agent: five lines.
+   * It advises: the pack is given whatever the lines say.
+   */
+  check: z.array(PackLineSchema).max(5).default([]),
 });
 export type PlanContextResponse = z.infer<typeof PlanContextResponseSchema>;
 

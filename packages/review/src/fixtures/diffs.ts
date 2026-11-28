@@ -164,3 +164,19 @@ export const GIT_DIFF = [
   'Binary files a/docs/flow.png and b/docs/flow.png differ',
   '',
 ].join('\n');
+
+/**
+ * GIT_DIFF with one more hunk in src/claims/submit.ts in which nothing changes (new lines 41 to
+ * 43). Git does not write such a hunk; a code host or a tool may. It is the only place a finding
+ * can name lines that lie in no changed hunk.
+ */
+const UNTOUCHED_HUNK = [
+  '@@ -40,3 +41,3 @@ export function list() {',
+  ' const a = 1;',
+  ' const b = 2;',
+  ' const c = 3;',
+];
+export const GIT_DIFF_WITH_UNTOUCHED_HUNK = GIT_DIFF.replace(
+  '\ndiff --git a/src/claims/old-name.ts',
+  `\n${UNTOUCHED_HUNK.join('\n')}\ndiff --git a/src/claims/old-name.ts`,
+);

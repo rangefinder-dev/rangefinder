@@ -1246,6 +1246,21 @@ describe('for a change log', () => {
     expect(github.calls.at(-1)?.path).toBe(`/repos/${REPO}/compare/v1.2.0...v1.3.0?per_page=100&page=1`);
   });
 
+  test('the merge base of two refs is the commit they both grew from, read in one request', async () => {
+    const seed = sampleSourceControl();
+    const repo = seed.repos[0];
+    if (!repo) throw new Error('no repo');
+    repo.comparisons = [{ base: 'main', head: 'feature', commits: [], mergeBase: 'c'.repeat(40) }];
+    const { sourceControl, github } = make({}, {}, seed);
+    expect(await sourceControl.mergeBase?.(REPO, 'main', 'feature')).toBe('c'.repeat(40));
+    expect(github.calls.at(-1)?.path).toBe(`/repos/${REPO}/compare/main...feature?per_page=1&page=1`);
+    // Not found, a ref that is not one, and an answer that names no merge base: null, never a guess.
+    expect(await sourceControl.mergeBase?.(REPO, 'main', 'nope')).toBeNull();
+    expect(await sourceControl.mergeBase?.(REPO, 'main', 'a..b')).toBeNull();
+    repo.comparisons = [{ base: 'main', head: 'feature', commits: [] }];
+    expect(await make({}, {}, seed).sourceControl.mergeBase?.(REPO, 'main', 'feature')).toBeNull();
+  });
+
   test('a long comparison is read a hundred commits at a time, and says how many it does not list', async () => {
     const seed = sampleSourceControl();
     const repo = seed.repos[0];

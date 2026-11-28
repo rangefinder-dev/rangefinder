@@ -1,8 +1,24 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { type Finding, FindingSchema, MAX_FINDINGS, MAX_TITLE_CHARS } from './findings.js';
-import { MARKER_PREFIX, neutralise, parseReviewMarker } from './render.js';
+import { MAX_PATH_CHARS } from './diff.js';
+import {
+  type Finding,
+  FindingSchema,
+  MAX_ALREADY_BODY_CHARS,
+  MAX_ALREADY_THERE,
+  MAX_CHECK_NOTE_CHARS,
+  MAX_FINDINGS,
+  MAX_TITLE_CHARS,
+} from './findings.js';
+import { LENS_NAMES } from './lenses/index.js';
+import { MARKER_PREFIX, neutralise, parseReviewMarker, rulesJudgedSaid } from './render.js';
 import type { ReviewResult } from './review.js';
+import { RISKS } from './risk.js';
+import { MAX_RULES_EDITED } from './rules-edited.js';
+import { MAX_TEST_CHANGE_CHARS, TEST_CHANGE_KINDS } from './tests-changed.js';
+
+/** Test changes kept in the record. More are in the summary's count. */
+export const MAX_RECORDED_TEST_CHANGES = 20;
 
 /**
  * Keeps a review's findings, and what people decided about each, on the pull request itself.
@@ -55,6 +71,27 @@ export const ReviewDecisionSchema = z
   .refine((d) => d.decision !== 'dismissed' || hasWords(d.note), { path: ['note'] });
 export type ReviewDecision = z.infer<typeof ReviewDecisionSchema>;
 
+/** Disproved findings kept in the record. More than this are counted in the summary, not listed here. */
+export const MAX_RECORDED_DISPROVED = 20;
+export const DisprovedFindingSchema = z.strictObject({
+  title: z.string().min(1).max(MAX_TITLE_CHARS),
+  risk: z.enum(RISKS),
+  lens: z.enum(LENS_NAMES),
+  file: z.string().min(1).max(MAX_PATH_CHARS).nullable(),
+  line: z.number().int().min(1).nullable(),
+  reason: z.string().max(MAX_CHECK_NOTE_CHARS),
+});
+
+export const AlreadyThereSchema = z.strictObject({
+  title: z.string().min(1).max(MAX_TITLE_CHARS),
+  risk: z.enum(RISKS),
+  lens: z.enum(LENS_NAMES),
+  file: z.string().min(1).max(MAX_PATH_CHARS).nullable(),
+  line: z.number().int().min(1).nullable(),
+  body: z.string().max(MAX_ALREADY_BODY_CHARS),
+  saidBy: z.enum(['the review', 'the second check']),
+});
+
 export const RecordedFindingSchema = FindingSchema.extend({ fingerprint });
 export type RecordedFinding = z.infer<typeof RecordedFindingSchema>;
 
@@ -77,6 +114,46 @@ export const ReviewRecordSchema = z
         z.strictObject({ title: z.string().min(1).max(MAX_TITLE_CHARS), decision: ReviewDecisionSchema }),
       )
       .max(MAX_EARLIER_DECISIONS),
+    /**
+     * Findings the disproving pass showed to be wrong, with why: listed apart, never decided on.
+     * Left out by a review made before that pass, or with it switched off.
+     */
+    disproved: z.array(DisprovedFindingSchema).max(MAX_RECORDED_DISPROVED).optional(),
+    /** Raised about code that was already so before the change. Not findings: never decided on. */
+    alreadyThere: z.array(AlreadyThereSchema).max(MAX_ALREADY_THERE).optional(),
+    /** The guidance, lint and config files the change itself edits, by rule. */
+    rulesEdited: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(MAX_RULES_EDITED).optional(),
+    /** Of those, the lint and config files whose earlier version could not be read. */
+    rulesUnread: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(MAX_RULES_EDITED).optional(),
+    /** What can truthfully be said of how the edited rules files were used, in the review's own words. */
+    rulesSaid: z.string().min(1).max(900).optional(),
+    /** By rule: tests that look changed so that they pass. */
+    testsChanged: z
+      .array(
+        z.strictObject({
+          kind: z.enum(TEST_CHANGE_KINDS),
+          file: z.string().min(1).max(MAX_PATH_CHARS),
+          line: z.number().int().min(1).nullable(),
+          text: z.string().min(1).max(MAX_TEST_CHANGE_CHARS),
+        }),
+      )
+      .max(MAX_RECORDED_TEST_CHANGES)
+      .optional(),
+    /** Whether the change was held against a specification. Left out when the review did not say. */
+    specification: z.enum(['used', 'none']).optional(),
+    /** Which slice the change was tied to, and why. */
+    sliceTie: z.string().min(1).max(400).optional(),
+    /** For each list above that was cut, how many it holds beyond those kept here. */
+    notShown: z
+      .strictObject({
+        disproved: z.number().int().min(1).optional(),
+        alreadyThere: z.number().int().min(1).optional(),
+        testsChanged: z.number().int().min(1).optional(),
+        rulesEdited: z.number().int().min(1).optional(),
+        /** Decisions on findings that have gone, past the newest MAX_EARLIER_DECISIONS: counted, not kept. */
+        earlier: z.number().int().min(1).optional(),
+      })
+      .optional(),
   })
   .superRefine((record, ctx) => {
     const known = new Set(record.findings.map((f) => f.fingerprint));
@@ -93,6 +170,21 @@ export class RecordError extends Error {
     super(message);
     this.name = 'RecordError';
   }
+}
+
+/** What the record's lists do not hold: what the result already counted as cut, and what is cut here. */
+function notShownIn(result: ReviewResult, earlierCut: number): Pick<ReviewRecord, 'notShown'> {
+  const over = (list: readonly unknown[] | undefined, kept: number, more: number | undefined): number =>
+    Math.max(0, (list?.length ?? 0) - kept) + (more ?? 0);
+  const counts = {
+    disproved: over(result.disproved, MAX_RECORDED_DISPROVED, result.notShown?.disproved),
+    alreadyThere: over(result.alreadyThere, MAX_ALREADY_THERE, result.notShown?.alreadyThere),
+    testsChanged: over(result.testsChanged, MAX_RECORDED_TEST_CHANGES, result.notShown?.testsChanged),
+    rulesEdited: over(result.rulesEdited, MAX_RULES_EDITED, result.notShown?.rulesEdited),
+    earlier: earlierCut,
+  };
+  const cut = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
+  return Object.keys(cut).length > 0 ? { notShown: cut } : {};
 }
 
 const sha16 = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
@@ -153,6 +245,7 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     gone.sort((a, b) => Date.parse(b.decision.at) - Date.parse(a.decision.at));
   }
 
+  const everyEarlier = [...gone, ...(earlier?.earlier ?? [])];
   const { number, headSha } = result.pullRequest;
   const { sliceKey } = result;
   return {
@@ -164,7 +257,22 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     modelPass: result.modelPass.status,
     findings,
     decisions,
-    earlier: [...gone, ...(earlier?.earlier ?? [])].slice(0, MAX_EARLIER_DECISIONS),
+    earlier: everyEarlier.slice(0, MAX_EARLIER_DECISIONS),
+    ...(result.disproved ? { disproved: result.disproved.slice(0, MAX_RECORDED_DISPROVED) } : {}),
+    ...(result.alreadyThere?.length ? { alreadyThere: result.alreadyThere.slice(0, MAX_ALREADY_THERE) } : {}),
+    ...(result.rulesEdited?.length ? { rulesEdited: result.rulesEdited.map((r) => r.file) } : {}),
+    ...(result.rulesUnread?.length ? { rulesUnread: result.rulesUnread.slice(0, MAX_RULES_EDITED) } : {}),
+    ...(result.rulesEdited?.length ? { rulesSaid: rulesJudgedSaid(result) } : {}),
+    ...(result.specification ? { specification: result.specification.status } : {}),
+    ...(result.testsChanged?.length
+      ? { testsChanged: result.testsChanged.slice(0, MAX_RECORDED_TEST_CHANGES) }
+      : {}),
+    ...(result.sliceTie ? { sliceTie: result.sliceTie } : {}),
+    // What is past the newest of them is counted, and the count is carried from run to run.
+    ...notShownIn(
+      result,
+      Math.max(0, everyEarlier.length - MAX_EARLIER_DECISIONS) + (earlier?.notShown?.earlier ?? 0),
+    ),
   };
 }
 
@@ -305,6 +413,13 @@ function decisionsSection(record: ReviewRecord, notes: SectionNotes): string {
     } else {
       lines.push(
         ...record.earlier.map((e) => `- ${LABEL[e.decision.decision]}: ${words(e.title, MAX_TITLE_CHARS)}`),
+      );
+    }
+    const cut = record.notShown?.earlier ?? 0;
+    if (cut > 0) {
+      lines.push(
+        '',
+        `${cut} more decision${cut === 1 ? '' : 's'} on earlier versions ${cut === 1 ? 'is' : 'are'} no longer kept here.`,
       );
     }
   }

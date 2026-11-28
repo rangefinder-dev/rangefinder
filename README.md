@@ -19,8 +19,13 @@ A camera rangefinder focuses by bringing two images into alignment. Here the two
 - **Roadmap:** the same ordered list redrawn for people who do not read boards: now, next and later, with a forecast range and no single dates ([docs/roadmap.md](docs/roadmap.md)).
 - **Specify:** a slice's specification kept on its ticket (examples, out of scope, open questions, a decision log, three-perspectives sessions), eight ready conditions each answered with a reason, a why on any line, and offers a model gathers from sources you give it, which a person accepts one at a time. Off unless switched on.
 - **Shape:** what is kept of a slice's shaping, on its ticket: a link to its design and one to its solution design, the designer and the technical lead by name, and on the feature its journey and decision records. Links are shown, never fetched. A team that has more than two slices shaped and not started is pointed out, and spikes and enabling work are shown on the boards as what they are ([docs/shape.md](docs/shape.md)). Part of Specify.
-- **Plan check:** a context pack for your agent, and a check of the plan that comes back against the slice's examples.
-- **Review:** a pull request read for what matters (contracts, removed guards, hollow tests, example coverage, ranked findings), printed or left on the pull request as comments.
+- **Plan check:** a context pack for your agent, checked before it is sent (clear, can act, true, lean, should have this), a check of the plan that comes back against the slice's examples, and a fresh second opinion on the plan from a model given only the plan and the standing guidance.
+- **Review:** a pull request read for what matters, printed or left on the pull request as comments. The checker is not the builder: it starts fresh, takes what the author says as claims to test, and is asked to prove the work wrong. What it does:
+  - by rule: contracts touched, removed guards, hollow tests, example coverage, tests changed to make the build pass (shown first), and a change that edits its own rules;
+  - from a model: ranked findings, each tested by a second, separate pass that tries to disprove it before a person sees it. What is disproved is listed apart with the reason, never silently dropped;
+  - only what the change introduced is raised, judged by the rules as they stood before it; what was already there is listed apart and not counted;
+  - the change is held against the slice's specification, what it says is out of scope included.
+- **Proof:** evidence keyed to examples, and the tester's two questions (are the tests part of the automated build, is anything left to test by hand), answered by a person and shown beside the slice on a release's page.
 
 It points things out; people decide. It never approves or merges, and it never moves a ticket by itself: where the config file allows it, a signed-in person can move their own work from the boards, as themselves, with their own Jira account ([docs/moves.md](docs/moves.md)).
 

@@ -505,3 +505,45 @@ describe('the release page', () => {
     vi.restoreAllMocks();
   });
 });
+
+describe("the tester's two questions on a release's page", () => {
+  it('are shown beside each slice as answered, read in one request apart from the pack', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url) => {
+      if (String(url).startsWith('/api/proof/tester?keys=')) {
+        return jsonResponse(200, {
+          slices: [
+            {
+              key: 'CLAIM-1',
+              tester: {
+                automatedBuild: {
+                  answer: 'yes',
+                  line: 'In the pipeline.',
+                  by: 'Ana Lima',
+                  at: '2026-11-27T09:00:00.000Z',
+                },
+                leftByHand: null,
+              },
+            },
+          ],
+        });
+      }
+      return jsonResponse(200, pack);
+    });
+    show();
+    expect(await screen.findByText('Tests part of the automated build: yes. In the pipeline.')).toBeVisible();
+    expect(screen.getByText('Anything left to test by hand: not said.')).toBeVisible();
+    const asked = fetchMock.mock.calls
+      .map((c) => String(c[0]))
+      .filter((u) => u.startsWith('/api/proof/tester'));
+    expect(asked).toHaveLength(1);
+    expect(decodeURIComponent(asked[0] ?? '')).toContain('CLAIM-1');
+  });
+
+  it('are left out, and the page is as it was, when they cannot be read', async () => {
+    answering(() => jsonResponse(200, pack));
+    show();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' })).toBeVisible();
+    expect(screen.queryByText(/Tests part of the automated build/)).toBeNull();
+  });
+});

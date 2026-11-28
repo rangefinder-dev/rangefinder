@@ -90,6 +90,8 @@ const GhPull = z.object({
 const COMPARE_PAGE_SIZE = 100;
 const COMPARE_PAGES = Math.ceil(MAX_COMPARED_COMMITS / COMPARE_PAGE_SIZE);
 const GhCompare = z.object({
+  /** Where the two refs part. From memory of GitHub's REST API, unverified against a live site. */
+  merge_base_commit: z.object({ sha: z.string().nullish() }).nullish(),
   total_commits: z.number().int().min(0).nullish(),
   commits: z
     .array(
@@ -514,6 +516,17 @@ export class GitHubSourceControl implements SourceControl {
     total = Math.max(total, commits.length);
     // When there are more than were listed, that is said: the count is whole, the list is not.
     return { commits, total, truncated: total > commits.length };
+  }
+
+  /** The commit `base` and `head` both grew from, in one request. Null when GitHub names none. */
+  async mergeBase(repo: string, base: string, head: string): Promise<string | null> {
+    const allowed = this.#repo(repo);
+    if (!allowed || !isRef(base) || !isRef(head)) return null;
+    const path = `/repos/${allowed}/compare/${base.split('/').map(encodeURIComponent).join('/')}...${head.split('/').map(encodeURIComponent).join('/')}`;
+    const reply = await this.#json('GET', `${path}?per_page=1&page=1`);
+    if (!reply) return null;
+    const sha = parse(GhCompare, reply.value).merge_base_commit?.sha;
+    return typeof sha === 'string' && /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
   }
 
   /**

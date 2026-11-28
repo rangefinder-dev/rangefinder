@@ -25,7 +25,20 @@ const FindingSchema = z.object({
   body: z.string(),
   action: z.string(),
   decision: DecisionSchema.nullable(),
+  /** What the second pass, asked to disprove it, made of the finding. Left out when there was none. */
+  check: z.enum(['stands', 'argued-against', 'not-confirmed', 'not-checked']).optional(),
+  /** A model's view that this may have been so before the change. The finding stays a finding. */
+  beforeNote: z.string().optional(),
+  checkNote: z.string().optional(),
+  /** The out-of-scope line of the specification the finding says the change goes against. */
+  outOfScope: z.object({ id: z.string(), text: z.string() }).optional(),
 });
+const CHECK_TEXT = {
+  stands: 'Checked by a second pass: it stands.',
+  'argued-against': 'A second check argued against this:',
+  'not-confirmed': 'Not confirmed: a second pass could not tell whether this is so.',
+  'not-checked': 'Not checked: no second pass was made of this finding.',
+} as const;
 /** What the server says about one pull request's review. Checked on arrival like every other response. */
 const ReviewPageSchema = z.object({
   pullRequest: z.object({
@@ -62,6 +75,54 @@ const ReviewPageSchema = z.object({
       modelPass: z.enum(['ran', 'skipped', 'failed']),
       findings: z.array(FindingSchema),
       earlier: z.array(z.object({ title: z.string(), decision: DecisionSchema })),
+      /** Raised by the review, then shown to be wrong by its second pass. Not findings. */
+      disproved: z
+        .array(
+          z.object({
+            title: z.string(),
+            risk: z.enum(['high', 'medium', 'low', 'design', 'nit']).optional(),
+            file: z.string().nullable(),
+            line: z.number().nullable(),
+            reason: z.string(),
+          }),
+        )
+        .default([]),
+      /** Raised about code that was already so before the change. Not findings. */
+      alreadyThere: z
+        .array(
+          z.object({
+            title: z.string(),
+            file: z.string().nullable(),
+            line: z.number().nullable(),
+            body: z.string(),
+            saidBy: z.string(),
+          }),
+        )
+        .default([]),
+      /** The guidance, lint and config files the change itself edits. */
+      rulesEdited: z.array(z.string()).default([]),
+      /** What can truthfully be said of how those files were used, as the review recorded it. */
+      rulesSaid: z.string().nullable().default(null),
+      /** Of those, the ones whose earlier version could not be read. */
+      rulesUnread: z.array(z.string()).default([]),
+      /** By rule: tests that look changed so that they pass. */
+      testsChanged: z
+        .array(z.object({ file: z.string(), line: z.number().nullable(), text: z.string() }))
+        .default([]),
+      /** For each list that was cut, how many it holds beyond those listed. */
+      notShown: z
+        .object({
+          disproved: z.number().optional(),
+          alreadyThere: z.number().optional(),
+          testsChanged: z.number().optional(),
+          rulesEdited: z.number().optional(),
+          earlier: z.number().optional(),
+        })
+        .default({}),
+      /** Which slice the change was tied to, and why. */
+      sliceTie: z.string().nullable().default(null),
+      /** Whether the change was held against a specification. */
+      specification: z.enum(['used', 'none']).nullable().default(null),
     })
     .nullable(),
 });
@@ -176,6 +237,30 @@ function FindingCard({
           </span>
         </p>
       )}
+      {finding.outOfScope && (
+        <p>
+          <LinkedText
+            text={`The specification says this is out of scope (${finding.outOfScope.id}): "${finding.outOfScope.text}". Advice: say if it is meant.`}
+          />
+        </p>
+      )}
+      {finding.beforeNote && (
+        <p className="muted">
+          <LinkedText text={finding.beforeNote} />
+        </p>
+      )}
+      {finding.check && (
+        <p className="muted">
+          {CHECK_TEXT[finding.check]}
+          {finding.checkNote && (
+            <>
+              {' '}
+              <LinkedText text={finding.checkNote} />
+            </>
+          )}
+          {finding.check === 'argued-against' && ' It is still a finding: you decide.'}
+        </p>
+      )}
 
       {finding.decision ? (
         <p className="decision">
@@ -237,6 +322,16 @@ function FindingCard({
         </p>
       )}
     </article>
+  );
+}
+
+/** A cut list says what it does not show. */
+function AndMore({ count }: { count: number | undefined }) {
+  if (!count || count <= 0) return null;
+  return (
+    <p className="muted">
+      And {count} more that {count === 1 ? 'is' : 'are'} not listed here.
+    </p>
   );
 }
 
@@ -313,6 +408,25 @@ export function ReviewPage() {
         {review?.sliceKey ? `, for slice ${review.sliceKey}` : ''}
       </p>
 
+      {/* First: tests that look changed so that they pass. Found by rule; a person says if it is not so. */}
+      {review && review.testsChanged.length > 0 && (
+        <section>
+          <h2>Tests changed</h2>
+          <p className="muted">
+            Found by rule, with no model. A test changed so that the build passes is worth a look in itself.
+          </p>
+          <ul>
+            {review.testsChanged.map((item) => (
+              <li key={`${item.file}:${item.line}:${item.text}`}>
+                <code>{item.line ? `${item.file}:${item.line}` : item.file}</code>{' '}
+                <LinkedText text={item.text} />
+              </li>
+            ))}
+          </ul>
+          <AndMore count={review.notShown.testsChanged} />
+        </section>
+      )}
+
       {/* By the tier of the task: who is asked to look. Words only: nothing here asks anybody for a review. */}
       {data.route && data.route.lines.length > 0 && (
         <section>
@@ -373,6 +487,44 @@ export function ReviewPage() {
         </p>
       )}
 
+      {/* Which slice it was checked against, and why: a tie made from the author's words can be wrong. */}
+      {review?.sliceTie && (
+        <p className="muted">
+          <LinkedText text={review.sliceTie} />
+        </p>
+      )}
+      {review?.specification === 'none' && (
+        <p className="notice">
+          This pull request could not be tied to a slice with a specification, so the change was not checked
+          against one.
+        </p>
+      )}
+      {review && review.rulesEdited.length > 0 && (
+        <section>
+          <h2>This change edits its own rules</h2>
+          <ul>
+            {review.rulesEdited.map((file) => (
+              <li key={file}>
+                <code>{file}</code>
+              </li>
+            ))}
+          </ul>
+          <AndMore count={review.notShown.rulesEdited} />
+          <p>
+            {review.rulesSaid !== null
+              ? review.rulesSaid.replace(/`/g, '')
+              : review.modelPass !== 'ran'
+                ? 'No model read this change, so nothing was judged by these files: they are pointed out by rule.'
+                : review.rulesUnread.length === 0
+                  ? 'The review judged the change by these files as they stood before it.'
+                  : review.rulesUnread.length === 1
+                    ? `The earlier version of ${review.rulesUnread[0]} could not be read, so the change was not judged by it as it stood before the change.`
+                    : `The earlier versions of ${review.rulesUnread.slice(0, 5).join(', ')}${review.rulesUnread.length > 5 ? ` and ${review.rulesUnread.length - 5} more` : ''} could not be read, so the change was not judged by them as they stood before the change.`}{' '}
+            Looks like the change alters the rules it is held to: say if that is meant.
+          </p>
+        </section>
+      )}
+
       {review && (
         <>
           <Counts findings={findings} />
@@ -394,6 +546,63 @@ export function ReviewPage() {
               />
             ))}
           </section>
+          {review.disproved.length > 0 && (
+            <details>
+              <summary>
+                Raised and disproved ({review.disproved.length + (review.notShown.disproved ?? 0)})
+              </summary>
+              <p className="muted">
+                The review raised these low findings, and a second pass with a fresh start argued each to be
+                wrong. They are folded here and there is nothing to decide. A medium or high finding is never
+                folded: it stays among the findings with the argument shown.
+              </p>
+              <ul>
+                {review.disproved.map((item) => (
+                  <li key={`${item.title}:${item.file}:${item.line}`}>
+                    {item.risk && <span className="pill">{RISK_LABEL[item.risk]}</span>}{' '}
+                    <LinkedText text={item.title} />
+                    {item.file && (
+                      <>
+                        {' '}
+                        (<code>{item.line ? `${item.file}:${item.line}` : item.file}</code>)
+                      </>
+                    )}
+                    . Why it is not so: <LinkedText text={item.reason} />
+                  </li>
+                ))}
+              </ul>
+              <AndMore count={review.notShown.disproved} />
+            </details>
+          )}
+          {review.alreadyThere.length > 0 && (
+            <details>
+              <summary>
+                Already there before this change (
+                {review.alreadyThere.length + (review.notShown.alreadyThere ?? 0)})
+              </summary>
+              <p className="muted">
+                Checked by code: each is a low finding, and none of the lines it names lie in a part of the
+                diff where this change added or removed anything. The review&apos;s view, not checked: that
+                the fault was there before the change. A medium or high finding is never put here. These are
+                not counted and there is nothing to decide here.
+              </p>
+              <ul>
+                {review.alreadyThere.map((item) => (
+                  <li key={`${item.title}:${item.file}:${item.line}`}>
+                    <LinkedText text={item.title} />
+                    {item.file && (
+                      <>
+                        {' '}
+                        (<code>{item.line ? `${item.file}:${item.line}` : item.file}</code>)
+                      </>
+                    )}
+                    , said by {item.saidBy}. <LinkedText text={item.body} />
+                  </li>
+                ))}
+              </ul>
+              <AndMore count={review.notShown.alreadyThere} />
+            </details>
+          )}
           {review.earlier.length > 0 && (
             <section>
               <h2>Decided on an earlier version</h2>
@@ -404,6 +613,7 @@ export function ReviewPage() {
                   </li>
                 ))}
               </ul>
+              <AndMore count={review.notShown.earlier} />
             </section>
           )}
         </>

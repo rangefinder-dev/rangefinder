@@ -32,6 +32,13 @@ export const MAX_TITLE_CHARS = 160;
 export const MAX_BODY_CHARS = 4_000;
 export const MAX_ACTION_CHARS = 2_000;
 export const MAX_EXAMPLE_NOTE_CHARS = 300;
+export const MAX_CHECK_NOTE_CHARS = 400;
+/** An out-of-scope line as a finding quotes it. */
+export const MAX_OUT_OF_SCOPE_CHARS = 300;
+export const FINDING_CHECKS = ['stands', 'argued-against', 'not-confirmed', 'not-checked'] as const;
+/** What a model thinks of whether the fault was there before the change, as a note on a finding. */
+export const MAX_BEFORE_NOTE_CHARS = 600;
+export type FindingCheck = (typeof FINDING_CHECKS)[number];
 const MAX_PROBLEMS = 50;
 const MAX_DEPTH = 6;
 const MAX_STARTS = 100;
@@ -58,6 +65,25 @@ export const FindingSchema = z.strictObject({
   exampleIds: z.array(z.string().min(1).max(100)).min(1).max(50).optional(),
   /** The plan task the finding is about. */
   planTaskId: z.string().min(1).max(40).optional(),
+  /**
+   * What the disproving pass made of it (disprove.ts): it stands, it could not be confirmed, or it
+   * was not checked. Left out when that pass is switched off. A disproved finding is not a finding.
+   */
+  /**
+   * The out-of-scope line of the slice's specification that the finding says the change goes
+   * against, quoted as the specification has it. Such a finding is advice at low risk.
+   */
+  outOfScope: z
+    .strictObject({ id: z.string().min(1).max(20), text: z.string().min(1).max(MAX_OUT_OF_SCOPE_CHARS) })
+    .optional(),
+  /**
+   * A model's view that this may have been so before the change, on a finding that names a line
+   * the change added or altered. Such a finding stays a finding: only code may say otherwise.
+   */
+  beforeNote: z.string().max(MAX_BEFORE_NOTE_CHARS).optional(),
+  check: z.enum(FINDING_CHECKS).optional(),
+  /** The evidence that it stands, or why it could not be told. In the checker's words: untrusted. */
+  checkNote: z.string().max(MAX_CHECK_NOTE_CHARS).optional(),
 });
 export type Finding = z.infer<typeof FindingSchema>;
 
@@ -69,6 +95,69 @@ export const ExampleNoteSchema = z.strictObject({
 });
 export type ExampleNote = z.infer<typeof ExampleNoteSchema>;
 
+/** Listed apart: more than this are not kept. */
+export const MAX_ALREADY_THERE = 20;
+export const MAX_ALREADY_BODY_CHARS = 400;
+
+/**
+ * A finding about code that was already so before the change. Only what the change introduced is
+ * raised, so this is not a finding: it is listed apart, never counted and never decided on.
+ */
+export interface AlreadyThereFinding {
+  title: string;
+  risk: Risk;
+  lens: LensName;
+  file: string | null;
+  line: number | null;
+  body: string;
+  /** Who said it was already so: the finding pass itself, or the second check. */
+  saidBy: 'the review' | 'the second check';
+}
+
+export function asAlreadyThere(
+  finding: Pick<Finding, 'title' | 'risk' | 'lens' | 'file' | 'lines' | 'body'>,
+  saidBy: AlreadyThereFinding['saidBy'],
+): AlreadyThereFinding {
+  return {
+    title: finding.title,
+    risk: finding.risk,
+    lens: finding.lens,
+    file: finding.file,
+    line: finding.lines?.start ?? null,
+    body: oneLine(finding.body, MAX_ALREADY_BODY_CHARS),
+    saidBy,
+  };
+}
+
+/**
+ * Whether any line a finding names lies in a changed hunk: a hunk in which the change added or
+ * removed anything. The whole hunk counts, its unchanged lines too, so that anything in or beside
+ * a deletion or an addition touches the change. Decided from the diff.
+ */
+export function inChangedHunk(file: DiffFile, lines: { start: number; end: number }): boolean {
+  return file.hunks.some(
+    (hunk) =>
+      hunk.lines.some((line) => line.type !== 'ctx') &&
+      hunk.lines.some(
+        (line) => line.newNumber !== null && line.newNumber >= lines.start && line.newNumber <= lines.end,
+      ),
+  );
+}
+
+/**
+ * May a finding be listed as "already there before this change"? Never a medium or high one,
+ * whatever lines it names and whatever a model says: it stays a finding. A low, design or nit
+ * finding only when it names lines and none of them lie in a changed hunk.
+ */
+export function mayBeAlreadyThere(
+  finding: { risk: Risk; lines: { start: number; end: number } | null },
+  file: DiffFile | undefined,
+): boolean {
+  if (RISK_RANK[finding.risk] > RISK_RANK.low) return false;
+  if (file === undefined || finding.lines === null) return false;
+  return !inChangedHunk(file, finding.lines);
+}
+
 export interface ParseContext {
   /** The parsed diff the model was shown. */
   files: readonly DiffFile[];
@@ -78,6 +167,8 @@ export interface ParseContext {
   exampleIds?: readonly string[];
   /** Task ids of the plan, if one was supplied. */
   planTaskIds?: readonly string[];
+  /** The out-of-scope lines of the slice's specification, if there is one. */
+  outOfScope?: readonly { id: string; text: string }[];
   /**
    * This run's marker. Only an object carrying it is the agent's answer: the marker is stripped from
    * every piece of outside text before the agent sees it, so nothing planted in a diff, a description
@@ -91,6 +182,12 @@ export type ParsedAnswer =
       ok: true;
       findings: Finding[];
       examples: ExampleNote[];
+      /**
+       * Findings the model itself said were already so before the change. Listed apart, not counted.
+       */
+      alreadyThere: AlreadyThereFinding[];
+      /** How many there were in all: the list holds at most MAX_ALREADY_THERE of them. */
+      alreadyThereTotal: number;
       /** What was dropped or cut, in our own words. Never quotes the model. */
       problems: string[];
     }
@@ -109,6 +206,8 @@ const FINDING_KEYS = new Set([
   'action',
   'exampleIds',
   'planTaskId',
+  'alreadyThere',
+  'outOfScope',
 ]);
 
 /**
@@ -140,6 +239,8 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
   const planTaskIds = new Set(context.planTaskIds ?? []);
   const seen = new Set<string>();
   const kept: Omit<Finding, 'id'>[] = [];
+  const already: AlreadyThereFinding[] = [];
+  let alreadyTotal = 0;
 
   for (const [index, item] of raw.slice(0, MAX_RAW_FINDINGS).entries()) {
     const label = `Finding ${index + 1}`;
@@ -215,8 +316,20 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
     const planTaskId =
       typeof item.planTaskId === 'string' && planTaskIds.has(item.planTaskId) ? item.planTaskId : undefined;
 
-    kept.push({
-      risk: allowedRisk(lens, risk, `${cleanTitle}\n${cleanBody}`),
+    const scopeLine =
+      typeof item.outOfScope === 'string'
+        ? (context.outOfScope ?? []).find((o) => o.id === item.outOfScope)
+        : undefined;
+    // A model may say a fault was "already there". It never moves a medium or high finding by
+    // saying so, and a low one only where code finds none of its lines in a changed hunk. The
+    // model's view is otherwise kept on the finding as a note.
+    const saidAlready = item.alreadyThere === true;
+    const named = path === null ? undefined : context.files.find((f) => f.path === path);
+    const heldRisk = allowedRisk(lens, risk, `${cleanTitle}\n${cleanBody}`);
+    const movable = saidAlready && mayBeAlreadyThere({ risk: heldRisk, lines: range }, named);
+    const built = {
+      // Being out of scope adds the quoted line. It never changes the risk.
+      risk: heldRisk,
       layer: isLayer(layer) ? layer : defaultLayer(lens, path),
       lens,
       file: path,
@@ -226,7 +339,19 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
       action: cleanAction,
       ...(examples.length ? { exampleIds: examples } : {}),
       ...(planTaskId ? { planTaskId } : {}),
-    });
+      ...(scopeLine
+        ? { outOfScope: { id: scopeLine.id, text: oneLine(scopeLine.text, MAX_OUT_OF_SCOPE_CHARS) } }
+        : {}),
+      ...(saidAlready && !movable
+        ? { beforeNote: 'The review thinks this may have been so before the change.' }
+        : {}),
+    };
+    if (movable) {
+      alreadyTotal += 1;
+      if (already.length < MAX_ALREADY_THERE) already.push(asAlreadyThere(built, 'the review'));
+      continue;
+    }
+    kept.push(built);
   }
 
   let ranked = rankFindings(kept);
@@ -245,6 +370,8 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
     ok: true,
     findings: withIds(ranked),
     examples: exampleNotes(answer.examples, exampleIds),
+    alreadyThere: already,
+    alreadyThereTotal: alreadyTotal,
     problems,
   };
 }
@@ -267,12 +394,15 @@ export function rankFindings<T extends { risk: Risk }>(findings: readonly T[]): 
 
 const ID_LETTER: Record<Risk, string> = { high: 'H', medium: 'M', low: 'L', design: 'D', nit: 'N' };
 
-function withIds(findings: readonly Omit<Finding, 'id'>[]): Finding[] {
+/** Gives ids afresh, in the order given: H1, H2, M1. Used again when a finding leaves the list. */
+export function withIds(findings: readonly Omit<Finding, 'id'>[]): Finding[] {
   const counts: Partial<Record<Risk, number>> = {};
   return findings.map((finding) => {
     const n = (counts[finding.risk] ?? 0) + 1;
     counts[finding.risk] = n;
-    return { id: `${ID_LETTER[finding.risk]}${n}`, ...finding };
+    const id = `${ID_LETTER[finding.risk]}${n}`;
+    // The id first, as it always was, and winning over one the finding already had.
+    return Object.assign({ id }, finding, { id });
   });
 }
 
@@ -363,7 +493,7 @@ function printable(text: string): string {
   return out;
 }
 
-function oneLine(text: string, max: number): string {
+export function oneLine(text: string, max: number): string {
   return printable(text.slice(0, max * 4))
     .replace(/\s+/g, ' ')
     .trim()
@@ -409,7 +539,14 @@ const WRAPPER_KEYS = [
  * JSON events, one per line. Every loop is bounded and the number of parse attempts is capped.
  */
 function findAnswer(text: string, marker: string): Answer | null {
-  const isAnswer = isAnswerFor(marker);
+  return findMarked(text, isAnswerFor(marker));
+}
+
+/** The same search for any shape of answer: `isAnswer` says what one looks like, marker included. */
+export function findMarked<Answer>(
+  text: string,
+  isAnswer: (value: unknown) => value is Answer,
+): Answer | null {
   const budget = { parses: MAX_PARSES };
   const parse = (candidate: string): unknown => {
     if (budget.parses <= 0) return undefined;

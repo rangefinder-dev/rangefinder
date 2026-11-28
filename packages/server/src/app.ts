@@ -19,6 +19,7 @@ import type {
   GateCommentsResponse,
   GateLogResponse,
   MeResponse,
+  PackLineResponse,
   PlanCheckResponse,
   PlanContextResponse,
   PlanDraftResponse,
@@ -75,6 +76,13 @@ import {
   readReviewerSuggestions,
   submitPlan,
 } from './plan-page.js';
+import {
+  KeepSecondOpinionSchema,
+  type SecondOpinionOptions,
+  type SecondOpinionResponse,
+  type SecondOpinionState,
+  SecondOpinions,
+} from './plan-second-opinion.js';
 import {
   type ModelTestResponse,
   type ReposTestResponse,
@@ -164,6 +172,8 @@ export interface AppOptions {
   releasePack?: PackOptions;
   /** For moving work from the boards: the clock its bound on how often is held by. Tests pass one. */
   moves?: Pick<MovesOptions, 'now'>;
+  /** For a second opinion on a plan: its clock and daily limits. Tests pass their own. */
+  secondOpinion?: SecondOpinionOptions;
   /** For the Specify module: the clock its daily counts go by. Tests pass one. */
   specify?: Pick<SpecifyOptions, 'now'>;
   /** For the reporting module: how long its readings are held, and by which clock. Tests pass their own. */
@@ -641,10 +651,21 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     await next();
   });
 
+  // What is put to a model about a plan or its context pack, one bounded call at a time.
+  const packQuestions = new SecondOpinions(live, options.secondOpinion);
   // The context pack, for a person who gives it to an agent of their own by hand. Reads only.
   app.get('/api/slices/:key/context', async (c) => {
     if (!config.modules.plan) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<PlanContextResponse>(await readContextPack(c.get('deps'), c.req.param('key')));
+  });
+
+  // "Is it clear?", asked of the context pack by one model call. The other four lines of the
+  // pack's check are worked out by rule and come with the pack itself.
+  app.post('/api/slices/:key/context/clear', async (c) => {
+    if (!config.modules.plan) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<PackLineResponse>(
+      await packQuestions.packClear(c.get('deps'), c.req.param('key'), c.get('user')),
+    );
   });
 
   // Drafting starts the configured agent on this machine. The request names the slice and carries
@@ -684,6 +705,24 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<PlanCheckResponse>(
       await checkPlanText(c.get('deps'), c.req.param('key'), request.data.text),
+    );
+  });
+
+  // A fresh second opinion on the kept plan: advice from one model call, kept only if a person keeps it.
+  const opinions = packQuestions;
+  app.get('/api/slices/:key/plan/second-opinion', async (c) =>
+    c.json<SecondOpinionState>(await opinions.state(c.get('deps'), c.req.param('key'), c.get('user'))),
+  );
+  app.post('/api/slices/:key/plan/second-opinion', async (c) =>
+    c.json<SecondOpinionResponse>(await opinions.ask(c.get('deps'), c.req.param('key'), c.get('user'))),
+  );
+  app.post('/api/slices/:key/plan/second-opinion/keep', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = KeepSecondOpinionSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<SecondOpinionState>(
+      await opinions.keep(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
     );
   });
 

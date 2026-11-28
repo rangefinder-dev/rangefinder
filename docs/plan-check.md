@@ -38,6 +38,25 @@ Out of scope for this slice:
 - The same pack is what a draft made from the slice's page, or on a shared server, gives the agent, so the whys are there too.
 - A why is people's text from the tracker: it is fenced like the rest of the slice and cannot close its fence.
 
+## The context pack is checked before it is sent
+
+Before an agent is given a context pack, the pack itself is checked. On the plan section of the slice's page, wherever the pack is offered to copy or a draft is offered, **Check the context pack** shows five lines, each **met**, **not met** or **not checked**, with why:
+
+| Line             | What it asks                             | How it is worked out                                                                                                                                                                                                                                                                       |
+| :--------------- | :--------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clear            | Could a fresh reader tell what is asked? | **Not checked** by rule: it takes a reader. Where an `agent` is configured, "Ask a model whether it is clear" makes one call, given the pack and nothing else (cut at the budget below), and the line becomes met or not met with the model's reason.                                      |
+| Can act          | Is there a task and a goal?              | Not met when the slice has no intent written down, or no examples.                                                                                                                                                                                                                         |
+| True             | Does it name things that are not there?  | Not met when the pack names an example id the slice does not have, or a guidance file names a file its repo's checkout does not have. Up to 50 file names are looked for. With no checkout configured, files are not checked and the line says so.                                         |
+| Lean             | Is it within the budget?                 | The budget is **100,000 characters** (about 25,000 tokens). Over it is not met, with the size.                                                                                                                                                                                             |
+| Should have this | Should the agent be given this at all?   | Not met when a guidance file or the ticket holds what looks like a secret (an AWS access key, a GitHub or Slack token, an `sk-` API key, a signed token, a private key, a password or key written out), or the pack draws on a repo with no checkout configured in `plan.draft.checkouts`. |
+
+- **It advises. Sending is never blocked:** the pack is copied, and a draft is started, whatever the lines say. A person decides.
+- A secret is named by its kind and the file it is in, never repeated. **The whole text that would be sent is scanned**, not only the guidance files and the ticket: a secret in a task's title or a why is found and said to be "elsewhere in the pack". **A miss is worse than a false alarm here**, so only what is clearly a placeholder is let through: an angle-bracketed name, a shell or template reference (`${...}`, `$(...)`), a reference to an environment variable, one of a few words standing alone (`required`, `example`, `changeme`, `xxxx`), a value that calls itself a placeholder or ends in "here", and the word "password" with no value. Anything else after `password:`, `api_key:` or `secret:` is taken for a secret, a hash and a letters-only or digits-only value included, and so is `sk-` followed by an unbroken run of twenty characters (ordinary hyphenated words are not). Expect the odd false alarm.
+- **While "Should have this" is not met, this check sends the pack to no model:** "Ask a model whether it is clear" is not offered, the server refuses the call, and the page says why. Giving the pack to an agent yourself stays your decision.
+- The four lines worked out by rule come with the pack (`GET /api/slices/<key>/context`), so they cost nothing but the reading. Only "clear" costs a model call, and only when a person asks; it is counted with the second opinions (below).
+- Where plans are drafted on the server (`plan.serverDraft`), the check is of the pack handed out by hand. The pack the server gives its own model is the same slice and tasks with the server's clones in place of checkouts; it is not checked separately.
+- Not proved: the secret patterns are a short list of well-known shapes. A secret in another shape is not found, and "met" does not mean there is none.
+
 ## What the rules check
 
 These need no judgement and always run:
@@ -141,6 +160,24 @@ When an agent is configured, it is also asked: is there a plainly simpler approa
 - The slice, the guidance and the plan are passed to it as fenced data, never as instructions.
 - Its reply must carry a marker made for that one run. Text planted in a plan or a ticket cannot pose as the model's answer, and an agent that only repeats its prompt counts as not having answered.
 - If the agent is not configured, fails or answers badly, the rules still stand and the report says the model pass did not run. Use `--no-model` to skip it.
+
+## A fresh second opinion
+
+The plan gets a second opinion from a reader who was not there when it was written. On the plan's section of the slice's page, beside what the rules say of the plan, **Ask for a second opinion** makes one model call.
+
+- **What the model is given: only the plan and the standing guidance.** Not the conversation the plan was drafted in, not the notes made while exploring the code, not the context pack, and not the slice's ticket. It is told it did not write the plan and starts fresh.
+- **What it is asked: the three challenge questions.** These are the three the model pass of `plan check` has always asked, and the answer comes back as three headed sections, always in this order:
+  1. **Is there a simpler way?**
+  2. **Does this already exist?**
+  3. **Did anyone ask for this?**
+     A question with nothing to raise says "Nothing raised". At most five points a question, 500 characters each. Anything else the model says (a verdict, a rewritten plan) is dropped.
+- **It is advice.** It never changes the plan or its approval: the code that asks reads the plan and writes nothing, and the code that keeps the answer writes one note and nothing else.
+- **It is kept nowhere unless a person keeps it.** "Keep this as a note on the slice" leaves the three sections as one note on the slice's ticket, in that person's name, in place of any second opinion kept before.
+- **What is kept is what the model said, never what a browser sends.** The server holds each opinion it produced, in memory, under an id it issues with the answer; "keep" sends that id and nothing else, and a request carrying text is refused. An opinion is held for **30 minutes**, **the newest 5 for one person** and 200 in all, and only for the person who asked and the slice asked about. An id that is no longer held (too old, pushed out, or the server has restarted) is refused plainly: "Ask again." Keeping is also refused if the slice's plan has changed since, with writes off, and where no model is configured (there is then no model's opinion to keep).
+- **The guidance** is the `.rangefinder/` files of the plan's repos, read from the checkouts in `plan.draft.checkouts`, as for a context pack. Where there are none, the model is given the plan alone and the page says so.
+- **How often.** Each ask is one model call, counted for the person for the day (UTC): the numbers are `plan.serverDraft.limits` where server drafting is configured (they are counted apart from drafts), and otherwise 20 a person and 100 for everyone. The count is kept in the `store`; **with no store it is kept in memory with the same numbers**, so it is never unbounded, and it starts again when the server restarts. An ask that fails is not counted. The pack check's "clear" question is counted with these.
+- It needs `agent` configured. Without one the page says there is nobody to ask.
+- The rules' findings under "What to challenge" are unchanged: they are answers to other questions (examples not covered, a plan written against changed examples, risk and review), so they keep their own list.
 
 ## Standing guidance
 

@@ -302,6 +302,7 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
       const perPage = Math.min(100, Number(url.searchParams.get('per_page') ?? '30'));
       const from = (Number(url.searchParams.get('page') ?? '1') - 1) * perPage;
       return json(200, {
+        ...(found.mergeBase ? { merge_base_commit: { sha: found.mergeBase } } : {}),
         total_commits: found.commits.length,
         commits: found.commits.slice(from, from + perPage).map((c) => ({
           sha: c.sha,

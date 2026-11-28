@@ -1063,6 +1063,53 @@ describe('after review: the same examples for every reader', () => {
     const run = await runReview(deps, { repo: 'insurer/claims-service', number: 41 }, { useModel: false });
     expect(JSON.stringify(run.result)).toContain('CLAIM-1-E3');
   });
+
+  it('a review is held against the specification: its out-of-scope lines go to the model with their whys, and without one the review says so', async () => {
+    const prompts: string[] = [];
+    const agent: AgentRuntime = {
+      run: async ({ prompt }) => {
+        prompts.push(prompt);
+        const marker = prompt.match(/"marker":"([0-9a-f]{24})"/)?.[1] ?? 'none';
+        return { text: JSON.stringify({ marker, findings: [] }) };
+      },
+    };
+    const { deps, act } = setup({ agent });
+    expect(
+      (
+        await act(
+          {
+            type: 'add-out-of-scope',
+            text: 'Refunds are not part of this',
+            why: 'They need finance sign-off',
+          },
+          '/api/slices/CLAIM-1/specify',
+        )
+      ).status,
+    ).toBe(200);
+    const run = await runReview(deps, { repo: 'insurer/claims-service', number: 41 }, { useModel: true });
+    expect(run.result.specification).toMatchObject({ status: 'used' });
+    // Which slice's specification was used, and why: so that a wrong tie can be seen.
+    expect(run.result.sliceTie).toBe(
+      'Checked against CLAIM-1: the slice of CLAIM-11, the first task the pull request names (in its title). If that is the wrong slice, run the review again and name the right one.',
+    );
+    const named = await runReview(
+      deps,
+      { repo: 'insurer/claims-service', number: 41 },
+      { useModel: false, slice: 'CLAIM-2' },
+    );
+    expect(named.result.sliceTie).toBe('Checked against CLAIM-2: the slice named by whoever ran the review.');
+    expect(prompts[0]).toContain('Refunds are not part of this');
+    expect(prompts[0]).toContain('Reason given (a reason, not a rule): They need finance sign-off');
+
+    // With Specify off nothing is read as a specification, and the review says so.
+    const off = setup({ specify: false, agent });
+    const without = await runReview(
+      off.deps,
+      { repo: 'insurer/claims-service', number: 41 },
+      { useModel: false },
+    );
+    expect(without.result.specification).toEqual({ status: 'none' });
+  });
 });
 
 describe('after review: who drafted an item is what the server knows', () => {

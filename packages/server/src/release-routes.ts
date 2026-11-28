@@ -15,12 +15,15 @@ import {
   PersonProofSchema,
   ReleaseRequestError,
   readSliceProof,
+  readTesterAnswersFor,
   recordFlagStep,
   recordPersonProof,
   recordSystemProof,
+  recordTesterAnswer,
   recordWordingConfirmed,
   SystemProofRequestSchema,
 } from './proof.js';
+import { MAX_TESTER_KEYS, TesterAnswerRequestSchema, type TesterAnswersList } from './proof-tester.js';
 import {
   buildReleasePack,
   forgetReleasePacks,
@@ -130,6 +133,25 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
       recordFlagStep(c.get('deps'), key(c), request, c.get('user')),
     ),
   );
+
+  // The tester's two questions: answered by a person, kept on the ticket, advice only.
+  app.post(
+    '/api/slices/:key/proof/tester',
+    writing(TesterAnswerRequestSchema, (c, request) =>
+      recordTesterAnswer(c.get('deps'), key(c), request, c.get('user')),
+    ),
+  );
+  app.get('/api/proof/tester', async (c) => {
+    if (!on) return notThere(c);
+    const keys = (c.req.query('keys') ?? '').split(',').filter((one) => one !== '');
+    if (
+      keys.length === 0 ||
+      keys.length > MAX_TESTER_KEYS ||
+      keys.some((one) => !/^[\w.-]{1,100}$/.test(one))
+    )
+      return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return answering<TesterAnswersList>((inner) => readTesterAnswersFor(inner.get('deps'), keys))(c);
+  });
 
   app.get(
     '/api/releases',

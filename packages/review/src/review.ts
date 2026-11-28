@@ -2,10 +2,23 @@ import type { Plan, Slice } from '@rangefinder-dev/core';
 import { type AgentRuntime, PortUnavailableError } from '@rangefinder-dev/ports';
 import { type Classification, classifyDiff } from './classify.js';
 import { parseDiff } from './diff.js';
+import {
+  type DisprovedFinding,
+  type DisproveOptions,
+  type DisprovePass,
+  disproveFindings,
+} from './disprove.js';
 import { newMarker } from './fence.js';
-import { type ExampleNote, type Finding, parseReviewAnswer } from './findings.js';
+import {
+  type AlreadyThereFinding,
+  type ExampleNote,
+  type Finding,
+  MAX_ALREADY_THERE,
+  parseReviewAnswer,
+} from './findings.js';
 import { buildReviewPrompt, type GuidanceFile } from './prompt.js';
 import type { ReviewRoute } from './route.js';
+import { type RulesEdited, rulesEditedIn } from './rules-edited.js';
 import { type LensPick, selectedLensNames, selectLenses } from './select.js';
 import {
   type ExampleCoverage,
@@ -13,6 +26,7 @@ import {
   hardRuleFindings,
   matchExampleCoverage,
 } from './test-matrix.js';
+import { type TestChange, testsChangedIn } from './tests-changed.js';
 
 /**
  * The review of one change. The deterministic part (parse, classify, test matrix, lens pick) always
@@ -50,7 +64,43 @@ export interface ReviewInput {
    * by whoever knows the tracker (`routeForReview`). Left out, the result says nothing of it.
    */
   route?: ReviewRoute | undefined;
+  /**
+   * The disproving pass (disprove.ts): one more model call for each finding, up to its cap. Left
+   * out, it does not run. Whoever knows the configuration switches it on.
+   */
+  disprove?: DisproveOptions | undefined;
+  /** Reads the new version of a file of the change, for the disproving pass. Null when it cannot. */
+  readFile?: ((path: string) => Promise<string | null>) | undefined;
+  /**
+   * The lint and config files the change edits, as they stood before it (`rulesEditedBy` says
+   * which). The model judges by these. Guidance files are in `guidance`, read at the base already.
+   */
+  rulesBefore?: readonly GuidanceFile[] | undefined;
+  /**
+   * What the slice's specification says is out of scope. Null: whoever asked looked and there is
+   * no specification, and the review says so once. Left out: nothing is said either way.
+   */
+  specification?: ReviewSpecification | null | undefined;
+  /**
+   * Which slice the change was tied to and why, in one sentence written by whoever tied it: shown
+   * so that a wrong tie (the author's text happened to name another slice first) can be seen.
+   */
+  sliceTie?: string | undefined;
+  /**
+   * Which version of the repo's guidance `guidance` holds: as it stood where the pull request
+   * left its base ("merge-base"), or as it stands on the base branch now. Left out, nothing is
+   * claimed of it.
+   */
+  guidanceAt?: 'merge-base' | 'base-branch' | undefined;
 }
+
+/** The part of a slice's specification the review holds a change against, beside the examples. */
+export interface ReviewSpecification {
+  outOfScope: readonly { id: string; text: string; why?: string | undefined }[];
+}
+
+/** What the review was held against: a specification, or none. */
+export type SpecificationUse = { status: 'used'; outOfScope: number; examples: number } | { status: 'none' };
 
 export interface ReviewResult {
   version: 1;
@@ -76,11 +126,56 @@ export interface ReviewResult {
    * could not be tied to a task. Advice: nothing in it blocks or asks anybody for a review.
    */
   route?: ReviewRoute;
+  /** Findings the disproving pass showed to be wrong, with why. Only present when that pass ran. */
+  disproved?: DisprovedFinding[];
+  /** How many calls the disproving pass made, and its cap. Only present when it ran. */
+  disprovePass?: DisprovePass;
+  /** Raised about code that was already so before the change. Not findings; present when there are any. */
+  alreadyThere?: AlreadyThereFinding[];
+  /** By rule: the guidance, lint and config files this change edits. Present when it edits any. */
+  rulesEdited?: RulesEdited[];
+  /**
+   * The lint and config files among them whose earlier version was not given to the review: the
+   * change was not judged by those as they stood before it, and nothing says it was.
+   */
+  rulesUnread?: string[];
+  /** Whether the change was held against a specification. Left out when the caller did not say. */
+  specification?: SpecificationUse;
+  /** Which slice the change was tied to, and why. Left out when the caller did not say. */
+  sliceTie?: string;
+  /** Which version of the guidance the review was given. Left out when the caller did not say. */
+  guidanceAt?: 'merge-base' | 'base-branch';
+  /**
+   * By rule, no model: tests that look changed so that they pass (tests-changed.ts). Present when
+   * there are any. Each is worded as what it looks like, and asks to be told if it is not so.
+   */
+  testsChanged?: TestChange[];
+  /**
+   * How many of each list are not in it: a list here holds a bounded number, and what is past
+   * the bound is counted and said, never dropped in silence. Present when anything was cut.
+   */
+  notShown?: NotShown;
+}
+
+/** For each list that was cut, how many it holds beyond those listed. */
+export interface NotShown {
+  disproved?: number;
+  alreadyThere?: number;
+  testsChanged?: number;
+  rulesEdited?: number;
+}
+
+function notShownOf(counts: Record<keyof NotShown, number>): { notShown?: NotShown } {
+  const cut = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0)) as NotShown;
+  return Object.keys(cut).length > 0 ? { notShown: cut } : {};
 }
 
 export const MAX_TITLE_CHARS = 300;
 export const MAX_BODY_CHARS = 20_000;
 const MAX_REASON_CHARS = 200;
+export const MAX_SLICE_TIE_CHARS = 400;
+/** Out-of-scope lines given to the model. A specification holds few. */
+export const MAX_OUT_OF_SCOPE_LINES = 50;
 
 export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   const problems: string[] = [];
@@ -113,6 +208,31 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   const exampleIds = slice ? slice.examples.map((e) => e.id) : [];
   const exampleCoverage = slice ? matchExampleCoverage(exampleIds, classification.testMatrix) : null;
 
+  const rules = rulesEditedIn(parsed.files);
+  const rulesEdited = rules.rules;
+  const tests = testsChangedIn(parsed.files);
+  const changedTests = tests.changes;
+  const given = new Set((input.rulesBefore ?? []).map((g) => g.name));
+  const rulesUnread = rulesEdited
+    .filter((r) => r.kind === 'lint or config' && !given.has(r.file))
+    .map((r) => r.file);
+  const cutByRule = {
+    testsChanged: tests.total - changedTests.length,
+    rulesEdited: rules.total - rulesEdited.length,
+  };
+  const everyOutOfScope = input.specification?.outOfScope ?? [];
+  const outOfScope = everyOutOfScope.slice(0, MAX_OUT_OF_SCOPE_LINES);
+  if (everyOutOfScope.length > outOfScope.length) {
+    problems.push(
+      `The specification has ${everyOutOfScope.length} out-of-scope lines; only the first ${MAX_OUT_OF_SCOPE_LINES} were given to the model.`,
+    );
+  }
+  const specification: SpecificationUse | undefined =
+    input.specification === undefined
+      ? undefined
+      : input.specification === null
+        ? { status: 'none' }
+        : { status: 'used', outOfScope: outOfScope.length, examples: slice ? slice.examples.length : 0 };
   const base = {
     version: 1 as const,
     pullRequest: {
@@ -133,6 +253,14 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     hardRules: hardRuleFindings(classification.testMatrix),
     exampleCoverage,
     ...(input.route ? { route: input.route } : {}),
+    ...(rulesEdited.length > 0 ? { rulesEdited } : {}),
+    ...(rulesUnread.length > 0 ? { rulesUnread } : {}),
+    ...(input.guidanceAt ? { guidanceAt: input.guidanceAt } : {}),
+    ...(specification ? { specification } : {}),
+    ...(typeof input.sliceTie === 'string' && input.sliceTie.trim() !== ''
+      ? { sliceTie: input.sliceTie.replace(/\s+/g, ' ').trim().slice(0, MAX_SLICE_TIE_CHARS) }
+      : {}),
+    ...(changedTests.length > 0 ? { testsChanged: changedTests } : {}),
   };
   const without = (modelPass: ModelPass): ReviewResult => ({
     ...base,
@@ -140,6 +268,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     exampleNotes: [],
     modelPass,
     problems,
+    ...notShownOf({ disproved: 0, alreadyThere: 0, ...cutByRule }),
   });
 
   if (parsed.files.length === 0)
@@ -160,6 +289,10 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
       exampleCoverage,
       truncated: parsed.truncated,
       marker,
+      rulesEdited,
+      rulesBefore: input.rulesBefore,
+      rulesUnread,
+      outOfScope,
     });
     answer = (await input.agent.run({ prompt })).text;
   } catch (error) {
@@ -179,16 +312,50 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     lenses: selectedLensNames(lenses),
     exampleIds,
     planTaskIds: plan ? plan.tasks.map((t) => t.id) : [],
+    outOfScope,
     marker,
   });
   if (!read.ok) return without({ status: 'failed', reason: read.reason });
   problems.push(...read.problems);
+  if (input.disprove?.enabled) {
+    const checked = await disproveFindings({
+      findings: read.findings,
+      files: parsed.files,
+      agent: input.agent,
+      cap: input.disprove.cap,
+      readFile: input.readFile,
+    });
+    problems.push(...checked.problems);
+    const already = [...read.alreadyThere, ...checked.alreadyThere].slice(0, MAX_ALREADY_THERE);
+    const alreadyTotal = read.alreadyThereTotal + checked.alreadyThereTotal;
+    return {
+      ...base,
+      findings: checked.findings,
+      exampleNotes: read.examples,
+      modelPass: { status: 'ran' },
+      problems,
+      disproved: checked.disproved,
+      disprovePass: checked.pass,
+      ...(already.length > 0 ? { alreadyThere: already } : {}),
+      ...notShownOf({
+        disproved: checked.disprovedTotal - checked.disproved.length,
+        alreadyThere: alreadyTotal - already.length,
+        ...cutByRule,
+      }),
+    };
+  }
   return {
     ...base,
     findings: read.findings,
     exampleNotes: read.examples,
     modelPass: { status: 'ran' },
     problems,
+    ...(read.alreadyThere.length > 0 ? { alreadyThere: read.alreadyThere } : {}),
+    ...notShownOf({
+      disproved: 0,
+      alreadyThere: read.alreadyThereTotal - read.alreadyThere.length,
+      ...cutByRule,
+    }),
   };
 }
 

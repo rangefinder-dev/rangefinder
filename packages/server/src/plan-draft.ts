@@ -1,6 +1,6 @@
-import { realpath, stat } from 'node:fs/promises';
+import { lstat, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, parse } from 'node:path';
+import { basename, isAbsolute, parse, resolve, sep } from 'node:path';
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
@@ -12,7 +12,14 @@ import {
   type Task,
   type User,
 } from '@rangefinder-dev/core';
-import { buildContextPack, newMarker, parsePlanText, readGuidance } from '@rangefinder-dev/plan';
+import {
+  buildContextPack,
+  checkContextPack,
+  type GuidanceFile,
+  newMarker,
+  parsePlanText,
+  readGuidance,
+} from '@rangefinder-dev/plan';
 import { agentFailureOf, agentFailurePhrase, PortUnavailableError } from '@rangefinder-dev/ports';
 import { packWhys } from '@rangefinder-dev/specify';
 import { recordGate } from './gate-log.js';
@@ -111,6 +118,22 @@ export async function resolveCheckout(path: string): Promise<CheckoutState> {
   const home = await realpath(homedir()).catch(() => null);
   if (home !== null && dir === home) return { ok: false, why: 'home' };
   return { ok: true, dir };
+}
+
+/**
+ * Whether a checkout has a file at a path a guidance file names. The path is held inside the
+ * checkout: one that would leave it is "cannot tell", never looked for. Null when it cannot be told.
+ */
+async function existsIn(dir: string | undefined, path: string): Promise<boolean | null> {
+  if (dir === undefined || isAbsolute(path) || path.split(/[\\/]/).includes('..')) return null;
+  const target = resolve(dir, path);
+  if (!target.startsWith(`${dir}${sep}`)) return null;
+  try {
+    await lstat(target);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? false : null;
+  }
 }
 
 const listed = (names: readonly string[]): string => names.map((name) => brief(name, 80)).join(', ');
@@ -291,6 +314,31 @@ const featureOf = (deps: Deps, slice: Slice) =>
   slice.featureKey ? deps.tracker.getFeature(slice.featureKey).catch(() => null) : null;
 
 /**
+ * The standing guidance of the repos a plan names, for a second opinion on it: the same files a
+ * context pack would hold, from the configured checkouts. What is missing is said, never a reason
+ * to refuse: an opinion on the plan alone is still an opinion.
+ */
+export async function standingGuidance(
+  deps: Pick<Deps, 'config'>,
+  plan: { tasks: readonly Pick<Task, 'repo'>[] },
+): Promise<{ files: GuidanceFile[]; notices: string[] }> {
+  const draft = deps.config.plan.draft;
+  if (draft === undefined) {
+    return {
+      files: [],
+      notices: [
+        'No checkouts are configured here (plan.draft.checkouts), so the model was given the plan and no guidance files.',
+      ],
+    };
+  }
+  const located = await locate(draft.checkouts, plan.tasks);
+  if (!located.ok)
+    return { files: [], notices: [`${located.reason} The model was given the plan and no guidance files.`] };
+  const guidance = await readGuidance(located.checkouts);
+  return { files: guidance.files, notices: guidance.problems };
+}
+
+/**
  * The context pack for a slice, for a person who gives it to an agent of their own. Guidance files
  * come from the configured checkouts of the slice's repos, where there are any; what is missing is
  * said, never a reason to refuse.
@@ -318,15 +366,34 @@ export async function readContextPack(deps: Deps, sliceKey: string): Promise<Pla
   }
   const guidance = await readGuidance(checkouts);
   notices.push(...guidance.problems);
+  const text = buildContextPack({
+    slice,
+    feature,
+    guidance: guidance.files,
+    marker: newMarker(),
+    tasks,
+    whys: await whysOf(deps, slice),
+  });
+  // The check a person reads before they give the pack to an agent. It advises: the pack is
+  // given whatever it says.
+  const dirs = new Map(checkouts.map((checkout) => [checkout.name, checkout.dir]));
+  const check = await checkContextPack({
+    text,
+    slice,
+    guidance: guidance.files,
+    repos: [
+      ...new Set([
+        ...checkouts.map((checkout) => checkout.name),
+        ...tasks.flatMap((task) => (task.repo ? [task.repo] : [])),
+      ]),
+    ],
+    // The repos the config names checkouts for are the ones an agent may be given here.
+    allowedRepos: draft === undefined ? null : Object.keys(draft.checkouts),
+    ...(checkouts.length > 0 ? { fileExists: (repo, path) => existsIn(dirs.get(repo), path) } : {}),
+  });
   return {
-    text: buildContextPack({
-      slice,
-      feature,
-      guidance: guidance.files,
-      marker: newMarker(),
-      tasks,
-      whys: await whysOf(deps, slice),
-    }),
+    text,
+    check,
     repos: checkouts.map((checkout) => checkout.name),
     notices,
   };

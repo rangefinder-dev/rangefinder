@@ -345,6 +345,12 @@ export interface SourceControl {
    */
   compareRefs?(repo: string, base: string, head: string): Promise<CommitComparison | null>;
   /**
+   * The commit two refs both grew from: for a pull request, where its branch left the base. Null
+   * when the repo or either ref is not found or is malformed, or the code host names none. An
+   * adapter that cannot say leaves this out, and a caller then says that it could not be read.
+   */
+  mergeBase?(repo: string, base: string, head: string): Promise<string | null>;
+  /**
    * Who changed these paths lately (files, or directories with everything under them), from
    * commit history: at most MAX_AUTHOR_PATHS paths, MAX_AUTHOR_COMMITS commits for each and
    * MAX_RECENT_AUTHORS people, each commit counted once. Null for a repo that is not there. A
