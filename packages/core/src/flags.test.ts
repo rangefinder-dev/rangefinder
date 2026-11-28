@@ -1,5 +1,12 @@
 import { expect, test } from 'vitest';
-import { type FlagStep, flagAdvice, flagStageMismatch, flagState, rungsFor } from './flags.js';
+import {
+  type FlagStep,
+  flagAdvice,
+  flagStageMismatch,
+  flagState,
+  offersReleased,
+  rungsFor,
+} from './flags.js';
 
 const step = (over: Partial<FlagStep> = {}): FlagStep => ({
   rung: 'testers',
@@ -156,4 +163,16 @@ test('status against flag: on for everyone and not released, or released and not
   expect(flagStageMismatch('in-testing', step())).toBeNull();
   // Nothing recorded is nothing known: no flag is guessed at.
   expect(flagStageMismatch('released', null)).toBeNull();
+});
+
+// C2: the move to Released is offered, never made.
+test('the move to Released is offered when the flag is recorded on for everyone and the slice is not yet in Released, and at no other time', () => {
+  expect(offersReleased('in-testing', { rung: 'everyone' })).toBe(true);
+  expect(offersReleased('ready-for-release', { rung: 'everyone' })).toBe(true);
+  expect(offersReleased('released', { rung: 'everyone' })).toBe(false);
+  expect(offersReleased('closed', { rung: 'everyone' })).toBe(false);
+  expect(offersReleased('in-testing', { rung: 'group' })).toBe(false);
+  expect(offersReleased('in-testing', { rung: 'off' })).toBe(false);
+  // Nothing is known of the flag: nothing is offered.
+  expect(offersReleased('in-testing', null)).toBe(false);
 });

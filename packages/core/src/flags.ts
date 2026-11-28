@@ -136,3 +136,12 @@ export function flagStageMismatch(stage: Stage, state: Pick<FlagStep, 'rung'> | 
   }
   return null;
 }
+
+/**
+ * Whether the move to Released is offered: the flag is recorded as on for everyone and the slice
+ * is not yet in Released. An offer only: the move is the person's own act, through the ordinary
+ * move with every gate asked as usual. Nothing is ever moved for them.
+ */
+export function offersReleased(stage: Stage, state: Pick<FlagStep, 'rung'> | null): boolean {
+  return state !== null && state.rung === 'everyone' && !isReleased(stage);
+}

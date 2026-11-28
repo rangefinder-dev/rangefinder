@@ -240,6 +240,8 @@ export const ReleaseItemSchema = z.strictObject({
    * is to be proved in talks to, and its examples proved only against a stand-in. Advice: they
    * place nothing, and are no part of the documents or of the pack's hash.
    */
+  /** Only for a slice whose flag is recorded as on for everyone while it is not yet in Released: the page offers the move. */
+  offerReleased: z.literal(true).optional(),
   /** Only for a slice: its flag's one name, where one is known, and what to point out. No part of the documents or the hash. */
   flagName: SliceFlagNameSchema.optional(),
   provedAgainst: StoodAgainstSchema.optional(),
@@ -534,6 +536,11 @@ export const SliceProofResponseSchema = z.object({
    * Only where the config file holds an environment map: for each environment here, whether it
    * talks to a stand-in or the real system by the map, or is not known (not on the map).
    */
+  /**
+   * Present, and true, only when the flag is recorded as on for everyone and the slice is not
+   * yet in Released: the page then offers the move, as the person's own act. Never made for them.
+   */
+  offerReleased: z.literal(true).optional(),
   stoodAgainst: z.record(EnvironmentSchema, StoodAgainstSchema).optional(),
   /** With a map: the examples proved only against a stand-in. Advice; nothing is gated on it. */
   standInOnly: z.array(z.string().min(1).max(100)).max(200).optional(),

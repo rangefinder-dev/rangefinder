@@ -26,6 +26,7 @@ import {
   MAX_FLAG_NOTE,
   MAX_GATE_ANSWERS,
   MAX_GATE_COMMENT,
+  offersReleased,
   placeFlagAnswers,
   proofGrid,
   provedIn,
@@ -368,6 +369,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
     environments: settings.environments,
     proveIn: settings.proveIn,
     grid,
+    ...(offersReleased(slice.stage, state) ? { offerReleased: true as const } : {}),
     ...(map
       ? {
           stoodAgainst: Object.fromEntries(

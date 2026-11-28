@@ -16,6 +16,7 @@ import { ApiError } from './api';
 import { Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { Notices } from './Notices';
+import { OfferReleased } from './OfferReleased';
 import { type ReleaseHealth, ReleaseHealthLine, useHealthSignals } from './ReleaseHealth';
 import { ReleaseList } from './ReleaseMarks';
 import { ReleaseOpenDefectsNote } from './ReleaseOpenDefects';
@@ -84,6 +85,8 @@ function Item({
         <p className="release-item-reason">Dark tasks in this release: {item.darkTasks.join(', ')}.</p>
       )}
       {item.mismatch && <p className="release-item-reason">{item.mismatch}</p>}
+      {/* On for everyone and not yet in Released: the move is offered, as the person's own act. */}
+      {item.kind === 'slice' && item.offerReleased === true && <OfferReleased sliceKey={item.key} />}
       {/* The flag's one name, where one is known, and two different names pointed out. */}
       {item.flagName?.name != null && <p className="release-item-reason">Flag: {item.flagName.name}.</p>}
       {(item.flagName?.pointedOut ?? []).map((line) => (

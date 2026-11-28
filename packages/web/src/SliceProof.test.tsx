@@ -1,9 +1,11 @@
 import type { SliceProofResponse } from '@rangefinder-dev/core/model';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { forgetEverything } from './cache';
 import { ModulesContext } from './modules';
+import { MovesEnabledContext } from './moves';
 import { SliceProof } from './SliceProof';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
@@ -400,6 +402,71 @@ describe('the Proof section of a slice', () => {
     expect(screen.getByText(/Two names for one flag/)).toBeVisible();
     // The approved plan's name is the plan's to change: no form here records over it.
     expect(screen.queryByLabelText('The flag’s name, as it is in the code')).toBeNull();
+  });
+
+  it('offers the move to Released when the server says the flag is on for everyone and the slice is not there yet: the person’s own move, a gate asking for its comment in the same place; nothing is sent until the button is pressed', async () => {
+    const sent: unknown[] = [];
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path === '/api/connection') {
+        return jsonResponse(200, { enabled: true, connected: true, via: 'token', displayName: 'Ana' });
+      }
+      if (path === '/api/issues/CLAIM-1/move') {
+        const body = JSON.parse(String(init?.body));
+        sent.push(body);
+        if (body.comment === undefined) {
+          return jsonResponse(409, {
+            error: 'comment_needed',
+            message: 'This move needs a comment saying why.',
+            gates: [
+              { id: 'health-signals', name: 'Released without health signals', reason: 'None is written.' },
+            ],
+          });
+        }
+        return jsonResponse(200, {
+          now: { key: 'CLAIM-1', stage: 'released', status: 'Released', priority: null, rank: null },
+          written: 'Jira now has it in Released.',
+          beside: [],
+        });
+      }
+      return jsonResponse(200, { ...proof, offerReleased: true });
+    });
+    render(
+      <MovesEnabledContext.Provider value={true}>
+        <MemoryRouter>
+          <ModulesContext.Provider value={on}>
+            <SliceProof sliceKey="CLAIM-1" />
+          </ModulesContext.Provider>
+        </MemoryRouter>
+      </MovesEnabledContext.Provider>,
+    );
+    expect(
+      await screen.findByText(
+        'The flag is recorded as on for everyone, and this slice is not in Released. If it is released, move it there: it is your own move, and every gate is asked as usual. Rangefinder never moves it for you.',
+      ),
+    ).toBeVisible();
+    expect(sent).toEqual([]);
+    await userEvent.click(screen.getByRole('button', { name: 'Move to Released' }));
+    expect(await screen.findByText(/None is written\./)).toBeVisible();
+    await userEvent.type(
+      screen.getByLabelText('Why this move is made all the same'),
+      'They follow this week.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Move with this comment' }));
+    expect(await screen.findByText('Jira now has it in Released.')).toBeVisible();
+    expect(sent).toEqual([
+      { toStage: 'released' },
+      { toStage: 'released', comment: 'They follow this week.', gates: ['health-signals'] },
+    ]);
+  });
+
+  it('offers nothing when the server does not say so', async () => {
+    mockFetch(jsonResponse(200, proof));
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Proof' });
+    expect(screen.queryByText(/If it is released, move it there/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Move to Released' })).toBeNull();
   });
 
   it('shows a gate comment whole, with the step it was given with and no other', async () => {

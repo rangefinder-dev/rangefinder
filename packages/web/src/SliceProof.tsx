@@ -16,6 +16,7 @@ import { ApiError } from './api';
 import { LinkedText } from './LinkedText';
 import { TableRegion, useLoad } from './load';
 import { useModules } from './modules';
+import { OfferReleased } from './OfferReleased';
 import { explainRelease, ReleaseApiError, releaseApi } from './release-api';
 import { TesterQuestions } from './SliceProofTester';
 import './release-proof.css';
@@ -870,6 +871,7 @@ function Proof({
         <SystemForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
       )}
       <Flag flag={proof.flag} />
+      {proof.offerReleased === true && <OfferReleased sliceKey={sliceKey} />}
       <FlagName sliceKey={sliceKey} flag={proof.flag} canRecord={canRecord} onDone={onDone} />
       {canRecord && proof.flag.recordable && proof.flag.rungs.length > 0 && (
         <FlagForm sliceKey={sliceKey} proof={proof} onDone={onDone} />

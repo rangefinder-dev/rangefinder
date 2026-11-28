@@ -19,6 +19,7 @@ import {
   MAX_RELEASE_PACK_SLICES,
   MAX_RELEASE_ROW_KEYS,
   type MergeState,
+  offersReleased,
   type Proved,
   placeInRelease,
   proofGrid,
@@ -729,6 +730,9 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
         isSlice && held && stage ? flagStageMismatch(stage, held.rung ? { rung: held.rung } : null) : null,
       merged,
       ...(isSlice && held?.flagName ? { flagName: held.flagName } : {}),
+      ...(isSlice && held && stage && offersReleased(stage, held.rung ? { rung: held.rung } : null)
+        ? { offerReleased: true as const }
+        : {}),
       ...(map && isSlice && held
         ? { provedAgainst: stoodAgainst(map, settings.proveIn), standInOnly: held.standInOnly ?? [] }
         : {}),

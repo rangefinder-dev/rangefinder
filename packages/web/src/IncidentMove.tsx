@@ -38,10 +38,42 @@ export function IncidentMove({
   /** The move was made, or something was written: what there is to say of it, to be shown once the page is read again. */
   onMoved: (said: string) => void;
 }) {
+  // The incident's own route: it moves an incident and nothing else. The server decides what the item is.
+  return (
+    <ItemMove
+      path={`/api/incidents/${encodeURIComponent(incidentKey)}/move`}
+      noun="incident"
+      stage={stage}
+      onMoved={onMoved}
+    />
+  );
+}
+
+/**
+ * One item moved from a page that is no board, by the ordinary move: as the person, with their
+ * own Jira connection, every gate asked as usual and never preventing. With `only`, the one
+ * stage it is offered for (a slice whose flag is on for everyone, offered Released): a button,
+ * and nothing is sent until it is pressed.
+ */
+export function ItemMove({
+  path,
+  noun,
+  stage,
+  only,
+  onMoved,
+}: {
+  path: string;
+  noun: string;
+  stage: Stage | null;
+  only?: Stage;
+  onMoved: (said: string) => void;
+}) {
   const connection = useConnection();
   const selectId = useId();
-  const targets = STAGES.filter((one) => one !== stage);
-  const [to, setTo] = useState<Stage>(targets.includes('closed') ? 'closed' : (targets[0] ?? 'closed'));
+  const targets = only ? [only] : STAGES.filter((one) => one !== stage);
+  const [to, setTo] = useState<Stage>(
+    only ?? (targets.includes('closed') ? 'closed' : (targets[0] ?? 'closed')),
+  );
   const [asked, setAsked] = useState<Asked>({ phase: 'idle' });
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
@@ -50,7 +82,7 @@ export function IncidentMove({
   if (!connection.connected) {
     return (
       <p className="notice move-connect">
-        To move this incident from here, as yourself:{' '}
+        To move this {noun} from here, as yourself:{' '}
         <Link to="/settings#connection">Connect your Jira account</Link>
       </p>
     );
@@ -61,8 +93,7 @@ export function IncidentMove({
     if (busy) return;
     setBusy(true);
     try {
-      // The incident's own route: it moves an incident and nothing else. The server decides what the item is.
-      const response = await fetch(`/api/incidents/${encodeURIComponent(incidentKey)}/move`, {
+      const response = await fetch(path, {
         method: 'POST',
         headers: { accept: 'application/json', 'content-type': 'application/json' },
         body: JSON.stringify({ toStage: to, ...more }),
@@ -124,28 +155,38 @@ export function IncidentMove({
   return (
     <form onSubmit={submit} className="stack">
       <p>
-        <label htmlFor={selectId}>Move this incident to</label>{' '}
-        <select
-          id={selectId}
-          value={to}
-          disabled={busy}
-          onChange={(event) => {
-            setTo(event.target.value as Stage);
-            // Another stage is another move: what was asked of the last one is not this one's.
-            setAsked({ phase: 'idle' });
-            setSize(undefined);
-          }}
-        >
-          {targets.map((one) => (
-            <option key={one} value={one}>
-              {stageLabel(one)}
-            </option>
-          ))}
-        </select>{' '}
-        {asked.phase !== 'gate' && (
-          <button type="submit" className="button" disabled={busy}>
-            Move
-          </button>
+        {only ? (
+          asked.phase !== 'gate' && (
+            <button type="submit" className="button" disabled={busy}>
+              Move to {stageLabel(only)}
+            </button>
+          )
+        ) : (
+          <>
+            <label htmlFor={selectId}>Move this {noun} to</label>{' '}
+            <select
+              id={selectId}
+              value={to}
+              disabled={busy}
+              onChange={(event) => {
+                setTo(event.target.value as Stage);
+                // Another stage is another move: what was asked of the last one is not this one's.
+                setAsked({ phase: 'idle' });
+                setSize(undefined);
+              }}
+            >
+              {targets.map((one) => (
+                <option key={one} value={one}>
+                  {stageLabel(one)}
+                </option>
+              ))}
+            </select>{' '}
+            {asked.phase !== 'gate' && (
+              <button type="submit" className="button" disabled={busy}>
+                Move
+              </button>
+            )}
+          </>
         )}
       </p>
       {asked.phase === 'gate' && (

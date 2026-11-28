@@ -109,3 +109,40 @@ test('the name is on the release page beside the slice and on the flag-step line
       .every((line) => /^Flag recorded as /.test(line.what)),
   ).toBe(true);
 });
+
+// C2: the move to Released is offered when the flag is recorded on for everyone. Never made.
+test('with the flag recorded on for everyone and the slice not in Released, the slice\u2019s proof and the release\u2019s page offer the move; nothing is moved, and with the flag anywhere else nothing is offered', async () => {
+  const { app, post, proof, deps } = setup();
+  const release = async () =>
+    (await (await app.request('/api/releases/rel-2026-11')).json()) as {
+      items: Array<{ key: string; offerReleased?: boolean }>;
+    };
+  const stageBefore = (await deps.tracker.getSlice('CLAIM-1'))?.stage;
+  // A slice whose flag is on for a group is offered nothing.
+  const claim = await proof('CLAIM-1');
+  expect(claim.flag.steps.at(-1)?.rung).toBe('group');
+  expect('offerReleased' in claim).toBe(false);
+  expect((await release()).items.some((item) => 'offerReleased' in item)).toBe(false);
+  // A slice of the release whose flag a person then records as on for everyone is offered the move there.
+  const step = (rung: string) =>
+    post('/api/slices/CLAIM-1/proof/flag', {
+      rung,
+      audience: null,
+      note: 'On for everyone.',
+      rehearsed: true,
+      rehearsalNote: 'Turned off in pre-production.',
+      reason: 'The pilot went well.',
+      // A gate asks for a comment and never prevents: with it the step is recorded.
+      comment: 'The expectation is in the pilot plan.',
+      gates: ['expectation-before-on'],
+    });
+  const stepped = await step('everyone');
+  expect([stepped.status, stepped.status === 200 ? '' : await stepped.text()]).toEqual([200, '']);
+  expect(
+    (await release()).items.filter((item) => item.offerReleased === true).map((item) => item.key),
+  ).toEqual(['CLAIM-1']);
+  expect((await proof('CLAIM-1')).offerReleased).toBe(true);
+  // Offering moves nothing: the stage is what it was.
+  expect((await deps.tracker.getSlice('CLAIM-1'))?.stage).toBe(stageBefore);
+  expect(stageBefore).not.toBe('released');
+});
