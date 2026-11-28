@@ -25,6 +25,8 @@ export const IncidentSchema = z.object({
   stage: StageSchema.nullable(),
   /** False once it is closed: in a done stage, or in a status the tracker counts as done. */
   open: z.boolean(),
+  /** When it was opened (the ticket was made), as the tracker says. Left out or null where it does not say. */
+  openedAt: z.iso.datetime().nullable().optional(),
   /** When it closed, as the tracker says. Null while open, and when the tracker does not say. */
   closedAt: z.iso.datetime().nullable(),
   /** Null when no team owns it: every team is then shown it. */
@@ -38,5 +40,7 @@ export const ToilItemSchema = z.object({
   title: z.string().max(1000),
   url: LinkUrlSchema.nullable(),
   owningTeam: z.string().min(1).nullable(),
+  /** When the ticket last changed, a new occurrence included. Left out where the tracker does not say. */
+  updatedAt: z.iso.datetime().nullable().optional(),
 });
 export type ToilItem = z.infer<typeof ToilItemSchema>;

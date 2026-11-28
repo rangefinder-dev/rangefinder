@@ -7,6 +7,7 @@ import { ChangesPage } from './ChangesPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { newView, refreshEverything, useCacheStatus } from './cache';
 import { FeaturePage } from './FeaturePage';
+import { IncidentPage } from './IncidentPage';
 import { ModulesContext } from './modules';
 import { MovesEnabledContext } from './moves';
 import { ReleasePage } from './ReleasePage';
@@ -209,6 +210,8 @@ export function App() {
               <Route path="/request" element={<RequestPage />} />
               <Route path="/reporting" element={<ReportingPage />} />
               <Route path="/changes" element={<ChangesPage />} />
+              {/* One production incident, and what it left behind. Reached from the Team board's top row. */}
+              <Route path="/incidents/:key" element={<IncidentPage />} />
               <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFoundPage />} />

@@ -13,6 +13,7 @@ export * from './incident.js';
 export * from './learn.js';
 export * from './moves.js';
 export * from './operate.js';
+export * from './operate-items.js';
 export * from './plan.js';
 export * from './platform-title.js';
 export * from './position-why.js';

@@ -38,8 +38,11 @@ import {
   featureShapeNoteLines,
   fundNoteLines,
   isInDelivery,
+  LEFT_BEHIND_MARKER,
   LearnDecisionNoteSchema,
+  LeftBehindNoteSchema,
   learnDecisionNoteLines,
+  leftBehindLines,
   RoughCountNoteSchema,
   roughCountNoteLines,
   ShapeNoteSchema,
@@ -364,6 +367,47 @@ function sampleLearnNotes(seed: ReturnType<typeof sampleData>, today: Date) {
 }
 
 /**
+ * Operate's sample notes: the incident OPS-2, closed, left a test and an alert behind, recorded
+ * in the hours after it closed. OPS-3, closed, has nothing recorded, and OPS-1 is still open.
+ * Every address is invented. Invented, like the rest.
+ */
+function sampleOperateNotes(seed: ReturnType<typeof sampleData>) {
+  const notes: Array<{ sliceKey: string; marker: string; text: string; attribution: string }> = [];
+  const closed = seed.incidents?.find((one) => one.key === 'OPS-2')?.closedAt;
+  if (closed != null) {
+    const after = (hours: number): string => new Date(Date.parse(closed) + hours * 3600_000).toISOString();
+    const left = LeftBehindNoteSchema.parse({
+      v: 1,
+      incident: 'OPS-2',
+      entries: [
+        {
+          kind: 'test',
+          value: 'https://github.example.com/insurer/claims-service/pull/31',
+          by: 'Priya Nair',
+          email: 'priya@example.com',
+          at: after(3),
+        },
+        {
+          kind: 'alert',
+          value: 'Receipt upload failures over 5% for 5 minutes',
+          by: 'Sam Okoro',
+          email: 'sam@example.com',
+          at: after(22),
+        },
+      ],
+    });
+    const words = leftBehindLines(left);
+    notes.push({
+      sliceKey: 'OPS-2',
+      marker: LEFT_BEHIND_MARKER,
+      text: structuredNoteText(words.summary, left, words.more),
+      attribution: noteAttribution({ id: 'sample', name: 'Sam Okoro', email: 'sam@example.com' }),
+    });
+  }
+  return notes;
+}
+
+/**
  * The sample data's slicing notes, only where the reporting module is on (so that the roadmap
  * has forecasts to hold a needed-by point against): two slices in delivery with a slice card
  * and a needed-by point, one earlier than its forecast and one well after; a proposed slice
@@ -498,6 +542,8 @@ function makeBareTracker(
       if (config.modules.reporting === true) {
         seed.notes = [...seed.notes, ...sampleSlicingNotes(seed, today)];
       }
+      // What one closed incident left behind, where Operate shows it.
+      if (config.modules.operate === true) seed.notes = [...seed.notes, ...sampleOperateNotes(seed)];
       const memory = new InMemoryTracker(seed);
       return {
         tracker: memory,

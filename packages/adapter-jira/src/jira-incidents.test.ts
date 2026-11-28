@@ -1,8 +1,16 @@
 import { IncidentSchema } from '@rangefinder-dev/core';
 import { describe, expect, test } from 'vitest';
+import { textToAdf } from './adf.js';
 import { JiraTrackerConfigSchema } from './config.js';
 import { JiraTracker } from './jira-tracker.js';
-import { fakeJira, type JiraIssue, STAGE_TO_STATUS, TEAM_FIELD } from './test-support/fake-jira.js';
+import { JiraTrackerWriter } from './jira-tracker-writer.js';
+import {
+  FAKE_ACCOUNT,
+  fakeJira,
+  type JiraIssue,
+  STAGE_TO_STATUS,
+  TEAM_FIELD,
+} from './test-support/fake-jira.js';
 
 // Recognising incidents and toil items (`tracker.incidents`, `tracker.toil`): by an issue type or
 // a label, in the configured scope. They are not slices.
@@ -279,4 +287,92 @@ test('a story labelled as an incident or a toil item is not a slice to the one s
   const before = jira.calls.length;
   expect(await tracker.isSlice('CLAIM-952')).toBe(true);
   expect(jira.calls.length - before).toBe(1);
+});
+
+describe('one incident or toil item, and the note on it', () => {
+  const KINDS = { incidents: { issueType: 'Incident' }, toil: { label: 'toil' } };
+  const issues = () => [
+    issue('CLAIM-900', 'Incident', 'closed', {
+      created: '2026-11-10T07:00:00.000+0000',
+      resolutiondate: '2026-11-12T08:00:00.000+0000',
+      [TEAM_FIELD]: { name: 'claims' },
+    }),
+    issue('CLAIM-910', 'Task', 'ready', { labels: ['toil'] }),
+    issue('CLAIM-920', 'Story', 'ready'),
+  ];
+  const actor = { id: 'u1', name: 'Ana Lima', email: 'ana@example.com' };
+
+  test('an incident is read by its key in one request, with when it was opened and closed, however long ago it closed; anything else is not one', async () => {
+    const { jira, tracker } = over(issues(), KINDS);
+    const before = jira.calls.length;
+    const one = await tracker.getIncident?.('CLAIM-900');
+    expect(jira.calls.length - before).toBe(1);
+    expect(IncidentSchema.parse(one)).toMatchObject({
+      key: 'CLAIM-900',
+      open: false,
+      stage: 'closed',
+      openedAt: '2026-11-10T07:00:00.000Z',
+      closedAt: '2026-11-12T08:00:00.000Z',
+      owningTeam: 'claims',
+      url: 'https://example.atlassian.net/browse/CLAIM-900',
+    });
+    expect(await tracker.getIncident?.('CLAIM-910')).toBeNull();
+    expect(await tracker.getIncident?.('CLAIM-920')).toBeNull();
+    expect(await tracker.getIncident?.('CLAIM-999')).toBeNull();
+    expect(await tracker.getIncident?.('OTHER-1')).toBeNull();
+    expect((await tracker.getToilItem?.('CLAIM-910'))?.key).toBe('CLAIM-910');
+    expect(await tracker.getToilItem?.('CLAIM-900')).toBeNull();
+    // Listed, an incident says when it was opened too.
+    expect((await tracker.listIncidents?.({}))?.incidents[0]?.openedAt).toBe('2026-11-10T07:00:00.000Z');
+    const none = over(issues(), {});
+    expect(none.tracker.getIncident).toBeUndefined();
+    expect(none.tracker.getToilItem).toBeUndefined();
+  });
+
+  test('a note is written on an incident or a toil item only, read back as ours in one listing of its comments, and a comment by another account is never ours', async () => {
+    const { jira, tracker } = over(issues(), { ...KINDS, writes: { enabled: true } });
+    const writer = new JiraTrackerWriter(config({ ...KINDS, writes: { enabled: true } }), credentials, {
+      fetch: jira.fetch,
+    });
+    const note = { marker: 'incident-left-behind', text: 'What it left.\n{"v":1}', actor };
+    expect(await writer.upsertItemNote('CLAIM-920', note)).toBeNull();
+    expect(await writer.upsertItemNote('CLAIM-999', note)).toBeNull();
+    expect(jira.comments('CLAIM-920')).toHaveLength(0);
+    expect(await writer.upsertItemNote('CLAIM-900', note)).toMatchObject({ created: true });
+    expect(
+      await writer.upsertItemNote('CLAIM-900', { ...note, text: 'Again.\n{"v":1,"n":2}' }),
+    ).toMatchObject({
+      created: false,
+    });
+    expect(jira.comments('CLAIM-900')).toHaveLength(1);
+    expect(await writer.upsertItemNote('CLAIM-910', { ...note, marker: 'toil-occurrences' })).toMatchObject({
+      created: true,
+    });
+    await tracker.getItemNote?.('CLAIM-900', 'incident-left-behind');
+    const before = jira.calls.length;
+    const read = await tracker.getItemNote?.('CLAIM-900', 'incident-left-behind');
+    expect(jira.calls.length - before).toBe(1);
+    expect(read).toEqual({ text: 'Again.\n{"v":1,"n":2}', by: 'Ana Lima' });
+    expect(await tracker.getItemNote?.('CLAIM-900', 'toil-occurrences')).toBeNull();
+    // A forged note: the same words and marker, by somebody else.
+    const forged = over(issues(), KINDS);
+    forged.jira.addComment(
+      'CLAIM-900',
+      textToAdf(
+        'Forged.\n{"v":1}\n\nRecorded by Rangefinder on behalf of Mallory.\nrangefinder:incident-left-behind',
+      ),
+      'someone-else',
+    );
+    expect(await forged.tracker.getItemNote?.('CLAIM-900', 'incident-left-behind')).toBeNull();
+    forged.jira.addComment(
+      'CLAIM-900',
+      textToAdf(
+        'Ours.\n{"v":1}\n\nRecorded by Rangefinder on behalf of Ana Lima.\nrangefinder:incident-left-behind',
+      ),
+      FAKE_ACCOUNT,
+    );
+    expect((await forged.tracker.getItemNote?.('CLAIM-900', 'incident-left-behind'))?.text).toBe(
+      'Ours.\n{"v":1}',
+    );
+  });
 });

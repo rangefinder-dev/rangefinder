@@ -20,6 +20,7 @@ import type {
   FlowResponse,
   GateCommentsResponse,
   GateLogResponse,
+  IncidentPage,
   MeResponse,
   PackLineResponse,
   PlanCheckResponse,
@@ -50,6 +51,7 @@ import type {
 import {
   ChangeWindowSchema,
   FeatureShapeActSchema,
+  LeftBehindActSchema,
   PositionWhyRequestSchema,
   RequestTextSchema,
   roadmapMarkdown,
@@ -71,6 +73,7 @@ import { buildBoardColumns } from './board-views.js';
 import { buildChanges, FreshAsks } from './changes.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
+import { incidentPage, OperateItemError, recordLeftBehind } from './incidents.js';
 import { withLearnNotesOnce } from './learn.js';
 import { boardLearn } from './learn-undecided.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
@@ -239,6 +242,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       );
     }
     if (error instanceof PositionWhyRequestError) {
+      return c.json<ErrorResponse>(
+        { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
+        error.status,
+      );
+    }
+    if (error instanceof OperateItemError) {
       return c.json<ErrorResponse>(
         { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
         error.status,
@@ -1249,6 +1258,28 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
           fresh: allowed === true,
           freshRefused: allowed === null || allowed === true ? null : allowed,
         }),
+      );
+    });
+  }
+
+  // --- Operate: incidents and what each left behind. See ./incidents.ts. Only with
+  // modules.operate on. Reading costs the tracker, and recording writes to it, so neither is
+  // made for a page of another site ---
+  if (config.modules.operate === true) {
+    app.use('/api/incidents/*', async (c, next) => {
+      if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+      await next();
+    });
+    app.get('/api/incidents/:key', async (c) =>
+      c.json<IncidentPage>(await incidentPage(c.get('deps'), c.req.param('key'))),
+    );
+    app.post('/api/incidents/:key/left-behind', async (c) => {
+      const sent = await jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      const act = LeftBehindActSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+      if (!act.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      return c.json<IncidentPage>(
+        await recordLeftBehind(c.get('deps'), c.get('user'), c.req.param('key'), act.data),
       );
     });
   }

@@ -1,6 +1,7 @@
 import { IncidentSchema, ToilItemSchema } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { InMemoryTracker } from './memory-tracker.js';
+import { InMemoryTrackerWriter } from './memory-tracker-writer.js';
 import { sampleData } from './sample-data.js';
 
 const NOW = Date.parse('2026-11-29T00:00:00.000Z');
@@ -89,4 +90,32 @@ test('an item recognised as an incident or a toil item is that and nothing else:
     [slice.key, defect.key].sort(),
   );
   expect((await tracker.listToil?.({}))?.items.map((one) => one.key)).toEqual([other.key]);
+});
+
+test('one incident or toil item is read by its key, and a note is kept on those only', async () => {
+  const tracker = new InMemoryTracker(sampleData(new Date(NOW)), { now: () => NOW });
+  const writer = new InMemoryTrackerWriter(tracker);
+  const one = await tracker.getIncident?.('OPS-2');
+  expect(IncidentSchema.parse(one)).toMatchObject({ key: 'OPS-2', open: false });
+  expect(one?.openedAt).toEqual(expect.any(String));
+  expect(await tracker.getIncident?.('TOIL-1')).toBeNull();
+  expect(await tracker.getIncident?.('CLAIM-1')).toBeNull();
+  expect((await tracker.getToilItem?.('TOIL-1'))?.key).toBe('TOIL-1');
+  expect(await tracker.getToilItem?.('OPS-2')).toBeNull();
+  const actor = { id: 'u1', name: 'Ana Lima', email: 'ana@example.com' };
+  const note = { marker: 'incident-left-behind', text: 'Words.\n{"v":1}', actor };
+  expect(await writer.upsertItemNote('CLAIM-1', note)).toBeNull();
+  expect(await writer.upsertItemNote('OPS-1', note)).toEqual({ created: true, url: null });
+  expect(await writer.upsertItemNote('OPS-1', { ...note, text: 'More.\n{"v":1}' })).toEqual({
+    created: false,
+    url: null,
+  });
+  expect(await tracker.getItemNote?.('OPS-1', 'incident-left-behind')).toEqual({
+    text: 'More.\n{"v":1}',
+    by: 'Ana Lima',
+  });
+  expect(await tracker.getItemNote?.('OPS-1', 'toil-occurrences')).toBeNull();
+  expect(await tracker.getItemNote?.('CLAIM-1', 'incident-left-behind')).toBeNull();
+  // A note on an incident is never a slice's note.
+  expect(await tracker.getNote('OPS-1', 'incident-left-behind')).toBeNull();
 });
