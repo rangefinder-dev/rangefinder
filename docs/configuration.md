@@ -125,12 +125,12 @@ tracker:
     label: toil
 ```
 
-| Setting                       | Default | Meaning                                                                                                                                              |
-| :---------------------------- | :------ | :--------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tracker.incidents.issueType` | none    | The issue type that is an incident: 1 to 100 characters. Not the slice, task or feature type, and not the toil type.                                 |
-| `tracker.incidents.label`     | none    | A label that makes any ticket an incident: 1 to 255 characters with no spaces; letter case is ignored. Not the toil label.                           |
-| `tracker.toil.issueType`      | none    | As for an incident, for a toil item.                                                                                                                 |
-| `tracker.toil.label`          | none    | As for an incident, for a toil item.                                                                                                                 |
+| Setting                       | Default | Meaning                                                                                                                    |
+| :---------------------------- | :------ | :------------------------------------------------------------------------------------------------------------------------- |
+| `tracker.incidents.issueType` | none    | The issue type that is an incident: 1 to 100 characters. Not the slice, task or feature type, and not the toil type.       |
+| `tracker.incidents.label`     | none    | A label that makes any ticket an incident: 1 to 255 characters with no spaces; letter case is ignored. Not the toil label. |
+| `tracker.toil.issueType`      | none    | As for an incident, for a toil item.                                                                                       |
+| `tracker.toil.label`          | none    | As for an incident, for a toil item.                                                                                       |
 
 One that is named needs an issue type or a label. They are read **in the configured scope**: the project, and `tracker.scope`'s label, features and clause (never its sprints: an incident is in no sprint's plan). **Incidents read are those open and those closed in the last 30 days**; a toil item is read while it is open. Closed means in a status mapped to released or closed, or one Jira counts as done; when it closed is Jira's resolution date, or failing that its last change. **The bound:** one search for each way of recognising (a type, a label), the most recently updated first, and at most 200 incidents and 200 toil items in all; past that the answer says so. They are not slices: no ready conditions and no slice gates apply. Left out, nothing is recognised and nothing more is asked of Jira. The sample data (`kind: memory`) has three incidents and two toil items and needs no setting.
 

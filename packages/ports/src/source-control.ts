@@ -363,6 +363,16 @@ export interface SourceControl {
    */
   recentAuthors?(repo: string, paths: readonly string[]): Promise<RecentAuthors | null>;
   /**
+   * The state of the latest build of a branch, from the code host's check runs and statuses for
+   * its newest commits: green, red and since when, or not known. While it is red, the commits
+   * that reached the branch after it went red. Bounded: at most MAX_MAIN_LINE_COMMITS commits are
+   * looked at. Null when the repo or the branch is not there. It names no person. A code host
+   * without this cannot say, and the build's state is then not known.
+   */
+  mainLineBuild?(repo: string, branch: string): Promise<MainLineBuild | null>;
+  /** The repositories this adapter may look at, by name. Nothing is asked of the code host for it. */
+  listRepos?(): string[];
+  /**
    * The accounts asked to review a pull request and those that have reviewed it, each once, at
    * most MAX_REVIEWERS. It only reads: this port has no way to ask anybody for a review.
    */
@@ -467,3 +477,63 @@ export const isSameInlineComment = (posted: string, body: string): boolean =>
 /** The few words that head a review. */
 export const reviewBody = (actor: User): string =>
   `Comments from Rangefinder, posted ${onBehalfOf(actor)}. They are advice: nothing here approves or blocks.`;
+
+/** How many of a branch's newest commits are looked at for the state of its build. */
+export const MAX_MAIN_LINE_COMMITS = 6;
+
+export interface MainLineBuild {
+  /** `unknown`: the newest commit has no check run and no status, or they have not finished. */
+  state: 'green' | 'red' | 'unknown';
+  /** While red: when the first failing commit after the last green one reached the branch. */
+  redSince: string | null;
+  /** True when no green build was found among the commits looked at: red at least since `redSince`. */
+  redSinceAtLeast: boolean;
+  /** While red: what reached the branch after it went red, oldest first. A title and a time, no person. */
+  mergedWhileRed: Array<{ sha: string; title: string; at: string }>;
+}
+
+/** One commit of a branch, newest first in a list: what it is called and when it reached the branch. */
+export interface MainLineCommit {
+  sha: string;
+  title: string;
+  at: string;
+}
+
+/**
+ * The state of a branch's build from its newest commits (newest first) and a way to ask how each
+ * one's build went. The newest decides: green, or not known. When it is red, the older ones are
+ * asked one by one until a green one: the oldest of the run that is red is when it went red, and
+ * what came after that one was merged while red. Each commit is asked at most once.
+ */
+export async function readMainLineBuild(
+  commits: readonly MainLineCommit[],
+  buildOf: (sha: string) => Promise<'green' | 'red' | 'unknown'>,
+): Promise<MainLineBuild> {
+  const none: MainLineBuild = {
+    state: 'unknown',
+    redSince: null,
+    redSinceAtLeast: false,
+    mergedWhileRed: [],
+  };
+  const looked = commits.slice(0, MAX_MAIN_LINE_COMMITS);
+  const head = looked[0];
+  if (!head) return none;
+  const first = await buildOf(head.sha);
+  if (first !== 'red') return { ...none, state: first };
+  let firstRed = 0;
+  let foundGreen = false;
+  for (let at = 1; at < looked.length; at += 1) {
+    const state = await buildOf((looked[at] as MainLineCommit).sha);
+    if (state === 'green') {
+      foundGreen = true;
+      break;
+    }
+    if (state === 'red') firstRed = at;
+  }
+  return {
+    state: 'red',
+    redSince: (looked[firstRed] as MainLineCommit).at,
+    redSinceAtLeast: !foundGreen,
+    mergedWhileRed: looked.slice(0, firstRed).reverse(),
+  };
+}

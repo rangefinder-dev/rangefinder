@@ -294,6 +294,56 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
       return json(200, pullJson(pr, true));
     }
 
+    // The main line's newest commits, and how each one's build went: check runs and statuses.
+    if (
+      rest === 'commits' &&
+      method === 'GET' &&
+      url.searchParams.has('sha') &&
+      !url.searchParams.has('path')
+    ) {
+      const line = repo.mainLine;
+      if (!line || url.searchParams.get('sha') !== line.branch) return notFound();
+      const perPage = Number(url.searchParams.get('per_page') ?? '30');
+      return json(
+        200,
+        line.commits.slice(0, perPage).map((c) => ({
+          sha: c.sha,
+          commit: { message: c.title, author: { name: 'Ada' }, committer: { name: 'Ada', date: c.at } },
+          author: { login: 'ada' },
+        })),
+      );
+    }
+    m = rest.match(/^commits\/([0-9a-f]{40})\/(check-runs|status)$/);
+    if (m && method === 'GET') {
+      const found = repo.mainLine?.commits.find((c) => c.sha === m?.[1]);
+      if (!found) return notFound();
+      const byCheck = (found.by ?? 'check') === 'check' && found.build !== 'none';
+      const byStatus = found.by === 'status' && found.build !== 'none';
+      if (m[2] === 'check-runs') {
+        return json(200, {
+          total_count: byCheck ? 1 : 0,
+          check_runs: byCheck
+            ? [
+                {
+                  status: found.build === 'pending' ? 'in_progress' : 'completed',
+                  conclusion:
+                    found.build === 'pending' ? null : found.build === 'green' ? 'success' : 'failure',
+                },
+              ]
+            : [],
+        });
+      }
+      return json(200, {
+        state:
+          !byStatus || found.build === 'pending'
+            ? 'pending'
+            : found.build === 'green'
+              ? 'success'
+              : 'failure',
+        total_count: byStatus ? 1 : 0,
+      });
+    }
+
     m = rest.match(/^compare\/(.+)\.\.\.(.+)$/);
     if (m && method === 'GET') {
       const found = (repo.comparisons ?? []).find((c) => c.base === m?.[1] && c.head === m?.[2]);

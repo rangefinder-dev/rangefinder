@@ -16,6 +16,7 @@ import { Link } from 'react-router';
 import { z } from 'zod';
 import { api } from './api';
 import { WalkSummary } from './BoardPage';
+import { BoardTopRow } from './BoardTopRow';
 import {
   ColumnHead,
   isBoardStage,
@@ -648,6 +649,8 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         </p>
       ))}
       <Problems problems={board.problems} />
+      {/* The top row, above the lanes: open production incidents and the build. It comes with the board. */}
+      <BoardTopRow row={board.topRow} />
       <div className="board-controls">
         <span className="board-control">
           <label htmlFor={filterId}>Filter</label>

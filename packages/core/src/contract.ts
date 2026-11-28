@@ -468,6 +468,62 @@ export const BoardColumnSchema = z.object({
 export type BoardColumn = z.infer<typeof BoardColumnSchema>;
 
 /** The board to look across: its columns in workflow order and a card for every slice in flight. */
+/** How many open incidents the Team board's top row lists, and how many repos it asks about their build. */
+export const MAX_TOP_ROW_INCIDENTS = 20;
+export const MAX_TOP_ROW_REPOS = 5;
+
+/**
+ * The Team board's top row, above the lanes: the open production incidents, and the state of the
+ * main line's latest build. Advice only, and no person is on it.
+ */
+export const BoardTopRowSchema = z.object({
+  /** When this was read: the row says how fresh it is. */
+  asOf: z.iso.datetime(),
+  incidents: z.object({
+    /** False when the tracker recognises no incident: nothing is then known, which is not "none open". */
+    recognised: z.boolean(),
+    /** Every open incident, listed or not. */
+    count: z.number().int().min(0),
+    listed: z
+      .array(
+        z.object({
+          key: z.string().min(1).max(100),
+          title: z.string().min(1).max(300),
+          url: LinkUrlSchema.nullable(),
+          stage: StageSchema.nullable(),
+          /** True when no team owns it: every team is shown it. */
+          noTeam: z.boolean(),
+        }),
+      )
+      .max(MAX_TOP_ROW_INCIDENTS),
+    notListed: z.number().int().min(0),
+    notes: z.array(z.string().max(400)).max(5),
+  }),
+  build: z.object({
+    state: z.enum(['green', 'red', 'not-known']),
+    /** The whole of it in a sentence or two: where it is red and since when, or why it is not known. */
+    words: z.string().min(1).max(900),
+    repos: z
+      .array(
+        z.object({
+          repo: z.string().min(1).max(200),
+          /** The main-line branch that was found. Null when none was. */
+          branch: z.string().min(1).max(200).nullable(),
+          state: z.enum(['green', 'red', 'not-known']),
+          redSince: z.iso.datetime().optional(),
+          /** True when no green build was found among the commits looked at. */
+          redSinceAtLeast: z.boolean().optional(),
+          /** What reached the main line after it went red, oldest first. Advice only. */
+          mergedWhileRed: z
+            .array(z.object({ title: z.string().min(1).max(200), at: z.iso.datetime() }))
+            .max(20),
+        }),
+      )
+      .max(MAX_TOP_ROW_REPOS),
+  }),
+});
+export type BoardTopRow = z.infer<typeof BoardTopRowSchema>;
+
 export const BoardColumnsResponseSchema = z.object({
   asOf: z.iso.datetime(),
   /** What the limits count. Cards are always slices. */
@@ -493,6 +549,11 @@ export const BoardColumnsResponseSchema = z.object({
    * Present only when a team has more slices in build than `board.activeSlicesLimit`: those
    * teams, each with the slices counted. Advice; the gate `two-active-slices` asks at the move.
    */
+  /**
+   * The top row, above the lanes: open production incidents and the state of the main line's
+   * build. Left out when it could not be made at all; the board is then as it was.
+   */
+  topRow: BoardTopRowSchema.optional(),
   activeSlices: ActiveSlicesSchema.optional(),
   problems: z.array(TrackerProblemSchema),
 });

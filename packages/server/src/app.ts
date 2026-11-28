@@ -12,6 +12,7 @@ import {
 } from '@rangefinder-dev/compose';
 import type {
   BoardColumnsResponse,
+  BoardTopRow,
   ChangesResponse,
   ConnectionResponse,
   ErrorResponse,
@@ -64,6 +65,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
+import { buildBoardTopRow } from './board-top-row.js';
 import { buildBoardColumns } from './board-views.js';
 import { buildChanges, FreshAsks } from './changes.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
@@ -583,8 +585,24 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // The boards to look across. Read-only, and part of the same module as the summary.
   app.get('/api/board/columns', async (c) => {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
-    return c.json<BoardColumnsResponse>(
-      await buildBoardColumns(c.get('deps'), chooseTeam(config, c.req.query('team')), { logError }),
+    const team = chooseTeam(config, c.req.query('team'));
+    // The top row is made beside the columns and never fails them: without it the board is as it was.
+    const [columns, topRow] = await Promise.all([
+      buildBoardColumns(c.get('deps'), team, { logError }),
+      buildBoardTopRow(c.get('deps'), team, { logError }).catch((error: unknown) => {
+        logError(error);
+        return undefined;
+      }),
+    ]);
+    return c.json<BoardColumnsResponse>(topRow ? { ...columns, topRow } : columns);
+  });
+
+  // The Team board's top row: open incidents and the state of the main line's build. Read beside
+  // the board, so that a failure costs only the row.
+  app.get('/api/board/top-row', async (c) => {
+    if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<BoardTopRow>(
+      await buildBoardTopRow(c.get('deps'), chooseTeam(config, c.req.query('team')), { logError }),
     );
   });
 
