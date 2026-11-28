@@ -492,7 +492,7 @@ export function renderSummaryComment(result: ReviewResult): string {
     lines.push(
       `<details><summary>Already there before this change (${result.alreadyThere.length + (result.notShown?.alreadyThere ?? 0)})</summary>`,
       '',
-      "These name only lines this change did not add or alter (checked against the diff, not taken on a model's word). They are not findings of this change: they are not counted and nobody is asked to decide on them here.",
+      "Checked by code: each is a low finding, and none of the lines it names lie in a part of the diff where this change added or removed anything. The review's view, not checked: that the fault was there before the change. A medium or high finding is never put here. These are not counted and nobody is asked to decide on them here.",
       '',
       ...result.alreadyThere
         .slice(0, MAX_LISTED)

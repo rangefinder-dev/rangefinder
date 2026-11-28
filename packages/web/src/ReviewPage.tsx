@@ -576,8 +576,10 @@ export function ReviewPage() {
                 {review.alreadyThere.length + (review.notShown.alreadyThere ?? 0)})
               </summary>
               <p className="muted">
-                These name only lines this change did not add or alter, checked against the diff. They are not
-                findings of this change: they are not counted and there is nothing to decide here.
+                Checked by code: each is a low finding, and none of the lines it names lie in a part of the
+                diff where this change added or removed anything. The review&apos;s view, not checked: that
+                the fault was there before the change. A medium or high finding is never put here. These are
+                not counted and there is nothing to decide here.
               </p>
               <ul>
                 {review.alreadyThere.map((item) => (

@@ -129,17 +129,33 @@ export function asAlreadyThere(
   };
 }
 
-/** Whether any line a finding names was added or altered by the change. Decided from the diff. */
-export function touchesChange(file: DiffFile, lines: { start: number; end: number }): boolean {
-  return file.hunks.some((hunk) =>
-    hunk.lines.some(
-      (line) =>
-        line.type === 'add' &&
-        line.newNumber !== null &&
-        line.newNumber >= lines.start &&
-        line.newNumber <= lines.end,
-    ),
+/**
+ * Whether any line a finding names lies in a changed hunk: a hunk in which the change added or
+ * removed anything. The whole hunk counts, its unchanged lines too, so that anything in or beside
+ * a deletion or an addition touches the change. Decided from the diff.
+ */
+export function inChangedHunk(file: DiffFile, lines: { start: number; end: number }): boolean {
+  return file.hunks.some(
+    (hunk) =>
+      hunk.lines.some((line) => line.type !== 'ctx') &&
+      hunk.lines.some(
+        (line) => line.newNumber !== null && line.newNumber >= lines.start && line.newNumber <= lines.end,
+      ),
   );
+}
+
+/**
+ * May a finding be listed as "already there before this change"? Never a medium or high one,
+ * whatever lines it names and whatever a model says: it stays a finding. A low, design or nit
+ * finding only when it names lines and none of them lie in a changed hunk.
+ */
+export function mayBeAlreadyThere(
+  finding: { risk: Risk; lines: { start: number; end: number } | null },
+  file: DiffFile | undefined,
+): boolean {
+  if (RISK_RANK[finding.risk] > RISK_RANK.low) return false;
+  if (file === undefined || finding.lines === null) return false;
+  return !inChangedHunk(file, finding.lines);
 }
 
 export interface ParseContext {
@@ -304,15 +320,16 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
       typeof item.outOfScope === 'string'
         ? (context.outOfScope ?? []).find((o) => o.id === item.outOfScope)
         : undefined;
-    // Whether the fault was "already there" is decided by the diff, never by the model alone: a
-    // finding that names any line this change added or altered stays a finding, and one that
-    // names no lines is about the change as a whole. The model's view is then kept as a note.
+    // A model may say a fault was "already there". It never moves a medium or high finding by
+    // saying so, and a low one only where code finds none of its lines in a changed hunk. The
+    // model's view is otherwise kept on the finding as a note.
     const saidAlready = item.alreadyThere === true;
     const named = path === null ? undefined : context.files.find((f) => f.path === path);
-    const movable = saidAlready && named !== undefined && range !== null && !touchesChange(named, range);
+    const heldRisk = allowedRisk(lens, risk, `${cleanTitle}\n${cleanBody}`);
+    const movable = saidAlready && mayBeAlreadyThere({ risk: heldRisk, lines: range }, named);
     const built = {
       // Being out of scope adds the quoted line. It never changes the risk.
-      risk: allowedRisk(lens, risk, `${cleanTitle}\n${cleanBody}`),
+      risk: heldRisk,
       layer: isLayer(layer) ? layer : defaultLayer(lens, path),
       lens,
       file: path,

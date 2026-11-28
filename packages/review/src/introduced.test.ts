@@ -1,7 +1,7 @@
 import type { AgentRuntime } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { buildDisprovePrompt } from './disprove.js';
-import { GIT_DIFF } from './fixtures/diffs.js';
+import { GIT_DIFF, GIT_DIFF_WITH_UNTOUCHED_HUNK } from './fixtures/diffs.js';
 import { recordOf } from './record.js';
 import { renderSummaryComment } from './render.js';
 import { reviewDiff } from './review.js';
@@ -40,10 +40,11 @@ function agentWith(findings: unknown[], verdict?: (prompt: string) => Record<str
 test('a finding the finding pass says was already so is listed apart, not among the findings', async () => {
   const { agent, prompts } = agentWith([
     finding('NEW', 4),
-    finding('OLD', 5, { alreadyThere: true }),
+    // Low, and in a part of the diff where nothing changed: the only kind that may be moved.
+    finding('OLD', 42, { risk: 'low', alreadyThere: true }),
     finding('ALSO-NEW', 23, { alreadyThere: false }),
   ]);
-  const result = await reviewDiff({ diff: GIT_DIFF, pullRequest, agent });
+  const result = await reviewDiff({ diff: GIT_DIFF_WITH_UNTOUCHED_HUNK, pullRequest, agent });
 
   expect(result.findings.map((f) => [f.id, f.title])).toEqual([
     ['H1', 'NEW'],
@@ -52,10 +53,10 @@ test('a finding the finding pass says was already so is listed apart, not among 
   expect(result.alreadyThere).toEqual([
     {
       title: 'OLD',
-      risk: 'high',
+      risk: 'low',
       lens: 'correctness',
       file: 'src/claims/submit.ts',
-      line: 5,
+      line: 42,
       body: 'Body of OLD.',
       saidBy: 'the review',
     },
@@ -69,20 +70,25 @@ test('a finding the finding pass says was already so is listed apart, not among 
 });
 
 test('a finding the second check says was already so is moved to the same list, whatever else it said', async () => {
-  const { agent } = agentWith([finding('NEW', 4), finding('OLD', 5)], (prompt) =>
+  const { agent } = agentWith([finding('NEW', 4), finding('OLD', 42, { risk: 'low' })], (prompt) =>
     prompt.includes('Title: OLD')
       ? { verdict: 'stands', reason: 'Line 5 is unchanged and was so before.', alreadyThere: 'yes' }
       : { verdict: 'stands', reason: 'Line 4 was added.', alreadyThere: 'no' },
   );
-  const result = await reviewDiff({ diff: GIT_DIFF, pullRequest, agent, disprove: { enabled: true } });
+  const result = await reviewDiff({
+    diff: GIT_DIFF_WITH_UNTOUCHED_HUNK,
+    pullRequest,
+    agent,
+    disprove: { enabled: true },
+  });
   expect(result.findings.map((f) => f.title)).toEqual(['NEW']);
   expect(result.alreadyThere?.map((f) => [f.title, f.saidBy])).toEqual([['OLD', 'the second check']]);
   expect(result.disproved).toEqual([]);
 });
 
 test('neither list is counted: the summary gives the findings their own number and lists the rest under its own heading', async () => {
-  const { agent } = agentWith([finding('NEW', 4), finding('OLD', 5, { alreadyThere: true })]);
-  const result = await reviewDiff({ diff: GIT_DIFF, pullRequest, agent });
+  const { agent } = agentWith([finding('NEW', 4), finding('OLD', 42, { risk: 'low', alreadyThere: true })]);
+  const result = await reviewDiff({ diff: GIT_DIFF_WITH_UNTOUCHED_HUNK, pullRequest, agent });
   const summary = renderSummaryComment(result);
   expect(summary).toContain('### Findings (1), most severe first');
   expect(summary).toContain('<details><summary>Already there before this change (1)</summary>');

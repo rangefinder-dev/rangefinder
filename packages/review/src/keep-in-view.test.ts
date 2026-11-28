@@ -1,6 +1,6 @@
 import type { AgentRuntime } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
-import { GIT_DIFF } from './fixtures/diffs.js';
+import { GIT_DIFF, GIT_DIFF_WITH_UNTOUCHED_HUNK } from './fixtures/diffs.js';
 import { recordOf } from './record.js';
 import { renderInlineComments, renderSummaryComment } from './render.js';
 import { reviewDiff } from './review.js';
@@ -73,7 +73,7 @@ test('C1: nor can the second check, whatever it answers; its view is shown on th
   );
 });
 
-test('C1: a range that takes in one added line stays; only a finding none of whose lines the change added or altered is moved, and a finding with no lines never is', async () => {
+test('C1: a high finding stays whatever lines it names, added or not, and a finding with no lines is never moved', async () => {
   const result = await run(
     [
       finding('SPANS-AN-ADDED-LINE', 22, { endLine: 23, alreadyThere: true }),
@@ -90,8 +90,12 @@ test('C1: a range that takes in one added line stays; only a finding none of who
     undefined,
     false,
   );
-  expect(result.findings.map((f) => f.title)).toEqual(['SPANS-AN-ADDED-LINE', 'WHOLE-CHANGE']);
-  expect(result.alreadyThere?.map((a) => a.title)).toEqual(['ONLY-UNCHANGED-LINES']);
+  expect(result.findings.map((f) => f.title)).toEqual([
+    'SPANS-AN-ADDED-LINE',
+    'ONLY-UNCHANGED-LINES',
+    'WHOLE-CHANGE',
+  ]);
+  expect(result.alreadyThere).toBeUndefined();
 });
 
 test('C2: a medium or high finding is never removed by the second check: it stays, counted, with the argument against it shown', async () => {
@@ -119,9 +123,13 @@ test('C2: a medium or high finding is never removed by the second check: it stay
 
 test('C3: nothing is dropped without being counted: thirty already-there findings list twenty and say ten are not shown, in the result, the comment and the record', async () => {
   const many = Array.from({ length: 30 }, (_, i) =>
-    finding(`OLD-${i}`, 5, { risk: 'low', alreadyThere: true }),
+    finding(`OLD-${i}`, 42, { risk: 'low', alreadyThere: true }),
   );
-  const result = await run(many, undefined, false);
+  const result = await reviewDiff({
+    diff: GIT_DIFF_WITH_UNTOUCHED_HUNK,
+    pullRequest,
+    agent: agentWith(many),
+  });
   expect(result.alreadyThere).toHaveLength(20);
   expect(result.notShown).toEqual({ alreadyThere: 10 });
   const summary = renderSummaryComment(result);

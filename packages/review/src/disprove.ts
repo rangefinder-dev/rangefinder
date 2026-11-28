@@ -9,8 +9,8 @@ import {
   MAX_ALREADY_THERE,
   MAX_BEFORE_NOTE_CHARS,
   MAX_CHECK_NOTE_CHARS,
+  mayBeAlreadyThere,
   oneLine,
-  touchesChange,
   withIds,
 } from './findings.js';
 import { RISK_RANK, type Risk } from './risk.js';
@@ -258,10 +258,10 @@ export async function disproveFindings(input: DisproveRunInput): Promise<Disprov
       kept.push({ ...finding, check: 'not-checked' });
       continue;
     }
-    // Whether it was already there is decided by the diff: a finding that names a line the change
-    // added or altered stays a finding whatever the check says, with the check's view as a note.
+    // The check may say it was already there. That never moves a medium or high finding, and a
+    // low one only where code finds none of its lines in a changed hunk; else it is a note.
     const saysAlready = verdict.alreadyThere === 'yes';
-    const movable = saysAlready && !touchesChange(file, finding.lines);
+    const movable = saysAlready && mayBeAlreadyThere(finding, file);
     const beforeNote =
       saysAlready && !movable
         ? {

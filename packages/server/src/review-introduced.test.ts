@@ -23,6 +23,10 @@ const DIFF = [
   ' export const a = 1;',
   '+export const b: any = 2;',
   ' export const c = 3;',
+  // A part of the diff where nothing changes: the only place a low finding may be "already there".
+  '@@ -20,2 +21,2 @@',
+  ' export const x = 1;',
+  ' export const y = 2;',
   'diff --git a/src/claims/submit.test.ts b/src/claims/submit.test.ts',
   '@@ -4,3 +4,3 @@',
   '-  it("refuses a signed-out caller", () => {',
@@ -80,7 +84,7 @@ function setup(mergeBase: string | null | 'absent' = MERGE_BASE) {
               risk: 'low',
               lens: 'correctness',
               file: 'src/claims/submit.ts',
-              line: 3,
+              line: 21,
               title: 'An old fault',
               body: 'It was so before.',
               action: '',
@@ -154,7 +158,7 @@ test('the screen is told which rules the change edits and what was already there
   const page = await run();
   expect(page.review?.rulesEdited).toEqual(['biome.json', '.rangefinder/review.md']);
   expect(page.review?.alreadyThere.map((a) => [a.title, a.file, a.line, a.saidBy])).toEqual([
-    ['An old fault', 'src/claims/submit.ts', 3, 'the review'],
+    ['An old fault', 'src/claims/submit.ts', 21, 'the review'],
   ]);
   expect(page.review?.findings).toEqual([]);
   const read = ReviewPageResponseSchema.parse(await (await app.request(BASE)).json());
