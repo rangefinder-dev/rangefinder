@@ -415,6 +415,99 @@ export class Specifying {
   }
 
   /**
+   * Asks the configured agent one thing for one person, under the rules every gathering goes by:
+   * one at a time for a person and a few in all, counted towards the day at the moment the model
+   * is about to be asked, and not counted when it gave the person nothing. What `ask` returns is
+   * offers and nothing else: nothing is kept and nothing is logged but an agent's failure.
+   */
+  async asking<T>(
+    deps: Deps,
+    user: User,
+    ask: (
+      agent: NonNullable<Deps['agent']>,
+    ) => Promise<
+      | ({ ok: true; leftOut: number } & T)
+      | { ok: false; why: 'agent_unavailable' | 'no_answer'; cause?: unknown }
+    >,
+  ): Promise<{ made: T; draftedBy: string; notices: string[]; leftToday: number | null }> {
+    const agent = deps.agent;
+    if (!agent) throw new SpecifyRequestError('gather_not_configured', 409, NO_AGENT);
+    if (this.#gathering.has(user.id)) {
+      throw new SpecifyRequestError(
+        'gather_person_running',
+        429,
+        'You already have a gathering running. Wait for it to finish before you start another.',
+      );
+    }
+    if (this.#gathering.size >= MAX_GATHERS_AT_ONCE) {
+      throw new SpecifyRequestError(
+        'gather_busy',
+        429,
+        `${MAX_GATHERS_AT_ONCE} gatherings are running already, and that is as many as run at once. Try again when one has finished.`,
+      );
+    }
+    this.#gathering.add(user.id);
+    try {
+      const store = this.#live.store;
+      const use = this.#use(user);
+      if (store) {
+        const taken = store.usage.take(use);
+        if (!taken.ok) {
+          const limits = this.#limits();
+          throw new SpecifyRequestError(
+            'gather_daily_limit',
+            429,
+            taken.limit === 'person'
+              ? `You have asked the agent ${limits.perPersonPerDay} times today, which is as many as one person may here in a day (specify.limits.perPersonPerDay). The count starts again at 00:00 UTC.`
+              : `The agent has been asked here ${limits.perDay} times today, which is as many as may be in a day (specify.limits.perDay). The count starts again at 00:00 UTC.`,
+          );
+        }
+      }
+      const giveBack = () => {
+        try {
+          store?.usage.giveBack(use);
+        } catch {
+          // The count stays one too high: that errs on the side of asking less.
+        }
+      };
+      let outcome:
+        | ({ ok: true; leftOut: number } & T)
+        | { ok: false; why: 'agent_unavailable' | 'no_answer'; cause?: unknown };
+      try {
+        outcome = await ask(agent);
+      } catch (error) {
+        giveBack();
+        throw error;
+      }
+      if (!outcome.ok) {
+        giveBack();
+        if (outcome.why === 'agent_unavailable') this.#logError(outcome.cause);
+        throw new SpecifyRequestError(
+          'gather_failed',
+          502,
+          outcome.why === 'agent_unavailable'
+            ? 'The agent could not be run, or did not answer. Nothing was drafted, and this does not count towards the day.'
+            : 'The agent answered with nothing that could be read as what was asked for. Try again; this does not count towards the day.',
+        );
+      }
+      const { ok: _ok, leftOut, ...made } = outcome;
+      return {
+        made: made as unknown as T,
+        draftedBy: agentLabel(deps.config.agent) ?? 'the configured agent',
+        notices:
+          leftOut > 0
+            ? [
+                `${leftOut === 1 ? '1 item' : `${leftOut} items`} the agent returned ${leftOut === 1 ? 'was' : 'were'} left out: not in the form asked for, or more than are taken.`,
+              ]
+            : [],
+        leftToday: this.#leftToday(user),
+      };
+    } finally {
+      this.#gathering.delete(user.id);
+    }
+  }
+
+  /**
    * Asks the configured agent to draft from the sources given. What comes back is offers and
    * nothing else: this method has no writer in reach, keeps nothing and logs nothing.
    */

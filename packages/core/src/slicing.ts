@@ -429,3 +429,62 @@ export const FeatureSlicingResponseSchema = z.object({
   notices: z.array(z.string().max(600)).max(8).default([]),
 });
 export type FeatureSlicingResponse = z.infer<typeof FeatureSlicingResponseSchema>;
+
+// --- offers for slicing: a model drafts, a person copies. Nothing is created by Rangefinder. ---
+
+/** The most a person may paste about a feature, or as a request, for one offer. */
+export const MAX_OFFER_PASTE = 60_000;
+const pasted = z
+  .string()
+  .max(MAX_OFFER_PASTE)
+  .refine((value) => value.trim() !== '', 'must hold some text');
+const offerLine = z.string().max(300);
+const offered = {
+  /** What drafted the offers: the configured agent's name, as the server knows it. */
+  draftedBy: z.string().max(200),
+  notices: z.array(z.string().max(600)).max(8).default([]),
+  /** How many more this person may ask for today. Null when nothing is counted. */
+  leftToday: z.number().int().min(0).nullable().default(null),
+};
+/** What a model was given of what exists, and how much of it was not given: nothing is cut unsaid. */
+const given = z.object({ slices: z.number().int().min(0), notGiven: z.number().int().min(0) });
+
+export const SliceCandidatesRequestSchema = z.strictObject({ description: pasted.optional() });
+export type SliceCandidatesRequest = z.infer<typeof SliceCandidatesRequestSchema>;
+export const SliceCandidatesResponseSchema = z.object({
+  ...offered,
+  candidates: z
+    .array(z.object({ id: z.string().max(10), title: offerLine, outcome: offerLine, why: offerLine }))
+    .max(10),
+  given,
+});
+export type SliceCandidatesResponse = z.infer<typeof SliceCandidatesResponseSchema>;
+
+export const RequestTextSchema = z.strictObject({ text: pasted });
+export type RequestText = z.infer<typeof RequestTextSchema>;
+export const RequestSummaryResponseSchema = z.object({
+  ...offered,
+  summary: z.object({
+    whoAsked: offerLine.nullable(),
+    outcome: offerLine.nullable(),
+    known: z.array(offerLine).max(10),
+    notKnown: z.array(offerLine).max(10),
+  }),
+});
+export type RequestSummaryResponse = z.infer<typeof RequestSummaryResponseSchema>;
+
+export const RequestOverlapResponseSchema = z.object({
+  ...offered,
+  overlaps: z
+    .array(
+      z.object({
+        id: z.string().max(10),
+        kind: z.enum(['feature', 'slice']),
+        title: offerLine,
+        why: offerLine,
+      }),
+    )
+    .max(10),
+  given: given.extend({ features: z.number().int().min(0) }),
+});
+export type RequestOverlapResponse = z.infer<typeof RequestOverlapResponseSchema>;

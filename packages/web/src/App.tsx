@@ -10,6 +10,7 @@ import { MovesEnabledContext } from './moves';
 import { ReleasePage } from './ReleasePage';
 import { ReleasesPage } from './ReleasesPage';
 import { ReportingPage } from './ReportingPage';
+import { RequestPage } from './RequestPage';
 import { ReviewPage } from './ReviewPage';
 import { RoadmapPage } from './RoadmapPage';
 import { SettingsPage } from './SettingsPage';
@@ -192,6 +193,8 @@ export function App() {
               <Route path="/releases/:id" element={<ReleasesPage />} />
               <Route path="/walk" element={<BoardPage />} />
               <Route path="/roadmap" element={<RoadmapPage />} />
+              {/* A new request, pasted: summarised and held against what exists. Part of Specify. */}
+              <Route path="/request" element={<RequestPage />} />
               <Route path="/reporting" element={<ReportingPage />} />
               <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
               <Route path="/settings" element={<SettingsPage />} />

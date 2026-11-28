@@ -47,15 +47,17 @@ import type {
 import {
   FeatureShapeActSchema,
   PositionWhyRequestSchema,
+  RequestTextSchema,
   roadmapMarkdown,
   roadmapOn,
   ShapeActSchema,
+  SliceCandidatesRequestSchema,
   SpecifyChangeRequestSchema,
   SpecifyGatherRequestSchema,
   SpecifyTryRequestSchema,
 } from '@rangefinder-dev/core';
 import { isPullNumber, isRepo, PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
-import { Hono, type MiddlewareHandler } from 'hono';
+import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
@@ -137,7 +139,8 @@ import {
 } from './shape.js';
 import { shapedAhead, shapedOver } from './shaped-ahead.js';
 import { listSliceSummaries, listTeams } from './slices.js';
-import { readSliceCard, SLICE_CARD_MARKER, withCardNotesOnce } from './slicing.js';
+import { readSliceCard, SLICE_CARD_MARKER, SlicingRequestError, withCardNotesOnce } from './slicing.js';
+import { requestOverlap, requestSummary, sliceCandidates } from './slicing-offers.js';
 import { registerSlicingRoutes } from './slicing-routes.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
 import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } from './story-notes.js';
@@ -873,6 +876,44 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       await specifying.gather(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
     );
   });
+
+  // --- offers for slicing: candidate slices for a feature, a summary of a pasted request, and
+  // its overlap with what exists. See ./slicing-offers.ts. Part of Specify, like a gathering:
+  // with the module off none of it is there, and each asks the configured agent once.
+  app.all('/api/features/:key/slice-candidates', specifyOn);
+  app.all('/api/requests/*', specifyOn);
+  const offering =
+    <S extends z.ZodType, T>(schema: S, run: (c: Context<Env>, request: z.infer<S>) => Promise<T>) =>
+    async (c: Context<Env>) => {
+      const sent = await jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      const request = schema.safeParse(sent.status === 200 ? sent.body : undefined);
+      if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      try {
+        return c.json(await run(c, request.data));
+      } catch (error) {
+        if (!(error instanceof SlicingRequestError)) throw error;
+        return c.json({ error: error.code }, error.status);
+      }
+    };
+  app.post(
+    '/api/features/:key/slice-candidates',
+    offering(SliceCandidatesRequestSchema, (c, request) =>
+      sliceCandidates(specifying, c.get('deps'), c.req.param('key') ?? '', request, c.get('user')),
+    ),
+  );
+  app.post(
+    '/api/requests/summary',
+    offering(RequestTextSchema, (c, request) =>
+      requestSummary(specifying, c.get('deps'), request, c.get('user')),
+    ),
+  );
+  app.post(
+    '/api/requests/overlap',
+    offering(RequestTextSchema, (c, request) =>
+      requestOverlap(specifying, c.get('deps'), request, c.get('user')),
+    ),
+  );
 
   // --- shape: links and names kept on the slice, and links on its feature; see ./shape.ts ---
   // Part of Specify: ready means shaped and specified. With the module off none of it is there.

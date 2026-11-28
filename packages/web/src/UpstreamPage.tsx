@@ -830,6 +830,12 @@ function Board({ board }: { board: UpstreamResponse }) {
           {shapedAheadWords(one, ahead?.limit ?? 0, true)}
         </p>
       ))}
+      {/* Before anything is committed to: a request pasted, summarised and held against what exists. */}
+      {specifyOn && (
+        <p className="board-note">
+          <Link to="/request">Look at a new request</Link>
+        </p>
+      )}
       {/* The name form: one count and a filter, never a line on each card. It advises. */}
       {board.names && (
         <p className="board-lede">
