@@ -31,8 +31,12 @@ import { TeamsConfigError, TeamsNotifier } from '@rangefinder-dev/adapter-notifi
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
 import {
   compareRank,
+  ExpectationNoteSchema,
+  expectationNoteLines,
   FeatureShapeNoteSchema,
   featureShapeNoteLines,
+  LearnDecisionNoteSchema,
+  learnDecisionNoteLines,
   ShapeNoteSchema,
   shapeNoteLines,
 } from '@rangefinder-dev/core';
@@ -286,6 +290,71 @@ function samplePositionWhyNotes(seed: ReturnType<typeof sampleData>, today: Date
   ];
 }
 
+/**
+ * The sample data's Learn notes, only where the release module is on: a released slice whose
+ * review date has passed with nothing decided (QUOTE-1), a slice closed on a recorded decision
+ * (QUOTE-7), and a released slice with neither (QUOTE-6, which so has no note here). Dated from
+ * whatever "today" is, so a demo reads the same on any date. Invented, like the rest.
+ */
+function sampleLearnNotes(seed: ReturnType<typeof sampleData>, today: Date) {
+  const day = (ago: number) => new Date(today.getTime() - ago * 24 * 60 * 60 * 1000).toISOString();
+  const attribution = noteAttribution({ id: 'sample', name: 'Priya Nair', email: 'priya@example.com' });
+  const notes: Array<{ sliceKey: string; marker: string; text: string; attribution: string }> = [];
+  const has = (key: string) => seed.slices.some((slice) => slice.key === key);
+  const expectation = (key: string, held: Record<string, unknown>) => {
+    if (!has(key)) return;
+    const note = ExpectationNoteSchema.parse({ version: 1, sliceKey: key, by: 'Priya Nair', ...held });
+    const words = expectationNoteLines(note);
+    notes.push({
+      sliceKey: key,
+      marker: 'learn-expectation',
+      text: structuredNoteText(words.summary, note, words.more),
+      attribution,
+    });
+  };
+  expectation('QUOTE-1', {
+    lines: [
+      {
+        expect: 'People who start a quote finish it and pay by card.',
+        number: '4 in 10 quotes started',
+        measuredIn: 'Sales funnel report',
+      },
+      { expect: 'Fewer calls asking for a quote by phone.' },
+    ],
+    reviewOn: day(7).slice(0, 10),
+    at: day(24),
+  });
+  const seen = 'Fewer people leave at the email question.';
+  expectation('QUOTE-7', {
+    lines: [{ expect: seen, number: 'Half as many', measuredIn: 'Sales funnel report' }],
+    reviewOn: day(12).slice(0, 10),
+    at: day(30),
+  });
+  if (has('QUOTE-7')) {
+    const note = LearnDecisionNoteSchema.parse({
+      version: 1,
+      sliceKey: 'QUOTE-7',
+      decisions: [
+        {
+          decision: 'continue',
+          why: 'Showing the price first kept people in the form, as we hoped.',
+          seen: [{ expect: seen, result: 'met', line: 'Down from 31% to 14% in two weeks.' }],
+          by: 'Priya Nair',
+          at: day(11),
+        },
+      ],
+    });
+    const words = learnDecisionNoteLines(note);
+    notes.push({
+      sliceKey: 'QUOTE-7',
+      marker: 'learn-decision',
+      text: structuredNoteText(words.summary, note, words.more),
+      attribution,
+    });
+  }
+  return notes;
+}
+
 function makeBareTracker(
   config: RangefinderConfig,
   env: Env,
@@ -329,6 +398,7 @@ function makeBareTracker(
         ];
       }
       seed.notes = [...(seed.notes ?? []), ...samplePositionWhyNotes(seed, today)];
+      if (release !== null) seed.notes = [...seed.notes, ...sampleLearnNotes(seed, today)];
       const memory = new InMemoryTracker(seed);
       return {
         tracker: memory,

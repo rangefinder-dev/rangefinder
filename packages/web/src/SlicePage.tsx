@@ -8,6 +8,7 @@ import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageT
 import { Notices } from './Notices';
 import { SliceGateLog } from './SliceGateLog';
 import { SliceIntent } from './SliceIntent';
+import { SliceLearn } from './SliceLearn';
 import { SlicePlan } from './SlicePlan';
 import { SlicePositionWhy } from './SlicePositionWhy';
 import { SliceProof } from './SliceProof';
@@ -322,6 +323,8 @@ function SliceDetail({
 
           {/* Proof, the flag and the dark marker. Not there unless the release module is on. */}
           <SliceProof sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
+          {/* Learn: what it is expected to show, and the decision. Part of the release module. */}
+          <SliceLearn sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
 
           {/* Why the slice is where it is in the order: a person's one line, kept on the ticket. */}
           <SlicePositionWhy sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />

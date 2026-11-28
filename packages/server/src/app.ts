@@ -62,6 +62,8 @@ import { type BoardResponse, buildBoard } from './board.js';
 import { buildBoardColumns } from './board-views.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
+import { withLearnNotesOnce } from './learn.js';
+import { boardLearn } from './learn-undecided.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
 import { DraftGate, draftPlan, readContextPack } from './plan-draft.js';
 import {
@@ -516,6 +518,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // A module that is switched off is simply not there.
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     const deps = c.get('deps');
+    // The gates of the walk and its Learn count read the same notes: each ticket's once.
+    const learnOnce = withLearnNotesOnce(deps);
     return c.json<BoardResponse>(
       await buildBoard(deps, chooseTeam(config, c.req.query('team')), {
         logError,
@@ -528,7 +532,18 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
           shapedOver(await shapedAhead(deps, slices, { specify: config.modules.specify === true })),
         // With moves on, the walk also points out the slices sitting past a gate with no comment
         // recorded: what was moved in Jira itself. With moves off there are no gates at all.
-        ...(movesOf(live.file) ? { gates: (slices, team) => gatesSitting(deps, slices, team) } : {}),
+        ...(movesOf(live.file) ? { gates: (slices, team) => gatesSitting(learnOnce, slices, team) } : {}),
+        // With the release module on, the walk also lists what is released and past its review
+        // date with no Learn decision. A tracker that cannot answer costs this reading only.
+        ...(config.modules.release === true
+          ? {
+              learn: (team) =>
+                boardLearn(learnOnce, team).catch((error: unknown) => {
+                  if (!(error instanceof PortUnavailableError)) throw error;
+                  return undefined;
+                }),
+            }
+          : {}),
       }),
     );
   });
@@ -1056,6 +1071,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     jsonBody,
     fromAnotherSite,
     pack: options.releasePack,
+    gateNote: (deps, user, sliceKey, line) => moves.gateNote(deps, user, sliceKey, line),
   });
 
   // --- flow measures and the five-part report: see ./reporting.ts. Read-only, and not there at

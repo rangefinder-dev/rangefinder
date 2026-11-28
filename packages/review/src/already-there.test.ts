@@ -142,7 +142,7 @@ test("the folded list says what code checked and what is only the review's view"
   });
   const summary = renderSummaryComment(result);
   expect(summary).toContain(
-    "Checked by code: each is a low finding, and none of the lines it names lie in a part of the diff where this change added or removed anything. The review's view, not checked: that the fault was there before the change. A medium or high finding is never put here.",
+    "Checked by code: each is a low finding or a nit, and none of the lines it names lie in a part of the diff where this change added or removed anything. The review's view, not checked: that the fault was there before the change. A medium or high finding is never put here.",
   );
   expect(summary).not.toContain("not taken on a model's word");
 });

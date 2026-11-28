@@ -77,6 +77,7 @@ With moves on ([moves.md](moves.md), "Gates"), a move of a slice that breaks a g
 - **Where it comes from.** The gate logs of the team's slices in flight and of those released within the weeks read, the 60 changed most lately. Where more slices than that exist, or a log could not be read, a note beside the table says so and that the counts may be short.
 - **What counts as one.** A person's comment on the ticket counts once for each gate it answers, however many gate-comment lines it holds for that gate, and only for the gates there are: a line that names an id that is not a gate is not counted. So one comment with 32 lines is not 32.
 - **What it cannot count.** A comment whose gate-log line was not written (the person's connection could not write it), a line dropped from a full log, and a move made in Jira itself, which has no comment at all.
+- **Flag steps too.** With `modules.release` on, a comment made when a flag step onto a rung users see was recorded with no expectation written ([learn.md](learn.md)) is counted under its gate, whether it is the person's own gate note or, where they have no connection of their own, a line of the gate log Rangefinder keeps. The two gates that come with that module are named only when it is on. With moves off the note beside the table says so in those words: no move makes a gate comment, and the comments counted are those made when a flag step was recorded.
 - **In the five-part report too.** With moves on, the report has a short section after part 5, "Gate comments": for each week its period touches, the count by gate ("Week of 2026-11-23: Ready conditions 1, Column limit 2."), for the team the report is for. No names. The page keeps its table.
 - It is a count of how often the team's agreements were knowingly set aside, to talk about as a team. It is not a target.
 
@@ -144,6 +145,13 @@ The five parts are always in the book's order.
    - What is blocked, with the first thing in its way, as the morning summary lists it. A blocked defect is called a defect. The summary lists ten; how many more are blocked is said.
    - The date is the release date of a due release the slice is in. Rangefinder holds no other needed-by date.
 5. **What has changed.** Decisions recorded in specifications' decision logs in the period, each with its why (or that none was recorded) and who recorded it; release decisions in the period; and **reversals**: a release decision that differs from the one before it for the same release, and a decision in a specification that was recorded in place of an earlier one ("Decided on 2026-11-26, in place of the decision of 2026-11-23", with the one it replaced). The earlier decision is still listed where it falls in the period, and says it was replaced. A decision in a specification is told as a change only where it was recorded in place of an earlier one.
+
+**Released and not decided.** With `modules.release` on, the report has one more short section after part 5 (and after "Gate comments" where there is one): for each week its period touches, how many slices were in Released with no Learn decision at the end of that week, as in "Week of 2026-11-23: 3." ([learn.md](learn.md)). Released is not done: this is how much has gone out and not yet been looked at.
+
+- **Never per person.** A week and a number: no name, no slice, and no field for either. A test holds that.
+- A slice counts from the week it was released until a Learn decision is recorded on it, or it leaves Released. A week still under way is counted as it stands now.
+- **Where it comes from.** The history the report has already read (when each slice was released, and when it was closed) and the Learn notes of the slices the tracker still lists, read with each ticket's other notes, once. The bound of 40 tickets read for one report is shared: slices past it, slices whose notes could not be read, and slices closed at a time the history does not give are left out, and a note under the section says how many.
+- A slice released before the history window that has not changed since is not in the history, and so not in this count: the Upstream board's line, which reads the slices released in the last 180 days, is the fuller number for today.
 
 Then **Trends**: the words above, with their figures.
 

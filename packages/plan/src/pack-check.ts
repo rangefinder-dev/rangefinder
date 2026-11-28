@@ -43,7 +43,25 @@ const LABELS: Record<PackLineId, string> = {
  * kept out of logs by never putting them there), so these are its first: well-known token shapes
  * and a password written out.
  */
-export const SECRET_PATTERNS: ReadonlyArray<{ kind: string; re: RegExp; value?: number }> = [
+/**
+ * Whether one hyphenated group reads as a word, or as the short number a name carries. The rule:
+ * - letters only, with a vowel in it (y counts), and never more than five consonants in a row,
+ *   which is as many as an English word has ("strengths"); or
+ * - a version or a year: at most one letter and then one to four digits ("2", "v2", "2024").
+ * Anything else (a long run of digits, letters and digits mixed, letters no word has) is not.
+ */
+function wordLike(group: string): boolean {
+  if (/^[A-Za-z]?\d{1,4}$/.test(group)) return true;
+  return /^[A-Za-z]+$/.test(group) && /[aeiouy]/i.test(group) && !/[^aeiouy\d]{6,}/i.test(group);
+}
+
+export const SECRET_PATTERNS: ReadonlyArray<{
+  kind: string;
+  re: RegExp;
+  value?: number;
+  /** A further test of what matched: only a match it accepts counts. */
+  only?: (match: string) => boolean;
+}> = [
   { kind: 'an AWS access key', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
   {
     kind: 'a GitHub token',
@@ -53,6 +71,13 @@ export const SECRET_PATTERNS: ReadonlyArray<{ kind: string; re: RegExp; value?: 
   // "sk-" and then, after at most three short parts, one unbroken run of twenty or more: a key,
   // not hyphenated words that happen to begin "sk-" (no word in them runs to twenty).
   { kind: 'an API key', re: /\bsk-(?:[A-Za-z0-9]{2,8}-){0,3}[A-Za-z0-9_]{20,}/g },
+  // "sk-" and then hyphenated groups, twenty characters or more in all, at least one of which is
+  // not a word: see `wordLike`. Ordinary words joined by hyphens are let through.
+  {
+    kind: 'an API key',
+    re: /\bsk-(?=[A-Za-z0-9-]{20,})[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+/g,
+    only: (match) => !match.slice(3).split('-').every(wordLike),
+  },
   { kind: 'a signed token', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g },
   { kind: 'a private key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g },
   // The value (group 1) is looked at, and let through only when it is clearly a placeholder.
@@ -93,6 +118,7 @@ export function secretKindsIn(text: string): string[] {
     pattern.re.lastIndex = 0;
     let found = false;
     for (const match of text.matchAll(pattern.re)) {
+      if (pattern.only && !pattern.only(match[0])) continue;
       if (pattern.value === undefined) {
         found = true;
         break;

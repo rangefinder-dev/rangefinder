@@ -358,19 +358,66 @@ const sameTestKey = (title: string, lines: readonly DiffLine[], start: number, e
       .join('\n'),
   )}`;
 
+const indentOf = (content: string): number => content.length - content.trimStart().length;
+
+/** A line that opens a block left open at its end: `describe.skip("x", () => {`. */
+const OPENS = /(?:[{([]|=>)\s*(?:\/\/.*)?$/;
+/** A line that closes one: it begins with the bracket. */
+const CLOSES = /^\s*[})\]]/;
+
+/**
+ * What already switches off the block each added line sits inside, by the lines the diff shows
+ * above it that the change did not add: a `describe.skip(` (or the like) that is still open.
+ *
+ * Open and closed go by the brackets at the ends of lines, with the indent only to tell which
+ * line closes which: a line that leaves a bracket open holds everything after it, however that
+ * is indented, until a line that begins with a closing bracket at its indent or before it. So a
+ * test pasted under `describe.skip(...{` with its body not indented again is still inside it,
+ * and a test after the block's own `});` is not. One pass over the hunk. Only what the diff
+ * shows is said: a block opened above the hunk is not known.
+ */
+function enclosingOffs(lines: DiffHunk['lines']): Array<string | null> {
+  const open: Array<{ indent: number; off: string | null; opens: boolean }> = [];
+  return lines.map((line) => {
+    if (line.type === 'del' || line.content.trim() === '') return null;
+    const indent = indentOf(line.content);
+    const closes = CLOSES.test(line.content);
+    for (let top = open.at(-1); top !== undefined; top = open.at(-1)) {
+      // Deeper than this line: it has ended. At this line's indent: ended unless it is a block
+      // still open, which only a closing bracket ends.
+      if (top.indent > indent || (top.indent === indent && (!top.opens || closes))) open.pop();
+      else break;
+    }
+    const within = open.at(-1)?.off ?? null;
+    const off = line.type === 'add' ? null : offOf(line.content);
+    const opens = OPENS.test(line.content);
+    open.push({
+      indent,
+      // Only a line that leaves its block open switches off what follows it.
+      off: opens && (off?.kind === 'skipped' || off?.kind === 'todo') ? off.marker : within,
+      opens,
+    });
+    return within;
+  });
+}
+
 interface AddedTests {
-  /** By title and body: the files that add that very test, one entry for each time. */
-  same: Map<string, string[]>;
+  /**
+   * By title and body: the files that add that very test, one entry for each time, each with
+   * what already switches off the block it was added inside (null when nothing does).
+   */
+  same: Map<string, Array<{ file: string; off: string | null }>>;
   titles: Set<string>;
 }
 
 /** Every test the change adds, in any test file. One pass over the diff. */
 function addedTests(files: readonly DiffFile[], isTestFile: (file: DiffFile) => boolean): AddedTests {
-  const same = new Map<string, string[]>();
+  const same = new Map<string, Array<{ file: string; off: string | null }>>();
   const titles = new Set<string>();
   for (const file of files) {
     if (!isTestFile(file)) continue;
     for (const hunk of file.hunks) {
+      let offs: Array<string | null> | null = null;
       for (let i = 0; i < hunk.lines.length; i += 1) {
         if (hunk.lines[i]?.type !== 'add') continue;
         const title = titleAt(hunk.lines, i);
@@ -378,7 +425,8 @@ function addedTests(files: readonly DiffFile[], isTestFile: (file: DiffFile) => 
         titles.add(title);
         const end = runEnd(hunk.lines, i);
         const key = sameTestKey(title, hunk.lines, i, end);
-        same.set(key, [...(same.get(key) ?? []), file.path]);
+        offs ??= enclosingOffs(hunk.lines);
+        same.set(key, [...(same.get(key) ?? []), { file: file.path, off: offs[i] ?? null }]);
         i = end - 1;
       }
     }
@@ -439,15 +487,26 @@ function deletions(file: DiffFile, added: AddedTests, out: TestChange[]): void {
         const key = sameTestKey(title, lines, i, end);
         const where = added.same.get(key);
         const quoted = `"${quote(title).replace(/"/g, "'")}"`;
-        if (where && where.length > 0) {
-          const to = where.shift() ?? '';
+        const to = where?.shift();
+        if (to && to.off !== null) {
+          // The same test, added where it will not run: that is a test switched off.
+          out.push({
+            kind: 'skipped',
+            file: file.path,
+            line: near[i] ?? null,
+            text: say(
+              'a test was switched off',
+              `${quoted} was removed here and the same test, word for word, was added in ${quote(to.file)} inside a block that is already switched off (\`${quote(to.off)}\`)`,
+            ),
+          });
+        } else if (to) {
           out.push({
             kind: 'moved-test',
             file: file.path,
             line: near[i] ?? null,
             text: say(
               'a test was moved',
-              `${quoted} was removed here and the same test, word for word, was added in ${quote(to)}`,
+              `${quoted} was removed here and the same test, word for word, was added in ${quote(to.file)}`,
             ),
           });
         } else {

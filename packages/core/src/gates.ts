@@ -88,8 +88,18 @@ export function gateCommentLine(input: {
   return `${head}${cut(flat(input.comment), Math.max(1, MAX_LINE - head.length))}`;
 }
 
+/**
+ * What a gate comment leaves in the gate log when the act was not a move but a step of the flag
+ * recorded as on for users: the same line, saying the step. It is for no stage.
+ */
+export function flagGateCommentLine(input: { gate: BrokenGate; rung: string; comment: string }): string {
+  const reason = cut(flat(input.gate.reason), MAX_LINE_REASON);
+  const head = `Gate comment [${input.gate.id}] on the flag step to ${input.rung}: ${reason} Comment: `;
+  return `${head}${cut(flat(input.comment), Math.max(1, MAX_LINE - head.length))}`;
+}
+
 const GATE_LINE =
-  /^Gate comment \[([a-z][a-z0-9-]{0,39})\] (on the move to ([A-Za-z ]{1,30}?)(?: \(only part of it was made\))?:|follow-up)/;
+  /^Gate comment \[([a-z][a-z0-9-]{0,39})\] (on the move to ([A-Za-z ]{1,30}?)(?: \(only part of it was made\))?:|on the flag step to [a-z ]{1,30}:|follow-up)/;
 const STAGE_BY_NAME = new Map(Object.entries(STAGE_SAID).map(([stage, name]) => [name, stage as Stage]));
 
 /**
@@ -108,9 +118,14 @@ export function readGateComment(
   };
 }
 
+/** Whether a gate comment's line was made when a step of the flag was recorded, not at a move: it is for no stage. */
+export function isFlagStepComment(what: string): boolean {
+  return (GATE_LINE.exec(what)?.[2] ?? '').startsWith('on the flag step to ');
+}
+
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 /** The Monday, in UTC, of the week a moment is in. */
-function mondayOf(ms: number): number {
+export function mondayOf(ms: number): number {
   const date = new Date(ms);
   const day = (date.getUTCDay() + 6) % 7;
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - day);

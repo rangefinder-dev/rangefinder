@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { BoardPage } from './BoardPage';
@@ -322,5 +322,57 @@ describe('walk the board: defects', () => {
     renderBoard();
     expect(await screen.findByText('Counting tasks.')).toBeVisible();
     expect(screen.queryByText(/defect/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('released and not decided, in the walk', () => {
+  const learn = {
+    passed: [
+      { key: 'QUOTE-1', title: 'Quote by postcode', team: 'sales', reviewOn: '2026-11-01', days: 27 },
+      { key: 'QUOTE-6', title: 'Save a quote', team: 'sales', reviewOn: '2026-11-28', days: 0 },
+    ],
+    more: 1,
+    counts: { notReached: 2, passed: 3, noDate: 1 },
+    notRead: 0,
+  };
+
+  it('lists the slices released and past their review date with no decision, oldest first, each linking to its slice', async () => {
+    mockFetch(jsonResponse(200, { ...board, learn }));
+    renderBoard();
+    const section = (await screen.findByRole('heading', { name: 'Released and not decided' })).closest(
+      'section',
+    );
+    if (!section) throw new Error('no section');
+    expect(
+      within(section)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'QUOTE-1 Quote by postcode: the review date, 2026-11-01, passed 27 days ago.',
+      'QUOTE-6 Save a quote: the review date, 2026-11-28, is today.',
+    ]);
+    expect(within(section).getByRole('link', { name: 'QUOTE-1' })).toHaveAttribute('href', '/slices/QUOTE-1');
+    expect(
+      within(section).getByText(
+        'And 1 more. 6 slices are released with no Learn decision: 3 at or past the review date, 2 not yet at it, 1 with no review date. Released is not done: look, and decide to continue, change or stop. This advises: nothing is moved or closed by it.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('says nothing where the answer carries none, or nothing is released and undecided', async () => {
+    mockFetch(jsonResponse(200, board));
+    const first = renderBoard();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('heading', { name: 'Released and not decided' })).toBeNull();
+    first.unmount();
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        learn: { passed: [], more: 0, counts: { notReached: 0, passed: 0, noDate: 0 }, notRead: 0 },
+      }),
+    );
+    renderBoard();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('heading', { name: 'Released and not decided' })).toBeNull();
   });
 });

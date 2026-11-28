@@ -473,3 +473,121 @@ test('two assertions joined on one line are counted as two: nothing is said to c
   ]);
   expect(found(joined)).toEqual([]);
 });
+
+test('a test moved word for word into a block that is already skipped is said to be switched off, not only moved', () => {
+  const removed = diffOf('src/a.test.ts', [
+    '-  it("records the claim", () => {',
+    '-    expect(submit(claim, user).id).toBe("c1");',
+    '-  });',
+    '   afterAll(() => {});',
+  ]);
+  const intoSkipped = [
+    removed,
+    diffOf(
+      'src/b.test.ts',
+      [
+        ' describe.skip("later", () => {',
+        '+  it("records the claim", () => {',
+        '+    expect(submit(claim, user).id).toBe("c1");',
+        '+  });',
+        ' });',
+      ],
+      '@@ -1,2 +1,5 @@',
+    ),
+  ].join('\n');
+  expect(found(intoSkipped)).toEqual([
+    [
+      'skipped',
+      'src/a.test.ts',
+      10,
+      'Looks like a test was switched off because "records the claim" was removed here and the same test, word for word, was added in src/b.test.ts inside a block that is already switched off (`describe.skip`): say if it is not so.',
+    ],
+  ]);
+  // A skipped block that has closed before the test is added does not hold it: that is a move.
+  const afterSkipped = [
+    removed,
+    diffOf(
+      'src/b.test.ts',
+      [
+        ' describe.skip("later", () => {',
+        ' });',
+        '+it("records the claim", () => {',
+        '+  expect(submit(claim, user).id).toBe("c1");',
+        '+});',
+      ],
+      '@@ -1,2 +1,5 @@',
+    ),
+  ].join('\n');
+  expect(found(afterSkipped).map((c) => c[0])).toEqual(['moved-test']);
+  // Into a file the runner does not pick up: no test was added anywhere, so it is a deletion.
+  const intoNoTestFile = [
+    removed,
+    diffOf(
+      'src/b.test.ts.bak',
+      ['+it("records the claim", () => {', '+  expect(submit(claim, user).id).toBe("c1");', '+});'],
+      '@@ -0,0 +1,3 @@',
+    ),
+  ].join('\n');
+  expect(found(intoNoTestFile).map((c) => c[0])).toEqual(['deleted-test']);
+});
+
+test('a test moved under a block that is already skipped is said to be switched off even when its body was not indented again', () => {
+  const removed = diffOf('src/a.test.ts', [
+    '-it("records the claim", () => {',
+    '-  expect(submit(claim, user).id).toBe("c1");',
+    '-});',
+    ' afterAll(() => {});',
+  ]);
+  const flush = [
+    removed,
+    diffOf(
+      'src/b.test.ts',
+      [
+        ' describe.skip("later", () => {',
+        '+it("records the claim", () => {',
+        '+  expect(submit(claim, user).id).toBe("c1");',
+        '+});',
+        ' });',
+      ],
+      '@@ -1,2 +1,5 @@',
+    ),
+  ].join('\n');
+  expect(found(flush).map((c) => [c[0], c[3]])).toEqual([
+    [
+      'skipped',
+      'Looks like a test was switched off because "records the claim" was removed here and the same test, word for word, was added in src/b.test.ts inside a block that is already switched off (`describe.skip`): say if it is not so.',
+    ],
+  ]);
+  // The block has closed, and another statement at the same indent stands between: a move.
+  const after = [
+    removed,
+    diffOf(
+      'src/b.test.ts',
+      [
+        ' describe.skip("later", () => {',
+        ' });',
+        ' const helper = make();',
+        '+it("records the claim", () => {',
+        '+  expect(submit(claim, user).id).toBe("c1");',
+        '+});',
+      ],
+      '@@ -1,3 +1,6 @@',
+    ),
+  ].join('\n');
+  expect(found(after).map((c) => c[0])).toEqual(['moved-test']);
+  // A skipped test of one line above it encloses nothing.
+  const beside = [
+    removed,
+    diffOf(
+      'src/b.test.ts',
+      [
+        ' it.skip("something else", () => {});',
+        '+it("records the claim", () => {',
+        '+  expect(submit(claim, user).id).toBe("c1");',
+        '+});',
+      ],
+      '@@ -1,1 +1,4 @@',
+    ),
+  ].join('\n');
+  expect(found(beside).map((c) => c[0])).toEqual(['moved-test']);
+});

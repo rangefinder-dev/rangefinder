@@ -9,6 +9,7 @@ import {
 } from '@rangefinder-dev/core';
 import type { Context, Hono } from 'hono';
 import type { z } from 'zod';
+import { registerLearnRoutes } from './learn-routes.js';
 import {
   ConfirmWordingSchema,
   FlagStepRequestSchema,
@@ -51,6 +52,11 @@ export interface ReleaseRouteOptions {
    * the routes that move work as a person use. Here it is applied to every write, always.
    */
   fromAnotherSite(c: { req: { header(name: string): string | undefined; url: string } }): boolean;
+  /**
+   * Writes a gate comment on a slice as the person, with their own connection to the tracker,
+   * where moves are on and they have one. False when it was not written that way.
+   */
+  gateNote?: ((deps: Deps, user: User, sliceKey: string, line: string) => Promise<boolean>) | undefined;
   /** How a release's pack is held between requests. */
   pack?: PackOptions | undefined;
 }
@@ -77,6 +83,7 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
             error: error.code,
             ...(error.reason ? { reason: error.reason } : {}),
             ...(error.advice ? { advice: error.advice } : {}),
+            ...(error.gates ? { gates: error.gates } : {}),
           },
           error.status,
         );
@@ -130,7 +137,10 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
   app.post(
     '/api/slices/:key/proof/flag',
     writing(FlagStepRequestSchema, (c, request) =>
-      recordFlagStep(c.get('deps'), key(c), request, c.get('user')),
+      recordFlagStep(c.get('deps'), key(c), request, c.get('user'), {
+        gateNote: (sliceKey, line) =>
+          options.gateNote?.(c.get('deps'), c.get('user'), sliceKey, line) ?? Promise.resolve(false),
+      }),
     ),
   );
 
@@ -169,6 +179,8 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
       recordReleaseDecision(c.get('deps'), id(c), request, c.get('user')),
     ),
   );
+
+  registerLearnRoutes(app, on, options);
 
   // What the Release board adds to its cards: the dark label, and status against flag. Reads only.
   app.get(

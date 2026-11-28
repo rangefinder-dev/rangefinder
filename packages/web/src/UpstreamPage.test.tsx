@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1410,5 +1410,206 @@ describe('a spike and enabling work on the upstream board', () => {
     expect(screen.getByRole('link', { name: /CLAIM-16/ })).toHaveTextContent('Enabling work');
     expect(screen.getAllByText('Spike')).toHaveLength(1);
     expect(screen.getAllByText('Enabling work')).toHaveLength(1);
+  });
+});
+
+describe('released and not decided, on the Released column', () => {
+  const undecided = (teams: unknown[]) => ({
+    team: null,
+    generatedAt: '2026-11-28T09:00:00.000Z',
+    teams,
+    passed: [],
+    more: 0,
+    notRead: 0,
+    notes: [],
+  });
+  const serve = (teams: unknown[], release = true) => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/learn/released')
+        ? jsonResponse(200, {
+            undecided: undecided(teams),
+            due: { team: null, generatedAt: '2026-11-28T09:00:00.000Z', due: [], more: 0, notRead: 0 },
+          })
+        : jsonResponse(200, sixColumns()),
+    );
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: true, release }}>
+        <MemoryRouter>
+          <UpstreamPage />
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    return fetchMock;
+  };
+
+  it('says how many, split by the review date, counted for every team shown; read beside the board', async () => {
+    const fetchMock = serve([
+      { team: 'claims', notReached: 1, passed: 1, noDate: 0 },
+      { team: 'sales', notReached: 0, passed: 1, noDate: 2 },
+    ]);
+    expect(
+      await screen.findByText(
+        'Released and not decided: 5 slices. 2 at or past the review date, 1 not yet at it, 2 with no review date.',
+      ),
+    ).toBeVisible();
+    expect(
+      fetchMock.mock.calls
+        .map((call) => String(call[0]))
+        // One call for everything the page shows of Learn: the server reads the released slices once.
+        .filter((url) => url.startsWith('/api/learn')),
+    ).toEqual(['/api/learn/released']);
+  });
+
+  it('says none when there is none, and asks nothing with the release module off', async () => {
+    serve([]);
+    expect(await screen.findByText('Released and not decided: none.')).toBeVisible();
+    cleanup();
+    const off = serve([], false);
+    await screen.findByRole('heading', { level: 1, name: 'Upstream' });
+    await screen.findAllByRole('heading', { level: 3 });
+    expect(
+      off.mock.calls.map((call) => String(call[0])).filter((url) => url.startsWith('/api/learn')),
+    ).toEqual([]);
+    expect(screen.queryByText(/Released and not decided/)).toBeNull();
+  });
+});
+
+describe('due for review, on the Upstream page', () => {
+  const due = (list: unknown[], more = 0) => ({
+    team: null,
+    generatedAt: '2026-11-28T09:00:00.000Z',
+    due: list,
+    more,
+    notRead: 0,
+  });
+  const serve = (answer: unknown, release = true) => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/learn/released')
+        ? jsonResponse(200, {
+            undecided: {
+              team: null,
+              generatedAt: '2026-11-28T09:00:00.000Z',
+              teams: [],
+              passed: [],
+              more: 0,
+              notRead: 0,
+              notes: [],
+            },
+            due: answer,
+          })
+        : jsonResponse(200, sixColumns()),
+    );
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: true, release }}>
+        <MemoryRouter>
+          <UpstreamPage />
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    return fetchMock;
+  };
+
+  it('lists the slices whose review date is today or past with no decision, oldest first, each with what it was expected to show', async () => {
+    serve(
+      due(
+        [
+          {
+            key: 'QUOTE-1',
+            title: 'Quote by postcode',
+            team: 'sales',
+            reviewOn: '2026-11-01',
+            days: 27,
+            lines: [{ expect: 'More quotes are finished.', number: '60%', measuredIn: 'Funnel report' }],
+          },
+          {
+            key: 'QUOTE-6',
+            title: 'Save a quote',
+            team: 'sales',
+            reviewOn: '2026-11-28',
+            days: 0,
+            lines: [{ expect: 'People come back to a saved quote.' }],
+          },
+        ],
+        2,
+      ),
+    );
+    const region = await screen.findByRole('region', { name: 'Due for review' });
+    expect(
+      within(region)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'QUOTE-1 Quote by postcode: the review date, 2026-11-01, passed 27 days ago. Expected: More quotes are finished. Number: 60%. Measured in: Funnel report.',
+      'QUOTE-6 Save a quote: the review date, 2026-11-28, is today. Expected: People come back to a saved quote.',
+    ]);
+    expect(within(region).getByRole('link', { name: 'QUOTE-1' })).toHaveAttribute('href', '/slices/QUOTE-1');
+    expect(within(region).getByText('And 2 more.')).toBeVisible();
+    // The review dates as a calendar file, for a person to add to their own calendar.
+    expect(
+      within(region).getByRole('link', { name: 'Review dates as a calendar file (.ics)' }),
+    ).toHaveAttribute('href', '/api/learn/reviews.ics');
+    expect(
+      within(region).getByText(
+        'Rangefinder sends nothing by itself. The file has one all-day event for each slice, with no ticket keys and no people.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('says so when nothing is due, and is not there with the release module off', async () => {
+    serve(due([]));
+    const region = await screen.findByRole('region', { name: 'Due for review' });
+    expect(within(region).getByText('Nothing is due for review.')).toBeVisible();
+    cleanup();
+    serve(due([]), false);
+    await screen.findAllByRole('heading', { level: 3 });
+    expect(screen.queryByRole('region', { name: 'Due for review' })).toBeNull();
+  });
+});
+
+describe('due for review says what it could not read', () => {
+  it('says how many released slices could not be read and how many were not looked at', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/learn/released')
+        ? jsonResponse(200, {
+            undecided: {
+              team: null,
+              generatedAt: '2026-11-28T09:00:00.000Z',
+              teams: [],
+              passed: [],
+              more: 0,
+              notRead: 0,
+              notes: [],
+            },
+            due: {
+              team: null,
+              generatedAt: '2026-11-28T09:00:00.000Z',
+              due: [],
+              more: 0,
+              notRead: 3,
+              unreadable: 1,
+            },
+          })
+        : jsonResponse(200, sixColumns()),
+    );
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: true, release: true }}>
+        <MemoryRouter>
+          <UpstreamPage />
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    const region = await screen.findByRole('region', { name: 'Due for review' });
+    expect(
+      within(region).getByText(
+        'The Learn notes of 1 released slice could not be read, so whether it is due is not known.',
+      ),
+    ).toBeVisible();
+    expect(within(region).getByText('3 more released slices were not looked at.')).toBeVisible();
+    // With something unknown, "nothing is due" is not said as if it were known.
+    expect(within(region).queryByText('Nothing is due for review.')).toBeNull();
+    expect(within(region).getByText('Nothing that could be read is due for review.')).toBeVisible();
   });
 });

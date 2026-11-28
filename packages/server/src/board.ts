@@ -9,6 +9,8 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   type BoardGates,
   BoardGatesSchema,
+  type BoardLearn,
+  BoardLearnSchema,
   type BoardSpecify,
   BoardSpecifySchema,
   flagStageMismatch,
@@ -46,6 +48,11 @@ export const BoardResponseSchema = z.object({
    * recorded for it. A move made in Jira itself is pointed out here, afterwards. Advice.
    */
   gates: BoardGatesSchema.optional(),
+  /**
+   * Present only with the release module on: the slices released and past their review date with
+   * no Learn decision, oldest first, and the counts for the team shown. Advice.
+   */
+  learn: BoardLearnSchema.optional(),
 });
 export type BoardResponse = z.infer<typeof BoardResponseSchema>;
 
@@ -197,6 +204,8 @@ export async function buildBoard(
     shaped?: (slices: readonly Slice[]) => Promise<ShapedAhead | undefined>;
     /** What the gates say of the slices listed, for the team shown. Left out, the walk says nothing of them. */
     gates?: (slices: readonly Slice[], team: string | null) => Promise<BoardGates>;
+    /** Released and not decided, for the team shown. Left out, the walk says nothing of it. */
+    learn?: (team: string | null) => Promise<BoardLearn | undefined>;
   } = {},
 ): Promise<BoardResponse> {
   const flight = async () => {
@@ -213,7 +222,9 @@ export async function buildBoard(
   const merged = sourceControl ? await mergedWork(sourceControl, taskList.tasks, notes) : null;
   // Only with the release module on: without it no flag is known, and the summary is as it was.
   let flagged: Awaited<ReturnType<typeof flagMismatches>> = null;
-  if (config.modules.release === true && flags) {
+  // Released lately: read once, for the flags and for the gates that guard Released and Closed.
+  let released: Slice[] = [];
+  if (config.modules.release === true && (flags || options.gates)) {
     // Both directions: on for everyone and not yet Released (work in flight), and Released while
     // the flag is recorded as less (work released lately, which the walk does not otherwise read).
     const lately = await tracker
@@ -221,7 +232,10 @@ export async function buildBoard(
         ...(team === null ? {} : { owningTeam: team }),
         released: { withinDays: config.board.releasedWithinDays },
       })
-      .then((found) => found.slices.filter((slice) => isReleased(slice.stage)))
+      .then((found) => {
+        const flight = new Set(list.slices.map((slice) => slice.key));
+        return found.slices.filter((slice) => isReleased(slice.stage) && !flight.has(slice.key));
+      })
       .catch((error: unknown) => {
         if (!(error instanceof PortUnavailableError)) throw error;
         notes.push({
@@ -230,12 +244,15 @@ export async function buildBoard(
         });
         return [];
       });
-    flagged = await flagMismatches(flags, [...list.slices, ...lately], notes);
+    released = lately;
+    if (flags) flagged = await flagMismatches(flags, [...list.slices, ...lately], notes);
   }
   const specify = options.specify ? await options.specify(list.slices) : undefined;
-  const gates = options.gates ? await options.gates(list.slices, team) : undefined;
+  const gates = options.gates ? await options.gates([...list.slices, ...released], team) : undefined;
   const shaped = options.shaped ? await options.shaped(list.slices) : undefined;
+  const learn = options.learn ? await options.learn(team) : undefined;
   return {
+    ...(learn ? { learn } : {}),
     ...(specify ? { specify } : {}),
     ...(shaped ? { shaped } : {}),
     ...(gates ? { gates } : {}),

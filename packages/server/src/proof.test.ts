@@ -504,6 +504,16 @@ test('a step up the ladder that draws advice is pointed out first, and recorded 
     rehearsalNote: '',
     reason: null,
   };
+  // An expectation is written down, so the gate "on for users without an expectation" asks
+  // nothing here: what is left is the ladder's own advice, asked as it always was.
+  expect(
+    (
+      await post('/api/slices/CLAIM-2/learn/expectation', {
+        lines: [{ expect: 'Claims are sent from the new form.' }],
+        reviewOn: '2030-01-10',
+      })
+    ).status,
+  ).toBe(200);
   const first = await post('/api/slices/CLAIM-2/proof/flag', step);
   expect(first.status).toBe(409);
   const said = (await first.json()) as { error: string; advice: string[] };

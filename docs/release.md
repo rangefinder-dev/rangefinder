@@ -26,6 +26,8 @@ In the tracker, on the slice's ticket, as notes Rangefinder writes and reads bac
 | `flag`                | Each step of the slice's flag, as a person recorded it                  | People in the app                                               |
 | `release-decision`    | Release owners' decisions for the last few releases (five entries)      | A release owner in the app                                      |
 
+Learn keeps two more notes on the slice, the expectation and the Learn decision: see [learn.md](learn.md).
+
 Each note is a line of words for whoever reads the ticket, a line asking them to leave it alone, and one line of data, replaced in place. There is one proof note for each environment, so that a build of one environment never rewrites another's. All of this needs `tracker.writes.enabled`; with it off everything can still be read and nothing can be recorded, and the pages say so.
 
 A note counts only if the tracker's adapter says Rangefinder's own account wrote it (for Jira, see "Writing to Jira" in [jira.md](jira.md)). A note that someone has typed over, or copied from another ticket, holds no data and is ignored.
@@ -153,6 +155,8 @@ A ticket carrying the label in `release.darkLabel` (default `dark`) is merged an
 
 **Where the state comes from.** The source of truth ought to be whatever switches the flag. Which that will be is not decided, so for now a person records each step: `release.flags.kind: recorded`, the only kind there is. The state sits behind a port (`Flags`) with that one adapter. A flag service is added by writing another adapter that reads it; it has no "record", so nobody is then asked to record anything, and nothing else changes. No adapter can switch a flag: the port has no method for it.
 
+**On for users without an expectation.** Before a step onto a rung users see (a group, or everyone) is recorded, Rangefinder looks for the slice's expectation: what it should show once it is on, and when somebody will look ([learn.md](learn.md)). With none written, the step is held by a gate (`expectation-before-on`): nothing is recorded, the answer is 409 `comment_needed` naming the gate, and with the person's comment the step is recorded. It asks for a comment and never prevents. What the ladder itself points out, below, comes in the same answer, and one box answers both.
+
 A person records a step in the Proof section: which rung, for a group which group or what percentage, a note, and, for a rung customers see (a group, or everyone), **whether turning it off was rehearsed**, with a note. Turning the flag off is the rollback, so it is rehearsed before the flag is on for customers.
 
 **Advice, never a block.** Before a step onto a rung customers see is recorded, Rangefinder points out any of these that apply:
@@ -236,15 +240,20 @@ The release owner records **release** or **do not release**, with a reason. It i
 
 That is all it does. Marking the version released, switching the flag and moving the tickets are done where they always were, by the people who do them.
 
+## Released is not done
+
+A release decision says the work may go out. It says nothing of whether the work did what it was for. That is Learn: the expectation written before the flag is on, the decision to continue, change or stop made on the review date, the count of what is released and not yet decided, and the prompt to remove the flag once the decision is made. It is part of this module and is described in [learn.md](learn.md).
+
 Every request that writes anything in this module is refused when the browser says it came from another site.
 
 ## On the pages
 
 The Proof section also carries the tester's two questions (above), and a release's page shows their answers beside each slice.
 
+- **A slice's page** also has a **Learn** section ([learn.md](learn.md)): the expectation, the Learn decision and those it replaced, and the flag-removal prompt.
 - **A slice's page** has a **Proof** section: whether the slice is proved and why not, and what is worth a look; the examples against the environments, each with its short hash and every result held (Passed, Overridden, Failed, Failed since it passed, Run and person disagree, Unconfirmed wording, Flag not said, Not run, None or Void, with who or which run, and a person's note as text); the system with the flag off and its numbers; every run reported; the flag ladder with where it stands and its history; and what is dark. It shows nothing that is empty.
 - **The Release board** shows the dark marker on slices and tasks, lists the releases, and points out status against flag.
-- **A release's page** (`/releases/<id>`) has the three groups, the defects, the documents and the decisions.
+- **A release's page** (`/releases/<id>`) has the three groups, the defects, the documents and the decisions. Beside each slice it says what the slice is expected to show and its review date, or that nothing is written down; like the tester's two questions, that is read apart from the pack and is no part of its hash.
 
 ## Commands
 

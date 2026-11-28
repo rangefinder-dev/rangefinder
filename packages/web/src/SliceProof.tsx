@@ -326,6 +326,8 @@ function FlagForm({ sliceKey, proof, onDone }: FormProps) {
   const [error, setError] = useState<string | null>(null);
   const [advice, setAdvice] = useState<string[]>([]);
   const [reasonNeeded, setReasonNeeded] = useState(false);
+  /** The gates the step breaks, as the server named them: answered by the same words as the advice. */
+  const [gates, setGates] = useState<ReleaseApiError['gates']>([]);
   const formRef = useRef<HTMLFormElement>(null);
   const customers = facesCustomers(rung);
 
@@ -362,14 +364,22 @@ function FlagForm({ sliceKey, proof, onDone }: FormProps) {
           note: String(form.get('note') ?? ''),
           rehearsed: customers ? rehearsed === 'yes' : null,
           rehearsalNote: customers ? String(form.get('rehearsal') ?? '') : '',
-          reason: withReason ? reason : null,
+          reason: withReason && advice.length > 0 ? reason : null,
+          ...(withReason && gates.length > 0 ? { comment: reason, gates: gates.map((gate) => gate.id) } : {}),
         }),
       );
       setAdvice([]);
+      setGates([]);
       setSaid('Recorded.');
     } catch (caught) {
-      if (caught instanceof ReleaseApiError && caught.code === 'flag_advice') setAdvice(caught.advice);
-      else setError(explainRelease(caught));
+      if (
+        caught instanceof ReleaseApiError &&
+        (caught.code === 'flag_advice' || (caught.code === 'comment_needed' && caught.gates.length > 0))
+      ) {
+        // One confirmation: what was pointed out and the gates to answer come together.
+        setAdvice(caught.advice);
+        setGates(caught.code === 'comment_needed' ? caught.gates : []);
+      } else setError(explainRelease(caught));
     } finally {
       setBusy(false);
     }
@@ -396,6 +406,7 @@ function FlagForm({ sliceKey, proof, onDone }: FormProps) {
             // Choosing only changes which questions are asked: nothing is sent.
             setRung(event.target.value as Rung);
             setAdvice([]);
+            setGates([]);
           }}
         >
           {proof.flag.rungs.map((one) => (
@@ -427,7 +438,7 @@ function FlagForm({ sliceKey, proof, onDone }: FormProps) {
         )}
         <label htmlFor={`${id}-note`}>Note on this step</label>
         <textarea id={`${id}-note`} name="note" rows={2} maxLength={500} />
-        {advice.length === 0 ? (
+        {advice.length === 0 && gates.length === 0 ? (
           <button type="submit" className="button" aria-disabled={busy}>
             Record this step
           </button>
@@ -435,14 +446,25 @@ function FlagForm({ sliceKey, proof, onDone }: FormProps) {
           <fieldset className="notice notice-warning proof-advice">
             <legend>Before you confirm</legend>
             <ul>
+              {gates.map((gate) => (
+                <li key={gate.id}>{`${gate.name}: ${gate.reason}`}</li>
+              ))}
               {advice.map((line) => (
                 <li key={line}>{line}</li>
               ))}
             </ul>
-            <p>
-              This is advice. You may go ahead: what was pointed out and your reason are recorded with the
-              step.
-            </p>
+            {gates.length > 0 && (
+              <p>
+                This asks for a comment and never stops you: with your comment the step is recorded, and the
+                comment is kept in the gate log.
+              </p>
+            )}
+            {advice.length > 0 && (
+              <p>
+                This is advice. You may go ahead: what was pointed out and your reason are recorded with the
+                step.
+              </p>
+            )}
             <label htmlFor={`${id}-reason`}>Why you are going ahead</label>
             <input id={`${id}-reason`} name="reason" type="text" maxLength={500} />
             {reasonNeeded && (

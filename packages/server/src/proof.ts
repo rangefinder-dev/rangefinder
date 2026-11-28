@@ -1,19 +1,26 @@
 import { type Deps, releaseSettings } from '@rangefinder-dev/compose';
 import {
+  type BrokenGate,
   brief,
+  commentCounts,
   type Evidence,
   EvidenceFullError,
   exampleStanding,
   FLAG_NOTE_MARKER,
   facesCustomers,
   flagAdvice,
+  flagGateCommentLine,
   flagOffStanding,
   flagStageMismatch,
   flagState,
+  GateIdSchema,
+  MAX_BROKEN_GATES,
   MAX_EVIDENCE_NAME,
   MAX_EVIDENCE_NOTE,
+  MAX_FLAG_ADVICE,
   MAX_FLAG_AUDIENCE,
   MAX_FLAG_NOTE,
+  MAX_GATE_COMMENT,
   proofGrid,
   provedIn,
   RUNG_WORDS,
@@ -48,6 +55,7 @@ import {
 } from '@rangefinder-dev/release';
 import { z } from 'zod';
 import { recordGate } from './gate-log.js';
+import { expectationGateBroken } from './gates.js';
 import {
   MAX_TESTER_KEYS,
   readTesterAnswers,
@@ -78,6 +86,8 @@ type Code =
   | 'no_such_rung'
   | 'flag_not_recorded_here'
   | 'flag_advice'
+  /** The step breaks a gate and carries no comment that answers it: nothing was recorded. */
+  | 'comment_needed'
   | 'record_full'
   | 'note_unreadable'
   | 'note_of_another'
@@ -102,6 +112,8 @@ export class ReleaseRequestError extends Error {
     readonly reason?: string,
     /** What was pointed out, for `flag_advice`. */
     readonly advice?: string[],
+    /** The gates to answer, for `comment_needed`. */
+    readonly gates?: BrokenGate[],
   ) {
     super(reason ? `${code}: ${reason}` : code);
     this.name = 'ReleaseRequestError';
@@ -163,6 +175,9 @@ export const FlagStepRequestSchema = z.strictObject({
   rehearsalNote: note(MAX_FLAG_NOTE),
   /** Why they are going ahead, once something was pointed out. Null on the first asking. */
   reason: z.string().trim().min(1).max(MAX_FLAG_NOTE).nullable(),
+  /** Where the step breaks a gate: the person's comment, and the gates it answers. As for a move. */
+  comment: z.string().max(MAX_GATE_COMMENT).optional(),
+  gates: z.array(GateIdSchema).max(MAX_BROKEN_GATES).optional(),
 });
 
 async function sliceOrFail(deps: Deps, key: string): Promise<Slice> {
@@ -587,6 +602,10 @@ export async function recordFlagStep(
   sliceKey: string,
   request: z.infer<typeof FlagStepRequestSchema>,
   actor: User,
+  options: {
+    /** Writes a gate comment as the person, with their own connection. False when it was not written so. */
+    gateNote?: (sliceKey: string, line: string) => Promise<boolean>;
+  } = {},
 ): Promise<SliceProofResponse> {
   const slice = await sliceOrFail(deps, sliceKey);
   writerOrFail(deps);
@@ -631,9 +650,21 @@ export async function recordFlagStep(
     proved: provedIn(slice.examples, read.evidence, settings.proveIn, settings.flagLevel).state,
     proveIn: settings.proveIn,
   });
+  // On for users without an expectation: a gate, asked as a move's is. It asks for a comment and
+  // then the step is recorded; it never prevents. One answer carries the gate and the advice.
+  const gate = customers ? await expectationGateBroken(deps, slice) : null;
+  const answered =
+    gate === null || (commentCounts(request.comment) && (request.gates ?? []).includes(gate.id));
+  if (!answered) {
+    throw new ReleaseRequestError('comment_needed', 409, undefined, advice, gate ? [gate] : []);
+  }
   if (advice.length > 0 && request.reason === null) {
     throw new ReleaseRequestError('flag_advice', 409, undefined, advice);
   }
+  const comment = gate ? (request.comment ?? '').trim() : '';
+  // The step's own record says the gate too, and why the person went ahead.
+  const pointedOut = gate ? [...advice, gate.reason].slice(0, MAX_FLAG_ADVICE) : advice;
+  const why = request.reason ?? (gate ? comment.slice(0, MAX_FLAG_NOTE) : null);
   const recorded = await flags
     .record(
       slice.key,
@@ -643,8 +674,8 @@ export async function recordFlagStep(
         note: request.note.trim(),
         rehearsed: customers ? request.rehearsed : null,
         rehearsalNote: customers ? request.rehearsalNote.trim() : '',
-        advice,
-        reason: advice.length > 0 ? request.reason : null,
+        advice: pointedOut,
+        reason: pointedOut.length > 0 ? why : null,
       },
       actor,
       deps.clock.now(),
@@ -654,10 +685,17 @@ export async function recordFlagStep(
   await recordGate(
     deps,
     slice.key,
-    advice.length > 0
-      ? `Flag recorded as ${RUNG_WORDS[request.rung]}, with ${advice.length} thing${advice.length === 1 ? '' : 's'} pointed out first: ${request.reason}`
+    pointedOut.length > 0
+      ? `Flag recorded as ${RUNG_WORDS[request.rung]}, with ${pointedOut.length} thing${pointedOut.length === 1 ? '' : 's'} pointed out first: ${why}`
       : `Flag recorded as ${RUNG_WORDS[request.rung]}`,
     actor,
   );
+  if (gate) {
+    // The gate comment: the person's own note where they have a connection of their own, as for
+    // a move; otherwise a line of the log Rangefinder keeps, in their name.
+    const line = flagGateCommentLine({ gate, rung: RUNG_WORDS[request.rung], comment });
+    const own = (await options.gateNote?.(slice.key, line)) ?? false;
+    if (!own) await recordGate(deps, slice.key, line, actor);
+  }
   return pageOf(deps, slice);
 }

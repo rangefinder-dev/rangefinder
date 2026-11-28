@@ -6,8 +6,15 @@ import {
   type RangefinderConfig,
   type ScheduleSpec,
 } from '@rangefinder-dev/compose';
-import { NOTIFIER_CARD_LIMITS, type NotifierCard, type NotifierMessage } from '@rangefinder-dev/ports';
+import { dueLine } from '@rangefinder-dev/core';
+import {
+  NOTIFIER_CARD_LIMITS,
+  type NotifierCard,
+  type NotifierMessage,
+  PortUnavailableError,
+} from '@rangefinder-dev/ports';
 import { type BoardResponse, buildBoard } from './board.js';
+import { boardLearn } from './learn-undecided.js';
 
 const label = (stage: string): string => {
   const words = stage.replace(/-/g, ' ');
@@ -137,10 +144,25 @@ export function boardMessage(
   board: BoardResponse,
   config: Pick<RangefinderConfig, 'server'>,
 ): NotifierMessage {
+  // Learn: how many are due for review. The count only: no slice and no person is named.
+  const due = board.learn ? dueLine(board.learn.counts.passed) : null;
+  const more = due === null ? '' : `\n${due}`;
+  const card = boardCard(board, config.server.publicUrl);
   return {
-    text: `Walk the board\n${renderBoardSummary(board.summary, { format: 'text' })}`,
-    markdown: `**Walk the board**\n${renderBoardSummary(board.summary, { format: 'markdown' })}`,
-    card: boardCard(board, config.server.publicUrl),
+    text: `Walk the board\n${renderBoardSummary(board.summary, { format: 'text' })}${more}`,
+    markdown: `**Walk the board**\n${renderBoardSummary(board.summary, { format: 'markdown' })}${more}`,
+    card:
+      due === null
+        ? card
+        : {
+            ...card,
+            ...(card.sections.length < NOTIFIER_CARD_LIMITS.sections
+              ? { sections: [...card.sections, { title: 'Learn', items: [{ text: due }] }] }
+              : {
+                  // A full card drops no list for it: the line goes after the headline, which gives way.
+                  headline: `${card.headline.slice(0, NOTIFIER_CARD_LIMITS.headline - due.length - 1)} ${due}`,
+                }),
+          },
   };
 }
 
@@ -288,7 +310,22 @@ export function startSchedule(deps: Deps, options: ScheduleOptions = {}): { stop
       // When and where it is posted is the file's to say; what it says follows the settings now in use.
       const now = options.current?.() ?? deps;
       await notifier.send(
-        boardMessage(await buildBoard(now, now.config.defaultTeam, { logError }), now.config),
+        boardMessage(
+          await buildBoard(now, now.config.defaultTeam, {
+            logError,
+            // With the release module on the message says how many are due for a Learn review.
+            ...(now.config.modules.release === true
+              ? {
+                  learn: (team) =>
+                    boardLearn(now, team).catch((error: unknown) => {
+                      if (!(error instanceof PortUnavailableError)) throw error;
+                      return undefined;
+                    }),
+                }
+              : {}),
+          }),
+          now.config,
+        ),
       );
       log('Scheduled board summary sent.');
     } catch (error) {

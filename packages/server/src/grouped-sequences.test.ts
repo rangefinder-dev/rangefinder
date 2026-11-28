@@ -263,6 +263,8 @@ function world(issues: JiraIssue[], options: { grouped?: boolean; release?: stri
       rehearsed: rung === 'group' ? true : null,
       rehearsalNote: '',
       reason: 'Agreed.',
+      // On for users with no expectation written is a gate: answered here, as a person would.
+      ...(rung === 'group' ? { comment: 'Agreed.', gates: ['expectation-before-on'] } : {}),
     });
   const decide = async (key: string, reason: string) => {
     const decision: ReleaseDecision = {
@@ -1727,6 +1729,43 @@ describe('third review: a damaged note on the lead is never written over, and th
         ((await w.get('/api/slices/CLAIM-13/position-why')) as { positionWhy: { why: string } | null })
           .positionWhy?.why ?? null,
       after: ['Why 1', 'Why 2'],
+    },
+    'the expectation': {
+      marker: 'learn-expectation',
+      act: async (w, n) => {
+        const answer = await w.post('/api/slices/CLAIM-12/learn/expectation', {
+          lines: [{ expect: `Expect ${n}` }],
+          reviewOn: '2030-01-10',
+        });
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+        w.later();
+      },
+      read: async (w) =>
+        (
+          (await w.get('/api/slices/CLAIM-13/learn')) as {
+            expectation: { lines: Array<{ expect: string }> } | null;
+          }
+        ).expectation?.lines[0]?.expect ?? null,
+      after: ['Expect 1', 'Expect 2'],
+    },
+    'the Learn decision': {
+      marker: 'learn-decision',
+      act: async (w, n) => {
+        const answer = await w.post('/api/slices/CLAIM-12/learn/decision', {
+          decision: 'continue',
+          why: `Decision ${n}`,
+          seen: [],
+        });
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+        w.later();
+      },
+      read: async (w) =>
+        (
+          (await w.get('/api/slices/CLAIM-13/learn')) as {
+            decision: { current: { why: string } | null };
+          }
+        ).decision.current?.why ?? null,
+      after: ['Decision 1', 'Decision 2'],
     },
     'the shape': {
       marker: 'shape',

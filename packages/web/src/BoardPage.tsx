@@ -1,5 +1,7 @@
 import {
   BoardGatesSchema,
+  type BoardLearn,
+  BoardLearnSchema,
   BoardSpecifySchema,
   ShapedAheadSchema,
   StageSchema,
@@ -99,6 +101,8 @@ const BoardResponseSchema = z.object({
   gates: BoardGatesSchema.optional(),
   /** Only when a team has more slices shaped and not started than the limit: those teams. */
   shaped: ShapedAheadSchema.optional(),
+  /** Only with the release module on: released, past the review date, and no Learn decision. */
+  learn: BoardLearnSchema.optional(),
 });
 type BoardResponse = z.infer<typeof BoardResponseSchema>;
 type Column = BoardResponse['summary']['columns'][number];
@@ -294,7 +298,47 @@ function PastGates({ gates, level }: { gates: NonNullable<BoardResponse['gates']
   );
 }
 
-function Board({ summary, problems, specify, gates, shaped, level }: BoardResponse & { level: Level }) {
+/**
+ * Released and not decided: the slices past their review date with no Learn decision, oldest
+ * first. Released is not done. It advises: nothing is moved or closed by it.
+ */
+function ReleasedNotDecided({ learn, level }: { learn: BoardLearn; level: Level }) {
+  const { notReached, passed, noDate } = learn.counts;
+  const total = notReached + passed + noDate;
+  if (total === 0) return null;
+  return (
+    <section>
+      <Heading level={level}>Released and not decided</Heading>
+      <ul className="plain-list">
+        {learn.passed.map((slice) => (
+          <li key={slice.key}>
+            <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>{' '}
+            <LinkedText text={slice.title} />: the review date, {slice.reviewOn},{' '}
+            {slice.days === 0 ? 'is today' : `passed ${slice.days} day${slice.days === 1 ? '' : 's'} ago`}.
+          </li>
+        ))}
+      </ul>
+      <p className="muted">
+        {learn.more > 0 && `And ${learn.more} more. `}
+        {`${total} ${total === 1 ? 'slice is' : 'slices are'} released with no Learn decision: ${passed} at or past the review date, ${notReached} not yet at it, ${noDate} with no review date. `}
+        {learn.notRead > 0 &&
+          `${learn.notRead} more released ${learn.notRead === 1 ? 'slice was' : 'slices were'} not looked at. `}
+        Released is not done: look, and decide to continue, change or stop. This advises: nothing is moved or
+        closed by it.
+      </p>
+    </section>
+  );
+}
+
+function Board({
+  summary,
+  problems,
+  specify,
+  gates,
+  shaped,
+  learn,
+  level,
+}: BoardResponse & { level: Level }) {
   const nothingNewId = useId();
   // A board is read from the right: what is nearest to done comes first.
   const columns = [...summary.columns].reverse();
@@ -352,6 +396,7 @@ function Board({ summary, problems, specify, gates, shaped, level }: BoardRespon
       {shaped && <ShapedAhead shaped={shaped} level={level} />}
       {specify && <NotReady specify={specify} level={level} />}
       {gates && <PastGates gates={gates} level={level} />}
+      {learn && <ReleasedNotDecided learn={learn} level={level} />}
 
       <section>
         <Heading level={level}>Columns, nearest to done first</Heading>
