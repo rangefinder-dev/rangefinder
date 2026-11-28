@@ -39,8 +39,21 @@ function setup(
   return { app, deps, roadmap };
 }
 /** The tracker with some of its methods answered otherwise. */
-const altered = (tracker: Tracker, over: Partial<Tracker>): Tracker =>
-  new Proxy(tracker, {
+const altered = (tracker: Tracker, given: Partial<Tracker>): Tracker => {
+  // The roadmap reads a ticket's notes together (`getNotes`): a test that answers `getNote`
+  // otherwise answers that reading too, kind by kind, so what it asserts is asked of it as before.
+  const stubbed = given.getNote;
+  const over: Partial<Tracker> =
+    stubbed && !('getNotes' in given)
+      ? {
+          ...given,
+          getNotes: async (key: string, markers: readonly string[]) =>
+            Object.fromEntries(
+              await Promise.all(markers.map(async (marker) => [marker, await stubbed(key, marker)] as const)),
+            ),
+        }
+      : given;
+  return new Proxy(tracker, {
     get(target, name) {
       if (name in over) return (over as Record<string | symbol, unknown>)[name];
       const value = Reflect.get(target, name, target) as unknown;
@@ -48,6 +61,7 @@ const altered = (tracker: Tracker, over: Partial<Tracker>): Tracker =>
     },
     has: (target, name) => (name in over ? over[name as keyof Tracker] !== undefined : name in target),
   });
+};
 const keysOf = (drawn: RoadmapResponse): string[] => [
   ...drawn.now.slices.map((slice) => slice.key),
   ...drawn.next.slices.map((slice) => slice.key),
@@ -279,12 +293,13 @@ test('it reads and writes nothing: the same readings the Upstream board makes, a
   await app.request('/api/upstream');
   const upstream = calls.splice(0).sort();
   const drawn = RoadmapResponseSchema.parse(await (await app.request('/api/roadmap')).json());
-  // And, for why each slice is where it is: the note of each slice in Now and Next, and one list
+  // And, for why each slice is where it is and its needed-by point: ONE reading of the notes of
+  // each slice in Now and Next (the why and the slice card together), and one list
   // of the slices in flight to say whether the order has changed since a why was written.
   const shown = keysOf(drawn).length;
   expect(shown).toBeLessThanOrEqual(30);
   expect(calls.splice(0).sort()).toEqual(
-    [...upstream, 'listFeatures', ...Array.from({ length: shown }, () => 'getNote'), 'listSlices'].sort(),
+    [...upstream, 'listFeatures', ...Array.from({ length: shown }, () => 'getNotes'), 'listSlices'].sort(),
   );
 });
 
@@ -398,7 +413,7 @@ test('one team costs one more list of slices than every team: the features are j
       ...upstream,
       'listFeatures',
       'listSlices',
-      ...Array.from({ length: keysOf(drawn).length }, () => 'getNote'),
+      ...Array.from({ length: keysOf(drawn).length }, () => 'getNotes'),
       'listSlices',
     ].sort(),
   );

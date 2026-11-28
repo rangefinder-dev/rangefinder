@@ -70,7 +70,9 @@ export const TrackerProblemSchema = z.object({
    * `too_many_defects` is about the defects on the Team and Release boards only: some were left
    * out. So is `defects_unavailable`: they could not be read, and the board is shown without them.
    * `too_many_features` is about the roadmap only: the list of features was cut, or the stories under
-   * them were, so some features with no slices are not shown.
+   * them were, so some features with no slices are not shown. `notes_not_read` hides no slice:
+   * more slices are shown than have their notes read for one view, so some show no needed-by
+   * point and no why.
    */
   code: z.enum([
     'unmapped_status',
@@ -86,6 +88,7 @@ export const TrackerProblemSchema = z.object({
     'too_many_defects',
     'defects_unavailable',
     'too_many_features',
+    'notes_not_read',
   ]),
   message: z.string().min(1),
   /**

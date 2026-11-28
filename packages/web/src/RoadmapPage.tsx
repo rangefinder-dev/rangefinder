@@ -2,6 +2,7 @@ import {
   ROADMAP_BARE_NOUN,
   ROADMAP_EMPTY,
   ROADMAP_HEADINGS,
+  ROADMAP_LATE,
   ROADMAP_SHARE_LINE,
   type RoadmapBandName,
   type RoadmapFeature,
@@ -94,6 +95,11 @@ function SliceItem({ slice, drawnAt, keys }: { slice: RoadmapSlice; drawnAt: str
       {slice.neededBy && (
         <span className="roadmap-needed">
           Needed by {roadmapDay(slice.neededBy.date)}: {slice.neededBy.name}
+        </span>
+      )}
+      {slice.neededByLate && (
+        <span className="roadmap-needed">
+          {ROADMAP_LATE}: {slice.neededByLate}
         </span>
       )}
       {slice.why && <span className="roadmap-why">Why here: {slice.why}</span>}

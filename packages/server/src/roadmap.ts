@@ -3,6 +3,8 @@ import {
   brief,
   MAX_ROADMAP_ITEMS,
   MAX_ROADMAP_WHY,
+  MAX_SLICE_CARDS_READ,
+  neededByAgainstLikely,
   ROADMAP_NEEDED_BY_NOTE,
   type RoadmapResponse,
   type RoadmapSlice,
@@ -14,6 +16,7 @@ import type { FeatureList } from '@rangefinder-dev/ports';
 import { roadmapWhys } from './position-why.js';
 import { FORECAST_SLICES, type Reporting } from './reporting.js';
 import { readFlightWithReleased, uniqueProblems } from './slices.js';
+import { sliceCardNotesOf, withCardNotesOnce } from './slicing.js';
 
 type RoadmapDeps = Pick<Deps, 'tracker' | 'config' | 'clock'> &
   Pick<Partial<Deps>, 'releases' | 'flags' | 'deployments'>;
@@ -108,13 +111,31 @@ export async function buildRoadmap(
 
   // Why each slice in Now and Next is where it is, where a person has written it: one note read
   // for each, no more than the bound on such readings. A reading that fails leaves the why out.
+  // The needed-by point of each of those slices comes from its slice card, which is read from
+  // the same listing of the ticket as the why: `once` reads each ticket once for both.
+  const once = withCardNotesOnce({ tracker });
+  const inBands = [...delivering, ...waiting].map((slice) => slice.key);
+  let neededBy = new Map<string, { name: string; date: string }>();
+  try {
+    const cards = await sliceCardNotesOf(once, inBands.slice(0, MAX_SLICE_CARDS_READ));
+    neededBy = new Map([...cards].flatMap(([key, card]) => (card.neededBy ? [[key, card.neededBy]] : [])));
+  } catch (error) {
+    logError(error);
+  }
+  if (inBands.length > MAX_SLICE_CARDS_READ) {
+    const more = inBands.length - MAX_SLICE_CARDS_READ;
+    problems.push({
+      code: 'notes_not_read',
+      message: `Needed-by points and whys were read for the first ${MAX_SLICE_CARDS_READ} slices: ${more} more ${more === 1 ? 'was' : 'were'} not read, so ${more === 1 ? 'it shows' : 'they show'} none.`,
+    });
+  }
   let whys = new Map<string, string>();
   try {
     // Only a slice shown on this roadmap is named in "written when this was ahead of ...": on a
     // team's roadmap another team's slice is "another slice", never its title.
     const titles = new Map([...delivering, ...waiting].map((slice) => [slice.key, slice.title]));
     whys = await roadmapWhys(
-      { tracker },
+      once,
       [...delivering, ...waiting].map((slice) => slice.key),
       (key) => titles.get(key),
     );
@@ -123,9 +144,23 @@ export async function buildRoadmap(
   }
   const withWhy = (slice: RoadmapSlice): RoadmapSlice => {
     const why = whys.get(slice.key);
-    return why === undefined ? slice : { ...slice, why: brief(why, MAX_ROADMAP_WHY) };
+    const point = neededBy.get(slice.key);
+    return {
+      ...slice,
+      ...(point ? { neededBy: { name: brief(point.name, 200), date: point.date } } : {}),
+      ...(why === undefined ? {} : { why: brief(why, MAX_ROADMAP_WHY) }),
+    };
   };
-  const dated = await withDates(deps, team, delivering.map(withWhy), options, logError);
+  const ranged = await withDates(deps, team, delivering.map(withWhy), options, logError);
+  // A slice needed before the day it is likely out by is pointed out, in plain words. Only in
+  // Now: nothing else has dates.
+  const dated = {
+    ...ranged,
+    slices: ranged.slices.map((slice): RoadmapSlice => {
+      const late = slice.neededBy ? neededByAgainstLikely(slice.neededBy, slice.forecast?.likelyBy) : null;
+      return late === null ? slice : { ...slice, neededByLate: brief(late, 300) };
+    }),
+  };
   const shown = [...dated.slices, ...waiting.map(withWhy)];
   return {
     drawnAt: now.toISOString(),

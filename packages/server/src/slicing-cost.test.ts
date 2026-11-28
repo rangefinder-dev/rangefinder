@@ -11,6 +11,8 @@ import { createApp } from './app.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const NOW = new Date('2026-11-23T00:00:00.000Z');
+/** What one drawing of the roadmap cost the stand-in for Jira for these five slices before needed-by points were read. */
+const ROADMAP_REQUESTS_BEFORE_NEEDED_BY = 9;
 
 function over(building: number, waiting: number) {
   const stages = [
@@ -94,4 +96,14 @@ test('a slice’s page reads its card with the why of its position: one comment 
   const both = await get('/api/slices/CLAIM-1/position-why?with=card');
   expect(both.listings).toHaveLength(1);
   expect(both.requests).toBe(why.requests);
+});
+
+test('the roadmap: needed-by points are read from the listings the whys already cost, one for each slice in Now and Next and no request more', async () => {
+  const { get } = over(3, 2);
+  await get('/api/roadmap');
+  const drawn = await get('/api/roadmap');
+  // Five slices in Now and Next: one comment listing each, for the why and the card together.
+  expect(drawn.listings).toHaveLength(5);
+  expect(new Set(drawn.listings).size).toBe(5);
+  expect(drawn.requests).toBe(ROADMAP_REQUESTS_BEFORE_NEEDED_BY);
 });

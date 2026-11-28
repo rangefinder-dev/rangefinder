@@ -239,6 +239,32 @@ describe('the Roadmap page', () => {
     expect(screen.queryByText(ROADMAP_NEEDED_BY_NOTE)).not.toBeInTheDocument();
   });
 
+  it('points out a slice needed before it is likely out, in plain words under the slice', async () => {
+    const base = roadmap();
+    serve(
+      roadmap({
+        now: {
+          ...base.now,
+          slices: [
+            {
+              ...(base.now.slices[0] as RoadmapResponse['now']['slices'][number]),
+              neededBy: { name: 'Pilot start', date: '2027-03-01' },
+              neededByLate: 'needed by 1 Mar for Pilot start; likely by 14 Mar',
+            },
+            ...base.now.slices.slice(1),
+          ],
+        },
+        neededByNote: null,
+      }),
+    );
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Now' });
+    const [first, second] = within(band('Now')).getAllByRole('listitem');
+    expect(first).toHaveTextContent('Needed by 1 Mar 2027: Pilot start');
+    expect(first).toHaveTextContent('Later than needed: needed by 1 Mar for Pilot start; likely by 14 Mar');
+    expect(second).not.toHaveTextContent(/Later than needed/);
+  });
+
   it('says so when a band is empty, when the order is not one of priority, and when the tracker hid something', async () => {
     serve(
       roadmap({

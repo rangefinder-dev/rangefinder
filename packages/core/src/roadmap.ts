@@ -44,8 +44,13 @@ export const RoadmapSliceSchema = z.strictObject({
   forecast: z.strictObject({ likelyBy: Day.nullable(), safelyBy: Day.nullable() }).optional(),
   /** Only in Now, on a slice with no forecast in a band where others have one: why, in one line. */
   undated: z.string().min(1).max(200).optional(),
-  /** A point outside the program that fixes a date. Nothing records one yet, so it is always absent today. */
+  /** A point outside the program that fixes a date: the needed-by point of the slice's card, where a person wrote one. */
   neededBy: z.strictObject({ name: z.string().min(1).max(200), date: Day }).optional(),
+  /**
+   * Only in Now: the needed-by date is earlier than the day the slice is likely out by, said in
+   * plain words ("needed by 1 Mar for Pilot start; likely by 14 Mar").
+   */
+  neededByLate: z.string().min(1).max(300).optional(),
   /** Why the slice sits where it does, where a person has written it: the position-why note, read for Now and Next. */
   why: z.string().min(1).max(MAX_ROADMAP_WHY).optional(),
 });
@@ -96,7 +101,9 @@ export const ROADMAP_SHARE_LINE = 'Check with whoever owns priority before shari
 export const ROADMAP_BARE_NOUN =
   'Nothing goes on the roadmap as a bare noun: this feature has no first slice';
 export const ROADMAP_NEEDED_BY_NOTE =
-  'Needed-by points are not recorded yet, so no date here is fixed by anything outside the program.';
+  'No needed-by point is recorded on these slices, so no date here is fixed by anything outside the program.';
+/** What stands before the words that say a slice is needed before it is likely out. */
+export const ROADMAP_LATE = 'Later than needed';
 export const ROADMAP_NO_ORDER =
   'The tracker gave no order of priority, so this list is in the order the Upstream board falls back to, which is not an order of priority.';
 
@@ -358,6 +365,7 @@ export interface RoadmapCopyOptions {
 function sliceExtras(slice: RoadmapSlice): string[] {
   return [
     ...(slice.neededBy ? [`Needed by ${roadmapDay(slice.neededBy.date)}: ${slice.neededBy.name}`] : []),
+    ...(slice.neededByLate ? [`${ROADMAP_LATE}: ${slice.neededByLate}`] : []),
     ...(slice.why ? [`Why here: ${slice.why}`] : []),
   ];
 }
