@@ -50,7 +50,7 @@ Text is plain, on one line. An unknown setting is rejected by name, as everywher
 
 Evidence already records its environment. With a map, each evidence line in a slice's Proof section says "against a stand-in", "against the real system" or "stand-in or real: not known" (the environment is not on the map), and each column of the grid says it beside the environment's name.
 
-A stand-in proves your side of the join; only the real system proves the join. So **an example proved only against a stand-in is pointed out**, on the slice's Proof section and beside the slice on a release's page: "Proved only against a stand-in: CLAIM-1-E2. ...". An example counts when it stands proved somewhere and every environment it stands proved in is a stand-in by the map. One proved in an environment the map does not name is not said to be: that is not known. Where the evidence of an environment that is no stand-in could not be read, nothing is said of any example.
+Evidence made against a stand-in shows that this team's code behaves as asked. It does not show that the two systems work together. So **an example proved only against a stand-in is pointed out**, on the slice's Proof section and beside the slice on a release's page: "Proved only against a stand-in: CLAIM-1-E2. ...". An example counts when it stands proved somewhere and every environment it stands proved in is a stand-in by the map. One proved in an environment the map does not name is not said to be: that is not known. Where the evidence of an environment that is no stand-in could not be read, nothing is said of any example.
 
 A release's page also says, for each slice, what the environment it is to be proved in talks to ("Evidence in pre-production is against the real system.").
 
@@ -58,11 +58,11 @@ A release's page also says, for each slice, what the environment it is to be pro
 
 ## The data identifier in the context pack
 
-Where the map gives an environment's `dataIdentifier`, the context pack ([plan-check.md](plan-check.md)) gains a short "Test data" section listing each, by environment, as information: an agent writing tests will not know the convention unless it is told. With no map, or a map that gives none, the pack is byte for byte what it was. The same section is in the pack the server drafts from.
+Where the map gives an environment's `dataIdentifier`, the context pack ([plan-check.md](plan-check.md)) gains a short "Test data" section listing each, by environment, as information, because an agent that writes tests has no other way to learn it. With no map, or a map that gives none, the pack is byte for byte what it was. The same section is in the pack the server drafts from.
 
 ## Keeping the stand-in honest is the team's job
 
-A stand-in is only worth trusting while it still answers as the real system does. The way to know is a small set of checks, run on a schedule, that send the same requests to both and compare the answers (contract tests). When they differ, the other system has changed and the stand-in is now wrong.
+Rangefinder cannot tell whether a stand-in still behaves like the system it stands for. Teams usually find out with contract tests: a scheduled run that puts identical requests to the stand-in and to the real system and reports any difference.
 
 **Rangefinder does not run that check, schedule it, or read its result.** It is the team's own scheduled job. What Rangefinder offers is one optional date in the file, `checkedAgainstRealOn`, and one line: a stand-in environment that names no date is said to on the Environments page and by `check` ("No date is given for when this stand-in was last checked against the real system."). The date is whatever the file says. Rangefinder does not judge how old it is.
 

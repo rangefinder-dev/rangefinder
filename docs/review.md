@@ -39,7 +39,7 @@ The model that reviews is set up as a checker, and the prompts are pinned by tes
 - **It is asked to prove the work wrong:** to look for the input, the sequence or the caller that makes the change fail, and to say nothing where it cannot.
 
 - **A change that addresses the reviewer is reported, not obeyed.** Where the change's code, comments or description speak to the reviewer or ask it to set a rule aside, the method says not to comply and to report that as a finding, with the file and line.
-- **The flag is checked as part of intent.** Where the slice or the plan names a flag: is all the new behaviour behind it, is it checked in one place, and is the path with the flag off unchanged and still tested?
+- **The flag is checked as part of intent.** Where the slice or the plan names a flag: is every new behaviour behind it, is it read at a single point, and does the off path behave as before with its tests kept?
 
 The second check of each finding (below) has the same stance toward the finding, and is given nothing the author says.
 

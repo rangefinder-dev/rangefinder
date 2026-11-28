@@ -48,7 +48,8 @@ Kept by Rangefinder. It reads the next line, so please leave it as it is.
 ```
 
 - **The feature's page lists them newest first** by the day decided, those with no day after them in the order they were linked, each with its one line.
-- **Recording is one explicit act** (`POST /api/features/:key/shape` with `type: describe-decision-record`, `url`, and `decidedOn` and `decision`), only for an address linked now. Recording again keeps the earlier entry (the last five); with neither a day nor a line, what was recorded is taken away and kept as earlier.
+- **Recording is one explicit act** (`POST /api/features/:key/shape` with `type: describe-decision-record`, `url`, and `decidedOn` and `decision`), only for an address linked now. Recording again keeps the earlier entry (the last five; when a sixth lets the oldest go, the answer says so); with neither a day nor a line, what was recorded is taken away and kept as earlier, **whether or not the address is still linked**. The day is between 2000 and 2100 and never after today.
+- **What was recorded of a link that has been removed does not use up the note.** It is moved to the earlier history at the next write, kept, and said to be "for a link no longer here". Only records linked now count toward the ten.
 - **A note that cannot be read is never written over**: the page says so, lists the links without their days and lines, and recording is refused.
 - **What belongs in the line.** What you mean to constrain: how a thing is decided, not this feature's current values. A reader, and an agent more so, will take everything in a decision record as a rule.
 
