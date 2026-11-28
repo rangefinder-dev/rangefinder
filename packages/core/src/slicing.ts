@@ -460,9 +460,12 @@ export function roughWeeks(input: RoughWeeksInput): RoughWeeks {
 export function roughSizing(
   rough: { low: number; high: number },
   exists: { open: number; released: number },
-): { existing?: number; toDo?: { low: number; high: number } } {
+): { existing?: number; toDo?: { low: number; high: number }; passed?: number } {
   const released = Math.max(0, Math.floor(exists.released));
   const existing = Math.max(0, Math.floor(exists.open)) + released;
+  // Nothing is open and as many as the count says, or more, are out: the count has been passed.
+  // Nothing is known to be still to do, so no size is given (never "1 slice still to do").
+  if (existing === released && released >= rough.high) return { passed: released };
   const toDo = {
     low: Math.max(1, Math.max(rough.low, existing) - released),
     high: Math.max(1, Math.max(rough.high, existing) - released),
@@ -494,8 +497,16 @@ export function roughSizedWords(feature: {
   weeks?: { low: number; high: number } | undefined;
   /** The team whose weekly rate the weeks were worked out from. */
   weeksTeam?: string | undefined;
+  /** How many are released, where none is open and the rough count has been met: no size is shown. */
+  passed?: number | undefined;
 }): string | null {
   if (!feature.rough) return null;
+  if (feature.passed !== undefined) {
+    const how = feature.passed > feature.rough.high ? 'passed' : 'reached';
+    return `${roughCountSaid(feature.rough)}; the rough count has been ${how}: ${slicesSaid(feature.passed)} ${
+      feature.passed === 1 ? 'is' : 'are'
+    } released and none is open, so no size is shown`;
+  }
   const head = `${roughCountSaid(feature.rough)}${
     feature.existing === undefined
       ? ''

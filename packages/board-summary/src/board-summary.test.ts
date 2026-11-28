@@ -49,6 +49,8 @@ describe('config', () => {
       shapedLimit: 2,
       // The book's "a team has one or two active slices".
       activeSlicesLimit: 2,
+      // Right-sizing at the pull: the one question, asked where moves are on.
+      askRightSize: true,
       // The book's form for a slice's name, as a template.
       sliceNameForm: '{feature}, slice {n}: {outcome}',
       // Nobody set these three: they are the book's suggestions, and the config says so.

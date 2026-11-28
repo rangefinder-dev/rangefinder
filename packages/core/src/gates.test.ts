@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { type GateAnswer, placeFlagAnswers } from './gate-answer.js';
 import {
   BrokenGateSchema,
   commentCounts,
@@ -229,4 +230,52 @@ describe('health signals before release: what the gate log says', () => {
       }),
     ).toEqual([{ week: '2026-11-23', counts: { 'health-signals-before-release': 1 } }]);
   });
+});
+
+it('a flag-step answer stands with its own step, or is taken up once by the same person’s next step onto the same rung; another rung or another person leaves it unrecorded', () => {
+  const answer = (at: string, by = 'Ana'): GateAnswer => ({
+    act: { kind: 'flag-step', rung: 'everyone', at },
+    gates: ['expectation-before-on'],
+    slices: ['A-1'],
+    comment: 'Why.',
+    by,
+    email: 'ana@example.com',
+    at,
+  });
+  const T1 = '2026-11-01T10:00:00.000Z';
+  const T2 = '2026-11-02T10:00:00.000Z';
+  const T3 = '2026-11-03T10:00:00.000Z';
+  const one = answer(T1);
+  expect(placeFlagAnswers([one], [{ rung: 'everyone', at: T1, by: 'Ana' }])).toEqual([
+    { answer: one, step: { rung: 'everyone', at: T1 }, exact: true },
+  ]);
+  // No step at all, a step onto another rung, and a step by somebody else: not recorded.
+  expect(placeFlagAnswers([one], [])[0]?.step).toBeNull();
+  expect(placeFlagAnswers([one], [{ rung: 'group', at: T2, by: 'Ana' }])[0]?.step).toBeNull();
+  expect(placeFlagAnswers([one], [{ rung: 'everyone', at: T2, by: 'Ben' }])[0]?.step).toBeNull();
+  // The same person's next such step takes it up, and only the first does.
+  const steps = [
+    { rung: 'everyone', at: T2, by: 'Ana' },
+    { rung: 'everyone', at: T3, by: 'Ana' },
+  ];
+  expect(placeFlagAnswers([one], steps)).toEqual([
+    { answer: one, step: { rung: 'everyone', at: T2 }, exact: false },
+  ]);
+  // The retry carried a comment of its own: the earlier answer is superseded by it, and never
+  // answers the step after (the review's sequence). A gate is never skipped.
+  const two = answer(T2);
+  const placed = placeFlagAnswers([one, two], steps);
+  expect(placed.map((each) => each.step?.at ?? null)).toEqual([null, T2]);
+  expect(placed[0]).toMatchObject({ spent: 'superseded', spentBy: { rung: 'everyone', at: T2 } });
+  // Any other step recorded since (another rung, another person): the answer has lapsed.
+  const lapsed = placeFlagAnswers(
+    [one],
+    [
+      { rung: 'group', at: T2, by: 'Ana' },
+      { rung: 'everyone', at: T3, by: 'Ana' },
+    ],
+  );
+  expect(lapsed[0]).toMatchObject({ step: null, spent: 'lapsed' });
+  // With no step since, it is still to be taken up: not spent.
+  expect(placeFlagAnswers([one], [])[0]?.spent).toBeUndefined();
 });

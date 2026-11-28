@@ -106,6 +106,8 @@ export interface JiraHistoryDeps {
    * A blocked status has none here: being blocked is not a place in the flow.
    */
   stageOf(status: string, labels: readonly string[], kind: 'slice' | 'defect'): Stage | undefined;
+  /** Whether an item of this type with these labels is something else (an incident, a toil item) and so left out. */
+  leftOut?(type: string, labels: unknown): boolean;
   isIgnored(status: string): boolean;
   /** Whether a status is one of `tracker.blockedStatuses`. */
   isBlocked(status: string): boolean;
@@ -264,6 +266,8 @@ export class JiraHistory {
             if (!key.startsWith(`${config.projectKey.toUpperCase()}-`)) return true;
             if (named(issue.fields.issuetype).toLowerCase() !== type.toLowerCase()) return true;
             if ((issue.fields.issuetype as { subtask?: unknown } | undefined)?.subtask === true) return true;
+            // An incident or a toil item is that and nothing else: no slice's history and no defect's.
+            if (this.#deps.leftOut?.(named(issue.fields.issuetype), issue.fields.labels)) return true;
             // A spike or enabling work says so, by its type or a label, so that a report counts it apart.
             const said =
               kind === 'slice'

@@ -16,6 +16,7 @@ import {
   isSameInlineComment,
   MAX_REVIEW_COMMENTS,
   MAX_REVIEWERS,
+  type MainLineBuild,
   PortUnavailableError,
   type PullRequest,
   type PullRequestMatchList,
@@ -27,6 +28,7 @@ import {
   type ReviewInput,
   ReviewInputSchema,
   type ReviewResult,
+  readMainLineBuild,
   reviewBody,
   type SkippedComment,
   type SourceControl,
@@ -58,6 +60,21 @@ export interface SeedRepo {
   /** Path to text. The same files are seen at every ref the repo knows: enough for a demo and for tests. */
   files: Record<string, string>;
   pullRequests: SeedPullRequest[];
+  /**
+   * The newest commits of the main line, newest first, and how each one's build went: for the
+   * state of the build. `by` says whether the code host knows it as a check run or as a status.
+   * Absent, the build's state is not known.
+   */
+  mainLine?: {
+    branch: string;
+    commits: Array<{
+      sha: string;
+      title: string;
+      at: string;
+      build: 'green' | 'red' | 'pending' | 'none';
+      by?: 'check' | 'status';
+    }>;
+  };
   /** What comparing two refs answers, for the pairs a test or the demo names. Any other pair is not found. */
   comparisons?: Array<{
     base: string;
@@ -239,6 +256,26 @@ export class InMemorySourceControl implements SourceControl {
     const found = (this.#repo(repo)?.comparisons ?? []).find((c) => c.base === base && c.head === head);
     if (!found) return null;
     return { commits: structuredClone(found.commits), total: found.commits.length, truncated: false };
+  }
+
+  listRepos(): string[] {
+    return this.#seed.repos.map((one) => one.repo);
+  }
+
+  async mainLineBuild(repo: string, branch: string): Promise<MainLineBuild | null> {
+    this.#maybeFail();
+    if (!isRef(branch)) return null;
+    const line = this.#repo(repo)?.mainLine;
+    if (!line || line.branch !== branch) return null;
+    const commits = line.commits.map((one) => ({
+      sha: one.sha,
+      title: one.title.split('\n')[0]?.slice(0, 200) ?? '',
+      at: new Date(one.at).toISOString(),
+    }));
+    return readMainLineBuild(commits, async (sha) => {
+      const build = line.commits.find((one) => one.sha === sha)?.build ?? 'none';
+      return build === 'green' || build === 'red' ? build : 'unknown';
+    });
   }
 
   async mergeBase(repo: string, base: string, head: string): Promise<string | null> {
@@ -481,6 +518,36 @@ function writtenSourceControl(): SourceControlSeed {
   const claimsService: SeedRepo = {
     repo: 'insurer/claims-service',
     defaultBranch: 'main',
+    // For a demo of the Team board's top row: the main line went red, and two merges followed.
+    mainLine: {
+      branch: 'main',
+      commits: [
+        {
+          sha: `d4${'0'.repeat(38)}`,
+          title: 'Show the claim reference on the receipt',
+          at: '2026-11-22T06:10:00Z',
+          build: 'red',
+        },
+        {
+          sha: `d3${'0'.repeat(38)}`,
+          title: 'Retry the photo upload once',
+          at: '2026-11-21T23:40:00Z',
+          build: 'red',
+        },
+        {
+          sha: `d2${'0'.repeat(38)}`,
+          title: 'Move the queue client to the shared library',
+          at: '2026-11-21T03:15:00Z',
+          build: 'red',
+        },
+        {
+          sha: `d1${'0'.repeat(38)}`,
+          title: 'Record when a claim was submitted',
+          at: '2026-11-20T04:00:00Z',
+          build: 'green',
+        },
+      ],
+    },
     files: {
       '.rangefinder/architecture.md':
         '# Architecture\n\n' +

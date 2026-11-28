@@ -9,6 +9,7 @@ import {
   roadmapBandNotes,
   roadmapBandSays,
   roadmapBands,
+  roadmapDatesWords,
   roadmapMarkdown,
   roadmapOn,
   roadmapRangeWords,
@@ -549,4 +550,23 @@ test('the copies say "still to do" of a feature whose other slices are out', () 
     '**Renew a policy** (1 slice still to do (others already released)).',
   );
   expect(roadmapSvg(out)).toContain('1 slice still to do (others already released).');
+});
+
+test('a range drawn for every team says whose forecast it is: the slice’s own team’s, or every team’s for a slice with none', () => {
+  const drawn = '2026-11-26T03:00:00.000Z';
+  const base = {
+    key: 'A-1',
+    title: 'One',
+    url: null,
+    feature: null,
+    ranked: true,
+    forecast: { likelyBy: '2026-12-06', safelyBy: '2026-12-13' },
+  };
+  expect(roadmapDatesWords(base, drawn)).toBe('likely by 6 Dec, safely by 13 Dec');
+  expect(roadmapDatesWords({ ...base, forecastOf: 'sales' }, drawn)).toBe(
+    'likely by 6 Dec, safely by 13 Dec (the sales team’s forecast)',
+  );
+  expect(roadmapDatesWords({ ...base, forecastOf: null }, drawn)).toBe(
+    'likely by 6 Dec, safely by 13 Dec (every team’s forecast)',
+  );
 });

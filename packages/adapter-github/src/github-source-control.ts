@@ -19,8 +19,10 @@ import {
   MAX_AUTHOR_PATHS,
   MAX_COMMIT_TITLE,
   MAX_COMPARED_COMMITS,
+  MAX_MAIN_LINE_COMMITS,
   MAX_REVIEW_COMMENTS,
   MAX_REVIEWERS,
+  type MainLineBuild,
   type PullRequest,
   type PullRequestMatch,
   type PullRequestMatchList,
@@ -32,6 +34,7 @@ import {
   type ReviewInput,
   ReviewInputSchema,
   type ReviewResult,
+  readMainLineBuild,
   reviewBody,
   type SkippedComment,
   type SourceControl,
@@ -89,6 +92,31 @@ const GhPull = z.object({
 /** A page of a comparison's commits: the most GitHub gives. */
 const COMPARE_PAGE_SIZE = 100;
 const COMPARE_PAGES = Math.ceil(MAX_COMPARED_COMMITS / COMPARE_PAGE_SIZE);
+/** A branch's commits, newest first. From memory of GitHub's REST API, unverified against a live site. */
+const GhBranchCommits = z
+  .array(
+    z.object({
+      sha: z.string().regex(/^[0-9a-f]{40,64}$/),
+      commit: z
+        .object({
+          message: z.string().nullish(),
+          committer: z.object({ date: z.string().nullish() }).nullish(),
+        })
+        .nullish(),
+    }),
+  )
+  .max(100);
+const GhCheckRuns = z.object({
+  check_runs: z
+    .array(z.object({ status: z.string().nullish(), conclusion: z.string().nullish() }))
+    .max(1000)
+    .default([]),
+});
+const GhCombinedStatus = z.object({
+  state: z.string().nullish(),
+  total_count: z.number().int().min(0).nullish(),
+});
+
 const GhCompare = z.object({
   /** Where the two refs part. From memory of GitHub's REST API, unverified against a live site. */
   merge_base_commit: z.object({ sha: z.string().nullish() }).nullish(),
@@ -485,6 +513,57 @@ export class GitHubSourceControl implements SourceControl {
    * lists at most 250 and says how many there are in all. The shape is from memory of GitHub's
    * REST API and unverified against a live site.
    */
+  /** The repositories the config file allows: nothing is asked of GitHub. */
+  listRepos(): string[] {
+    return [...this.#config.repos];
+  }
+
+  /**
+   * The state of a branch's latest build. One list of its newest commits, then for the newest
+   * its check runs and its combined status; only while that is red are older commits asked the
+   * same, one by one, until a green one. At most MAX_MAIN_LINE_COMMITS commits, two requests
+   * each. Written from memory of GitHub's REST API and not run against a live site.
+   */
+  async mainLineBuild(repo: string, branch: string): Promise<MainLineBuild | null> {
+    const allowed = this.#repo(repo);
+    if (!allowed || !isRef(branch)) return null;
+    const listed = await this.#json(
+      'GET',
+      `/repos/${allowed}/commits?sha=${encodeURIComponent(branch)}&per_page=${MAX_MAIN_LINE_COMMITS}`,
+    );
+    if (!listed) return null;
+    const commits = parse(GhBranchCommits, listed.value).flatMap((one) => {
+      const at = Date.parse(one.commit?.committer?.date ?? '');
+      return Number.isFinite(at)
+        ? [
+            {
+              sha: one.sha,
+              title: oneLine(one.commit?.message ?? '', MAX_COMMIT_TITLE),
+              at: new Date(at).toISOString(),
+            },
+          ]
+        : [];
+    });
+    return readMainLineBuild(commits, async (sha) => {
+      const [runs, status] = [
+        await this.#json('GET', `/repos/${allowed}/commits/${sha}/check-runs?per_page=100`),
+        await this.#json('GET', `/repos/${allowed}/commits/${sha}/status`),
+      ];
+      const checks = runs ? parse(GhCheckRuns, runs.value).check_runs : [];
+      const combined = status ? parse(GhCombinedStatus, status.value) : null;
+      const statuses = combined !== null && (combined.total_count ?? 0) > 0 ? combined.state : null;
+      const failed = (conclusion: string | null | undefined): boolean =>
+        conclusion !== null &&
+        conclusion !== undefined &&
+        !['success', 'neutral', 'skipped'].includes(conclusion);
+      if (checks.some((run) => run.status === 'completed' && failed(run.conclusion))) return 'red';
+      if (statuses === 'failure' || statuses === 'error') return 'red';
+      // Something has not finished, or nothing was ever run: not known.
+      if (checks.some((run) => run.status !== 'completed') || statuses === 'pending') return 'unknown';
+      return checks.length > 0 || statuses === 'success' ? 'green' : 'unknown';
+    });
+  }
+
   async compareRefs(repo: string, base: string, head: string): Promise<CommitComparison | null> {
     const allowed = this.#repo(repo);
     if (!allowed || !isRef(base) || !isRef(head)) return null;

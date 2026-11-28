@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ActiveSlicesSchema } from './active-slices.js';
-import { MAX_PRIORITY_NAME } from './defect.js';
+import { MAX_DEFECT_RELEASE_NAME, MAX_DEFECT_RELEASES, MAX_PRIORITY_NAME } from './defect.js';
 import { GROUP_MOVE_CAP } from './moves.js';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema, RiskTierSchema } from './plan.js';
 import { RankSchema } from './rank.js';
@@ -82,6 +82,9 @@ export const TrackerProblemSchema = z.object({
    * point and no why.
    */
   code: z.enum([
+    // About the incidents and the toil items only: more were recognised than are read.
+    'too_many_incidents',
+    'too_many_toil_items',
     'unmapped_status',
     'too_many_slices',
     'too_many_released',
@@ -376,6 +379,65 @@ export const BoardDefectSchema = z.object({
 });
 export type BoardDefect = z.infer<typeof BoardDefectSchema>;
 
+/** How many open release defects one answer lists. Past it they are counted, and the answer says how many are not listed. */
+export const MAX_OPEN_RELEASE_DEFECTS = 50;
+
+/** A defect raised against a release and still open: its card, and the releases it names. No person. */
+export const OpenReleaseDefectSchema = BoardDefectSchema.omit({ staleDays: true }).extend({
+  releases: z.array(z.string().min(1).max(MAX_DEFECT_RELEASE_NAME)).max(MAX_DEFECT_RELEASES),
+});
+export type OpenReleaseDefect = z.infer<typeof OpenReleaseDefectSchema>;
+
+/**
+ * The Release board's "Open release defects" column: the defects raised against a release that
+ * are still open (not yet ready for release), urgent first, counted, and counted by priority.
+ */
+export const OpenReleaseDefectsSchema = z.object({
+  /** Every one found, listed or not. */
+  count: z.number().int().min(0),
+  urgent: z.number().int().min(0),
+  /** How many at each priority, in the order they are listed. Null: no priority. */
+  byPriority: z
+    .array(
+      z.object({
+        priority: z.string().min(1).max(MAX_PRIORITY_NAME).nullable(),
+        count: z.number().int().min(1),
+      }),
+    )
+    .max(MAX_OPEN_RELEASE_DEFECTS),
+  defects: z.array(OpenReleaseDefectSchema).max(MAX_OPEN_RELEASE_DEFECTS),
+  notListed: z.number().int().min(0),
+  /** True when the defects could not be read: the count is then not known, which is not "none open". */
+  unreadable: z.boolean().default(false),
+});
+export type OpenReleaseDefects = z.infer<typeof OpenReleaseDefectsSchema>;
+
+/** Beside a release's page: the open defects raised against that release. Advice only. */
+export const ReleaseOpenDefectsSchema = OpenReleaseDefectsSchema.extend({
+  release: z.string().min(1).max(MAX_DEFECT_RELEASE_NAME),
+  /** What is pointed out, in one line. Null when there is none, or defects are not read. */
+  words: z.string().min(1).max(400).nullable(),
+});
+export type ReleaseOpenDefects = z.infer<typeof ReleaseOpenDefectsSchema>;
+
+/** The Release board's four rows, top to bottom. */
+export const RELEASE_ROWS = [
+  { id: 'in-release-testing', title: 'In release testing' },
+  { id: 'ready-for-release', title: 'Ready for release' },
+  { id: 'released-on-for-some', title: 'Released, on for some' },
+  { id: 'released-on-for-everyone', title: 'Released, on for everyone' },
+] as const;
+export const MAX_RELEASE_ROW_KEYS = 100;
+export const ReleaseBoardRowSchema = z.object({
+  id: z.enum(['in-release-testing', 'ready-for-release', 'released-on-for-some', 'released-on-for-everyone']),
+  title: z.string().min(1).max(60),
+  /** Every slice in the row, listed or not. */
+  count: z.number().int().min(0),
+  keys: z.array(z.string().min(1).max(100)).max(MAX_RELEASE_ROW_KEYS),
+  notListed: z.number().int().min(0),
+});
+export type ReleaseBoardRow = z.infer<typeof ReleaseBoardRowSchema>;
+
 export const BoardColumnSchema = z.object({
   stage: StageSchema,
   /**
@@ -408,6 +470,71 @@ export const BoardColumnSchema = z.object({
 export type BoardColumn = z.infer<typeof BoardColumnSchema>;
 
 /** The board to look across: its columns in workflow order and a card for every slice in flight. */
+/** How many open incidents the Team board's top row lists, and how many repos it asks about their build. */
+export const MAX_TOP_ROW_INCIDENTS = 20;
+export const MAX_TOP_ROW_REPOS = 5;
+
+/**
+ * The Team board's top row, above the lanes: the open production incidents, and the state of the
+ * main line's latest build. Advice only, and no person is on it.
+ */
+export const BoardTopRowSchema = z.object({
+  /** When this was read: the row says how fresh it is. */
+  asOf: z.iso.datetime(),
+  incidents: z.object({
+    /** False when the tracker recognises no incident: nothing is then known, which is not "none open". */
+    recognised: z.boolean(),
+    /** Every open incident, listed or not. */
+    count: z.number().int().min(0),
+    listed: z
+      .array(
+        z.object({
+          key: z.string().min(1).max(100),
+          title: z.string().min(1).max(300),
+          url: LinkUrlSchema.nullable(),
+          stage: StageSchema.nullable(),
+          /** True when no team owns it: every team is shown it. */
+          noTeam: z.boolean(),
+        }),
+      )
+      .max(MAX_TOP_ROW_INCIDENTS),
+    notListed: z.number().int().min(0),
+    notes: z.array(z.string().max(400)).max(5),
+  }),
+  build: z.object({
+    state: z.enum(['green', 'red', 'not-known']),
+    /** The whole of it in a sentence or two: where it is red and since when, or why it is not known. */
+    words: z.string().min(1).max(900),
+    /**
+     * When the oldest reading of a build the row rests on was made: the server holds them for a
+     * short time, and the row says "as of". Null when no reading is in hand.
+     */
+    asOf: z.iso.datetime().nullable().default(null),
+    repos: z
+      .array(
+        z.object({
+          repo: z.string().min(1).max(200),
+          /** The main-line branch that was found. Null when none was. */
+          branch: z.string().min(1).max(200).nullable(),
+          state: z.enum(['green', 'red', 'not-known']),
+          redSince: z.iso.datetime().optional(),
+          /** True when no green build was found among the commits looked at. */
+          redSinceAtLeast: z.boolean().optional(),
+          /** True when the code host has not answered yet: not known yet, and still being read. */
+          pending: z.boolean().optional(),
+          /** For a repo whose state is not known: why, in a few plain words. Never the code host's own text. */
+          why: z.string().min(1).max(200).optional(),
+          /** What reached the main line after it went red, oldest first. Advice only. */
+          mergedWhileRed: z
+            .array(z.object({ title: z.string().min(1).max(200), at: z.iso.datetime() }))
+            .max(20),
+        }),
+      )
+      .max(MAX_TOP_ROW_REPOS),
+  }),
+});
+export type BoardTopRow = z.infer<typeof BoardTopRowSchema>;
+
 export const BoardColumnsResponseSchema = z.object({
   asOf: z.iso.datetime(),
   /** What the limits count. Cards are always slices. */
@@ -433,6 +560,11 @@ export const BoardColumnsResponseSchema = z.object({
    * Present only when a team has more slices in build than `board.activeSlicesLimit`: those
    * teams, each with the slices counted. Advice; the gate `two-active-slices` asks at the move.
    */
+  /**
+   * The top row, above the lanes: open production incidents and the state of the main line's
+   * build. Left out when it could not be made at all; the board is then as it was.
+   */
+  topRow: BoardTopRowSchema.optional(),
   activeSlices: ActiveSlicesSchema.optional(),
   problems: z.array(TrackerProblemSchema),
 });
@@ -622,6 +754,8 @@ export const ReleaseResponseSchema = z.object({
    * then nothing to remark on: nobody could have routed it.
    */
   teamsKnown: z.boolean().default(true),
+  /** The "Open release defects" column. Left out by a tracker that reads no defects. */
+  openDefects: OpenReleaseDefectsSchema.optional(),
   released: z.object({
     /** `board.releasedWithinDays`: how far back a released slice is still listed. */
     withinDays: z.number().int().min(1).max(90),

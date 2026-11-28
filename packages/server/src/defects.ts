@@ -7,6 +7,9 @@ import {
   defectOnTeamBoard,
   defectProblemBoard,
   MAX_CARD_BLOCKERS,
+  MAX_DEFECT_RELEASES,
+  MAX_OPEN_RELEASE_DEFECTS,
+  type OpenReleaseDefects,
   STAGES,
   type Stage,
   type TrackerProblem,
@@ -173,3 +176,44 @@ export async function readBoardDefects(
     };
   }
 }
+
+/**
+ * The defects raised against a release that are still open: one that names a release (any, or
+ * the one given) and is not yet ready for release. Urgent first, counted, and counted by
+ * priority. From the defects a board already read: nothing more is asked of the tracker. No
+ * person is on a defect's card.
+ */
+export function openReleaseDefects(listed: readonly Defect[], release?: string): OpenReleaseDefects {
+  const open = urgentFirst(
+    listed.filter(
+      (defect) =>
+        defectOnTeamBoard(defect.stage) &&
+        defect.stage !== 'ready-for-release' &&
+        (defect.releases ?? []).length > 0 &&
+        (release === undefined || (defect.releases ?? []).includes(release)),
+    ),
+  );
+  const byPriority: OpenReleaseDefects['byPriority'] = [];
+  for (const defect of open) {
+    const held = byPriority.find((one) => one.priority === defect.priority);
+    if (held) held.count += 1;
+    else if (byPriority.length < MAX_OPEN_RELEASE_DEFECTS)
+      byPriority.push({ priority: defect.priority, count: 1 });
+  }
+  const defects = open.slice(0, MAX_OPEN_RELEASE_DEFECTS).map((defect) => ({
+    ...defectCard(defect),
+    releases: (defect.releases ?? []).slice(0, MAX_DEFECT_RELEASES),
+  }));
+  return {
+    count: open.length,
+    urgent: open.filter((defect) => defect.urgent).length,
+    byPriority,
+    defects,
+    notListed: open.length - defects.length,
+    unreadable: false,
+  };
+}
+
+/** Whether a reading of defects failed altogether: nothing is then known of them, which is not "none". */
+export const defectsUnreadable = (read: BoardDefects): boolean =>
+  [...read.problems.team, ...read.problems.release].some((problem) => problem.code === 'defects_unavailable');

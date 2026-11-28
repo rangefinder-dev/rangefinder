@@ -1,8 +1,11 @@
 import {
   type Feature,
   historySince,
+  INCIDENT_CLOSED_DAYS,
   isReleased,
   MAX_HISTORY_WEEKS,
+  MAX_INCIDENTS,
+  MAX_TOIL_ITEMS,
   type Slice,
   type StageHistory,
 } from '@rangefinder-dev/core';
@@ -14,6 +17,7 @@ import {
   type DefectList,
   type DefectQuery,
   type FeatureList,
+  type IncidentList,
   MAX_NOTE_CHARS,
   MAX_NOTE_NAME_CHARS,
   NoteMarkerSchema,
@@ -31,6 +35,7 @@ import {
   type StageHistoryQuery,
   type StoryPlatforms,
   type TaskList,
+  type ToilList,
   type Tracker,
   type TrackerNote,
 } from '@rangefinder-dev/ports';
@@ -64,10 +69,48 @@ export class InMemoryTracker implements Tracker {
 
   constructor(seed: TrackerSeed, options: InMemoryTrackerOptions = {}) {
     this.#now = options.now ?? Date.now;
-    this.#seed = structuredClone(seed);
+    this.#seed = onlyOneKind(structuredClone(seed));
     // So that a writer built from this tracker writes to what this tracker reads.
     this.#store = shareStore(this, this.#seed);
     this.#store.now = this.#now;
+    // Only a seed that names incidents, or toil items, has a reading of them.
+    if (this.#seed.incidents) this.listIncidents = (query) => this.#listIncidents(query);
+    if (this.#seed.toil) this.listToil = (query) => this.#listToil(query);
+  }
+
+  listIncidents?: (query: { owningTeam?: string }) => Promise<IncidentList>;
+  listToil?: (query: { owningTeam?: string }) => Promise<ToilList>;
+
+  /** The seed's incidents: those open, and those closed in the last INCIDENT_CLOSED_DAYS days. */
+  async #listIncidents(query: { owningTeam?: string }): Promise<IncidentList> {
+    this.#maybeFail();
+    const since = this.#now() - INCIDENT_CLOSED_DAYS * 24 * 3600_000;
+    const mine = (this.#seed.incidents ?? []).filter(
+      (one) =>
+        query.owningTeam === undefined || one.owningTeam === null || one.owningTeam === query.owningTeam,
+    );
+    const shown = mine.filter(
+      (one) => one.open || one.closedAt === null || Date.parse(one.closedAt) >= since,
+    );
+    const incidents = structuredClone(shown).sort((x, y) =>
+      x.key.localeCompare(y.key, 'en', { numeric: true }),
+    );
+    return {
+      incidents: incidents.slice(0, MAX_INCIDENTS),
+      problems: [],
+      notRead: mine.length - shown.length,
+    };
+  }
+
+  async #listToil(query: { owningTeam?: string }): Promise<ToilList> {
+    this.#maybeFail();
+    const items = structuredClone(
+      (this.#seed.toil ?? []).filter(
+        (one) =>
+          query.owningTeam === undefined || one.owningTeam === null || one.owningTeam === query.owningTeam,
+      ),
+    ).sort((x, y) => x.key.localeCompare(y.key, 'en', { numeric: true }));
+    return { items: items.slice(0, MAX_TOIL_ITEMS), problems: [] };
   }
 
   /** The next call rejects with PortUnavailableError, as a real tracker would during an outage. */
@@ -364,4 +407,23 @@ function timeless(stories: NoteStories | undefined): NoteStories | undefined {
     ...rest,
     ...(stories.others ? { others: stories.others.map((other) => ({ ...other, at: null })) } : {}),
   };
+}
+
+/**
+ * The one place that makes an item one kind of thing. What the seed names as an incident is an
+ * incident and nothing else; what it names as a toil item, and not as an incident, is a toil
+ * item and nothing else. Such an item is no slice and no defect, its tasks are no slice's, and
+ * it is in no history: every reading is made from what is left. The order is fixed: an incident,
+ * then a toil item, then everything else.
+ */
+function onlyOneKind(seed: TrackerSeed): TrackerSeed {
+  if (!seed.incidents && !seed.toil) return seed;
+  const incidents = new Set((seed.incidents ?? []).map((one) => one.key));
+  if (seed.toil) seed.toil = seed.toil.filter((one) => !incidents.has(one.key));
+  const other = new Set([...incidents, ...(seed.toil ?? []).map((one) => one.key)]);
+  seed.slices = seed.slices.filter((one) => !other.has(one.key));
+  seed.tasks = seed.tasks.filter((one) => !other.has(one.key) && !other.has(one.sliceKey));
+  if (seed.defects) seed.defects = seed.defects.filter((one) => !other.has(one.key));
+  if (seed.history) seed.history = seed.history.filter((one) => !other.has(one.key));
+  return seed;
 }

@@ -196,3 +196,64 @@ test.each([
     expect(jira.calls.slice(before).filter((call) => call.path.includes('/CLAIM-1/comment')).length).toBe(2);
   },
 );
+
+// What the boards cost Jira with the top row, the open release defects and the four rows: pinned.
+const boardRequests = async (path: string, tracker: Record<string, unknown> = {}) => {
+  const world = operateOver(5, { tracker });
+  const before = world.jira.calls.length;
+  await world.get(path);
+  return world.jira.calls.length - before;
+};
+
+test('the Team board costs Jira what it did where no incident is recognised, and two searches more (open, and closed lately) for each way of recognising one', async () => {
+  const before = await boardRequests('/api/board/columns');
+  // Pinned: the number itself, so a change to it is seen.
+  expect(before).toBe(TEAM_BOARD_REQUESTS);
+  const withDefects = await boardRequests('/api/board/columns', { defects: {} });
+  expect(withDefects).toBe(before + 1);
+  // Open incidents and those closed in the last 30 days are searched apart.
+  expect(
+    await boardRequests('/api/board/columns', { defects: {}, incidents: { issueType: 'Incident' } }),
+  ).toBe(withDefects + 2);
+  expect(
+    await boardRequests('/api/board/columns', {
+      defects: {},
+      incidents: { issueType: 'Incident', label: 'incident' },
+    }),
+  ).toBe(withDefects + 4);
+});
+
+test('the Release board costs Jira what it did: the open release defects are found in the one reading of defects it already makes, and incidents add nothing', async () => {
+  const before = await boardRequests('/api/release');
+  expect(before).toBe(RELEASE_BOARD_REQUESTS);
+  const withDefects = await boardRequests('/api/release', { defects: {} });
+  expect(withDefects).toBe(before + 1);
+  expect(await boardRequests('/api/release', { defects: {}, incidents: { issueType: 'Incident' } })).toBe(
+    withDefects,
+  );
+  // The four rows come with the marks, from the flag readings they already made.
+  const marks = await boardRequests('/api/release/marks', { defects: {} });
+  expect(marks).toBe(RELEASE_MARKS_REQUESTS);
+});
+
+const TEAM_BOARD_REQUESTS = 3;
+const RELEASE_BOARD_REQUESTS = 4;
+const RELEASE_MARKS_REQUESTS = 5;
+
+test('pinned: the replenishment view reads no note. 60 slices cost Jira what the lists cost and no more; counting what is shaped before Ready is asked for apart, and bounded', async () => {
+  const world = operateOver(60, { stage: 'committed' });
+  const before = world.jira.calls.length;
+  await world.get('/api/replenishment');
+  const made = world.jira.calls.slice(before);
+  expect(made.filter((call) => call.path.includes('/comment'))).toHaveLength(0);
+  expect(made).toHaveLength(REPLENISHMENT_REQUESTS);
+  // Asked for (a box on the page): the specifications of at most 30 slices before Ready are read.
+  const mark = world.jira.calls.length;
+  const asked = (await world.get('/api/replenishment?shaped=1')) as { shapedRead?: boolean };
+  expect(asked.shapedRead).toBe(true);
+  const more = world.jira.calls.slice(mark);
+  expect(more.filter((call) => call.path.includes('/comment')).length).toBeGreaterThan(0);
+  expect(more.filter((call) => call.path.includes('/comment')).length).toBeLessThanOrEqual(30);
+});
+
+const REPLENISHMENT_REQUESTS = 3;

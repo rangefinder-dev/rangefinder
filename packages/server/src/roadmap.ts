@@ -23,13 +23,7 @@ import type { FeatureList } from '@rangefinder-dev/ports';
 import { roadmapWhys } from './position-why.js';
 import { FORECAST_SLICES, type Reporting } from './reporting.js';
 import { readFlightWithReleased, uniqueProblems } from './slices.js';
-import {
-  ownForecasts,
-  roughCountsOf,
-  sliceCardNotesOf,
-  weeklyReleased,
-  withCardNotesOnce,
-} from './slicing.js';
+import { roughCountsOf, sliceCardNotesOf, weeklyReleased, withCardNotesOnce } from './slicing.js';
 
 type RoadmapDeps = Pick<Deps, 'tracker' | 'config' | 'clock'> &
   Pick<Partial<Deps>, 'releases' | 'flags' | 'deployments'>;
@@ -205,6 +199,8 @@ export async function buildRoadmap(
         const held = rough.counts.get(feature.key);
         if (!held) return feature;
         const as = sizing(feature, held);
+        // The rough count has been passed: nothing is known to be still to do, so no weeks.
+        if (as.passed !== undefined) return { ...feature, rough: held, ...as };
         const owners = teamsOf(feature.key);
         if ([...owners].some((owner) => owner !== team)) {
           return { ...feature, rough: held, ...as, noWeeks: 'several-teams' };
@@ -237,25 +233,71 @@ export async function buildRoadmap(
       ...(why === undefined ? {} : { why: brief(why, MAX_ROADMAP_WHY) }),
     };
   };
-  const ranged = await withDates(deps, team, delivering.map(withWhy), options, logError);
   // Where each slice stands against its needed-by point, in plain words: late, at risk, past,
-  // or not to be compared. Held against the forecast of the slice's OWN team, which on one
-  // team's roadmap is the range the row shows. On the roadmap of every team the rows show
-  // every team's forecast, so the team's own is asked of Reporting and the words say whose.
+  // or not to be compared. Held against the forecast the row itself shows.
   const today = now.toISOString().slice(0, 10);
   const teamOf = new Map(flight.slices.map((slice) => [slice.key, slice.owningTeam ?? null]));
-  let own = new Map<string, { likelyBy: string | null; safelyBy: string | null }>();
-  if (team === null) {
-    const asked = ranged.slices
-      .filter((slice) => slice.neededBy !== undefined && (teamOf.get(slice.key) ?? null) !== null)
-      .map((slice) => ({ key: slice.key, owningTeam: teamOf.get(slice.key) ?? null }));
-    if (asked.length > 0) own = await ownForecasts(deps, options.reporting, asked);
+  // One forecast for a row. One team's roadmap shows that team's forecast. On the roadmap of
+  // every team each slice in Now takes the forecast of its OWN team, the one that team's
+  // roadmap shows, and the row says whose it is; a slice with no team takes every team's and
+  // says so. One reading of Reporting for each team among them, each held by Reporting for
+  // five minutes.
+  let ranged: RoadmapResponse['now'];
+  const inBuild = delivering.map(withWhy);
+  if (team !== null || options.reporting === null || inBuild.length === 0) {
+    ranged = await withDates(deps, team, inBuild, options, logError);
+  } else {
+    const owners = [...new Set(inBuild.map((slice) => teamOf.get(slice.key) ?? null))];
+    const made = new Map<string, RoadmapSlice>();
+    const notes: string[] = [];
+    const drawn: Array<{ owner: string | null; now: RoadmapResponse['now'] }> = [];
+    for (const owner of owners) {
+      const theirs = inBuild.filter((slice) => (teamOf.get(slice.key) ?? null) === owner);
+      const now = await withDates(deps, owner, theirs, options, logError);
+      if (now.datesNote !== null) notes.push(now.datesNote);
+      drawn.push({ owner, now });
+    }
+    // Where no forecast gave a date the band says so once: the one reason they all give, or,
+    // where they differ, that none has any and one of the reasons, saying whose.
+    const none = drawn.every((one) => one.now.datesNote !== null);
+    const first = drawn[0];
+    const bandNote = !none
+      ? null
+      : new Set(notes).size === 1 || !first
+        ? (notes[0] ?? null)
+        : brief(
+            `No dates: none of the teams’ forecasts has any. For example, ${
+              first.owner === null ? 'every team’s' : `the ${first.owner} team’s`
+            }: ${(first.now.datesNote ?? '').replace(/^No dates: /, '')}`,
+            400,
+          );
+    for (const { owner, now } of drawn) {
+      const whose = owner === null ? 'every team’s forecast' : `the ${owner} team’s forecast`;
+      for (const slice of now.slices) {
+        made.set(
+          slice.key,
+          slice.forecast
+            ? { ...slice, forecastOf: owner === null ? null : brief(owner, 200) }
+            : now.datesNote !== null && !none
+              ? { ...slice, undated: brief(`no forecast: ${whose} has no dates`, 200) }
+              : slice,
+        );
+      }
+    }
+    ranged = {
+      slices: inBuild.map((slice) => made.get(slice.key) ?? slice),
+      datesNote: bandNote,
+    };
   }
   const against = (slice: RoadmapSlice, building: boolean): RoadmapSlice => {
     if (!slice.neededBy) return slice;
     const owner = team === null ? (teamOf.get(slice.key) ?? null) : null;
-    const forecast = !building ? null : owner === null ? slice.forecast : own.get(slice.key);
-    const said = neededByAgainstForecast(slice.neededBy, forecast, today, owner ?? undefined);
+    const said = neededByAgainstForecast(
+      slice.neededBy,
+      building ? slice.forecast : null,
+      today,
+      owner ?? undefined,
+    );
     return said === null ? slice : { ...slice, neededBySaid: brief(said.words, 400) };
   };
   const dated = { ...ranged, slices: ranged.slices.map((slice) => against(slice, true)) };

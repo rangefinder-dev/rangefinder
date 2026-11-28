@@ -166,6 +166,9 @@ describe('listing defects', () => {
         'updated',
         'parent',
         'issuelinks',
+        // The releases it was raised against: its affected versions and its fix versions.
+        'versions',
+        'fixVersions',
         TEAM_FIELD,
         FLAG_FIELD,
       ],
@@ -690,4 +693,23 @@ describe('listing defects', () => {
     expect(String(error.cause)).toMatch(/tracker\.ignoreStatuses or tracker\.statusMap/);
     expect(String(error.cause)).not.toMatch(/tracker\.defects/);
   });
+});
+
+test('a defect says which releases it was raised against: its affected versions and its fix versions, each once, from the one search that reads defects', async () => {
+  const { jira, tracker } = over([
+    bug('CLAIM-801', STAGE_TO_STATUS['in-build'], {
+      versions: [{ name: '2026.11' }],
+      fixVersions: [{ name: '2026.11' }, { name: '2026.12' }],
+    }),
+    bug('CLAIM-802', STAGE_TO_STATUS['in-build']),
+    bug('CLAIM-803', STAGE_TO_STATUS['in-build'], {
+      versions: 'not a list',
+      fixVersions: [{ name: '' }, { id: '7' }],
+    }),
+  ]);
+  const list = await tracker.listDefects({});
+  const releases = Object.fromEntries(list.defects.map((one) => [one.key, one.releases ?? []]));
+  expect(releases).toEqual({ 'CLAIM-801': ['2026.11', '2026.12'], 'CLAIM-802': [], 'CLAIM-803': [] });
+  // The same one search, asking for two more fields: no request is added.
+  expect(searches(jira)).toHaveLength(1);
 });

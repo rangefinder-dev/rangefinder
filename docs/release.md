@@ -300,3 +300,7 @@ rangefinder release pack <version> --out <dir>   # writes change-log.md, release
 - The second look after a write has been tried with two writers against the Jira stand-in, not against Jira Cloud, whose own delay between a write and its reading back is not known.
 - The JUnit reader has been tried on the shapes Vitest, Jest and Maven Surefire write as remembered, not on a collection of real reports.
 - No flag service has been connected: only the recorded adapter exists.
+
+## Open defects raised against a release
+
+A release's page points out, in one line, when defects raised against that release are still open: "2 defects raised against 2026.11 are still open, 1 of them urgent. This is advice: nothing is prevented.", with the defects under it by priority (at most 50, the rest counted). It is asked beside the pack (`GET /api/releases/:id/open-defects`) and is no part of the pack, its hash or the decision: one list of the releases and one reading of defects (against the stand-in for Jira, 2 requests), and the page's own cost is what it was. When there are none, nothing is said. **When the defects could not be read it says so** ("The defects could not be read, so it is not known whether any raised against 2026.11 is still open."), and so does the Release board's column: that is never shown as none open. Only when this request itself fails is nothing said. See "Open release defects" in [board.md](board.md) for what counts as one.

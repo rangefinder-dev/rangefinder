@@ -4,6 +4,7 @@ import { type ChangesResponse, ChangesResponseSchema, type FlagStep } from '@ran
 import { PortUnavailableError, type SourceControl } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
+import { FreshAsks, freshRefusedNote, MAX_FRESH_A_MINUTE } from './changes.js';
 
 // "What changed recently": the first question when something goes wrong.
 
@@ -356,4 +357,29 @@ test('asking afresh drops what the tracker holds at most once a minute for one p
   clock.ms += 31_000;
   expect((await get('/api/changes?window=24h&fresh=1')).body.notes).not.toContain(SOONER);
   expect(forgot.times).toBe(2);
+});
+
+test('everyone together may have what the tracker holds dropped at most 6 times a minute: a crowd cannot exceed it, nor use the map forgetting people to ask again sooner', () => {
+  const asks = new FreshAsks();
+  expect(MAX_FRESH_A_MINUTE).toBe(6);
+  let allowed = 0;
+  // 600 different people in one minute: more than the map remembers.
+  for (let n = 0; n < 600; n += 1) if (asks.allow(`person-${n}`, 1_000_000 + n * 50) === true) allowed += 1;
+  expect(allowed).toBe(6);
+  // The first person has been pushed out of the map by the crowd: still not allowed again within the minute.
+  expect(asks.allow('person-0', 1_000_000 + 31_000)).toBe('everyone');
+  // Refused for everyone's bound is not counted as that person's asking: once the minute has
+  // passed for the crowd, a person who was refused may ask at once.
+  expect(asks.allow('person-599', 1_000_000 + 61_000)).toBe(true);
+  // And one person alone is still told it is their own minute.
+  expect(asks.allow('person-599', 1_000_000 + 62_000)).toBe('person');
+});
+
+test('the answer says which bound refused afresh: the person’s own minute, or everyone’s with its number', () => {
+  expect(freshRefusedNote('person')).toBe(
+    'You asked to read afresh less than a minute after the last time, so this answer is from what was already held. Try again in a minute.',
+  );
+  expect(freshRefusedNote('everyone')).toBe(
+    'What is held was read afresh 6 times in the last minute, which is the most allowed for everyone together, so this answer is from what was already held. Try again in a minute.',
+  );
 });

@@ -2,7 +2,12 @@ import { fileURLToPath } from 'node:url';
 import type { InMemoryTrackerMoves } from '@rangefinder-dev/adapter-memory';
 import { composeLive, type Live, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import { MOVE_PHRASES } from '@rangefinder-dev/core';
-import { MoveRefusedError, PortUnavailableError, type TrackerMoves } from '@rangefinder-dev/ports';
+import {
+  MoveRefusedError,
+  NoteNotKeptError,
+  PortUnavailableError,
+  type TrackerMoves,
+} from '@rangefinder-dev/ports';
 import { readGateAnswers } from '@rangefinder-dev/release';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
@@ -33,7 +38,8 @@ function make(
     tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true }, ...over.tracker },
     identity: local,
     demo: true,
-    board: over.board ?? FULL_BUILD,
+    // The right-size question at the pull has tests of its own, at the end: off unless a test asks for it.
+    board: { askRightSize: false, ...((over.board ?? FULL_BUILD) as object) },
     ...(over.modules?.reporting ? { reporting: { weeks: 6 } } : {}),
   });
   const composed = composeLive(config, {});
@@ -896,7 +902,15 @@ describe('the sample data, to try both gates on', () => {
     expect(ready.body.gates.map((gate: Body) => gate.id)).toEqual(['ready-conditions']);
     // And neither is stopped: with a comment each goes ahead.
     expect(
-      (await move('CLAIM-2', { toStage: 'in-build', comment: 'ok', gates: ['column-limit'] })).status,
+      // Into In build the right-size question is answered in the same confirmation.
+      (
+        await move('CLAIM-2', {
+          toStage: 'in-build',
+          comment: 'ok',
+          gates: ['column-limit'],
+          rightSize: 'yes',
+        })
+      ).status,
     ).toBe(200);
     expect(
       (await move('CLAIM-20', { toStage: 'ready', comment: 'ok', gates: ['ready-conditions'] })).status,
@@ -924,7 +938,7 @@ describe('a deployment that sets no limits at all', () => {
       return { status: res.status, body: (await res.json()) as Body };
     };
     // Under the suggested limit a move asks for nothing.
-    expect((await move('CLAIM-2', { toStage: 'in-build' })).status).toBe(200);
+    expect((await move('CLAIM-2', { toStage: 'in-build', rightSize: 'yes' })).status).toBe(200);
     // A task is moved into In testing, which takes it to its suggested limit of three. A task is not gated.
     expect((await move('CLAIM-13', { toStage: 'in-testing' })).status).toBe(200);
     const asked = await move('CLAIM-3', { toStage: 'in-testing' });
@@ -1454,6 +1468,138 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
     expect(again.flag.gateAnswers).toHaveLength(1);
   });
 
+  test('a step Jira refused after its gate answer was kept: the page shows the answer and says its step was not recorded; the next such step by the same person takes it up without asking again', async () => {
+    const w = make(RELEASE_ON);
+    const flags = w.live.deps().flags;
+    if (!flags?.record) throw new Error('the sample records the flag');
+    const real = flags.record.bind(flags);
+    flags.record = async () => {
+      throw new NoteNotKeptError();
+    };
+    const post = async (body: unknown) => {
+      const res = await w.app.request('/api/slices/QUOTE-3/proof/flag', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as Body };
+    };
+    const refused = await post(step(LONG));
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('not_kept');
+    expect(refused.body.reason).toMatch(
+      /Your gate comment is kept on the ticket: record the step again and it is taken up, without asking again\.$/,
+    );
+    // The ticket holds the answer and no such step: the page says so, and never shows it as a step's.
+    const page = (await w.get('/api/slices/QUOTE-3/proof')).body;
+    expect(page.flag.steps.some((one: Body) => one.rung === 'everyone')).toBe(false);
+    expect(page.flag.gateAnswers).toHaveLength(1);
+    const orphan = page.flag.gateAnswers[0];
+    expect(orphan).toMatchObject({ rung: 'everyone', comment: LONG, gates: ['expectation-before-on'] });
+    expect(orphan.unrecorded).toMatch(/^the step it answers was not recorded: .+/);
+    flags.record = real;
+    // The same step again, with no comment: not asked again, recorded, and the answer is shown with it.
+    const again = await post({ ...step(''), comment: undefined, gates: [] });
+    expect(again.status).toBe(200);
+    const last = again.body.flag.steps.at(-1);
+    expect(last.rung).toBe('everyone');
+    expect(again.body.flag.gateAnswers).toEqual([
+      {
+        rung: 'everyone',
+        at: last.at,
+        comment: LONG,
+        gates: ['expectation-before-on'],
+        ...(orphan.at === last.at ? {} : { givenAt: orphan.at }),
+      },
+    ]);
+    // Nothing held was changed: the one answer, as it was given.
+    const kept = await readGateAnswers(w.live.deps().tracker, 'QUOTE-3');
+    expect(kept.answers).toHaveLength(1);
+    expect(kept.answers[0]?.act).toEqual({ kind: 'flag-step', rung: 'everyone', at: orphan.at });
+    expect((await w.log('QUOTE-3')).map((entry) => entry.what).join('\n')).toMatch(
+      /taking up the gate comment given on \d{4}-\d{2}-\d{2}/,
+    );
+    // Once taken up it is spent: a further such step is asked for its own comment.
+    const third = await post({ ...step(''), comment: undefined, gates: [] });
+    expect([third.status, third.body.error]).toEqual([409, 'comment_needed']);
+  });
+
+  test('a refused step retried WITH its own comment: the first answer is superseded, kept and shown, and never answers a later step. The gate is asked again', async () => {
+    const AT = { ms: Date.parse('2026-11-27T10:00:00.000Z') };
+    const w = make(RELEASE_ON);
+    const live = w.live;
+    const app = createApp(
+      { ...live.deps(), clock: { now: () => new Date(AT.ms) } },
+      {
+        live: { ...live, deps: () => ({ ...live.deps(), clock: { now: () => new Date(AT.ms) } }) },
+      },
+    );
+    const flags = live.deps().flags;
+    if (!flags?.record) throw new Error('the sample records the flag');
+    const real = flags.record.bind(flags);
+    const post = async (body: unknown) => {
+      AT.ms += 60_000;
+      const res = await app.request('/api/slices/QUOTE-3/proof/flag', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as Body };
+    };
+    // 1. The step is refused after its answer was kept.
+    flags.record = async () => {
+      throw new NoteNotKeptError();
+    };
+    expect((await post(step('First try.'))).status).toBe(409);
+    flags.record = real;
+    // 2. The retry carries a comment of its own, and is recorded with it.
+    const retried = await post(step('First try.'));
+    expect(retried.status).toBe(200);
+    const kept = await readGateAnswers(live.deps().tracker, 'QUOTE-3');
+    expect(kept.answers).toHaveLength(2);
+    // The earlier answer is shown, as superseded by the retry: it is no step's and answers nothing more.
+    const shown = retried.body.flag.gateAnswers as Body[];
+    expect(shown.filter((one) => one.unrecorded === undefined)).toHaveLength(1);
+    const first = shown.find((one) => one.unrecorded !== undefined);
+    expect(first.unrecorded).toMatch(
+      /^the step it answers was not recorded: the step was recorded again on 2026-11-27 with a comment of its own, which stands in its place\. This answer is kept and answers nothing further\.$/,
+    );
+    // 3. A LATER, separate step onto the same rung with no comment: the gate asks. It is never skipped.
+    const later = await post({ ...step(''), comment: undefined, gates: [] });
+    expect([later.status, later.body.error]).toEqual([409, 'comment_needed']);
+    expect(later.body.gates.map((gate: Body) => gate.id)).toEqual(['expectation-before-on']);
+  });
+
+  test('the thirteenth gate answer lets the oldest go: the response says so, and so does the page from then on', async () => {
+    const w = make(RELEASE_ON);
+    const post = async (comment: string) => {
+      const res = await w.app.request('/api/slices/QUOTE-3/proof/flag', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(step(comment)),
+      });
+      expect(res.status).toBe(200);
+      return {
+        body: (await res.json()) as Body,
+        notice: decodeURIComponent(res.headers.get('x-rangefinder-notice') ?? ''),
+      };
+    };
+    const GONE =
+      /1 older gate answer is no longer kept on this slice: its note holds the newest 12 at most\./;
+    for (let n = 1; n <= 12; n += 1) {
+      const kept = await post(`Answer number ${n}.`);
+      expect(kept.notice).not.toMatch(/no longer kept/);
+      expect(kept.body.notes.join(' ')).not.toMatch(/gate answer/);
+    }
+    const last = await post('Answer number 13.');
+    expect(last.notice).toMatch(
+      /The oldest gate answer on QUOTE-3 is no longer kept, to make room for this one: its note holds the newest 12 at most\./,
+    );
+    expect(last.body.notes.join(' ')).toMatch(GONE);
+    expect((await w.get('/api/slices/QUOTE-3/proof')).body.notes.join(' ')).toMatch(GONE);
+    expect((await readGateAnswers(w.live.deps().tracker, 'QUOTE-3')).answers).toHaveLength(12);
+  });
+
   test('the flag note holds nothing of the comment: whatever the comment says, the note is byte for byte the same', async () => {
     const AT = new Date('2026-11-27T10:00:00.000Z');
     const text = async (comment: string) => {
@@ -1470,5 +1616,152 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
     expect(long).toContain('"rung":"everyone"');
     expect(long).toBe(await text('Short.'));
     expect(long).not.toContain('Monday');
+  });
+});
+
+describe('right-sizing at the pull: one question when a slice is moved into In build', () => {
+  // In build has room, and no other gate is broken: the question is all that is asked.
+  const ROOMY = {
+    countBy: 'slice',
+    askRightSize: true,
+    limits: { ready: null, 'in-build': null },
+    activeSlicesLimit: null,
+  };
+  const QUESTION = 'Is this small enough to finish in a few days?';
+  const LINE = (answer: string) => `Right size at the pull: "${QUESTION}" answered ${answer}.`;
+
+  test('without an answer nothing is moved: the answer asks the question, with any other gate in the same answer', async () => {
+    const { move, stageOf, log } = make({ board: ROOMY });
+    const asked = await move('CLAIM-2', { toStage: 'in-build' });
+    expect(asked.status).toBe(409);
+    expect(asked.body.error).toBe('comment_needed');
+    expect(asked.body.rightSize).toEqual({
+      question: QUESTION,
+      offer:
+        'If it is not, mark the slice card too big on the slice’s page, so that it is sliced again before it is started.',
+    });
+    expect(asked.body.gates).toEqual([]);
+    expect(await stageOf('CLAIM-2')).not.toBe('in-build');
+    expect((await log('CLAIM-2')).map((entry) => entry.what).join('\n')).not.toMatch(/Right size/);
+    // With another gate broken (the column is full): one answer carries both.
+    const full = make({ board: { ...FULL_BUILD, askRightSize: true } });
+    const both = await full.move('CLAIM-2', { toStage: 'in-build' });
+    expect(both.body.rightSize?.question).toBe(QUESTION);
+    expect(both.body.gates.map((gate: Body) => gate.id)).toContain('column-limit');
+  });
+
+  test('"yes" moves, with no comment asked; the answer is kept as one line of the slice’s gate log, by the person, and no number is recorded', async () => {
+    const { move, stageOf, log } = make({ board: ROOMY });
+    const moved = await move('CLAIM-2', { toStage: 'in-build', rightSize: 'yes' });
+    expect(moved.status).toBe(200);
+    expect(await stageOf('CLAIM-2')).toBe('in-build');
+    const entries = await log('CLAIM-2');
+    const line = entries.find((entry) => entry.what === LINE('yes'));
+    // Written with the connection the move itself was made with (here the sample's own account), as every line of a move is.
+    expect(line?.by).toBe('the sample data');
+    expect(entries.map((entry) => entry.what).join('\n')).not.toMatch(/\d+ (days|points|hours)/);
+    // Nothing else was written for it: no slice card, and no gate comment.
+    expect(entries.some((entry) => entry.what.startsWith('Gate comment'))).toBe(false);
+  });
+
+  test.each(['no', 'not-sure'] as const)(
+    '"%s" behaves as the too-big gate does: it asks for the comment and never prevents, and offers to mark the card too big',
+    async (answer) => {
+      const { move, stageOf, log } = make({ board: ROOMY });
+      const asked = await move('CLAIM-2', { toStage: 'in-build', rightSize: answer });
+      expect(asked.status).toBe(409);
+      expect(asked.body.error).toBe('comment_needed');
+      expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['too-big']);
+      expect(asked.body.gates[0].reason).toBe(
+        `You answered "${answer === 'no' ? 'no' : 'not sure'}" to "${QUESTION}" A slice that is too big is sliced again before it is started.`,
+      );
+      expect(await stageOf('CLAIM-2')).not.toBe('in-build');
+      // A comment nobody can see does not count, as for any gate.
+      expect(
+        (
+          await move('CLAIM-2', {
+            toStage: 'in-build',
+            rightSize: answer,
+            comment: ' \u200b ',
+            gates: ['too-big'],
+          })
+        ).status,
+      ).toBe(409);
+      const moved = await move('CLAIM-2', {
+        toStage: 'in-build',
+        rightSize: answer,
+        comment: WHY,
+        gates: ['too-big'],
+      });
+      expect(moved.status).toBe(200);
+      expect(await stageOf('CLAIM-2')).toBe('in-build');
+      expect(moved.body.beside ?? []).toContain(
+        'If it is too big, mark the slice card too big on the slice’s page, so that it is sliced again.',
+      );
+      const what = (await log('CLAIM-2')).map((entry) => entry.what);
+      expect(what).toContain(LINE(answer === 'no' ? 'no' : 'not sure'));
+      expect(what.some((one) => one.startsWith('Gate comment [too-big] on the move to In build'))).toBe(true);
+    },
+  );
+
+  test('it is asked of a slice only, only into In build, and not where the file switches it off', async () => {
+    const off = make({ board: { ...ROOMY, askRightSize: false } });
+    expect((await off.move('CLAIM-2', { toStage: 'in-build' })).status).toBe(200);
+    const on = make({ board: ROOMY });
+    // Another stage: nothing is asked.
+    const elsewhere = await on.move('CLAIM-2', { toStage: 'ready' });
+    expect(elsewhere.body.rightSize).toBeUndefined();
+    // A spike is not a slice to be sized.
+    const deps = on.live.deps();
+    const spike = (await deps.tracker.listSlices({})).slices.find((slice) => slice.kind === 'spike');
+    if (!spike) throw new Error('the sample has a spike');
+    const moved = await on.move(spike.key, { toStage: 'in-build' });
+    expect(moved.body.rightSize).toBeUndefined();
+  });
+
+  test('past the bound on gate readings, in memory, the answer still carries the question and the move can be made', async () => {
+    const { move, stageOf } = make({
+      board: { ...FULL_BUILD, askRightSize: true },
+      tracker: { moves: { enabled: true, useConfiguredAccount: true, perMinute: 4 } },
+    });
+    for (let i = 0; i < 20; i += 1) await move('CLAIM-2', { toStage: 'in-build' });
+    const held = await move('CLAIM-2', { toStage: 'in-build' });
+    expect([held.status, held.body.error]).toEqual([409, 'comment_needed']);
+    expect(held.body.gates[0].reason).toMatch(/could not be checked just now\.$/);
+    expect(held.body.rightSize?.question).toBe(QUESTION);
+    const done = await move('CLAIM-2', {
+      toStage: 'in-build',
+      rightSize: 'yes',
+      comment: WHY,
+      gates: held.body.gates.map((gate: Body) => gate.id),
+    });
+    expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-2')).toBe('in-build');
+  });
+
+  test('a slice of several tickets, on the default: the list, the gate and the question come in one answer, and one request answers all three', async () => {
+    const { move, stageOf, log } = make({
+      board: { ...FULL_BUILD, askRightSize: true },
+      tracker: { groupedSlice: true },
+    });
+    const asked = await move('CLAIM-30', { toStage: 'in-build' });
+    expect(asked.body.error).toBe('confirm_group');
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['column-limit']);
+    expect(asked.body.rightSize?.question).toBe(QUESTION);
+    const confirmMembers = asked.body.members.map((member: Body) => member.key);
+    const confirmed = { toStage: 'in-build', confirmMembers, confirmPlan: asked.body.plan };
+    // The list and the comment without the answer: held, and the question is asked again.
+    const held = await move('CLAIM-30', { ...confirmed, comment: WHY, gates: ['column-limit'] });
+    expect([held.status, held.body.rightSize?.question]).toEqual([409, QUESTION]);
+    expect(await stageOf('CLAIM-30')).toBe('ready');
+    const done = await move('CLAIM-30', {
+      ...confirmed,
+      comment: WHY,
+      gates: ['column-limit'],
+      rightSize: 'yes',
+    });
+    expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-30')).toBe('in-build');
+    expect((await log('CLAIM-30')).map((entry) => entry.what)).toContain(LINE('yes'));
   });
 });

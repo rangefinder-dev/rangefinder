@@ -16,6 +16,8 @@ import {
   PositionWhysResponseSchema,
   type ReleaseResponse,
   ReleaseResponseSchema,
+  type Replenishment,
+  ReplenishmentSchema,
   type ReportResponse,
   ReportResponseSchema,
   type RoadmapResponse,
@@ -131,6 +133,13 @@ export const api = {
       // `fresh`: the person pressed Refresh, so the server forgets the history its tracker holds.
       `/api/changes?window=${window}${teamQuery.replace(/^\?/, '&')}${fresh ? '&fresh=1' : ''}`,
       ChangesResponseSchema,
+    ),
+  /** The replenishment view: Committed in rank order beside Ready and its free places. */
+  getReplenishment: (teamQuery = '', shaped = false): Promise<Replenishment> =>
+    get(
+      // `shaped`: the person ticked the box, so the specifications of slices before Ready are read.
+      `/api/replenishment${teamQuery}${shaped ? `${teamQuery === '' ? '?' : '&'}shaped=1` : ''}`,
+      ReplenishmentSchema,
     ),
   getRoadmap: (teamQuery = ''): Promise<RoadmapResponse> =>
     get(`/api/roadmap${teamQuery}`, RoadmapResponseSchema),

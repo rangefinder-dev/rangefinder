@@ -5,6 +5,8 @@ import {
   ROADMAP_NEEDED_BY_NOTE,
   type RoadmapResponse,
   RoadmapResponseSchema,
+  type RoadmapSlice,
+  roadmapDatesWords,
   roadmapMarkdown,
   roadmapSvg,
   SliceCardNoteSchema,
@@ -278,4 +280,30 @@ test('a card that cannot be read, or a tracker that fails on it, leaves the need
   expect(drawn.neededByNote).toBe(ROADMAP_NEEDED_BY_NOTE);
   // The why of the sample is still there: one note that does not read costs the other nothing.
   expect(shown(drawn).some((slice) => slice.why !== undefined)).toBe(true);
+});
+
+test('on the roadmap of every team a Now row has one forecast, the slice’s own team’s, and says whose: the range and the needed-by line never disagree', async () => {
+  const claims = await setup({}, { reporting: true }).roadmap('?team=claims');
+  const first = claims.now.slices.find((slice) => slice.forecast?.likelyBy);
+  if (!first?.forecast?.likelyBy) throw new Error('the sample forecasts a slice of claims');
+  const safe = first.forecast.safelyBy ?? first.forecast.likelyBy;
+  const { roadmap, app } = setup(
+    { [first.key]: { neededBy: { name: 'Pilot start', date: first.forecast.likelyBy } } },
+    { reporting: true },
+  );
+  const every = await roadmap();
+  const row = every.now.slices.find((slice) => slice.key === first.key);
+  // The range the row shows is the team's own, as on the team's roadmap, and is named.
+  expect(row?.forecast).toEqual(first.forecast);
+  expect(row?.forecastOf).toBe('claims');
+  expect(roadmapDatesWords(row as RoadmapSlice, every.drawnAt)).toMatch(/ \(the claims team’s forecast\)$/);
+  // Every date the needed-by line names is one the row's own range holds.
+  if (safe !== first.forecast.likelyBy) expect(row?.neededBySaid).toMatch(/^at risk: /);
+  // Every forecast on the page of every team says whose it is; a team's own page says nothing more.
+  for (const slice of every.now.slices) {
+    if (slice.forecast) expect(slice.forecastOf === null || typeof slice.forecastOf === 'string').toBe(true);
+  }
+  expect(claims.now.slices.every((slice) => slice.forecastOf === undefined)).toBe(true);
+  const markdown = await (await app.request('/api/roadmap.md')).text();
+  expect(markdown).toMatch(/the claims team’s forecast/);
 });

@@ -111,7 +111,13 @@ const NOT_CHECKED = IN_BUILD_GATES.map(([id, name]) => ({
   name,
   reason: `${name} could not be checked just now.`,
 }));
-const NO_LIMITS = { limits: { ready: null, 'in-build': null, 'in-testing': null }, activeSlicesLimit: null };
+// The right-size question at the pull has tests of its own (gates.test.ts): it is off here, so
+// that these stay tests of moves themselves.
+const NO_LIMITS = {
+  limits: { ready: null, 'in-build': null, 'in-testing': null },
+  activeSlicesLimit: null,
+  askRightSize: false,
+};
 const memoryStore = (): Store => openMemoryStore({ key: readKey(newKey(), 'K'), schemas: settingSchemas() });
 const env = { JIRA_EMAIL: 'bot@example.com', JIRA_TOKEN: SHARED_TOKEN };
 
@@ -1124,6 +1130,7 @@ describe('the sample data', () => {
       tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true } },
       identity: local,
       demo: true,
+      board: { askRightSize: false },
     });
     const live = composeLive(config, {});
     const app = createApp(live.deps(), { live });
@@ -2102,7 +2109,13 @@ describe('a slice shown from several stories moves all of them together', () => 
 
 describe('a move that breaks a gate', () => {
   // In build is full: one slice is in it, slices are what is counted, and the limit is one.
-  const FULL = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': null } } };
+  const FULL = {
+    board: {
+      countBy: 'slice',
+      askRightSize: false,
+      limits: { ready: null, 'in-build': 1, 'in-testing': null },
+    },
+  };
   const WHY = 'Agreed at the stand-up: the fix cannot wait.';
   const asPerson = (h: Harness) =>
     h.writes().filter((call) => call.headers.authorization !== authOf('bot@example.com', SHARED_TOKEN));
@@ -2508,7 +2521,7 @@ describe('a move that breaks a gate', () => {
   });
 
   test('with the default board (no limits set) the suggested limits are in force for Jira too', async () => {
-    const h = harness({ board: {} });
+    const h = harness({ board: { askRightSize: false } });
     await connect(h, ADA, ADA_TOKEN);
     const columns = (await h.as(ADA).get('/api/board/columns')).body.columns;
     const testing = columns.find((column: Body) => column.stage === 'in-testing');
@@ -2537,7 +2550,7 @@ describe('a move that breaks a gate', () => {
 describe('what the roadmap costs Jira for the whys', () => {
   test('one listing of comments for each slice in Now and Next, and nothing else beyond what it read before', async () => {
     const h = harness({
-      board: { countBy: 'slice' },
+      board: { countBy: 'slice', askRightSize: false },
       tracker: jira({ enabled: true }, { writes: { enabled: true } }),
     });
     const draw = async () => {
@@ -2567,7 +2580,13 @@ describe('what the roadmap costs Jira for the whys', () => {
 });
 
 describe('what is remembered of whether an item is a slice, past the bound on gate readings', () => {
-  const FULL = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': null } } };
+  const FULL = {
+    board: {
+      countBy: 'slice',
+      askRightSize: false,
+      limits: { ready: null, 'in-build': 1, 'in-testing': null },
+    },
+  };
   const used = async (h: Harness) => {
     await connect(h, ADA, ADA_TOKEN);
     for (let i = 0; i < 20; i += 1) {
@@ -2607,7 +2626,13 @@ describe('what is remembered of whether an item is a slice, past the bound on ga
   });
 
   test('"not a slice" is never remembered: a task made a story a moment later is asked for the comment at once', async () => {
-    const both = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': 1 } } };
+    const both = {
+      board: {
+        countBy: 'slice',
+        askRightSize: false,
+        limits: { ready: null, 'in-build': 1, 'in-testing': 1 },
+      },
+    };
     const h = harness({ ...both, tracker: jira({ enabled: true, perMinute: 4 }) });
     await used(h);
     // Read once, found to be a task, moved with nothing asked.
@@ -2630,7 +2655,13 @@ describe('what is remembered of whether an item is a slice, past the bound on ga
   });
 
   test('an item that is not a slice gets its one small read each time, and only that', async () => {
-    const both = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': 1 } } };
+    const both = {
+      board: {
+        countBy: 'slice',
+        askRightSize: false,
+        limits: { ready: null, 'in-build': 1, 'in-testing': 1 },
+      },
+    };
     const h = harness({ ...both, tracker: jira({ enabled: true, perMinute: 4 }) });
     await used(h);
     for (const stage of ['in-build', 'in-testing', 'in-build']) {
@@ -2662,5 +2693,83 @@ describe('what is remembered of whether an item is a slice, past the bound on ga
     const after = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
     expect(JSON.stringify(after.body)).not.toMatch(/could not be checked|comment_needed/);
     expect(itemReads(h, before, 'CLAIM-3')).toBe(1);
+  });
+});
+
+describe('right-sizing at the pull, on the default (board.askRightSize left out), through Jira', () => {
+  const WHY = 'Agreed at the stand-up: the fix cannot wait.';
+  const QUESTION = 'Is this small enough to finish in a few days?';
+  // No askRightSize here: the default is on.
+  const FULL = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': null } } };
+  const ROOMY = {
+    board: {
+      countBy: 'slice',
+      limits: { ready: null, 'in-build': null, 'in-testing': null },
+      activeSlicesLimit: null,
+    },
+  };
+  const move = (h: Harness, key: string, body: Record<string, unknown>) =>
+    h.as(ADA).send('POST', `/api/issues/${key}/move`, { toStage: 'in-build', ...body });
+
+  test('with no other gate broken the question alone is asked, and "yes" moves', async () => {
+    const h = harness(ROOMY);
+    await connect(h, ADA, ADA_TOKEN);
+    const asked = await move(h, 'CLAIM-2', {});
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.rightSize?.question).toBe(QUESTION);
+    expect(asked.body.gates).toEqual([]);
+    expect(statusOf(h, 'CLAIM-2')).toBe('Ready for Dev');
+    expect((await move(h, 'CLAIM-2', { rightSize: 'yes' })).status).toBe(200);
+    expect(statusOf(h, 'CLAIM-2')).toBe('In Dev');
+  });
+
+  test('with another gate broken one answer carries both, and one request answers both', async () => {
+    const h = harness(FULL);
+    await connect(h, ADA, ADA_TOKEN);
+    const asked = await move(h, 'CLAIM-2', {});
+    expect(asked.body.rightSize?.question).toBe(QUESTION);
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['column-limit']);
+    // The comment alone does not make the move: the question is still to be answered, and is asked again.
+    const half = await move(h, 'CLAIM-2', { comment: WHY, gates: ['column-limit'] });
+    expect([half.status, half.body.rightSize?.question]).toEqual([409, QUESTION]);
+    expect(
+      (await move(h, 'CLAIM-2', { comment: WHY, gates: ['column-limit'], rightSize: 'yes' })).status,
+    ).toBe(200);
+    expect(statusOf(h, 'CLAIM-2')).toBe('In Dev');
+  });
+
+  test('past the bound on gate readings the answer still carries the question, so the move can be made at once', async () => {
+    const h = harness({ ...FULL, tracker: jira({ enabled: true, perMinute: 4 }) });
+    await connect(h, ADA, ADA_TOKEN);
+    for (let i = 0; i < 20; i += 1) await move(h, 'CLAIM-2', {});
+    const held = await move(h, 'CLAIM-2', {});
+    expect([held.status, held.body.error]).toEqual([409, 'comment_needed']);
+    expect(held.body.gates).toEqual(NOT_CHECKED);
+    expect(held.body.rightSize?.question).toBe(QUESTION);
+    // Answered as asked, in the same minute: the move is made. It is never left unmakeable.
+    const done = await move(h, 'CLAIM-2', {
+      rightSize: 'yes',
+      comment: WHY,
+      gates: IN_BUILD_GATES.map(([id]) => id),
+    });
+    expect(done.status).toBe(200);
+    expect(statusOf(h, 'CLAIM-2')).toBe('In Dev');
+  });
+
+  test('when the reading for the gates fails the question is asked with the gates, and answered the move is made', async () => {
+    const h = harness(FULL);
+    await connect(h, ADA, ADA_TOKEN);
+    h.jira.failWhen((call) => call.method === 'GET' && call.path.includes('/issue/CLAIM-2'), 503);
+    const asked = await move(h, 'CLAIM-2', {});
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.rightSize?.question).toBe(QUESTION);
+    expect(asked.body.gates).toHaveLength(IN_BUILD_GATES.length);
+    const done = await move(h, 'CLAIM-2', {
+      rightSize: 'not-sure',
+      comment: WHY,
+      gates: IN_BUILD_GATES.map(([id]) => id),
+    });
+    expect(done.status).toBe(200);
+    expect(statusOf(h, 'CLAIM-2')).toBe('In Dev');
   });
 });

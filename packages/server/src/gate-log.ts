@@ -7,6 +7,7 @@ import {
   healthNotAskedLine,
   readGateComment,
   readyNotAskedLine,
+  rightSizeLine,
   type User,
 } from '@rangefinder-dev/core';
 import {
@@ -177,6 +178,16 @@ export async function withGateNotices<T>(work: () => Promise<T>): Promise<{ answ
 export const sayBeside = (words: string): void => {
   unwritten.getStore()?.push(words.slice(0, 600));
 };
+
+/** Said beside the answer to the act that made a slice's gate answer note let its oldest go. */
+export const gateAnswersLetGo = (sliceKey: string, letGo: number, most: number): string =>
+  `${letGo === 1 ? 'The oldest gate answer' : `The ${letGo} oldest gate answers`} on ${sliceKey.slice(0, 60)} ${
+    letGo === 1 ? 'is' : 'are'
+  } no longer kept, to make room for this one: its note holds the newest ${most} at most.`;
+
+/** Said on a page that shows a slice's gate answers, for as long as some have been let go. */
+export const gateAnswersGone = (dropped: number, most: number): string =>
+  `${dropped.toLocaleString('en')} older gate answer${dropped === 1 ? ' is' : 's are'} no longer kept on this slice: its note holds the newest ${most} at most.`;
 
 /** In a sentence: the act was recorded, and its line in the gate log was not. */
 export const gateNotice = (why: string): string => `Recorded; its gate-log line could not be written: ${why}`;
@@ -375,6 +386,10 @@ const NOT_ASKED_LINES: ReadonlySet<string> = new Set([
   readyNotAskedLine('enabling'),
   healthNotAskedLine('spike'),
   healthNotAskedLine('enabling'),
+  // The answer to the right-size question at the pull: a line of the person's, not a gate comment.
+  rightSizeLine('yes'),
+  rightSizeLine('no'),
+  rightSizeLine('not-sure'),
 ]);
 
 /** What is shown for a gate comment whose author the tracker does not name. Never a name from its text. */

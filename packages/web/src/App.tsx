@@ -11,6 +11,7 @@ import { ModulesContext } from './modules';
 import { MovesEnabledContext } from './moves';
 import { ReleasePage } from './ReleasePage';
 import { ReleasesPage } from './ReleasesPage';
+import { ReplenishmentPage } from './ReplenishmentPage';
 import { ReportingPage } from './ReportingPage';
 import { RequestPage } from './RequestPage';
 import { ReviewPage } from './ReviewPage';
@@ -193,6 +194,7 @@ export function App() {
               <Route path="/slices/:key" element={<SlicePage />} />
               <Route path="/board" element={<ColumnBoardPage />} />
               <Route path="/upstream" element={<UpstreamPage />} />
+              <Route path="/replenishment" element={<ReplenishmentPage />} />
               {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
               <Route path="/features" element={<Navigate to="/upstream" replace />} />
               {/* One feature: its slices in order, its rough count and how it was funded. */}

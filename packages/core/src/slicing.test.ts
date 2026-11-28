@@ -547,3 +547,29 @@ test('the words say what the weeks are for: the slices still to do, never those 
     'roughly 4 to 7 slices; 2 to 5 slices still to do',
   );
 });
+
+test('with everything that exists released and the rough count met, nothing is said to be still to do: the count has been passed and no size is shown', () => {
+  // Three to five were guessed, six are out and none is open: not "1 slice still to do".
+  expect(roughSizing({ low: 3, high: 5 }, { open: 0, released: 6 })).toEqual({ passed: 6 });
+  expect(roughSizing({ low: 3, high: 5 }, { open: 0, released: 5 })).toEqual({ passed: 5 });
+  // One is still open: that one is still to do, as before.
+  expect(roughSizing({ low: 3, high: 5 }, { open: 1, released: 6 })).toEqual({
+    existing: 7,
+    toDo: { low: 1, high: 1 },
+  });
+  expect(roughSizedWords({ rough: { low: 3, high: 5 }, passed: 6 })).toBe(
+    'roughly 3 to 5 slices; the rough count has been passed: 6 slices are released and none is open, so no size is shown',
+  );
+  expect(roughSizedWords({ rough: { low: 3, high: 5 }, passed: 5 })).toBe(
+    'roughly 3 to 5 slices; the rough count has been reached: 5 slices are released and none is open, so no size is shown',
+  );
+  // Weeks are never said of a count that has been passed, whatever was handed in.
+  expect(
+    roughSizedWords({
+      rough: { low: 1, high: 1 },
+      passed: 2,
+      weeks: { low: 1, high: 2 },
+      weeksTeam: 'claims',
+    }),
+  ).not.toMatch(/week|still to do/);
+});

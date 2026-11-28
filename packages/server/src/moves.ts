@@ -26,11 +26,18 @@ import {
   type MoveRefusedResponse,
   type MoveResponse,
   type PrioritiesResponse,
+  RIGHT_SIZE_AFTER,
+  RIGHT_SIZE_OFFER,
+  RIGHT_SIZE_QUESTION,
+  RightSizeAnswerSchema,
   readyNotAskedLine,
+  rightSizeLine,
+  rightSizeReason,
   type Stage,
   StageSchema,
   stageSaid,
   type User,
+  workKind,
 } from '@rangefinder-dev/core';
 import {
   type CallBudget,
@@ -44,7 +51,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { type Store, StoreError, VaultError } from '@rangefinder-dev/store';
 import { z } from 'zod';
-import { brokenGates, gatesGuarding, healthExemption, readyExemption } from './gates.js';
+import { brokenGates, GATES, gatesGuarding, healthExemption, readyExemption } from './gates.js';
 
 /**
  * Moving work from the boards, and each person's own connection to the tracker.
@@ -108,6 +115,8 @@ const MoveBodySchema = z.strictObject({
   comment: z.string().max(MAX_GATE_COMMENT).optional(),
   /** The gates the comment answers: the ids the answer that asked for it named. */
   gates: z.array(GateIdSchema).max(MAX_BROKEN_GATES).optional(),
+  /** Right-sizing at the pull: the person's answer to the one question, for a slice into In build. */
+  rightSize: RightSizeAnswerSchema.optional(),
 });
 const KeySchema = z.string().regex(ISSUE_KEY);
 /** Exactly one of the two. */
@@ -204,7 +213,7 @@ function refusedMove(
   detail: Partial<
     Pick<
       MoveRefusedResponse,
-      'url' | 'choices' | 'cause' | 'labels' | 'changed' | 'members' | 'plan' | 'gates'
+      'url' | 'choices' | 'cause' | 'labels' | 'changed' | 'members' | 'plan' | 'gates' | 'rightSize'
     >
   > & {
     message?: string;
@@ -221,6 +230,8 @@ function refusedMove(
     plan: detail.plan ?? null,
     changed: detail.changed === true,
     gates: detail.gates ?? [],
+    // The right-size question, wherever a move is held for want of its answer: never dropped.
+    ...(detail.rightSize ? { rightSize: detail.rightSize } : {}),
   };
   return new MovesRequestError(STATUS[code], body);
 }
@@ -540,13 +551,28 @@ export class Moves {
       sent.data.confirmPlan !== undefined ||
       sent.data.transitions !== undefined;
     const looked = await this.#gates(deps, user, own, stage, saysSlice);
-    const gates = looked.gates;
+    // Right-sizing at the pull: one question when a slice goes into In build, asked with the
+    // gates in the same answer and never apart. "Yes" moves. "No" or "not sure" behaves as the
+    // too-big gate does: it asks for the comment, and never prevents. Nothing is estimated.
+    const sized = sent.data.rightSize;
+    const asks = looked.rightSize === true && deps.config.board.askRightSize !== false;
+    const tooBig = GATES.find((gate) => gate.id === 'too-big');
+    const gates =
+      asks &&
+      tooBig &&
+      (sized === 'no' || sized === 'not-sure') &&
+      !looked.gates.some((gate) => gate.id === tooBig.id)
+        ? [...looked.gates, { id: tooBig.id, name: tooBig.name, reason: rightSizeReason(sized) }]
+        : looked.gates;
+    const unsized = asks && sized === undefined;
+    const question = unsized ? { rightSize: { question: RIGHT_SIZE_QUESTION, offer: RIGHT_SIZE_OFFER } } : {};
     const answered = new Set(sent.data.gates ?? []);
-    const held = gates.length > 0 && !(commented && gates.every((gate) => answered.has(gate.id)));
+    const held =
+      unsized || (gates.length > 0 && !(commented && gates.every((gate) => answered.has(gate.id))));
     // Asked too often for a reading to be made: nothing was read. A request that does not answer
     // every gate there is for the stage is asked for the comment, with nothing asked of Jira.
     // One that does goes ahead as a move: a bound on readings never refuses one.
-    if (!looked.read && held) throw refusedMove('comment_needed', { gates: [...gates] });
+    if (!looked.read && held) throw refusedMove('comment_needed', { gates: [...gates], ...question });
     let done: MoveDone;
     try {
       done = await this.#as(
@@ -558,6 +584,10 @@ export class Moves {
         held ? gates : [],
       );
     } catch (error) {
+      // Held with the question unanswered: whatever the move asks first, the question is in it.
+      if (unsized && error instanceof MovesRequestError && !error.body.changed) {
+        error.body.rightSize = question.rightSize;
+      }
       // Part of a slice was moved past a gate: what was said of it is written all the same.
       if (
         !held &&
@@ -577,6 +607,16 @@ export class Moves {
     // gate log says so and why. Nobody is asked for a comment, and the move is already made.
     // The same for one now in Released, not asked the health signals.
     const notAsked = looked.notAsked ? await this.#notAsked(deps, user, own, looked.notAsked) : [];
+    // The answer to the right-size question: one line of the slice's gate log, by the person.
+    if (asks && sized !== undefined) {
+      notAsked.push(
+        ...(await this.#notAsked(deps, user, own, {
+          line: rightSizeLine(sized),
+          about: 'the right-size answer',
+        })),
+        ...(sized === 'yes' ? [] : [RIGHT_SIZE_AFTER]),
+      );
+    }
     if (gates.length === 0) {
       // Words were sent and there was no gate for them to answer: not written, and said so.
       const beside = [
@@ -610,6 +650,8 @@ export class Moves {
     read: boolean;
     /** What was not asked of a spike or enabling work, as the line its gate log gets and what that line is about. */
     notAsked?: { line: string; about: string } | null;
+    /** True when what is moved is a slice (not a spike, not enabling work) going into In build, or is taken for one. */
+    rightSize?: boolean;
   }> {
     const guarding = gatesGuarding(deps.config, stage);
     if (guarding.length === 0) return { gates: [], read: true };
@@ -627,6 +669,7 @@ export class Moves {
       if (!saysSlice && !(await this.#knownSlice(deps, key))) return { gates: [], read: false };
       return {
         read: false,
+        rightSize: stage === 'in-build',
         gates: guarding.map((gate) => ({
           id: gate.id,
           name: gate.name,
@@ -655,6 +698,7 @@ export class Moves {
       return {
         gates,
         read: true,
+        rightSize: stage === 'in-build' && workKind(slice) === 'slice',
         notAsked: ready
           ? { line: readyNotAskedLine(ready), about: 'the ready conditions' }
           : health
@@ -669,6 +713,8 @@ export class Moves {
       this.#logError(error);
       return {
         read: true,
+        // What it is could not be read: taken for a slice, as it is for the gates, and asked.
+        rightSize: stage === 'in-build',
         gates: guarding.map((gate) => ({
           id: gate.id,
           name: gate.name,
