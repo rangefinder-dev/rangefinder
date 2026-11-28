@@ -42,7 +42,9 @@ function make(
     board: { askRightSize: false, ...((over.board ?? FULL_BUILD) as object) },
     ...(over.modules?.reporting ? { reporting: { weeks: 6 } } : {}),
   });
-  const composed = composeLive(config, {});
+  // A clock that stands still is the sample's clock too: what it seeds is dated from it.
+  const fixed = over.clock;
+  const composed = composeLive(config, {}, fixed ? { now: () => fixed.getTime() } : {});
   const first = composed.deps();
   // A test's stand-in is made over the real adapter: what it does not replace is the real one's.
   const real = first.trackerMoves;
@@ -1671,12 +1673,9 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
     const text = async (comment: string) => {
       const w = make({ ...RELEASE_ON, clock: AT });
       await record(w, comment);
-      // The sample's own earlier step is dated from the moment each world was made: only its
-      // milliseconds can differ between two worlds, and they are no part of what is compared.
-      return ((await w.live.deps().tracker.getNote('QUOTE-3', 'flag'))?.text ?? '').replace(
-        /("rung":"off","audience":null,"at":"[^"]{19})\.\d{3}Z/,
-        '$1Z',
-      );
+      // Both worlds are made with the one fixed clock, the sample's own earlier step included:
+      // the notes are compared whole, to the millisecond.
+      return (await w.live.deps().tracker.getNote('QUOTE-3', 'flag'))?.text ?? '';
     };
     const long = await text(LONG);
     expect(long).toContain('"rung":"everyone"');

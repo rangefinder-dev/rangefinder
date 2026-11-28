@@ -139,7 +139,9 @@ export function composeLive(
 ): Live {
   // Opened first: a store that cannot be used stops start-up before anything else is built.
   const store = options.store !== undefined ? options.store : openConfiguredStore(config, env, options);
-  const base = compose(config, env);
+  // The sample data is dated from the clock given here, where one is.
+  const given = options.now;
+  const base = compose(config, env, given ? { today: { now: () => new Date(given()) } } : {});
   const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
   const logError = options.logError ?? ((line: string) => console.error(line));
 

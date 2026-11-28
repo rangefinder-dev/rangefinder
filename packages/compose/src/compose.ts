@@ -127,10 +127,17 @@ export type Env = Record<string, string | undefined>;
  * The one place that knows which adapters are in use.
  * Secrets come from the environment, by the names the config gives; they are never in the config itself.
  */
-export function compose(config: RangefinderConfig, env: Env = process.env): Deps {
+export function compose(
+  config: RangefinderConfig,
+  env: Env = process.env,
+  options: ComposeOptions = {},
+): Deps {
+  // The sample is dated from the clock given, where one is: never from another clock beside it.
+  const today = options.today ?? options.clock;
   const { tracker, trackerWriter, trackerMoves, configuredAccount, releases, flags } = makeTracker(
     config,
     env,
+    today,
   );
   return {
     config,
@@ -145,14 +152,24 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
     notifier: makeNotifier(config, env),
     documents: makeDocuments(config, env),
     identity: makeIdentity(config),
-    clock: { now: () => new Date() },
+    clock: options.clock ?? { now: () => new Date() },
   };
+}
+
+/** What compose may be given beside the config and the environment. */
+export interface ComposeOptions {
+  /** The clock in use, and the one the sample data is dated from. Left out: the real one. */
+  clock?: Clock;
+  /** Only what "today" is for the sample data, where the clock in use is left as it is. */
+  today?: Clock;
 }
 
 /** The tracker and its writer alone: also what is rebuilt when a tracker setting is changed in the app. */
 export function makeTracker(
   config: RangefinderConfig,
   env: Env,
+  /** What "today" is for the sample data. Left out: the real clock. */
+  today?: Clock,
 ): {
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
@@ -161,7 +178,7 @@ export function makeTracker(
   releases: Releases | null;
   flags: Flags | null;
 } {
-  const made = makeTrackerAlone(config, env);
+  const made = makeTrackerAlone(config, env, today);
   if (config.modules.release !== true) return { ...made, releases: null, flags: null };
   // The one adapter there is: a person's record on the slice, kept through the same tracker and
   // its writer. A flag service would be another case here, and nothing else would change.
@@ -171,6 +188,7 @@ export function makeTracker(
 function makeTrackerAlone(
   config: RangefinderConfig,
   env: Env,
+  today?: Clock,
 ): {
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
@@ -178,7 +196,7 @@ function makeTrackerAlone(
   configuredAccount: PersonCredential | null;
   releases: Releases | null;
 } {
-  const made = makeBareTracker(config, env);
+  const made = makeBareTracker(config, env, today);
   // With the Specify module on, a slice is read with the examples of its specification where it
   // has one. With it off the tracker is handed on untouched, exactly as it always was.
   return config.modules.specify === true && config.tracker.kind !== 'none'
@@ -528,6 +546,7 @@ function sampleSlicingNotes(seed: ReturnType<typeof sampleData>, today: Date) {
 function makeBareTracker(
   config: RangefinderConfig,
   env: Env,
+  clock?: Clock,
 ): {
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
@@ -551,7 +570,9 @@ function makeBareTracker(
         releases: null,
       };
     case 'memory': {
-      const today = new Date();
+      // From the clock compose was given, so that a world made with a fixed clock is dated by
+      // it throughout; the real clock only where none was given.
+      const today = clock ? clock.now() : new Date();
       // The book's release, with its proof and its flag, only where the release module is on.
       const seed = sampleData(today, {
         groupedSlice: tracker.groupedSlice === true,

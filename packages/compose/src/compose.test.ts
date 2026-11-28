@@ -13,6 +13,7 @@ import { agentFailureOf, PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test, vi } from 'vitest';
 import { assertSafeToServe, compose } from './compose.js';
 import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
+import { composeLive } from './live.js';
 import { UnconfiguredAgent } from './unconfigured-agent.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
@@ -452,4 +453,28 @@ test('with stories shown together and writes on, a writer is built that goes by 
   const deps = compose(config, { JIRA_EMAIL: 'bot@example.com', JIRA_TOKEN: 'tok' });
   // The two settings are no longer refused together.
   expect(deps.trackerWriter).not.toBeNull();
+});
+
+test('the sample is dated from the clock compose is given: two built with one clock hold the same notes to the millisecond, and one built later by the real clock does not shift them', async () => {
+  const config = RangefinderConfigSchema.parse({
+    modules: { plan: false, review: false, boardSummary: true, release: true, operate: true },
+    tracker: { kind: 'memory' },
+    identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
+  });
+  const AT = new Date('2026-11-27T10:00:00.123Z');
+  const flag = async (deps: ReturnType<typeof compose>) =>
+    (await deps.tracker.getNote('QUOTE-3', 'flag'))?.text ?? '';
+  const first = compose(config, {}, { clock: { now: () => AT } });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const second = compose(config, {}, { clock: { now: () => AT } });
+  expect(await flag(first)).toContain('"rung":"off"');
+  expect(await flag(second)).toBe(await flag(first));
+  expect(first.clock.now()).toEqual(AT);
+  // Through composeLive too, whose injected clock is in milliseconds.
+  const live = composeLive(config, {}, { now: () => AT.getTime() });
+  expect(await flag(live.deps())).toBe(await flag(first));
+  // With no clock given it is dated from the real one, as before.
+  const real = compose(config, {});
+  expect(await flag(real)).not.toBe(await flag(first));
+  expect(Math.abs(real.clock.now().getTime() - Date.now())).toBeLessThan(5000);
 });
