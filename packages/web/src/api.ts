@@ -1,6 +1,9 @@
 import {
   type BoardColumnsResponse,
   BoardColumnsResponseSchema,
+  type ChangesResponse,
+  ChangesResponseSchema,
+  type ChangeWindow,
   type FlowResponse,
   FlowResponseSchema,
   type GateCommentsResponse,
@@ -114,6 +117,9 @@ export const api = {
   getShapedAhead: (teamQuery = ''): Promise<ShapedAhead> =>
     get(`/api/shaped-ahead${teamQuery}`, ShapedAheadSchema),
   /** The roadmap: three bands, drawn from the tracker each time. */
+  /** What changed recently, for a window: the Operate module's. The team's query is `?team=...` or empty. */
+  getChanges: (window: ChangeWindow, teamQuery = ''): Promise<ChangesResponse> =>
+    get(`/api/changes?window=${window}${teamQuery.replace(/^\?/, '&')}`, ChangesResponseSchema),
   getRoadmap: (teamQuery = ''): Promise<RoadmapResponse> =>
     get(`/api/roadmap${teamQuery}`, RoadmapResponseSchema),
   /** The flow measures: the reporting module's. */

@@ -1,8 +1,10 @@
 import { fileURLToPath } from 'node:url';
-import { JiraTracker, JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
+import { JiraReleases, JiraTracker, JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import type { Stage } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
+// The flags as they are kept on Jira: the adapter over the Jira tracker, as compose makes it.
+import { RecordedFlags } from '../../adapter-flags-recorded/src/index.js';
 // The stand-in for Jira is the adapter's own test support, which no package exports.
 import { fakeJira, STAGE_TO_STATUS, TEAM_FIELD } from '../../adapter-jira/src/test-support/fake-jira.js';
 import { createApp } from './app.js';
@@ -34,31 +36,36 @@ export function operateOver(
     } as never,
     { pageSize: 100 },
   );
-  const tracker = new JiraTracker(
-    JiraTrackerConfigSchema.parse({
-      kind: 'jira',
-      baseUrl: 'https://example.atlassian.net',
-      projectKey: 'CLAIM',
-      auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
-      statusMap: Object.fromEntries(
-        Object.entries(STAGE_TO_STATUS).map(([stage, status]) => [status, stage]),
-      ),
-      owningTeamField: TEAM_FIELD,
-      ...options.tracker,
-    }),
-    { email: 'bot@example.com', token: 'tok' },
-    { fetch: jira.fetch },
-  );
+  const jiraConfig = JiraTrackerConfigSchema.parse({
+    kind: 'jira',
+    baseUrl: 'https://example.atlassian.net',
+    projectKey: 'CLAIM',
+    auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+    statusMap: Object.fromEntries(Object.entries(STAGE_TO_STATUS).map(([stage, status]) => [status, stage])),
+    owningTeamField: TEAM_FIELD,
+    ...options.tracker,
+  });
+  const credentials = { email: 'bot@example.com', token: 'tok' };
+  const tracker = new JiraTracker(jiraConfig, credentials, { fetch: jira.fetch });
   const base = loadConfig(DEMO);
   const composed = compose(
     RangefinderConfigSchema.parse({
       ...base,
-      modules: { ...base.modules, release: true, specify: true },
+      modules: { ...base.modules, release: true, specify: true, operate: true },
       ...options.config,
     }),
     {},
   );
-  const deps: Deps = { ...composed, tracker, trackerWriter: null, clock: { now: () => NOW } };
+  const deps: Deps = {
+    ...composed,
+    tracker,
+    trackerWriter: null,
+    // Everything Operate reads of Jira goes to the stand-in: the flags and the releases too.
+    flags: new RecordedFlags(tracker, null),
+    releases: new JiraReleases(jiraConfig, credentials, { darkLabel: 'dark', fetch: jira.fetch }),
+    sourceControl: null,
+    clock: { now: () => NOW },
+  };
   const app = createApp(deps, { logError: () => undefined });
   const get = async (path: string) => {
     const res = await app.request(path);
@@ -83,5 +90,22 @@ test.each([
     expect(comments).toHaveLength(slices);
     expect(new Set(comments.map((call) => call.path.split('?')[0])).size).toBe(slices);
     expect(jira.calls.length).toBe(requests);
+  },
+);
+
+test.each([
+  [2, 14, 2],
+  [60, 54, 40],
+])(
+  'one view of "what changed recently" costs Jira the two lists of slices, the history, the versions, and one comment listing for each slice whose flag steps are read (at most 40): %i slices, %i requests',
+  async (slices, requests, flagsRead) => {
+    const { jira, get } = operateOver(slices, { stage: 'in-testing' });
+    const said = (await get('/api/changes?window=7d')) as { notes: string[] };
+    const comments = jira.calls.filter((call) => call.path.includes('/comment'));
+    expect(comments).toHaveLength(flagsRead);
+    expect(new Set(comments.map((call) => call.path.split('?')[0])).size).toBe(flagsRead);
+    expect(jira.calls.length).toBe(requests);
+    // Past the bound it says how many were not read.
+    expect(said.notes.some((note) => note.includes('20 were not read'))).toBe(slices > 40);
   },
 );

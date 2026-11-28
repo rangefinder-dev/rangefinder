@@ -1,0 +1,252 @@
+import { fileURLToPath } from 'node:url';
+import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
+import { type ChangesResponse, ChangesResponseSchema, type FlagStep } from '@rangefinder-dev/core';
+import { PortUnavailableError, type SourceControl } from '@rangefinder-dev/ports';
+import { expect, test } from 'vitest';
+import { createApp } from './app.js';
+
+// "What changed recently": the first question when something goes wrong.
+
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
+const NOW = new Date('2026-11-23T12:00:00.000Z');
+const ago = (hours: number) => new Date(NOW.getTime() - hours * 3_600_000).toISOString();
+const SHA = 'a'.repeat(40);
+
+const pull = (number: number, over: Record<string, unknown> = {}) => ({
+  repo: 'insurer/claims-service',
+  number,
+  title: `CLAIM-11 the claims table ${number}`,
+  body: '',
+  author: 'someone-who-merged',
+  state: 'merged',
+  draft: false,
+  baseRef: 'main',
+  headRef: 'claim-11',
+  headSha: SHA,
+  url: `https://github.example.com/insurer/claims-service/pull/${number}`,
+  updatedAt: ago(2),
+  ...over,
+});
+const step = (rung: FlagStep['rung'], at: string): FlagStep => ({
+  rung,
+  audience: null,
+  at,
+  by: 'Priya Nair',
+  note: 'Switched by Priya',
+  rehearsed: null,
+  rehearsalNote: '',
+  advice: [],
+  reason: null,
+});
+
+function setup(
+  options: {
+    modules?: Record<string, boolean>;
+    pulls?: Array<ReturnType<typeof pull>> | 'none' | 'down';
+    operate?: Record<string, unknown>;
+  } = {},
+) {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, release: true, operate: true, ...options.modules },
+    release: { flagLevel: 'gradual' },
+    ...(options.operate ? { operate: options.operate } : {}),
+  });
+  const composed = compose(config, {});
+  const asked: Array<{ repo: string; mentions: readonly string[] }> = [];
+  const sourceControl =
+    options.pulls === 'none'
+      ? null
+      : (Object.assign(Object.create(null) as object, composed.sourceControl, {
+          findPullRequests: async (repo: string, query: { mentions: readonly string[] }) => {
+            asked.push({ repo, mentions: query.mentions });
+            if (options.pulls === 'down') throw new PortUnavailableError('source-control');
+            if (repo !== 'insurer/claims-service') return { matches: [], truncated: false };
+            return {
+              matches: (options.pulls ?? [pull(17)]).map((pullRequest) => ({
+                pullRequest,
+                mentions: ['CLAIM-11'],
+              })),
+              truncated: false,
+            };
+          },
+        }) as SourceControl);
+  const stageHistory = async () => ({
+    items: [
+      {
+        key: 'QUOTE-6',
+        kind: 'slice',
+        owningTeam: 'sales',
+        transitions: [
+          { stage: 'ready-for-release', at: ago(400) },
+          { stage: 'released', at: ago(30) },
+        ],
+        partial: false,
+      },
+      {
+        key: 'CLAIM-1',
+        kind: 'slice',
+        owningTeam: 'claims',
+        // Where it stood when first seen is no move.
+        transitions: [{ stage: 'released', at: ago(5) }],
+        partial: false,
+      },
+    ],
+    since: ago(168),
+    notes: [],
+    defectsRead: false,
+  });
+  const deps = {
+    ...composed,
+    tracker: new Proxy(composed.tracker, {
+      get: (target, name) =>
+        name === 'stageHistory'
+          ? stageHistory
+          : (Reflect.get(target, name, target)?.bind?.(target) ?? Reflect.get(target, name, target)),
+    }),
+    sourceControl,
+    clock: { now: () => NOW },
+    releases: {
+      darkLabel: 'dark',
+      listVersions: async () => ({
+        versions: [
+          { id: 'rel-1', name: '2026.11', released: true, releaseDate: '2026-11-22', description: '' },
+          { id: 'rel-0', name: '2026.10', released: true, releaseDate: '2026-10-01', description: '' },
+          { id: 'rel-2', name: '2026.12', released: false, releaseDate: '2026-11-23', description: '' },
+        ],
+        notes: [],
+      }),
+      listTickets: async () => null,
+      darkAmong: async () => [],
+    },
+    flags: {
+      read: async (key: string) => ({
+        source: 'recorded',
+        steps:
+          key === 'CLAIM-1'
+            ? [step('off', ago(500)), step('testers', ago(50)), step('everyone', ago(3))]
+            : [],
+      }),
+    },
+  } as unknown as Deps;
+  const app = createApp(deps, { logError: () => undefined });
+  const get = async (path: string) => {
+    const res = await app.request(path);
+    return { status: res.status, body: (await res.json()) as ChangesResponse & { error?: string } };
+  };
+  return { get, asked };
+}
+
+test('lists, newest first, the merges to the main line, the releases, the flag steps and the moves to Released of the window, each with when, what, the slice in plain words and a link out', async () => {
+  const { get } = setup();
+  const said = await get('/api/changes?window=3d');
+  expect(said.status).toBe(200);
+  const changes = ChangesResponseSchema.parse(said.body);
+  expect(changes.window).toBe('3d');
+  expect(changes.since).toBe(ago(72));
+  expect(changes.lines).toEqual([
+    {
+      at: ago(2),
+      kind: 'merge',
+      what: 'Merged to main in insurer/claims-service: pull request #17, "CLAIM-11 the claims table 17"',
+      about:
+        'CLAIM-11, a task of Claim for one item with a photo of the receipt (CLAIM-1), part of Make a claim',
+      url: 'https://github.example.com/insurer/claims-service/pull/17',
+    },
+    {
+      at: ago(3),
+      kind: 'flag-step',
+      what: 'Flag recorded as on for everyone',
+      about: 'Claim for one item with a photo of the receipt (CLAIM-1), part of Make a claim',
+      url: '/slices/CLAIM-1',
+    },
+    {
+      at: ago(30),
+      kind: 'released',
+      what: 'Moved to Released',
+      about: expect.stringMatching(/ \(QUOTE-6\)/),
+      url: '/slices/QUOTE-6',
+    },
+    {
+      at: '2026-11-22T00:00:00.000Z',
+      dayOnly: true,
+      kind: 'release',
+      what: 'Release 2026.11 marked released in the tracker',
+      about: null,
+      url: '/releases/rel-1',
+    },
+    {
+      at: ago(50),
+      kind: 'flag-step',
+      what: 'Flag recorded as on for testers',
+      about: 'Claim for one item with a photo of the receipt (CLAIM-1), part of Make a claim',
+      url: '/slices/CLAIM-1',
+    },
+  ]);
+  expect(changes.notShown).toBe(0);
+  expect(changes.cannotSee[0]).toMatch(/^Deployments: Rangefinder is told of none/);
+});
+
+test('no people are on the list: not who merged, not who recorded a step, and nothing they wrote in a note', async () => {
+  const { get } = setup();
+  const text = JSON.stringify((await get('/api/changes?window=7d')).body);
+  for (const name of ['someone-who-merged', 'Priya', 'Demo User', 'Ana Lima'])
+    expect(text).not.toContain(name);
+});
+
+test('the window is one of three; 24 hours when none is asked; anything else is refused', async () => {
+  const { get } = setup();
+  const day = (await get('/api/changes')).body;
+  expect(day.window).toBe('24h');
+  // A release has a day and no time: the day the window touches counts.
+  expect(day.lines.map((line) => line.kind)).toEqual(['merge', 'flag-step', 'release']);
+  expect((await get('/api/changes?window=7d')).body.lines.length).toBeGreaterThan(day.lines.length);
+  expect((await get('/api/changes?window=30d')).status).toBe(400);
+});
+
+test('only merges to the main line, merged, and inside the window; the main line is what the config names', async () => {
+  const pulls = [
+    pull(1),
+    pull(2, { state: 'open' }),
+    pull(3, { state: 'closed' }),
+    pull(4, { baseRef: 'release/1.2' }),
+    pull(5, { updatedAt: ago(100) }),
+    pull(6, { baseRef: 'trunk' }),
+  ];
+  const merges = async (operate?: Record<string, unknown>) =>
+    (await setup({ pulls, ...(operate ? { operate } : {}) }).get('/api/changes?window=3d')).body.lines
+      .filter((line) => line.kind === 'merge')
+      .map((line) => line.what.match(/#(\d+)/)?.[1]);
+  expect(await merges()).toEqual(['1']);
+  expect(await merges({ mainLine: ['trunk'] })).toEqual(['6']);
+});
+
+test('with source control not connected, or not answering, the other kinds still show and the page says merges are not listed', async () => {
+  for (const pulls of ['none', 'down'] as const) {
+    const { get } = setup({ pulls });
+    const said = (await get('/api/changes?window=3d')).body;
+    expect(said.lines.map((line) => line.kind)).toEqual(['flag-step', 'released', 'release', 'flag-step']);
+    expect(said.notes).toContain(
+      pulls === 'none'
+        ? 'Source control is not connected here, so merges are not listed.'
+        : 'Source control could not be reached, so merges are not listed.',
+    );
+  }
+});
+
+test("a team sees its own slices: their merges, flag steps and moves; releases are the project's and are listed for every team, saying so", async () => {
+  const { get, asked } = setup();
+  const sales = (await get('/api/changes?window=3d&team=sales')).body;
+  expect(sales.team).toBe('sales');
+  expect(sales.lines.map((line) => line.kind)).toEqual(['released', 'release']);
+  expect(sales.notes).toContain(
+    "Releases are the whole project's: they are listed whichever team is chosen.",
+  );
+  // Nothing of another team's was asked of source control for it.
+  expect(asked.flatMap((one) => one.mentions).some((key) => key.startsWith('CLAIM-'))).toBe(false);
+});
+
+test('the route is there only with the module on', async () => {
+  expect((await setup({ modules: { operate: false } }).get('/api/changes')).status).toBe(404);
+});

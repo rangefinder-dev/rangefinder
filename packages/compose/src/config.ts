@@ -355,6 +355,22 @@ export const ReportingConfigSchema = z.strictObject({
 });
 export type ReportingConfig = z.infer<typeof ReportingConfigSchema>;
 
+/**
+ * The Operate module's settings (docs/operate.md). Only in the config file. Every one has a
+ * default, so `modules.operate: true` alone is enough to start.
+ */
+export const OperateConfigSchema = z.strictObject({
+  /**
+   * The branches that are the main line: a merge into one of these is listed under "what changed
+   * recently". Names only, compared exactly.
+   */
+  mainLine: z.array(z.string().min(1).max(200)).min(1).max(10).default(['main', 'master']),
+});
+export type OperateConfig = z.infer<typeof OperateConfigSchema>;
+/** The Operate settings in use: the file's, or the defaults where it says nothing. */
+export const operateSettings = (config: { operate?: OperateConfig | undefined }): OperateConfig =>
+  config.operate ?? OperateConfigSchema.parse({});
+
 export const RangefinderConfigSchema = z
   .strictObject({
     server: z
@@ -486,6 +502,8 @@ export const RangefinderConfigSchema = z
     specify: SpecifyConfigSchema.optional(),
     /** Flow measures and the report (docs/reporting.md). Only read when modules.reporting is on. */
     reporting: ReportingConfigSchema.optional(),
+    /** Operate (docs/operate.md). Only read when modules.operate is on. Left out, the defaults are in use. */
+    operate: OperateConfigSchema.optional(),
     /** The review's own settings (docs/review.md). Left out, the defaults are in use. */
     review: ReviewConfigSchema.prefault({}),
   })

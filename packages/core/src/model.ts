@@ -9,6 +9,7 @@ export * from './flow.js';
 export * from './gates.js';
 export * from './learn.js';
 export * from './moves.js';
+export * from './operate.js';
 export * from './plan.js';
 export * from './platform-title.js';
 export * from './position-why.js';
