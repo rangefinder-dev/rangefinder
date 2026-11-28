@@ -279,3 +279,38 @@ it('a flag-step answer stands with its own step, or is taken up once by the same
   // With no step since, it is still to be taken up: not spent.
   expect(placeFlagAnswers([one], [])[0]?.spent).toBeUndefined();
 });
+
+it('two refused tries leave two answers: only the later one may be taken up, and the earlier says that, never that the retry had a comment of its own', () => {
+  const answer = (at: string): GateAnswer => ({
+    act: { kind: 'flag-step', rung: 'everyone', at },
+    gates: ['expectation-before-on'],
+    slices: ['A-1'],
+    comment: `Why at ${at}.`,
+    by: 'Ana',
+    email: 'ana@example.com',
+    at,
+  });
+  const T1 = '2026-11-01T10:00:00.000Z';
+  const T2 = '2026-11-02T10:00:00.000Z';
+  const T3 = '2026-11-03T10:00:00.000Z';
+  const [one, two] = [answer(T1), answer(T2)];
+  // Both refused, no step yet: the later answer waits for the retry; the earlier is replaced by it.
+  const waiting = placeFlagAnswers([one, two], []);
+  expect(waiting[0]).toEqual({ answer: one, step: null, exact: false, spent: 'replaced', replacedBy: T2 });
+  expect(waiting[1]).toEqual({ answer: two, step: null, exact: false });
+  // The retry with no comment takes the LATER answer up. The earlier one was not superseded by
+  // a comment of the retry's own: it was replaced by the later answer, which the retry took up.
+  const taken = placeFlagAnswers([one, two], [{ rung: 'everyone', at: T3, by: 'Ana' }]);
+  expect(taken[1]).toEqual({ answer: two, step: { rung: 'everyone', at: T3 }, exact: false });
+  expect(taken[0]).toEqual({
+    answer: one,
+    step: null,
+    exact: false,
+    spent: 'replaced',
+    replacedBy: T2,
+    spentBy: { rung: 'everyone', at: T3 },
+  });
+  // Another person's answer for the same rung replaces nobody's.
+  const other = { ...answer(T2), by: 'Ben', email: 'ben@example.com' };
+  expect(placeFlagAnswers([one, other], []).map((each) => each.spent)).toEqual([undefined, undefined]);
+});

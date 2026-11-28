@@ -1570,6 +1570,57 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
     expect(later.body.gates.map((gate: Body) => gate.id)).toEqual(['expectation-before-on']);
   });
 
+  test('two refused tries, then a retry with no comment: the later answer is taken up, and the earlier is said to be replaced by it, not by a comment of the retry\u2019s own', async () => {
+    const AT = { ms: Date.parse('2026-11-27T10:00:00.000Z') };
+    const w = make(RELEASE_ON);
+    const live = w.live;
+    const clock = { now: () => new Date(AT.ms) };
+    const app = createApp(
+      { ...live.deps(), clock },
+      { live: { ...live, deps: () => ({ ...live.deps(), clock }) } },
+    );
+    const flags = live.deps().flags;
+    if (!flags?.record) throw new Error('the sample records the flag');
+    const real = flags.record.bind(flags);
+    const post = async (body: unknown) => {
+      AT.ms += 60_000;
+      const res = await app.request('/api/slices/QUOTE-3/proof/flag', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as Body };
+    };
+    flags.record = async () => {
+      throw new NoteNotKeptError();
+    };
+    expect((await post(step('First try.'))).status).toBe(409);
+    expect((await post(step('Second try.'))).status).toBe(409);
+    // While both wait: only the later one is offered to the retry, and the earlier says so.
+    const waiting = (await (await app.request('/api/slices/QUOTE-3/proof')).json()) as Body;
+    const texts = (waiting.flag.gateAnswers as Body[]).map((one) => [one.comment, one.unrecorded]);
+    expect(texts[0]?.[0]).toBe('First try.');
+    expect(texts[0]?.[1]).toBe(
+      'the step it answers was not recorded: the step was tried again on 2026-11-27 and that try left an answer of its own, which is the one the next such step takes up. This answer is kept and answers nothing further.',
+    );
+    expect(texts[1]?.[0]).toBe('Second try.');
+    expect(texts[1]?.[1]).toMatch(/it takes this answer up without asking again\.$/);
+    flags.record = real;
+    const retried = await post({ ...step(''), comment: undefined, gates: [] });
+    expect(retried.status).toBe(200);
+    const shown = retried.body.flag.gateAnswers as Body[];
+    const withStep = shown.filter((one) => one.unrecorded === undefined);
+    expect(withStep.map((one) => one.comment)).toEqual(['Second try.']);
+    const first = shown.find((one) => one.unrecorded !== undefined);
+    expect(first.comment).toBe('First try.');
+    expect(first.unrecorded).toBe(
+      'the step it answers was not recorded: the step was tried again on 2026-11-27 and that try left an answer of its own, which the step recorded on 2026-11-27 took up. This answer is kept and answers nothing further.',
+    );
+    expect(first.unrecorded).not.toMatch(/comment of its own/);
+    // The gate log's line for the step names the answer that was taken up: the later one.
+    expect((await w.log('QUOTE-3')).map((entry) => entry.what).join('\n')).toMatch(/Second try\./);
+  });
+
   test('the thirteenth gate answer lets the oldest go: the response says so, and so does the page from then on', async () => {
     const w = make(RELEASE_ON);
     const post = async (comment: string) => {
