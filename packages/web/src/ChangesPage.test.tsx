@@ -105,7 +105,7 @@ describe('What changed recently', () => {
     );
     expect(
       await screen.findByText(
-        "Oldest reading: 2026-11-23 11:56 UTC. Moves to Released come from the tracker's history of status changes, which is held for up to 5 minutes, so a move may be that much behind. Merges, releases and flag steps are read each time this page asks. Refresh reads all of it again.",
+        "Oldest reading: 2026-11-23 11:56 UTC. Moves to Released come from the tracker's history of status changes, which is held for up to 5 minutes, so a move may be that much behind. Merges, releases and flag steps are read each time this page asks. Refresh reads all of it again, at most once a minute.",
       ),
     ).toBeVisible();
     expect(screen.queryByText(/each time this page is opened/)).toBeNull();
@@ -122,7 +122,7 @@ describe('What changed recently', () => {
     show(() => jsonResponse(200, changes()));
     expect(
       await screen.findByText(
-        'Oldest reading: 2026-11-23 12:00 UTC. Every kind is read each time this page asks. Refresh reads all of it again.',
+        'Oldest reading: 2026-11-23 12:00 UTC. Every kind is read each time this page asks. Refresh reads all of it again, at most once a minute.',
       ),
     ).toBeVisible();
   });

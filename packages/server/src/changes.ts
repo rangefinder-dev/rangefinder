@@ -28,6 +28,35 @@ import { isRepo, MAX_MENTION_KEYS, PortUnavailableError } from '@rangefinder-dev
  * kind of line and no other.
  */
 
+/** What the answer says when afresh was asked for sooner than the bound allows. */
+export const FRESH_SOONER =
+  'You asked to read afresh less than a minute after the last time, so this answer is from what was already held. Try again in a minute.';
+/** How often one person may have what the tracker holds dropped: it is held for everyone. */
+export const FRESH_EVERY_MS = 60_000;
+const MAX_FRESH_PEOPLE = 500;
+
+/**
+ * Who asked afresh, and when: at most once in FRESH_EVERY_MS for one person. Dropping what the
+ * tracker holds costs everybody their next reading, so it is not to be had for the asking.
+ */
+export class FreshAsks {
+  readonly #last = new Map<string, number>();
+  /** Whether this person may have it now. Saying yes counts as their asking. */
+  allow(person: string, now: number): boolean {
+    const last = this.#last.get(person);
+    if (last !== undefined && now - last < FRESH_EVERY_MS) return false;
+    this.#last.delete(person);
+    this.#last.set(person, now);
+    // Bounded: the person who asked longest ago is forgotten first.
+    while (this.#last.size > MAX_FRESH_PEOPLE) {
+      const oldest = this.#last.keys().next().value;
+      if (oldest === undefined) break;
+      this.#last.delete(oldest);
+    }
+    return true;
+  }
+}
+
 type ChangesDeps = Pick<Deps, 'tracker' | 'config' | 'clock' | 'sourceControl' | 'releases' | 'flags'>;
 
 /** How many repos are searched for merges. More, and the answer says how many were not. */
@@ -49,12 +78,19 @@ export async function buildChanges(
   team: string | null,
   window: ChangeWindow,
   options: {
-    /** The person asked for everything again (Refresh): what the tracker holds of earlier readings is dropped first. */
+    /**
+     * The person asked for everything again (Refresh): what the tracker holds of earlier readings
+     * is dropped first. The tracker cannot forget only what this page reads, so it forgets all it
+     * holds, and the caller bounds how often one person may ask (`FreshAsks`).
+     */
     fresh?: boolean;
+    /** Afresh was asked for and not given: sooner than the bound allows. The answer says so. */
+    freshRefused?: boolean;
   } = {},
 ): Promise<ChangesResponse> {
   if (options.fresh === true) deps.tracker.forget?.();
   const now = deps.clock.now();
+  const sooner = options.freshRefused === true ? [FRESH_SOONER] : [];
   // The one reading that may be older than this answer: the tracker's history, where it holds one.
   let oldest = now.getTime();
   let heldMinutes: number | null = null;
@@ -250,7 +286,7 @@ export async function buildChanges(
     lines: ordered.lines,
     notShown: ordered.notShown,
     cannotSee: [...CHANGES_CANNOT_SEE],
-    notes: notes.slice(0, 20),
+    notes: [...sooner, ...notes].slice(0, 20),
   };
 }
 

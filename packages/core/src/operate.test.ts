@@ -48,6 +48,25 @@ describe('what changed recently', () => {
     expect(cut.lines[0]?.what).toBe(`n${MAX_CHANGE_LINES + 6}`);
   });
 
+  it('two releases placed at the same moment (both held at the start of the window) list the newer release day first', () => {
+    const since = new Date('2026-11-22T12:00:00.000Z');
+    const until = new Date('2026-11-23T12:00:00.000Z');
+    const release = (day: string): ChangeLine => ({
+      at: since.toISOString(),
+      dayOnly: true,
+      day,
+      kind: 'release',
+      what: `Release on ${day}`,
+      about: null,
+      url: null,
+    });
+    const ordered = orderChanges([release('2026-11-21'), release('2026-11-22'), release('2026-11-20')], {
+      since,
+      until,
+    });
+    expect(ordered.lines.map((line) => line.day)).toEqual(['2026-11-22', '2026-11-21', '2026-11-20']);
+  });
+
   it('a line holds no person: the schema has no field for one, and refuses one that is sent', () => {
     const response: ChangesResponse = {
       team: null,

@@ -58,6 +58,9 @@ function setup(
   });
   const composed = compose(config, {});
   const asked: Array<{ repo: string; mentions: readonly string[] }> = [];
+  /** How many times the tracker was told to forget what it holds, and the clock a test may move. */
+  const forgot = { times: 0 };
+  const clock = { ms: NOW.getTime() };
   const sourceControl =
     options.pulls === 'none'
       ? null
@@ -104,12 +107,16 @@ function setup(
     ...composed,
     tracker: new Proxy(composed.tracker, {
       get: (target, name) =>
-        name === 'stageHistory'
-          ? stageHistory
-          : (Reflect.get(target, name, target)?.bind?.(target) ?? Reflect.get(target, name, target)),
+        name === 'forget'
+          ? () => {
+              forgot.times += 1;
+            }
+          : name === 'stageHistory'
+            ? stageHistory
+            : (Reflect.get(target, name, target)?.bind?.(target) ?? Reflect.get(target, name, target)),
     }),
     sourceControl,
-    clock: { now: () => NOW },
+    clock: { now: () => new Date(clock.ms) },
     releases: {
       darkLabel: 'dark',
       listVersions: async () => ({
@@ -146,7 +153,7 @@ function setup(
     const res = await app.request(path);
     return { status: res.status, body: (await res.json()) as ChangesResponse & { error?: string } };
   };
-  return { get, asked };
+  return { get, asked, forgot, clock };
 }
 
 test('lists, newest first, the merges to the main line, the releases, the flag steps and the moves to Released of the window, each with when, what, the slice in plain words and a link out', async () => {
@@ -329,4 +336,24 @@ test("a release's day is the site's local day, with no time: one marked released
   expect(said.notes).toContain(
     "A release has a day and no time, and the day is the tracker site's own: releases dated from a day before the window to a day after now are listed, so that none is missed in any time zone.",
   );
+});
+
+test('asking afresh drops what the tracker holds at most once a minute for one person: asked again sooner, the answer is from what is held and says so', async () => {
+  const { get, forgot, clock } = setup();
+  const SOONER =
+    'You asked to read afresh less than a minute after the last time, so this answer is from what was already held. Try again in a minute.';
+  const first = (await get('/api/changes?window=24h&fresh=1')).body;
+  expect(forgot.times).toBe(1);
+  expect(first.notes).not.toContain(SOONER);
+  clock.ms += 30_000;
+  const again = (await get('/api/changes?window=24h&fresh=1')).body;
+  expect(forgot.times).toBe(1);
+  expect(again.notes).toContain(SOONER);
+  // Without asking afresh nothing is forgotten, and nothing is said of it.
+  const plain = (await get('/api/changes?window=24h')).body;
+  expect(forgot.times).toBe(1);
+  expect(plain.notes).not.toContain(SOONER);
+  clock.ms += 31_000;
+  expect((await get('/api/changes?window=24h&fresh=1')).body.notes).not.toContain(SOONER);
+  expect(forgot.times).toBe(2);
 });

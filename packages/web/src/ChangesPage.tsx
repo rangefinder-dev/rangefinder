@@ -52,7 +52,7 @@ function Listed({ changes }: { changes: ChangesResponse }) {
         {changes.historyHeldMinutes === null
           ? 'Every kind is read each time this page asks.'
           : `Moves to Released come from the tracker's history of status changes, which is held for up to ${changes.historyHeldMinutes} minute${changes.historyHeldMinutes === 1 ? '' : 's'}, so a move may be that much behind. Merges, releases and flag steps are read each time this page asks.`}{' '}
-        Refresh reads all of it again.
+        Refresh reads all of it again, at most once a minute.
       </p>
       {changes.notes.length > 0 && (
         <ul aria-label="About this reading" className="muted">

@@ -106,6 +106,8 @@ export function orderChanges(
       (a, b) =>
         Date.parse(b.one.at) - Date.parse(a.one.at) ||
         ORDER[a.one.kind] - ORDER[b.one.kind] ||
+        // Two days placed at one moment (both held at the window's edge): the later day first.
+        (b.one.day ?? '').localeCompare(a.one.day ?? '') ||
         a.place - b.place,
     )
     .map(({ one }) => one);
