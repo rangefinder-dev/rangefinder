@@ -2609,8 +2609,15 @@ export class JiraTracker implements Tracker {
 
   /** One request, for the item's type and parent only: see `Tracker.isSlice`. */
   async isSlice(key: string): Promise<boolean> {
-    const issue = await this.#issue(key, ['issuetype', 'parent']);
-    return issue !== null && isSliceIssueType(this.#config, typeName(issue));
+    // The labels are asked for only where a label can make an item an incident or a toil item,
+    // which is then that and no slice: the same decision every list goes by (`recognisedAs`).
+    const fields = ['issuetype', 'parent', ...(recognisedByLabel(this.#config) ? ['labels'] : [])];
+    const issue = await this.#issue(key, fields);
+    return (
+      issue !== null &&
+      isSliceIssueType(this.#config, typeName(issue)) &&
+      recognisedAs(this.#config, typeName(issue), issue.fields.labels) === null
+    );
   }
 
   async #issue(key: string, fields: string[]): Promise<Issue | null> {

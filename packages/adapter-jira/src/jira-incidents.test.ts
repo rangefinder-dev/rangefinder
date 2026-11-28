@@ -264,3 +264,19 @@ test('where the scope is by sprints, incidents and toil items are not limited to
   expect((await tracker.listToil?.({}))?.problems.map((problem) => problem.message)).toEqual([SAID]);
   expect(jira.calls.some((call) => call.path.includes('/agile/'))).toBe(false);
 });
+
+test('a story labelled as an incident or a toil item is not a slice to the one small read made for the gates, and that read is still one request', async () => {
+  const { jira, tracker } = over(
+    [
+      issue('CLAIM-950', 'Story', 'ready', { labels: ['Incident'] }),
+      issue('CLAIM-951', 'Story', 'ready', { labels: ['toil'] }),
+      issue('CLAIM-952', 'Story', 'ready'),
+    ],
+    { incidents: { label: 'incident' }, toil: { label: 'toil' } },
+  );
+  expect(await tracker.isSlice('CLAIM-950')).toBe(false);
+  expect(await tracker.isSlice('CLAIM-951')).toBe(false);
+  const before = jira.calls.length;
+  expect(await tracker.isSlice('CLAIM-952')).toBe(true);
+  expect(jira.calls.length - before).toBe(1);
+});
