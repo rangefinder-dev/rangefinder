@@ -157,6 +157,12 @@ The five parts are always in the book's order.
 - **Where it comes from.** The history the report has already read (when each slice was released, and when it was closed) and the Learn notes of the slices the tracker still lists, read with each ticket's other notes, once. The bound of 40 tickets read for one report is shared: slices past it, slices whose notes could not be read, and slices closed at a time the history does not give are left out, and a note under the section says how many.
 - A slice released before the history window that has not changed since is not in the history, and so not in this count: the Upstream board's line, which reads the slices released in the last 180 days, is the fuller number for today.
 
+**Toil.** With `modules.operate` on and toil items recognised (`tracker.toil`), the report has one more line, under a heading of its own before Trends: "Toil occurrences per week: week of 2026-11-16: 3; week of 2026-11-23: 1." ([operate.md](operate.md)). For each week the period touches, how many times a toil item was recorded as having happened again, by when it was recorded.
+
+- **A count only.** A week and a number: no name, no toil item, and no field for either. A test holds that.
+- **Where it comes from.** The occurrences kept on the toil items' own tickets, read as the Toil page reads them: for the team shown, at most 40 toil items, the most recently changed first. How many were not looked at, how many notes could not be read, and whether a note holds more occurrences than it keeps one by one (so that a count may be low) are each said under the line. Against the stand-in for Jira it adds one search and one listing of comments for each toil item looked at, held with the rest of the report for five minutes.
+- With Operate off, or no toil item recognised, the line is not there and nothing is read.
+
 Then **Trends**: the words above, with their figures.
 
 **A team that is not known.** Team names are matched exactly. If no ticket carries the name asked for, nothing is read for it, and the page and the report say so, name a team that differs only in letter case where there is one, and list the teams that exist. If the name is a team but the history read holds none of its tickets, parts 1 and 2 say that what was delivered and what is in progress are **not known** for that team, and parts 4 and 5 say "Not known for this team". No part says "nothing" or "none".
