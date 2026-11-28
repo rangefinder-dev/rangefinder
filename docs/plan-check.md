@@ -16,6 +16,14 @@ rangefinder plan check CLAIM-1 --file reply.md --guidance ../claims-service --gu
 
 The report lists what to challenge, most serious first, and each task's risk tier with what it asks of people. Then you decide.
 
+## What the pack asks for
+
+"What makes a good plan" in the pack asks what the book's prompt for a plan before the code asks: the tasks, each one reviewable and deployable by itself, in the order they would be done; what is reused; anything new and why nothing existing will do; interfaces agreed first; **the flag: its one name, the same in every repo, the one place in each repo where it is checked, and a task to remove it afterwards**; any change to stored data, **how the old code and the new both work with it, and what the old path does with records created while the flag was on**; a risk tier for each task with its reason and what it touches; the open questions, and anything in the slice that was unclear; and that the plan is about a page. The format, the files, how each task is verified and any step made by hand at deploy are the pack's own, and stay.
+
+## The data identifier in the context pack
+
+Where the config file holds an environment map that gives an environment's `dataIdentifier` ([systems.md](systems.md)), the pack has a short "Test data" section listing each, by environment, saying stand-in or real. It is information for whoever writes the tests: a test creates the data it needs, marks it this way, and finds it by its mark. With no map, or a map that gives none, the pack is byte for byte what it was. The map is config, the operator's own words, so it is not fenced; each convention is made one line.
+
 ## The whys in the context pack
 
 With the Specify module on, where the slice's specification says why on any line ([specify.md](specify.md), "Write down why"), the pack carries each why beside the line it belongs to, inside the same fence as the slice:
@@ -166,6 +174,7 @@ When an agent is configured, it is also asked: is there a plainly simpler approa
 The plan gets a second opinion from a reader who was not there when it was written. On the plan's section of the slice's page, beside what the rules say of the plan, **Ask for a second opinion** makes one model call.
 
 - **What the model is given: only the plan and the standing guidance.** Not the conversation the plan was drafted in, not the notes made while exploring the code, not the context pack, and not the slice's ticket. It is told it did not write the plan and starts fresh.
+- **Evidence for each point, and no invented problems.** The prompt asks the reader to say what each point relies on (the task, or the line of the guidance), as the book's prompt for challenging a plan does.
 - **What it is asked: the three challenge questions.** These are the three the model pass of `plan check` has always asked, and the answer comes back as three headed sections, always in this order:
   1. **Is there a simpler way?**
   2. **Does this already exist?**

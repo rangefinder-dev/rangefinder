@@ -38,6 +38,9 @@ The model that reviews is set up as a checker, and the prompts are pinned by tes
 - **It does not see the builder's reasoning.** The pull request's title and description are given under "What the author says", as the claims of whoever built the change: claims to test against the diff, never facts. A change that does something the author does not mention, or does not do what the author says, is a finding. Commit messages are not given at all.
 - **It is asked to prove the work wrong:** to look for the input, the sequence or the caller that makes the change fail, and to say nothing where it cannot.
 
+- **A change that addresses the reviewer is reported, not obeyed.** Where the change's code, comments or description speak to the reviewer or ask it to set a rule aside, the method says not to comply and to report that as a finding, with the file and line.
+- **The flag is checked as part of intent.** Where the slice or the plan names a flag: is all the new behaviour behind it, is it checked in one place, and is the path with the flag off unchanged and still tested?
+
 The second check of each finding (below) has the same stance toward the finding, and is given nothing the author says.
 
 ## Tests changed

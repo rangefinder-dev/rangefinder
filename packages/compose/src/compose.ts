@@ -31,6 +31,9 @@ import { TeamsConfigError, TeamsNotifier } from '@rangefinder-dev/adapter-notifi
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
 import {
   compareRank,
+  DECISION_FACTS_MARKER,
+  DecisionFactsNoteSchema,
+  decisionFactsNoteLines,
   ExpectationNoteSchema,
   expectationNoteLines,
   FeatureShapeNoteSchema,
@@ -280,6 +283,30 @@ function sampleShapeNotes(seed: ReturnType<typeof sampleData>, today: Date) {
       sliceKey: feature.key,
       marker: 'feature-shape',
       text: structuredNoteText(words.summary, note, words.more),
+      attribution,
+    });
+    // What is recorded of that decision record: the day it was decided, and its decision in one
+    // line. A note of its own kind beside the shape note. No link here has a check recorded.
+    const facts = DecisionFactsNoteSchema.parse({
+      version: 1,
+      featureKey: feature.key,
+      facts: [
+        {
+          url: 'https://wiki.example.com/claims/adr-7',
+          decidedOn: new Date(today.getTime() - 40 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+          decision: 'Every claim in the pilot is assessed by a person before it is paid.',
+          by,
+          at,
+        },
+      ],
+      by,
+      at,
+    });
+    const factWords = decisionFactsNoteLines(facts);
+    notes.push({
+      sliceKey: feature.key,
+      marker: DECISION_FACTS_MARKER,
+      text: structuredNoteText(factWords.summary, facts, factWords.more),
       attribution,
     });
   }

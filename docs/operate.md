@@ -63,12 +63,12 @@ The line is written by the account in `tracker.auth`, in the gate log Rangefinde
 
 The "What changed" tab (`/changes`) and `GET /api/changes?window=24h|3d|7d&team=...`. A list, **newest first**, for the last 24 hours (the default), 3 days or 7 days, of:
 
-| Kind              | From                                                                                                                                                                                                 |
-| :---------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Merge             | Source control, through the port Rangefinder already has: the merged pull requests into a main-line branch (`operate.mainLine`) that name a slice or task of the board, in the repos the tasks name. |
-| Release           | The tracker's versions marked released on a day the window touches.                                                                                                                                  |
-| Flag step         | The flag steps people recorded on the slices ([release.md](release.md)). Only with `modules.release` on.                                                                                             |
-| Moved to Released | The tracker's own record of status changes.                                                                                                                                                          |
+| Kind              | From                                                                                                                                                                                                    |
+| :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Merge             | Source control, through the port Rangefinder already has: the merged pull requests into a main-line branch (`operate.mainLine`) that name a slice or task of the board, in the repos the tasks name.    |
+| Release           | The tracker's versions marked released on a day the window touches.                                                                                                                                     |
+| Flag step         | The flag steps people recorded on the slices ([release.md](release.md)), each with the flag's one name where one is known ("Flag claims.photo-upload recorded as off"). Only with `modules.release` on. |
+| Moved to Released | The tracker's own record of status changes.                                                                                                                                                             |
 
 Each line says **when, what, and the slice or feature in plain words, with a link out**: "Merged to main in insurer/claims-service: pull request #17, ... CLAIM-11, a task of Claim for one item (CLAIM-1), part of Make a claim". A pull request opens in source control; a slice and a release open their page here.
 

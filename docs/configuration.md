@@ -36,6 +36,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `release`       | no       | Proof and release: the flag level, the environments, the dark label and the release owners. Only read with `modules.release` on. See below.            |
 | `reporting`     | no       | Flow measures and the report: how many weeks of history are read. Only read with `modules.reporting` on. See below.                                    |
 | `review`        | no       | The review's second check of each finding: on or off, and how many findings it checks. See below.                                                      |
+| `systems`       | no       | Systems you do not control: `environmentMap`, the team's environment map. Only in the file, shown read-only. See below and [systems.md](systems.md).   |
 
 ## `modules`
 
@@ -370,15 +371,49 @@ specify:
     perDay: 100
 ```
 
-| Setting                          | Meaning                                                                                                                                                                                                                               |
-| :------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `documents.kind`                 | `confluence`: Confluence Cloud, read-only. There is no other kind yet.                                                                                                                                                                |
-| `documents.baseUrl`              | The site address only, https, with no path (not even `/wiki`). A link is read only when its host is exactly this one.                                                                                                                 |
-| `documents.emailEnv`, `tokenEnv` | The **names** of the environment variables holding the account's email address and API token. With `documents` set, the server refuses to start when either is not set.                                                               |
-| `documents.allowedSpaces`        | 1 to 50 space keys, exactly as they stand in a page's address. No wildcard. **The one account is used for whoever asks**, so anyone who can use Specify can have text pulled from these spaces: list only spaces every user may read. |
-| `documents.timeoutSeconds`       | How long one request to Confluence may take: 1 to 60, default 15.                                                                                                                                                                     |
-| `specify.limits.perPersonPerDay` | How many times one person may gather from sources in a UTC day: 1 to 1000, default 30.                                                                                                                                                |
-| `specify.limits.perDay`          | The same for everyone together: 1 to 10,000, default 200. Both are counted in the `store`; with no store nothing is counted, and `rangefinder check` says so.                                                                         |
+| Setting                          | Meaning                                                                                                                                                                                                                                                                                                                                     |
+| :------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `documents.kind`                 | `confluence`: Confluence Cloud, read-only. There is no other kind yet.                                                                                                                                                                                                                                                                      |
+| `documents.baseUrl`              | The site address only, https, with no path (not even `/wiki`). A link is read only when its host is exactly this one.                                                                                                                                                                                                                       |
+| `documents.emailEnv`, `tokenEnv` | The **names** of the environment variables holding the account's email address and API token. With `documents` set, the server refuses to start when either is not set.                                                                                                                                                                     |
+| `documents.allowedSpaces`        | 1 to 50 space keys, exactly as they stand in a page's address. No wildcard. **The one account is used for whoever asks**, so anyone who can use Specify can have text pulled from these spaces: list only spaces every user may read.                                                                                                       |
+| `documents.timeoutSeconds`       | How long one request to Confluence may take: 1 to 60, default 15.                                                                                                                                                                                                                                                                           |
+| `specify.limits.perPersonPerDay` | How many times one person may gather from sources in a UTC day: 1 to 1000, default 30.                                                                                                                                                                                                                                                      |
+| `specify.limits.perDay`          | The same for everyone together: 1 to 10,000, default 200. Both are counted in the `store`; with no store nothing is counted, and `rangefinder check` says so.                                                                                                                                                                               |
+| `specify.linksCheckedWithinDays` | How many days a linked document (a design, a solution design, a journey, a decision record) may go since a person last recorded it as checked against the code or the system before Walk the board lists it: 1 to 3650, default 90. `null` turns the advice off, and nothing is then read for it. See [documentation.md](documentation.md). |
+
+## `systems`
+
+The environment map: which of the team's environments talks to a stand-in for another team's system and which to the real one. Only in this file: it is config with a named owner, and the app shows it and never writes it. [systems.md](systems.md) has the whole of it.
+
+```yaml
+systems:
+  environmentMap:
+    owner: The technical lead
+    lastChanged: 2026-11-20
+    environments:
+      - name: test
+        talksTo: stand-in
+        dataIdentifier: Prefix every reference with RF-TEST-
+        checkedAgainstRealOn: 2026-11-02
+      - name: pre-production
+        talksTo: real
+        slotOwner: The billing team
+        alwaysAvailable: false
+```
+
+| Setting                                  | Meaning                                                                                       |
+| :--------------------------------------- | :-------------------------------------------------------------------------------------------- |
+| `systems.environmentMap.owner`           | Who keeps the map true: a role or a name. Required where there is a map.                      |
+| `systems.environmentMap.lastChanged`     | The day the map was last changed, as whoever changed the file wrote it. Optional.             |
+| `systems.environmentMap.environments`    | 1 to 20 environments, each named once.                                                        |
+| `...environments[].name`                 | One of `release.environments`: the name evidence is reported against.                         |
+| `...environments[].talksTo`              | `stand-in` or `real`.                                                                         |
+| `...environments[].system`               | What it talks to, in words. Optional.                                                         |
+| `...environments[].dataIdentifier`       | How this environment's test data is told from others'. Optional. Carried in the context pack. |
+| `...environments[].slotOwner`            | Who owns the slot or booking. Optional.                                                       |
+| `...environments[].alwaysAvailable`      | `true` or `false`. Left out: not said.                                                        |
+| `...environments[].checkedAgainstRealOn` | A stand-in only: the day it was last checked against the real system. Optional.               |
 
 ## `reporting`
 

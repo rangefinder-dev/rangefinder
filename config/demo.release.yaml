@@ -35,3 +35,29 @@ release:
   # With local identity the one local person may record the decision; a shared server lists its
   # release owners here by the address they sign in with.
   owners: []
+# The environment map (docs/systems.md): which environment talks to a stand-in for billing and
+# which to the real system. Evidence then says which it was made against, and an example proved
+# only against the stand-in is pointed out (QUOTE-4 in the sample). The map is config: it has an
+# owner, and the app only shows it.
+systems:
+  environmentMap:
+    owner: The technical lead
+    lastChanged: 2026-11-20
+    environments:
+      - name: test
+        talksTo: stand-in
+        system: A stand-in for billing, in our own test environment
+        dataIdentifier: Prefix every reference and customer name with RF-TEST-
+        alwaysAvailable: true
+      - name: pre-production
+        talksTo: real
+        system: The shared billing integration environment, shared with three other projects
+        dataIdentifier: Prefix every reference and customer name with RF-PRE-
+        slotOwner: The billing team
+        alwaysAvailable: false
+      - name: production
+        talksTo: real
+        system: Billing in production, with two test accounts by agreement
+        dataIdentifier: Only the two agreed test accounts, RF-PROD-1 and RF-PROD-2
+        slotOwner: The billing team
+        alwaysAvailable: true

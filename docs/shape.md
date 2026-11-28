@@ -34,6 +34,26 @@ Where an organisation calls the work before delivery "discovery", it maps onto f
 - **On the page a link opens in a new tab** and says so, and its label is shown as text, never as markup.
 - **A slice with no design says so in a line.** In place of a link, the shape may hold one line (at most 300 characters) saying why none is needed: "No user interface: a nightly job." The same for the solution design. A slice has the link or the line, never both: setting one takes the other away.
 
+## Decision records
+
+A decision record is a recorded document: dated, and then left alone. Rangefinder builds no page for one and no editor. The link is the feature's; what more is kept is the **day it was decided** and its **decision in one line** (at most 200 characters, stated as a rule or a direction), both optional.
+
+They are kept in a note of their own kind, `decision-records`, on the feature's own ticket beside the shape note, keyed to the link's address. The stored shape of the `feature-shape` note is unchanged, and a version that does not know the new note ignores it:
+
+```
+Decision records of the feature CLAIM: when each was decided and what it says. Kept by Rangefinder: change it there, not here.
+- Decided 2026-10-20: Every claim in the pilot is assessed by a person before it is paid. https://wiki.example.com/claims/adr-7 (recorded by Priya Nair on 2026-11-25)
+Kept by Rangefinder. It reads the next line, so please leave it as it is.
+{"version":1,"featureKey":"CLAIM","facts":[...],"earlier":[...],"by":"Priya Nair","at":"..."}
+```
+
+- **The feature's page lists them newest first** by the day decided, those with no day after them in the order they were linked, each with its one line.
+- **Recording is one explicit act** (`POST /api/features/:key/shape` with `type: describe-decision-record`, `url`, and `decidedOn` and `decision`), only for an address linked now. Recording again keeps the earlier entry (the last five); with neither a day nor a line, what was recorded is taken away and kept as earlier.
+- **A note that cannot be read is never written over**: the page says so, lists the links without their days and lines, and recording is refused.
+- **What belongs in the line.** What you mean to constrain: how a thing is decided, not this feature's current values. A reader, and an agent more so, will take everything in a decision record as a rule.
+
+Each link also says when it was last checked against the code or the system, as a person recorded it: see [documentation.md](documentation.md).
+
 ## The names
 
 The designer and the technical lead of a slice: two optional names, free text, as typed, at most 80 characters each.
@@ -143,7 +163,7 @@ Trying it: `rangefinder serve --config config/demo.specify.yaml`, open `CLAIM-1`
 
 ## Not built
 
-- **A "draft solution design" offer.** A model is not asked to draft a solution design, or a design. Out of scope for this change.
+- **A "draft solution design" offer from a model.** Rangefinder asks no model to draft a solution design, a design or a decision record. The Shape section and the feature's page offer a prompt to copy into your own agent instead ([documentation.md](documentation.md), "Prompts to copy").
 - **A gate on shaped and not started.** It advises only.
 - **Reading a link.** No page behind a link is fetched, checked or summarised, and a link that no longer answers is not noticed.
 - **Recognising spikes and enabling work anywhere but Jira and the sample data.**

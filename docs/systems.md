@@ -26,17 +26,17 @@ systems:
         alwaysAvailable: false
 ```
 
-| Setting                | Meaning                                                                                                    |
-| :--------------------- | :--------------------------------------------------------------------------------------------------------- |
-| `owner`                | Who keeps the map true: a role or a name. Required.                                                        |
-| `lastChanged`          | The day the map was last changed, written by whoever changed the file. Optional.                           |
-| `name`                 | The environment, by the name evidence is reported against: one of `release.environments`.                  |
-| `talksTo`              | `stand-in` or `real`. One answer for each environment.                                                     |
-| `system`               | What it talks to, in words: which system, which of its environments, who else shares it. Optional.         |
-| `dataIdentifier`       | How this environment's test data is told from everybody else's. Optional.                                  |
-| `slotOwner`            | Who owns the slot or the booking. Optional.                                                                |
-| `alwaysAvailable`      | `false` where it has to be booked. Left out: not said.                                                     |
-| `checkedAgainstRealOn` | A stand-in only: the day it was last checked against the real system. Optional; refused on a real one.     |
+| Setting                | Meaning                                                                                                |
+| :--------------------- | :----------------------------------------------------------------------------------------------------- |
+| `owner`                | Who keeps the map true: a role or a name. Required.                                                    |
+| `lastChanged`          | The day the map was last changed, written by whoever changed the file. Optional.                       |
+| `name`                 | The environment, by the name evidence is reported against: one of `release.environments`.              |
+| `talksTo`              | `stand-in` or `real`. One answer for each environment.                                                 |
+| `system`               | What it talks to, in words: which system, which of its environments, who else shares it. Optional.     |
+| `dataIdentifier`       | How this environment's test data is told from everybody else's. Optional.                              |
+| `slotOwner`            | Who owns the slot or the booking. Optional.                                                            |
+| `alwaysAvailable`      | `false` where it has to be booked. Left out: not said.                                                 |
+| `checkedAgainstRealOn` | A stand-in only: the day it was last checked against the real system. Optional; refused on a real one. |
 
 Text is plain, on one line. An unknown setting is rejected by name, as everywhere in the file. One to twenty environments, each named once.
 

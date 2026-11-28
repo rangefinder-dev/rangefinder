@@ -27,6 +27,8 @@ In the tracker, on the slice's ticket, as notes Rangefinder writes and reads bac
 | `release-decision`    | Release owners' decisions for the last few releases (five entries)                                                      | A release owner in the app                                      |
 | `gate-answer`         | The whole comment given when a decision or a flag step broke a gate, with the act it answers ([operate.md](operate.md)) | People in the app                                               |
 
+With an environment map in the config file, every piece of evidence says whether it was made against a stand-in or the real system, and an example proved only against a stand-in is pointed out, here and on a release's page: see [systems.md](systems.md). A slice's flag has one name (`flag-name`, below, "The flag's one name").
+
 Learn keeps two more notes on the slice, the expectation and the Learn decision: see [learn.md](learn.md). Health signals are a part of the specification: see [operate.md](operate.md). Operate keeps two kinds of note on tickets that are not slices: what an incident left behind, on the incident's own ticket, and a toil item's occurrences, on the toil item's (see [operate.md](operate.md)); no note of a slice changed for either.
 
 **Two refused tries at one flag step** each leave a gate answer. Only the later one may be taken up by the retry; the earlier says that the step was tried again and that try left an answer of its own, and never that the retry carried a comment it did not ([operate.md](operate.md), "The gate answer note").
@@ -175,6 +177,30 @@ Nothing recorded is nothing known: Rangefinder does not assume a flag is off.
 **"Off" can always be recorded.** The record holds at most 40 steps and must fit in one note. When it is full, the oldest steps are dropped to make room, the page says how many are no longer kept, and the step is recorded. Turning a flag off is the rollback: its record is never refused for want of room.
 
 **Status against flag.** A slice whose flag is recorded as on for everyone while its stage is not Released, or whose stage is Released or Closed (each called by its own name) while its flag is recorded as anything less, is pointed out: on the slice's Proof section, on the Release board, on the release's page, and in the walk-the-board summary, in both directions (slices from in testing onward and those released lately, at most 30 of them). Whichever is behind is for its owner to put right. Rangefinder moves nothing. A slice with no step recorded is never pointed out.
+
+### The flag's one name
+
+One slice, one flag, one name: the same in every repository, in the configuration, and on the ticket.
+
+- **Where the name comes from.** The approved plan, where it gives one (`flag.name`). Otherwise a person records it on the slice's Proof section, as a small note of its own kind, `flag-name`:
+
+```
+The flag of CLAIM-1 is named claims.photo-upload. Kept by Rangefinder: change it there, not here.
+Recorded by Ana Lima on 2026-11-21.
+Earlier names, newest first:
+- claims-photo-upload, until 2026-11-21 (recorded by Raj Patel on 2026-11-20)
+Kept by Rangefinder. It reads the next line, so please leave it as it is.
+{"version":1,"sliceKey":"CLAIM-1","name":"claims.photo-upload","by":"Ana Lima","at":"...","earlier":[...]}
+```
+
+- **A plan that is kept and not approved names nothing**, and the page says so. An approval counts only when it is of the plan kept now.
+- **Two different names are pointed out**: the approved plan names it one way and a person recorded another. The approved plan's is the one shown, and where the approved plan names the flag the page offers no form to record over it. The plan model holds one flag for the whole plan, so two tasks of one plan cannot name different flags; what can differ is the plan's name and the recorded one.
+- **Where it is shown.** On the ladder, beside each slice on a release's page, on the flag-step lines of "What changed recently" ("Flag claims.photo-upload recorded as on for testers"), and in the flag-removal task and its prompt ([learn.md](learn.md)).
+- The note goes by the rules every note goes by: a signed-in person's act (`POST /api/slices/:key/proof/flag-name`, with no field for who), the last five names kept, a note that cannot be read never written over, a line in the gate log. The name is read from the same reading of the ticket's notes as the rest of the Proof section, so it costs Jira nothing more; it is no part of the documents or the pack's hash.
+
+### The move to Released is offered, never made
+
+When the flag is recorded as **on for everyone** and the slice is **not yet in Released**, the slice's Proof section and the release's page offer the move: "If it is released, move it there." It is the person's own act through the ordinary move ([moves.md](moves.md)): as themselves, with their own Jira connection, every gate asked as usual and never preventing. Nothing is sent until the button is pressed. Rangefinder never moves a slice because a flag step was recorded. Where moves are off, or the person has not connected, the words stand and the move is made in the tracker.
 
 ## Releases
 
