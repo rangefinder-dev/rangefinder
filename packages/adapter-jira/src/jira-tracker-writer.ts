@@ -32,7 +32,13 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
-import { isSliceIssueType, JiraConfigError, type JiraCredentials, type JiraTrackerConfig } from './config.js';
+import {
+  isSliceIssueType,
+  JiraConfigError,
+  type JiraCredentials,
+  type JiraTrackerConfig,
+  recognisedAs,
+} from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { accountOf, COMMENT_ID, findOwnNote, noteMarkerLine } from './notes.js';
 import { type StoryGrouping, type StoryGroupingAnswer, titleKeyOf } from './platform-stories.js';
@@ -250,6 +256,30 @@ export class JiraTrackerWriter implements TrackerWriter {
     if (body === null) return null;
     const type = (parse(IssueSchema, body).fields.issuetype as { name?: unknown } | undefined)?.name;
     if (typeof type !== 'string' || !same(type, this.#config.issueTypes.feature)) return null;
+    return this.#writeNote(key, note, null);
+  }
+
+  /**
+   * A note on the ticket of an incident or a toil item: one comment per marker, replaced in
+   * place. Only on an issue the config recognises as one (`recognisedAs`), read for that alone.
+   */
+  async upsertItemNote(
+    itemKey: string,
+    input: Pick<NoteInput, 'marker' | 'text' | 'actor'>,
+  ): Promise<NoteResult | null> {
+    const note = NoteInputSchema.parse(input);
+    const key = this.#ownKey(itemKey);
+    if (!key) return null;
+    const body = await this.#request(
+      'GET',
+      `/rest/api/3/issue/${encodeURIComponent(key)}?fields=issuetype,labels`,
+      undefined,
+      true,
+    );
+    if (body === null) return null;
+    const fields = parse(IssueSchema, body).fields;
+    const type = (fields.issuetype as { name?: unknown } | undefined)?.name;
+    if (typeof type !== 'string' || recognisedAs(this.#config, type, fields.labels) === null) return null;
     return this.#writeNote(key, note, null);
   }
 

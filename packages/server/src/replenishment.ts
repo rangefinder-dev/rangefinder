@@ -84,8 +84,12 @@ export async function buildReplenishment(
   const shapedRead = options.shaped === true && config.modules.specify === true;
   // The existing advice: a team with more slices shaped and not started than the limit.
   let over: Replenishment['shapedAhead'];
+  let shapedNotLookedAt = 0;
   try {
-    over = shapedOver(await shapedAhead(deps, flight.slices, { specify: shapedRead }));
+    const all = await shapedAhead(deps, flight.slices, { specify: shapedRead });
+    over = shapedOver(all);
+    // The cut is said also when no team is over: `shapedOver` then says nothing at all.
+    shapedNotLookedAt = all.notLookedAt;
   } catch (error) {
     (options.logError ?? ((cause: unknown) => console.error(cause)))(error);
   }
@@ -118,6 +122,7 @@ export async function buildReplenishment(
     ...view,
     words: replenishmentWords(view),
     shapedRead,
+    shapedNotLookedAt,
     ...(over ? { shapedAhead: over } : {}),
     notes: notes.slice(0, 10),
   };

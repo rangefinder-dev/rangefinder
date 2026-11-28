@@ -292,15 +292,21 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
   // Each answer with the step it was given with, or the later step that took it up. One the
   // ticket holds with no step at all is shown too, and says so: it never reads as a step's.
   const gateAnswers: FlagGateAnswer[] = placeFlagAnswers(answered.answers, flag.steps).flatMap(
-    ({ answer, step, exact, spent, spentBy }): FlagGateAnswer[] => {
+    ({ answer, step, exact, spent, spentBy, replacedBy }): FlagGateAnswer[] => {
       if (answer.act.kind !== 'flag-step') return [];
       const rung = answer.act.rung;
       if (step === null && spent !== undefined) {
         // Kept and shown, and never usable again: it answers no later step.
         const why =
-          spent === 'superseded'
-            ? `the step was recorded again on ${(spentBy?.at ?? '').slice(0, 10)} with a comment of its own, which stands in its place.`
-            : `another step of the flag was recorded on ${(spentBy?.at ?? '').slice(0, 10)}, so it was never taken up.`;
+          spent === 'replaced'
+            ? `the step was tried again on ${(replacedBy ?? '').slice(0, 10)} and that try left an answer of its own, which ${
+                spentBy
+                  ? `the step recorded on ${spentBy.at.slice(0, 10)} took up.`
+                  : 'is the one the next such step takes up.'
+              }`
+            : spent === 'superseded'
+              ? `the step was recorded again on ${(spentBy?.at ?? '').slice(0, 10)} with a comment of its own, which stands in its place.`
+              : `another step of the flag was recorded on ${(spentBy?.at ?? '').slice(0, 10)}, so it was never taken up.`;
         return [
           {
             rung,

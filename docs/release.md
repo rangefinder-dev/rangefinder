@@ -27,7 +27,9 @@ In the tracker, on the slice's ticket, as notes Rangefinder writes and reads bac
 | `release-decision`    | Release owners' decisions for the last few releases (five entries)                                                      | A release owner in the app                                      |
 | `gate-answer`         | The whole comment given when a decision or a flag step broke a gate, with the act it answers ([operate.md](operate.md)) | People in the app                                               |
 
-Learn keeps two more notes on the slice, the expectation and the Learn decision: see [learn.md](learn.md). Health signals are a part of the specification: see [operate.md](operate.md).
+Learn keeps two more notes on the slice, the expectation and the Learn decision: see [learn.md](learn.md). Health signals are a part of the specification: see [operate.md](operate.md). Operate keeps two kinds of note on tickets that are not slices: what an incident left behind, on the incident's own ticket, and a toil item's occurrences, on the toil item's (see [operate.md](operate.md)); no note of a slice changed for either.
+
+**Two refused tries at one flag step** each leave a gate answer. Only the later one may be taken up by the retry; the earlier says that the step was tried again and that try left an answer of its own, and never that the retry carried a comment it did not ([operate.md](operate.md), "The gate answer note").
 
 Each note is a line of words for whoever reads the ticket, a line asking them to leave it alone, and one line of data, replaced in place. There is one proof note for each environment, so that a build of one environment never rewrites another's. All of this needs `tracker.writes.enabled`; with it off everything can still be read and nothing can be recorded, and the pages say so.
 

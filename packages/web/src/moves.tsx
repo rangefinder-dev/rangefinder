@@ -961,7 +961,7 @@ function RightSizeQuestion({
  * The gates a move breaks, each with its reason, and the box for the person's words. It asks
  * for a comment and nothing else: with one, the move goes ahead.
  */
-function GateWords({
+export function GateWords({
   gates,
   value,
   onChange,

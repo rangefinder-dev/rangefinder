@@ -102,7 +102,7 @@ test('failNextCall fails one call and writes nothing', async () => {
   expect((await writer.upsertNote('CLAIM-1', { actor: ACTOR, marker: 'm', text: 'x' }))?.created).toBe(true);
 });
 
-test("the writer has no method beyond a note (on a slice, or on a feature's own ticket), the tasks of a plan (under a slice, or under its stories) and its test helpers", () => {
+test("the writer has no method beyond a note (on a slice, on a feature's own ticket, or on an incident's or a toil item's), the tasks of a plan (under a slice, or under its stories) and its test helpers", () => {
   expect(Object.getOwnPropertyNames(InMemoryTrackerWriter.prototype).sort()).toEqual([
     'constructor',
     'createTasks',
@@ -111,6 +111,7 @@ test("the writer has no method beyond a note (on a slice, or on a feature's own 
     'failNextCall',
     'notes',
     'upsertFeatureNote',
+    'upsertItemNote',
     'upsertNote',
   ]);
 });

@@ -84,8 +84,14 @@ export interface PlacedFlagAnswer {
    * again with a comment of its own (`spentBy`), which stands in its place. `lapsed`: another
    * step of the flag was recorded since. Left out while it may still be taken up.
    */
-  spent?: 'superseded' | 'lapsed';
+  spent?: 'superseded' | 'lapsed' | 'replaced';
   spentBy?: { rung: string; at: string };
+  /**
+   * With `replaced`: when the later answer was given that stands in this one's place. The same
+   * act was tried again, refused again, and left an answer of its own; that later one is what
+   * the retry takes up (`spentBy` is the step that took it, once there is one).
+   */
+  replacedBy?: string;
 }
 
 /**
@@ -95,7 +101,9 @@ export interface PlacedFlagAnswer {
  * answer, when it is onto the same rung, by the same person, and has no answer of its own. A
  * retry that carried its own comment supersedes the earlier answer; any other step recorded
  * since makes it lapse. Either way it is kept and shown, and never answers a later step: a gate
- * is never skipped. Nothing stored changes: this is worked out on reading.
+ * is never skipped. Of several answers left by refused tries at one act, only the last may be
+ * taken up: the earlier ones are replaced by it, and say so. Nothing stored changes: this is
+ * worked out on reading.
  */
 export function placeFlagAnswers(
   answers: readonly GateAnswer[],
@@ -121,6 +129,10 @@ export function placeFlagAnswers(
   const taken = new Set<string>();
   // Newest first, so that of several answers left by tries at one act the last is the one taken up.
   const settled = new Map<GateAnswer, PlacedFlagAnswer>();
+  // The later answer of the same person for the same rung that a step took up, or that still waits.
+  const takenFor = new Map<string, string>();
+  const waiting = new Map<string, string>();
+  const same = (answer: GateAnswer, rung: string): string => `${rung}\u0001${answer.email.toLowerCase()}`;
   for (const answer of ofFlag.slice().reverse()) {
     const held = placed.get(answer);
     if (held) {
@@ -131,14 +143,32 @@ export function placeFlagAnswers(
     const act = answer.act;
     const next = inOrder.find((step) => step.at > act.at);
     if (!next) {
-      settled.set(answer, { answer, step: null, exact: false });
+      const later = waiting.get(same(answer, act.rung));
+      if (later !== undefined) {
+        settled.set(answer, { answer, step: null, exact: false, spent: 'replaced', replacedBy: later });
+      } else {
+        waiting.set(same(answer, act.rung), act.at);
+        settled.set(answer, { answer, step: null, exact: false });
+      }
       continue;
     }
     const at = { rung: next.rung, at: next.at };
     const retry = next.rung === act.rung && next.by === answer.by;
+    const later = takenFor.get(`${id(next)}\u0001${same(answer, act.rung)}`);
     if (retry && !own.has(id(next)) && !taken.has(id(next))) {
       taken.add(id(next));
+      takenFor.set(`${id(next)}\u0001${same(answer, act.rung)}`, act.at);
       settled.set(answer, { answer, step: at, exact: false });
+    } else if (retry && later !== undefined) {
+      // The retry had no comment of its own: it took up a later answer to the same act.
+      settled.set(answer, {
+        answer,
+        step: null,
+        exact: false,
+        spent: 'replaced',
+        replacedBy: later,
+        spentBy: at,
+      });
     } else if (retry) {
       settled.set(answer, { answer, step: null, exact: false, spent: 'superseded', spentBy: at });
     } else {

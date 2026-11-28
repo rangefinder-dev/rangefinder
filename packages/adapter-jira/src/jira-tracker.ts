@@ -261,10 +261,40 @@ export class JiraTracker implements Tracker {
     if (config.incidents) {
       const how = config.incidents;
       this.listIncidents = (query) => this.#listIncidents(how, query);
+      this.getIncident = async (key) => {
+        const issue = await this.#issue(key, this.#recognisedFields());
+        if (!issue || recognisedAs(this.#config, typeName(issue), issue.fields.labels) !== 'incident') {
+          return null;
+        }
+        return this.#incidentOf(issue);
+      };
     }
     if (config.toil) {
       const how = config.toil;
       this.listToil = (query) => this.#listToil(how, query);
+      this.getToilItem = async (key) => {
+        const issue = await this.#issue(key, this.#recognisedFields());
+        if (!issue || recognisedAs(this.#config, typeName(issue), issue.fields.labels) !== 'toil') {
+          return null;
+        }
+        return this.#toilOf(issue);
+      };
+    }
+    if (config.incidents || config.toil) {
+      // One listing of the ticket's comments: only a comment by our own account is ever ours.
+      this.getItemNote = async (key, marker) => {
+        const wanted = NoteMarkerSchema.parse(marker);
+        const own = this.#ownKey(key);
+        if (!own) return null;
+        const account = await this.#account();
+        const found = await findOwnNote(
+          (path) => this.#request('GET', path, undefined, true),
+          own,
+          wanted,
+          account,
+        );
+        return found === null || found === 'gone' ? null : readNote(found.body, wanted);
+      };
     }
     const platforms = config.platformStories ? Object.entries(config.platformStories.platforms) : null;
     this.#platforms = platforms?.map(([platform, { prefixes }]) => ({ platform, prefixes })) ?? null;
@@ -862,6 +892,60 @@ export class JiraTracker implements Tracker {
 
   listIncidents?: (query: { owningTeam?: string }) => Promise<IncidentList>;
   listToil?: (query: { owningTeam?: string }) => Promise<ToilList>;
+  getIncident?: (key: string) => Promise<Incident | null>;
+  getToilItem?: (key: string) => Promise<ToilItem | null>;
+  getItemNote?: (key: string, marker: string) => Promise<TrackerNote | null>;
+
+  /** What is asked of Jira about an incident or a toil item, listed or by its key. */
+  #recognisedFields(): string[] {
+    const fields = [
+      'summary',
+      'status',
+      'issuetype',
+      'created',
+      'updated',
+      'resolutiondate',
+      'statuscategorychangedate',
+      'labels',
+    ];
+    if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
+    return fields;
+  }
+
+  /** An issue already known to be an incident, as one: open or closed, with when. */
+  #incidentOf(issue: Issue): Incident {
+    const stage = this.#stage(issue) ?? null;
+    const done =
+      (stage !== null && isReleased(stage)) ||
+      record(record(issue.fields.status)?.statusCategory)?.key === 'done';
+    // When it closed: the day Jira resolved it, or its status came to be done, or failing those its last change.
+    const closedAt = done
+      ? (utc(issue.fields.resolutiondate) ??
+        utc(issue.fields.statuscategorychangedate) ??
+        utc(issue.fields.updated))
+      : null;
+    return {
+      key: issue.key,
+      title: text(issue.fields.summary).slice(0, 1000),
+      url: this.#browseUrl(issue.key),
+      stage,
+      open: !done,
+      openedAt: utc(issue.fields.created),
+      closedAt,
+      owningTeam: this.#team(issue),
+      updatedAt: utc(issue.fields.updated),
+    };
+  }
+
+  #toilOf(issue: Issue): ToilItem {
+    return {
+      key: issue.key,
+      title: text(issue.fields.summary).slice(0, 1000),
+      url: this.#browseUrl(issue.key),
+      owningTeam: this.#team(issue),
+      updatedAt: utc(issue.fields.updated),
+    };
+  }
 
   /**
    * The tickets recognised by an issue type or a label, in the configured scope (its label, its
@@ -876,16 +960,7 @@ export class JiraTracker implements Tracker {
     visit: (issue: Issue) => void,
   ): Promise<{ beyond: boolean }> {
     const scope = this.#scopeClauses({ answer: null, retried: false }) ?? [];
-    const fields = [
-      'summary',
-      'status',
-      'issuetype',
-      'updated',
-      'resolutiondate',
-      'statuscategorychangedate',
-      'labels',
-    ];
-    if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
+    const fields = this.#recognisedFields();
     const seen = new Set<string>();
     let beyond = false;
     const ways = [
@@ -931,31 +1006,13 @@ export class JiraTracker implements Tracker {
       if (recognisedAs(this.#config, typeName(issue), issue.fields.labels) !== 'incident') return;
       const team = this.#team(issue);
       if (query.owningTeam !== undefined && team !== null && team !== query.owningTeam) return;
-      const stage = this.#stage(issue) ?? null;
-      const done =
-        (stage !== null && isReleased(stage)) ||
-        record(record(issue.fields.status)?.statusCategory)?.key === 'done';
-      // When it closed: the day Jira resolved it, or its status came to be done, or failing those its last change.
-      const closedAt = done
-        ? (utc(issue.fields.resolutiondate) ??
-          utc(issue.fields.statuscategorychangedate) ??
-          utc(issue.fields.updated))
-        : null;
+      const one = this.#incidentOf(issue);
       // Only a status this site maps as done and Jira does not: closed too long ago is counted, not listed.
-      if (done && closedAt !== null && Date.parse(closedAt) < since) {
+      if (!one.open && one.closedAt !== null && Date.parse(one.closedAt) < since) {
         notRead += 1;
         return;
       }
-      incidents.push({
-        key: issue.key,
-        title: text(issue.fields.summary).slice(0, 1000),
-        url: this.#browseUrl(issue.key),
-        stage,
-        open: !done,
-        closedAt,
-        owningTeam: team,
-        updatedAt: utc(issue.fields.updated),
-      });
+      incidents.push(one);
     };
     const open = await this.#recognised(how, 'statusCategory != Done', MAX_INCIDENTS, take);
     const closed = await this.#recognised(
@@ -993,12 +1050,7 @@ export class JiraTracker implements Tracker {
       if (query.owningTeam !== undefined && team !== null && team !== query.owningTeam) return;
       const stage = this.#stage(issue) ?? null;
       if (stage !== null && isReleased(stage)) return;
-      items.push({
-        key: issue.key,
-        title: text(issue.fields.summary).slice(0, 1000),
-        url: this.#browseUrl(issue.key),
-        owningTeam: team,
-      });
+      items.push(this.#toilOf(issue));
     });
     items.sort((a, b) => compareKeys(a.key, b.key));
     return {
@@ -2609,8 +2661,15 @@ export class JiraTracker implements Tracker {
 
   /** One request, for the item's type and parent only: see `Tracker.isSlice`. */
   async isSlice(key: string): Promise<boolean> {
-    const issue = await this.#issue(key, ['issuetype', 'parent']);
-    return issue !== null && isSliceIssueType(this.#config, typeName(issue));
+    // The labels are asked for only where a label can make an item an incident or a toil item,
+    // which is then that and no slice: the same decision every list goes by (`recognisedAs`).
+    const fields = ['issuetype', 'parent', ...(recognisedByLabel(this.#config) ? ['labels'] : [])];
+    const issue = await this.#issue(key, fields);
+    return (
+      issue !== null &&
+      isSliceIssueType(this.#config, typeName(issue)) &&
+      recognisedAs(this.#config, typeName(issue), issue.fields.labels) === null
+    );
   }
 
   async #issue(key: string, fields: string[]): Promise<Issue | null> {

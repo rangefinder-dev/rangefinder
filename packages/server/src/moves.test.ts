@@ -2773,3 +2773,77 @@ describe('right-sizing at the pull, on the default (board.askRightSize left out)
     expect(statusOf(h, 'CLAIM-2')).toBe('In Dev');
   });
 });
+
+describe('an incident on Jira is never closed past its own gate by a slice\u2019s', () => {
+  const NAME = 'Incident closed with nothing left behind';
+  const INCIDENT = {
+    key: 'CLAIM-900',
+    fields: {
+      summary: 'Queue is backing up',
+      issuetype: { name: 'Incident', subtask: false },
+      status: { name: STAGE_TO_STATUS['in-build'] },
+      labels: [],
+    },
+  };
+  /** The next reading of the item itself by the configured account fails: what it is is then not known. */
+  const failRead = (h: Harness) =>
+    h.jira.failWhen(
+      (call) =>
+        call.method === 'GET' &&
+        call.path.includes('/issue/CLAIM-900') &&
+        call.headers.authorization === authOf('bot@example.com', SHARED_TOKEN),
+      'network',
+    );
+  const world = async (release: boolean, perMinute = 60) => {
+    const h = harness(
+      {
+        modules: {
+          plan: false,
+          review: false,
+          boardSummary: true,
+          operate: true,
+          ...(release ? { release: true } : {}),
+        },
+        tracker: jira({ enabled: true, perMinute }, { incidents: { issueType: 'Incident' } }),
+      },
+      { jira: { extraIssues: [INCIDENT] } },
+    );
+    await connect(h, ADA, ADA_TOKEN);
+    const move = (body: unknown) => h.as(ADA).send('POST', '/api/issues/CLAIM-900/move', body);
+    return { h, move };
+  };
+
+  test.each([[true], [false]])(
+    'the tracker read fails (release %s): its own gate is asked, with the slice\u2019s where one guards the stage, and answering only the slice\u2019s does not move it',
+    async (release) => {
+      const { h, move } = await world(release);
+      failRead(h);
+      const asked = await move({ toStage: 'closed' });
+      expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+      expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(
+        release ? ['learn-decision', 'incident-leaves-something'] : ['incident-leaves-something'],
+      );
+      failRead(h);
+      const some = await move({ toStage: 'closed', comment: 'Crafted.', gates: ['learn-decision'] });
+      expect([some.status, some.body.error]).toEqual([409, 'comment_needed']);
+      expect(some.body.gates.map((gate: Body) => gate.id)).toContain('incident-leaves-something');
+      expect(statusOf(h, 'CLAIM-900')).toBe(STAGE_TO_STATUS['in-build']);
+      expect(h.writes()).toEqual([]);
+    },
+  );
+
+  test.each([[true], [false]])(
+    'past the bound on readings with a crafted request (release %s): it is read for what it is and asked its own gate',
+    async (release) => {
+      const { h, move } = await world(release, 1);
+      for (let n = 0; n < 5; n += 1) await move({ toStage: 'closed' });
+      const crafted = await move({ toStage: 'closed', comment: 'Crafted.', gates: ['learn-decision'] });
+      expect([crafted.status, crafted.body.error]).toEqual([409, 'comment_needed']);
+      expect(crafted.body.gates).toEqual([
+        { id: 'incident-leaves-something', name: NAME, reason: `${NAME} could not be checked just now.` },
+      ]);
+      expect(statusOf(h, 'CLAIM-900')).toBe(STAGE_TO_STATUS['in-build']);
+      expect(h.writes()).toEqual([]);
+    },
+  );
+});

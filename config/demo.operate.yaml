@@ -1,7 +1,10 @@
 # The demo with Operate switched on, with Specify and proof and release: the same sample data.
 # CLAIM-1 has two health signals on its specification; release 2026.11 holds slices with and
 # without them, so its page and a decision to release show the gate; and the What changed tab
-# lists the merges, flag steps and moves of the sample. Held in memory: a restart puts it back.
+# lists the merges, flag steps and moves of the sample. The Team board's top row shows an open
+# incident (OPS-1) and a main line that is red; OPS-2 is closed and left a test and an alert,
+# OPS-3 is closed with nothing recorded (the walk lists it); and the Toil tab has two toil items
+# with occurrences. Held in memory: a restart puts it back.
 # "demo: true" switches safety checks off. Never use it with a real tracker.
 
 server:

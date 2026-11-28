@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { BoardTopRow } from './BoardTopRow';
+import { ModulesContext } from './modules';
 
 const row = {
   asOf: '2026-11-23T09:00:00.000Z',
@@ -113,5 +114,23 @@ describe('the Team board’s top row', () => {
     expect(container.textContent).toBe('');
     show();
     expect(screen.queryByRole('heading', { name: /incidents/i })).toBeNull();
+  });
+
+  it('with Operate on each incident opens its page in Rangefinder, and its ticket is still one link away; with it off there is no such page to open', () => {
+    render(
+      <ModulesContext.Provider
+        value={{ plan: false, review: false, boardSummary: true, operate: true } as never}
+      >
+        <MemoryRouter>
+          <BoardTopRow row={row as never} />
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    const list = screen.getByRole('list', { name: 'Open production incidents' });
+    expect(within(list).getByRole('link', { name: 'OPS-1' })).toHaveAttribute('href', '/incidents/OPS-1');
+    expect(within(list).getByRole('link', { name: 'OPS-4' })).toHaveAttribute('href', '/incidents/OPS-4');
+    expect(
+      within(list).getByRole('link', { name: 'Open OPS-4 in the tracker (opens in a new tab)' }),
+    ).toHaveAttribute('href', 'https://tracker.example/browse/OPS-4');
   });
 });

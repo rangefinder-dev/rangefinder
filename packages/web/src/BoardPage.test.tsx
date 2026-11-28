@@ -375,4 +375,61 @@ describe('released and not decided, in the walk', () => {
     await screen.findByRole('heading', { level: 1 });
     expect(screen.queryByRole('heading', { name: 'Released and not decided' })).toBeNull();
   });
+
+  it('lists the incidents closed in the last 30 days that left nothing recorded, oldest first, each opening its page; says the count, how many are not listed and how many were not looked at', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        incidents: {
+          days: 30,
+          count: 12,
+          listed: [
+            {
+              key: 'OPS-3',
+              title: 'Quote page timed out',
+              closedAt: '2026-11-12T22:30:00.000Z',
+              unreadable: false,
+            },
+            { key: 'OPS-8', title: 'Login failed', closedAt: null, unreadable: true },
+          ],
+          more: 10,
+          notLookedAt: 5,
+          notes: ['Only the 200 most recently updated incidents were read.'],
+        },
+      }),
+    );
+    renderBoard();
+    const section = (
+      await screen.findByRole('heading', { name: 'Incidents closed with nothing left behind' })
+    ).closest('section') as HTMLElement;
+    expect(section).toHaveTextContent(
+      '12 incidents closed in the last 30 days have nothing recorded of what they left behind.',
+    );
+    const rows = within(section).getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'OPS-3 Quote page timed out: closed 2026-11-12.',
+      'OPS-8 Login failed: closed on a day not known. Its note of what it left behind cannot be read.',
+    ]);
+    expect(within(section).getByRole('link', { name: 'OPS-3' })).toHaveAttribute('href', '/incidents/OPS-3');
+    expect(section).toHaveTextContent('And 10 more.');
+    expect(section).toHaveTextContent('5 more closed incidents were not looked at.');
+    expect(section).toHaveTextContent('Only the 200 most recently updated incidents were read.');
+    expect(section).toHaveTextContent('This advises: nothing is moved or reopened by it.');
+  });
+
+  it('with none closed with nothing recorded the walk says nothing of incidents, unless some were not looked at', async () => {
+    const none = { days: 30, count: 0, listed: [], more: 0, notLookedAt: 0, notes: [] };
+    mockFetch(jsonResponse(200, { ...board, incidents: none }));
+    const first = renderBoard();
+    await screen.findByText(board.summary.headline);
+    expect(screen.queryByRole('heading', { name: 'Incidents closed with nothing left behind' })).toBeNull();
+    first.unmount();
+    forgetEverything();
+    mockFetch(jsonResponse(200, { ...board, incidents: { ...none, notLookedAt: 3 } }));
+    renderBoard();
+    const section = (
+      await screen.findByRole('heading', { name: 'Incidents closed with nothing left behind' })
+    ).closest('section') as HTMLElement;
+    expect(section).toHaveTextContent('3 more closed incidents were not looked at.');
+  });
 });

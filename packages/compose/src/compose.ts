@@ -38,8 +38,12 @@ import {
   featureShapeNoteLines,
   fundNoteLines,
   isInDelivery,
+  LEFT_BEHIND_MARKER,
   LearnDecisionNoteSchema,
+  LeftBehindNoteSchema,
   learnDecisionNoteLines,
+  leftBehindLines,
+  occurrenceLines,
   RoughCountNoteSchema,
   roughCountNoteLines,
   ShapeNoteSchema,
@@ -47,6 +51,8 @@ import {
   shapeNoteLines,
   sliceCardNoteLines,
   stageIndex,
+  TOIL_OCCURRENCES_MARKER,
+  ToilOccurrencesNoteSchema,
 } from '@rangefinder-dev/core';
 import type {
   AgentRuntime,
@@ -121,10 +127,17 @@ export type Env = Record<string, string | undefined>;
  * The one place that knows which adapters are in use.
  * Secrets come from the environment, by the names the config gives; they are never in the config itself.
  */
-export function compose(config: RangefinderConfig, env: Env = process.env): Deps {
+export function compose(
+  config: RangefinderConfig,
+  env: Env = process.env,
+  options: ComposeOptions = {},
+): Deps {
+  // The sample is dated from the clock given, where one is: never from another clock beside it.
+  const today = options.today ?? options.clock;
   const { tracker, trackerWriter, trackerMoves, configuredAccount, releases, flags } = makeTracker(
     config,
     env,
+    today,
   );
   return {
     config,
@@ -139,14 +152,24 @@ export function compose(config: RangefinderConfig, env: Env = process.env): Deps
     notifier: makeNotifier(config, env),
     documents: makeDocuments(config, env),
     identity: makeIdentity(config),
-    clock: { now: () => new Date() },
+    clock: options.clock ?? { now: () => new Date() },
   };
+}
+
+/** What compose may be given beside the config and the environment. */
+export interface ComposeOptions {
+  /** The clock in use, and the one the sample data is dated from. Left out: the real one. */
+  clock?: Clock;
+  /** Only what "today" is for the sample data, where the clock in use is left as it is. */
+  today?: Clock;
 }
 
 /** The tracker and its writer alone: also what is rebuilt when a tracker setting is changed in the app. */
 export function makeTracker(
   config: RangefinderConfig,
   env: Env,
+  /** What "today" is for the sample data. Left out: the real clock. */
+  today?: Clock,
 ): {
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
@@ -155,7 +178,7 @@ export function makeTracker(
   releases: Releases | null;
   flags: Flags | null;
 } {
-  const made = makeTrackerAlone(config, env);
+  const made = makeTrackerAlone(config, env, today);
   if (config.modules.release !== true) return { ...made, releases: null, flags: null };
   // The one adapter there is: a person's record on the slice, kept through the same tracker and
   // its writer. A flag service would be another case here, and nothing else would change.
@@ -165,6 +188,7 @@ export function makeTracker(
 function makeTrackerAlone(
   config: RangefinderConfig,
   env: Env,
+  today?: Clock,
 ): {
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
@@ -172,7 +196,7 @@ function makeTrackerAlone(
   configuredAccount: PersonCredential | null;
   releases: Releases | null;
 } {
-  const made = makeBareTracker(config, env);
+  const made = makeBareTracker(config, env, today);
   // With the Specify module on, a slice is read with the examples of its specification where it
   // has one. With it off the tracker is handed on untouched, exactly as it always was.
   return config.modules.specify === true && config.tracker.kind !== 'none'
@@ -364,6 +388,75 @@ function sampleLearnNotes(seed: ReturnType<typeof sampleData>, today: Date) {
 }
 
 /**
+ * Operate's sample notes: the incident OPS-2, closed, left a test and an alert behind, recorded
+ * in the hours after it closed. OPS-3, closed, has nothing recorded, and OPS-1 is still open.
+ * Every address is invented. Invented, like the rest.
+ */
+function sampleOperateNotes(seed: ReturnType<typeof sampleData>, today: Date) {
+  const notes: Array<{ sliceKey: string; marker: string; text: string; attribution: string }> = [];
+  // The two toil items have happened again, the first more often and more lately than the second.
+  const ago = (days: number): string =>
+    new Date(today.getTime() - days * 24 * 3600_000 - 3600_000).toISOString();
+  const happened: Array<[string, Array<[number, string?]>]> = [
+    ['TOIL-1', [[70], [45, 'Stuck after the weekly deploy.'], [20], [9, 'Stuck again after a deploy.'], [2]]],
+    ['TOIL-2', [[60, 'The supplier file arrived late.'], [12]]],
+  ];
+  for (const [key, days] of happened) {
+    if (!seed.toil?.some((item) => item.key === key)) continue;
+    const held = ToilOccurrencesNoteSchema.parse({
+      v: 1,
+      item: key,
+      earlier: 0,
+      occurrences: days.map(([before, note]) => ({
+        at: ago(before),
+        ...(note === undefined ? {} : { note }),
+        by: 'Sam Okoro',
+        email: 'sam@example.com',
+      })),
+    });
+    const words = occurrenceLines(held);
+    notes.push({
+      sliceKey: key,
+      marker: TOIL_OCCURRENCES_MARKER,
+      text: structuredNoteText(words.summary, held, words.more),
+      attribution: noteAttribution({ id: 'sample', name: 'Sam Okoro', email: 'sam@example.com' }),
+    });
+  }
+  const closed = seed.incidents?.find((one) => one.key === 'OPS-2')?.closedAt;
+  if (closed != null) {
+    const after = (hours: number): string => new Date(Date.parse(closed) + hours * 3600_000).toISOString();
+    const left = LeftBehindNoteSchema.parse({
+      v: 1,
+      incident: 'OPS-2',
+      entries: [
+        {
+          kind: 'test',
+          value: 'https://github.example.com/insurer/claims-service/pull/31',
+          by: 'Priya Nair',
+          email: 'priya@example.com',
+          at: after(3),
+        },
+        {
+          kind: 'alert',
+          value: 'Receipt upload failures over 5% for 5 minutes',
+          by: 'Sam Okoro',
+          email: 'sam@example.com',
+          at: after(22),
+        },
+      ],
+    });
+    const words = leftBehindLines(left);
+    notes.push({
+      sliceKey: 'OPS-2',
+      marker: LEFT_BEHIND_MARKER,
+      text: structuredNoteText(words.summary, left, words.more),
+      attribution: noteAttribution({ id: 'sample', name: 'Sam Okoro', email: 'sam@example.com' }),
+    });
+  }
+  return notes;
+}
+
+/**
  * The sample data's slicing notes, only where the reporting module is on (so that the roadmap
  * has forecasts to hold a needed-by point against): two slices in delivery with a slice card
  * and a needed-by point, one earlier than its forecast and one well after; a proposed slice
@@ -453,6 +546,7 @@ function sampleSlicingNotes(seed: ReturnType<typeof sampleData>, today: Date) {
 function makeBareTracker(
   config: RangefinderConfig,
   env: Env,
+  clock?: Clock,
 ): {
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
@@ -476,7 +570,9 @@ function makeBareTracker(
         releases: null,
       };
     case 'memory': {
-      const today = new Date();
+      // From the clock compose was given, so that a world made with a fixed clock is dated by
+      // it throughout; the real clock only where none was given.
+      const today = clock ? clock.now() : new Date();
       // The book's release, with its proof and its flag, only where the release module is on.
       const seed = sampleData(today, {
         groupedSlice: tracker.groupedSlice === true,
@@ -498,6 +594,8 @@ function makeBareTracker(
       if (config.modules.reporting === true) {
         seed.notes = [...seed.notes, ...sampleSlicingNotes(seed, today)];
       }
+      // What one closed incident left behind, where Operate shows it.
+      if (config.modules.operate === true) seed.notes = [...seed.notes, ...sampleOperateNotes(seed, today)];
       const memory = new InMemoryTracker(seed);
       return {
         tracker: memory,

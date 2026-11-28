@@ -42,7 +42,9 @@ function make(
     board: { askRightSize: false, ...((over.board ?? FULL_BUILD) as object) },
     ...(over.modules?.reporting ? { reporting: { weeks: 6 } } : {}),
   });
-  const composed = composeLive(config, {});
+  // A clock that stands still is the sample's clock too: what it seeds is dated from it.
+  const fixed = over.clock;
+  const composed = composeLive(config, {}, fixed ? { now: () => fixed.getTime() } : {});
   const first = composed.deps();
   // A test's stand-in is made over the real adapter: what it does not replace is the real one's.
   const real = first.trackerMoves;
@@ -508,6 +510,12 @@ describe('never prevented', () => {
         key: 'QUOTE-3',
         to: 'released',
       },
+      // An incident's own gate: asked of an incident, the sample's open one.
+      'incident-leaves-something': {
+        over: { modules: { operate: true }, board: { limits: { ready: null, 'in-build': null } } },
+        key: 'OPS-1',
+        to: 'closed',
+      },
     };
     // Every gate in the registry is tried: a gate added later has to be added here.
     expect(Object.keys(broken).sort()).toEqual(GATES.map((gate) => gate.id).sort());
@@ -519,7 +527,9 @@ describe('never prevented', () => {
       expect(asked.body.gates.map((held: Body) => held.id)).toEqual([gate.id]);
       const done = await move(key, { toStage: to, comment: 'because', gates: [gate.id] });
       expect(done.status).toBe(200);
-      expect(await stageOf(key)).toBe(to);
+      // Where it now stands, as the tracker says: an incident is no slice, and is read as itself.
+      expect(done.body.now?.stage).toBe(to);
+      if (gate.id !== 'incident-leaves-something') expect(await stageOf(key)).toBe(to);
     }
   });
 
@@ -561,8 +571,15 @@ describe('never prevented', () => {
 
   test('a gate has no way to refuse, and no setting names a gate', () => {
     for (const gate of GATES) {
-      // All a gate can do is say whether it guards a move and, if so, why the move breaks it.
-      expect(Object.keys(gate).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+      // All a gate can do is say which kinds of work it applies to, whether it guards a move and,
+      // if so, why the move breaks it (`brokenIncident` for the one gate that is an incident's).
+      expect(Object.keys(gate).sort()).toEqual([
+        'appliesTo',
+        gate.id === 'incident-leaves-something' ? 'brokenIncident' : 'broken',
+        'guards',
+        'id',
+        'name',
+      ]);
     }
     const base = {
       modules: { plan: false, review: false, boardSummary: true },
@@ -983,7 +1000,7 @@ describe('on for users without an expectation', () => {
     expect(gate?.guards(on, 'ready')).toBe(false);
     expect(gate?.guards(off, 'released')).toBe(false);
     // A gate has two parts only: whether it is there, and why a slice breaks it. Nothing refuses.
-    expect(Object.keys(gate ?? {}).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+    expect(Object.keys(gate ?? {}).sort()).toEqual(['appliesTo', 'broken', 'guards', 'id', 'name']);
   });
 
   test('a move to Released with no expectation asks for a comment and then moves; with one written it moves at once', async () => {
@@ -1135,7 +1152,7 @@ describe('to Closed without a Learn decision', () => {
     expect(gate?.guards(on, 'closed')).toBe(true);
     expect(gate?.guards(on, 'released')).toBe(false);
     expect(gate?.guards(make().live.deps().config, 'closed')).toBe(false);
-    expect(Object.keys(gate ?? {}).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+    expect(Object.keys(gate ?? {}).sort()).toEqual(['appliesTo', 'broken', 'guards', 'id', 'name']);
   });
 
   test('it asks for a comment and then moves; once a decision is recorded the move asks nothing; and recording a decision moves nothing', async () => {
@@ -1324,7 +1341,7 @@ describe('released without health signals', () => {
     expect(gate?.guards(on, 'ready-for-release')).toBe(false);
     expect(gate?.guards(on, 'closed')).toBe(false);
     expect(gate?.guards(off, 'released')).toBe(false);
-    expect(Object.keys(gate ?? {}).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+    expect(Object.keys(gate ?? {}).sort()).toEqual(['appliesTo', 'broken', 'guards', 'id', 'name']);
   });
 
   test('a move to Released with no health signal asks for a comment and then moves; with one written it moves at once', async () => {
@@ -1570,6 +1587,57 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
     expect(later.body.gates.map((gate: Body) => gate.id)).toEqual(['expectation-before-on']);
   });
 
+  test('two refused tries, then a retry with no comment: the later answer is taken up, and the earlier is said to be replaced by it, not by a comment of the retry\u2019s own', async () => {
+    const AT = { ms: Date.parse('2026-11-27T10:00:00.000Z') };
+    const w = make(RELEASE_ON);
+    const live = w.live;
+    const clock = { now: () => new Date(AT.ms) };
+    const app = createApp(
+      { ...live.deps(), clock },
+      { live: { ...live, deps: () => ({ ...live.deps(), clock }) } },
+    );
+    const flags = live.deps().flags;
+    if (!flags?.record) throw new Error('the sample records the flag');
+    const real = flags.record.bind(flags);
+    const post = async (body: unknown) => {
+      AT.ms += 60_000;
+      const res = await app.request('/api/slices/QUOTE-3/proof/flag', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as Body };
+    };
+    flags.record = async () => {
+      throw new NoteNotKeptError();
+    };
+    expect((await post(step('First try.'))).status).toBe(409);
+    expect((await post(step('Second try.'))).status).toBe(409);
+    // While both wait: only the later one is offered to the retry, and the earlier says so.
+    const waiting = (await (await app.request('/api/slices/QUOTE-3/proof')).json()) as Body;
+    const texts = (waiting.flag.gateAnswers as Body[]).map((one) => [one.comment, one.unrecorded]);
+    expect(texts[0]?.[0]).toBe('First try.');
+    expect(texts[0]?.[1]).toBe(
+      'the step it answers was not recorded: the step was tried again on 2026-11-27 and that try left an answer of its own, which is the one the next such step takes up. This answer is kept and answers nothing further.',
+    );
+    expect(texts[1]?.[0]).toBe('Second try.');
+    expect(texts[1]?.[1]).toMatch(/it takes this answer up without asking again\.$/);
+    flags.record = real;
+    const retried = await post({ ...step(''), comment: undefined, gates: [] });
+    expect(retried.status).toBe(200);
+    const shown = retried.body.flag.gateAnswers as Body[];
+    const withStep = shown.filter((one) => one.unrecorded === undefined);
+    expect(withStep.map((one) => one.comment)).toEqual(['Second try.']);
+    const first = shown.find((one) => one.unrecorded !== undefined);
+    expect(first.comment).toBe('First try.');
+    expect(first.unrecorded).toBe(
+      'the step it answers was not recorded: the step was tried again on 2026-11-27 and that try left an answer of its own, which the step recorded on 2026-11-27 took up. This answer is kept and answers nothing further.',
+    );
+    expect(first.unrecorded).not.toMatch(/comment of its own/);
+    // The gate log's line for the step names the answer that was taken up: the later one.
+    expect((await w.log('QUOTE-3')).map((entry) => entry.what).join('\n')).toMatch(/Second try\./);
+  });
+
   test('the thirteenth gate answer lets the oldest go: the response says so, and so does the page from then on', async () => {
     const w = make(RELEASE_ON);
     const post = async (comment: string) => {
@@ -1605,12 +1673,9 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
     const text = async (comment: string) => {
       const w = make({ ...RELEASE_ON, clock: AT });
       await record(w, comment);
-      // The sample's own earlier step is dated from the moment each world was made: only its
-      // milliseconds can differ between two worlds, and they are no part of what is compared.
-      return ((await w.live.deps().tracker.getNote('QUOTE-3', 'flag'))?.text ?? '').replace(
-        /("rung":"off","audience":null,"at":"[^"]{19})\.\d{3}Z/,
-        '$1Z',
-      );
+      // Both worlds are made with the one fixed clock, the sample's own earlier step included:
+      // the notes are compared whole, to the millisecond.
+      return (await w.live.deps().tracker.getNote('QUOTE-3', 'flag'))?.text ?? '';
     };
     const long = await text(LONG);
     expect(long).toContain('"rung":"everyone"');

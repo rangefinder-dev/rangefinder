@@ -2,12 +2,14 @@ import {
   type Feature,
   historySince,
   INCIDENT_CLOSED_DAYS,
+  type Incident,
   isReleased,
   MAX_HISTORY_WEEKS,
   MAX_INCIDENTS,
   MAX_TOIL_ITEMS,
   type Slice,
   type StageHistory,
+  type ToilItem,
 } from '@rangefinder-dev/core';
 import {
   type AutomationFinding,
@@ -74,12 +76,52 @@ export class InMemoryTracker implements Tracker {
     this.#store = shareStore(this, this.#seed);
     this.#store.now = this.#now;
     // Only a seed that names incidents, or toil items, has a reading of them.
-    if (this.#seed.incidents) this.listIncidents = (query) => this.#listIncidents(query);
-    if (this.#seed.toil) this.listToil = (query) => this.#listToil(query);
+    if (this.#seed.incidents) {
+      this.listIncidents = (query) => this.#listIncidents(query);
+      this.getIncident = async (key) => {
+        this.#maybeFail();
+        const found = (this.#seed.incidents ?? []).find((one) => one.key === key);
+        // When it was opened is the seed's to say, and is never made up: null where it says none.
+        return found ? { ...structuredClone(found), openedAt: found.openedAt ?? null } : null;
+      };
+    }
+    if (this.#seed.toil) {
+      this.listToil = (query) => this.#listToil(query);
+      this.getToilItem = async (key) => {
+        this.#maybeFail();
+        const found = (this.#seed.toil ?? []).find((one) => one.key === key);
+        return found ? structuredClone(found) : null;
+      };
+    }
+    if (this.#seed.incidents || this.#seed.toil) {
+      this.getItemNote = async (key, marker) => {
+        const wanted = NoteMarkerSchema.parse(marker);
+        this.#maybeFail();
+        if (!this.#isItem(key)) return null;
+        const note = this.#store.notes.find((n) => n.sliceKey === key && n.marker === wanted);
+        if (!note) return null;
+        const by = note.attribution.match(ATTRIBUTION)?.[1] ?? null;
+        return {
+          text: note.text.slice(0, MAX_NOTE_CHARS),
+          by: by !== null && by.length <= MAX_NOTE_NAME_CHARS ? by : null,
+        };
+      };
+    }
   }
 
   listIncidents?: (query: { owningTeam?: string }) => Promise<IncidentList>;
   listToil?: (query: { owningTeam?: string }) => Promise<ToilList>;
+  getIncident?: (key: string) => Promise<Incident | null>;
+  getToilItem?: (key: string) => Promise<ToilItem | null>;
+  getItemNote?: (key: string, marker: string) => Promise<TrackerNote | null>;
+
+  /** Whether the key is an incident's or a toil item's. */
+  #isItem(key: string): boolean {
+    return (
+      (this.#seed.incidents ?? []).some((one) => one.key === key) ||
+      (this.#seed.toil ?? []).some((one) => one.key === key)
+    );
+  }
 
   /** The seed's incidents: those open, and those closed in the last INCIDENT_CLOSED_DAYS days. */
   async #listIncidents(query: { owningTeam?: string }): Promise<IncidentList> {
@@ -160,7 +202,8 @@ export class InMemoryTracker implements Tracker {
 
   async isSlice(key: string): Promise<boolean> {
     this.#maybeFail();
-    return this.#seed.slices.some((s) => s.key === key) || storiesOf(this.#seed, key) !== undefined;
+    // `storiesOf` answers null for a key of no slice: a task, a defect, an incident and a toil item are none.
+    return this.#seed.slices.some((s) => s.key === key) || storiesOf(this.#seed, key) !== null;
   }
 
   async getSlice(key: string): Promise<Slice | null> {

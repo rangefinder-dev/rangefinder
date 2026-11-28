@@ -1,4 +1,6 @@
 import type { BoardTopRow as TopRow } from '@rangefinder-dev/core/model';
+import { Link } from 'react-router';
+import { useModules } from './modules';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 
@@ -17,6 +19,8 @@ export const utcTime = (at: string): string => {
 };
 
 function Incidents({ incidents }: { incidents: TopRow['incidents'] }) {
+  // The incident page is the Operate module's: with it off there is none to open.
+  const pages = useModules()?.operate === true;
   return (
     <div>
       {incidents.recognised &&
@@ -32,8 +36,11 @@ function Incidents({ incidents }: { incidents: TopRow['incidents'] }) {
             <ul className="plain-list" aria-label="Open production incidents">
               {incidents.listed.map((incident) => (
                 <li key={incident.key}>
-                  {/* An incident has no page in Rangefinder yet: its key opens its ticket, where the tracker gave an address. */}
-                  {incident.url === null ? (
+                  {/* With Operate on an incident has a page here, and its ticket is one more link.
+                      With it off its key opens its ticket, where the tracker gave an address. */}
+                  {pages ? (
+                    <Link to={`/incidents/${encodeURIComponent(incident.key)}`}>{incident.key}</Link>
+                  ) : incident.url === null ? (
                     <strong>{incident.key}</strong>
                   ) : (
                     <TrackerLink url={incident.url} name={`Open ${incident.key}`}>
@@ -41,6 +48,14 @@ function Incidents({ incidents }: { incidents: TopRow['incidents'] }) {
                     </TrackerLink>
                   )}{' '}
                   {incident.title}
+                  {pages && incident.url !== null && (
+                    <>
+                      {' '}
+                      <TrackerLink url={incident.url} name={`Open ${incident.key}`}>
+                        (ticket)
+                      </TrackerLink>
+                    </>
+                  )}
                   {incident.stage !== null && <span className="muted"> ({stageLabel(incident.stage)})</span>}
                   {incident.noTeam && <span className="muted"> No team: needs routing</span>}
                 </li>

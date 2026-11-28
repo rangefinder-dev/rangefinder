@@ -51,7 +51,15 @@ import {
 } from '@rangefinder-dev/ports';
 import { type Store, StoreError, VaultError } from '@rangefinder-dev/store';
 import { z } from 'zod';
-import { brokenGates, GATES, gatesGuarding, healthExemption, readyExemption } from './gates.js';
+import {
+  brokenGates,
+  brokenIncidentGates,
+  GATES,
+  gatesGuarding,
+  healthExemption,
+  incidentGatesGuarding,
+  readyExemption,
+} from './gates.js';
 
 /**
  * Moving work from the boards, and each person's own connection to the tracker.
@@ -545,8 +553,11 @@ export class Moves {
     const comment = sent.data.comment ?? '';
     const commented = commentCounts(comment);
     // What only a slice's move carries: an answer to gates it was asked about, or its stories.
+    // Gates answered count only where they are a slice's: answering the incident gate says
+    // nothing of what the issue is, and never stands in for a reading.
+    const incidentGateIds = new Set(incidentGatesGuarding(deps.config, stage).map((gate) => gate.id));
     const saysSlice =
-      (sent.data.gates?.length ?? 0) > 0 ||
+      (sent.data.gates ?? []).some((id) => !incidentGateIds.has(id)) ||
       sent.data.confirmMembers !== undefined ||
       sent.data.confirmPlan !== undefined ||
       sent.data.transitions !== undefined;
@@ -654,36 +665,79 @@ export class Moves {
     rightSize?: boolean;
   }> {
     const guarding = gatesGuarding(deps.config, stage);
-    if (guarding.length === 0) return { gates: [], read: true };
+    // The gates there for an incident at this stage: asked of an incident and of nothing else.
+    const ofIncidents = incidentGatesGuarding(deps.config, stage);
+    if (guarding.length === 0 && ofIncidents.length === 0) return { gates: [], read: true };
     // Somebody who cannot move anything is told so before anything is read for them.
     await this.#credential(deps, user);
+    const uncheckedIncident = (why: string): BrokenGate[] =>
+      ofIncidents.map((gate) => ({ id: gate.id, name: gate.name, reason: `${gate.name} ${why}` }));
+    // No gate guards this stage for a slice: only an incident can be asked anything, so only
+    // whether the issue is one is read (one item, never a board), and then its note.
+    if (guarding.length === 0) {
+      if (!this.#mayLook(user)) {
+        // Past the bound on readings: that one item is still read, as it is for a slice.
+        if (!(await this.#knownIncident(deps, key))) return { gates: [], read: false };
+        return { read: false, gates: uncheckedIncident('could not be checked just now.') };
+      }
+      try {
+        deps.tracker.forgetNotes?.();
+        const incident = (await deps.tracker.getIncident?.(key)) ?? null;
+        if (!incident || incident.stage === stage) return { gates: [], read: true };
+        return { gates: await brokenIncidentGates(deps, { incident, stage }), read: true };
+      } catch (error) {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        this.#logError(error);
+        // What it is could not be read: a gate is never skipped for an incident, so it asks.
+        return {
+          read: true,
+          gates: uncheckedIncident('could not be checked just now: the tracker could not be read.'),
+        };
+      }
+    }
     // The readings made for gates are bounded for each person. Past the bound nothing is read
     // and nothing held for the boards is touched, and nothing is refused: the gates there are
     // for the stage are said to be ones that could not be checked, and ask for the comment. A
     // request that carries a comment answering them then goes ahead, as a move.
     //
-    // Only a slice is gated, and with nothing read for the gates it may not be known what the
-    // issue is. A gate is never skipped for a slice, so where it is not known that one item is
-    // read, for its type alone (`#knownSlice`): a slice is asked, a task or a defect is not.
+    // A gate is never skipped, so where nothing was read for the gates it must still be known
+    // what the issue is: that one item is read, for its type alone. A slice is asked a slice's
+    // gates, an incident its own, a task or a defect none. Where it cannot be known, every gate
+    // that could apply to any kind is asked. A request never chooses the kind.
+    const unchecked = (gates: ReadonlyArray<{ id: string; name: string }>, why: string): BrokenGate[] =>
+      gates.map((gate) => ({ id: gate.id, name: gate.name, reason: `${gate.name} ${why}` }));
     if (!this.#mayLook(user)) {
-      if (!saysSlice && !(await this.#knownSlice(deps, key))) return { gates: [], read: false };
+      const why = 'could not be checked just now.';
+      // Where no gate for an incident guards the stage, what only a slice's move carries still
+      // says it is one, as before: there is then no other kind's gate it could be dodging.
+      const kind =
+        ofIncidents.length === 0 && saysSlice
+          ? 'slice'
+          : await this.#knownKind(deps, key, ofIncidents.length > 0);
+      if (kind === 'other') return { gates: [], read: false };
+      if (kind === 'incident') return { read: false, gates: unchecked(ofIncidents, why) };
       return {
         read: false,
         rightSize: stage === 'in-build',
-        gates: guarding.map((gate) => ({
-          id: gate.id,
-          name: gate.name,
-          reason: `${gate.name} could not be checked just now.`,
-        })),
+        gates: [...unchecked(guarding, why), ...(kind === 'unknown' ? unchecked(ofIncidents, why) : [])],
       };
     }
+    // What the reading has settled so far: undefined until the slice has been read.
+    let slice: Awaited<ReturnType<Deps['tracker']['getSlice']>> | undefined;
     try {
       // Only the notes are dropped (a specification changed a moment ago is read as it now is).
       // What the tracker holds for the boards is left: it is never more than a few seconds old,
       // and dropping it would make every board read again for one person's question.
       deps.tracker.forgetNotes?.();
-      const slice = await deps.tracker.getSlice(key);
+      slice = await deps.tracker.getSlice(key);
       this.#remember(key, slice !== null);
+      if (!slice && ofIncidents.length > 0) {
+        // No slice: an incident is asked its own gate, and never a slice's or the size question.
+        const incident = (await deps.tracker.getIncident?.(key)) ?? null;
+        if (incident && incident.stage !== stage) {
+          return { gates: await brokenIncidentGates(deps, { incident, stage }), read: true };
+        }
+      }
       if (!slice || slice.stage === stage) return { gates: [], read: true };
       const gates = await brokenGates(deps, {
         slice,
@@ -711,46 +765,64 @@ export class Moves {
       // move: the gates that guard the stage ask for the comment, and say that they could not be
       // checked. Whether Jira takes the move is then Jira's to say, when it is tried.
       this.#logError(error);
+      const why = 'could not be checked just now: the tracker could not be read.';
+      // It was read to be no slice, and whether it is an incident could not be read: no slice's
+      // gate applies, and the incident's asks.
+      if (slice === null) return { read: true, gates: unchecked(ofIncidents, why) };
       return {
         read: true,
-        // What it is could not be read: taken for a slice, as it is for the gates, and asked.
+        // What it is could not be read: it may be a slice, so the size question is asked too.
         rightSize: stage === 'in-build',
-        gates: guarding.map((gate) => ({
-          id: gate.id,
-          name: gate.name,
-          reason: `${gate.name} could not be checked just now: the tracker could not be read.`,
-        })),
+        // Known to be a slice: its own gates. Not known at all: every gate that could apply to
+        // any kind, a slice's and an incident's, and each is to be answered.
+        gates: [...unchecked(guarding, why), ...(slice === undefined ? unchecked(ofIncidents, why) : [])],
       };
     }
   }
 
   /**
-   * Whether the issue is a slice, for when no reading for gates may be made. An item a reading
-   * found to be a slice no more than 30 seconds ago is taken for one with nothing read. Any
-   * other item gets one small read, for its type and parent only (never a board), each time:
-   * "not a slice" is never remembered. When even that cannot be read, or the tracker cannot
-   * say, it is taken for a slice: a gate is never skipped for one.
+   * What the issue is, for when no reading for gates may be made: from what a reading found no
+   * more than 30 seconds ago ("is a slice" only), or else one small read of that one item,
+   * for its type and parent only (never a board), and for an item that is no slice, where a gate for incidents guards the
+   * stage, one more of the same item. `unknown` when a read failed or the tracker cannot say:
+   * the caller then asks every gate that could apply. Nothing in the request is looked at.
    */
-  async #knownSlice(deps: Deps, key: string): Promise<boolean> {
+  async #knownKind(
+    deps: Deps,
+    key: string,
+    incidents: boolean,
+  ): Promise<'slice' | 'incident' | 'other' | 'unknown'> {
     const held = this.#readAsSlice.get(key);
-    if (held !== undefined) {
-      // Kept for a short time only: an item can be made another type in the tracker at any moment.
-      if (this.#now() - held.at < REMEMBERED_AS_SLICE_MS) return true;
-      this.#readAsSlice.delete(key);
-    }
-    let slice = true;
-    let learnt = false;
+    if (held !== undefined && this.#now() - held.at < REMEMBERED_AS_SLICE_MS) return 'slice';
+    if (!deps.tracker.isSlice) return incidents ? 'unknown' : 'slice';
     try {
-      if (deps.tracker.isSlice) {
-        slice = await deps.tracker.isSlice(key);
-        learnt = true;
-      }
+      const slice = await deps.tracker.isSlice(key);
+      this.#remember(key, slice);
+      if (slice) return 'slice';
+      if (!incidents || !deps.tracker.getIncident) return 'other';
+      return (await deps.tracker.getIncident(key)) !== null ? 'incident' : 'other';
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
       this.#logError(error);
+      // Taken for a slice where only a slice could be gated, as before; not known otherwise.
+      return incidents ? 'unknown' : 'slice';
     }
-    if (learnt) this.#remember(key, slice);
-    return slice;
+  }
+
+  /**
+   * Whether the issue is an incident, for when no reading for gates may be made: one small read
+   * of that one item, each time, and nothing is remembered. When it cannot be read it is taken
+   * for an incident: a gate is never skipped for one. Only asked of an item known to be no slice.
+   */
+  async #knownIncident(deps: Deps, key: string): Promise<boolean> {
+    if (!deps.tracker.getIncident) return false;
+    try {
+      return (await deps.tracker.getIncident(key)) !== null;
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      this.#logError(error);
+      return true;
+    }
   }
 
   /**

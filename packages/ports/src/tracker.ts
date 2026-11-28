@@ -388,6 +388,22 @@ export interface Tracker {
   /** The open toil items, recognised the same way. A tracker without this recognises none. */
   listToil?(query: { owningTeam?: string }): Promise<ToilList>;
   /**
+   * The one incident named, open or closed however long ago, from ONE reading of that item
+   * alone. Null for a key that is not an incident the tracker recognises and may see. A tracker
+   * without this recognises no incident.
+   */
+  getIncident?(key: string): Promise<Incident | null>;
+  /** The one toil item named, the same way. A tracker without this recognises none. */
+  getToilItem?(key: string): Promise<ToilItem | null>;
+  /**
+   * Rangefinder's own note with this marker on an incident's or a toil item's ticket, as
+   * `TrackerWriter.upsertItemNote` left it: one listing of that ticket's comments. Null when it
+   * has none; a comment by anybody else is never read as ours. What the item is, is the caller's
+   * to have read (`getIncident`, `getToilItem`): nothing here asks. Absent from a tracker that
+   * recognises neither.
+   */
+  getItemNote?(key: string, marker: string): Promise<TrackerNote | null>;
+  /**
    * Whether this tracker reads defects: true only where it is set up to. Where it is not,
    * `listDefects` answers with none, and that must never be read as "there are none". A tracker
    * without this is taken to read defects exactly when it has `listDefects`.

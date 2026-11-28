@@ -333,6 +333,41 @@ describe('moving to a stage', () => {
     expect(writes()).toEqual([]);
   });
 
+  test('an incident is moved as itself, by type or by label, to any stage; a toil item is not moved, also when it is a story by its type', async () => {
+    const extra = (key: string, type: string, labels: string[]) => ({
+      key,
+      fields: {
+        summary: `Ticket ${key}`,
+        issuetype: { name: type, subtask: false },
+        status: { name: STAGE_TO_STATUS['in-build'] },
+        labels,
+      },
+    });
+    const { moves, raw, writes, jira } = make(
+      {
+        extraIssues: [
+          extra('CLAIM-900', 'Incident', []),
+          extra('CLAIM-901', 'Story', ['incident']),
+          extra('CLAIM-902', 'Story', ['toil']),
+        ],
+      },
+      { incidents: { issueType: 'Incident', label: 'incident' }, toil: { label: 'toil' } },
+    );
+    expect((await moves.moveToStage('CLAIM-900', { stage: 'released' }, ada)).stage).toBe('released');
+    expect(jira.issue('CLAIM-900')?.fields.status).toMatchObject({ name: STAGE_TO_STATUS.released });
+    // A story labelled as an incident: moved as an incident (any stage), not as a slice.
+    expect((await moves.moveToStage('CLAIM-901', { stage: 'released' }, ada)).stage).toBe('released');
+    // Held, as a gate asks: every check made and nothing written.
+    const before = writes().length;
+    expect((await refusal(raw.moveToStage('CLAIM-900', { stage: 'in-build', hold: true }, ada))).code).toBe(
+      'comment_needed',
+    );
+    expect((await refusal(moves.moveToStage('CLAIM-902', { stage: 'released' }, ada))).code).toBe(
+      'not_movable',
+    );
+    expect(writes().length).toBe(before);
+  });
+
   test('with stories shown together and nothing wired to say which stories a slice is, it fails closed: no story is moved; sub-tasks still are', async () => {
     const platformStories = { platforms: { ios: { prefixes: ['[iOS]'] } } };
     const { moves, writes } = make({}, { platformStories });

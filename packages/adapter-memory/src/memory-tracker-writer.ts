@@ -97,6 +97,39 @@ export class InMemoryTrackerWriter implements TrackerWriter {
     return { created: true, url: null };
   }
 
+  /** A note on an incident's or a toil item's own ticket: one per marker, replaced in place. Nothing for any other key. */
+  async upsertItemNote(
+    key: string,
+    input: Pick<NoteInput, 'marker' | 'text' | 'actor'>,
+  ): Promise<NoteResult | null> {
+    const { marker, text, actor } = NoteInputSchema.parse(input);
+    this.#maybeFail();
+    const { seed } = this.#store;
+    const item =
+      (seed.incidents ?? []).some((one) => one.key === key) ||
+      (seed.toil ?? []).some((one) => one.key === key);
+    if (!item) return null;
+    this.#store.writes += 1;
+    const written = this.#store.writes;
+    // The ticket changed: a toil item that happened again is the one most lately changed.
+    const toil = (seed.toil ?? []).find((one) => one.key === key);
+    if (toil) toil.updatedAt = new Date(this.#store.now()).toISOString();
+    const held = this.#store.notes.find((n) => n.sliceKey === key && n.marker === marker);
+    if (held) {
+      Object.assign(held, { text: plainText(text), attribution: noteAttribution(actor), written });
+      return { created: false, url: null };
+    }
+    this.#store.notes.push({
+      id: `note-${written}`,
+      sliceKey: key,
+      marker,
+      text: plainText(text),
+      attribution: noteAttribution(actor),
+      written,
+    });
+    return { created: true, url: null };
+  }
+
   async upsertNote(sliceKey: string, input: NoteInput): Promise<NoteResult | null> {
     const { marker, text, actor, ...how } = NoteInputSchema.parse(input);
     this.#maybeFail();

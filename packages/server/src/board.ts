@@ -11,6 +11,8 @@ import {
   activeSlices,
   type BoardGates,
   BoardGatesSchema,
+  type BoardIncidents,
+  BoardIncidentsSchema,
   type BoardLearn,
   BoardLearnSchema,
   type BoardSpecify,
@@ -58,6 +60,11 @@ export const BoardResponseSchema = z.object({
    * no Learn decision, oldest first, and the counts for the team shown. Advice.
    */
   learn: BoardLearnSchema.optional(),
+  /**
+   * Present only with Operate on where the tracker recognises incidents: those closed in the
+   * last 30 days that left nothing recorded, oldest first. Advice.
+   */
+  incidents: BoardIncidentsSchema.optional(),
   /**
    * Present only when a team has more slices in build than `board.activeSlicesLimit`: those
    * teams, each with the slices counted. Advice.
@@ -221,6 +228,8 @@ export async function buildBoard(
     gates?: (slices: readonly Slice[], team: string | null) => Promise<BoardGates>;
     /** Released and not decided, for the team shown. Left out, the walk says nothing of it. */
     learn?: (team: string | null) => Promise<BoardLearn | undefined>;
+    /** Incidents closed lately with nothing recorded, for the team shown. Left out, the walk says nothing of them. */
+    incidents?: (team: string | null) => Promise<BoardIncidents | undefined>;
   } = {},
 ): Promise<BoardResponse> {
   const flight = async () => {
@@ -266,6 +275,7 @@ export async function buildBoard(
   const gates = options.gates ? await options.gates([...list.slices, ...released], team) : undefined;
   const shaped = options.shaped ? await options.shaped(list.slices) : undefined;
   const learn = options.learn ? await options.learn(team) : undefined;
+  const incidents = options.incidents ? await options.incidents(team) : undefined;
   // The name form, from the titles already read: nothing more is asked of the tracker.
   const names = slicesNamedOff(list.slices, {
     form: config.board.sliceNameForm,
@@ -277,6 +287,7 @@ export async function buildBoard(
     ...(active ? { activeSlices: active } : {}),
     ...(names !== null && names.count > 0 ? { names } : {}),
     ...(learn ? { learn } : {}),
+    ...(incidents ? { incidents } : {}),
     ...(specify ? { specify } : {}),
     ...(shaped ? { shaped } : {}),
     ...(gates ? { gates } : {}),

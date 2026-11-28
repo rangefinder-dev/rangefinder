@@ -212,6 +212,17 @@ export interface TrackerWriter {
     featureKey: string,
     input: Pick<NoteInput, 'marker' | 'text' | 'actor'>,
   ): Promise<NoteResult | null>;
+  /**
+   * Leaves ONE note per marker on the ticket of an incident or a toil item, as `upsertNote` does
+   * on a slice's: replaces the body of the note carrying the marker, or else adds one. Null,
+   * with nothing written, for a key that is not an incident or a toil item the adapter
+   * recognises and may see: a slice, a task and a defect among them. Absent from a tracker that
+   * recognises neither.
+   */
+  upsertItemNote?(
+    key: string,
+    input: Pick<NoteInput, 'marker' | 'text' | 'actor'>,
+  ): Promise<NoteResult | null>;
   createTasksUnder?(
     sliceKey: string,
     tasks: readonly PlacedTask[],
