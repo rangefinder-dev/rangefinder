@@ -1524,6 +1524,52 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
     expect([third.status, third.body.error]).toEqual([409, 'comment_needed']);
   });
 
+  test('a refused step retried WITH its own comment: the first answer is superseded, kept and shown, and never answers a later step. The gate is asked again', async () => {
+    const AT = { ms: Date.parse('2026-11-27T10:00:00.000Z') };
+    const w = make(RELEASE_ON);
+    const live = w.live;
+    const app = createApp(
+      { ...live.deps(), clock: { now: () => new Date(AT.ms) } },
+      {
+        live: { ...live, deps: () => ({ ...live.deps(), clock: { now: () => new Date(AT.ms) } }) },
+      },
+    );
+    const flags = live.deps().flags;
+    if (!flags?.record) throw new Error('the sample records the flag');
+    const real = flags.record.bind(flags);
+    const post = async (body: unknown) => {
+      AT.ms += 60_000;
+      const res = await app.request('/api/slices/QUOTE-3/proof/flag', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as Body };
+    };
+    // 1. The step is refused after its answer was kept.
+    flags.record = async () => {
+      throw new NoteNotKeptError();
+    };
+    expect((await post(step('First try.'))).status).toBe(409);
+    flags.record = real;
+    // 2. The retry carries a comment of its own, and is recorded with it.
+    const retried = await post(step('First try.'));
+    expect(retried.status).toBe(200);
+    const kept = await readGateAnswers(live.deps().tracker, 'QUOTE-3');
+    expect(kept.answers).toHaveLength(2);
+    // The earlier answer is shown, as superseded by the retry: it is no step's and answers nothing more.
+    const shown = retried.body.flag.gateAnswers as Body[];
+    expect(shown.filter((one) => one.unrecorded === undefined)).toHaveLength(1);
+    const first = shown.find((one) => one.unrecorded !== undefined);
+    expect(first.unrecorded).toMatch(
+      /^the step it answers was not recorded: the step was recorded again on 2026-11-27 with a comment of its own, which stands in its place\. This answer is kept and answers nothing further\.$/,
+    );
+    // 3. A LATER, separate step onto the same rung with no comment: the gate asks. It is never skipped.
+    const later = await post({ ...step(''), comment: undefined, gates: [] });
+    expect([later.status, later.body.error]).toEqual([409, 'comment_needed']);
+    expect(later.body.gates.map((gate: Body) => gate.id)).toEqual(['expectation-before-on']);
+  });
+
   test('the thirteenth gate answer lets the oldest go: the response says so, and so does the page from then on', async () => {
     const w = make(RELEASE_ON);
     const post = async (comment: string) => {

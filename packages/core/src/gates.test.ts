@@ -261,7 +261,21 @@ it('a flag-step answer stands with its own step, or is taken up once by the same
   expect(placeFlagAnswers([one], steps)).toEqual([
     { answer: one, step: { rung: 'everyone', at: T2 }, exact: false },
   ]);
-  // A step that has an answer of its own is never taken by an earlier one.
+  // The retry carried a comment of its own: the earlier answer is superseded by it, and never
+  // answers the step after (the review's sequence). A gate is never skipped.
   const two = answer(T2);
-  expect(placeFlagAnswers([one, two], steps).map((placed) => placed.step?.at ?? null)).toEqual([T3, T2]);
+  const placed = placeFlagAnswers([one, two], steps);
+  expect(placed.map((each) => each.step?.at ?? null)).toEqual([null, T2]);
+  expect(placed[0]).toMatchObject({ spent: 'superseded', spentBy: { rung: 'everyone', at: T2 } });
+  // Any other step recorded since (another rung, another person): the answer has lapsed.
+  const lapsed = placeFlagAnswers(
+    [one],
+    [
+      { rung: 'group', at: T2, by: 'Ana' },
+      { rung: 'everyone', at: T3, by: 'Ana' },
+    ],
+  );
+  expect(lapsed[0]).toMatchObject({ step: null, spent: 'lapsed' });
+  // With no step since, it is still to be taken up: not spent.
+  expect(placeFlagAnswers([one], [])[0]?.spent).toBeUndefined();
 });

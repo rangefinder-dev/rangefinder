@@ -292,9 +292,28 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
   // Each answer with the step it was given with, or the later step that took it up. One the
   // ticket holds with no step at all is shown too, and says so: it never reads as a step's.
   const gateAnswers: FlagGateAnswer[] = placeFlagAnswers(answered.answers, flag.steps).flatMap(
-    ({ answer, step, exact }): FlagGateAnswer[] => {
+    ({ answer, step, exact, spent, spentBy }): FlagGateAnswer[] => {
       if (answer.act.kind !== 'flag-step') return [];
       const rung = answer.act.rung;
+      if (step === null && spent !== undefined) {
+        // Kept and shown, and never usable again: it answers no later step.
+        const why =
+          spent === 'superseded'
+            ? `the step was recorded again on ${(spentBy?.at ?? '').slice(0, 10)} with a comment of its own, which stands in its place.`
+            : `another step of the flag was recorded on ${(spentBy?.at ?? '').slice(0, 10)}, so it was never taken up.`;
+        return [
+          {
+            rung,
+            at: answer.act.at,
+            comment: answer.comment,
+            gates: answer.gates,
+            unrecorded: brief(
+              `the step it answers was not recorded: ${why} This answer is kept and answers nothing further.`,
+              400,
+            ),
+          },
+        ];
+      }
       if (step === null) {
         return [
           {
@@ -303,7 +322,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
             comment: answer.comment,
             gates: answer.gates,
             unrecorded: brief(
-              `the step it answers was not recorded: the ticket holds no step of the flag to ${RUNG_WORDS[rung]} made at that moment (the tracker refused it, or it was never written). The next such step ${answer.by} records takes this answer up, without asking again.`,
+              `the step it answers was not recorded: the ticket holds no step of the flag to ${RUNG_WORDS[rung]} made at that moment (the tracker refused it, or it was never written). If the next step recorded on this flag is that step again, by ${answer.by}, it takes this answer up without asking again.`,
               400,
             ),
           },
@@ -712,8 +731,10 @@ export async function recordFlagStep(
     const held = await readGateAnswers(notesReader, slice.key);
     takenUp =
       placeFlagAnswers(held.answers, reading.steps).find(
-        ({ answer, step }) =>
+        ({ answer, step, spent }) =>
           step === null &&
+          // Only an answer still waiting for the retry of its own act: never one superseded or lapsed.
+          spent === undefined &&
           answer.act.kind === 'flag-step' &&
           answer.act.rung === request.rung &&
           answer.email.toLowerCase() === actor.email.toLowerCase() &&
