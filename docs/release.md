@@ -304,4 +304,3 @@ rangefinder release pack <version> --out <dir>   # writes change-log.md, release
 ## Open defects raised against a release
 
 A release's page points out, in one line, when defects raised against that release are still open: "2 defects raised against 2026.11 are still open, 1 of them urgent. This is advice: nothing is prevented.", with the defects under it by priority (at most 50, the rest counted). It is asked beside the pack (`GET /api/releases/:id/open-defects`) and is no part of the pack, its hash or the decision: one list of the releases and one reading of defects (against the stand-in for Jira, 2 requests), and the page's own cost is what it was. When it cannot be read, or there are none, nothing is said. See "Open release defects" in [board.md](board.md) for what counts as one.
-

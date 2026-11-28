@@ -82,6 +82,9 @@ export const TrackerProblemSchema = z.object({
    * point and no why.
    */
   code: z.enum([
+    // About the incidents and the toil items only: more were recognised than are read.
+    'too_many_incidents',
+    'too_many_toil_items',
     'unmapped_status',
     'too_many_slices',
     'too_many_released',

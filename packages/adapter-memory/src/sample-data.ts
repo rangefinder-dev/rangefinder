@@ -5,6 +5,7 @@ import {
   type Feature,
   FLAG_NOTE_MARKER,
   type FlagStep,
+  type Incident,
   makeExample,
   PlanSchema,
   PROOF_NOTE_MARKER,
@@ -14,6 +15,7 @@ import {
   type SliceEvidence,
   type StageHistory,
   type Task,
+  type ToilItem,
 } from '@rangefinder-dev/core';
 import { type BookAutomation, structuredNoteText } from '@rangefinder-dev/ports';
 import type { MemoryNote } from './memory-store.js';
@@ -34,6 +36,10 @@ export interface TrackerSeed {
   tasks: Task[];
   /** Absent, the tracker has no defects. */
   defects?: Defect[];
+  /** Absent, the tracker recognises no incident. */
+  incidents?: Incident[];
+  /** Absent, the tracker recognises no toil item. */
+  toil?: ToilItem[];
   /** Absent, the tracker has no releases. */
   releases?: ReleaseSeed;
   /**
@@ -107,9 +113,14 @@ export function sampleData(
     addGroupedNotes(seed, options.groupedNotes === 'retitled');
   }
   if (Number.isNaN(moved) || moved === 0) return seed;
-  for (const dated of [...seed.slices, ...(seed.defects ?? [])]) {
+  for (const dated of [...seed.slices, ...(seed.defects ?? []), ...(seed.incidents ?? [])]) {
     if (dated.updatedAt !== null) {
       dated.updatedAt = new Date(Date.parse(dated.updatedAt) + moved).toISOString();
+    }
+  }
+  for (const incident of seed.incidents ?? []) {
+    if (incident.closedAt !== null) {
+      incident.closedAt = new Date(Date.parse(incident.closedAt) + moved).toISOString();
     }
   }
   const later = (at: string): string => new Date(Date.parse(at) + moved).toISOString();
@@ -1496,5 +1507,49 @@ function writtenSample(): TrackerSeed {
     },
   ];
 
-  return { features, slices, tasks, defects };
+  // Operate: one incident still open, one closed that left something behind (its note is added
+  // where the sample's notes are), and one closed with nothing recorded. And two toil items.
+  const incidents: Incident[] = [
+    {
+      key: 'OPS-1',
+      title: 'Claims intake queue is backing up',
+      url: null,
+      stage: 'in-build',
+      open: true,
+      closedAt: null,
+      owningTeam: 'claims',
+      updatedAt: '2026-11-22T21:00:00.000Z',
+    },
+    {
+      key: 'OPS-2',
+      title: 'Receipt photos failed to upload for forty minutes',
+      url: null,
+      stage: 'closed',
+      open: false,
+      closedAt: '2026-11-18T03:00:00.000Z',
+      owningTeam: 'claims',
+      updatedAt: '2026-11-18T03:00:00.000Z',
+    },
+    {
+      key: 'OPS-3',
+      title: 'Quote page timed out during the nightly import',
+      url: null,
+      stage: 'closed',
+      open: false,
+      closedAt: '2026-11-12T22:30:00.000Z',
+      owningTeam: 'sales',
+      updatedAt: '2026-11-12T22:30:00.000Z',
+    },
+  ];
+  const toil: ToilItem[] = [
+    { key: 'TOIL-1', title: 'Restart the claims queue worker by hand', url: null, owningTeam: 'claims' },
+    {
+      key: 'TOIL-2',
+      title: 'Re-run the nightly quote import after it stalls',
+      url: null,
+      owningTeam: 'sales',
+    },
+  ];
+
+  return { features, slices, tasks, defects, incidents, toil };
 }

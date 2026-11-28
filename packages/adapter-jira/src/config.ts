@@ -388,6 +388,13 @@ export const JiraTrackerConfigSchema = z
      */
     workKinds: WorkKindsSchema.optional(),
     /**
+     * Production incidents, recognised by an issue type or a label (or either), in the configured
+     * scope. They are not slices. Absent, none is recognised and nothing more is asked of Jira.
+     */
+    incidents: WorkKindSchema.optional(),
+    /** Toil items, recognised the same way. Absent, none is recognised. */
+    toil: WorkKindSchema.optional(),
+    /**
      * Whether Rangefinder may write to this project at all: a note on a slice, and the tasks of an
      * approved plan. Off unless switched on, and the writer cannot be built while it is off.
      */
@@ -428,6 +435,30 @@ export const JiraTrackerConfigSchema = z
             message: `is "${config.defects.issueType}", which is also tracker.issueTypes.${kind}: a ${kind} cannot be a defect as well. Name the issue type your site raises defects as (names ignore letter case)`,
           });
         }
+      }
+    }
+    // An incident or a toil item is not a slice, a task or a feature, and one ticket is not both.
+    for (const kind of ['incidents', 'toil'] as const) {
+      const type = config[kind]?.issueType?.toLowerCase();
+      if (type === undefined) continue;
+      for (const other of ['slice', 'task', 'feature'] as const) {
+        if (type === config.issueTypes[other].toLowerCase()) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [kind, 'issueType'],
+            message: `is "${config[kind]?.issueType}", which is also tracker.issueTypes.${other}: to recognise ${kind === 'incidents' ? 'an incident' : 'a toil item'} among those, give a label instead (names ignore letter case)`,
+          });
+        }
+      }
+    }
+    for (const by of ['issueType', 'label'] as const) {
+      const incident = config.incidents?.[by]?.toLowerCase();
+      if (incident !== undefined && incident === config.toil?.[by]?.toLowerCase()) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['toil', by],
+          message: `is "${config.toil?.[by]}", which is also tracker.incidents.${by}: one ticket cannot be both an incident and a toil item (names ignore letter case)`,
+        });
       }
     }
     // A type or a label that is two things would have a ticket mean two things.

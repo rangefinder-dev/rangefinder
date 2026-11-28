@@ -2,9 +2,11 @@ import type {
   Defect,
   DefectTally,
   Feature,
+  Incident,
   Slice,
   StageHistory,
   Task,
+  ToilItem,
   TrackerProblem,
 } from '@rangefinder-dev/core';
 import { z } from 'zod';
@@ -103,6 +105,19 @@ export interface DefectList {
    * means "cannot be known" and not "needs routing". Left out, teams are known.
    */
   teamsKnown?: boolean;
+}
+
+export interface IncidentList {
+  incidents: Incident[];
+  /** Anything that cut the list short. Never guessed around. */
+  problems: TrackerProblem[];
+  /** How many recognised incidents were looked at and are not in the list for being closed too long ago. */
+  notRead: number;
+}
+
+export interface ToilList {
+  items: ToilItem[];
+  problems: TrackerProblem[];
 }
 
 export interface StageHistoryQuery {
@@ -363,6 +378,15 @@ export interface Tracker {
    * has no defects.
    */
   listDefects?(query: DefectQuery): Promise<DefectList>;
+  /**
+   * The production incidents: those open, and those closed in the last INCIDENT_CLOSED_DAYS days,
+   * recognised as the config file says (an issue type or a label, in the configured scope). In
+   * key order, at most MAX_INCIDENTS, the most recently updated kept. A team's own and those no
+   * team owns. They are not slices. Read-only. A tracker without this recognises no incident.
+   */
+  listIncidents?(query: { owningTeam?: string }): Promise<IncidentList>;
+  /** The open toil items, recognised the same way. A tracker without this recognises none. */
+  listToil?(query: { owningTeam?: string }): Promise<ToilList>;
   /**
    * Whether this tracker reads defects: true only where it is set up to. Where it is not,
    * `listDefects` answers with none, and that must never be read as "there are none". A tracker

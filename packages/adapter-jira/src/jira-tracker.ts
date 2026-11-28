@@ -3,6 +3,8 @@ import {
   type Defect,
   defectOnTeamBoard,
   type Feature,
+  INCIDENT_CLOSED_DAYS,
+  type Incident,
   isLinkUrl,
   isReleased,
   MAX_BLOCKER_TITLE,
@@ -10,8 +12,10 @@ import {
   MAX_DEFECT_RELEASE_NAME,
   MAX_DEFECT_RELEASES,
   MAX_GROUPED_FROM,
+  MAX_INCIDENTS,
   MAX_PRIORITY_NAME,
   MAX_PROBLEM_SLICE_KEYS,
+  MAX_TOIL_ITEMS,
   nearMissKey,
   type PlatformPrefixes,
   type PlatformTitle,
@@ -20,6 +24,7 @@ import {
   type Stage,
   stageIndex,
   type Task,
+  type ToilItem,
   type TrackerProblem,
   tallyDefects,
 } from '@rangefinder-dev/core';
@@ -32,6 +37,7 @@ import {
   type FeatureList,
   freshReadingsPerMinute,
   gatherSliceNotes,
+  type IncidentList,
   NoteMarkerSchema,
   type NotesApart,
   notesApart,
@@ -50,6 +56,7 @@ import {
   type StageHistoryQuery,
   type StoryPlatforms,
   type TaskList,
+  type ToilList,
   type Tracker,
   type TrackerNote,
 } from '@rangefinder-dev/ports';
@@ -248,6 +255,15 @@ export class JiraTracker implements Tracker {
     this.#ignored = new Set(config.ignoreStatuses.map((name) => name.toLowerCase()));
     this.#blocked = new Set(config.blockedStatuses.map((name) => name.toLowerCase()));
     this.#urgent = new Set((config.defects?.urgentPriorities ?? []).map((name) => name.toLowerCase()));
+    // Only where the file names how to recognise them: without it the tracker has no such reading.
+    if (config.incidents) {
+      const how = config.incidents;
+      this.listIncidents = (query) => this.#listIncidents(how, query);
+    }
+    if (config.toil) {
+      const how = config.toil;
+      this.listToil = (query) => this.#listToil(how, query);
+    }
     const platforms = config.platformStories ? Object.entries(config.platformStories.platforms) : null;
     this.#platforms = platforms?.map(([platform, { prefixes }]) => ({ platform, prefixes })) ?? null;
     this.#platformRepos = new Map(platforms?.map(([platform, { repo }]) => [platform, repo]));
@@ -837,6 +853,127 @@ export class JiraTracker implements Tracker {
       });
     }
     return { defects, problems, tally, teamsKnown: this.#config.owningTeamField !== null };
+  }
+
+  listIncidents?: (query: { owningTeam?: string }) => Promise<IncidentList>;
+  listToil?: (query: { owningTeam?: string }) => Promise<ToilList>;
+
+  /**
+   * The tickets recognised by an issue type or a label, in the configured scope (its label, its
+   * features and its clause; never its sprints: an incident is in no sprint's plan). One search
+   * for each way of recognising one, the most recently updated first, MAX in all and no more.
+   */
+  async #recognised(
+    how: { issueType?: string | undefined; label?: string | undefined },
+    max: number,
+    visit: (issue: Issue) => void,
+  ): Promise<{ beyond: boolean }> {
+    const scope = this.#scopeClauses({ answer: null, retried: false }) ?? [];
+    const fields = ['summary', 'status', 'issuetype', 'updated', 'resolutiondate', 'labels'];
+    if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
+    const seen = new Set<string>();
+    let beyond = false;
+    const ways = [
+      ...(how.issueType !== undefined ? [`issuetype = ${jqlString(how.issueType)}`] : []),
+      ...(how.label !== undefined ? [`labels = ${jqlString(how.label)}`] : []),
+    ];
+    {
+      const projectKey = this.#config.projectKey;
+      for (const way of ways) {
+        const jql = `${[`project = ${jqlString(projectKey)}`, way, ...scope].join(' AND ')} ORDER BY updated DESC, key ASC`;
+        await this.#search(jql, fields, max + 1, (issue) => {
+          if (seen.has(issue.key)) return true;
+          if (seen.size >= max) {
+            beyond = true;
+            return false;
+          }
+          seen.add(issue.key);
+          if (!this.#isIgnored(issue)) visit(issue);
+          return true;
+        });
+      }
+    }
+    return { beyond };
+  }
+
+  async #listIncidents(
+    how: { issueType?: string | undefined; label?: string | undefined },
+    query: { owningTeam?: string },
+  ): Promise<IncidentList> {
+    const since = this.#now() - INCIDENT_CLOSED_DAYS * 24 * 3600_000;
+    const incidents: Incident[] = [];
+    let notRead = 0;
+    const { beyond } = await this.#recognised(how, MAX_INCIDENTS, (issue) => {
+      const team = this.#team(issue);
+      if (query.owningTeam !== undefined && team !== null && team !== query.owningTeam) return;
+      const stage = this.#stage(issue) ?? null;
+      const done =
+        (stage !== null && isReleased(stage)) ||
+        record(record(issue.fields.status)?.statusCategory)?.key === 'done';
+      // When it closed: the day Jira resolved it, or failing that its last change.
+      const closedAt = done ? (utc(issue.fields.resolutiondate) ?? utc(issue.fields.updated)) : null;
+      if (done && closedAt !== null && Date.parse(closedAt) < since) {
+        notRead += 1;
+        return;
+      }
+      incidents.push({
+        key: issue.key,
+        title: text(issue.fields.summary).slice(0, 1000),
+        url: this.#browseUrl(issue.key),
+        stage,
+        open: !done,
+        closedAt,
+        owningTeam: team,
+        updatedAt: utc(issue.fields.updated),
+      });
+    });
+    incidents.sort((a, b) => compareKeys(a.key, b.key));
+    return {
+      incidents,
+      notRead,
+      problems: beyond
+        ? [
+            {
+              code: 'too_many_incidents',
+              message: `Only the ${MAX_INCIDENTS} most recently updated incidents were read: there are more, and they are not shown or counted.`,
+            },
+          ]
+        : [],
+    };
+  }
+
+  async #listToil(
+    how: { issueType?: string | undefined; label?: string | undefined },
+    query: { owningTeam?: string },
+  ): Promise<ToilList> {
+    const items: ToilItem[] = [];
+    const { beyond } = await this.#recognised(how, MAX_TOIL_ITEMS, (issue) => {
+      const team = this.#team(issue);
+      if (query.owningTeam !== undefined && team !== null && team !== query.owningTeam) return;
+      const stage = this.#stage(issue) ?? null;
+      const done =
+        (stage !== null && isReleased(stage)) ||
+        record(record(issue.fields.status)?.statusCategory)?.key === 'done';
+      if (done) return;
+      items.push({
+        key: issue.key,
+        title: text(issue.fields.summary).slice(0, 1000),
+        url: this.#browseUrl(issue.key),
+        owningTeam: team,
+      });
+    });
+    items.sort((a, b) => compareKeys(a.key, b.key));
+    return {
+      items,
+      problems: beyond
+        ? [
+            {
+              code: 'too_many_toil_items',
+              message: `Only the ${MAX_TOIL_ITEMS} most recently updated toil items were read: there are more, and they are not shown or counted.`,
+            },
+          ]
+        : [],
+    };
   }
 
   #toDefect(issue: Issue): Defect | null {
