@@ -855,4 +855,20 @@ describe('right-sizing at the pull', () => {
     });
     expect(routes.sent).toHaveLength(2);
   });
+
+  it('a card dragged into In build is asked the same question, in the same confirmation, and its answer is sent', async () => {
+    const routes = await board();
+    routes.on('POST', MOVE, asks(), now('QUOTE-2', 'in-build'));
+    await moveButton('QUOTE-2');
+    const item = within(column('Ready')).getByRole('listitem');
+    fireEvent.dragStart(item);
+    const target = column('In build').querySelector('.board-column-body') as HTMLElement;
+    fireEvent.dragOver(target);
+    fireEvent.drop(target);
+    const group = await ask();
+    await userEvent.click(within(group).getByRole('radio', { name: 'Yes' }));
+    await userEvent.click(within(group).getByRole('button', { name: 'Move' }));
+    expect(routes.sent.at(-1)?.body).toEqual({ toStage: 'in-build', rightSize: 'yes' });
+    expect(routes.sent).toHaveLength(2);
+  });
 });

@@ -213,7 +213,7 @@ function refusedMove(
   detail: Partial<
     Pick<
       MoveRefusedResponse,
-      'url' | 'choices' | 'cause' | 'labels' | 'changed' | 'members' | 'plan' | 'gates'
+      'url' | 'choices' | 'cause' | 'labels' | 'changed' | 'members' | 'plan' | 'gates' | 'rightSize'
     >
   > & {
     message?: string;
@@ -230,6 +230,8 @@ function refusedMove(
     plan: detail.plan ?? null,
     changed: detail.changed === true,
     gates: detail.gates ?? [],
+    // The right-size question, wherever a move is held for want of its answer: never dropped.
+    ...(detail.rightSize ? { rightSize: detail.rightSize } : {}),
   };
   return new MovesRequestError(STATUS[code], body);
 }
@@ -711,6 +713,8 @@ export class Moves {
       this.#logError(error);
       return {
         read: true,
+        // What it is could not be read: taken for a slice, as it is for the gates, and asked.
+        rightSize: stage === 'in-build',
         gates: guarding.map((gate) => ({
           id: gate.id,
           name: gate.name,

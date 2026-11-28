@@ -1672,4 +1672,50 @@ describe('right-sizing at the pull: one question when a slice is moved into In b
     const moved = await on.move(spike.key, { toStage: 'in-build' });
     expect(moved.body.rightSize).toBeUndefined();
   });
+
+  test('past the bound on gate readings, in memory, the answer still carries the question and the move can be made', async () => {
+    const { move, stageOf } = make({
+      board: { ...FULL_BUILD, askRightSize: true },
+      tracker: { moves: { enabled: true, useConfiguredAccount: true, perMinute: 4 } },
+    });
+    for (let i = 0; i < 20; i += 1) await move('CLAIM-2', { toStage: 'in-build' });
+    const held = await move('CLAIM-2', { toStage: 'in-build' });
+    expect([held.status, held.body.error]).toEqual([409, 'comment_needed']);
+    expect(held.body.gates[0].reason).toMatch(/could not be checked just now\.$/);
+    expect(held.body.rightSize?.question).toBe(QUESTION);
+    const done = await move('CLAIM-2', {
+      toStage: 'in-build',
+      rightSize: 'yes',
+      comment: WHY,
+      gates: held.body.gates.map((gate: Body) => gate.id),
+    });
+    expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-2')).toBe('in-build');
+  });
+
+  test('a slice of several tickets, on the default: the list, the gate and the question come in one answer, and one request answers all three', async () => {
+    const { move, stageOf, log } = make({
+      board: { ...FULL_BUILD, askRightSize: true },
+      tracker: { groupedSlice: true },
+    });
+    const asked = await move('CLAIM-30', { toStage: 'in-build' });
+    expect(asked.body.error).toBe('confirm_group');
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['column-limit']);
+    expect(asked.body.rightSize?.question).toBe(QUESTION);
+    const confirmMembers = asked.body.members.map((member: Body) => member.key);
+    const confirmed = { toStage: 'in-build', confirmMembers, confirmPlan: asked.body.plan };
+    // The list and the comment without the answer: held, and the question is asked again.
+    const held = await move('CLAIM-30', { ...confirmed, comment: WHY, gates: ['column-limit'] });
+    expect([held.status, held.body.rightSize?.question]).toEqual([409, QUESTION]);
+    expect(await stageOf('CLAIM-30')).toBe('ready');
+    const done = await move('CLAIM-30', {
+      ...confirmed,
+      comment: WHY,
+      gates: ['column-limit'],
+      rightSize: 'yes',
+    });
+    expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-30')).toBe('in-build');
+    expect((await log('CLAIM-30')).map((entry) => entry.what)).toContain(LINE('yes'));
+  });
 });
