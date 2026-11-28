@@ -1,6 +1,6 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
-  DEFAULT_SLICE_NAME_PATTERN,
+  DEFAULT_SLICE_NAME_FORM,
   type RequestOverlapResponse,
   type RequestSummaryResponse,
   type RequestText,
@@ -45,7 +45,7 @@ export async function sliceCandidates(
   ).slices;
   const own = all.filter((slice) => slice.featureKey === feature.key && workKind(slice) === 'slice');
   const given = own.slice(0, MAX_SLICES_GIVEN);
-  const pattern = deps.config.board.sliceNamePattern;
+  const form = deps.config.board.sliceNameForm;
   const asked = await specifying.asking<{ candidates: SliceCandidatesResponse['candidates'] }>(
     deps,
     user,
@@ -54,8 +54,8 @@ export async function sliceCandidates(
         feature: { key: feature.key, title: feature.title },
         slices: given.map((slice) => ({ title: slice.title, intent: slice.intent })),
         ...(request.description ? { description: tidySourceText(request.description) } : {}),
-        // The book's form in words; a team's own pattern is not a form a model is asked to write to.
-        ...(pattern === DEFAULT_SLICE_NAME_PATTERN ? { nameForm: SLICE_NAME_FORM } : {}),
+        // The book's form in words; a team's own template is not a form a model is asked to write to.
+        ...(form === DEFAULT_SLICE_NAME_FORM ? { nameForm: SLICE_NAME_FORM } : {}),
         agent,
       }),
   );

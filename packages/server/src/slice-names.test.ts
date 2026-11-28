@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
-import { DEFAULT_SLICE_NAME_PATTERN, type SliceList, UpstreamResponseSchema } from '@rangefinder-dev/core';
+import { DEFAULT_SLICE_NAME_FORM, type SliceList, UpstreamResponseSchema } from '@rangefinder-dev/core';
 import type { Tracker } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
@@ -11,7 +11,8 @@ const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url)
 
 function setup(board: Record<string, unknown> = {}, retitle: Record<string, string> = {}) {
   const base = loadConfig(DEMO);
-  const config = RangefinderConfigSchema.parse({ ...base, board: { ...base.board, ...board } });
+  const { suggestedLimits: _worked, ...file } = base.board;
+  const config = RangefinderConfigSchema.parse({ ...base, board: { ...file, ...board } });
   let deps: Deps = compose(config, {});
   const inner = deps.tracker;
   const tracker = new Proxy(inner, {
@@ -40,14 +41,38 @@ function setup(board: Record<string, unknown> = {}, retitle: Record<string, stri
   return { upstream, walk };
 }
 
-test('the pattern is a setting of the board in the file: the book’s form by default, null for no advice, and one that is no pattern is refused', () => {
-  expect(BoardSummaryConfigSchema.parse({}).sliceNamePattern).toBe(DEFAULT_SLICE_NAME_PATTERN);
-  expect(BoardSummaryConfigSchema.parse({ sliceNamePattern: null }).sliceNamePattern).toBeNull();
-  expect(BoardSummaryConfigSchema.parse({ sliceNamePattern: '^[A-Z]+ / .+$' }).sliceNamePattern).toBe(
-    '^[A-Z]+ / .+$',
+test('the form is a setting of the board in the file: the book’s by default, null for no advice, and one that is no template is refused', () => {
+  expect(BoardSummaryConfigSchema.parse({}).sliceNameForm).toBe(DEFAULT_SLICE_NAME_FORM);
+  expect(BoardSummaryConfigSchema.parse({ sliceNameForm: null }).sliceNameForm).toBeNull();
+  expect(BoardSummaryConfigSchema.parse({ sliceNameForm: '{feature} / {outcome}' }).sliceNameForm).toBe(
+    '{feature} / {outcome}',
   );
-  expect(BoardSummaryConfigSchema.safeParse({ sliceNamePattern: '^(unclosed' }).success).toBe(false);
-  expect(BoardSummaryConfigSchema.safeParse({ sliceNamePattern: '' }).success).toBe(false);
+  expect(BoardSummaryConfigSchema.safeParse({ sliceNameForm: '{feature}{outcome}' }).success).toBe(false);
+  expect(BoardSummaryConfigSchema.safeParse({ sliceNameForm: '' }).success).toBe(false);
+});
+
+test('a config that still sets board.sliceNamePattern is refused when it is read, in plain words that name the new setting and the template to use', () => {
+  for (const pattern of ['^.+, slice [0-9]+: .+$', '^(\\w+ ?)+, slice [0-9]+: .+$', null]) {
+    const read = BoardSummaryConfigSchema.safeParse({ sliceNamePattern: pattern });
+    expect(read.success).toBe(false);
+    const issue = read.error?.issues.find((one) => one.path.join('.') === 'sliceNamePattern');
+    expect(issue?.message).toBe(
+      'is no longer a setting: a pattern could take so long on one title that the server stopped answering. Set board.sliceNameForm to a template instead, such as "{feature}, slice {n}: {outcome}" (the default), or to null for no advice',
+    );
+  }
+  // And the whole config says so with the setting's full name.
+  const base = loadConfig(DEMO);
+  const { suggestedLimits: _worked, ...board } = base.board;
+  const whole = RangefinderConfigSchema.safeParse({ ...base, board: { ...board, sliceNamePattern: '.' } });
+  expect(whole.success).toBe(false);
+  expect(whole.error?.issues.map((one) => one.path.join('.'))).toContain('board.sliceNamePattern');
+});
+
+test('a pattern that hung the server cannot be configured, and the Upstream board answers at once for the title it hung on', async () => {
+  const from = performance.now();
+  const board = await setup({}, { 'CLAIM-2': 'Claim for one item with a photo of a receipt' }).upstream();
+  expect(performance.now() - from).toBeLessThan(2000);
+  expect(board.cards.find((card) => card.key === 'CLAIM-2')?.nameOff).toBe(true);
 });
 
 test('the Upstream board counts the slices not named in the form and marks each, for a filter; it is advice and one count, not a line on every card', async () => {
@@ -69,10 +94,10 @@ test('the Upstream board counts the slices not named in the form and marks each,
 });
 
 test('with every slice named in the form nothing is said; with the pattern null nothing is counted', async () => {
-  const all = await setup({ sliceNamePattern: '.' }).upstream();
+  const all = await setup({ sliceNameForm: '{outcome}' }).upstream();
   expect(all.names).toBeUndefined();
   expect(all.cards.some((card) => card.nameOff)).toBe(false);
-  const off = await setup({ sliceNamePattern: null }).upstream();
+  const off = await setup({ sliceNameForm: null }).upstream();
   expect(off.names).toBeUndefined();
   expect(off.cards.some((card) => card.nameOff)).toBe(false);
 });
@@ -84,5 +109,5 @@ test('Walk the board says the same, for the team shown: how many, the first ten,
   expect(said?.count).toBe(board.names?.count);
   expect(said?.form).toBe('Feature, slice N: outcome');
   expect(said?.slices.length).toBeLessThanOrEqual(10);
-  expect((await setup({ sliceNamePattern: null }).walk()).names).toBeUndefined();
+  expect((await setup({ sliceNameForm: null }).walk()).names).toBeUndefined();
 });

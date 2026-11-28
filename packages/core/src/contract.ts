@@ -483,7 +483,7 @@ export const UpstreamResponseSchema = z.object({
    */
   shaped: ShapedAheadSchema.optional(),
   /**
-   * Present only when some slice shown is not named in the form (`board.sliceNamePattern`): how
+   * Present only when some slice shown is not named in the form (`board.sliceNameForm`): how
    * many, counted before any cut, and the first few. Advice.
    */
   names: SliceNamesSchema.optional(),

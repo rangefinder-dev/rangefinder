@@ -39,7 +39,7 @@ export async function buildUpstream(
   // The name form: which slices are not named "Feature, slice N: outcome". Counted from the
   // titles this answer already holds, over every slice read for the team: nothing more is read.
   const names = slicesNamedOff(flight.slices, {
-    pattern: config.board.sliceNamePattern,
+    form: config.board.sliceNameForm,
     platforms: titlePlatforms(config),
   });
   const namedOff = new Set(
@@ -49,7 +49,7 @@ export async function buildUpstream(
           .filter(
             (slice) =>
               heldToNameForm(slice) &&
-              !sliceNameFollows(slice.title, config.board.sliceNamePattern ?? '', titlePlatforms(config)),
+              !sliceNameFollows(slice.title, config.board.sliceNameForm ?? '', titlePlatforms(config)),
           )
           .map((slice) => slice.key),
   );

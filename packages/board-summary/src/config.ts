@@ -1,8 +1,4 @@
-import {
-  DEFAULT_ACTIVE_SLICES_LIMIT,
-  DEFAULT_SLICE_NAME_PATTERN,
-  isSliceNamePattern,
-} from '@rangefinder-dev/core';
+import { DEFAULT_ACTIVE_SLICES_LIMIT, DEFAULT_SLICE_NAME_FORM, isSliceNameForm } from '@rangefinder-dev/core';
 import { z } from 'zod';
 
 /**
@@ -74,16 +70,32 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   activeSlicesLimit: z.number().int().min(1).max(1000).nullable().default(DEFAULT_ACTIVE_SLICES_LIMIT),
   /**
-   * The form a slice's name is held to, as a pattern: the book's "Feature, slice N: outcome"
-   * unless set. A platform prefix on a title is taken off before the pattern is tried. A slice
-   * whose title does not follow it is counted on the Upstream board and in the walk of the board;
-   * it advises only. Null turns the advice off. Only ever set in the file.
+   * The form a slice's name is held to, as a template: the book's "Feature, slice N: outcome"
+   * unless set. A template is literal text and the placeholders `{feature}` and `{outcome}` (any
+   * text that is not empty) and `{n}` (digits); it is never read as a pattern, and a title is
+   * matched in time that grows only with its length. A platform prefix on a title is taken off
+   * first. A slice whose title does not follow it is counted on the Upstream board and in the
+   * walk of the board; it advises only. Null turns the advice off. Only ever set in the file.
+   */
+  sliceNameForm: z
+    .string()
+    .refine(
+      isSliceNameForm,
+      'must be a template of at most 200 characters on one line: literal text and the placeholders {feature}, {n} and {outcome}, each used once at most, at least one of them, and never two side by side. For example "{feature}, slice {n}: {outcome}"',
+    )
+    .nullable()
+    .default(DEFAULT_SLICE_NAME_FORM),
+  /**
+   * No longer a setting, and refused when given: it held a regular expression, and one title
+   * could keep such a pattern busy for seconds while nobody else was answered.
    */
   sliceNamePattern: z
-    .string()
-    .refine(isSliceNamePattern, 'must be a pattern (a regular expression) of at most 300 characters')
-    .nullable()
-    .default(DEFAULT_SLICE_NAME_PATTERN),
+    .unknown()
+    .optional()
+    .refine((given) => given === undefined, {
+      message:
+        'is no longer a setting: a pattern could take so long on one title that the server stopped answering. Set board.sliceNameForm to a template instead, such as "{feature}, slice {n}: {outcome}" (the default), or to null for no advice',
+    }),
   /**
    * Not something to set: Rangefinder works it out and writes it when a config in use is written
    * down, so that reading it back gives the same config. See `BoardSummaryConfigSchema`.
@@ -102,7 +114,9 @@ export const BoardSummaryFileSchema = z.strictObject({
  * is written down whole: every column's limit given, and each named column at the book's number.
  * Anything else is refused.
  */
-export const BoardSummaryConfigSchema = BoardSummaryFileSchema.transform((file, ctx) => {
+export const BoardSummaryConfigSchema = BoardSummaryFileSchema.transform((read, ctx) => {
+  // Refused above when set: it is no part of a config in use.
+  const { sliceNamePattern: _gone, ...file } = read;
   const set = (column: BoardColumn) => file.limits[column] !== undefined;
   const limits = Object.fromEntries(
     BOARD_COLUMNS.map((column) => [

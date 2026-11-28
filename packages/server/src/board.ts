@@ -64,7 +64,7 @@ export const BoardResponseSchema = z.object({
    */
   activeSlices: ActiveSlicesSchema.optional(),
   /**
-   * Present only when some slice in flight is not named in the form (`board.sliceNamePattern`):
+   * Present only when some slice in flight is not named in the form (`board.sliceNameForm`):
    * how many, and the first few. Advice.
    */
   names: SliceNamesSchema.optional(),
@@ -268,7 +268,7 @@ export async function buildBoard(
   const learn = options.learn ? await options.learn(team) : undefined;
   // The name form, from the titles already read: nothing more is asked of the tracker.
   const names = slicesNamedOff(list.slices, {
-    pattern: config.board.sliceNamePattern,
+    form: config.board.sliceNameForm,
     platforms: titlePlatforms(config),
   });
   // Active slices: counted from the slices already read.

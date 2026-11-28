@@ -16,7 +16,7 @@ import {
   brief,
   DEFAULT_ACTIVE_SLICES_LIMIT,
   DEFAULT_HISTORY_WEEKS,
-  DEFAULT_SLICE_NAME_PATTERN,
+  DEFAULT_SLICE_NAME_FORM,
   defectOnReleaseBoard,
   defectOnTeamBoard,
   historySince,
@@ -364,11 +364,11 @@ function checkConfig(parts: CheckParts): CheckSection {
         ? 'Note: board.activeSlicesLimit is null, so active slices are not counted, and the gate two-active-slices is not there.'
         : `Active slices: a team with more than ${active} ${active === 1 ? 'slice' : 'slices'} in build is pointed out on the Team board and in Walk the board, and a move into In build that would make one more asks for a comment (board.activeSlicesLimit${active === DEFAULT_ACTIVE_SLICES_LIMIT ? '; 2 is the book\u2019s number' : ''}). Nothing is refused.`,
     );
-    const pattern = config.board.sliceNamePattern;
+    const form = config.board.sliceNameForm;
     lines.push(
-      pattern === null
-        ? 'Note: board.sliceNamePattern is null, so the names of slices are not held to a form and nothing is said of them.'
-        : `Name form: slices ${pattern === DEFAULT_SLICE_NAME_PATTERN ? `not named "${SLICE_NAME_FORM}"` : `whose title does not follow the pattern ${pattern}`} are counted on the Upstream board and in Walk the board (board.sliceNamePattern). It advises: nothing is renamed or refused.`,
+      form === null
+        ? 'Note: board.sliceNameForm is null, so the names of slices are not held to a form and nothing is said of them.'
+        : `Name form: slices ${form === DEFAULT_SLICE_NAME_FORM ? `not named "${SLICE_NAME_FORM}"` : `whose title does not follow the template "${form}"`} are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.`,
     );
   }
   if (!config.modules.review)

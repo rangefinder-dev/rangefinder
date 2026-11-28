@@ -59,7 +59,12 @@ The roadmap's **Later** band then sizes the feature:
 
 ## The name form
 
-A slice is named "Feature, slice N: outcome". `board.sliceNamePattern` holds the form as a pattern (a regular expression, letter case ignored); the default is the book's, `^.+, slice [0-9]+: .+$`, and `null` turns the advice off. With `tracker.platformStories`, a platform prefix ("[iOS] ...") is taken off a title before the pattern is tried.
+A slice is named "Feature, slice N: outcome". `board.sliceNameForm` holds the form as a **template**; the default is the book's, `{feature}, slice {n}: {outcome}`, and `null` turns the advice off.
+
+- **The template.** Literal text, and three placeholders: `{feature}` and `{outcome}` stand for any text that is not empty, `{n}` for one or more digits. Each may be used once, a template has at least one, and two never stand side by side (literal text parts them). A brace that is not one of these is refused, as is a template longer than 200 characters or of more than one line. Letter case is ignored and the whole title has to fit. `{feature} / {n} / {outcome}` and `S{n} {outcome}` are templates.
+- **It is never a pattern.** A template is matched by code that takes its parts in order and works out, in one pass over the title for each, where each can end: the work grows with the title's length and with nothing else, and nothing in a title or a template can make it go back. A title of 10,000 characters is matched in a few milliseconds.
+- **`board.sliceNamePattern` is gone.** It held a regular expression, and an ordinary pattern could keep the server busy for seconds on one ordinary title, with nobody else answered meanwhile. A config that still sets it is refused at start-up: "board.sliceNamePattern is no longer a setting ... Set board.sliceNameForm to a template instead, such as "{feature}, slice {n}: {outcome}" (the default), or to null for no advice". The default template counts exactly the titles the default pattern did.
+  With `tracker.platformStories`, a platform prefix ("[iOS] ...") is taken off a title before the pattern is tried.
 
 - **The Upstream board** says it in one line, "7 slices are not named in the form "Feature, slice N: outcome".", with a filter beside it, "Show only these". There is no line on any card.
 - **Walk the board** has a part "Not named in the form": how many, the first ten by key and title, and the rest counted.
@@ -129,6 +134,6 @@ A write is refused with `writes_off` (409) where writing is off, `note_unreadabl
 
 - **Right-sizing as a question at the pull.** The `too-big` gate reads the size a person wrote; nothing asks the question.
 - **A slice found sitting in build past `two-active-slices`** is not listed under "Past a gate with no comment recorded": which of a team's slices came in last is not what the gate knows. The team over its number is pointed out by the advice.
-- **Settings.** `board.activeSlicesLimit` and `board.sliceNamePattern` are set in the file only, not on the Settings page.
+- **Settings.** `board.activeSlicesLimit` and `board.sliceNameForm` are set in the file only, not on the Settings page.
 - **A link to a feature's page from the Upstream board's rows.**
 - **Not run against a real tracker or a real model**, like the rest: tested against the in-memory tracker, the stand-in for Jira and a stand-in for a model.

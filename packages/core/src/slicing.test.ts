@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
 import { FORECAST_SEED, FORECAST_TRIALS, mulberry32 } from './flow.js';
 import {
-  DEFAULT_SLICE_NAME_PATTERN,
-  isSliceNamePattern,
+  DEFAULT_SLICE_NAME_FORM,
+  isSliceNameForm,
   sliceNameFollows,
   sliceNamesWords,
   slicesNamedOff,
@@ -227,8 +227,9 @@ test('a feature in Later says its rough count, and the weeks as a range and neve
 
 // --- the name form ---
 
-test('a slice is named "Feature, slice N: outcome": the book’s form is the default pattern', () => {
-  const follows = (title: string) => sliceNameFollows(title, DEFAULT_SLICE_NAME_PATTERN);
+test('a slice is named "Feature, slice N: outcome": the book’s form is the default template', () => {
+  const follows = (title: string) => sliceNameFollows(title, DEFAULT_SLICE_NAME_FORM);
+  expect(DEFAULT_SLICE_NAME_FORM).toBe('{feature}, slice {n}: {outcome}');
   expect(follows('Make a claim, slice 2: claim with a photo of the receipt')).toBe(true);
   expect(follows('Make a claim, Slice 12: Track it')).toBe(true);
   expect(follows('Claim with a photo of the receipt')).toBe(false);
@@ -238,31 +239,92 @@ test('a slice is named "Feature, slice N: outcome": the book’s form is the def
   expect(follows('Make a claim slice 2 outcome')).toBe(false);
 });
 
+test('the default template gives what the pattern it replaces gave, on titles where the first place the words fit is not the one that works', () => {
+  const old = /^.+, slice [0-9]+: .+$/iu;
+  for (const title of [
+    'Tips, slice of life, slice 2: read one',
+    'A, slice 1: b, slice 2: c',
+    'A, slice 1x: b, slice 22: c',
+    'A, slice : b',
+    'A, slice 12: ',
+    'A, slice 12:  ',
+    ' , slice 1: x',
+    'a, slice 1: , slice 2: ',
+    'Make a claim, slice 3',
+    ', slice 1: , slice 2: x',
+    'x, SLICE 007: y',
+    'x, slice 1:y',
+    'x,slice 1: y',
+  ]) {
+    expect(sliceNameFollows(title, DEFAULT_SLICE_NAME_FORM), title).toBe(old.test(title.trim()));
+  }
+});
+
 test('a platform prefix is taken off first, so "[iOS] Feature, slice 1: outcome" follows the form', () => {
   const platforms = [
     { platform: 'ios', prefixes: ['[iOS]'] },
     { platform: 'android', prefixes: ['[And] -'] },
   ];
   expect(
-    sliceNameFollows('[iOS] Make a claim, slice 2: with a photo', DEFAULT_SLICE_NAME_PATTERN, platforms),
+    sliceNameFollows('[iOS] Make a claim, slice 2: with a photo', DEFAULT_SLICE_NAME_FORM, platforms),
   ).toBe(true);
   expect(
-    sliceNameFollows('[And] - Make a claim, slice 2: with a photo', DEFAULT_SLICE_NAME_PATTERN, platforms),
+    sliceNameFollows('[And] - Make a claim, slice 2: with a photo', DEFAULT_SLICE_NAME_FORM, platforms),
   ).toBe(true);
-  expect(sliceNameFollows('[iOS] Status polling', DEFAULT_SLICE_NAME_PATTERN, platforms)).toBe(false);
+  expect(sliceNameFollows('[iOS] Status polling', DEFAULT_SLICE_NAME_FORM, platforms)).toBe(false);
   // With no platforms configured the prefix is part of the title, and still reads as a feature name.
-  expect(sliceNameFollows('[Web] Make a claim, slice 2: with a photo', DEFAULT_SLICE_NAME_PATTERN)).toBe(
-    true,
-  );
+  expect(sliceNameFollows('[Web] Make a claim, slice 2: with a photo', DEFAULT_SLICE_NAME_FORM)).toBe(true);
 });
 
-test('the form is a pattern a team may set; null turns the advice off, and a pattern that is not one is refused', () => {
-  expect(sliceNameFollows('CLAIMS / 3 / Track it', '^[A-Z]+ / [0-9]+ / .+$')).toBe(true);
-  expect(sliceNameFollows('Make a claim, slice 2: x', '^[A-Z]+ / [0-9]+ / .+$')).toBe(false);
-  expect(isSliceNamePattern(DEFAULT_SLICE_NAME_PATTERN)).toBe(true);
-  expect(isSliceNamePattern('^(unclosed')).toBe(false);
-  expect(isSliceNamePattern('')).toBe(false);
-  expect(isSliceNamePattern('x'.repeat(301))).toBe(false);
+test('the form is a template a team may set: literal text and the placeholders {feature}, {n} and {outcome}', () => {
+  expect(sliceNameFollows('CLAIMS / 3 / Track it', '{feature} / {n} / {outcome}')).toBe(true);
+  expect(sliceNameFollows('Make a claim, slice 2: x', '{feature} / {n} / {outcome}')).toBe(false);
+  expect(sliceNameFollows('S12 Track it', 'S{n} {outcome}')).toBe(true);
+  expect(sliceNameFollows('S Track it', 'S{n} {outcome}')).toBe(false);
+  // Characters that mean something in a pattern are only ever text in a template.
+  expect(sliceNameFollows('(a+)+ 3: x', '(a+)+ {n}: {outcome}')).toBe(true);
+  expect(sliceNameFollows('aaaa 3: x', '(a+)+ {n}: {outcome}')).toBe(false);
+  for (const ok of [DEFAULT_SLICE_NAME_FORM, '{feature} / {n} / {outcome}', '{outcome}', 'S{n} {outcome}'])
+    expect(isSliceNameForm(ok), ok).toBe(true);
+  for (const bad of [
+    '',
+    'no placeholder at all',
+    '{feature}{outcome}',
+    '{feature} {n}{outcome}',
+    '{feature}, slice {number}: {outcome}',
+    '{feature}, slice {n}: {outcome} {outcome}',
+    '{feature}, slice {n: {outcome}',
+    'a } b {outcome}',
+    `${'x'.repeat(200)}{outcome}`,
+    '{feature}\n{outcome}',
+  ])
+    expect(isSliceNameForm(bad), bad).toBe(false);
+});
+
+test('a title is matched in time that grows with its length and no faster: the title that hung a pattern, and one of 10,000 characters', () => {
+  const timed = (title: string, form: string): { follows: boolean; ms: number } => {
+    const from = performance.now();
+    const follows = sliceNameFollows(title, form);
+    return { follows, ms: performance.now() - from };
+  };
+  // The review's case: an ordinary 44-character title that took a pattern six seconds.
+  const ordinary = 'Claim for one item with a photo of a receipt';
+  expect(ordinary).toHaveLength(44);
+  const one = timed(ordinary, DEFAULT_SLICE_NAME_FORM);
+  expect(one.follows).toBe(false);
+  expect(one.ms).toBeLessThan(50);
+  // Ten thousand characters that nearly fit, over and over, and do not at the end.
+  const long = `${'word, slice 1x: '.repeat(625)}`.slice(0, 10_000);
+  expect(long).toHaveLength(10_000);
+  const two = timed(long, DEFAULT_SLICE_NAME_FORM);
+  expect(two.follows).toBe(false);
+  expect(two.ms).toBeLessThan(200);
+  const fits = timed(`${'a, slice 1x: '.repeat(700)}, slice 9: done`, DEFAULT_SLICE_NAME_FORM);
+  expect(fits.follows).toBe(true);
+  expect(fits.ms).toBeLessThan(200);
+  const digits = timed(`x, slice ${'1'.repeat(9_980)}: y`, DEFAULT_SLICE_NAME_FORM);
+  expect(digits.follows).toBe(true);
+  expect(digits.ms).toBeLessThan(200);
 });
 
 test('which slices are not named in the form: only slices that have not gone out, never a spike or enabling work; ten are named and the rest counted', () => {
@@ -280,7 +342,7 @@ test('which slices are not named in the form: only slices that have not gone out
       slice('A-4', 'Try the new queue', { kind: 'spike' }),
       ...Array.from({ length: 12 }, (_, n) => slice(`B-${n + 1}`, `Loose title ${n + 1}`)),
     ],
-    { pattern: DEFAULT_SLICE_NAME_PATTERN },
+    { form: DEFAULT_SLICE_NAME_FORM },
   );
   expect(off?.count).toBe(13);
   expect(off?.slices.map((one) => one.key)).toEqual([
@@ -289,9 +351,11 @@ test('which slices are not named in the form: only slices that have not gone out
   ]);
   expect(off?.more).toBe(3);
   expect(off?.form).toBe('Feature, slice N: outcome');
-  expect(slicesNamedOff([slice('A-2', 'Status polling')], { pattern: null })).toBeNull();
-  // A team's own pattern is said as it is written.
-  expect(slicesNamedOff([slice('A-2', 'x')], { pattern: '^[A-Z]+ / .+$' })?.form).toBe('^[A-Z]+ / .+$');
+  expect(slicesNamedOff([slice('A-2', 'Status polling')], { form: null })).toBeNull();
+  // A team's own template is said as it is written.
+  expect(slicesNamedOff([slice('A-2', 'x')], { form: '{feature} / {outcome}' })?.form).toBe(
+    '{feature} / {outcome}',
+  );
   expect(sliceNamesWords({ form: 'Feature, slice N: outcome', count: 3, slices: [], more: 0 })).toBe(
     '3 slices are not named in the form "Feature, slice N: outcome".',
   );
