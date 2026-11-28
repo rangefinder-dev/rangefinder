@@ -10,9 +10,11 @@ import {
 } from '@rangefinder-dev/ports';
 import {
   type GuidanceFile,
+  parseDiff,
   type ReviewResult,
   renderInlineComments,
   reviewDiff,
+  rulesEditedBy,
 } from '@rangefinder-dev/review';
 import { reviewRouteOf } from './review-route.js';
 
@@ -47,6 +49,8 @@ const GUIDANCE_DIR = '.rangefinder';
 const MAX_GUIDANCE_FILES = 20;
 const MAX_GUIDANCE_CHARS = 64_000;
 const MAX_KEYS_TRIED = 10;
+/** Lint and config files read at the base for one review. */
+const MAX_RULES_BEFORE = 5;
 
 export function parseReviewTarget(target: string): { repo: string; number: number } {
   const at = target.lastIndexOf('#');
@@ -157,6 +161,19 @@ export async function runReview(
   }
 
   const guidance = await readRepoGuidance(sourceControl, repo, pullRequest.baseRef, notes);
+  // Lint and config files the change itself edits, as they stood at the base: the change is judged
+  // by the rules as they were before it. (Guidance is read at the base just above.)
+  const rulesBefore: GuidanceFile[] = [];
+  const edited = rulesEditedBy(parseDiff(diff.text).files).filter((r) => r.kind === 'lint or config');
+  for (const rule of edited.slice(0, MAX_RULES_BEFORE)) {
+    try {
+      const file = await sourceControl.readTextFile(repo, rule.file, pullRequest.baseRef);
+      if (file) rulesBefore.push({ repo, name: rule.file, text: file.text.slice(0, MAX_GUIDANCE_CHARS) });
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      notes.push(`${brief(rule.file, 80)} could not be read as it stood before the change.`);
+    }
+  }
   // What the review asks of people, by the tier of the task the change names.
   const routed = await reviewRouteOf(deps, pullRequest);
   if (routed.notice !== null) notes.push(routed.notice);
@@ -169,6 +186,7 @@ export async function runReview(
     agent: options.useModel ? deps.agent : null,
     route: routed.route ?? undefined,
     // The disproving pass: one more call for each finding, up to the cap the config gives.
+    rulesBefore,
     disprove: deps.config.review.disprove,
     // The file as the change leaves it, for that pass. A file that cannot be read is done without.
     readFile: async (path) => {

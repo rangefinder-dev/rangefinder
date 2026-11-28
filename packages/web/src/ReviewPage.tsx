@@ -81,6 +81,20 @@ const ReviewPageSchema = z.object({
           }),
         )
         .default([]),
+      /** Raised about code that was already so before the change. Not findings. */
+      alreadyThere: z
+        .array(
+          z.object({
+            title: z.string(),
+            file: z.string().nullable(),
+            line: z.number().nullable(),
+            body: z.string(),
+            saidBy: z.string(),
+          }),
+        )
+        .default([]),
+      /** The guidance, lint and config files the change itself edits. */
+      rulesEdited: z.array(z.string()).default([]),
     })
     .nullable(),
 });
@@ -403,6 +417,23 @@ export function ReviewPage() {
         </p>
       )}
 
+      {review && review.rulesEdited.length > 0 && (
+        <section>
+          <h2>This change edits its own rules</h2>
+          <ul>
+            {review.rulesEdited.map((file) => (
+              <li key={file}>
+                <code>{file}</code>
+              </li>
+            ))}
+          </ul>
+          <p>
+            The review judged the change by these files as they stood before it. Looks like the change alters
+            the rules it is held to: say if that is meant.
+          </p>
+        </section>
+      )}
+
       {review && (
         <>
           <Counts findings={findings} />
@@ -442,6 +473,29 @@ export function ReviewPage() {
                       </>
                     )}
                     . Why it is not so: <LinkedText text={item.reason} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {review.alreadyThere.length > 0 && (
+            <details>
+              <summary>Already there before this change ({review.alreadyThere.length})</summary>
+              <p className="muted">
+                These were raised about code this change did not add or alter. They are not findings of this
+                change: they are not counted and there is nothing to decide here.
+              </p>
+              <ul>
+                {review.alreadyThere.map((item) => (
+                  <li key={`${item.title}:${item.file}:${item.line}`}>
+                    <LinkedText text={item.title} />
+                    {item.file && (
+                      <>
+                        {' '}
+                        (<code>{item.line ? `${item.file}:${item.line}` : item.file}</code>)
+                      </>
+                    )}
+                    , said by {item.saidBy}. <LinkedText text={item.body} />
                   </li>
                 ))}
               </ul>

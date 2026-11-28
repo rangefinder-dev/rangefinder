@@ -9,9 +9,16 @@ import {
   disproveFindings,
 } from './disprove.js';
 import { newMarker } from './fence.js';
-import { type ExampleNote, type Finding, parseReviewAnswer } from './findings.js';
+import {
+  type AlreadyThereFinding,
+  type ExampleNote,
+  type Finding,
+  MAX_ALREADY_THERE,
+  parseReviewAnswer,
+} from './findings.js';
 import { buildReviewPrompt, type GuidanceFile } from './prompt.js';
 import type { ReviewRoute } from './route.js';
+import { type RulesEdited, rulesEditedBy } from './rules-edited.js';
 import { type LensPick, selectedLensNames, selectLenses } from './select.js';
 import {
   type ExampleCoverage,
@@ -63,6 +70,11 @@ export interface ReviewInput {
   disprove?: DisproveOptions | undefined;
   /** Reads the new version of a file of the change, for the disproving pass. Null when it cannot. */
   readFile?: ((path: string) => Promise<string | null>) | undefined;
+  /**
+   * The lint and config files the change edits, as they stood before it (`rulesEditedBy` says
+   * which). The model judges by these. Guidance files are in `guidance`, read at the base already.
+   */
+  rulesBefore?: readonly GuidanceFile[] | undefined;
 }
 
 export interface ReviewResult {
@@ -93,6 +105,10 @@ export interface ReviewResult {
   disproved?: DisprovedFinding[];
   /** How many calls the disproving pass made, and its cap. Only present when it ran. */
   disprovePass?: DisprovePass;
+  /** Raised about code that was already so before the change. Not findings; present when there are any. */
+  alreadyThere?: AlreadyThereFinding[];
+  /** By rule: the guidance, lint and config files this change edits. Present when it edits any. */
+  rulesEdited?: RulesEdited[];
 }
 
 export const MAX_TITLE_CHARS = 300;
@@ -130,6 +146,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   const exampleIds = slice ? slice.examples.map((e) => e.id) : [];
   const exampleCoverage = slice ? matchExampleCoverage(exampleIds, classification.testMatrix) : null;
 
+  const rulesEdited = rulesEditedBy(parsed.files);
   const base = {
     version: 1 as const,
     pullRequest: {
@@ -150,6 +167,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     hardRules: hardRuleFindings(classification.testMatrix),
     exampleCoverage,
     ...(input.route ? { route: input.route } : {}),
+    ...(rulesEdited.length > 0 ? { rulesEdited } : {}),
   };
   const without = (modelPass: ModelPass): ReviewResult => ({
     ...base,
@@ -177,6 +195,8 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
       exampleCoverage,
       truncated: parsed.truncated,
       marker,
+      rulesEdited,
+      rulesBefore: input.rulesBefore,
     });
     answer = (await input.agent.run({ prompt })).text;
   } catch (error) {
@@ -209,6 +229,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
       readFile: input.readFile,
     });
     problems.push(...checked.problems);
+    const already = [...read.alreadyThere, ...checked.alreadyThere].slice(0, MAX_ALREADY_THERE);
     return {
       ...base,
       findings: checked.findings,
@@ -217,6 +238,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
       problems,
       disproved: checked.disproved,
       disprovePass: checked.pass,
+      ...(already.length > 0 ? { alreadyThere: already } : {}),
     };
   }
   return {
@@ -225,6 +247,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     exampleNotes: read.examples,
     modelPass: { status: 'ran' },
     problems,
+    ...(read.alreadyThere.length > 0 ? { alreadyThere: read.alreadyThere } : {}),
   };
 }
 

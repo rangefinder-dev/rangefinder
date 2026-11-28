@@ -4,6 +4,8 @@ import { MAX_PATH_CHARS } from './diff.js';
 import {
   type Finding,
   FindingSchema,
+  MAX_ALREADY_BODY_CHARS,
+  MAX_ALREADY_THERE,
   MAX_CHECK_NOTE_CHARS,
   MAX_FINDINGS,
   MAX_TITLE_CHARS,
@@ -12,6 +14,7 @@ import { LENS_NAMES } from './lenses/index.js';
 import { MARKER_PREFIX, neutralise, parseReviewMarker } from './render.js';
 import type { ReviewResult } from './review.js';
 import { RISKS } from './risk.js';
+import { MAX_RULES_EDITED } from './rules-edited.js';
 
 /**
  * Keeps a review's findings, and what people decided about each, on the pull request itself.
@@ -75,6 +78,16 @@ export const DisprovedFindingSchema = z.strictObject({
   reason: z.string().max(MAX_CHECK_NOTE_CHARS),
 });
 
+export const AlreadyThereSchema = z.strictObject({
+  title: z.string().min(1).max(MAX_TITLE_CHARS),
+  risk: z.enum(RISKS),
+  lens: z.enum(LENS_NAMES),
+  file: z.string().min(1).max(MAX_PATH_CHARS).nullable(),
+  line: z.number().int().min(1).nullable(),
+  body: z.string().max(MAX_ALREADY_BODY_CHARS),
+  saidBy: z.enum(['the review', 'the second check']),
+});
+
 export const RecordedFindingSchema = FindingSchema.extend({ fingerprint });
 export type RecordedFinding = z.infer<typeof RecordedFindingSchema>;
 
@@ -102,6 +115,10 @@ export const ReviewRecordSchema = z
      * Left out by a review made before that pass, or with it switched off.
      */
     disproved: z.array(DisprovedFindingSchema).max(MAX_RECORDED_DISPROVED).optional(),
+    /** Raised about code that was already so before the change. Not findings: never decided on. */
+    alreadyThere: z.array(AlreadyThereSchema).max(MAX_ALREADY_THERE).optional(),
+    /** The guidance, lint and config files the change itself edits, by rule. */
+    rulesEdited: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(MAX_RULES_EDITED).optional(),
   })
   .superRefine((record, ctx) => {
     const known = new Set(record.findings.map((f) => f.fingerprint));
@@ -191,6 +208,8 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     decisions,
     earlier: [...gone, ...(earlier?.earlier ?? [])].slice(0, MAX_EARLIER_DECISIONS),
     ...(result.disproved ? { disproved: result.disproved.slice(0, MAX_RECORDED_DISPROVED) } : {}),
+    ...(result.alreadyThere?.length ? { alreadyThere: result.alreadyThere.slice(0, MAX_ALREADY_THERE) } : {}),
+    ...(result.rulesEdited?.length ? { rulesEdited: result.rulesEdited.map((r) => r.file) } : {}),
   };
 }
 

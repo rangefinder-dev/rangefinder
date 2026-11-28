@@ -100,4 +100,37 @@ describe('the review screen and the second check', () => {
     expect(screen.queryByText(/second pass/)).toBeNull();
     expect(screen.queryByText(/Raised and disproved/)).toBeNull();
   });
+
+  it('lists what was already there before the change in a folded section of its own, with nothing to decide and not counted', async () => {
+    start(
+      page({
+        alreadyThere: [
+          {
+            title: 'An old fault',
+            file: 'src/claims/submit.ts',
+            line: 9,
+            body: 'It was so before.',
+            saidBy: 'the second check',
+          },
+        ],
+      }),
+    );
+    const summary = await screen.findByText('Already there before this change (1)');
+    const details = summary.closest('details') as HTMLElement;
+    expect(details).not.toHaveAttribute('open');
+    expect(within(details).getByText(/An old fault/)).toBeInTheDocument();
+    expect(within(details).getByText(/said by the second check/)).toBeInTheDocument();
+    expect(within(details).queryByRole('button')).toBeNull();
+    expect(screen.getByText('1 finding to decide')).toBeVisible();
+  });
+
+  it('says when the change edits its own rules, and names the files', async () => {
+    start(page({ rulesEdited: ['biome.json', '.rangefinder/review.md'] }));
+    expect(await screen.findByRole('heading', { name: 'This change edits its own rules' })).toBeVisible();
+    expect(screen.getByText('biome.json')).toBeVisible();
+    expect(screen.getByText('.rangefinder/review.md')).toBeVisible();
+    expect(
+      screen.getByText(/The review judged the change by these files as they stood before it\./),
+    ).toBeVisible();
+  });
 });

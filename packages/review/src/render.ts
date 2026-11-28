@@ -266,6 +266,17 @@ export function renderSummaryComment(result: ReviewResult): string {
       '',
     );
   }
+  // By rule: a change that edits what it is judged by. Said early, because it colours everything below.
+  if (result.rulesEdited?.length) {
+    lines.push(
+      `**This change edits its own rules (${result.rulesEdited.length})**`,
+      '',
+      ...result.rulesEdited.slice(0, MAX_LISTED).map((r) => `- ${code(r.file)} (${r.kind})`),
+      '',
+      'The review judged the change by these files as they stood before it. Looks like the change alters the rules it is held to: say if that is meant.',
+      '',
+    );
+  }
   if (result.diff.truncated) {
     lines.push('**The diff was too large to read whole. Part of it was not reviewed.**', '');
   } else if (c.size.large) {
@@ -390,6 +401,25 @@ export function renderSummaryComment(result: ReviewResult): string {
         .map(
           (d) =>
             `- ${cell(d.title)} (${d.file ? code(d.line ? `${d.file}:${d.line}` : d.file) : 'whole change'}). Why it is not so: ${cell(d.reason, 400)}`,
+        ),
+      '',
+      '</details>',
+      '',
+    );
+  }
+
+  // Only what this change introduced is a finding. The rest is here so that nothing is silently dropped.
+  if (result.alreadyThere?.length) {
+    lines.push(
+      `<details><summary>Already there before this change (${result.alreadyThere.length})</summary>`,
+      '',
+      'These were raised about code this change did not add or alter. They are not findings of this change: they are not counted and nobody is asked to decide on them here.',
+      '',
+      ...result.alreadyThere
+        .slice(0, MAX_LISTED)
+        .map(
+          (a) =>
+            `- ${cell(a.title)} (${a.file ? code(a.line ? `${a.file}:${a.line}` : a.file) : 'whole change'}; said by ${a.saidBy}). ${cell(a.body, 400)}`,
         ),
       '',
       '</details>',

@@ -3,6 +3,7 @@ export * from './diff.js';
 export * from './disprove.js';
 export { FENCE_RULE } from './fence.js';
 export {
+  type AlreadyThereFinding,
   type ExampleNote,
   ExampleNoteSchema,
   FINDING_CHECKS,
@@ -42,5 +43,6 @@ export {
 } from './review.js';
 export * from './risk.js';
 export * from './route.js';
+export * from './rules-edited.js';
 export * from './select.js';
 export * from './test-matrix.js';

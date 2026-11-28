@@ -1,7 +1,16 @@
 import { type AgentRuntime, PortUnavailableError } from '@rangefinder-dev/ports';
 import type { DiffFile, DiffHunk } from './diff.js';
 import { FENCE_RULE, fence, newMarker } from './fence.js';
-import { type Finding, findMarked, MAX_CHECK_NOTE_CHARS, oneLine, withIds } from './findings.js';
+import {
+  type AlreadyThereFinding,
+  asAlreadyThere,
+  type Finding,
+  findMarked,
+  MAX_ALREADY_THERE,
+  MAX_CHECK_NOTE_CHARS,
+  oneLine,
+  withIds,
+} from './findings.js';
 import type { Risk } from './risk.js';
 
 /**
@@ -177,6 +186,8 @@ export interface DisproveRunResult {
   /** What is still a finding, with what the check made of each, ids given afresh. */
   findings: Finding[];
   disproved: DisprovedFinding[];
+  /** Findings the check said were already so before the change. Listed apart, not counted. */
+  alreadyThere: AlreadyThereFinding[];
   pass: DisprovePass;
   problems: string[];
 }
@@ -188,6 +199,7 @@ export async function disproveFindings(input: DisproveRunInput): Promise<Disprov
   const cap = Math.max(0, Math.min(MAX_DISPROVE_CAP, Math.floor(input.cap ?? DEFAULT_DISPROVE_CAP)));
   const kept: Finding[] = [];
   const disproved: DisprovedFinding[] = [];
+  const alreadyThere: AlreadyThereFinding[] = [];
   const problems: string[] = [];
   let calls = 0;
   let overCap = 0;
@@ -246,6 +258,10 @@ export async function disproveFindings(input: DisproveRunInput): Promise<Disprov
           reason: verdict.reason,
         });
       }
+    } else if (verdict.alreadyThere === 'yes') {
+      // Not this change's doing: only what the change introduced is raised.
+      if (alreadyThere.length < MAX_ALREADY_THERE)
+        alreadyThere.push(asAlreadyThere(finding, 'the second check'));
     } else {
       kept.push({
         ...finding,
@@ -264,5 +280,5 @@ export async function disproveFindings(input: DisproveRunInput): Promise<Disprov
       `${plural(unread, 'finding', 'findings')} could not be checked (the check failed or gave no answer that could be read) and ${unread === 1 ? 'is' : 'are'} marked "not checked".`,
     );
   }
-  return { findings: withIds(kept), disproved, pass: { status: 'ran', calls, cap }, problems };
+  return { findings: withIds(kept), disproved, alreadyThere, pass: { status: 'ran', calls, cap }, problems };
 }

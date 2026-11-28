@@ -3,6 +3,7 @@ import { type Classification, type ClassifiedFile, type PullRequestText, REVIEW_
 import { FENCE_RULE, fence, newMarker } from './fence.js';
 import { MAX_FINDINGS, MAX_NITS } from './findings.js';
 import { LENSES } from './lenses/index.js';
+import type { RulesEdited } from './rules-edited.js';
 import { type LensPick, MANY_LENSES } from './select.js';
 import type { ExampleCoverage } from './test-matrix.js';
 
@@ -40,6 +41,10 @@ export interface ReviewPromptInput {
   truncated?: boolean | undefined;
   /** For tests. Leave out to get a fresh random marker. */
   marker?: string | undefined;
+  /** The guidance, lint and config files the change itself edits (rules-edited.ts). */
+  rulesEdited?: readonly RulesEdited[] | undefined;
+  /** Those files as they stood before the change, where they could be read. */
+  rulesBefore?: readonly GuidanceFile[] | undefined;
 }
 
 /** The original's budget for the line-numbered diff; past 70% of it test files are collapsed. */
@@ -170,6 +175,7 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
     '## Method',
     'Read the pull request, the context and the pre-scan, then read the diff once through each lens below, in the order given.',
     '- Report only what the diff adds or makes worse. Never an issue that was already there.',
+    '- Ask of every finding: was this already so before the change? Judge by the rules as they stood before the change. A fault in code the change did not add or alter, which the change does not make worse, is not a finding. Leave it out, or, when someone reading this change needs to know of it, report it with "alreadyThere": true: it is then listed apart and not counted.',
     '- Skip anything a linter, formatter, type checker or CI job already enforces.',
     '- Every finding about code names a file from the diff and a line the diff shows: the number after "L" on an added or context line. A range must stay inside one hunk. A finding you cannot point at is not a finding.',
     '- Before keeping a high or medium finding, try to disprove it: look for a guard further up, a caller that never passes the bad value, a type or schema check, a test that covers the case. Drop it if you succeed. If it depends on code you cannot see, keep it and say in the body what you could not check.',
@@ -195,7 +201,7 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
   const format = [
     '## Answer format',
     'Reply with one JSON object and nothing else, in exactly this shape:',
-    `{"marker":"${marker}","findings":[{"risk":"high|medium|low|nit|design","layer":2,"lens":"one of the lenses run","file":"path exactly as the diff shows it, or null","line":123,"endLine":125,"title":"the outcome as a fact, under 90 characters","body":"what breaks and for whom; the mechanism, with path:line; when it applies","action":"one thing the author could do, and how they would know it worked","exampleIds":["optional"],"planTaskId":"optional"}],"examples":[{"exampleId":"id","covered":true,"note":"the changed test that checks it, or what is missing"}]}`,
+    `{"marker":"${marker}","findings":[{"risk":"high|medium|low|nit|design","layer":2,"lens":"one of the lenses run","file":"path exactly as the diff shows it, or null","line":123,"endLine":125,"title":"the outcome as a fact, under 90 characters","body":"what breaks and for whom; the mechanism, with path:line; when it applies","action":"one thing the author could do, and how they would know it worked","exampleIds":["optional"],"planTaskId":"optional","alreadyThere":false}],"examples":[{"exampleId":"id","covered":true,"note":"the changed test that checks it, or what is missing"}]}`,
     '"marker" must be exactly the value shown: it shows the reply is yours. An object without it is not read.',
     `"layer" is where a reviewer should meet the finding: ${Object.entries(REVIEW_LAYERS)
       .map(([n, name]) => `${n} ${name}`)
@@ -245,6 +251,27 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
     );
   } else {
     context.push('No guidance files were supplied.');
+  }
+
+  const rulesEdited = input.rulesEdited ?? [];
+  if (rulesEdited.length) {
+    const before = (input.rulesBefore ?? []).slice(0, MAX_GUIDANCE_FILES);
+    context.push(
+      '## The rules as they stood before this change',
+      `This change edits files it is judged by: ${rulesEdited.map((r) => r.file.replace(/[^A-Za-z0-9._/-]+/g, '_').slice(0, 200)).join(', ')}.`,
+      'Judge the change by the versions below, never by its own edits to them. A change that edits its own rules is worth a reviewer seeing: under the standards lens, say what each edit loosens or removes, if anything.',
+      ...(before.length
+        ? before.map((g) =>
+            fence(
+              `before the change ${label(g.repo)}/${label(g.name)}`,
+              clip(g.text, MAX_CONTEXT_CHARS),
+              marker,
+            ),
+          )
+        : [
+            'The earlier versions of the lint and config files were not available: the diff shows what was removed from them.',
+          ]),
+    );
   }
 
   const lensSection = [

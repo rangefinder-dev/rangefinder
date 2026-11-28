@@ -2,6 +2,7 @@ import { ConfigError, type Deps } from '@rangefinder-dev/compose';
 import { brief, type User } from '@rangefinder-dev/core';
 import { hasMarker, MAX_COMMENT_CHARS, type PullRequest } from '@rangefinder-dev/ports';
 import {
+  AlreadyThereSchema,
   attachRecord,
   DisprovedFindingSchema,
   decide,
@@ -65,6 +66,10 @@ export const ReviewPageResponseSchema = z.object({
       earlier: z.array(z.object({ title: z.string(), decision: ReviewDecisionSchema })),
       /** Raised by the review and then disproved by its second check: shown apart, with why. */
       disproved: z.array(DisprovedFindingSchema).default([]),
+      /** Raised about code that was already so before the change: shown apart, never decided on. */
+      alreadyThere: z.array(AlreadyThereSchema).default([]),
+      /** The guidance, lint and config files the change itself edits. */
+      rulesEdited: z.array(z.string()).default([]),
     })
     .nullable(),
 });
@@ -161,6 +166,8 @@ function pageOf(
       })),
       earlier: record.earlier,
       disproved: record.disproved ?? [],
+      alreadyThere: record.alreadyThere ?? [],
+      rulesEdited: record.rulesEdited ?? [],
     },
   };
 }

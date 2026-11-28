@@ -79,6 +79,40 @@ export const ExampleNoteSchema = z.strictObject({
 });
 export type ExampleNote = z.infer<typeof ExampleNoteSchema>;
 
+/** Listed apart: more than this are not kept. */
+export const MAX_ALREADY_THERE = 20;
+export const MAX_ALREADY_BODY_CHARS = 400;
+
+/**
+ * A finding about code that was already so before the change. Only what the change introduced is
+ * raised, so this is not a finding: it is listed apart, never counted and never decided on.
+ */
+export interface AlreadyThereFinding {
+  title: string;
+  risk: Risk;
+  lens: LensName;
+  file: string | null;
+  line: number | null;
+  body: string;
+  /** Who said it was already so: the finding pass itself, or the second check. */
+  saidBy: 'the review' | 'the second check';
+}
+
+export function asAlreadyThere(
+  finding: Pick<Finding, 'title' | 'risk' | 'lens' | 'file' | 'lines' | 'body'>,
+  saidBy: AlreadyThereFinding['saidBy'],
+): AlreadyThereFinding {
+  return {
+    title: finding.title,
+    risk: finding.risk,
+    lens: finding.lens,
+    file: finding.file,
+    line: finding.lines?.start ?? null,
+    body: oneLine(finding.body, MAX_ALREADY_BODY_CHARS),
+    saidBy,
+  };
+}
+
 export interface ParseContext {
   /** The parsed diff the model was shown. */
   files: readonly DiffFile[];
@@ -101,6 +135,10 @@ export type ParsedAnswer =
       ok: true;
       findings: Finding[];
       examples: ExampleNote[];
+      /**
+       * Findings the model itself said were already so before the change. Listed apart, not counted.
+       */
+      alreadyThere: AlreadyThereFinding[];
       /** What was dropped or cut, in our own words. Never quotes the model. */
       problems: string[];
     }
@@ -119,6 +157,7 @@ const FINDING_KEYS = new Set([
   'action',
   'exampleIds',
   'planTaskId',
+  'alreadyThere',
 ]);
 
 /**
@@ -150,6 +189,7 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
   const planTaskIds = new Set(context.planTaskIds ?? []);
   const seen = new Set<string>();
   const kept: Omit<Finding, 'id'>[] = [];
+  const already: AlreadyThereFinding[] = [];
 
   for (const [index, item] of raw.slice(0, MAX_RAW_FINDINGS).entries()) {
     const label = `Finding ${index + 1}`;
@@ -225,7 +265,7 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
     const planTaskId =
       typeof item.planTaskId === 'string' && planTaskIds.has(item.planTaskId) ? item.planTaskId : undefined;
 
-    kept.push({
+    const built = {
       risk: allowedRisk(lens, risk, `${cleanTitle}\n${cleanBody}`),
       layer: isLayer(layer) ? layer : defaultLayer(lens, path),
       lens,
@@ -236,7 +276,13 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
       action: cleanAction,
       ...(examples.length ? { exampleIds: examples } : {}),
       ...(planTaskId ? { planTaskId } : {}),
-    });
+    };
+    // Only what this change introduced is a finding. What the model says was already so is kept apart.
+    if (item.alreadyThere === true) {
+      if (already.length < MAX_ALREADY_THERE) already.push(asAlreadyThere(built, 'the review'));
+      continue;
+    }
+    kept.push(built);
   }
 
   let ranked = rankFindings(kept);
@@ -255,6 +301,7 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
     ok: true,
     findings: withIds(ranked),
     examples: exampleNotes(answer.examples, exampleIds),
+    alreadyThere: already,
     problems,
   };
 }

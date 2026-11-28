@@ -46,6 +46,21 @@ After the finding pass, each finding is given to a **separate model call that is
 - **Switching it off.** `review: { disprove: { enabled: false } }` in the config file. The review is then exactly what it was: one call, and nothing says "checked". It is on by default and runs only where a model is configured. It uses the same `agent` as the finding pass, with the same limits and timeouts; the review has no daily limit of its own.
 - The check's words are a model's, about text anyone could have written: they are shown as text and made inert like any finding's.
 
+## Only what this change introduced
+
+A finding has to point at lines the diff shows, and both passes are asked the same question: **was this already so before the change?**
+
+- The finding pass is told to leave such a fault out, or to mark it when a reader needs to know of it. The second check answers the question for every finding it tests.
+- A finding that either pass says was already so is moved to **Already there before this change**: a folded list of its own in the summary comment and on the review screen, saying which pass said so. It is not a finding of this change: it is not counted in any total, not in the roll-up across a slice, not posted as an inline comment, and there is nothing to decide on it. At most 20 are kept.
+- A finding that was both disproved and said to be already there is listed as disproved.
+
+**Rules as they stood before the change.** The change is judged by the rules it started from:
+
+- The repo's `.rangefinder/*.md` guidance is read from the base branch (see Guidance below).
+- Where the change edits a lint, type-check, format or test-runner configuration file, the review reads that file at the base branch (up to 5 files) and gives the model that version as "the rules as they stood before this change".
+- **A change that edits its own rules is pointed out, by rule, with no model:** "This change edits its own rules", with the files, in the summary comment and on the review screen. Recognised as guidance: `.rangefinder/*.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CONTRIBUTING.md`, `.cursorrules`, `.cursor/rules/`, `.github/copilot-instructions.md`. Recognised as lint or config: Biome, ESLint, Prettier, `tsconfig*.json`, `.editorconfig`, Stylelint, the Vitest, Jest, Playwright and Cypress config files, Ruff, Flake8, Pylint, mypy, `setup.cfg`, `tox.ini`, `pytest.ini`, golangci-lint, RuboCop, Checkstyle, PMD and detekt. A rules file under another name is not recognised.
+- "The base" is the pull request's base branch as it is when the review runs, not the commit the branch was cut from. If the base branch has moved on, its newer rules are the ones used.
+
 ## The slice
 
 The review looks for the slice in the keys the pull request mentions in its title, branch name and description: first a key that is a slice, then the slice of a task. If nothing matches, the review runs without one and says so. If the tracker is down, the review still runs.
