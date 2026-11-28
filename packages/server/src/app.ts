@@ -1185,11 +1185,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       // minute for one person: sooner, the answer is from what is held, and says so.
       const asked = c.req.query('fresh') === '1';
       const deps = c.get('deps');
-      const fresh = asked && freshAsks.allow(c.get('user').id, deps.clock.now().getTime());
+      // And at most MAX_FRESH_A_MINUTE times a minute for everyone together.
+      const allowed = asked ? freshAsks.allow(c.get('user').id, deps.clock.now().getTime()) : null;
       return c.json<ChangesResponse>(
         await buildChanges(deps, chooseTeam(config, c.req.query('team')), window.data, {
-          fresh,
-          freshRefused: asked && !fresh,
+          fresh: allowed === true,
+          freshRefused: allowed === null || allowed === true ? null : allowed,
         }),
       );
     });

@@ -33,18 +33,38 @@ export const FRESH_SOONER =
   'You asked to read afresh less than a minute after the last time, so this answer is from what was already held. Try again in a minute.';
 /** How often one person may have what the tracker holds dropped: it is held for everyone. */
 export const FRESH_EVERY_MS = 60_000;
+/**
+ * How many times in a minute what the tracker holds may be dropped, by everyone together. The
+ * bound that holds whatever the number of people: one person's bound is kept in a map that
+ * forgets people past a size, and this one does not depend on it.
+ */
+export const MAX_FRESH_A_MINUTE = 6;
+/** What the answer says when everyone's bound refused it. */
+export const FRESH_BUSY = `What is held was read afresh ${MAX_FRESH_A_MINUTE} times in the last minute, which is the most allowed for everyone together, so this answer is from what was already held. Try again in a minute.`;
 const MAX_FRESH_PEOPLE = 500;
 
+/** Which bound refused: the person's own minute, or everyone's. */
+export type FreshRefused = 'person' | 'everyone';
+export const freshRefusedNote = (why: FreshRefused): string =>
+  why === 'everyone' ? FRESH_BUSY : FRESH_SOONER;
+
 /**
- * Who asked afresh, and when: at most once in FRESH_EVERY_MS for one person. Dropping what the
- * tracker holds costs everybody their next reading, so it is not to be had for the asking.
+ * Who asked afresh, and when: at most once in FRESH_EVERY_MS for one person, and at most
+ * MAX_FRESH_A_MINUTE times in a minute for everyone together. Dropping what the tracker holds
+ * costs everybody their next reading, so it is not to be had for the asking.
  */
 export class FreshAsks {
   readonly #last = new Map<string, number>();
-  /** Whether this person may have it now. Saying yes counts as their asking. */
-  allow(person: string, now: number): boolean {
+  /** When each of the latest allowed askings was, whoever asked: never more than the bound. */
+  #allowed: number[] = [];
+  /** True when this person may have it now: saying yes counts as their asking. Otherwise which bound refused. */
+  allow(person: string, now: number): true | FreshRefused {
+    // Everyone's bound first, and it rests on nothing that can be pushed out.
+    this.#allowed = this.#allowed.filter((at) => now - at < FRESH_EVERY_MS && at <= now);
+    if (this.#allowed.length >= MAX_FRESH_A_MINUTE) return 'everyone';
     const last = this.#last.get(person);
-    if (last !== undefined && now - last < FRESH_EVERY_MS) return false;
+    if (last !== undefined && now - last < FRESH_EVERY_MS) return 'person';
+    this.#allowed.push(now);
     this.#last.delete(person);
     this.#last.set(person, now);
     // Bounded: the person who asked longest ago is forgotten first.
@@ -84,13 +104,13 @@ export async function buildChanges(
      * holds, and the caller bounds how often one person may ask (`FreshAsks`).
      */
     fresh?: boolean;
-    /** Afresh was asked for and not given: sooner than the bound allows. The answer says so. */
-    freshRefused?: boolean;
+    /** Afresh was asked for and not given: which bound refused it. The answer says so. */
+    freshRefused?: FreshRefused | null;
   } = {},
 ): Promise<ChangesResponse> {
   if (options.fresh === true) deps.tracker.forget?.();
   const now = deps.clock.now();
-  const sooner = options.freshRefused === true ? [FRESH_SOONER] : [];
+  const sooner = options.freshRefused ? [freshRefusedNote(options.freshRefused)] : [];
   // The one reading that may be older than this answer: the tracker's history, where it holds one.
   let oldest = now.getTime();
   let heldMinutes: number | null = null;

@@ -1529,7 +1529,8 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
         notice: decodeURIComponent(res.headers.get('x-rangefinder-notice') ?? ''),
       };
     };
-    const GONE = /1 older gate answer is no longer kept on this slice: its note holds the newest 12 at most\./;
+    const GONE =
+      /1 older gate answer is no longer kept on this slice: its note holds the newest 12 at most\./;
     for (let n = 1; n <= 12; n += 1) {
       const kept = await post(`Answer number ${n}.`);
       expect(kept.notice).not.toMatch(/no longer kept/);
