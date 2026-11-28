@@ -75,7 +75,13 @@ import { buildBoardColumns } from './board-views.js';
 import { buildChanges, FreshAsks } from './changes.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
-import { boardIncidents, incidentPage, OperateItemError, recordLeftBehind } from './incidents.js';
+import {
+  boardIncidents,
+  incidentPage,
+  isIncidentOrUnread,
+  OperateItemError,
+  recordLeftBehind,
+} from './incidents.js';
 import { withLearnNotesOnce } from './learn.js';
 import { boardLearn } from './learn-undecided.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
@@ -1279,6 +1285,24 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     app.get('/api/incidents/:key', async (c) =>
       c.json<IncidentPage>(await incidentPage(c.get('deps'), c.req.param('key'))),
     );
+    // The incident page's own route for a move: for an incident and nothing else. It is the same
+    // move, by the same flow. The route says nothing of what the item is to anything that
+    // decides a gate: that is read again there, and an item that cannot be read here is passed
+    // on, to be asked every gate that could apply. Only with moves on.
+    app.post('/api/incidents/:key/move', async (c) => {
+      if (!config.modules.boardSummary || !moves.enabled) {
+        return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+      }
+      const sent = await jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      if (sent.status !== 200) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      const deps = c.get('deps');
+      const key = c.req.param('key');
+      if (!(await isIncidentOrUnread(deps, key))) {
+        return c.json<ErrorResponse>({ error: 'incident_not_found' }, 404);
+      }
+      return c.json<MoveSaid>(await moves.move(deps, c.get('user'), key, sent.body));
+    });
     app.post('/api/incidents/:key/left-behind', async (c) => {
       const sent = await jsonBody(c);
       if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);

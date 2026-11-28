@@ -284,3 +284,206 @@ describe('moving an incident to its done stage through Rangefinder', () => {
     expect(refused.status).not.toBe(200);
   });
 });
+
+describe('when what the item is cannot be known, every gate that could apply is asked, and a request never chooses the kind', () => {
+  const NAME = 'Incident closed with nothing left behind';
+  const down = () => {
+    throw new PortUnavailableError('tracker', new Error('down'));
+  };
+  const unread = (name: string) => `${name} could not be checked just now: the tracker could not be read.`;
+  const unlooked = (name: string) => `${name} could not be checked just now.`;
+
+  test('the tracker cannot be read, release on: an incident to Closed is asked the slice\u2019s gate AND its own; answering only the slice\u2019s asks again; answering both moves it', async () => {
+    const { move, incident, live } = make({ modules: { release: true } });
+    const tracker = live.deps().tracker;
+    const real = tracker.getSlice.bind(tracker);
+    tracker.getSlice = down;
+    const asked = await move('OPS-1', { toStage: 'closed' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates).toEqual([
+      {
+        id: 'learn-decision',
+        name: 'Closed without a Learn decision',
+        reason: unread('Closed without a Learn decision'),
+      },
+      { id: 'incident-leaves-something', name: NAME, reason: unread(NAME) },
+    ]);
+    const some = await move('OPS-1', { toStage: 'closed', comment: 'Why.', gates: ['learn-decision'] });
+    expect([some.status, some.body.error]).toEqual([409, 'comment_needed']);
+    expect(some.body.gates.map((gate: Body) => gate.id)).toEqual([
+      'learn-decision',
+      'incident-leaves-something',
+    ]);
+    tracker.getSlice = real;
+    expect((await incident('OPS-1'))?.open).toBe(true);
+    tracker.getSlice = down;
+    const done = await move('OPS-1', {
+      toStage: 'closed',
+      comment: 'Why.',
+      gates: ['learn-decision', 'incident-leaves-something'],
+    });
+    expect(done.status).toBe(200);
+  });
+
+  test('the tracker cannot be read, release off: the incident\u2019s gate is asked, whichever read failed', async () => {
+    const { move, live } = make();
+    const tracker = live.deps().tracker;
+    tracker.getIncident = down;
+    const asked = await move('OPS-1', { toStage: 'closed', comment: 'x', gates: ['learn-decision'] });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates).toEqual([{ id: 'incident-leaves-something', name: NAME, reason: unread(NAME) }]);
+  });
+
+  test('no slice, and whether it is an incident cannot be read: the incident\u2019s gate is asked and no slice\u2019s', async () => {
+    const { move, live } = make({ modules: { release: true } });
+    live.deps().tracker.getIncident = down;
+    const asked = await move('OPS-1', { toStage: 'closed' });
+    expect(asked.body.gates).toEqual([{ id: 'incident-leaves-something', name: NAME, reason: unread(NAME) }]);
+  });
+
+  test.each([[{ release: true }], [{}]])(
+    'past the bound on readings with a crafted request (%j): answering a slice\u2019s gate, or sending what a slice\u2019s move carries, never closes an incident past its own gate',
+    async (modules) => {
+      const { move, incident } = make({ modules, perMinute: 3 });
+      for (let n = 0; n < 15; n += 1) await move('OPS-1', { toStage: 'closed' });
+      for (const crafted of [
+        { gates: ['learn-decision'] },
+        { gates: ['learn-decision', 'column-limit'], confirmMembers: ['OPS-1'] },
+      ]) {
+        const asked = await move('OPS-1', { toStage: 'closed', comment: 'Crafted.', ...crafted });
+        expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+        expect(asked.body.gates).toEqual([
+          { id: 'incident-leaves-something', name: NAME, reason: unlooked(NAME) },
+        ]);
+      }
+      expect((await incident('OPS-1'))?.open).toBe(true);
+    },
+  );
+
+  test('past the bound and the one small read fails: both kinds\u2019 gates are asked, of an incident and of a slice alike', async () => {
+    const { move, live, incident } = make({ modules: { release: true }, perMinute: 3 });
+    for (let n = 0; n < 15; n += 1) await move('OPS-1', { toStage: 'closed' });
+    const tracker = live.deps().tracker;
+    tracker.isSlice = down;
+    const both = [
+      {
+        id: 'learn-decision',
+        name: 'Closed without a Learn decision',
+        reason: unlooked('Closed without a Learn decision'),
+      },
+      { id: 'incident-leaves-something', name: NAME, reason: unlooked(NAME) },
+    ];
+    for (const key of ['OPS-1', 'QUOTE-6']) {
+      const asked = await move(key, {
+        toStage: 'closed',
+        comment: 'x',
+        gates: ['incident-leaves-something'],
+      });
+      expect([asked.status, asked.body.error], key).toEqual([409, 'comment_needed']);
+      expect(asked.body.gates, key).toEqual(both);
+    }
+    expect((await incident('OPS-1'))?.open).toBe(true);
+  });
+
+  test('the mirror: a slice whose kind cannot be read is asked its own gates as well as the incident\u2019s, and is never let past its own', async () => {
+    const { move, live } = make({ modules: { release: true } });
+    const tracker = live.deps().tracker;
+    const real = tracker.getSlice.bind(tracker);
+    tracker.getSlice = down;
+    const asked = await move('QUOTE-6', { toStage: 'closed' });
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual([
+      'learn-decision',
+      'incident-leaves-something',
+    ]);
+    const some = await move('QUOTE-6', {
+      toStage: 'closed',
+      comment: 'x',
+      gates: ['incident-leaves-something'],
+    });
+    expect([some.status, some.body.error]).toEqual([409, 'comment_needed']);
+    tracker.getSlice = real;
+    expect((await tracker.getSlice('QUOTE-6'))?.stage).toBe('released');
+    // Known to be a slice, it is asked its own gate and not the incident's.
+    const known = await move('QUOTE-6', { toStage: 'closed' });
+    expect(known.body.gates.map((gate: Body) => gate.id)).toEqual(['learn-decision']);
+  });
+
+  test('into In build with the kind not known, the incident\u2019s gate is not there (it guards done stages only) and the slice\u2019s are asked as they were', async () => {
+    const { move, live } = make();
+    live.deps().tracker.getSlice = down;
+    const asked = await move('CLAIM-2', { toStage: 'in-build' });
+    expect(asked.body.gates.map((gate: Body) => gate.id)).not.toContain('incident-leaves-something');
+    expect(asked.body.gates.length).toBeGreaterThan(0);
+  });
+});
+
+describe('the incident page\u2019s own route for a move', () => {
+  const via = async (app: ReturnType<typeof make>['app'], key: string, body: unknown) => {
+    const res = await app.request(`/api/incidents/${key}/move`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as Body };
+  };
+
+  test('moves an incident by the same flow, with its own gate; the route is for incidents and moves nothing else, and the server still decides the kind itself', async () => {
+    const { app, incident, live } = make({ modules: { release: true } });
+    const asked = await via(app, 'OPS-1', { toStage: 'closed' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['incident-leaves-something']);
+    // A slice sent to it is not an incident: not found, and not moved.
+    const slice = await via(app, 'QUOTE-6', {
+      toStage: 'closed',
+      comment: 'x',
+      gates: ['incident-leaves-something'],
+    });
+    expect([slice.status, slice.body.error]).toEqual([404, 'incident_not_found']);
+    expect((await live.deps().tracker.getSlice('QUOTE-6'))?.stage).toBe('released');
+    expect((await via(app, 'TOIL-1', { toStage: 'closed' })).status).toBe(404);
+    const done = await via(app, 'OPS-1', {
+      toStage: 'closed',
+      comment: 'Why.',
+      gates: ['incident-leaves-something'],
+    });
+    expect(done.status).toBe(200);
+    expect((await incident('OPS-1'))?.open).toBe(false);
+  });
+
+  test('where what it is cannot be read the route refuses nothing and trusts nothing: every gate that could apply is asked', async () => {
+    const { app, live } = make({ modules: { release: true } });
+    const tracker = live.deps().tracker;
+    const down = () => {
+      throw new PortUnavailableError('tracker', new Error('down'));
+    };
+    tracker.getIncident = down;
+    tracker.getSlice = down;
+    const asked = await via(app, 'QUOTE-6', { toStage: 'closed' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual([
+      'learn-decision',
+      'incident-leaves-something',
+    ]);
+  });
+
+  test('it is not there with moves off, or with Operate off; and a page of another site is refused', async () => {
+    const off = make({ modules: { operate: false } });
+    expect((await via(off.app, 'OPS-1', { toStage: 'closed' })).status).toBe(404);
+    const config = RangefinderConfigSchema.parse({
+      modules: { plan: false, review: false, boardSummary: true, operate: true },
+      tracker: { kind: 'memory' },
+      identity: local,
+      demo: true,
+    });
+    const live = composeLive(config, {});
+    const noMoves = createApp(live.deps(), { live });
+    expect((await via(noMoves, 'OPS-1', { toStage: 'closed' })).status).toBe(404);
+    const { app } = make();
+    const cross = await app.request('/api/incidents/OPS-1/move', {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, 'sec-fetch-site': 'cross-site' },
+      body: JSON.stringify({ toStage: 'closed' }),
+    });
+    expect(cross.status).toBe(403);
+  });
+});

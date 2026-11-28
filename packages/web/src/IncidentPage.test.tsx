@@ -150,7 +150,7 @@ describe('the incident page', () => {
       if (path === '/api/connection') {
         return jsonResponse(200, { enabled: true, connected: true, via: 'token', displayName: 'Ana' });
       }
-      if (path === '/api/issues/OPS-1/move') {
+      if (path === '/api/incidents/OPS-1/move') {
         const body = JSON.parse(String(init?.body));
         sent.push(body);
         if (body.comment === undefined) {

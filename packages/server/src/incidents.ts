@@ -239,3 +239,18 @@ export async function boardIncidents(
     notes: notes.slice(0, 8),
   };
 }
+
+/**
+ * For the incident page's route for a move: false only when the item was read and is no
+ * incident. True for an incident, and when it could not be read: a move is not refused for a
+ * reading that failed, and what the item is is then decided where its gates are.
+ */
+export async function isIncidentOrUnread(deps: Pick<Deps, 'tracker'>, key: string): Promise<boolean> {
+  if (!ITEM_KEY.test(key) || !deps.tracker.getIncident) return false;
+  try {
+    return (await deps.tracker.getIncident(key.toUpperCase())) !== null;
+  } catch (error) {
+    if (!(error instanceof PortUnavailableError)) throw error;
+    return true;
+  }
+}

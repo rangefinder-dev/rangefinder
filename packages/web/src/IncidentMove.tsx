@@ -55,7 +55,8 @@ export function IncidentMove({
     if (busy) return;
     setBusy(true);
     try {
-      const response = await fetch(`/api/issues/${encodeURIComponent(incidentKey)}/move`, {
+      // The incident's own route: it moves an incident and nothing else. The server decides what the item is.
+      const response = await fetch(`/api/incidents/${encodeURIComponent(incidentKey)}/move`, {
         method: 'POST',
         headers: { accept: 'application/json', 'content-type': 'application/json' },
         body: JSON.stringify({ toStage: to, ...more }),
