@@ -1,12 +1,15 @@
 import { fileURLToPath } from 'node:url';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import {
+  neededByAgainstForecast,
   ROADMAP_NEEDED_BY_NOTE,
   type RoadmapResponse,
   RoadmapResponseSchema,
   roadmapMarkdown,
   roadmapSvg,
   SliceCardNoteSchema,
+  SliceCardResponseSchema,
+  SliceCardsResponseSchema,
   sliceCardNoteLines,
 } from '@rangefinder-dev/core';
 import { structuredNoteText, type Tracker } from '@rangefinder-dev/ports';
@@ -124,41 +127,130 @@ test('each ticket’s notes are read once for the why and the card together, and
   expect(drawn.problems.some((problem) => problem.code === 'notes_not_read')).toBe(false);
 });
 
-test('a needed-by date earlier than a Now slice’s likely date is pointed out in plain words, in the API, the Markdown and the picture', async () => {
-  const dated = await setup({}, { reporting: true }).roadmap();
-  const late = dated.now.slices.find((slice) => slice.forecast?.likelyBy);
-  const fine = dated.now.slices.find((slice) => slice.forecast?.likelyBy && slice.key !== late?.key);
-  if (!late?.forecast?.likelyBy || !fine?.forecast?.likelyBy)
-    throw new Error('the sample forecasts two slices');
+test('on a team’s roadmap a needed-by point is held against that slice’s own range: late, at risk, past, or not to be compared; the Upstream board says the same', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const dated = await setup({}, { reporting: true }).roadmap('?team=claims');
+  const [first, second] = dated.now.slices.filter((slice) => slice.forecast?.likelyBy);
+  const waiting = dated.next.slices[0];
+  if (!first?.forecast?.likelyBy || !second?.forecast?.likelyBy || !waiting)
+    throw new Error('the sample forecasts two slices of claims and has one waiting');
   const dayBefore = (day: string) =>
     new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const cards = {
+    [first.key]: { neededBy: { name: 'Pilot start', date: dayBefore(first.forecast.likelyBy) } },
+    // Needed on the very day it is likely: not late, and not safe unless both dates are that day.
+    [second.key]: { neededBy: { name: 'Public launch', date: second.forecast.likelyBy } },
+    // Not being built yet, so there is no forecast to hold it against.
+    [waiting.key]: { neededBy: { name: 'Renewal season', date: '2099-06-01' } },
+  };
+  const { roadmap, app } = setup(cards, { reporting: true });
+  const drawn = await roadmap('?team=claims');
+  const saidOf = (key: string) =>
+    [...drawn.now.slices, ...drawn.next.slices].find((slice) => slice.key === key)?.neededBySaid;
+  // Exactly what the rule gives for the range the row itself shows.
+  expect(saidOf(first.key)).toBe(
+    neededByAgainstForecast(cards[first.key]?.neededBy as never, first.forecast, today)?.words,
+  );
+  expect(saidOf(first.key)).toMatch(/^late: needed by .+ for Pilot start; likely by .+$/);
+  expect(saidOf(second.key)).toBe(
+    neededByAgainstForecast(cards[second.key]?.neededBy as never, second.forecast, today)?.words,
+  );
+  if (second.forecast.safelyBy !== second.forecast.likelyBy) expect(saidOf(second.key)).toMatch(/^at risk: /);
+  expect(saidOf(waiting.key)).toBe(
+    'needed by 1 Jun 2099 for Renewal season; there is no forecast to compare it with',
+  );
+  const markdown = roadmapMarkdown(drawn);
+  expect(markdown).toContain(`Late: ${(saidOf(first.key) ?? '').slice('late: '.length)}`);
+  expect(markdown).toContain(
+    'Needed by 1 Jun 2099 for Renewal season; there is no forecast to compare it with',
+  );
+  expect(roadmapSvg(drawn)).toContain('Late: needed by');
+  expect(markdown).not.toContain('Later than needed');
+
+  // The Upstream board, for the same team: the same words, which slices to look at, and nobody named.
+  const board = SliceCardsResponseSchema.parse(
+    await (
+      await app.request(`/api/slice-cards?keys=${first.key},${second.key},${waiting.key}&team=claims`)
+    ).json(),
+  );
+  expect(board.neededBySaid[first.key]).toBe(saidOf(first.key));
+  expect(board.neededBySaid[second.key]).toBe(saidOf(second.key));
+  expect(board.neededBySaid[waiting.key]).toBe(saidOf(waiting.key));
+  expect(board.atRisk).toContain(first.key);
+  expect(board.atRisk).not.toContain(waiting.key);
+  expect(JSON.stringify(board)).not.toContain('Dana');
+});
+
+test('the slice’s page and the roadmap of every team hold a needed-by point against the slice’s own team’s forecast, and say whose it is: never one answer there and another on the team’s roadmap', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const dated = await setup({}, { reporting: true }).roadmap('?team=claims');
+  const first = dated.now.slices.find((slice) => slice.forecast?.likelyBy);
+  if (!first?.forecast?.likelyBy) throw new Error('the sample forecasts a slice of claims');
+  // Needed on the day the team's own forecast says is safe: on the team's roadmap nothing is said.
+  const safe = first.forecast.safelyBy ?? first.forecast.likelyBy;
   const { roadmap, app } = setup(
-    {
-      [late.key]: { neededBy: { name: 'Pilot start', date: dayBefore(late.forecast.likelyBy) } },
-      // Needed on the very day it is likely: not earlier, so nothing is said.
-      [fine.key]: { neededBy: { name: 'Public launch', date: fine.forecast.likelyBy } },
-    },
+    { [first.key]: { neededBy: { name: 'Pilot start', date: safe } } },
     { reporting: true },
   );
-  const drawn = await roadmap();
-  const said = drawn.now.slices.find((slice) => slice.key === late.key)?.neededByLate;
-  expect(said).toMatch(
-    /^needed by \d{1,2} [A-Z][a-z]{2}( \d{4})? for Pilot start; likely by \d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
+  const team = await roadmap('?team=claims');
+  const expected =
+    neededByAgainstForecast({ name: 'Pilot start', date: safe }, first.forecast, today, 'claims')?.words ??
+    null;
+  expect(team.now.slices.find((slice) => slice.key === first.key)?.neededBySaid ?? null).toBe(
+    neededByAgainstForecast({ name: 'Pilot start', date: safe }, first.forecast, today)?.words ?? null,
   );
-  expect(drawn.now.slices.find((slice) => slice.key === fine.key)?.neededByLate).toBeUndefined();
-  expect(roadmapMarkdown(drawn)).toContain(`Later than needed: ${said}`);
-  expect(roadmapSvg(drawn)).toContain('Later than needed: needed by');
-  // The Upstream board says the same of the same slice, in the same words, and names nobody.
-  const cards = (await (await app.request(`/api/slice-cards?keys=${late.key},${fine.key}`)).json()) as {
-    late: Record<string, string>;
-  };
-  expect(cards.late).toEqual({ [late.key]: said });
-  expect(JSON.stringify(cards)).not.toContain('Dana');
-  // So does the slice's own page.
-  const page = (await (await app.request(`/api/slices/${late.key}/card`)).json()) as { late: string };
-  expect(page.late).toBe(said);
-  // Next has no dates, so nothing is said of a slice there.
-  expect(drawn.next.slices.every((slice) => slice.neededByLate === undefined)).toBe(true);
+  // Every team together is forecast apart, with other dates: the comparison is still the team's own.
+  const every = await roadmap();
+  expect(every.now.slices.find((slice) => slice.key === first.key)?.neededBySaid ?? null).toBe(expected);
+  const page = SliceCardResponseSchema.parse(
+    await (await app.request(`/api/slices/${first.key}/card`)).json(),
+  );
+  expect(page.neededBySaid).toBe(expected);
+  const board = SliceCardsResponseSchema.parse(
+    await (await app.request(`/api/slice-cards?keys=${first.key}`)).json(),
+  );
+  expect(board.neededBySaid[first.key] ?? null).toBe(expected);
+
+  // And one needed before the team's likely date is late in all four places, in the team's words.
+  const dayBefore = new Date(Date.parse(`${first.forecast.likelyBy}T00:00:00Z`) - 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const late = setup(
+    { [first.key]: { neededBy: { name: 'Pilot start', date: dayBefore } } },
+    { reporting: true },
+  );
+  const words = neededByAgainstForecast(
+    { name: 'Pilot start', date: dayBefore },
+    first.forecast,
+    today,
+    'claims',
+  )?.words;
+  expect(words).toMatch(/^late: .+ \(the claims team’s forecast\)$/);
+  expect((await late.roadmap()).now.slices.find((slice) => slice.key === first.key)?.neededBySaid).toBe(
+    words,
+  );
+  const latePage = SliceCardResponseSchema.parse(
+    await (await late.app.request(`/api/slices/${first.key}/card`)).json(),
+  );
+  expect(latePage.neededBySaid).toBe(words);
+});
+
+test('with Reporting off a needed-by point is said with its date and that it cannot be compared; one already past says so', async () => {
+  const blank = await setup({}).roadmap();
+  const first = blank.now.slices[0];
+  const second = blank.now.slices[1];
+  if (!first || !second) throw new Error('the sample has two slices in Now');
+  const { roadmap } = setup({
+    [first.key]: { neededBy: { name: 'Pilot start', date: '2099-03-01' } },
+    [second.key]: { neededBy: { name: 'Public launch', date: '2020-01-01' } },
+  });
+  const drawn = await roadmap();
+  expect(drawn.now.slices.find((slice) => slice.key === first.key)?.neededBySaid).toBe(
+    'needed by 1 Mar 2099 for Pilot start; there is no forecast to compare it with',
+  );
+  expect(drawn.now.slices.find((slice) => slice.key === second.key)?.neededBySaid).toBe(
+    'needed by 1 Jan 2020 for Public launch, which has passed',
+  );
 });
 
 test('a card that cannot be read, or a tracker that fails on it, leaves the needed-by point out and the roadmap still draws', async () => {

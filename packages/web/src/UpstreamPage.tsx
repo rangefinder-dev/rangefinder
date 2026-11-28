@@ -1,4 +1,5 @@
 import {
+  asLine,
   compareRank,
   type Feature,
   isReleased,
@@ -274,9 +275,12 @@ const NO_WHYS: ReadonlyMap<string, PositionWhy> = new Map();
 /** What the slice cards of the board say, by key, while they are shown: each card's marks, and where a slice is forecast later than it is needed. */
 interface CardsShown {
   cards: Readonly<Record<string, SliceCardBrief>>;
-  late: Readonly<Record<string, string>>;
+  /** Where each slice stands against its needed-by point, in words. */
+  said: Readonly<Record<string, string>>;
+  /** Those that are late, at risk or past their date. */
+  atRisk: readonly string[];
 }
-const NO_CARDS: CardsShown = { cards: {}, late: {} };
+const NO_CARDS: CardsShown = { cards: {}, said: {}, atRisk: [] };
 const CardsContext = createContext<CardsShown>(NO_CARDS);
 /** The designer and the technical lead of the slices being shaped, by key. Empty where Specify is off. */
 type ShapeNames = ShapesResponse['shapes'];
@@ -317,7 +321,7 @@ function Chip({
   const why = useContext(WhysContext).get(card.key);
   const cardsShown = useContext(CardsContext);
   const marks = cardsShown.cards[card.key] ? sliceCardMarks(cardsShown.cards[card.key] ?? {}) : [];
-  const late = cardsShown.late[card.key];
+  const neededBySaid = cardsShown.said[card.key];
   // Only for a slice being shaped: roles on the slice, as names typed. Not assignees.
   const shapingNames = useContext(NamesContext)[card.key];
   const shaping = shapingWords(card.stage === 'being-sliced' ? shapingNames : undefined);
@@ -410,7 +414,7 @@ function Chip({
             {mark}
           </span>
         ))}
-        {late && <span className="upstream-chip-why">Later than needed: {late}</span>}
+        {neededBySaid && <span className="upstream-chip-why">{asLine(neededBySaid)}</span>}
         {/* One line, cut short: the whole of it is on the slice's page, where this link goes. */}
         {why && (
           <span className="upstream-chip-why">
@@ -695,7 +699,7 @@ function Board({ board }: { board: UpstreamResponse }) {
         if (current)
           setCards({
             keys: cardKeys,
-            found: { cards: answer.cards, late: answer.late },
+            found: { cards: answer.cards, said: answer.neededBySaid, atRisk: answer.atRisk },
             whys: new Map(Object.entries(answer.whys)),
             notRead: answer.notRead,
             failed: false,
@@ -711,7 +715,7 @@ function Board({ board }: { board: UpstreamResponse }) {
   }, [cardKeys, query]);
   const cardsRead = view.showCards && cards.keys === cardKeys && cardKeys !== '';
   const cardsShown = cardsRead ? cards.found : NO_CARDS;
-  const lateKeys = Object.keys(cardsShown.late);
+  const lateKeys = cardsShown.atRisk;
   const whysShown = !view.showWhys
     ? NO_WHYS
     : view.showCards
@@ -976,7 +980,7 @@ function Board({ board }: { board: UpstreamResponse }) {
       )}
       {lateKeys.length > 0 && (
         <p className="notice" role="status">
-          {plural(lateKeys.length, 'slice')} {lateKeys.length === 1 ? 'is' : 'are'} forecast later than{' '}
+          {plural(lateKeys.length, 'slice')} {lateKeys.length === 1 ? 'is' : 'are'} late, at risk or past{' '}
           {lateKeys.length === 1 ? 'its' : 'their'} needed-by date: {lateKeys.slice(0, 10).join(', ')}
           {lateKeys.length > 10 ? ` and ${lateKeys.length - 10} more` : ''}.
         </p>

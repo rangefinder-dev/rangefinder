@@ -46,7 +46,7 @@ export function setup(options: { writes?: boolean; config?: Record<string, unkno
 
 test('a slice with no card says so, and nothing is made up for it', async () => {
   const { card } = setup();
-  expect(await card('CLAIM-5')).toMatchObject({ card: null, canWrite: true, late: null });
+  expect(await card('CLAIM-5')).toMatchObject({ card: null, canWrite: true, neededBySaid: null });
   const { app } = setup();
   expect((await app.request('/api/slices/NOPE-1/card')).status).toBe(404);
 });

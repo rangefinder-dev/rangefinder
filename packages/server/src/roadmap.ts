@@ -6,7 +6,7 @@ import {
   MAX_ROADMAP_ITEMS,
   MAX_ROADMAP_WHY,
   MAX_SLICE_CARDS_READ,
-  neededByAgainstLikely,
+  neededByAgainstForecast,
   ROADMAP_NEEDED_BY_NOTE,
   ROADMAP_WEEKS_NOTE,
   ROADMAP_WEEKS_PER_TEAM,
@@ -23,7 +23,13 @@ import type { FeatureList } from '@rangefinder-dev/ports';
 import { roadmapWhys } from './position-why.js';
 import { FORECAST_SLICES, type Reporting } from './reporting.js';
 import { readFlightWithReleased, uniqueProblems } from './slices.js';
-import { roughCountsOf, sliceCardNotesOf, weeklyReleased, withCardNotesOnce } from './slicing.js';
+import {
+  ownForecasts,
+  roughCountsOf,
+  sliceCardNotesOf,
+  weeklyReleased,
+  withCardNotesOnce,
+} from './slicing.js';
 
 type RoadmapDeps = Pick<Deps, 'tracker' | 'config' | 'clock'> &
   Pick<Partial<Deps>, 'releases' | 'flags' | 'deployments'>;
@@ -232,22 +238,35 @@ export async function buildRoadmap(
     };
   };
   const ranged = await withDates(deps, team, delivering.map(withWhy), options, logError);
-  // A slice needed before the day it is likely out by is pointed out, in plain words. Only in
-  // Now: nothing else has dates.
-  const dated = {
-    ...ranged,
-    slices: ranged.slices.map((slice): RoadmapSlice => {
-      const late = slice.neededBy ? neededByAgainstLikely(slice.neededBy, slice.forecast?.likelyBy) : null;
-      return late === null ? slice : { ...slice, neededByLate: brief(late, 300) };
-    }),
+  // Where each slice stands against its needed-by point, in plain words: late, at risk, past,
+  // or not to be compared. Held against the forecast of the slice's OWN team, which on one
+  // team's roadmap is the range the row shows. On the roadmap of every team the rows show
+  // every team's forecast, so the team's own is asked of Reporting and the words say whose.
+  const today = now.toISOString().slice(0, 10);
+  const teamOf = new Map(flight.slices.map((slice) => [slice.key, slice.owningTeam ?? null]));
+  let own = new Map<string, { likelyBy: string | null; safelyBy: string | null }>();
+  if (team === null) {
+    const asked = ranged.slices
+      .filter((slice) => slice.neededBy !== undefined && (teamOf.get(slice.key) ?? null) !== null)
+      .map((slice) => ({ key: slice.key, owningTeam: teamOf.get(slice.key) ?? null }));
+    if (asked.length > 0) own = await ownForecasts(deps, options.reporting, asked);
+  }
+  const against = (slice: RoadmapSlice, building: boolean): RoadmapSlice => {
+    if (!slice.neededBy) return slice;
+    const owner = team === null ? (teamOf.get(slice.key) ?? null) : null;
+    const forecast = !building ? null : owner === null ? slice.forecast : own.get(slice.key);
+    const said = neededByAgainstForecast(slice.neededBy, forecast, today, owner ?? undefined);
+    return said === null ? slice : { ...slice, neededBySaid: brief(said.words, 400) };
   };
-  const shown = [...dated.slices, ...waiting.map(withWhy)];
+  const dated = { ...ranged, slices: ranged.slices.map((slice) => against(slice, true)) };
+  const next = waiting.map(withWhy).map((slice) => against(slice, false));
+  const shown = [...dated.slices, ...next];
   return {
     drawnAt: now.toISOString(),
     team: team === null ? null : team.slice(0, 200),
     order: bands.order,
     now: dated,
-    next: { slices: waiting.map(withWhy) },
+    next: { slices: next },
     later: { features: sized, notes: laterNotes.slice(0, 10) },
     neededByNote: shown.some((slice) => slice.neededBy !== undefined) ? null : ROADMAP_NEEDED_BY_NOTE,
     problems: uniqueProblems(problems).slice(0, MAX_PROBLEMS),

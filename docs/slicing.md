@@ -39,7 +39,19 @@ Nobody is named beside a card on a board or the roadmap: who wrote it is on the 
 
 The roadmap's `neededBy` is filled from the slice card for the slices in **Now and Next** (Later lists features, not slices). The line "No needed-by point is recorded on these slices..." goes once one is shown.
 
-**A slice needed before it is likely out is pointed out**, in plain words: "needed by 1 Mar for Pilot start; likely by 14 Mar". The likely date is Reporting's 50% date for that slice, so it is said only in Now and only with `modules.reporting` on. It is said on the roadmap (`neededByLate`, shown as "Later than needed: ..." on the page, in the Markdown, in the picture and at the command line), on the Upstream board (on the chip, and in one line above the board naming the slices) and on the slice's page. It is never per person.
+**Where a slice stands against its needed-by point is said**, in plain words, held against both ends of its forecast:
+
+| It says                                                                        | When                                                                                                              |
+| :----------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| "late: needed by 1 Mar for Pilot start; likely by 14 Mar"                      | needed before the day it is likely out by (Reporting's 50% date)                                                  |
+| "at risk: needed by 1 Mar for Pilot start; likely by 21 Feb, safely by 14 Mar" | needed on or after the likely day and before the day it is safely out by (the 85% date), or there is no safe date |
+| "needed by 1 Mar for Pilot start, which has passed"                            | the needed-by date is before today, whatever the forecast                                                         |
+| "needed by 1 Mar for Pilot start; there is no forecast to compare it with"     | Reporting is off, does not forecast the slice, or the slice is not being built yet                                |
+| nothing                                                                        | needed on or after the safe date                                                                                  |
+
+- **Always the slice's own team's forecast.** A team's roadmap holds a slice against the range that row shows. The roadmap of every team, the Upstream board of every team and the slice's page ask Reporting for the forecast of the slice's own team and say whose it is ("... (the claims team's forecast)"), so a slice is never late in one place and fine on its team's roadmap. That is one reading of Reporting for each team with such a slice, each held for five minutes.
+- **Where.** On the roadmap (`neededBySaid`, a line under the slice on the page, in the Markdown, in the picture and at the command line), on the Upstream board (on the chip; and one line above the board names the slices that are late, at risk or past, `atRisk`) and on the slice's page. A slice that is out says nothing. It is never per person.
+- The Upstream board reads one list of slices more, only when a card it read has a needed-by point, to know whose each slice is and where it stands.
 
 **What it costs.** Nothing more than the whys cost: the roadmap reads each ticket's comments once for the why and the card together, for at most 30 slices, Now first. Past 30 the roadmap says how many were not read. Counted against the stand-in for Jira (`slicing-cost.test.ts`): five slices in Now and Next cost 9 requests before and 9 after; the Upstream page's notes for five slices cost 5 listings for the whys alone and 5 for the whys and the cards together.
 
@@ -124,16 +136,16 @@ Rangefinder holds no description of a feature (only its key, title and address),
 
 ## The API
 
-| Route                                       | What it does                                                                                      |
-| :------------------------------------------ | :------------------------------------------------------------------------------------------------ |
-| `GET /api/slices/:key/card`                 | The slice card, its earlier versions, and whether it can be kept.                                 |
-| `POST /api/slices/:key/card`                | `{ tier?, tierWhy?, neededBy?, size?, deferred? }`: the whole card, one person's one act.         |
-| `GET /api/slice-cards?keys=A,B&team=`       | The cards and the position whys of those slices, and which are needed before they are likely out. |
-| `GET /api/features/:key/slicing`            | The feature's slices in order, its rough count and its fund note.                                 |
-| `POST /api/features/:key/rough-count`       | `{ low, high }`.                                                                                  |
-| `POST /api/features/:key/fund`              | `{ range, assumptions, stopConditions }`.                                                         |
-| `POST /api/features/:key/slice-candidates`  | `{ description? }`: asks the agent; answers with candidates. Part of Specify.                     |
-| `POST /api/requests/summary`, `.../overlap` | `{ text }`: asks the agent; answers with the summary, or the overlaps. Part of Specify.           |
+| Route                                       | What it does                                                                                        |
+| :------------------------------------------ | :-------------------------------------------------------------------------------------------------- |
+| `GET /api/slices/:key/card`                 | The slice card, its earlier versions, and whether it can be kept.                                   |
+| `POST /api/slices/:key/card`                | `{ tier?, tierWhy?, neededBy?, size?, deferred? }`: the whole card, one person's one act.           |
+| `GET /api/slice-cards?keys=A,B&team=`       | The cards and the position whys of those slices, and where each stands against its needed-by point. |
+| `GET /api/features/:key/slicing`            | The feature's slices in order, its rough count and its fund note.                                   |
+| `POST /api/features/:key/rough-count`       | `{ low, high }`.                                                                                    |
+| `POST /api/features/:key/fund`              | `{ range, assumptions, stopConditions }`.                                                           |
+| `POST /api/features/:key/slice-candidates`  | `{ description? }`: asks the agent; answers with candidates. Part of Specify.                       |
+| `POST /api/requests/summary`, `.../overlap` | `{ text }`: asks the agent; answers with the summary, or the overlaps. Part of Specify.             |
 
 A write is refused with `writes_off` (409) where writing is off, `note_unreadable` (409) where a note is there that cannot be read, 403 from another site, and 400 for what is not in the form above (a date outside 2000 to 2100 says so in plain words).
 

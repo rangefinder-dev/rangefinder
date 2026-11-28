@@ -24,13 +24,13 @@ test('the sample data, to try slicing on (config/demo.reporting.yaml): slice car
   const { get } = open('demo.reporting.yaml');
   const roadmap = RoadmapResponseSchema.parse(await get('/api/roadmap'));
   expect(roadmap.neededByNote).toBeNull();
-  const late = roadmap.now.slices.find((slice) => slice.neededByLate !== undefined);
+  const late = roadmap.now.slices.find((slice) => slice.neededBySaid?.startsWith('late: '));
   expect(late?.neededBy?.name).toBe('Pilot start');
-  expect(late?.neededByLate).toMatch(/^needed by .+ for Pilot start; likely by .+$/);
+  expect(late?.neededBySaid).toMatch(/^late: needed by .+ for Pilot start; likely by .+$/);
   // One that is needed well after it is likely: nothing is said of it.
   const fine = roadmap.now.slices.find((slice) => slice.neededBy?.name === 'Public launch');
   expect(fine).toBeDefined();
-  expect(fine?.neededByLate).toBeUndefined();
+  expect(fine?.neededBySaid).toBeUndefined();
 
   const rough = roadmap.later.features.find((feature) => feature.rough !== undefined);
   expect(rough).toMatchObject({ title: 'Pay monthly', slices: 0, rough: { low: 4, high: 6 } });
@@ -44,7 +44,7 @@ test('the sample data, to try slicing on (config/demo.reporting.yaml): slice car
   const card = SliceCardResponseSchema.parse(await get(`/api/slices/${late?.key}/card`));
   expect(card.card).toMatchObject({ tier: 'must-have', size: 'medium' });
   expect(card.card?.tierWhy).not.toBeUndefined();
-  expect(card.late).toBe(late?.neededByLate);
+  expect(card.neededBySaid).toBe(late?.neededBySaid);
 
   // A slice marked too big, with what was deferred and where it went.
   const cards = SliceCardsResponseSchema.parse(await get('/api/slice-cards?keys=END-1,END-2'));

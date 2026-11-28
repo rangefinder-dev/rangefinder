@@ -12,7 +12,7 @@ import {
   FundNoteSchema,
   FundRequestSchema,
   fundNoteLines,
-  neededByAgainstLikely,
+  neededByAgainstForecast,
   RoughCountNoteSchema,
   RoughCountRequestSchema,
   roughCountNoteLines,
@@ -107,18 +107,62 @@ test('a card shows the tier and the needed-by point as quiet marks, and the size
   expect(sliceCardMarks({ size: 'small' })).toEqual([]);
 });
 
-test('a needed-by date earlier than the likely date is said in plain words, and only then', () => {
+test('a needed-by date is held against the whole forecast: late before the likely date, at risk between likely and safely, and nothing to say on or after the safe date', () => {
   const pilot = { name: 'Pilot start', date: '2027-03-01' };
-  expect(neededByAgainstLikely(pilot, '2027-03-14')).toBe(
-    'needed by 1 Mar for Pilot start; likely by 14 Mar',
-  );
-  expect(neededByAgainstLikely(pilot, '2027-03-01')).toBeNull();
-  expect(neededByAgainstLikely(pilot, '2027-02-20')).toBeNull();
-  expect(neededByAgainstLikely(pilot, null)).toBeNull();
-  // Across a year's end both dates carry their year.
-  expect(neededByAgainstLikely({ name: 'Renewal season', date: '2026-12-20' }, '2027-01-09')).toBe(
-    'needed by 20 Dec 2026 for Renewal season; likely by 9 Jan 2027',
-  );
+  const today = '2027-01-10';
+  const against = (likelyBy: string | null, safelyBy: string | null) =>
+    neededByAgainstForecast(pilot, { likelyBy, safelyBy }, today);
+  expect(against('2027-03-14', '2027-03-28')).toEqual({
+    state: 'late',
+    words: 'late: needed by 1 Mar for Pilot start; likely by 14 Mar',
+  });
+  expect(against('2027-02-21', '2027-03-14')).toEqual({
+    state: 'at-risk',
+    words: 'at risk: needed by 1 Mar for Pilot start; likely by 21 Feb, safely by 14 Mar',
+  });
+  // Needed on the likely day itself: not before it, but not safe either.
+  expect(against('2027-03-01', '2027-03-14')?.state).toBe('at-risk');
+  expect(against('2027-02-21', null)).toEqual({
+    state: 'at-risk',
+    words: 'at risk: needed by 1 Mar for Pilot start; likely by 21 Feb, with no safe date within two years',
+  });
+  // On or after the day 85 in a hundred trials had it out: nothing is said.
+  expect(against('2027-02-14', '2027-03-01')).toBeNull();
+  expect(against('2027-02-14', '2027-02-21')).toBeNull();
+  // Across a year's end every date carries its year.
+  expect(
+    neededByAgainstForecast(
+      { name: 'Renewal season', date: '2026-12-20' },
+      { likelyBy: '2027-01-09', safelyBy: '2027-01-16' },
+      '2026-11-29',
+    )?.words,
+  ).toBe('late: needed by 20 Dec 2026 for Renewal season; likely by 9 Jan 2027');
+});
+
+test('a needed-by date already past says so; with no forecast it says the date and that it cannot be compared; whose forecast it is can be said', () => {
+  const pilot = { name: 'Pilot start', date: '2027-03-01' };
+  expect(
+    neededByAgainstForecast(pilot, { likelyBy: '2027-03-14', safelyBy: '2027-03-28' }, '2027-03-02'),
+  ).toEqual({
+    state: 'passed',
+    words: 'needed by 1 Mar for Pilot start, which has passed; likely by 14 Mar',
+  });
+  expect(neededByAgainstForecast(pilot, null, '2027-03-02')).toEqual({
+    state: 'passed',
+    words: 'needed by 1 Mar for Pilot start, which has passed',
+  });
+  // Needed today is not past.
+  expect(neededByAgainstForecast(pilot, null, '2027-03-01')?.state).toBe('not-compared');
+  for (const none of [null, undefined, { likelyBy: null, safelyBy: null }]) {
+    expect(neededByAgainstForecast(pilot, none, '2027-01-10')).toEqual({
+      state: 'not-compared',
+      words: 'needed by 1 Mar for Pilot start; there is no forecast to compare it with',
+    });
+  }
+  expect(
+    neededByAgainstForecast(pilot, { likelyBy: '2027-03-14', safelyBy: '2027-03-28' }, '2027-01-10', 'claims')
+      ?.words,
+  ).toBe('late: needed by 1 Mar for Pilot start; likely by 14 Mar (the claims team’s forecast)');
 });
 
 // --- the rough count of slices of a feature, and the range of weeks it gives ---

@@ -173,7 +173,7 @@ test('roadmap prints a needed-by point under its slice, and says when the slice 
           slice('A-1', {
             forecast: { likelyBy: '2027-03-14', safelyBy: '2027-03-28' },
             neededBy: { name: 'Pilot start', date: '2027-03-01' },
-            neededByLate: 'needed by 1 Mar for Pilot start; likely by 14 Mar',
+            neededBySaid: 'late: needed by 1 Mar for Pilot start; likely by 14 Mar',
           }),
         ],
         datesNote: null,
@@ -185,5 +185,5 @@ test('roadmap prints a needed-by point under its slice, and says when the slice 
     }),
   );
   expect(out).toContain('     Needed by 1 Mar 2027: Pilot start');
-  expect(out).toContain('     Later than needed: needed by 1 Mar for Pilot start; likely by 14 Mar');
+  expect(out).toContain('     Late: needed by 1 Mar for Pilot start; likely by 14 Mar');
 });

@@ -1,4 +1,5 @@
 import {
+  asLine,
   MAX_DEFERRED,
   MAX_DEFERRED_TO,
   MAX_DEFERRED_WHAT,
@@ -166,7 +167,7 @@ export function SliceCard({
               Needed by {roadmapDay(kept.neededBy.date)}: {kept.neededBy.name}
             </p>
           )}
-          {data.late && <p className="notice">The forecast is later than the date: {data.late}.</p>}
+          {data.neededBySaid && <p className="notice">{asLine(data.neededBySaid)}.</p>}
           {kept.size && <p>{kept.size === 'too-big' ? TOO_BIG : `${SIZE_WORDS[kept.size]}.`}</p>}
           {kept.deferred && kept.deferred.length > 0 && (
             <>

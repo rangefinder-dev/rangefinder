@@ -281,7 +281,7 @@ describe('the Roadmap page', () => {
     );
   });
 
-  it('points out a slice needed before it is likely out, in plain words under the slice', async () => {
+  it('says where a slice stands against its needed-by point, in plain words under the slice: late, at risk, past, or not to be compared', async () => {
     const base = roadmap();
     serve(
       roadmap({
@@ -291,7 +291,7 @@ describe('the Roadmap page', () => {
             {
               ...(base.now.slices[0] as RoadmapResponse['now']['slices'][number]),
               neededBy: { name: 'Pilot start', date: '2027-03-01' },
-              neededByLate: 'needed by 1 Mar for Pilot start; likely by 14 Mar',
+              neededBySaid: 'at risk: needed by 1 Mar for Pilot start; likely by 21 Feb, safely by 14 Mar',
             },
             ...base.now.slices.slice(1),
           ],
@@ -303,8 +303,11 @@ describe('the Roadmap page', () => {
     await screen.findByRole('heading', { level: 2, name: 'Now' });
     const [first, second] = within(band('Now')).getAllByRole('listitem');
     expect(first).toHaveTextContent('Needed by 1 Mar 2027: Pilot start');
-    expect(first).toHaveTextContent('Later than needed: needed by 1 Mar for Pilot start; likely by 14 Mar');
-    expect(second).not.toHaveTextContent(/Later than needed/);
+    expect(first).toHaveTextContent(
+      'At risk: needed by 1 Mar for Pilot start; likely by 21 Feb, safely by 14 Mar',
+    );
+    expect(first).not.toHaveTextContent('Later than needed');
+    expect(second).not.toHaveTextContent(/At risk|Late:/);
   });
 
   it('says so when a band is empty, when the order is not one of priority, and when the tracker hid something', async () => {

@@ -80,7 +80,7 @@ A band says "most important first" only where that is true of it:
 
 **A needed-by point** is a date fixed by something outside the program: a named point within a milestone, such as "Pilot start". A person writes one on a slice's card ([slicing.md](slicing.md)), and the roadmap reads it for the slices in **Now and Next**: `neededBy: { name, date }`, shown as "Needed by 1 Mar 2027: Pilot start" on the page, in the Markdown, in the picture and at the command line. While none of the slices shown has one, the page says "No needed-by point is recorded on these slices, so no date here is fixed by anything outside the program." No Jira field is read for it.
 
-- **Needed before it is likely out.** Where a slice in Now is needed on a day earlier than its "likely by" date, the roadmap says so under the slice, in plain words: "Later than needed: needed by 1 Mar for Pilot start; likely by 14 Mar" (`neededByLate`). The likely date is Reporting's, so nothing is said with Reporting off, of a slice with no forecast, or in Next. The Upstream board and the slice's page say the same of the same slice. It names nobody.
+- **Where it stands against the forecast.** Under a slice with a needed-by point the roadmap says, in plain words (`neededBySaid`): "Late: needed by 1 Mar for Pilot start; likely by 14 Mar" where it is needed before its likely date; "At risk: ... likely by 21 Feb, safely by 14 Mar" where it is needed between the two; that the date has passed; or, with no forecast (Reporting off, a slice it does not reach, or a slice in Next), the date and that there is no forecast to compare it with. Needed on or after the safe date, nothing is said. The forecast is always that of the slice's own team: on one team's roadmap that is the range the row shows; on the roadmap of every team it is asked of Reporting for that team and the words say whose it is. The Upstream board and the slice's page say the same of the same slice ([slicing.md](slicing.md)). It names nobody.
 - **The roadmap only reads it**, and from the reading the why already cost: each ticket's comments are listed once for the why and the card together, for at most 30 slices, Now first. Past 30, "This view is incomplete" says how many slices had no notes read.
 
 **Why a slice sits where it does** is shown where a person has written it. On a slice's page, under "Why this position", a signed-in person can write one line on why the slice is ahead of what follows; it is kept as a note on the slice's ticket ([board.md](board.md), "Why this position"). The roadmap reads that note for the slices in **Now and Next** and shows it under the slice as "Why here: ...", in the API's answer (`why`), on the page, in the Markdown, in the picture and in `rangefinder roadmap`. A row with none has nothing in its place.
@@ -152,7 +152,7 @@ RoadmapSlice = {
   forecast?: { likelyBy: string | null; safelyBy: string | null };  // Now only; days as YYYY-MM-DD
   undated?: string;                                                 // Now only: why this slice has no dates
   neededBy?: { name: string; date: string };                        // Now and Next: from the slice card, where written
-  neededByLate?: string;                                            // Now only: needed before it is likely out, in words
+  neededBySaid?: string;                                            // late, at risk, past, or not to be compared: in words
   why?: string;                                                     // Now and Next: why it is where it is, where written
 }
 RoadmapFeature = {

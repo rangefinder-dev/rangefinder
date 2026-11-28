@@ -173,18 +173,66 @@ export function sliceCardMarks(card: CardSaid): string[] {
   ];
 }
 
+export const NEEDED_BY_STATES = ['late', 'at-risk', 'passed', 'not-compared'] as const;
+export type NeededByState = (typeof NEEDED_BY_STATES)[number];
+
 /**
- * A needed-by date that is earlier than the date the slice is likely out by, in plain words:
- * "needed by 1 Mar for Pilot start; likely by 14 Mar". Null when it is not earlier, or there is
- * no likely date. The year is said only where the two dates are in different years.
+ * A needed-by point held against a slice's forecast, in plain words. The forecast is a range,
+ * and both of its ends are used:
+ *
+ * - `late`: needed before the day it is likely out by (the 50% date);
+ * - `at-risk`: needed on or after that day and before the day it is safely out by (the 85%
+ *   date), or with no safe date at all;
+ * - `passed`: the needed-by date is before today, whatever the forecast;
+ * - `not-compared`: there is no forecast, so the date is said and that it cannot be compared.
+ *
+ * Null when it is needed on or after the safe date: there is nothing to point out. A year is
+ * said only where the dates named are in different years. `forecastTeam` says whose forecast it
+ * was, where the page it is shown on is not that team's own.
  */
-export function neededByAgainstLikely(
+export function neededByAgainstForecast(
   neededBy: { name: string; date: string },
-  likelyBy: string | null | undefined,
-): string | null {
-  if (!likelyBy || !(neededBy.date < likelyBy)) return null;
-  const year = neededBy.date.slice(0, 4) === likelyBy.slice(0, 4) ? neededBy.date : undefined;
-  return `needed by ${roadmapDay(neededBy.date, year)} for ${neededBy.name}; likely by ${roadmapDay(likelyBy, year)}`;
+  forecast: { likelyBy: string | null; safelyBy: string | null } | null | undefined,
+  today: string,
+  forecastTeam?: string,
+): { state: NeededByState; words: string } | null {
+  const likelyBy = forecast?.likelyBy ?? null;
+  const safelyBy = likelyBy === null ? null : (forecast?.safelyBy ?? null);
+  const passed = neededBy.date < today.slice(0, 10);
+  const state: NeededByState | null = passed
+    ? 'passed'
+    : likelyBy === null
+      ? 'not-compared'
+      : neededBy.date < likelyBy
+        ? 'late'
+        : safelyBy === null || neededBy.date < safelyBy
+          ? 'at-risk'
+          : null;
+  if (state === null) return null;
+  // The dates the words name: with one alone, the year is said when it is not this year.
+  const named = [
+    neededBy.date,
+    ...(likelyBy === null ? [] : [likelyBy]),
+    ...(state === 'at-risk' && safelyBy !== null ? [safelyBy] : []),
+  ];
+  const others = named.length > 1 ? named : [neededBy.date, today];
+  const year = others.every((day) => day.slice(0, 4) === neededBy.date.slice(0, 4))
+    ? neededBy.date
+    : undefined;
+  const day = (date: string): string => roadmapDay(date, year);
+  const needed = `needed by ${day(neededBy.date)} for ${neededBy.name}`;
+  const whose = forecastTeam && likelyBy !== null ? ` (the ${forecastTeam} team’s forecast)` : '';
+  const words =
+    state === 'passed'
+      ? `${needed}, which has passed${likelyBy === null ? '' : `; likely by ${day(likelyBy)}`}${whose}`
+      : state === 'not-compared'
+        ? `${needed}; there is no forecast to compare it with`
+        : state === 'late'
+          ? `late: ${needed}; likely by ${day(likelyBy as string)}${whose}`
+          : `at risk: ${needed}; likely by ${day(likelyBy as string)}, ${
+              safelyBy === null ? 'with no safe date within two years' : `safely by ${day(safelyBy)}`
+            }${whose}`;
+  return { state, words };
 }
 
 const shown = {
@@ -220,8 +268,12 @@ export const SliceCardResponseSchema = z.object({
   /** False where writing to the tracker is off. */
   canWrite: z.boolean(),
   card: SliceCardShownSchema.nullable(),
-  /** "needed by 1 Mar for Pilot start; likely by 14 Mar", where Reporting forecasts this slice later than it is needed. */
-  late: z.string().max(300).nullable().default(null),
+  /**
+   * Where the slice stands against its needed-by point, in words, held against its own team's
+   * forecast: "late: needed by 1 Mar for Pilot start; likely by 14 Mar (the claims team’s
+   * forecast)". Null with no needed-by point, with nothing to point out, or once it is out.
+   */
+  neededBySaid: z.string().max(400).nullable().default(null),
   notices: z.array(z.string().max(600)).max(8).default([]),
 });
 export type SliceCardResponse = z.infer<typeof SliceCardResponseSchema>;
@@ -233,8 +285,10 @@ export type SliceCardResponse = z.infer<typeof SliceCardResponseSchema>;
 export const SliceCardsResponseSchema = z.object({
   cards: z.record(z.string().max(100), SliceCardBriefSchema),
   whys: z.record(z.string().max(100), PositionWhySchema),
-  /** By key: a needed-by date earlier than the slice's likely date, in plain words. */
-  late: z.record(z.string().max(100), z.string().max(300)).default({}),
+  /** By key: where the slice stands against its needed-by point, in plain words. Only slices with something to say. */
+  neededBySaid: z.record(z.string().max(100), z.string().max(400)).default({}),
+  /** The keys of those that are late, at risk or past their needed-by date: what a board names above its columns. */
+  atRisk: z.array(z.string().max(100)).max(MAX_SLICE_CARDS_READ).default([]),
   /** How many of the keys asked for were not read: more than are read for one request. */
   notRead: z.number().int().min(0),
 });

@@ -10,13 +10,14 @@ import {
   type FundToReadAgain,
   fundNoteLines,
   isInDelivery,
+  isReleased,
   MAX_EARLIER_FUNDS,
   MAX_EARLIER_ROUGH_COUNTS,
   MAX_EARLIER_SLICE_CARDS,
   MAX_FEATURE_NOTES_READ,
   MAX_FEATURE_SLICES,
   MAX_SLICE_CARDS_READ,
-  neededByAgainstLikely,
+  neededByAgainstForecast,
   type PlatformPrefixes,
   ROUGH_COUNT_VERSION,
   type RoughCountNote,
@@ -146,32 +147,50 @@ async function sliceOrFail(deps: Pick<Deps, 'tracker'>, key: string): Promise<Sl
 
 type CardDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock' | 'config'>;
 
+/** A slice's forecast as Reporting gives it: the day half of the trials had it out, and the day 85 in a hundred had. */
+export interface SliceForecast {
+  likelyBy: string | null;
+  safelyBy: string | null;
+}
+
 /**
- * The day Reporting says each slice named is likely out by, where it forecasts it. Asked only
- * for slices in delivery, and only of Reporting's own reading (held for five minutes): nothing
- * is forecast here. With Reporting off, or failing, nothing is known and nothing is said.
+ * Reporting's forecast for each slice named, taken from the forecast of the slice's OWN team
+ * (every team together for a slice with no team): the one a team's roadmap shows for it. So a
+ * slice is held against the same dates wherever it is looked at. One reading of Reporting for
+ * each team among the slices, each held by Reporting for five minutes; nothing is forecast
+ * here. With Reporting off, or failing, or a slice it does not forecast, the slice is not in
+ * the map: nothing is known of it, and that is what is then said.
  */
-export async function likelyDates(
+export async function ownForecasts(
   deps: Pick<Deps, 'tracker' | 'config' | 'clock'>,
-  team: string | null,
   reporting: Reporting | null,
-  keys: readonly string[],
-): Promise<Map<string, string>> {
-  const found = new Map<string, string>();
-  if (reporting === null || keys.length === 0) return found;
-  try {
-    const flow = await reporting.flow(deps as Parameters<Reporting['flow']>[0], team);
-    if (flow.forecast === null || flow.forecast.why !== null) return found;
-    const wanted = new Set(keys);
-    flow.queue.forEach((slice, at) => {
-      const likely = flow.forecast?.items[at]?.p50 ?? null;
-      if (likely !== null && wanted.has(slice.key)) found.set(slice.key, likely);
-    });
-  } catch {
-    // Advice only: a forecast that cannot be had says nothing.
+  slices: ReadonlyArray<Pick<Slice, 'key' | 'owningTeam'>>,
+): Promise<Map<string, SliceForecast>> {
+  const found = new Map<string, SliceForecast>();
+  if (reporting === null) return found;
+  const byTeam = new Map<string | null, Set<string>>();
+  for (const slice of slices) {
+    const team = slice.owningTeam ?? null;
+    byTeam.set(team, (byTeam.get(team) ?? new Set()).add(slice.key));
+  }
+  for (const [team, keys] of byTeam) {
+    try {
+      const flow = await reporting.flow(deps as Parameters<Reporting['flow']>[0], team);
+      if (flow.forecast === null || flow.forecast.why !== null) continue;
+      flow.queue.forEach((slice, at) => {
+        const item = flow.forecast?.items[at];
+        if (item && item.p50 !== null && keys.has(slice.key)) {
+          found.set(slice.key, { likelyBy: item.p50, safelyBy: item.p85 });
+        }
+      });
+    } catch {
+      // Advice only: a forecast that cannot be had says nothing.
+    }
   }
   return found;
 }
+
+const todayOf = (deps: Pick<Deps, 'clock'>): string => deps.clock.now().toISOString().slice(0, 10);
 
 async function page(
   deps: CardDeps,
@@ -181,14 +200,21 @@ async function page(
 ): Promise<SliceCardResponse> {
   const held = kept ?? (await readSliceCardNote(deps, slice.key));
   const neededBy = held.note?.neededBy;
-  const likely =
-    neededBy && isInDelivery(slice.stage)
-      ? (await likelyDates(deps, null, reporting, [slice.key])).get(slice.key)
-      : undefined;
+  // Held against the forecast of the slice's own team, as that team's roadmap holds it. Once a
+  // slice is out there is nothing left to be late for.
+  const said =
+    neededBy && !isReleased(slice.stage)
+      ? neededByAgainstForecast(
+          neededBy,
+          isInDelivery(slice.stage) ? (await ownForecasts(deps, reporting, [slice])).get(slice.key) : null,
+          todayOf(deps),
+          slice.owningTeam ?? undefined,
+        )
+      : null;
   return {
     canWrite: deps.trackerWriter !== null,
     card: held.note ? shown(held.note) : null,
-    late: neededBy ? neededByAgainstLikely(neededBy, likely) : null,
+    neededBySaid: said?.words ?? null,
     notices: held.problem ? [held.problem] : [],
   };
 }
@@ -321,17 +347,41 @@ export async function sliceCardsFor(
   const once = withCardNotesOnce(deps);
   const [notes, whys] = await Promise.all([sliceCardNotesOf(once, looked), positionWhysFor(once, looked)]);
   const dated = [...notes].filter(([, note]) => note.neededBy !== undefined).map(([key]) => key);
-  const likely = await likelyDates(deps, options.team, options.reporting, dated);
-  const late: Record<string, string> = {};
-  for (const key of dated) {
-    const neededBy = notes.get(key)?.neededBy;
-    const words = neededBy ? neededByAgainstLikely(neededBy, likely.get(key)) : null;
-    if (words !== null) late[key] = words;
+  const neededBySaid: Record<string, string> = {};
+  const atRisk: string[] = [];
+  if (dated.length > 0) {
+    // Whose each slice is, and where it stands: one list of the slices the board shows, read
+    // only when a card has a needed-by point. A slice the list does not hold is not compared.
+    let listed: Slice[] = [];
+    try {
+      listed = (await deps.tracker.listSlices(options.team === null ? {} : { owningTeam: options.team }))
+        .slices;
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+    }
+    const sliceOf = new Map(listed.map((slice) => [slice.key, slice]));
+    const building = dated.flatMap((key) => {
+      const slice = sliceOf.get(key);
+      return slice && isInDelivery(slice.stage) ? [slice] : [];
+    });
+    const forecasts = await ownForecasts(deps, options.reporting, building);
+    for (const key of dated) {
+      const neededBy = notes.get(key)?.neededBy;
+      const slice = sliceOf.get(key);
+      if (!neededBy || (slice && isReleased(slice.stage))) continue;
+      // On one team's board the forecast is that team's own, so whose it is need not be said.
+      const whose = options.team === null ? (slice?.owningTeam ?? undefined) : undefined;
+      const said = neededByAgainstForecast(neededBy, forecasts.get(key), todayOf(deps), whose);
+      if (said === null) continue;
+      neededBySaid[key] = said.words;
+      if (said.state !== 'not-compared') atRisk.push(key);
+    }
   }
   return {
     cards: Object.fromEntries([...notes].map(([key, note]) => [key, brief(note)])),
     whys: whys.whys,
-    late,
+    neededBySaid,
+    atRisk,
     notRead: wanted.length - looked.length,
   };
 }

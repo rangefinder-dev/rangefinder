@@ -25,7 +25,11 @@ const cards = (over: Record<string, unknown> = {}) => ({
     'OPS-7': { tier: 'nice-to-have', size: 'small' },
   },
   whys: { 'CLAIM-5': why },
-  late: { 'QUOTE-2': 'needed by 1 Mar for Pilot start; likely by 14 Mar' },
+  neededBySaid: {
+    'QUOTE-2': 'late: needed by 1 Mar for Pilot start; likely by 14 Mar',
+    'CLAIM-5': 'needed by 1 Jun for Public launch; there is no forecast to compare it with',
+  },
+  atRisk: ['QUOTE-2'],
   notRead: 0,
   ...over,
 });
@@ -80,13 +84,15 @@ describe('slice cards on the upstream board', () => {
     expect(screen.queryByText(/Why here:/)).not.toBeInTheDocument();
   });
 
-  it('points out a needed-by date that is earlier than the likely date, in plain words, on the card and in one line above the board', async () => {
+  it('says where each slice stands against its needed-by point on the card, and names in one line above the board those that are late, at risk or past', async () => {
     await start();
     await tick('Show tier and needed-by');
+    expect(await screen.findByText('Late: needed by 1 Mar for Pilot start; likely by 14 Mar')).toBeVisible();
     expect(
-      await screen.findByText('Later than needed: needed by 1 Mar for Pilot start; likely by 14 Mar'),
+      screen.getByText('Needed by 1 Jun for Public launch; there is no forecast to compare it with'),
     ).toBeVisible();
-    expect(screen.getByText('1 slice is forecast later than its needed-by date: QUOTE-2.')).toBeVisible();
+    // Only what is late, at risk or past is named above the board: what cannot be compared is not.
+    expect(screen.getByText('1 slice is late, at risk or past its needed-by date: QUOTE-2.')).toBeVisible();
   });
 
   it('with both boxes ticked the whys come from the same request: the whys are not asked for apart', async () => {

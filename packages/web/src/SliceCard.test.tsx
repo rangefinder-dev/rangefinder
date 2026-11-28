@@ -19,7 +19,7 @@ const kept = (over: Record<string, unknown> = {}) => ({
 const pageOf = (over: Record<string, unknown> = {}) => ({
   canWrite: true,
   card: null,
-  late: null,
+  neededBySaid: null,
   notices: [],
   ...over,
 });
@@ -54,7 +54,8 @@ describe('the slice card, on the slice’s page', () => {
           card: kept({
             earlier: [{ tier: 'fast-follow', by: 'Tom Okafor', at: '2026-11-20T09:00:00.000Z' }],
           }),
-          late: 'needed by 1 Mar for Pilot start; likely by 14 Mar',
+          neededBySaid:
+            'at risk: needed by 1 Mar for Pilot start; likely by 21 Feb, safely by 14 Mar (the claims team’s forecast)',
         }),
       ),
     );
@@ -70,7 +71,7 @@ describe('the slice card, on the slice’s page', () => {
     expect(screen.getByText('Written by Ana Lima on 2026-11-25.')).toBeVisible();
     expect(
       screen.getByText(
-        'The forecast is later than the date: needed by 1 Mar for Pilot start; likely by 14 Mar.',
+        'At risk: needed by 1 Mar for Pilot start; likely by 21 Feb, safely by 14 Mar (the claims team’s forecast).',
       ),
     ).toBeVisible();
     expect(screen.getByText('Fast follow.', { exact: false })).toBeVisible();

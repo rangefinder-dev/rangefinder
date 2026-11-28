@@ -1,9 +1,9 @@
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
 import {
+  asLine,
   ROADMAP_BARE_NOUN,
   ROADMAP_EMPTY,
   ROADMAP_HEADINGS,
-  ROADMAP_LATE,
   ROADMAP_SHARE_LINE,
   type RoadmapBandName,
   type RoadmapResponse,
@@ -53,7 +53,7 @@ export function formatRoadmap(roadmap: RoadmapResponse): string[] {
       if (slice.neededBy) {
         out.push(`     Needed by ${roadmapDay(slice.neededBy.date)}: ${line(slice.neededBy.name)}`);
       }
-      if (slice.neededByLate) out.push(`     ${ROADMAP_LATE}: ${line(slice.neededByLate)}`);
+      if (slice.neededBySaid) out.push(`     ${line(asLine(slice.neededBySaid))}`);
       if (slice.why) out.push(`     Why here: ${line(slice.why)}`);
     }
   };
