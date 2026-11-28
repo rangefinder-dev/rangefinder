@@ -62,6 +62,7 @@ export function buildSecondOpinionPrompt(
     'You did not write this plan. You start fresh: you have not seen the conversation in which it was drafted, the notes made while exploring the code, or the context pack its author was given. You have the plan and the standing guidance of the repos, and nothing else.',
     'Your job is to challenge the plan, not to improve its wording. Ask three questions of it:',
     ...CHALLENGE_QUESTIONS.map((q) => `- ${q.id}: ${q.heading} ${q.ask}`),
+    'For each point say what you rely on: the task, or the line of the guidance. Do not invent problems.',
     'Say nothing about what is fine. A question with nothing to raise gets an empty list. Where you cannot tell without seeing the code, say what you would need to see.',
     fenceRule(marker),
     // Described in words, not as JSON, so that this description can never be mistaken for an answer.
