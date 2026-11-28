@@ -856,6 +856,11 @@ function Board({ board }: { board: UpstreamResponse }) {
       )}
       {/* Where the rows stack there is no Released heading to carry it. */}
       {narrow && undecidedLine !== null && <p className="board-lede">{undecidedLine}</p>}
+      {/* For the replenishment meeting: what to pull into Ready next, and how many. Read-only. */}
+      <p className="board-note">
+        <Link to="/replenishment">Replenishment view</Link>: Committed in rank order beside Ready and its free
+        places.
+      </p>
       {/* Where the rows stack there are no column headings to carry the counts: they are listed here. */}
       {narrow && (
         <ul className="upstream-counts" aria-label="Slices in each column">

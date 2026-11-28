@@ -32,6 +32,7 @@ import type {
   PositionWhyWithCard,
   PrioritiesResponse,
   ReleaseResponse,
+  Replenishment,
   ReportResponse,
   RoadmapResponse,
   ShapedAhead,
@@ -109,6 +110,7 @@ import { listSlicePullRequests } from './pull-requests.js';
 import type { PackOptions } from './release-pack.js';
 import { registerReleaseRoutes } from './release-routes.js';
 import { buildReleaseView } from './release-view.js';
+import { buildReplenishment } from './replenishment.js';
 import { Reporting, type ReportingOptions, ReportingRequestError } from './reporting.js';
 import { ReviewInputError } from './review-run.js';
 import {
@@ -595,6 +597,14 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       }),
     ]);
     return c.json<BoardColumnsResponse>(topRow ? { ...columns, topRow } : columns);
+  });
+
+  // The replenishment view: Committed in rank order beside Ready and its free places. Read-only.
+  app.get('/api/replenishment', async (c) => {
+    if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<Replenishment>(
+      await buildReplenishment(c.get('deps'), chooseTeam(config, c.req.query('team')), { logError }),
+    );
   });
 
   // The Team board's top row: open incidents and the state of the main line's build. Read beside

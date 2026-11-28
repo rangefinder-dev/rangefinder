@@ -16,6 +16,8 @@ import {
   PositionWhysResponseSchema,
   type ReleaseResponse,
   ReleaseResponseSchema,
+  type Replenishment,
+  ReplenishmentSchema,
   type ReportResponse,
   ReportResponseSchema,
   type RoadmapResponse,
@@ -132,6 +134,9 @@ export const api = {
       `/api/changes?window=${window}${teamQuery.replace(/^\?/, '&')}${fresh ? '&fresh=1' : ''}`,
       ChangesResponseSchema,
     ),
+  /** The replenishment view: Committed in rank order beside Ready and its free places. */
+  getReplenishment: (teamQuery = ''): Promise<Replenishment> =>
+    get(`/api/replenishment${teamQuery}`, ReplenishmentSchema),
   getRoadmap: (teamQuery = ''): Promise<RoadmapResponse> =>
     get(`/api/roadmap${teamQuery}`, RoadmapResponseSchema),
   /** The flow measures: the reporting module's. */

@@ -1,0 +1,72 @@
+import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, describe, expect, it } from 'vitest';
+import { forgetEverything } from './cache';
+import { ReplenishmentPage } from './ReplenishmentPage';
+import { jsonResponse, mockFetch } from './test/fixtures';
+
+const slice = (key: string, place: number | null, over: Record<string, unknown> = {}) => ({
+  key,
+  title: `Slice ${key}`,
+  url: null,
+  feature: { key: 'CLAIM', title: 'Make a claim' },
+  place,
+  ...over,
+});
+const view = {
+  asOf: '2026-11-23T09:00:00.000Z',
+  team: null,
+  committed: { ranked: true, slices: [slice('A-9', 1), slice('A-2', 2, { kind: 'spike' })], notListed: 3 },
+  ready: { count: 3, limit: 5, free: 2, countBy: 'slice', slices: [slice('A-1', null)], notListed: 0 },
+  words:
+    'Ready holds 3 of 5 slices: 2 places are free. Next to pull from Committed, in rank order: A-9, A-2.',
+  notes: ['A note from the tracker.'],
+};
+const show = () =>
+  render(
+    <MemoryRouter>
+      <ReplenishmentPage />
+    </MemoryRouter>,
+  );
+
+afterEach(() => forgetEverything());
+
+describe('the replenishment view', () => {
+  it('says what to pull and how many, and lists Committed in rank order beside Ready with its limit and free places; nothing on it can be moved', async () => {
+    const fetchMock = mockFetch(jsonResponse(200, view));
+    show();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Replenishment' })).toBeVisible();
+    expect(await screen.findByText(view.words)).toBeVisible();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/replenishment');
+    const committed = screen.getByRole('region', { name: 'Committed, in rank order' });
+    const rows = within(committed).getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      '1. A-9 Slice A-9 Make a claim',
+      '2. A-2 Slice A-2 Make a claim Spike',
+    ]);
+    expect(within(committed).getByRole('link', { name: 'A-9' })).toHaveAttribute('href', '/slices/A-9');
+    expect(committed).toHaveTextContent('3 more are not listed.');
+    const ready = screen.getByRole('region', { name: 'Ready' });
+    expect(ready).toHaveTextContent('3 of 5 slices. 2 places free.');
+    expect(within(ready).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByText('A note from the tracker.')).toBeVisible();
+    expect(screen.getByText('Read 23 Nov 2026 09:00 UTC. Nothing is moved from here.')).toBeVisible();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('with no rank the list is not numbered and is not called an order; with no limit there are no free places to say', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...view,
+        committed: { ranked: false, slices: [slice('A-2', null), slice('A-9', null)], notListed: 0 },
+        ready: { ...view.ready, limit: null, free: null },
+        words:
+          'Ready has no limit set (board.limits.ready), so there is no number of free places. Some committed slices have no rank, so the order to pull in is not known here.',
+      }),
+    );
+    show();
+    const committed = await screen.findByRole('region', { name: 'Committed, in key order' });
+    expect(within(committed).getAllByRole('listitem')[0]?.textContent).toBe('A-2 Slice A-2 Make a claim');
+    expect(screen.getByRole('region', { name: 'Ready' })).toHaveTextContent('3 slices. No limit is set.');
+  });
+});
