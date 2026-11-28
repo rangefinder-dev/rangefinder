@@ -55,8 +55,10 @@ test('the model is given the out-of-scope lines with their reasons marked as rea
   expect(prompt).toContain(
     '- work that an out-of-scope line says is not part of this slice: put the line\'s id in "outOfScope".',
   );
-  // The lines came from a ticket: they sit inside a fence.
-  const fenced = prompt.slice(prompt.indexOf('specification: out of scope>>>'));
+  // The lines came from a ticket: they sit inside a fence, labelled with plain characters only.
+  for (const line of prompt.split('\n').filter((l) => l.startsWith('<<<BEGIN')))
+    expect(line).toMatch(/^<<<BEGIN [0-9a-f]+ [A-Za-z0-9 ._/-]+>>>$/);
+  const fenced = prompt.slice(prompt.indexOf('specification - out of scope>>>'));
   expect(fenced.indexOf('O1: Withdrawing')).toBeLessThan(fenced.indexOf('<<<END'));
 });
 

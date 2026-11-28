@@ -30,6 +30,16 @@ It needs `sourceControl` configured ([github.md](github.md)). The model part nee
 
 **From the model, when an agent is configured.** Only the lenses the diff triggers are run (correctness, adversarial, security, tests, structure, architecture, contracts, intent and others; 15 in all). Each finding has a risk, a lens, the file and lines, what is wrong and a suggested action. Findings are ranked, at most five nits are kept, and a finding that does not point at lines actually in the diff is dropped. Each finding is then tested by a second, separate pass before a person sees it (below).
 
+## The checker is not the builder
+
+The model that reviews is set up as a checker, and the prompts are pinned by tests to say so:
+
+- **It starts fresh.** Each pass is one call with nothing carried over. It is told it did not build the change and has not seen how the change was built or the reasoning behind it.
+- **It does not see the builder's reasoning.** The pull request's title and description are given under "What the author says", as the claims of whoever built the change: claims to test against the diff, never facts. A change that does something the author does not mention, or does not do what the author says, is a finding. Commit messages are not given at all.
+- **It is asked to prove the work wrong:** to look for the input, the sequence or the caller that makes the change fail, and to say nothing where it cannot.
+
+The second check of each finding (below) has the same stance toward the finding, and is given nothing the author says.
+
 ## Tests changed
 
 A test changed so that the build passes is a finding in itself. These are found **by rule, from the diff, with no model**, so they are there with `--no-model` too. They are shown first: at the top of the summary comment and first on the review screen, under **Tests changed**, each with its file and line.
